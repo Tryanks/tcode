@@ -1,14 +1,8 @@
 use super::*;
 
-/// The per-thread notification slot for its pull request watch.
 struct PullRequestWatchNotice;
 
-// ---------------------------------------------------------------------------
-// Toasts and runtime events
-// ---------------------------------------------------------------------------
-
 impl AppShell {
-    /// Present what `store`'s host tells the window.
     pub(super) fn present_app_event(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -17,7 +11,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let toast = match event {
-            // The language is this device's, whatever a host says.
             RuntimeEvent::Effect(RuntimeEffect::ApplyLocale { .. }) => return,
             RuntimeEvent::Effect(RuntimeEffect::CopyToClipboard { text }) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -77,8 +70,6 @@ impl AppShell {
         let host = store.read(cx).host_key();
         let toast_id = match presented.disposition {
             RuntimeToastDisposition::Push => self.take_toast_id(),
-            // A window that opened after an operation started hears of it
-            // first from its progress.
             RuntimeToastDisposition::Start(operation)
             | RuntimeToastDisposition::Update(operation) => {
                 match self.operation_toasts.get(&(host.clone(), operation)) {
@@ -99,15 +90,15 @@ impl AppShell {
         let action = presented.action.map(|action| {
             let store = store.clone();
             let label = match &action {
-                RuntimeToastAction::RetryGit(_) => crate::tr!("git.toast.retry"),
-                RuntimeToastAction::UpdateProviders(_) => crate::tr!("providers.update_all"),
+                RuntimeToastAction::RetryGit(_) => tr!("git.toast.retry"),
+                RuntimeToastAction::UpdateProviders(_) => tr!("providers.update_all"),
                 RuntimeToastAction::CancelPluginOperation(_) => {
-                    crate::tr!("providers.plugins.toast.cancel")
+                    tr!("providers.plugins.toast.cancel")
                 }
                 RuntimeToastAction::CancelAcpInstall(_) => {
-                    crate::tr!("providers.acp.cancel_install")
+                    tr!("providers.acp.cancel_install")
                 }
-                RuntimeToastAction::CancelProviderUpdate => crate::tr!("providers.cancel_update"),
+                RuntimeToastAction::CancelProviderUpdate => tr!("providers.cancel_update"),
             }
             .into_owned()
             .into();
@@ -140,22 +131,18 @@ impl AppShell {
         );
     }
 
-    /// `text` from `store`'s host, after the host's name once the window is
-    /// over several.
     pub(super) fn said_by(&self, store: &Entity<WorkspaceStore>, text: String, cx: &App) -> String {
         if self.links.len() > 1 {
-            crate::tr!(
+            tr_s!(
                 "toast.on_host",
                 host = store.read(cx).host_title(),
                 message = text
             )
-            .into_owned()
         } else {
             text
         }
     }
 
-    /// One slot per thread: a newer wake or end of its watch replaces the older notice.
     pub(super) fn present_pull_request_watch(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -165,7 +152,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A pane's transcript already shows the message.
         if window.is_window_active()
             && self
                 .pane_showing(&store.read(cx).thread_key(session_id), cx)
@@ -182,8 +168,7 @@ impl AppShell {
         let title = self.said_by(&store, title, cx);
         let (kind, message) = crate::pull_requests::watch_notice_toast(number, notice);
         let id = session_id.to_owned();
-        // A session id is unique only on its host.
-        let slot = SharedString::from(format!("{}/{id}", store.read(cx).host_key().name()));
+        let slot = ss!("{}/{id}", store.read(cx).host_key().name());
         window.push_notification(
             Notification::new()
                 .id1::<PullRequestWatchNotice>(slot.clone())
@@ -198,7 +183,7 @@ impl AppShell {
                     crate::widgets::button::Button::new("pull-request-watch-open-thread")
                         .small()
                         .outline()
-                        .label(crate::tr!("pull_requests.open_thread"))
+                        .label(tr!("pull_requests.open_thread"))
                         .on_click(move |_, window, cx| {
                             window.remove_notification1::<PullRequestWatchNotice>(slot.clone(), cx);
                             store.update(cx, |store, cx| store.show_thread(id.clone(), cx));
@@ -260,7 +245,6 @@ impl AppShell {
             return;
         };
         if store.read(cx).thread_meta(&anchor.thread_id).is_none() {
-            // A thread that went with its project is on another machine now.
             self.find_moved_thread(
                 &store,
                 anchor.thread_id.clone(),
@@ -268,7 +252,7 @@ impl AppShell {
                 |error, window, cx| {
                     let text = match error {
                         Some(error) => error.message,
-                        None => crate::tr!("control.anchor_missing").into_owned(),
+                        None => tr_s!("control.anchor_missing"),
                     };
                     window.push_notification(crate::overlay::Notification::warning(text), cx);
                 },

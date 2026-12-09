@@ -1,3 +1,5 @@
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     any::TypeId,
     collections::HashMap,
@@ -6,28 +8,14 @@ use std::{
     time::Duration,
 };
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{DismissEvent, EventEmitter, FocusHandle, Subscription};
 use gpui_base::{
     Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
 };
 
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{Button, ButtonVariants as _},
-};
+use crate::widgets::Button;
 use gpui_base::StyledExt as _;
-
-/// How long a surface drawn here takes to appear, and to leave.
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 const DEFAULT_WIDTH: gpui::Pixels = px(356.);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -83,10 +71,6 @@ pub struct Notification {
     content: Option<ContentBuilder>,
     action: Option<ActionBuilder>,
     transition_status: ToastTransitionStatus,
-    /// Its coming and going, kept here: the window draws a toast under
-    /// another parent as it turns compact or wide (the pill, or a card in
-    /// the stack), where a clock kept by its element path would bring it in
-    /// again.
     motion: crate::motion::owned::Owned,
 }
 
@@ -132,29 +116,16 @@ impl Notification {
             .message(message)
             .with_type(NotificationType::Error)
     }
-    pub fn message(mut self, message: impl Into<SharedString>) -> Self {
-        self.message = Some(message.into());
-        self
-    }
-    pub(crate) fn compact_message(mut self, message: SharedString) -> Self {
-        self.compact_message = Some(message);
-        self
-    }
-
-    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
-        self.title = Some(title.into());
-        self
-    }
-    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.icon = Some(icon.into());
-        self
-    }
+    crate::builders!(opt_str => pub message, pub title);
+    crate::builders!(some => pub(crate) compact_message(SharedString));
+    crate::builders!(into into => pub icon(impl Into<Icon>));
+    crate::builders!(val => pub autohide(bool));
+    crate::builders!(rc =>
+        pub content(impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement + 'static),
+        pub action(impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> Button + 'static),
+    );
     pub fn with_type(mut self, type_: NotificationType) -> Self {
         self.type_ = Some(type_);
-        self
-    }
-    pub fn autohide(mut self, value: bool) -> Self {
-        self.autohide = value;
         self
     }
     pub fn id<T: Sized + 'static>(mut self) -> Self {
@@ -163,20 +134,6 @@ impl Notification {
     }
     pub fn id1<T: Sized + 'static>(mut self, key: impl Into<ElementId>) -> Self {
         self.id = NotificationId::Key(TypeId::of::<T>(), key.into());
-        self
-    }
-    pub fn content(
-        mut self,
-        builder: impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement + 'static,
-    ) -> Self {
-        self.content = Some(Rc::new(builder));
-        self
-    }
-    pub fn action(
-        mut self,
-        builder: impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> Button + 'static,
-    ) -> Self {
-        self.action = Some(Rc::new(builder));
         self
     }
     fn is_error(&self) -> bool {
@@ -245,13 +202,11 @@ impl EventEmitter<DismissEvent> for Notification {}
 impl Render for Notification {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let present = self.transition_status != ToastTransitionStatus::Ending;
-        let progress = self.motion.appear("presence", present, APPEAR, window, cx);
+        let progress = self.motion.appear("presence", present, window, cx);
         if !present && progress <= 0. {
-            return div().into_any_element();
+            return crate::empty();
         }
-        // gpui-base has no inert subtree: the cover takes the pointer from a
-        // leaving toast, but a control already focused in it keeps focus.
-        let cover = (!present).then(|| div().absolute().inset_0().occlude());
+        let cover = (!present).then(|| div().fill_abs().occlude());
         let lift = crate::motion::lift(progress);
         if crate::window_seam::window_is_compact(window, cx) {
             let action = self
@@ -265,35 +220,34 @@ impl Render for Notification {
                 })
             });
             let spacing = &cx.theme().tokens.spacing;
-            return crate::material::raised(div())
-                .id("compact-toast")
-                .debug_selector(|| "compact-toast".into())
-                .role(gpui::Role::Alert)
-                .occlude()
-                .flex()
-                .items_center()
-                .gap(spacing.sm)
-                .min_h(px(crate::material::TOUCH_TARGET))
-                .max_w_full()
-                .py(spacing.md)
-                .px(spacing.lg)
-                .text_body(true, cx)
-                .rounded_full()
-                .bg(cx.theme().popover)
-                .shadow_lg()
-                .text_color(cx.theme().foreground)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.dismiss(window, cx);
-                    if this.is_error() {
-                        let note = cx.entity();
-                        // The dialog reads this entity after its click update completes.
-                        window.defer(cx, move |window, cx| {
-                            super::open_notification_dialog(note, window, cx);
-                        });
-                    }
-                }))
-                .children(icon)
-                .child({
+            return kids!(
+                crate::material::raised(div())
+                    .id_dbg("compact-toast")
+                    .role(gpui::Role::Alert)
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .gap(spacing.sm)
+                    .min_h(px(crate::material::TOUCH_TARGET))
+                    .max_w_full()
+                    .py(spacing.md)
+                    .px(spacing.lg)
+                    .text_body(true, cx)
+                    .rounded_full()
+                    .bg(cx.theme().popover)
+                    .shadow_lg()
+                    .fg(cx)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dismiss(window, cx);
+                        if this.is_error() {
+                            let note = cx.entity();
+                            window.defer(cx, move |window, cx| {
+                                super::open_notification_dialog(note, window, cx);
+                            });
+                        }
+                    })),
+                ..icon,
+                {
                     let says = self
                         .compact_message
                         .clone()
@@ -301,20 +255,18 @@ impl Render for Notification {
                         .or_else(|| self.title.clone())
                         .unwrap_or_default();
                     div()
-                        .debug_selector({
-                            let says = says.clone();
-                            move || format!("toast-says-{says}")
-                        })
+                        .dbg(format!("toast-says-{says}"))
                         .min_w_0()
                         .line_clamp(2)
                         .child(says)
-                })
-                .children(action)
-                .children(cover)
-                .opacity(progress)
-                .relative()
-                .top(lift)
-                .into_any_element();
+                },
+                ..action,
+                ..cover
+            )
+            .opacity(progress)
+            .relative()
+            .top(lift)
+            .into_any_element();
         }
         let content = self
             .content
@@ -329,88 +281,70 @@ impl Render for Notification {
             .clone()
             .or_else(|| self.type_.map(|kind| kind.icon(cx)));
         let spacing = &cx.theme().tokens.spacing;
-        crate::material::raised(
-            BaseToast::new("notification")
-                .debug_selector(|| "wide-toast".into())
-                .transition_status(self.transition_status),
-        )
-        .flex()
-        .items_start()
-        .gap(spacing.md)
-        .relative()
-        .top(lift)
-        .opacity(progress)
-        .occlude()
-        .w_full()
-        .p(spacing.lg)
-        .text_body(false, cx)
-        .rounded(crate::material::radius_overlay(cx))
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().popover)
-        .shadow_lg()
-        .when_some(icon, |el, icon| el.child(icon))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(spacing.xs)
-                .when_some(self.title.clone(), |el, title| {
-                    el.child(
+        kids!(
+            crate::material::raised(
+                BaseToast::new("notification")
+                    .dbg("wide-toast")
+                    .transition_status(self.transition_status),
+            )
+            .flex()
+            .items_start()
+            .gap(spacing.md)
+            .relative()
+            .top(lift)
+            .opacity(progress)
+            .occlude()
+            .w_full()
+            .p(spacing.lg)
+            .text_body(false, cx)
+            .rounded(crate::material::radius_overlay(cx))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .shadow_lg()
+            .when_some(icon, |el, icon| el.child(icon))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .grow_min()
+                    .gap(spacing.xs)
+                    .child_opt(self.title.clone(), |title| {
                         div()
-                            .debug_selector({
-                                let title = title.clone();
-                                move || format!("toast-says-{title}")
-                            })
+                            .dbg(format!("toast-says-{title}"))
                             .font_semibold()
-                            .child(title),
-                    )
-                })
-                .when_some(self.message.clone(), |el, message| {
-                    el.child(
-                        div()
-                            .debug_selector({
-                                let message = message.clone();
-                                move || format!("toast-says-{message}")
-                            })
-                            .child(message),
-                    )
-                })
-                .when_some(content, |el, content| el.child(content)),
-        )
-        .when_some(action, |el, action| el.child(action))
-        .child(
+                            .child(title)
+                    })
+                    .child_opt(self.message.clone(), |message| {
+                        div().dbg(format!("toast-says-{message}")).child(message)
+                    })
+                    .child_opt(content, |content| content),
+            )
+            .child_opt(action, |action| action),
             div().absolute().top_1().right_1().child(
                 Button::new("notification-close")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::Close)
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.dismiss(window, cx);
                     })),
             ),
+            ..cover
         )
-        .children(cover)
         .into_any_element()
     }
 }
 
-/// A leaving toast stays mounted for its [`APPEAR`] exit. A compact toast
-/// also enters over it; a wide one keeps the stack's own sonner timing.
 fn toast_manager(compact: bool) -> ToastManager<NotificationId, Entity<Notification>> {
     let sonner = ToastMotion::sonner();
     ToastManager::new(ToastMotion {
-        duration: if compact { APPEAR } else { sonner.duration },
-        exit_duration: APPEAR,
+        duration: if compact { STEP } else { sonner.duration },
+        exit_duration: STEP,
         ..sonner
     })
 }
 
-/// How long `note` stays before it leaves on its own: a compact pill always
-/// leaves, later when it offers an action.
 fn timeout(note: &Notification, compact: bool) -> Option<Duration> {
     if compact {
         Some(Duration::from_secs(if note.action.is_some() {
@@ -429,9 +363,6 @@ pub(crate) struct NotificationList {
     compact: bool,
     focus_handle: FocusHandle,
     subscriptions: HashMap<NotificationId, Subscription>,
-    /// Whether the clock that ages the notifications runs. It runs only
-    /// while one of them changes with time, so a window with nothing to show
-    /// never wakes for it.
     ticking: bool,
 }
 
@@ -447,8 +378,6 @@ impl NotificationList {
         }
     }
 
-    /// Starts the clock unless it runs or nothing needs it; it stops itself
-    /// once no notification changes with time.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ticking || !self.changes_with_time(cx) {
             return;
@@ -472,10 +401,6 @@ impl NotificationList {
         .detach();
     }
 
-    /// Whether a notification is entering, leaving, or counting down to its
-    /// auto-dismiss. A countdown paused by an inactive window or an expanded
-    /// stack still needs the clock: the manager measures each step from the
-    /// previous one, so a stopped clock would charge the pause on resume.
     fn changes_with_time(&self, cx: &App) -> bool {
         self.manager.iter().any(|(_, note, status)| {
             status != ToastTransitionStatus::Present || self.compact || note.read(cx).autohide
@@ -486,11 +411,8 @@ impl NotificationList {
         let compact = crate::window_seam::window_is_compact(window, cx);
         self.sync_layout(compact, cx);
         let id = note.id.clone();
-        // A notice pushed again under its id updates the one on screen, so it
-        // neither replays its entry nor, if it was leaving, finishes leaving.
         let existing = self.manager.get(&id).cloned();
         if compact {
-            // Replacement is immediate: discarded messages never reappear later.
             self.manager = toast_manager(true);
             self.subscriptions
                 .retain(|kept, _| existing.is_some() && *kept == id);
@@ -601,12 +523,10 @@ impl NotificationList {
         }
     }
 
-    /// Whether no notification is shown, leaving ones included.
     pub(super) fn is_empty(&self) -> bool {
         self.manager.is_empty()
     }
 
-    /// Whether a notification of this type is shown and not already leaving.
     pub fn contains_type(&self, kind: TypeId) -> bool {
         self.manager.iter().any(|(id, _, status)| {
             status != ToastTransitionStatus::Ending

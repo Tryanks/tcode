@@ -1,6 +1,3 @@
-//! The rmcp tool surface. Each tool turns its arguments into a [`PreviewOp`],
-//! runs it through the [`Broker`], and maps the reply into an MCP result.
-
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -187,7 +184,6 @@ fn tool_error(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
 
-/// The MCP server handler: one shared [`Broker`] plus the generated tool router.
 #[derive(Clone)]
 pub struct PreviewTools {
     broker: Broker,
@@ -294,11 +290,10 @@ impl PreviewTools {
         ct: CancellationToken,
         Parameters(params): Parameters<ResizeParams>,
     ) -> CallToolResult {
-        let op = match resize_op(params) {
-            Ok(op) => op,
-            Err(message) => return tool_error(message),
-        };
-        self.run(&ct, op).await
+        match resize_op(params) {
+            Ok(op) => self.run(&ct, op).await,
+            Err(message) => tool_error(message),
+        }
     }
 
     #[tool(
@@ -362,8 +357,6 @@ impl PreviewTools {
         if params.selector.is_none() && params.text.is_none() && params.url_includes.is_none() {
             return tool_error("preview_wait_for requires selector, text, or urlIncludes");
         }
-        // The page waits with `setTimeout`, whose delay is a 32-bit `long`:
-        // a longer one wraps and fires at once.
         let timeout_ms = params.timeout_ms.unwrap_or(15_000).min(i32::MAX as u64);
         self.run(
             &ct,
@@ -406,8 +399,6 @@ impl PreviewTools {
         .await
     }
 
-    /// Route one op through the broker and map its reply into a tool result.
-    /// A call the harness cancels drops its request, and the host forgets it.
     async fn run(&self, ct: &CancellationToken, op: PreviewOp) -> CallToolResult {
         let reply = ct.run_until_cancelled(self.broker.invoke(|reply| crate::BrokerRequest {
             session_id: self.session_id.clone(),
@@ -426,26 +417,24 @@ impl PreviewTools {
             Ok(PreviewReply::Image { mime, data_base64 }) => {
                 CallToolResult::success(vec![ContentBlock::image(data_base64, mime)])
             }
-            Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
+            Err(message) => tool_error(message),
         }
     }
 }
 
-/// Every tool's name and the description its model reads.
 pub fn tool_descriptions() -> Vec<(String, String)> {
     PreviewTools::tool_router()
         .list_all()
         .into_iter()
         .map(|tool| {
             (
-                tool.name.to_string(),
-                tool.description.as_deref().unwrap_or_default().to_owned(),
+                tool.name.into_owned(),
+                tool.description.unwrap_or_default().into_owned(),
             )
         })
         .collect()
 }
 
-/// The server's `instructions`, which the client reads at initialization.
 pub const INSTRUCTIONS: &str = "Drive the Tcode embedded preview browser: open/navigate URLs, inspect and \
                  automate the page, resize its canvas, press keys, scroll, wait for page \
                  conditions, and capture screenshots. For browser work, call preview_status first \
@@ -540,8 +529,6 @@ mod tests {
         );
     }
 
-    /// A call the harness cancels while the page has not answered closes its
-    /// reply channel, which is how the host learns to forget the request.
     #[tokio::test]
     async fn a_cancelled_call_drops_its_request() {
         let (broker, rx) = broker();

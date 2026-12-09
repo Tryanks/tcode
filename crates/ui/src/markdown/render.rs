@@ -1,30 +1,21 @@
-//! Block renderer adapted from gpui-component's Apache-2.0 `text/node.rs` and
-//! `text/document.rs`, with rushdown IR and syntect highlighting.
-
+use crate::ui_prelude::*;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use crate::highlight::HighlightTheme;
 use crate::recent_cache::RecentCache;
-use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
 use crate::widgets::copy::copy_button;
-use crate::widgets::tooltip::{Tooltip, tooltip_area};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, Entity, EntityId,
-    FlexDirection, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ListState, MouseButton,
-    ObjectFit, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Style, Styled as _, StyledImage as _, StyledText, TextLayout, Window, div, img,
-    prelude::FluentBuilder as _, px, relative, rems, size,
+    AvailableSpace, Bounds, Display, Element, EntityId, FlexDirection, FontStyle, FontWeight,
+    Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListState, MouseButton,
+    ObjectFit, Style, StyledImage as _, StyledText, TextLayout, img, relative, rems, size,
 };
-use gpui_base::{h_flex, v_flex};
 
 use crate::highlight;
 
 use super::{
     fitted_image::FittedImage,
     inline::{Inline, InlineState},
-    inline_flow::{InlineCodeStyle, InlineFlow, InlineFlowItem},
+    inline_flow::{InlineCodeStyle, InlineFlow, InlineFlowItem, TextRun, image_with_actions},
     mermaid,
     nodes::{BlockNode, CodeBlock, ColumnumnAlign, HeldHighlights, Paragraph, Table, TextMark},
     selection::RunOrigin,
@@ -32,16 +23,11 @@ use super::{
     utils::list_item_prefix,
 };
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
 const BLOCK_OVERDRAW: Pixels = px(300.);
 const CODE_LINES_PER_ITEM: usize = 32;
 const LIST_ITEMS_PER_ITEM: usize = 8;
 const TABLE_BORDER_PX: f32 = 1.;
-/// The space under a block that another follows.
 pub(super) const BLOCK_GAP: Pixels = px(14.);
-/// A fenced block's corners and the inset its lines keep from its edges.
 pub(super) const CODE_BLOCK_RADIUS: f32 = 12.;
 pub(super) const CODE_BLOCK_PADDING: f32 = 14.;
 type HighlightRuns = Vec<(Range<usize>, HighlightStyle)>;
@@ -51,7 +37,6 @@ type FontOverrides = Vec<(Range<usize>, SharedString)>;
 type ParagraphTextStyle = (String, LinkRuns, HighlightRuns, FontOverrides);
 type MarkRuns = (LinkRuns, HighlightRuns, FontOverrides);
 
-// These are input-size weights, not a claim about GPUI's allocation size.
 const CODE_MEASUREMENT_WEIGHT_LIMIT: usize = 8 * 1024 * 1024;
 #[derive(Default)]
 struct CodeMeasurement {
@@ -123,18 +108,12 @@ impl RenderOptions {
     }
 }
 
-/// One item of the virtualized root list: a whole root block, or a run of the
-/// lines of a long code block or the items of a long list, so a block taller
-/// than the viewport is only built where it is visible.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RootItem {
     pub(super) block: usize,
-    /// The lines or list items of a split block that this item renders.
     pub(super) span: Option<Range<usize>>,
 }
 
-/// Append the root list's items for `blocks`, the root blocks from index
-/// `first_block`.
 pub(super) fn push_root_items(blocks: &[BlockNode], first_block: usize, items: &mut Vec<RootItem>) {
     for (offset, block) in blocks.iter().enumerate() {
         let block_ix = first_block + offset;
@@ -163,10 +142,6 @@ pub(super) fn push_root_items(blocks: &[BlockNode], first_block: usize, items: &
     }
 }
 
-/// Whether `item` of block `new` paints exactly as the same item of `old`
-/// did, so the height measured for it still holds. `old_is_last` and
-/// `new_is_last` say whether each block ends its document: the gap below a
-/// block's final item depends on it.
 pub(super) fn item_renders_alike(
     old: &BlockNode,
     old_is_last: bool,
@@ -243,8 +218,6 @@ pub(super) fn render_root(
         .into_any_element()
 }
 
-/// The item that draws the text at render `path`, `line`: a long code block's
-/// items hold its lines, a long list's its items.
 pub(super) fn item_at(items: &[RootItem], path: &[u32], line: u32) -> usize {
     let block = path[0] as usize;
     let first = items.partition_point(|item| item.block < block);
@@ -257,8 +230,6 @@ pub(super) fn item_at(items: &[RootItem], path: &[u32], line: u32) -> usize {
         .map_or(first, |offset| first + offset)
 }
 
-/// Whether `item` of `root` is drawn as a picture rather than as lines of
-/// text, whatever its source says.
 pub(super) fn draws_no_text(root: &BlockNode, item: &RootItem) -> bool {
     let BlockNode::Root { children } = root else {
         return false;
@@ -270,7 +241,6 @@ pub(super) fn draws_no_text(root: &BlockNode, item: &RootItem) -> bool {
     )
 }
 
-/// The root block a render path such as `root-3-1/image/0` lies in.
 pub(super) fn root_block_of(path: &str) -> Option<usize> {
     let rest = path.strip_prefix("root-")?;
     let end = rest
@@ -279,13 +249,6 @@ pub(super) fn root_block_of(path: &str) -> Option<usize> {
     rest[..end].parse().ok()
 }
 
-/// The height of each root item at the width the root list was last laid
-/// out at, which the whole document reports as its own height.
-///
-/// `ListState` measures only while it prepaints, keeps its sizes to itself
-/// and cannot be given them, and an outer list lays the rows in its overdraw
-/// out without prepainting them; so the document measures the items it has
-/// no height for itself, at that width, and the inner list measures its own.
 pub(super) struct ItemHeights {
     width: Option<Pixels>,
     heights: Vec<Option<Pixels>>,
@@ -299,7 +262,6 @@ impl ItemHeights {
         }
     }
 
-    /// Forget the items from `start` on, and hold `count` items in all.
     pub(super) fn splice(&mut self, start: usize, count: usize) {
         self.heights.truncate(start);
         self.heights.resize(count, None);
@@ -317,7 +279,6 @@ impl ItemHeights {
         self.top_of(self.heights.len())
     }
 
-    /// Where item `ix` starts: the height of the items before it.
     pub(super) fn top_of(&self, ix: usize) -> Pixels {
         self.heights[..ix]
             .iter()
@@ -373,23 +334,17 @@ fn render_root_item(
             log::error!("markdown block render panicked; falling back to plain text");
             state.read(cx).mark_render_fallback();
             window.refresh();
-            div().into_any_element()
+            crate::empty()
         }
     };
     div()
         .w_full()
         .when(width > px(0.), |block| block.w(width))
         .child(content)
-        .debug_selector(move || format!("markdown-block-{ix}"))
+        .dbg(format!("markdown-block-{ix}"))
         .into_any_element()
 }
 
-/// A full-height layout leaf backed by a viewport-sized GPUI list.
-///
-/// The outer chat list must measure the whole Markdown document as one row, but
-/// the inner list must only construct and paint the slice admitted by the
-/// outer row's content mask. A regular `Infer` list uses its full layout bounds
-/// as its viewport, so nesting it in a virtualized row defeats block culling.
 struct VirtualizedBlockList {
     root: Rc<BlockNode>,
     items: Rc<[RootItem]>,
@@ -398,8 +353,6 @@ struct VirtualizedBlockList {
     state: Entity<MarkdownState>,
 }
 
-/// What a document laid out before it knew its width: a column of its
-/// items, whose heights it keeps once it is placed.
 struct ColumnLayout {
     _items: Vec<AnyElement>,
     item_layouts: Vec<LayoutId>,
@@ -417,8 +370,6 @@ impl VirtualizedBlockList {
             let measurement = measurement.borrow();
             !measurement.layouts.is_empty() && measurement.weight() <= CODE_MEASUREMENT_WEIGHT_LIMIT
         };
-        // The shapes of the last measurement that laid code out stay alive,
-        // so the next one reuses the lines it shares with it.
         if keep {
             let owner = self.state.entity_id();
             let measurements = &mut cx.default_global::<CodeMeasurements>().0;
@@ -428,8 +379,6 @@ impl VirtualizedBlockList {
         result
     }
 
-    /// Lay out, at `width`, the items without a height, each under a key of
-    /// its own so a frame measuring another item does not take over its node.
     fn measure_missing(&self, width: Pixels, window: &mut Window, cx: &mut App) {
         let missing = {
             let heights = self.heights.borrow();
@@ -481,16 +430,7 @@ impl VirtualizedBlockList {
 }
 
 impl Element for VirtualizedBlockList {
-    type RequestLayoutState = Option<ColumnLayout>;
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(Option<ColumnLayout>, Option<AnyElement>);
 
     fn request_layout(
         &mut self,
@@ -500,9 +440,6 @@ impl Element for VirtualizedBlockList {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let Some(width) = self.heights.borrow().width else {
-            // Before it is first placed, the document does not know its
-            // width: a column measures its items at the width its parent
-            // gives it, and prepaint keeps their heights.
             let (items, item_layouts): (Vec<_>, Vec<_>) = self.measuring(
                 |measurement, cx| {
                     (0..self.items.len())
@@ -576,8 +513,6 @@ impl Element for VirtualizedBlockList {
                         *height = Some(window.layout_bounds(*layout).size.height);
                     }
                 } else if resized {
-                    // This frame was laid out at the old width; the next one
-                    // measures the items at this one.
                     drop(heights);
                     self.state.update(cx, |_, cx| cx.notify());
                 }
@@ -690,7 +625,6 @@ fn render_block(
                 _ => (1., FontWeight::NORMAL),
             };
             let typography = &cx.theme().tokens.typography;
-            // In a chat message a heading is a section label, not a title page.
             let size = if state.read(cx).compact_headings {
                 match level {
                     1 => typography.lg.size,
@@ -718,7 +652,7 @@ fn render_block(
                 .child(
                     v_flex()
                         .w_full()
-                        .text_color(cx.theme().muted_foreground)
+                        .muted_fg(cx)
                         .border_l_3()
                         .border_color(cx.theme().secondary_active)
                         .px_4()
@@ -750,12 +684,10 @@ fn render_block(
             .pb(gap)
             .child(div().h(px(2.)).w_full().bg(cx.theme().border))
             .into_any_element(),
-        BlockNode::Unknown => div().into_any_element(),
+        BlockNode::Unknown => crate::empty(),
     }
 }
 
-/// An image-only paragraph whose images a resolver still stands in for: each is drawn as its
-/// stand-in until it can be drawn, and as the image once it can.
 fn pending_images(
     paragraph: &Paragraph,
     path: &str,
@@ -793,14 +725,11 @@ fn pending_images(
                     .zip(pending)
                     .enumerate()
                     .map(|(ix, (image, pending))| {
-                        // The picture fades in where its stand-in stood, and
-                        // the slot's height glides from one to the other.
                         let slot = format!("{path}/image/{ix}/slot");
                         let standing = pending.is_some();
                         let arrived = state.read(cx).motion().transition(
                             slot.clone(),
                             if standing { 0f32 } else { 1. },
-                            GLIDE,
                             window,
                             cx,
                         );
@@ -867,68 +796,16 @@ fn render_paragraph(
             .flex_wrap()
             .gap_1()
             .children(images.enumerate().map(move |(ix, image)| {
-                let title = image.title();
-                let tooltip_title = title.clone();
-                let view = view.clone();
-                let source = view.read(cx).image_source(&image.url);
-                let opened = view.read(cx).opened_image_source(&image.url);
                 let image_owner = view.clone();
-                let link = image.link.clone();
-                let has_link = link.is_some();
-                let context_view = view.clone();
-                let context_url = image.url.clone();
-                let context_title = title.clone();
-                let label = if !title.trim().is_empty() {
-                    title.clone()
-                } else if let Some(link) = &link {
-                    link.url.to_string()
-                } else {
-                    crate::tr!("markdown.open_image").into_owned()
-                };
-                let role = if link.is_some() {
-                    Role::Link
-                } else {
-                    Role::Button
-                };
-                let image =
-                    crate::material::accessible_clickable(img(source.clone()), ix, role, label, cx)
-                        .object_fit(ObjectFit::Contain)
-                        .with_fallback(crate::image_viewer::unpreviewed(true, true, cx))
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                            context_view.update(cx, |state, cx| {
-                                state.set_pending_context(
-                                    Some(PendingContextTarget::Image {
-                                        url: context_url.clone(),
-                                        title: context_title.clone(),
-                                    }),
-                                    cx,
-                                )
-                            });
-                        })
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(link) = &link {
-                                MarkdownState::open_link(&view, &link.url, window, cx);
-                            } else {
-                                crate::image_viewer::open(
-                                    opened.clone(),
-                                    title.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }
-                        });
-                let image =
-                    FittedImage::new(source, image, &image_owner, format!("{id}/image/{ix}"), cx);
-                if has_link {
-                    tooltip_area(("image-tooltip", ix), image, move |_, _| {
-                        Tooltip::new(tooltip_title.clone())
-                    })
-                    .into_any_element()
-                } else {
-                    image.into_any_element()
-                }
+                let path = format!("{id}/image/{ix}");
+                image_with_actions(
+                    ix,
+                    &view,
+                    (&image.url, image.link.as_ref(), &image.title()),
+                    true,
+                    |image, source, cx| FittedImage::new(source, image, &image_owner, path, cx),
+                    cx,
+                )
             }))
             .into_any_element();
     }
@@ -1016,54 +893,89 @@ fn marks_for_node(marks: &[(Range<usize>, TextMark)], offset: usize, cx: &mut Ap
 }
 
 fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<InlineFlowItem> {
-    let mut items = Vec::new();
-    let mut text = String::new();
-    let mut links = Vec::new();
-    let mut highlights = Vec::new();
-    let mut fonts = Vec::new();
-    let mut segment_state: Option<Arc<std::sync::Mutex<InlineState>>> = None;
-    // Where each child starts in the paragraph's text, and where the text
-    // being gathered into one segment started.
-    let mut child_end = 0;
-    let mut segment_base = 0;
-    let flush_text = |items: &mut Vec<InlineFlowItem>,
-                      text: &mut String,
-                      links: &mut Vec<(Range<usize>, super::nodes::LinkMark)>,
-                      highlights: &mut Vec<(Range<usize>, HighlightStyle)>,
-                      fonts: &mut Vec<(Range<usize>, SharedString)>,
-                      segment_state: &mut Option<Arc<std::sync::Mutex<InlineState>>>,
-                      base: usize| {
-        if text.is_empty() {
-            return;
+    struct TextAcc {
+        items: Vec<InlineFlowItem>,
+        text: String,
+        links: LinkRuns,
+        highlights: HighlightRuns,
+        fonts: FontOverrides,
+        state: Option<Arc<std::sync::Mutex<InlineState>>>,
+        base: usize,
+        fallback: Arc<std::sync::Mutex<InlineState>>,
+    }
+    impl TextAcc {
+        fn flush(&mut self) {
+            if self.text.is_empty() {
+                return;
+            }
+            let state = self.state.take().unwrap_or_else(|| self.fallback.clone());
+            state.lock().unwrap().set_text(self.text.clone().into());
+            self.items.push(InlineFlowItem::Text {
+                state,
+                base: self.base,
+                run: TextRun {
+                    text: std::mem::take(&mut self.text).into(),
+                    links: std::mem::take(&mut self.links),
+                    highlights: std::mem::take(&mut self.highlights),
+                    font_overrides: std::mem::take(&mut self.fonts),
+                    code_style: None,
+                },
+            });
         }
-        let state = segment_state
-            .take()
-            .unwrap_or_else(|| paragraph.state.clone());
-        state.lock().unwrap().set_text(text.clone().into());
-        items.push(InlineFlowItem::Text {
-            state,
-            base,
-            text: std::mem::take(text).into(),
-            links: std::mem::take(links),
-            highlights: std::mem::take(highlights),
-            font_overrides: std::mem::take(fonts),
-            code_style: None,
-        });
+        fn push_run(
+            &mut self,
+            start: usize,
+            slice: &str,
+            marks: &[(Range<usize>, TextMark)],
+            state: impl FnOnce() -> Arc<std::sync::Mutex<InlineState>>,
+            cx: &mut App,
+        ) {
+            if self.text.is_empty() {
+                self.state = Some(state());
+                self.base = start;
+            }
+            let offset = self.text.len();
+            self.text.push_str(slice);
+            let (node_links, node_highlights, node_fonts) = marks_for_node(marks, offset, cx);
+            extend_links(&mut self.links, node_links);
+            self.highlights =
+                gpui::combine_highlights(std::mem::take(&mut self.highlights), node_highlights)
+                    .collect();
+            self.fonts.extend(node_fonts);
+        }
+    }
+    let code_run = |text: SharedString, marks: &[(Range<usize>, TextMark)], cx: &mut App| {
+        let (links, highlights, font_overrides) = marks_for_node(marks, 0, cx);
+        TextRun {
+            text,
+            links,
+            highlights: gpui::combine_highlights(std::iter::empty(), highlights).collect(),
+            font_overrides,
+            code_style: Some(InlineCodeStyle {
+                font_family: cx.theme().mono_font_family.clone(),
+                font_size: cx.theme().tokens.typography.mono_md.size,
+                background: cx.theme().tokens.colors.muted,
+                radius: crate::material::radius_chip(cx),
+            }),
+        }
     };
+    let mut acc = TextAcc {
+        items: Vec::new(),
+        text: String::new(),
+        links: Vec::new(),
+        highlights: Vec::new(),
+        fonts: Vec::new(),
+        state: None,
+        base: 0,
+        fallback: paragraph.state.clone(),
+    };
+    let mut child_end = 0;
     for (ix, child) in paragraph.children.iter().enumerate() {
         let child_start = child_end;
         child_end += child.rendered_text().len();
         if let Some(math) = &child.math {
-            flush_text(
-                &mut items,
-                &mut text,
-                &mut links,
-                &mut highlights,
-                &mut fonts,
-                &mut segment_state,
-                segment_base,
-            );
-            items.push(InlineFlowItem::Math {
+            acc.flush();
+            acc.items.push(InlineFlowItem::Math {
                 math: math.clone(),
                 state: child.state.clone(),
                 base: child_start,
@@ -1072,75 +984,33 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
             continue;
         }
         if let Some(link) = super::image_link::for_node(child) {
-            flush_text(
-                &mut items,
-                &mut text,
-                &mut links,
-                &mut highlights,
-                &mut fonts,
-                &mut segment_state,
-                segment_base,
-            );
-            items.push(InlineFlowItem::ImageLink {
+            acc.flush();
+            acc.items.push(InlineFlowItem::ImageLink {
                 url: link.url.clone(),
                 label: child.text.clone(),
             });
             continue;
         }
         if let Some(image) = &child.image {
-            flush_text(
-                &mut items,
-                &mut text,
-                &mut links,
-                &mut highlights,
-                &mut fonts,
-                &mut segment_state,
-                segment_base,
-            );
-            items.push(InlineFlowItem::Image {
+            acc.flush();
+            acc.items.push(InlineFlowItem::Image {
                 url: image.url.clone(),
                 link: image.link.clone(),
                 title: image.title(),
             });
             continue;
         }
-
-        let inline_code_style = |cx: &App| InlineCodeStyle {
-            font_family: cx.theme().mono_font_family.clone(),
-            font_size: cx.theme().tokens.typography.mono_md.size,
-            background: cx.theme().tokens.colors.muted,
-            radius: crate::material::radius_chip(cx),
-        };
-        let has_code = child.marks.iter().any(|(_, mark)| mark.code);
-        if has_code {
-            // A pure code span keeps its own InlineState; a formatted node
-            // that mixes prose and code splits into wrappable prose and
-            // code chips along its mark boundaries.
+        if child.marks.iter().any(|(_, mark)| mark.code) {
             if child.marks.len() == 1
                 && child.marks[0].0 == (0..child.text.len())
                 && child.marks[0].1.code
             {
-                flush_text(
-                    &mut items,
-                    &mut text,
-                    &mut links,
-                    &mut highlights,
-                    &mut fonts,
-                    &mut segment_state,
-                    segment_base,
-                );
-                let (code_links, code_highlights, code_fonts) = marks_for_node(&child.marks, 0, cx);
-                let code_highlights =
-                    gpui::combine_highlights(std::iter::empty(), code_highlights).collect();
+                acc.flush();
                 child.state.lock().unwrap().set_text(child.text.clone());
-                items.push(InlineFlowItem::Text {
+                acc.items.push(InlineFlowItem::Text {
                     state: child.state.clone(),
                     base: child_start,
-                    text: child.text.clone(),
-                    links: code_links,
-                    highlights: code_highlights,
-                    font_overrides: code_fonts,
-                    code_style: Some(inline_code_style(cx)),
+                    run: code_run(child.text.clone(), &child.marks, cx),
                 });
                 continue;
             }
@@ -1154,72 +1024,37 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
                 let slice = &child.text[start..end];
                 let slice_marks = [(0..slice.len(), mark.clone())];
                 if mark.code {
-                    flush_text(
-                        &mut items,
-                        &mut text,
-                        &mut links,
-                        &mut highlights,
-                        &mut fonts,
-                        &mut segment_state,
-                        segment_base,
-                    );
-                    let (code_links, code_highlights, code_fonts) =
-                        marks_for_node(&slice_marks, 0, cx);
-                    let code_highlights =
-                        gpui::combine_highlights(std::iter::empty(), code_highlights).collect();
+                    acc.flush();
                     let shared: SharedString = slice.to_string().into();
-                    items.push(InlineFlowItem::Text {
+                    acc.items.push(InlineFlowItem::Text {
                         state: InlineState::shared(shared.clone()),
                         base: child_start + start,
-                        text: shared,
-                        links: code_links,
-                        highlights: code_highlights,
-                        font_overrides: code_fonts,
-                        code_style: Some(inline_code_style(cx)),
+                        run: code_run(shared, &slice_marks, cx),
                     });
                 } else {
-                    if text.is_empty() {
-                        segment_state = Some(InlineState::shared(SharedString::default()));
-                        segment_base = child_start + start;
-                    }
-                    let offset = text.len();
-                    text.push_str(slice);
-                    let (node_links, node_highlights, node_fonts) =
-                        marks_for_node(&slice_marks, offset, cx);
-                    extend_links(&mut links, node_links);
-                    highlights = gpui::combine_highlights(highlights, node_highlights).collect();
-                    fonts.extend(node_fonts);
+                    acc.push_run(
+                        child_start + start,
+                        slice,
+                        &slice_marks,
+                        || InlineState::shared(SharedString::default()),
+                        cx,
+                    );
                 }
             }
             continue;
         }
-
-        if text.is_empty() {
-            segment_state = Some(child.state.clone());
-            segment_base = child_start;
-        }
-        let offset = text.len();
-        text.push_str(&child.text);
-        let (node_links, node_highlights, node_fonts) = marks_for_node(&child.marks, offset, cx);
-        extend_links(&mut links, node_links);
-        highlights = gpui::combine_highlights(highlights, node_highlights).collect();
-        fonts.extend(node_fonts);
+        acc.push_run(
+            child_start,
+            &child.text,
+            &child.marks,
+            || child.state.clone(),
+            cx,
+        );
     }
-    flush_text(
-        &mut items,
-        &mut text,
-        &mut links,
-        &mut highlights,
-        &mut fonts,
-        &mut segment_state,
-        segment_base,
-    );
-    items
+    acc.flush();
+    acc.items
 }
 
-/// The id of the element rendering `span` of a block. Parts after the first
-/// are its siblings in the root list, and a shared id would share their
-/// element state.
 fn span_id(path: &str, span: &Range<usize>) -> SharedString {
     if span.start == 0 {
         path.to_string().into()
@@ -1278,7 +1113,7 @@ fn render_list_item(
         ..
     } = item
     else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let mut rows = Vec::new();
     for (ix, child) in children.iter().enumerate() {
@@ -1291,33 +1126,29 @@ fn render_list_item(
         };
         match child {
             BlockNode::Paragraph(_) if ix == 0 => {
-                // The marker shows with the item's first character.
                 let marker_opacity = {
                     let origin = RunOrigin::new(super::selection::render_path(&child_options.path));
                     let fades = state.read(cx).fades(&origin, 1);
                     super::stream_fade::surround_opacity(&fades, 1)
                 };
-                let content = div().flex_1().min_w_0().child(render_block(
-                    child,
-                    child_options,
-                    state,
-                    window,
-                    cx,
-                ));
+                let content =
+                    div()
+                        .grow_min()
+                        .child(render_block(child, child_options, state, window, cx));
                 rows.push(
                     h_flex()
-                        .w_full()
-                        .min_w_0()
+                        .full_min()
                         .items_start()
-                        .when(checked.is_none(), |this| {
-                            this.child(div().flex_none().opacity(marker_opacity).child(
-                                list_item_prefix(
+                        .child_if(checked.is_none(), || {
+                            div()
+                                .flex_none()
+                                .opacity(marker_opacity)
+                                .child(list_item_prefix(
                                     item_ix,
                                     options.ordered,
                                     options.list_start,
                                     options.depth,
-                                ),
-                            ))
+                                ))
                         })
                         .when_some(*checked, |this, checked| {
                             this.child(
@@ -1326,9 +1157,7 @@ fn render_list_item(
                                     .mt(rems(0.35))
                                     .mr_1p5()
                                     .size(rems(0.875))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
+                                    .center()
                                     .rounded(px(3.))
                                     .border_1()
                                     .border_color(cx.theme().primary)
@@ -1361,8 +1190,7 @@ fn render_list_item(
     }
     v_flex()
         .id(options.path.clone())
-        .w_full()
-        .min_w_0()
+        .full_min()
         .when(*spread, |this| this.gap_2())
         .children(rows)
         .into_any_element()
@@ -1391,8 +1219,6 @@ fn cached_highlights(code: &CodeBlock, theme: &HighlightTheme) -> SharedHighligh
         }
         None => {
             let runs = highlight::highlighted(prepared.text.clone(), language, theme);
-            // The shared cache bounds retention; the block's shortcut must
-            // not keep evicted runs alive.
             let held = HeldHighlights::Shared(Arc::downgrade(&runs));
             (runs, held)
         }
@@ -1401,8 +1227,6 @@ fn cached_highlights(code: &CodeBlock, theme: &HighlightTheme) -> SharedHighligh
     runs
 }
 
-/// The lines `span` of `code` as it was written: a line longer than the
-/// block is not broken, and the block scrolls sideways to it.
 fn render_code_lines(
     code: &CodeBlock,
     span: Range<usize>,
@@ -1411,7 +1235,7 @@ fn render_code_lines(
     cx: &mut App,
 ) -> AnyElement {
     let scroll = view.read(cx).code_scroll(path);
-    let viewport_id = SharedString::from(format!("{path}-lines@{}", span.start));
+    let viewport_id = ss!("{path}-lines@{}", span.start);
     let path = super::selection::render_path(path);
     let prepared = code.prepared();
     let highlighted = cached_highlights(code, &cx.theme().highlight_theme);
@@ -1431,7 +1255,7 @@ fn render_code_lines(
                 Inline::new(ix, view.clone(), line_state, Vec::new(), runs, Vec::new())
                     .origin(Some(RunOrigin::new(path.clone()).line(ix as u32))),
             )
-            .debug_selector(move || format!("markdown-code-line-{ix}"));
+            .dbg(format!("markdown-code-line-{ix}"));
         rendered_lines.push(line);
     }
     let lines = v_flex()
@@ -1456,8 +1280,6 @@ fn render_code_lines(
         .into_any_element()
 }
 
-// Cold outer-list measurement never paints; use GPUI's multiline text layout
-// without allocating selection state for every offscreen code line.
 struct CodeSliceMeasure {
     measurement: Rc<RefCell<CodeMeasurement>>,
     code: CodeBlock,
@@ -1467,14 +1289,7 @@ struct CodeSliceMeasure {
 }
 
 impl Element for CodeSliceMeasure {
-    type RequestLayoutState = AnyElement;
-    type PrepaintState = ();
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(AnyElement, ());
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1508,9 +1323,6 @@ impl Element for CodeSliceMeasure {
         };
         let layout = content.request_layout(window, cx);
         if let Some((text_layout, source_bytes)) = text_layout {
-            // GPUI retains shaped lines while a TextLayout owns them. Cold
-            // measurement nodes disappear on warm frames; keep one generation
-            // alive so the next append can reuse unchanged line shapes.
             let mut measurement = self.measurement.borrow_mut();
             measurement.source_bytes = measurement.source_bytes.saturating_add(source_bytes);
             measurement.logical_lines = measurement.logical_lines.saturating_add(self.span.len());
@@ -1547,8 +1359,6 @@ impl Element for CodeSliceMeasure {
     }
 }
 
-/// The lines `span` of `code`: laid out as one text while the document
-/// measures a block it never paints, and as selectable lines otherwise.
 fn code_lines(
     code: &CodeBlock,
     span: Range<usize>,
@@ -1560,7 +1370,7 @@ fn code_lines(
         Some(measurement) => div()
             .w_full()
             .whitespace_nowrap()
-            .font_family(cx.theme().mono_font_family.clone())
+            .mono(cx)
             .text_size(cx.theme().tokens.typography.mono_md.size)
             .child(CodeSliceMeasure {
                 measurement: measurement.clone(),
@@ -1600,9 +1410,6 @@ fn render_code_block(
     let (first, last) = (span.start == 0, span.end == prepared.lines.len());
     let lines = code_lines(code, span.clone(), options, view, cx);
     let radius = px(CODE_BLOCK_RADIUS);
-    // The whole fence, not the painted span: a long block is split across
-    // list items and the menu copies the code a reader sees as one block,
-    // with the line endings it was written with, less the fence's last.
     let source = &code.code;
     let whole_code: SharedString = source
         .strip_suffix('\n')
@@ -1613,7 +1420,6 @@ fn render_code_block(
         .into();
     let context_view = view.clone();
     let is_math = super::math::is_math(code.lang.as_deref());
-    // One button per fence, on the item that paints its first line.
     let copy = (first && !is_math).then(|| {
         let copied = view.read(cx).copied.is(&options.path);
         let compact = crate::window_seam::window_is_compact(window, cx);
@@ -1641,23 +1447,23 @@ fn render_code_block(
             .bg(cx.theme().tokens.colors.muted)
             .child(button);
         let path = options.path.clone();
-        corner.debug_selector(move || format!("markdown-code-copy-{path}"))
+        corner.dbg(format!("markdown-code-copy-{path}"))
     });
     let content = div()
         .id(span_id(&options.path, &span))
         .when(last && !options.is_last, |block| block.pb(BLOCK_GAP))
-        // A formula's source view takes the formula's menu from its block.
         .when(!is_math, |block| {
-            block.on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                context_view.update(cx, |state, cx| {
+            block.on_mouse_down(
+                MouseButton::Right,
+                update_cb!(context_view => |state, cx| {
                     state.set_pending_context(
                         Some(PendingContextTarget::CodeBlock(whole_code.to_string())),
                         cx,
                     )
-                });
-            })
+                }),
+            )
         })
-        .child(
+        .child(kids!(
             div()
                 .px(px(CODE_BLOCK_PADDING))
                 .when(first, |block| {
@@ -1667,10 +1473,10 @@ fn render_code_block(
                     block.pb(px(CODE_BLOCK_PADDING)).rounded_b(radius)
                 })
                 .bg(cx.theme().tokens.colors.muted)
-                .relative()
-                .child(lines)
-                .children(copy),
-        )
+                .relative(),
+            lines,
+            ..copy
+        ))
         .into_any_element();
     if is_math {
         super::math::block(
@@ -1702,10 +1508,6 @@ fn render_table(
 }
 
 fn table_track_width(column_widths: &[f32]) -> f32 {
-    // Column widths cover text and horizontal cell padding. GPUI lays each
-    // vertical separator outside that flex basis, while the track's border-box
-    // consumes its two outer borders. Include both so the tracked child bounds
-    // contain every painted cell: N - 1 separators plus 2 outer borders.
     column_widths.iter().sum::<f32>()
         + TABLE_BORDER_PX * (column_widths.len().saturating_sub(1).saturating_add(2) as f32)
 }
@@ -1803,9 +1605,7 @@ fn render_scroll_table(
                             view,
                             cx,
                         ))
-                        .debug_selector(move || {
-                            format!("markdown-table-cell-content-{row_ix}-{ix}")
-                        });
+                        .dbg(format!("markdown-table-cell-content-{row_ix}-{ix}"));
                     div()
                         .id(("table-cell", ix))
                         .flex_basis(px(width))
@@ -1842,7 +1642,7 @@ fn render_scroll_table(
         .pb(if options.is_last { px(0.) } else { BLOCK_GAP })
         .child(
             div()
-                .id(SharedString::from(format!("{}-viewport", options.path)))
+                .id(ss!("{}-viewport", options.path))
                 .w_full()
                 .overflow_x_scroll_area()
                 .child(track),

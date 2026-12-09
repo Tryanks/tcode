@@ -1,32 +1,16 @@
-//! The TCP listeners on this machine held by the user's own processes.
-//!
-//! Only listeners a local page can reach are read: those bound to loopback
-//! or to every interface. Processes of other users, and system executables
-//! running for the user (macOS's AirPlay receiver in Control Center, a Linux
-//! desktop's `libexec` daemons, Windows services), are left out. Each read is
-//! one pass over the operating system's tables through its own API; nothing
-//! here spawns a process or connects to a port.
-
 use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-/// One process listening on one port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listener {
     pub port: u16,
     pub pid: u32,
-    /// The executable's file name (without `.exe` on Windows).
     pub process: String,
-    /// The process's working directory, where the platform tells it cheaply
-    /// (macOS and Linux).
     pub cwd: Option<PathBuf>,
-    /// When the process started, comparable only between the listeners of
-    /// one read: a later start is greater.
     pub started: Option<u64>,
 }
 
-/// Read the listeners now, each port once per process.
 pub fn listeners() -> io::Result<Vec<Listener>> {
     let mut listeners = platform::scan()?;
     listeners.sort_by_key(|listener| (listener.port, listener.pid));
@@ -34,7 +18,6 @@ pub fn listeners() -> io::Result<Vec<Listener>> {
     Ok(listeners)
 }
 
-/// Whether a page on this machine reaches a listener bound to `ip`.
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "linux", target_os = "windows")),
     allow(dead_code)
@@ -49,8 +32,6 @@ fn reachable(ip: IpAddr) -> bool {
     }
 }
 
-/// Whether `executable` is part of the operating system rather than
-/// something the user runs.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn is_system(executable: &Path) -> bool {
     executable.starts_with("/System")
@@ -77,9 +58,6 @@ fn file_name(executable: &Path) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    //! libproc: every pid, each one's descriptors, and each socket's TCP
-    //! state. libc declares the calls and the process structures but not the
-    //! socket ones, which are laid out here as `<sys/proc_info.h>` has them.
     use super::*;
     use std::ffi::{CStr, c_int, c_void};
     use std::mem::{size_of, zeroed};
@@ -142,7 +120,6 @@ mod platform {
         tcpsi_tp: u64,
     }
 
-    /// `soi_proto`, whose largest member (`un_sockinfo`) is 528 bytes.
     #[repr(C)]
     union SocketProto {
         pri_tcp: std::mem::ManuallyDrop<TcpSockInfo>,
@@ -232,7 +209,6 @@ mod platform {
         if count <= 0 {
             return Err(io::Error::last_os_error());
         }
-        // Room for processes started between the two calls.
         let mut pids = vec![0 as c_int; count as usize + 64];
         // SAFETY: the buffer holds `pids.len()` pids, and its size is given in bytes.
         let filled = unsafe {
@@ -367,8 +343,6 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    //! procfs: the listening sockets in `/proc/net/tcp{,6}`, owned by the
-    //! user, matched to processes by their descriptors' socket inodes.
     use super::*;
     use std::collections::HashMap;
     use std::fs;
@@ -383,7 +357,6 @@ mod platform {
         for (table, v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
             let text = match fs::read_to_string(table) {
                 Ok(text) => text,
-                // A kernel without IPv6 has no tcp6 table.
                 Err(_) if v6 => continue,
                 Err(error) => return Err(error),
             };
@@ -401,7 +374,6 @@ mod platform {
             let Some(pid) = entry.file_name().to_str().and_then(|pid| pid.parse().ok()) else {
                 continue;
             };
-            // Another user's descriptors are unreadable.
             let Ok(fds) = fs::read_dir(entry.path().join("fd")) else {
                 continue;
             };
@@ -443,17 +415,13 @@ mod platform {
         Ok(found)
     }
 
-    /// One row of a `/proc/net/tcp` table: its socket inode and port, when
-    /// it is the user's, listening where a local page reaches it.
     fn listening_socket(line: &str, v6: bool, uid: u32) -> Option<(u64, u16)> {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        // sl local_address rem_address st tx:rx tr:when retrnsmt uid timeout inode
         if fields.len() < 10 || fields[3] != LISTEN || fields[7].parse::<u32>().ok()? != uid {
             return None;
         }
         let (address, port) = fields[1].split_once(':')?;
         let port = u16::from_str_radix(port, 16).ok()?;
-        // Each 32-bit word of the address is printed as the host reads it.
         let words = (0..address.len() / 8)
             .map(|word| u32::from_str_radix(address.get(word * 8..word * 8 + 8)?, 16).ok())
             .collect::<Option<Vec<u32>>>()?;
@@ -467,11 +435,8 @@ mod platform {
         reachable(ip).then_some((inode, port))
     }
 
-    /// The process's start, in clock ticks since boot (`stat`'s 22nd field).
     fn start_ticks(process: &Path) -> Option<u64> {
         let stat = fs::read_to_string(process.join("stat")).ok()?;
-        // The name in parentheses may hold spaces; the fields after it start
-        // at the third.
         let rest = &stat[stat.rfind(')')? + 1..];
         rest.split_whitespace().nth(19)?.parse().ok()
     }
@@ -479,9 +444,6 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    //! IP Helper's TCP listener tables with their owning pids. Listeners of
-    //! another logon session — services run in session 0 — and executables
-    //! under the Windows directory are the system's.
     use super::*;
     use std::mem::{offset_of, size_of};
     use std::net::{Ipv4Addr, Ipv6Addr};
@@ -547,7 +509,6 @@ mod platform {
         Ok(found)
     }
 
-    /// The port in a row's `dwLocalPort`: network byte order in its low 16 bits.
     fn port(raw: u32) -> u16 {
         u16::from_be(raw as u16)
     }
@@ -579,7 +540,6 @@ mod platform {
         }
     }
 
-    /// The rows of a `MIB_TCP*TABLE_OWNER_PID` in `table`, whose rows start at `offset`.
     fn rows<Row: Copy>(table: &[u64], offset: usize) -> Vec<Row> {
         let bytes = size_of_val(table);
         // SAFETY: the table starts with its row count.
@@ -601,7 +561,6 @@ mod platform {
             .map(|()| session)
     }
 
-    /// The process's executable and when it started.
     fn image(pid: u32) -> Option<(PathBuf, Option<u64>)> {
         // SAFETY: the handle is closed below.
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
@@ -643,7 +602,6 @@ mod platform {
 mod platform {
     use super::*;
 
-    /// A phone or the browser is never a host.
     pub(super) fn scan() -> io::Result<Vec<Listener>> {
         Ok(Vec::new())
     }
@@ -677,7 +635,6 @@ mod tests {
         .into_owned();
         for address in ["127.0.0.1:0", "0.0.0.0:0", "[::1]:0"] {
             let Ok(socket) = TcpListener::bind(address) else {
-                // A machine without IPv6 loopback has no [::1].
                 assert_eq!(address, "[::1]:0");
                 continue;
             };
@@ -707,7 +664,6 @@ mod tests {
             .map(|address| address.ip())
             .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
         else {
-            // No outside interface to bind to.
             return;
         };
         let socket = TcpListener::bind((outside, 0)).unwrap();

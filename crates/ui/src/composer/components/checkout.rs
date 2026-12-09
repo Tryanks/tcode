@@ -1,19 +1,11 @@
 use super::super::*;
 
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Where the checkout row stands, which is the way its pickers open.
 #[derive(Clone, Copy)]
 pub(crate) enum CheckoutRowAt {
-    /// Under the composer's card, at the foot of the thread: they open upward.
     ComposerFoot,
-    /// At the head of a compact window's Panels page: they open downward.
     PanelsHead,
 }
 
-/// The thread's workspace on the left and its branch on the right, each a
-/// picker where it can be changed.
 pub(crate) fn checkout_row(
     store: &Entity<WorkspaceStore>,
     session_id: Option<&str>,
@@ -30,48 +22,44 @@ pub(crate) fn checkout_row(
     let worktree_base = checkout.worktree_base;
     let worktree = checkout.worktree;
     let muted = cx.theme().muted_foreground;
-    // In worktree draft mode the right-hand picker chooses the *base* branch
-    // (its current value is the chosen base, defaulting to the live branch).
     let picker_current = worktree_base.clone().unwrap_or_else(|| branch.clone());
     let worktree_mode = worktree_base.is_some();
     let picker_label = if worktree_mode {
-        crate::tr!(
+        tr!(
             "composer.worktree_base_named",
             branch = picker_current.as_str()
         )
     } else {
-        crate::tr!("composer.branch_named", branch = picker_current.as_str())
+        tr!("composer.branch_named", branch = picker_current.as_str())
     }
     .into_owned();
 
-    // A machine that lets this device only view it shows the branch, and
-    // switches none.
     let right: AnyElement = if store.read(cx).view_only() {
-        h_flex()
-            .min_w_0()
-            .gap_1p5()
-            .items_center()
-            .text_color(muted)
-            .child(Icon::empty().path("icons/git-branch.svg"))
-            .child(fading(picker_current.clone()))
-            .into_any_element()
+        kids!(
+            h_flex()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .text_color(muted),
+            Icon::empty().path("icons/git-branch.svg"),
+            fading(picker_current.clone())
+        )
+        .into_any_element()
     } else if checkout_blocked {
         Button::new("branch-picker")
-            .ghost()
-            .outline()
-            .compact()
+            .ghost_outline_compact()
             .disabled(true)
             .aria_label(picker_label)
-            .tooltip(crate::tr!("composer.wait_turn"))
-            .child(
+            .tooltip(tr!("composer.wait_turn"))
+            .child(kids!(
                 h_flex()
                     .min_w_0()
                     .gap_1p5()
                     .items_center()
-                    .text_color(muted)
-                    .child(Icon::empty().path("icons/git-branch.svg"))
-                    .child(fading(picker_current.clone())),
-            )
+                    .text_color(muted),
+                Icon::empty().path("icons/git-branch.svg"),
+                fading(picker_current.clone())
+            ))
             .into_any_element()
     } else {
         let store_open = store.clone();
@@ -80,20 +68,18 @@ pub(crate) fn checkout_row(
         let session_id = session_id.map(str::to_string);
         let current: Rc<str> = picker_current.as_str().into();
         let trigger = Button::new("branch-picker")
-            .ghost()
-            .outline()
-            .compact()
+            .ghost_outline_compact()
             .aria_label(picker_label)
-            .child(
+            .child(kids!(
                 h_flex()
                     .min_w_0()
                     .gap_1p5()
                     .items_center()
-                    .text_color(muted)
-                    .child(Icon::empty().path("icons/git-branch.svg"))
-                    .child(fading(picker_current.clone()))
-                    .child(Icon::new(IconName::ChevronDown)),
-            );
+                    .text_color(muted),
+                Icon::empty().path("icons/git-branch.svg"),
+                fading(picker_current.clone()),
+                Icon::new(IconName::ChevronDown)
+            ));
         crate::material::overlay_popover("branch-popover", cx)
             .anchor(match at {
                 CheckoutRowAt::ComposerFoot => Anchor::BottomRight,
@@ -114,7 +100,6 @@ pub(crate) fn checkout_row(
                     .max_h(px(280.))
                     .pt_1()
                     .px_1()
-                    // The last branch row carries its gap.
                     .pb(if branches.is_empty() {
                         spacing.xs
                     } else {
@@ -122,24 +107,25 @@ pub(crate) fn checkout_row(
                     })
                     .gap_0p5();
                 if worktree_mode {
-                    col = col.child(div().flex_none().px_2().py_1().text_caption(cx).child(
-                        crate::widgets::fade_text(crate::tr!("composer.worktree_base")),
-                    ));
+                    col = col.child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .text_caption(cx)
+                            .child(fade_text(tr!("composer.worktree_base"))),
+                    );
                 }
-                // "Loading…" gives way to the branches, fading out under
-                // them.
-                let fade = crate::motion::CrossFade::new(
+                let fade = crate::motion::CrossFade::binary(
                     "branch-states",
-                    usize::from(!branches.is_empty()),
-                    2,
-                    CHANGE,
+                    !branches.is_empty(),
                     window,
                     cx,
                 );
                 let loading = fade.shows(0).then(|| {
                     (
                         0,
-                        crate::material::empty_row(crate::tr!("composer.loading"), cx)
+                        crate::material::empty_row(tr!("composer.loading"), cx)
                             .flex_none()
                             .into_any_element(),
                     )
@@ -216,21 +202,19 @@ pub(crate) fn checkout_row(
         cx,
     );
 
-    // Each side gives way as the column narrows, its name fading; a
-    // button keeps its own width in a row, so each is boxed.
-    h_flex()
-        .w_full()
-        .gap_2()
-        .items_center()
-        .justify_between()
-        .text_secondary(compact, cx)
-        .child(div().min_w_0().child(left))
-        .child(div().min_w_0().child(right))
-        .into_any_element()
+    kids!(
+        h_flex()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .justify_between()
+            .text_secondary(compact, cx),
+        div().min_w_0().child(left),
+        div().min_w_0().child(right)
+    )
+    .into_any_element()
 }
 
-/// The left-hand workspace chip: a draft can pick current checkout vs a new
-/// dedicated worktree; a started session shows its locked workspace.
 #[allow(clippy::too_many_arguments)]
 fn workspace_chip(
     store: &Entity<WorkspaceStore>,
@@ -246,38 +230,35 @@ fn workspace_chip(
     let muted = cx.theme().muted_foreground;
     let worktree_selected = worktree_mode || has_worktree;
     let label = if worktree_selected {
-        crate::tr!("composer.new_worktree")
+        tr!("composer.new_worktree")
     } else {
-        crate::tr!("composer.local_checkout")
+        tr!("composer.local_checkout")
     };
 
     if !is_draft {
-        return h_flex()
-            .gap_1p5()
-            .items_center()
-            .text_color(muted)
-            .child(Icon::empty().path("icons/folder-closed.svg"))
-            .child(fading(label))
-            .into_any_element();
+        return kids!(
+            h_flex().gap_1p5().items_center().text_color(muted),
+            Icon::empty().path("icons/folder-closed.svg"),
+            fading(label)
+        )
+        .into_any_element();
     }
 
     let store_content = store.clone();
     let session_id = session_id.map(str::to_string);
     let base_default = base_default.to_string();
     let trigger = Button::new("workspace-picker")
-        .ghost()
-        .outline()
-        .compact()
-        .child(
+        .ghost_outline_compact()
+        .child(kids!(
             h_flex()
                 .min_w_0()
                 .gap_1p5()
                 .items_center()
-                .text_color(muted)
-                .child(Icon::empty().path("icons/folder-closed.svg"))
-                .child(fading(label))
-                .child(Icon::new(IconName::ChevronDown)),
-        );
+                .text_color(muted),
+            Icon::empty().path("icons/folder-closed.svg"),
+            fading(label),
+            Icon::new(IconName::ChevronDown)
+        ));
     crate::material::overlay_popover("workspace-popover", cx)
         .anchor(match at {
             CheckoutRowAt::ComposerFoot => Anchor::BottomLeft,
@@ -297,36 +278,21 @@ fn workspace_chip(
                                  selected: bool,
                                  cx: &mut Context<PopoverState>|
              -> gpui::Div {
-                crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+                kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
                     .w_full()
                     .items_center()
                     .cursor_pointer()
-                    .text_body(compact, cx)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(label)),
-                    )
-                    .when(selected, |this| {
-                        this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
-                    })
+                    .text_body(compact, cx), fade_flex(label), if selected => Icon::new(IconName::Check).text_color(cx.theme().primary))
             };
-            v_flex()
+            kids!(v_flex()
                 .w(px(200.))
                 .p_1()
-                .gap_0p5()
-                .child(
-                    div()
+                .gap_0p5(), div()
                         .px_2()
                         .py_1()
                         .text_caption(cx)
-                        .child(crate::widgets::fade_text(crate::tr!("composer.workspace"))),
-                )
-                .child(
-                    workspace_row(
-                        crate::tr!("composer.local_checkout").into_owned().into(),
+                        .child(fade_text(tr!("composer.workspace"))), workspace_row(
+                        tr!("composer.local_checkout").into(),
                         !worktree_selected,
                         cx,
                     )
@@ -339,37 +305,25 @@ fn workspace_chip(
                             );
                         });
                         pop_local.update(cx, |st, cx| st.dismiss(window, cx));
-                    }),
-                )
-                .child(
-                    workspace_row(
-                        crate::tr!("composer.new_worktree").into_owned().into(),
-                        worktree_selected,
-                        cx,
-                    )
-                    .id("workspace-worktree")
-                    .on_click(move |_, window, cx| {
-                        let base = base.clone();
-                        store_worktree.update(cx, |store, _cx| {
-                            store.set_draft_workspace_for(
-                                worktree_session.clone().unwrap_or_default(),
-                                WorkspaceMode::NewWorktree { base },
-                            );
-                        });
-                        pop_worktree.update(cx, |st, cx| st.dismiss(window, cx));
-                    }),
-                )
+                    }), workspace_row(tr!("composer.new_worktree").into(), worktree_selected, cx)
+                        .id("workspace-worktree")
+                        .on_click(move |_, window, cx| {
+                            let base = base.clone();
+                            store_worktree.update(cx, |store, _cx| {
+                                store.set_draft_workspace_for(
+                                    worktree_session.clone().unwrap_or_default(),
+                                    WorkspaceMode::NewWorktree { base },
+                                );
+                            });
+                            pop_worktree.update(cx, |st, cx| st.dismiss(window, cx));
+                        }))
                 .into_any_element()
         })
         .into_any_element()
 }
 
-/// A label that fades out at its end when its side of the bar is narrow.
 fn fading(label: impl Into<gpui::SharedString>) -> gpui::Div {
-    div()
-        .min_w_0()
-        .overflow_hidden()
-        .child(crate::widgets::fade_text(label))
+    fade_box(label)
 }
 
 fn branch_row(
@@ -379,28 +333,18 @@ fn branch_row(
     compact: bool,
     on_pick: impl Fn(String, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> AnyElement {
+) -> gpui::AnyElement {
     let branch_name = name.to_string();
     div()
         .pb_0p5()
         .child(
-            crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+            kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
                 .id(("branch-row", index))
                 .flex_none()
                 .w_full()
                 .items_center()
                 .cursor_pointer()
-                .text_body(compact, cx)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(name.to_string())),
-                )
-                .when(is_current, |this| {
-                    this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
-                })
+                .text_body(compact, cx), fade_flex(name.to_string()), if is_current => Icon::new(IconName::Check).text_color(cx.theme().primary))
                 .on_click(move |_, window, cx| on_pick(branch_name.clone(), window, cx)),
         )
         .into_any_element()

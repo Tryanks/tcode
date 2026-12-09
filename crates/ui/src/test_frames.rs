@@ -1,15 +1,13 @@
-//! Frames for headless window tests, delivered as a display delivers them.
-
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::VisualTestContext;
+use gpui::{
+    Edges, GestureTuning, Modifiers, Point, TouchEvent, TouchId, TouchPhase, VisualTestContext,
+    size,
+};
 
-/// The spacing of a display's frames.
 const FRAME: Duration = Duration::from_millis(16);
 
-/// Draws one full frame. A frame that reuses any view keeps every debug
-/// bound of the previous one, so an element no longer painted would still
-/// be found.
 pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -18,23 +16,6 @@ pub(crate) fn draw(cx: &mut VisualTestContext) {
     });
 }
 
-/// Draws a full frame, then delivers every frame the window asks for, one
-/// display frame apart, until it asks for none: the layout the app shows
-/// once its motion has come to rest.
-///
-/// A frame advances the executor's clock, which Tcode's motion reads. Some
-/// of gpui-fast's and gpui-base's time reads the wall clock instead
-/// (`Instant::now()`), which these frames do not move: gpui-fast holds hover
-/// still for 100 ms of wall time after a wheel (`hover_freeze.rs`), however
-/// many frames that is; its touch recognizer sees a finger's reports at
-/// almost one instant (`gestures.rs`); and gpui-base's `Scrollbar`, which
-/// its inputs draw, fades for 200 ms of wall time (`scrollbar.rs`,
-/// prepaint), however many frames that is.
-///
-/// A spinner or a running turn's working indicator repeats for as long as
-/// what it shows runs, so a window showing one never comes to rest, and this
-/// does not return; a test that holds a turn, a command or a page in flight
-/// reduces motion, under which they rest.
 pub(crate) fn draw_settled(cx: &mut VisualTestContext) {
     draw(cx);
     loop {
@@ -46,12 +27,104 @@ pub(crate) fn draw_settled(cx: &mut VisualTestContext) {
     }
 }
 
-/// Occlude a test window the way a phone would: the visual viewport shrinks
-/// to the viewport minus `insets`. GPUI's test window exposes only the visual
-/// viewport to tests, and [`gpui::Window::fully_visible_bounds`] intersects it with
-/// the safe area exactly as it does for native insets, so this drives every
-/// seam consumer through the same path. Pass zero edges to clear it.
-pub(crate) fn occlude(cx: &mut VisualTestContext, insets: gpui::Edges<gpui::Pixels>) {
+pub(crate) fn click_draw(cx: &mut VisualTestContext, selector: &'static str) {
+    let center = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(center, Modifiers::default());
+    draw(cx);
+}
+
+pub(crate) fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let center = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(center, Modifiers::default());
+    draw_settled(cx);
+}
+
+pub(crate) fn touch(
+    cx: &mut VisualTestContext,
+    id: u64,
+    phase: TouchPhase,
+    position: Point<Pixels>,
+) {
+    cx.simulate_event(TouchEvent {
+        id: TouchId(id),
+        phase,
+        position,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx);
+}
+
+pub(crate) fn tap(cx: &mut VisualTestContext, id: u64, pos: Point<Pixels>) {
+    touch(cx, id, TouchPhase::Started, pos);
+    touch(cx, id, TouchPhase::Ended, pos);
+}
+
+pub(crate) fn long_press(cx: &mut VisualTestContext, selector: &'static str) {
+    let center = cx.debug_bounds(selector).expect(selector).center();
+    touch(cx, 1, TouchPhase::Started, center);
+    cx.executor()
+        .advance_clock(GestureTuning::default().long_press_duration + Duration::from_millis(1));
+    draw(cx);
+    touch(cx, 1, TouchPhase::Ended, center);
+}
+
+pub(crate) fn assert_shown(cx: &mut VisualTestContext, selectors: &[&'static str]) {
+    for selector in selectors {
+        assert!(cx.debug_bounds(selector).is_some(), "expected `{selector}`");
+    }
+}
+
+pub(crate) fn resize(cx: &mut VisualTestContext, width: f32, height: f32) {
+    cx.simulate_resize(size(px(width), px(height)));
+    draw(cx);
+}
+
+pub(crate) fn resize_phone(cx: &mut VisualTestContext) {
+    resize(cx, 393., 852.);
+}
+
+pub(crate) const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+
+pub(crate) struct EmptyRoot;
+
+impl Render for EmptyRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full()
+    }
+}
+
+pub(crate) fn draw_ticks(cx: &mut VisualTestContext, ticks: usize) {
+    for _ in 0..ticks {
+        draw(cx);
+    }
+}
+
+pub(crate) fn click_settled(cx: &mut VisualTestContext, selector: &'static str) {
+    click_draw(cx, selector);
+    draw_settled(cx);
+}
+
+pub(crate) fn long_press_at(cx: &mut VisualTestContext, position: Point<Pixels>) {
+    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+        cx.simulate_event(gpui::LongPressEvent {
+            phase,
+            start_position: position,
+            position,
+        });
+        draw(cx);
+    }
+}
+
+pub(crate) fn resize_desktop(cx: &mut VisualTestContext) {
+    resize(cx, 1200., 800.);
+}
+
+pub(crate) fn occlude(cx: &mut VisualTestContext, insets: Edges<Pixels>) {
     let (handle, viewport) =
         cx.update(|window, _| (window.window_handle(), window.viewport_size()));
     cx.simulate_window_visual_viewport_change(

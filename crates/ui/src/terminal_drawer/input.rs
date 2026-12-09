@@ -134,28 +134,18 @@ pub(super) fn terminal_clipboard_shortcut(
     modifiers: gpui::Modifiers,
     use_platform_modifier: bool,
 ) -> Option<ClipboardShortcut> {
-    let expected_modifiers = if use_platform_modifier {
-        modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && !modifiers.shift
-            && !modifiers.function
+    let chord = if use_platform_modifier {
+        modifiers.platform && !modifiers.control && !modifiers.shift
     } else {
-        modifiers.control
-            && modifiers.shift
-            && !modifiers.platform
-            && !modifiers.alt
-            && !modifiers.function
+        modifiers.control && modifiers.shift && !modifiers.platform
     };
-    if !expected_modifiers {
+    if !chord || modifiers.alt || modifiers.function {
         return None;
     }
-    if key.eq_ignore_ascii_case("c") {
-        Some(ClipboardShortcut::Copy)
-    } else if key.eq_ignore_ascii_case("v") {
-        Some(ClipboardShortcut::Paste)
-    } else {
-        None
+    match key.to_ascii_lowercase().as_str() {
+        "c" => Some(ClipboardShortcut::Copy),
+        "v" => Some(ClipboardShortcut::Paste),
+        _ => None,
     }
 }
 

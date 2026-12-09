@@ -13,7 +13,6 @@ pub fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
-    // Metadata can become stale while the file is read.
     file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(too_large());
@@ -21,29 +20,20 @@ pub fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Return the directory used to persist attachments for a session.
 pub fn attachment_dir(data_root: &Path, session_id: &str) -> PathBuf {
     attachments_root(data_root).join(session_id)
 }
 
-/// Where a thread's record of what its sessions wrote, as their agent
-/// reported it, is kept ([`agent::write_journal`]): in Tcode's data, never the
-/// workspace.
 pub fn write_journal_dir(data_root: &Path, session_id: &str) -> PathBuf {
     data_root.join("write-journals").join(session_id)
 }
 
-/// The directory every session's attachment directory lives under; a client
-/// may only save attachments below it.
 pub fn attachments_root(data_root: &Path) -> PathBuf {
     data_root.join("attachments")
 }
 
-/// The folder under a day's scratch directory that holds uploaded files.
 const UPLOADS_DIR: &str = "uploads";
 
-/// A client's file name as one safe path component; the client's own folders
-/// mean nothing on the host.
 fn upload_file_name(name: &str) -> String {
     let name: String = name
         .rsplit(['/', '\\'])
@@ -58,7 +48,6 @@ fn upload_file_name(name: &str) -> String {
     if name.is_empty() || name == "." || name == ".." {
         return "file".to_string();
     }
-    // Most filesystems stop at 255 bytes; the tail carries the extension.
     let mut start = name.len().saturating_sub(MAX_UPLOAD_NAME_BYTES);
     while !name.is_char_boundary(start) {
         start += 1;
@@ -68,9 +57,6 @@ fn upload_file_name(name: &str) -> String {
 
 const MAX_UPLOAD_NAME_BYTES: usize = 200;
 
-/// Write `bytes` at `offset` of a reserved upload, returning its new length.
-/// Only the next bytes in order are taken, so a chunk can never overwrite or
-/// leave a hole in what already arrived.
 pub fn append_upload(path: &Path, offset: u64, bytes: &[u8]) -> io::Result<u64> {
     let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
     let length = file.metadata()?.len();
@@ -84,7 +70,6 @@ pub fn append_upload(path: &Path, offset: u64, bytes: &[u8]) -> io::Result<u64> 
     Ok(length + bytes.len() as u64)
 }
 
-/// Remove a reserved upload and the folder made for it.
 pub fn discard_upload(path: &Path) -> io::Result<()> {
     let folder = path
         .parent()
@@ -108,9 +93,6 @@ impl Default for UserDirectories {
 }
 
 impl UserDirectories {
-    /// The folders directly inside `path` on this machine, for picking a
-    /// project root: a host path as [`Self::resolve_host_path`] reads it, an
-    /// empty one being the home itself.
     pub fn browse_directories(&self, path: &str) -> io::Result<tcode_protocol::DirectoryListing> {
         let path = match path.trim() {
             "" => "~",
@@ -125,7 +107,6 @@ impl UserDirectories {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            // A link counts as the folder it leads to.
             let is_dir = kind.is_dir()
                 || (kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()));
             if is_dir {
@@ -141,9 +122,6 @@ impl UserDirectories {
         })
     }
 
-    /// `path` as this machine names it: a leading `~` component is the home;
-    /// anything else must be absolute. `..` and `.` are folded away without
-    /// following links, so the path keeps the shape the user typed.
     pub fn resolve_host_path(&self, path: &Path) -> io::Result<PathBuf> {
         let expanded = match path.strip_prefix("~") {
             Ok(rest) => self
@@ -177,8 +155,6 @@ impl UserDirectories {
         Ok(normal)
     }
 
-    /// Create the folder `name` inside `parent` (Settings' new-project folder,
-    /// `~` standing for the home) for a new project.
     pub fn new_project_root(&self, parent: &str, name: &str) -> std::io::Result<PathBuf> {
         let name = name.trim();
         if name.is_empty()
@@ -212,7 +188,6 @@ impl UserDirectories {
         Ok(documents.join("Tcode"))
     }
 
-    /// The scratch root and its folder for `today`, the host's local date.
     pub fn scratch_directory(
         &self,
         today: chrono::NaiveDate,
@@ -223,9 +198,6 @@ impl UserDirectories {
         Ok((root, daily))
     }
 
-    /// Reserve an empty host file for an upload to `session_id`, in today's
-    /// scratch directory, which is also where quick threads work. Every
-    /// upload has a folder of its own so it keeps the name the user gave it.
     pub fn reserve_upload(
         &self,
         session_id: &str,
@@ -243,7 +215,6 @@ impl UserDirectories {
         Ok(path)
     }
 
-    /// Whether `path` is a file [`Self::reserve_upload`] made for `session_id`.
     pub fn is_upload_of(&self, session_id: &str, path: &Path) -> bool {
         let Ok(root) = self.scratch_root() else {
             return false;
@@ -264,8 +235,6 @@ impl UserDirectories {
         )
     }
 
-    /// Remove every day's uploads of `session_ids`. The day folders stay:
-    /// quick threads work in them.
     pub fn remove_thread_uploads(&self, session_ids: &[String]) -> io::Result<()> {
         let root = self.scratch_root()?;
         let days = match std::fs::read_dir(&root) {
@@ -286,7 +255,6 @@ impl UserDirectories {
                     Err(error) => return Err(error),
                 }
             }
-            // Fails while another thread still has uploads here.
             let _ = std::fs::remove_dir(&uploads);
         }
         Ok(())
@@ -306,9 +274,6 @@ fn create_directory(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// Add Project's folder list: `~` is this host's home, `..` folds without
-    /// following links, only folders are listed (a link to one included, in
-    /// name order ignoring case), and a path the host cannot place is refused.
     #[test]
     fn browsing_lists_the_folders_of_a_host_directory() {
         let home = std::env::temp_dir().join(format!("tcode-browse-{}", uuid::Uuid::new_v4()));

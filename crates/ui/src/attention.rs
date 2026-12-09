@@ -1,32 +1,17 @@
-//! Drawing the user back to Tcode when a thread starts waiting on a Harness
-//! approval while no Tcode window is active. The window system is asked for
-//! attention: the Dock icon bounces once on macOS, the taskbar button flashes
-//! on Windows until the window comes to the front, and an X11 window is
-//! marked urgent. Activating the app brings the window, so nothing is
-//! clicked. Where this device turned system notifications on, the thread is
-//! also posted to the operating system's notification center: a click opens
-//! it, and the notification is taken back once the thread stops waiting.
-
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    App, Entity, Global, SharedString, SystemNotification, SystemNotificationResponse, WeakEntity,
-    Window,
-};
+use gpui::{Global, SystemNotification, SystemNotificationResponse, WeakEntity};
 
 use crate::device::DevicePreferences;
 use crate::store::WorkspaceStore;
 
-/// The threads one window's host has waiting on an approval.
 #[derive(Default)]
 pub(crate) struct ApprovalAttention {
     waiting: HashSet<String>,
 }
 
 impl ApprovalAttention {
-    /// Follow `store`, posting and taking back its threads' notifications,
-    /// and say whether a thread has just started waiting on an approval
-    /// while no Tcode window is active.
     pub(crate) fn update(&mut self, store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
         let read = store.read(cx);
         let waiting: HashSet<String> = read
@@ -50,9 +35,6 @@ impl ApprovalAttention {
     }
 }
 
-/// The notifications this process has posted and not taken back, by tag,
-/// each with the thread a click opens. One for every window: the platform
-/// has one response handler, and a thread two windows show is posted once.
 #[derive(Default)]
 struct Notices(HashMap<SharedString, (WeakEntity<WorkspaceStore>, String)>);
 
@@ -72,9 +54,7 @@ impl Notices {
         let notification = SystemNotification {
             tag: tag.clone(),
             title: meta.title.clone().into(),
-            body: crate::tr!("attention.waiting", harness = read.harness_name_of(meta))
-                .into_owned()
-                .into(),
+            body: tr_s!("attention.waiting", harness = read.harness_name_of(meta)).into(),
             actions: Vec::new(),
         };
         if !cx.has_global::<Self>() {
@@ -100,7 +80,6 @@ impl Notices {
         }
     }
 
-    /// A click brings Tcode to the front on the thread it was about.
     fn open(response: SystemNotificationResponse, cx: &mut App) {
         cx.activate(true);
         let Some((store, thread)) = cx
@@ -114,12 +93,6 @@ impl Notices {
     }
 }
 
-/// Ask for the user's attention to `window`. GPUI's request bounces the Dock
-/// icon once on macOS (AppKit cancels it when the app is activated) and sets
-/// the X11 urgency hint, which it clears on activation; its Wayland backend
-/// has no attention request, so a Wayland session gets none. On Windows GPUI
-/// flashes the taskbar button once; it flashes here until the window comes
-/// to the front. Phones and browsers ask for nothing.
 pub(crate) fn request(window: &Window) {
     #[cfg(all(target_os = "windows", feature = "window-attention"))]
     {
@@ -168,15 +141,14 @@ fn flash_until_foreground(window: &Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use std::collections::HashMap;
     use tcode_core::project::SessionMeta;
     use tcode_protocol::{
-        EventEnvelope, ForkAvailability, HostMessage, IndexSnapshot, IndexSummary, ServerEvent,
-        SessionActivity, Topic, encode_line,
+        EventEnvelope, HostMessage, IndexSnapshot, IndexSummary, ServerEvent, SessionActivity,
+        Topic, encode_line,
     };
 
-    /// The host's index with one thread, waiting on an approval or not.
     fn index(meta: &SessionMeta, waiting: bool) -> String {
         encode_line(&HostMessage::Event(EventEnvelope {
             request_id: None,
@@ -186,21 +158,8 @@ mod tests {
                     activity: HashMap::from([(
                         meta.id.clone(),
                         SessionActivity {
-                            working: false,
-                            turn_running: false,
-                            background: Default::default(),
-                            unsettled: 0,
-                            wakes: Default::default(),
                             waiting_for_approval: waiting,
-                            waiting_for_input: false,
-                            asking: Vec::new(),
-                            settle_blocked: false,
-                            failed: false,
-                            unread: false,
-                            last_activity_at: None,
-                            fork: ForkAvailability::Available,
-                            agent: None,
-                            latest_activity: None,
+                            ..crate::test_client::session_activity()
                         },
                     )]),
                     ..Default::default()
@@ -212,8 +171,6 @@ mod tests {
         .unwrap()
     }
 
-    /// A store attached to a scripted host, with one thread whose index the
-    /// test sends, and a window that is not in front.
     fn away(
         cx: &mut TestAppContext,
     ) -> (
@@ -222,24 +179,9 @@ mod tests {
         SessionMeta,
         &mut gpui::VisualTestContext,
     ) {
-        cx.update(crate::test_client::init);
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump = link.clone();
-        cx.background_executor
-            .spawn(async move { pump.pump().await })
-            .detach();
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+        let (store, _outgoing, incoming, _link, pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
+        pump.detach();
         let meta = SessionMeta::new(agent::ProviderKind::Codex, "/work".into(), None);
         let window: &mut gpui::VisualTestContext = cx.add_empty_window();
         window.deactivate_window();
@@ -261,9 +203,6 @@ mod tests {
         cx.update(|_, cx| attention.update(store, cx))
     }
 
-    /// Away from Tcode a thread that starts to wait on an approval asks for
-    /// attention once, and again only after it stopped and starts again; in
-    /// front the window already shows it.
     #[gpui::test]
     fn a_thread_starting_to_wait_while_tcode_is_away_asks_for_attention_once(
         cx: &mut TestAppContext,
@@ -285,10 +224,6 @@ mod tests {
         assert!(!show(true, window), "the window shows it");
     }
 
-    /// System notifications are off until this device turns them on. Then a
-    /// thread that starts waiting while Tcode is away is posted once under
-    /// its title, taken back when it stops waiting, and a click on it opens
-    /// that thread.
     #[gpui::test]
     fn a_device_that_turned_notifications_on_is_told_and_a_click_opens_the_thread(
         cx: &mut TestAppContext,

@@ -1,46 +1,30 @@
 use crate::material::event_card::{self, CardTone};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::ui_prelude::*;
 use crate::widgets::clock::Clock;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use crate::{icon::IconName, sizing::Sizable as _};
-use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
-};
-use gpui_base::h_flex;
+use gpui::ClickEvent;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn retry_countdown(left_ms: u64) -> SharedString {
-    crate::tr!("chat.capacity_retry.countdown", seconds = left_ms / 1000)
-        .into_owned()
-        .into()
+    tr_s!("chat.capacity_retry.countdown", seconds = left_ms / 1000).into()
 }
 
 pub(crate) enum LimitResume {
     Retry {
-        /// When the host retries on its own (unix seconds, on this client's
-        /// clock), if it does.
         retry_at: Option<u64>,
         on_retry: ClickHandler,
         on_cancel: ClickHandler,
     },
-    /// No resume is queued: offer to resume at the reset.
-    Offer { on_schedule: ClickHandler },
-    /// A resume is queued for the reset: live countdown plus cancel.
+    Offer {
+        on_schedule: ClickHandler,
+    },
     Scheduled {
-        /// When the queued resume is sent (unix seconds, on this client's
-        /// clock).
         resets_at: u64,
         on_cancel: ClickHandler,
     },
 }
 
-/// A provider/app error as a first-class timeline block: a danger card
-/// carrying the full message, wrapped across as many lines as it needs, with
-/// the way to resume, when there is one, along its foot.
 pub(crate) fn error_card(
     id: &str,
     message: &str,
@@ -50,19 +34,18 @@ pub(crate) fn error_card(
     motion: &crate::motion::owned::Owned,
     cx: &App,
 ) -> AnyElement {
-    let copy = Button::new(SharedString::from(format!("copy-error:{id}")))
+    let copy = Button::new(ss!("copy-error:{id}"))
         .motion(motion)
-        .ghost()
-        .xsmall()
+        .ghost_xs()
         .icon(if copied {
             IconName::Check
         } else {
             IconName::Copy
         })
         .label(if copied {
-            crate::tr!("chat.copied")
+            tr!("chat.copied")
         } else {
-            crate::tr!("chat.copy")
+            tr!("chat.copy")
         })
         .on_click(on_copy);
     let resume_row = resume.map(|resume| match resume {
@@ -70,49 +53,38 @@ pub(crate) fn error_card(
             retry_at,
             on_retry,
             on_cancel,
-        } => h_flex()
+        } => kids!(h_flex()
             .gap_2()
-            .items_center()
-            .child(
-                Button::new(SharedString::from(format!("retry-turn:{id}")))
+            .items_center(), Button::new(ss!("retry-turn:{id}"))
                     .motion(motion)
-                    .outline()
-                    .xsmall()
+                    .outline_xs()
                     .map(|button| match retry_at {
                         Some(retry_at) => button
                             .aria_label(retry_countdown(
                                 retry_at.saturating_sub(crate::time::now_secs(cx)) * 1000,
                             ))
                             .child(Clock::until(
-                                SharedString::from(format!("retry-countdown:{id}")),
+                                ss!("retry-countdown:{id}"),
                                 retry_at,
                                 retry_countdown,
                             )),
-                        None => button.label(crate::tr!("chat.capacity_retry.retry")),
+                        None => button.label(tr!("chat.capacity_retry.retry")),
                     })
-                    .on_click(on_retry),
-            )
-            .when(retry_at.is_some(), |row| {
-                row.child(
-                    Button::new(SharedString::from(format!("cancel-retry:{id}")))
+                    .on_click(on_retry), if retry_at.is_some() => Button::new(ss!("cancel-retry:{id}"))
                         .motion(motion)
-                        .ghost()
-                        .xsmall()
-                        .label(crate::tr!("chat.limit_resume.cancel"))
-                        .on_click(on_cancel),
-                )
-            })
+                        .ghost_xs()
+                        .label(tr!("chat.limit_resume.cancel"))
+                        .on_click(on_cancel))
             .into_any_element(),
         LimitResume::Offer { on_schedule } => h_flex()
             .gap_2()
             .items_center()
             .child(
-                Button::new(SharedString::from(format!("schedule-limit-resume:{id}")))
+                Button::new(ss!("schedule-limit-resume:{id}"))
                     .motion(motion)
-                    .outline()
-                    .xsmall()
+                    .outline_xs()
                     .icon(IconName::ArrowUp)
-                    .label(crate::tr!("chat.limit_resume.schedule"))
+                    .label(tr!("chat.limit_resume.schedule"))
                     .on_click(on_schedule),
             )
             .into_any_element(),
@@ -128,68 +100,54 @@ pub(crate) fn error_card(
                     .text_secondary(false, cx)
                     .text_color(cx.theme().danger_foreground)
                     .child(Clock::until(
-                        SharedString::from(format!("limit-resume-countdown:{id}")),
+                        ss!("limit-resume-countdown:{id}"),
                         resets_at,
                         |left| {
-                            crate::tr!(
+                            tr_s!(
                                 "chat.limit_resume.resumes_in",
                                 countdown = crate::time::format_countdown(left / 1000)
                             )
-                            .into_owned()
                             .into()
                         },
                     )),
             )
-            .child(div().flex_1())
+            .spacer()
             .child(
-                Button::new(SharedString::from(format!("cancel-limit-resume:{id}")))
+                Button::new(ss!("cancel-limit-resume:{id}"))
                     .motion(motion)
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::Close)
-                    .label(crate::tr!("chat.limit_resume.cancel"))
+                    .label(tr!("chat.limit_resume.cancel"))
                     .on_click(on_cancel),
             )
             .into_any_element(),
     });
     let theme = cx.theme();
-    let header = event_card::header(true, cx)
-        .child(event_card::tinted_tile(
-            IconName::TriangleAlert,
-            theme.danger_foreground,
-            cx,
-        ))
-        .child(event_card::header_text(
-            crate::tr!("chat.error_label").into_owned(),
-            None,
-            cx,
-        ))
-        .child(copy);
+    let header = kids!(
+        event_card::header(true, cx),
+        event_card::tinted_tile(IconName::TriangleAlert, theme.danger_foreground, cx,),
+        event_card::header_text(tr_s!("chat.error_label"), None, cx),
+        copy
+    );
     let id_selector = id.to_owned();
-    event_card::event_card(CardTone::Danger, cx)
-        .debug_selector(move || format!("error-card-{id_selector}"))
-        .child(header)
-        .child(
-            event_card::section(cx).child(
-                div()
-                    .w_full()
-                    .text_body(false, cx)
-                    .text_color(theme.danger_foreground)
-                    .whitespace_normal()
-                    .child(message.to_string()),
-            ),
+    kids!(
+        event_card::event_card(CardTone::Danger, cx).dbg(format!("error-card-{id_selector}")),
+        header,
+        event_card::section(cx).child(
+            div()
+                .w_full()
+                .text_body(false, cx)
+                .text_color(theme.danger_foreground)
+                .whitespace_normal()
+                .child(message.to_string()),
         )
-        .when_some(resume_row, |card, row| {
-            card.child(event_card::footer(cx).child(row))
-        })
-        .context_menu({
-            let message = message.to_string();
-            move |menu, _, _| {
-                menu.menu(
-                    crate::tr!("chat.copy_error").into_owned(),
-                    Box::new(CopyText(message.clone())),
-                )
-            }
-        })
-        .into_any_element()
+    )
+    .when_some(resume_row, |card, row| {
+        card.child(event_card::footer(cx).child(row))
+    })
+    .context_menu({
+        let message = message.to_string();
+        move |menu, _, _| menu.menu(tr_s!("chat.copy_error"), CopyText(message.clone()))
+    })
+    .into_any_element()
 }

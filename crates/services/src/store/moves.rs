@@ -1,8 +1,3 @@
-//! What the store keeps of projects moving between the machines of a group:
-//! each move leaving this machine as its journal record (`project_moves`),
-//! each move that arrived here and the project it made (`moves_in`), and
-//! where each thread that left went (`moved_threads`). A thread's event log
-//! leaves in canonical form and arrives through a staged file.
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead as _, BufReader, Write};
@@ -10,10 +5,10 @@ use std::path::Path;
 
 use turso::Connection;
 
-use super::codec::Encoder;
+use super::codec::{Encoder, Mode};
 use super::db::{Db, blob, text};
 use super::rows::{self, Storage};
-use super::{SessionStore, activity, canonical, turn_index};
+use super::{SessionStore, activity, canonical_decoded, turn_index};
 
 pub(super) fn create_tables(db: &Db, connection: &Connection) -> io::Result<()> {
     for table in [
@@ -26,8 +21,6 @@ pub(super) fn create_tables(db: &Db, connection: &Connection) -> io::Result<()> 
     Ok(())
 }
 
-/// Replace the log of `session_id` with the lines of the file at `path`,
-/// kept exactly, read a line at a time.
 pub(super) fn import_event_log(
     st: &Storage,
     connection: &Connection,
@@ -35,9 +28,7 @@ pub(super) fn import_event_log(
     session_id: &str,
     path: &Path,
 ) -> io::Result<()> {
-    let thread = rows::ensure_thread(st, connection, session_id)?;
-    rows::clear(st, connection, &thread)?;
-    let thread = rows::ensure_thread(st, connection, session_id)?;
+    let thread = rows::reset_thread(st, connection, session_id)?;
     let mut reader = BufReader::new(File::open(path)?);
     let mut line = Vec::new();
     let mut position = 0_u64;
@@ -55,58 +46,40 @@ pub(super) fn import_event_log(
 }
 
 impl SessionStore {
-    /// Write the log of `id` to `out` as the canonical bytes it holds, a row
-    /// at a time, images put back in. A row whose image is missing goes
-    /// without it, as every read of it does.
     pub fn export_event_log(&self, id: &str, out: &mut dyn Write) -> io::Result<()> {
-        self.run("export event log", |st| {
-            st.read(|st, connection| {
-                let Some(thread) = rows::thread(st, connection, id)? else {
-                    return Ok(());
-                };
-                let codec = st.codec();
-                let mut decoder = codec.decoder();
-                rows::visit(
-                    st,
-                    connection,
-                    &thread,
-                    0..u64::MAX,
-                    false,
-                    |position, row| {
-                        out.write_all(&canonical(st, &mut decoder, &row, id, position)?)?;
-                        Ok(true)
-                    },
-                )
-            })
+        self.read("export event log", |st, connection| {
+            let Some(thread) = rows::thread(st, connection, id)? else {
+                return Ok(());
+            };
+            rows::visit_decoded(
+                st,
+                connection,
+                &thread,
+                0..u64::MAX,
+                Mode::Full,
+                |position, decoded| {
+                    out.write_all(&canonical_decoded(decoded, id, position))?;
+                    Ok(true)
+                },
+            )
         })
     }
 
-    /// Every move leaving this machine that has not ended, as its journal
-    /// record.
     pub fn project_moves(&self) -> io::Result<Vec<Vec<u8>>> {
-        self.run("read project moves", |st| {
-            st.read(|st, connection| {
-                let mut records = Vec::new();
-                st.query(
-                    connection,
-                    "SELECT body FROM project_moves ORDER BY rowid",
-                    (),
-                    |row| {
-                        records.push(blob(row, 0)?);
-                        Ok(())
-                    },
-                )?;
-                Ok(records)
-            })
+        self.read("read project moves", |st, connection| {
+            st.query_vec(
+                connection,
+                "SELECT body FROM project_moves ORDER BY rowid",
+                (),
+                |row| blob(row, 0),
+            )
         })
     }
 
-    /// Each move that arrived here, by its id, and the project it made.
     pub fn moves_in(&self) -> io::Result<HashMap<String, String>> {
         self.pairs("read arrived moves", "SELECT id, project_id FROM moves_in")
     }
 
-    /// Each thread that moved away, by its id, and the machine it went to.
     pub fn moved_threads(&self) -> io::Result<HashMap<String, String>> {
         self.pairs(
             "read moved threads",
@@ -115,15 +88,13 @@ impl SessionStore {
     }
 
     fn pairs(&self, operation: &str, sql: &str) -> io::Result<HashMap<String, String>> {
-        self.run(operation, |st| {
-            st.read(|st, connection| {
-                let mut pairs = HashMap::new();
-                st.query(connection, sql, (), |row| {
-                    pairs.insert(text(row, 0)?, text(row, 1)?);
-                    Ok(())
-                })?;
-                Ok(pairs)
-            })
+        self.read(operation, |st, connection| {
+            let mut pairs = HashMap::new();
+            st.query(connection, sql, (), |row| {
+                pairs.insert(text(row, 0)?, text(row, 1)?);
+                Ok(())
+            })?;
+            Ok(pairs)
         })
     }
 }

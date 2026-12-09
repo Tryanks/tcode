@@ -1,8 +1,3 @@
-/// A tool call's name split into the MCP server that provides the tool, when
-/// the name says, and the tool's own name. Claude Code spells the pair
-/// `mcp__server__tool`; every other adapter names it `server/tool` (Codex
-/// does on the wire, the OpenCode and Grok adapters rename their own
-/// spellings to it). A built-in tool is a plain name, whatever it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolName<'a> {
     pub server: Option<&'a str>,
@@ -28,8 +23,6 @@ impl<'a> ToolName<'a> {
         }
     }
 
-    /// Grok's `server__tool` spelling of an MCP tool as `server/tool`;
-    /// `None` for a name not in that spelling.
     pub fn slashed(name: &str) -> Option<String> {
         if name.starts_with("mcp__") || name.contains('/') {
             return None;
@@ -43,12 +36,9 @@ impl<'a> ToolName<'a> {
 mod tests {
     use super::*;
 
-    /// Every spelling recorded on the wire names the same server and tool,
-    /// and a plain name is a built-in whatever it holds.
     #[test]
     fn provider_spellings_name_the_same_server_and_tool() {
         for (name, server, tool) in [
-            // Claude Code.
             (
                 "mcp__tcode_computer_use__observe_ui",
                 Some("tcode_computer_use"),
@@ -59,7 +49,6 @@ mod tests {
                 Some("claude_ai_Claude_Docs"),
                 "batch",
             ),
-            // Codex app-server, and OpenCode and Grok as their adapters name them.
             (
                 "tcode_computer_use/observe_ui",
                 Some("tcode_computer_use"),
@@ -71,7 +60,6 @@ mod tests {
                 "github.search_installed_repositories_v2",
             ),
             ("tcode_probe/echo_upper", Some("tcode_probe"), "echo_upper"),
-            // Built-ins.
             ("Read", None, "Read"),
             ("report_result", None, "report_result"),
             ("mcp__", None, "mcp__"),

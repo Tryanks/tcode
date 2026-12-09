@@ -1,6 +1,3 @@
-//! One thread answering what another asked or owes: a question put to the user, a
-//! subagent's approval, and a subagent's report to the thread that started it.
-
 use super::*;
 use crate::app::orchestrate::resolve_approval_decision;
 use control_mcp::{ReportResultParams, RespondApprovalParams, RespondInputParams};
@@ -74,8 +71,6 @@ impl AppState {
         Ok(serde_json::json!({ "thread_id": target, "request_id": request_id, "answered": true }))
     }
 
-    /// The lead answers its own subagent's approval, where Settings → Control child
-    /// approval makes it the approver; every other approval is the user's.
     pub(super) fn op_respond_approval(
         &mut self,
         caller: &Caller,
@@ -132,8 +127,6 @@ impl AppState {
         Ok(serde_json::json!({ "thread_id": target, "approval_id": request.id, "answered": true }))
     }
 
-    /// Nothing is stored: the report is read back from this call's own tool item when the
-    /// turn ends (`Timeline::last_report`), so the transcript is the one copy.
     pub(super) fn op_report_result(
         &mut self,
         _caller: &Caller,

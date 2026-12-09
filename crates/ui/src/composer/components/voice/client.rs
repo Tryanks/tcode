@@ -1,4 +1,5 @@
-use gpui::{App, Context, EventEmitter, Task};
+use crate::ui_prelude::*;
+use gpui::{EventEmitter, Task};
 use std::{cell::RefCell, rc::Rc};
 use tcode_client::speech::{Dictation, SpeechEvent, SpeechRecognizer, SpeechSession};
 pub(super) use tcode_client::speech::{DictationEvent, SpeechStatus};
@@ -40,7 +41,6 @@ impl SpeechState {
             .as_ref()
             .is_some_and(|recognizer| recognizer.is_available(self.locale))
     }
-    /// Re-reads what the platform answers availability from, then redraws.
     pub(super) fn refresh_permission(&self, cx: &mut Context<Self>) {
         let Some(refresh) = self
             .recognizer
@@ -64,8 +64,6 @@ impl SpeechState {
         self.dictation.level()
     }
 
-    /// Start, stop, or, while a stop waits for the recognizer's final
-    /// transcript, stop waiting.
     pub(super) fn toggle(&mut self, cx: &mut Context<Self>) {
         match self.status() {
             SpeechStatus::Stopping => self.cancel(cx),
@@ -93,11 +91,6 @@ impl SpeechState {
                 futures_lite::future::or(
                     async {
                         while let Ok(event) = receiver.recv().await {
-                            // gpui-base's text wrapper drops its width cache on
-                            // every edit and re-shapes the whole edited line, so
-                            // each write costs as much as the dictated line is
-                            // long. What queued while the main thread was busy,
-                            // as when speech stops, is applied as one revision.
                             let mut events = vec![event];
                             while let Ok(event) = receiver.try_recv() {
                                 events.push(event);
@@ -131,9 +124,6 @@ impl SpeechState {
         if !self.dictation.stop() {
             return;
         }
-        // The final transcript is the recognizer's: the session ends when
-        // the platform says it finished or failed, and the user can stop
-        // waiting for it ([`Self::cancel`]).
         if let Some(session) = &self.session {
             session.platform.borrow_mut().finish();
         }

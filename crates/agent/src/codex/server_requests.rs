@@ -2,24 +2,13 @@ use super::*;
 
 impl Actor {
     pub(super) async fn handle_server_request(&mut self, value: &Value) {
-        let method = value
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let method = value.str_at("method").unwrap_or_default();
         let id = value.get("id").cloned().unwrap_or(Value::Null);
         let key = request_id_string(&id);
         let params = value.get("params").unwrap_or(&Value::Null);
-        let turn_id = params
-            .get("turnId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let item_id = params
-            .get("itemId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let turn_id = params.str_owned("turnId");
+        let item_id = params.str_at("itemId").unwrap_or_default();
 
-        // Structured user-input request: map to a canonical UserInputRequested
-        // and remember the JSON-RPC id so RespondUserInput can reply.
         if method == "item/tool/requestUserInput" {
             let questions = parse_codex_user_input(params);
             self.user_inputs.insert(key.clone(), id);
@@ -42,7 +31,7 @@ impl Actor {
         let kind = match method {
             "item/commandExecution/requestApproval" => ApprovalKind::ExecCommand {
                 command: shell_script(&string_field(params, "command")),
-                cwd: params.get("cwd").and_then(Value::as_str).map(str::to_owned),
+                cwd: params.str_owned("cwd"),
                 description: None,
             },
             "item/fileChange/requestApproval" => ApprovalKind::FileChange {
@@ -59,8 +48,7 @@ impl Actor {
                 name: "request_permissions".into(),
                 input: params.get("permissions").cloned().unwrap_or(Value::Null),
                 detail: params
-                    .get("reason")
-                    .and_then(Value::as_str)
+                    .str_at("reason")
                     .unwrap_or("Grant requested permissions")
                     .into(),
             },
@@ -70,9 +58,7 @@ impl Actor {
                     &json!({ "id": id, "error": { "code": -32601, "message": format!("unsupported server request: {method}") } }),
                 );
                 self.events
-                    .emit(AgentEvent::Warning {
-                        message: format!("unsupported Codex server request: {method}"),
-                    })
+                    .warn(format!("unsupported Codex server request: {method}"))
                     .await;
                 return;
             }
@@ -92,17 +78,10 @@ impl Actor {
         );
         self.events
             .emit(AgentEvent::ApprovalRequested(ApprovalRequest {
-                id: key,
-                parent_item_id: None,
-                turn_id,
-                // A permissions request's reason is already its detail.
                 reason: (!matches!(kind, ApprovalKind::ToolUse { .. }))
-                    .then(|| params.get("reason").and_then(Value::as_str))
-                    .flatten()
-                    .map(str::to_owned),
-                blocked_path: None,
-                kind,
-                options,
+                    .then(|| params.str_owned("reason"))
+                    .flatten(),
+                ..ApprovalRequest::new(key, turn_id, kind, options)
             }))
             .await;
     }
@@ -114,14 +93,10 @@ impl Actor {
         params: &Value,
     ) {
         let server_name = params
-            .get("serverName")
-            .and_then(Value::as_str)
+            .str_at("serverName")
             .filter(|name| !name.is_empty())
             .unwrap_or("MCP");
-        let mode = params
-            .get("mode")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
+        let mode = params.str_at("mode").unwrap_or("unknown");
 
         if mode == "form"
             && params
@@ -135,7 +110,7 @@ impl Actor {
                 ApprovalOptionKind::AllowOnce,
                 json!({"action":"accept", "content":{}}),
             )];
-            if let Some(scopes) = params.pointer("/_meta/persist").and_then(Value::as_array) {
+            if let Some(scopes) = params.arr_ptr("/_meta/persist") {
                 for scope in scopes.iter().filter_map(Value::as_str) {
                     let label = match scope {
                         "session" => "Allow for this session",
@@ -158,11 +133,7 @@ impl Actor {
             ));
             let options = choices
                 .iter()
-                .map(|(id, label, kind, _)| ApprovalOption {
-                    id: id.clone(),
-                    label: label.clone(),
-                    kind: *kind,
-                })
+                .map(|(id, label, kind, _)| ApprovalOption::new(id, label, *kind))
                 .collect();
             let replies = choices
                 .into_iter()
@@ -179,36 +150,26 @@ impl Actor {
                 },
             );
             self.events
-                .emit(AgentEvent::ApprovalRequested(ApprovalRequest {
-                    id: request_id,
-                    parent_item_id: None,
-                    turn_id: params
-                        .get("turnId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    kind: ApprovalKind::ToolUse {
+                .emit(AgentEvent::ApprovalRequested(ApprovalRequest::new(
+                    request_id,
+                    params.str_owned("turnId"),
+                    ApprovalKind::ToolUse {
                         name: server_name.into(),
                         input: params
                             .pointer("/_meta/tool_params")
                             .cloned()
                             .unwrap_or(Value::Null),
-                        detail: params
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("MCP approval")
-                            .into(),
+                        detail: params.str_at("message").unwrap_or("MCP approval").into(),
                     },
-                    reason: None,
-                    blocked_path: None,
                     options,
-                }))
+                )))
                 .await;
             return;
         }
 
         let parsed = match mode {
-            "form" => parse_elicitation_form(params, server_name),
-            "url" => Some(parse_elicitation_url(params, server_name)),
+            "form" => crate::elicitation::parse_form(params, Some(server_name)),
+            "url" => Some(crate::elicitation::parse_url(params, server_name)),
             _ => None,
         };
 
@@ -227,7 +188,7 @@ impl Actor {
                     "codex: MCP server {server_name} sent an unsupported \"{mode}\" elicitation; declined"
                 )
             };
-            self.events.emit(AgentEvent::Warning { message }).await;
+            self.events.warn(message).await;
             return;
         };
 

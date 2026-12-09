@@ -1,18 +1,9 @@
-//! One bootstrap for every client.
-//!
-//! A platform entry point does two things and then hands over: build its
-//! `ClientHost` and call [`run_shell`]. Everything after that — fonts, theme,
-//! markdown, keybindings, the window state seed, the overlay host and the shell
-//! itself — is the same code everywhere. The window's seam (system insets, the
-//! software keyboard) is GPUI's own: see `crate::window_seam`.
-
+use crate::ui_prelude::*;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, Render, SharedString, Window, WindowOptions,
-};
+use gpui::{AnyWindowHandle, WindowOptions};
 use tcode_client::host::ClientHost;
 use tcode_core::settings::ThemeMode;
 
@@ -21,12 +12,8 @@ use crate::shell::{AppShell, ShellSetup, TogglePalette};
 use crate::theme;
 use crate::window_state::WindowState;
 
-/// The embedded palette every client renders with.
 pub const THEME_JSON: &str = include_str!("../../../themes/tcode.json");
 
-/// The palette with its translucent canvas flattened to solid RGB, for a client
-/// whose window is opaque. Over a native backdrop those colors composite with
-/// the material behind them; over black they just look muddy.
 pub fn flattened_theme_json() -> String {
     let flattened = THEME_JSON
         .replace("#F2F4F7C7", "#F2F4F7")
@@ -35,9 +22,6 @@ pub fn flattened_theme_json() -> String {
     flattened
 }
 
-/// The host a client's window shows first at launch: the one it was last
-/// on, if that record still exists and the workspace was not explicitly
-/// emptied.
 pub fn last_host_target(host: &dyn ClientHost) -> Option<AttachmentTarget> {
     if matches!(
         host.load_preferences()
@@ -49,7 +33,6 @@ pub fn last_host_target(host: &dyn ClientHost) -> Option<AttachmentTarget> {
         return None;
     }
     let id = host.last_host_id()?;
-    // Saved machines that cannot be read are none here; the window says why.
     host.load_hosts()
         .ok()?
         .into_iter()
@@ -59,24 +42,12 @@ pub fn last_host_target(host: &dyn ClientHost) -> Option<AttachmentTarget> {
 
 pub struct ShellOptions {
     pub window: WindowOptions,
-    /// The title the window carries until an attachment names one.
     pub title: SharedString,
     pub fonts: Vec<Cow<'static, [u8]>>,
-    /// Fonts left out of `fonts` because one language alone needs them, as
-    /// (language, URL): fetched the first time that language is shown.
     pub locale_fonts: Vec<(&'static str, String)>,
-    /// The palette this client renders with. Clients whose window is opaque
-    /// hand over a theme with the translucent canvas already flattened.
     pub theme_json: Cow<'static, str>,
-    /// Whether this client should bring itself to the front on launch.
     pub activate: bool,
-    /// The user's first OS-configured language when the platform has a more
-    /// authoritative API than `sys_locale`. Desktop leaves this as `None`.
     pub system_locale: Option<String>,
-    /// The platform whose application lifecycle can suspend this client.
-    /// Leaving parks the connection and returning reconnects it (see
-    /// [`lifecycle_wakes`]); a desktop window is never suspended and leaves
-    /// this as `None`.
     pub lifecycle: Option<Rc<dyn gpui::Platform>>,
     pub setup: ShellSetup,
 }
@@ -85,7 +56,7 @@ impl Default for ShellOptions {
     fn default() -> Self {
         Self {
             window: WindowOptions::default(),
-            title: crate::tr!("app.name").into(),
+            title: tr!("app.name").into(),
             #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
             fonts: vec![Cow::Borrowed(crate::assets::DM_SANS)],
             #[cfg(any(target_vendor = "apple", target_os = "windows"))]
@@ -102,8 +73,6 @@ impl Default for ShellOptions {
 
 #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 impl ShellOptions {
-    /// Supply monospace on platforms without a system monospace font:
-    /// register the bundled family and make it every theme's monospace.
     pub fn with_bundled_monospace(mut self) -> Self {
         self.fonts.extend([
             Cow::Borrowed(crate::assets::LILEX_REGULAR),
@@ -124,10 +93,6 @@ impl ShellOptions {
     }
 }
 
-/// Process-wide setup every window of this client needs: locale, fonts,
-/// theme, markdown and keybindings. [`run_shell`] runs it; a bootstrap that
-/// opens a window of its own before the shell runs it first, and the second
-/// call does nothing.
 pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) {
     struct Initialized;
     impl gpui::Global for Initialized {}
@@ -135,7 +100,6 @@ pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) 
         return;
     }
     cx.set_global(Initialized);
-    // Browser bootstrap supplies its Fetch client; native image URLs need an HTTP client too.
     #[cfg(not(target_family = "wasm"))]
     {
         let client = reqwest::Client::builder()
@@ -147,8 +111,6 @@ pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) 
         )));
     }
     crate::i18n::set_platform_system_locale(options.system_locale.as_deref());
-    // Preferences that cannot be read are the system's language; the window
-    // says why.
     let preferences = host.load_preferences().unwrap_or_default();
     crate::i18n::apply_locale(crate::device::language(&preferences));
     cx.text_system()
@@ -160,19 +122,12 @@ pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) 
     crate::image_viewer::init(cx);
     crate::add_project_dialog::init(cx);
     crate::shortcut::init(cx);
-    // Global ⌘K / Ctrl-K opens/closes the command palette (handled by
-    // AppShell). `secondary` is gpui's platform modifier: Command on a Mac,
-    // Control elsewhere — where a literal `cmd-` binding would mean the
-    // Super/Win key, which the OS intercepts.
     let palette = crate::shortcut::secondary("secondary-k", TogglePalette, None, cx);
     cx.bind_keys([palette]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([gpui::KeyBinding::new("cmd-q", crate::shell::Quit, None)]);
 }
 
-/// Open a window of this client around the view `build` returns: titled, in
-/// the system appearance, on the platform material its options ask for, and
-/// with the overlay host every dialog and toast needs.
 pub fn open_client_window<V: Render>(
     cx: &mut App,
     options: WindowOptions,
@@ -185,8 +140,6 @@ pub fn open_client_window<V: Render>(
         .open_window(options, move |window, cx| {
             window.set_window_title(&title);
             theme::sync_system_appearance(Some(window), cx);
-            // The system's appearance changes while the window is open; a
-            // device on System follows it, one that chose Light or Dark does not.
             window
                 .observe_window_appearance(|window, cx| {
                     if crate::device::DevicePreferences::theme(cx) == ThemeMode::System {
@@ -198,8 +151,6 @@ pub fn open_client_window<V: Render>(
             cx.new(|cx| gpui_base::Root::new(view, window, cx))
         })
         .expect("failed to open the tcode window");
-    // A transparent macOS window gets Liquid Glass underneath, which GPUI's
-    // `Blurred` path cannot give; see `macos_backdrop`.
     #[cfg(target_os = "macos")]
     if window_background == gpui::WindowBackgroundAppearance::Transparent {
         use crate::theme::ActiveTheme as _;
@@ -211,10 +162,6 @@ pub fn open_client_window<V: Render>(
     window.into()
 }
 
-/// Open this client's window on the shared shell.
-///
-/// Returns the window and its shell, so bootstrap can keep doing whatever is
-/// genuinely its own (a launch flag, a platform Back callback).
 pub fn run_shell(
     cx: &mut App,
     host: Rc<dyn ClientHost>,
@@ -231,12 +178,6 @@ pub fn run_shell(
     setup.restore_navigation |= gpui_base::is_mobile();
     let setup = Rc::new(RefCell::new(Some(setup)));
     let mounted: Rc<RefCell<Option<Entity<AppShell>>>> = Rc::new(RefCell::new(None));
-    // Who this client is, and how it asks the window for a host. Installed
-    // *before* the window, because the views the window builds — the pair form
-    // most of all — ask this global what kind of client they are on.
-    // A request resolves the window's shell when it is actually made, not
-    // when this global is installed: the shell does not exist yet here, and the
-    // cell below is emptied as soon as the window hands it over.
     cx.set_global(ClientAttachment::new(
         host,
         has_local,
@@ -283,11 +224,6 @@ pub fn run_shell(
     (window, shell)
 }
 
-/// Application recovery policy for a client the OS can suspend: leaving
-/// parks the attachment's link, which closes it and the device's endpoint at
-/// once, and the return reconnects it and syncs in full. Android keeps a
-/// stopped app running and iOS suspends it; neither keeps anything for the
-/// return.
 fn lifecycle_wakes(
     platform: &dyn gpui::Platform,
 ) -> async_channel::Receiver<tcode_client::recovery::Wake> {
@@ -301,7 +237,6 @@ fn lifecycle_wakes(
     receiver
 }
 
-/// Once per absence each way: Foreground followed by Active reconnects once.
 fn lifecycle_wake(
     away: &mut bool,
     phase: gpui::AppLifecyclePhase,

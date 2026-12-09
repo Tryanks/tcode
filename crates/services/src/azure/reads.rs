@@ -1,17 +1,17 @@
-//! What Tcode reads of an Azure DevOps pull request, in Tcode's terms. An account shows by its
-//! unique name (its sign-in), or its display name where Azure withholds that, as it does from
-//! anonymous reads; a write names it by its identity id.
-
 use super::{
     api::{Api, PREVIEW, Request},
     repository,
 };
-use crate::forge::{ForgeError, ForgeErrorKind};
+use crate::forge::{
+    ForgeError, ForgeErrorKind,
+    rest::{positive_u32, sort_timeline},
+};
+use agent::JsonValueExt as _;
 use serde_json::Value;
 use std::collections::HashMap;
 use tcode_core::{
     pull_request::{
-        ChecksState, Mergeability, PullRequestAuthor, PullRequestKey, PullRequestMergeMethod,
+        Mergeability, PullRequestAuthor, PullRequestKey, PullRequestMergeMethod,
         PullRequestSnapshot, PullRequestState, ReviewDecision,
     },
     pull_request_watch::{CheckStatus, PullRequestCheck, PullRequestRemark},
@@ -20,36 +20,26 @@ use tcode_core::{
 use tcode_protocol::{
     PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestLabel,
     PullRequestMergeState, PullRequestPermissions, PullRequestReviewAnchor, PullRequestReviewState,
-    PullRequestReviewThread, PullRequestReviewVerdict, PullRequestReviewer,
-    PullRequestReviewerKind, PullRequestReviewerState,
+    PullRequestReviewThread, PullRequestReviewer, PullRequestReviewerKind,
+    PullRequestReviewerState,
 };
 
-/// The pull request itself, as edits name it.
 pub(super) const PULL_REQUEST: &str = "pr";
 
 pub(super) fn capabilities() -> PullRequestCapabilities {
     PullRequestCapabilities {
         reply: true,
-        // A thread's status: active, or fixed once resolved.
         resolve: true,
-        // Azure has likes on comments, not reactions.
-        reactions: false,
         labels: true,
         request_changes: true,
         draft: true,
-        // An abandoned pull request is reactivated.
         reopen: true,
-        // Auto-complete, which Azure reads back and cancels.
         auto_merge: true,
-        update_branch: false,
-        update_merge: false,
-        revert: false,
-        host_viewed_marks: false,
         merge_message: true,
+        ..PullRequestCapabilities::NONE
     }
 }
 
-/// A pull request's place on Azure DevOps and the requests that read it.
 pub(super) struct Pr<'a> {
     pub(super) api: &'a Api,
     pub(super) key: &'a PullRequestKey,
@@ -59,23 +49,17 @@ impl Pr<'_> {
     pub(super) fn authority(&self) -> &str {
         &self.key.host
     }
-    /// Below the project.
     pub(super) fn project_path(&self, rest: &str) -> String {
         let (project, _) = repository::names(self.key);
-        format!(
-            "/{}{rest}",
-            crate::github::pull_request_reads::percent_encode(project)
-        )
+        format!("/{}{rest}", crate::forge::percent_encode(project))
     }
-    /// Below the repository.
     pub(super) fn repository_path(&self, rest: &str) -> String {
         let (_, name) = repository::names(self.key);
         self.project_path(&format!(
             "/_apis/git/repositories/{}{rest}",
-            crate::github::pull_request_reads::percent_encode(name)
+            crate::forge::percent_encode(name)
         ))
     }
-    /// Below the pull request.
     pub(super) fn path(&self, rest: &str) -> String {
         self.repository_path(&format!("/pullRequests/{}{rest}", self.key.number))
     }
@@ -87,18 +71,15 @@ impl Pr<'_> {
     pub(super) fn pr(&self) -> Result<Value, ForgeError> {
         self.get(self.path(""), "PullRequest")
     }
-    /// The account the credential reads as; `None` anonymously.
     pub(super) fn viewer(&self) -> Result<Option<Value>, ForgeError> {
         self.api.viewer(self.authority())
     }
-    /// Every thread, which Azure answers unpaged.
     pub(super) fn threads(&self) -> Result<Vec<Value>, ForgeError> {
         Ok(self.get(self.path("/threads"), "Threads")?["value"]
             .as_array()
             .cloned()
             .unwrap_or_default())
     }
-    /// Every push, oldest first.
     pub(super) fn iterations(&self) -> Result<Vec<Value>, ForgeError> {
         Ok(self.get(self.path("/iterations"), "Iterations")?["value"]
             .as_array()
@@ -132,8 +113,6 @@ impl Pr<'_> {
             })
             .collect())
     }
-    /// The statuses posted to the pull request and its branch policies' evaluations, as checks.
-    /// Azure keeps both from anonymous reads, which then have none.
     pub(super) fn checks(&self, pr: &Value) -> Result<Vec<PullRequestCheck>, ForgeError> {
         let statuses = self.api.send(
             self.authority(),
@@ -151,10 +130,10 @@ impl Pr<'_> {
             Err(failure) => return Err(failure),
         };
         let mut checks = status_checks(&statuses);
-        let Some(project) = pr["repository"]["project"]["id"].as_str() else {
+        let Some(project) = pr.str_ptr("/repository/project/id") else {
             return Ok(checks);
         };
-        let artifact = crate::github::pull_request_reads::percent_encode(&format!(
+        let artifact = crate::forge::percent_encode(&format!(
             "vstfs:///CodeReview/CodeReviewId/{project}/{}",
             self.key.number
         ));
@@ -178,17 +157,14 @@ impl Pr<'_> {
     }
 }
 
-pub(super) fn text(raw: &Value, field: &str) -> Option<String> {
-    raw[field].as_str().map(str::to_owned)
-}
+pub(super) use crate::forge::rest::text;
 
-/// The commit the pull request's source branch was last merged from.
 pub(super) fn head(pr: &Value) -> Option<String> {
     text(&pr["lastMergeSourceCommit"], "commitId")
 }
 
 pub(super) fn state(pr: &Value) -> Option<PullRequestState> {
-    match pr["status"].as_str()? {
+    match pr.str_at("status")? {
         "active" => Some(PullRequestState::Open),
         "completed" => Some(PullRequestState::Merged),
         "abandoned" => Some(PullRequestState::Closed),
@@ -196,7 +172,6 @@ pub(super) fn state(pr: &Value) -> Option<PullRequestState> {
     }
 }
 
-/// A branch name without `refs/heads/`.
 pub(super) fn branch(reference: &str) -> String {
     reference
         .strip_prefix("refs/heads/")
@@ -204,11 +179,8 @@ pub(super) fn branch(reference: &str) -> String {
         .to_owned()
 }
 
-/// Azure's trial merge of the source into the target. A policy that rejects the pull request
-/// and a merge that failed for another reason are no conflict; one queued or not yet set is
-/// still to run.
 pub(super) fn mergeability(pr: &Value) -> Mergeability {
-    match pr["mergeStatus"].as_str() {
+    match pr.str_at("mergeStatus") {
         Some("succeeded") => Mergeability::Clean,
         Some("conflicts") => Mergeability::Conflicting,
         Some("queued" | "notSet") => Mergeability::Pending,
@@ -216,9 +188,6 @@ pub(super) fn mergeability(pr: &Value) -> Mergeability {
     }
 }
 
-/// The strategy auto-complete or a completion was set with, among GitPullRequestMergeStrategy's
-/// values. `rebaseMerge` rebases the source and then writes the same two-parent merge commit
-/// `noFastForward` does, and Tcode names no method of its own for it.
 pub(super) fn merge_method(strategy: &str) -> Option<PullRequestMergeMethod> {
     match strategy {
         "noFastForward" | "rebaseMerge" => Some(PullRequestMergeMethod::Merge),
@@ -232,41 +201,33 @@ pub(super) fn merge_strategy(method: PullRequestMergeMethod) -> &'static str {
     match method {
         PullRequestMergeMethod::Merge => "noFastForward",
         PullRequestMergeMethod::Squash => "squash",
-        // Rebased onto the target and fast-forwarded, the linear history GitHub's rebase
-        // merge writes.
         PullRequestMergeMethod::Rebase => "rebase",
     }
 }
 
-/// What auto-complete is armed with, when someone set it. An explicit `mergeStrategy` decides
-/// and the deprecated `squashMerge` is then ignored; without one, `squashMerge` picks squash or
-/// a no-fast-forward merge (GitPullRequestCompletionOptions).
 pub(super) fn auto_complete(pr: &Value) -> Option<PullRequestMergeMethod> {
-    pr["autoCompleteSetBy"]["id"].as_str()?;
+    pr.str_ptr("/autoCompleteSetBy/id")?;
     let options = &pr["completionOptions"];
-    match options["mergeStrategy"].as_str() {
+    match options.str_at("mergeStrategy") {
         Some(strategy) => merge_method(strategy),
-        None if options["squashMerge"].as_bool() == Some(true) => {
-            Some(PullRequestMergeMethod::Squash)
-        }
+        None if options.flag("squashMerge") => Some(PullRequestMergeMethod::Squash),
         None => Some(PullRequestMergeMethod::Merge),
     }
 }
 
-/// Each status context's latest state: a later post to the same context replaces the earlier.
 pub(super) fn status_checks(statuses: &Value) -> Vec<PullRequestCheck> {
     let mut checks: Vec<(String, PullRequestCheck)> = Vec::new();
-    for status in statuses["value"].as_array().into_iter().flatten() {
+    for status in statuses.arr_slice("value") {
         let context = &status["context"];
         let Some(name) = text(context, "name") else {
             continue;
         };
-        let name = match text(context, "genre").filter(|genre| !genre.is_empty()) {
+        let name = match context.non_empty_owned("genre") {
             Some(genre) => format!("{genre}/{name}"),
             None => name,
         };
         let check = PullRequestCheck {
-            status: match status["state"].as_str().unwrap_or_default() {
+            status: match status.str_at("state").unwrap_or_default() {
                 "succeeded" => CheckStatus::Success,
                 "failed" | "error" => CheckStatus::Failure,
                 "pending" => CheckStatus::Pending,
@@ -285,21 +246,19 @@ pub(super) fn status_checks(statuses: &Value) -> Vec<PullRequestCheck> {
     checks.into_iter().map(|(_, check)| check).collect()
 }
 
-/// Each branch policy's evaluation, required when the policy blocks completion.
 pub(super) fn policy_checks(evaluations: &Value) -> Vec<PullRequestCheck> {
-    evaluations["value"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|evaluation| evaluation["configuration"]["isEnabled"].as_bool() != Some(false))
+    evaluations
+        .arr_slice("value")
+        .iter()
+        .filter(|evaluation| evaluation["configuration"].bool_at("isEnabled") != Some(false))
         .filter_map(|evaluation| {
             let configuration = &evaluation["configuration"];
-            let name = text(&configuration["settings"], "displayName")
-                .filter(|name| !name.is_empty())
+            let name = configuration["settings"]
+                .non_empty_owned("displayName")
                 .or_else(|| text(&configuration["type"], "displayName"))?;
             Some(PullRequestCheck {
                 name,
-                status: match evaluation["status"].as_str().unwrap_or_default() {
+                status: match evaluation.str_at("status").unwrap_or_default() {
                     "approved" => CheckStatus::Success,
                     "rejected" | "broken" => CheckStatus::Failure,
                     "queued" | "running" => CheckStatus::Pending,
@@ -307,70 +266,37 @@ pub(super) fn policy_checks(evaluations: &Value) -> Vec<PullRequestCheck> {
                     _ => CheckStatus::Neutral,
                 },
                 url: None,
-                required: configuration["isBlocking"].as_bool(),
+                required: configuration.bool_at("isBlocking"),
             })
         })
         .collect()
 }
 
-pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
-    let counted: Vec<_> = checks
-        .iter()
-        .filter(|check| check.status != CheckStatus::Skipped)
-        .collect();
-    if counted.is_empty() {
-        None
-    } else if counted.iter().any(|check| check.status.failed()) {
-        Some(ChecksState::Failing)
-    } else if counted
-        .iter()
-        .any(|check| check.status == CheckStatus::Pending)
-    {
-        Some(ChecksState::Pending)
-    } else {
-        Some(ChecksState::Passing)
-    }
-}
-
-/// What completing now would meet: a blocking policy not yet approved holds it back.
 pub(super) fn merge_state(
     pr: &Value,
     mergeability: Mergeability,
     checks: &[PullRequestCheck],
 ) -> PullRequestMergeState {
-    if pr["isDraft"].as_bool() == Some(true) {
-        return PullRequestMergeState::Draft;
-    }
-    if state(pr) != Some(PullRequestState::Open) {
-        return PullRequestMergeState::Unknown;
-    }
-    match mergeability {
-        Mergeability::Conflicting => PullRequestMergeState::Dirty,
-        Mergeability::Pending | Mergeability::Unknown => PullRequestMergeState::Unknown,
-        Mergeability::Clean
-            if checks.iter().any(|check| {
-                check.required == Some(true)
-                    && !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped)
-            }) =>
-        {
-            PullRequestMergeState::Blocked
-        }
-        Mergeability::Clean
-            if checks.iter().any(|check| {
-                !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped)
-            }) =>
-        {
-            PullRequestMergeState::Unstable
-        }
-        Mergeability::Clean => PullRequestMergeState::Clean,
-    }
+    let blocked = checks.iter().any(|check| {
+        check.required == Some(true)
+            && !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped)
+    });
+    let unstable = checks
+        .iter()
+        .any(|check| !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped));
+    crate::forge::rest::simple_merge_state(
+        pr.flag("isDraft"),
+        state(pr) == Some(PullRequestState::Open),
+        mergeability,
+        blocked,
+        unstable,
+    )
 }
 
-/// An account as Tcode shows it.
 pub(super) fn login(identity: &Value) -> Option<String> {
-    text(identity, "uniqueName")
-        .or_else(|| text(identity, "displayName"))
-        .filter(|login| !login.is_empty())
+    identity
+        .non_empty_owned("uniqueName")
+        .or_else(|| identity.non_empty_owned("displayName"))
 }
 
 fn avatar(identity: &Value) -> Option<String> {
@@ -384,42 +310,33 @@ pub(super) fn actor(identity: &Value) -> Option<PullRequestActor> {
     })
 }
 
-/// A reviewer's vote: 10 approved, 5 approved with suggestions, -5 waiting for the author, -10
-/// rejected, 0 none yet.
 fn vote(reviewer: &Value) -> Option<PullRequestReviewState> {
-    match reviewer["vote"].as_i64()? {
+    match reviewer.i64_at("vote")? {
         vote if vote > 0 => Some(PullRequestReviewState::Approved),
         vote if vote < 0 => Some(PullRequestReviewState::ChangesRequested),
         _ => None,
     }
 }
 
-/// The decision the votes come to: a vote against holds it back, then a required reviewer who
-/// has not approved, then any approval.
 fn review_decision(pr: &Value) -> Option<ReviewDecision> {
-    let reviewers: Vec<&Value> = pr["reviewers"].as_array().into_iter().flatten().collect();
+    let reviewers = pr.arr_slice("reviewers");
     if reviewers
         .iter()
-        .any(|reviewer| reviewer["vote"].as_i64().is_some_and(|vote| vote < 0))
+        .any(|r| r.i64_at("vote").is_some_and(|vote| vote < 0))
     {
         Some(ReviewDecision::ChangesRequested)
-    } else if reviewers.iter().any(|reviewer| {
-        reviewer["isRequired"].as_bool() == Some(true)
-            && reviewer["vote"].as_i64().unwrap_or(0) <= 0
-    }) {
-        Some(ReviewDecision::Required)
     } else if reviewers
         .iter()
-        .any(|reviewer| reviewer["vote"].as_i64().unwrap_or(0) > 0)
+        .any(|r| r.flag("isRequired") && r.i64_at("vote").unwrap_or(0) <= 0)
     {
+        Some(ReviewDecision::Required)
+    } else if reviewers.iter().any(|r| r.i64_at("vote").unwrap_or(0) > 0) {
         Some(ReviewDecision::Approved)
     } else {
         None
     }
 }
 
-/// The pull request from one read; `checks` are its statuses and policies. Azure keeps no
-/// last-update time.
 pub(super) fn snapshot(
     pr: &Value,
     checks: &[PullRequestCheck],
@@ -431,9 +348,9 @@ pub(super) fn snapshot(
     Some(PullRequestSnapshot {
         state,
         title: text(pr, "title")?,
-        head_branch: branch(pr["sourceRefName"].as_str()?),
-        base_branch: branch(pr["targetRefName"].as_str()?),
-        is_draft: pr["isDraft"].as_bool().unwrap_or(false),
+        head_branch: branch(pr.str_at("sourceRefName")?),
+        base_branch: branch(pr.str_at("targetRefName")?),
+        is_draft: pr.flag("isDraft"),
         updated_at: None,
         synced_at,
         merged_at: closed.clone().filter(|_| state == PullRequestState::Merged),
@@ -442,31 +359,27 @@ pub(super) fn snapshot(
             login,
             avatar_url: avatar(&pr["createdBy"]),
         }),
-        // Azure counts no lines; only the files read with both sides of each would.
         additions: None,
         deletions: None,
         changed_files: None,
         review_decision: review_decision(pr),
-        checks_state: checks_state(checks),
+        checks_state: crate::forge::rest::checks_state(checks, true),
         mergeability,
     })
 }
 
-/// Where a thread's comments are on the pull request's page.
 fn thread_url(pr_url: &str, thread: &Value) -> Option<String> {
-    Some(format!("{pr_url}?discussionId={}", thread["id"].as_u64()?))
+    Some(format!("{pr_url}?discussionId={}", thread.u64_at("id")?))
 }
 
-/// When a comment's text changed after it was posted.
 fn edited_at(comment: &Value) -> Option<String> {
-    let published = comment["publishedDate"].as_str()?;
-    let changed = comment["lastContentUpdatedDate"].as_str()?;
+    let published = comment.str_at("publishedDate")?;
+    let changed = comment.str_at("lastContentUpdatedDate")?;
     (changed != published).then(|| changed.to_owned())
 }
 
-/// A comment someone wrote, not one Azure wrote of an event, and not deleted.
 fn written(comment: &Value) -> bool {
-    comment["commentType"].as_str() == Some("text") && comment["isDeleted"].as_bool() != Some(true)
+    comment.str_at("commentType") == Some("text") && !comment.flag("isDeleted")
 }
 
 fn comment(
@@ -477,7 +390,7 @@ fn comment(
 ) -> Option<PullRequestComment> {
     written(raw).then_some(())?;
     Some(PullRequestComment {
-        id: format!("{}:{}", thread["id"].as_u64()?, raw["id"].as_u64()?),
+        id: format!("{}:{}", thread.u64_at("id")?, raw.u64_at("id")?),
         author: actor(&raw["author"]),
         body: text(raw, "content").unwrap_or_default(),
         created_at: text(raw, "publishedDate")?,
@@ -485,20 +398,18 @@ fn comment(
         url: thread_url(pr_url, thread),
         review_state: None,
         reactions: Vec::new(),
-        viewer_can_update: viewer.is_some() && raw["author"]["id"].as_str() == viewer,
+        viewer_can_update: viewer.is_some() && raw["author"].str_at("id") == viewer,
         viewer_can_react: false,
     })
 }
 
-/// Whether a thread's status says it was dealt with.
 fn resolved(thread: &Value) -> bool {
     matches!(
-        thread["status"].as_str(),
+        thread.str_at("status"),
         Some("fixed" | "wontFix" | "closed" | "byDesign")
     )
 }
 
-/// A push's head and the commit it was compared with the target at.
 pub(super) struct Iteration {
     pub(super) id: u64,
     pub(super) head: String,
@@ -507,43 +418,32 @@ pub(super) struct Iteration {
 
 pub(super) fn iteration(raw: &Value) -> Option<Iteration> {
     Some(Iteration {
-        id: raw["id"].as_u64()?,
+        id: raw.u64_at("id")?,
         head: text(&raw["sourceRefCommit"], "commitId")?,
         base: text(&raw["commonRefCommit"], "commitId")?,
     })
 }
 
-/// Where a thread's lines are, at the commit Azure showed them at: the right side is the head
-/// of the second iteration it compares; the left is the first iteration's head, or the common
-/// commit when it compares one iteration with its own base.
 fn anchor(thread: &Value, iterations: &[Iteration]) -> Option<PullRequestReviewAnchor> {
     let context = &thread["threadContext"];
     let latest = iterations.last()?.id;
     let compared = &thread["pullRequestThreadContext"]["iterationContext"];
-    let second = compared["secondComparingIteration"]
-        .as_u64()
+    let second = compared
+        .u64_at("secondComparingIteration")
         .unwrap_or(latest);
-    let first = compared["firstComparingIteration"]
-        .as_u64()
-        .unwrap_or(second);
+    let first = compared.u64_at("firstComparingIteration").unwrap_or(second);
     let at = |id: u64| iterations.iter().find(|iteration| iteration.id == id);
-    let line = |position: &Value| {
-        position["line"]
-            .as_u64()
-            .filter(|line| *line > 0)
-            .and_then(|line| u32::try_from(line).ok())
-    };
-    let (side, start, end, revision) = match line(&context["rightFileStart"]) {
+    let (side, start, end, revision) = match positive_u32(&context["rightFileStart"], "line") {
         Some(start) => (
             ReviewSide::New,
             start,
-            line(&context["rightFileEnd"]),
+            positive_u32(&context["rightFileEnd"], "line"),
             at(second)?.head.clone(),
         ),
         None => (
             ReviewSide::Old,
-            line(&context["leftFileStart"])?,
-            line(&context["leftFileEnd"]),
+            positive_u32(&context["leftFileStart"], "line")?,
+            positive_u32(&context["leftFileEnd"], "line"),
             if first == second {
                 at(second)?.base.clone()
             } else {
@@ -571,10 +471,6 @@ pub(super) struct Conversation {
     pub(super) reviewers: Vec<PullRequestReviewerState>,
 }
 
-/// The conversation: the description; every comment of a thread on no file, oldest first; and
-/// each thread on a file's lines as a review thread, which replies and resolution address by the
-/// thread's id. `iterations` anchor them, and without them (anonymously) threads carry no
-/// anchor. `viewer` is the reading account's id, `None` anonymously.
 pub(super) fn conversation(
     pr: &Value,
     raw: &[Value],
@@ -587,28 +483,26 @@ pub(super) fn conversation(
     let mut comments = Vec::new();
     let mut threads = Vec::new();
     for thread in raw {
-        if thread["isDeleted"].as_bool() == Some(true) {
+        if thread.flag("isDeleted") {
             continue;
         }
-        let shown: Vec<_> = thread["comments"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let shown: Vec<_> = thread
+            .arr_slice("comments")
+            .iter()
             .filter_map(|raw| comment(thread, raw, viewer, pr_url))
             .collect();
-        let path = thread["threadContext"]["filePath"]
-            .as_str()
+        let path = thread["threadContext"]
+            .str_at("filePath")
             .map(|path| path.trim_start_matches('/').to_owned());
-        let (Some(path), Some(id)) = (path, thread["id"].as_u64()) else {
+        let (Some(path), Some(id)) = (path, thread.u64_at("id")) else {
             comments.extend(shown);
             continue;
         };
         if shown.is_empty() {
             continue;
         }
-        let compared =
-            thread["pullRequestThreadContext"]["iterationContext"]["secondComparingIteration"]
-                .as_u64();
+        let compared = thread["pullRequestThreadContext"]["iterationContext"]
+            .u64_at("secondComparingIteration");
         threads.push(PullRequestReviewThread {
             id: id.to_string(),
             path,
@@ -623,12 +517,7 @@ pub(super) fn conversation(
             viewer_can_resolve: signed_in,
         });
     }
-    comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
-    for thread in &mut threads {
-        thread
-            .comments
-            .sort_by(|left, right| left.created_at.cmp(&right.created_at));
-    }
+    sort_timeline(&mut comments, &mut threads);
     let description = PullRequestComment {
         id: PULL_REQUEST.into(),
         author: actor(&pr["createdBy"]),
@@ -641,21 +530,11 @@ pub(super) fn conversation(
         viewer_can_update: signed_in,
         viewer_can_react: false,
     };
-    let verdicts = if signed_in {
-        vec![
-            PullRequestReviewVerdict::Comment,
-            PullRequestReviewVerdict::Approve,
-            PullRequestReviewVerdict::RequestChanges,
-        ]
-    } else {
-        Vec::new()
-    };
+    let verdicts = crate::forge::rest::review_verdicts(signed_in, false);
     Some(Conversation {
         description,
         comments,
         threads,
-        // Azure states no permission a read reaches; whoever signs in may try, and Azure
-        // refuses what they may not do.
         permissions: PullRequestPermissions {
             update: signed_in,
             verdicts,
@@ -670,7 +549,7 @@ pub(super) fn reviewer(identity: &Value) -> Option<PullRequestReviewer> {
     Some(PullRequestReviewer {
         id: text(identity, "id")?,
         login: login(identity)?,
-        kind: if identity["isContainer"].as_bool() == Some(true) {
+        kind: if identity.flag("isContainer") {
             PullRequestReviewerKind::Team
         } else {
             PullRequestReviewerKind::User
@@ -678,12 +557,9 @@ pub(super) fn reviewer(identity: &Value) -> Option<PullRequestReviewer> {
     })
 }
 
-/// The reviewers, each with their vote.
 pub(super) fn reviewers(pr: &Value) -> Vec<PullRequestReviewerState> {
-    pr["reviewers"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    pr.arr_slice("reviewers")
+        .iter()
         .filter_map(|identity| {
             Some(PullRequestReviewerState {
                 reviewer: reviewer(identity)?,
@@ -694,28 +570,27 @@ pub(super) fn reviewers(pr: &Value) -> Vec<PullRequestReviewerState> {
         .collect()
 }
 
-/// The written comments and the votes among a pull request's threads, as news for a watch.
 pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark> {
     let mut remarks = Vec::new();
     for thread in threads {
-        if thread["isDeleted"].as_bool() == Some(true) {
+        if thread.flag("isDeleted") {
             continue;
         }
-        let Some(id) = thread["id"].as_u64() else {
+        let Some(id) = thread.u64_at("id") else {
             continue;
         };
         let properties = &thread["properties"];
-        if properties["CodeReviewThreadType"]["$value"].as_str() == Some("VoteUpdate") {
-            let state = match properties["CodeReviewVoteResult"]["$value"]
-                .as_str()
+        if properties["CodeReviewThreadType"].str_at("$value") == Some("VoteUpdate") {
+            let state = match properties["CodeReviewVoteResult"]
+                .str_at("$value")
                 .and_then(|vote| vote.parse::<i64>().ok())
             {
                 Some(vote) if vote > 0 => "APPROVED",
                 Some(vote) if vote < 0 => "CHANGES_REQUESTED",
                 _ => continue,
             };
-            let voter = properties["CodeReviewVotedByIdentity"]["$value"]
-                .as_str()
+            let voter = properties["CodeReviewVotedByIdentity"]
+                .str_at("$value")
                 .map(|index| &thread["identities"][index]);
             remarks.push(PullRequestRemark {
                 id: format!("vote:{id}"),
@@ -729,15 +604,14 @@ pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark>
             });
             continue;
         }
-        let path = thread["threadContext"]["filePath"]
-            .as_str()
+        let path = thread["threadContext"]
+            .str_at("filePath")
             .map(|path| path.trim_start_matches('/').to_owned());
-        for raw in thread["comments"].as_array().into_iter().flatten() {
+        for raw in thread.arr_slice("comments") {
             if !written(raw) {
                 continue;
             }
-            let (Some(comment), Some(created_at)) =
-                (raw["id"].as_u64(), text(raw, "publishedDate"))
+            let (Some(comment), Some(created_at)) = (raw.u64_at("id"), text(raw, "publishedDate"))
             else {
                 continue;
             };
@@ -756,13 +630,10 @@ pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark>
     remarks
 }
 
-/// Each reviewer's vote by identity id, as the pull request holds them.
 pub(super) fn votes(pr: &Value) -> HashMap<String, i64> {
-    pr["reviewers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|reviewer| Some((text(reviewer, "id")?, reviewer["vote"].as_i64()?)))
+    pr.arr_slice("reviewers")
+        .iter()
+        .filter_map(|reviewer| Some((text(reviewer, "id")?, reviewer.i64_at("vote")?)))
         .collect()
 }
 
@@ -771,24 +642,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A pull request as Azure answers it (shape: Azure DevOps REST 7.1, "Pull Requests - Get
-    /// Pull Request": GitPullRequest's `status`, `mergeStatus`, `creationDate`, `closedDate`,
-    /// `sourceRefName`, `reviewers` as IdentityRefWithVote, `autoCompleteSetBy` and
-    /// `completionOptions`; content invented). Its state, trial merge, votes and auto-complete
-    /// read as the reference defines them.
     #[test]
     fn a_pull_request_reads_as_azure_defines_it() {
         let pr = |status: &str, merge: &str, reviewers: Value| {
             json!({
-                "pullRequestId": 7,
-                "status": status,
-                "mergeStatus": merge,
-                "title": "Add the parser",
-                "isDraft": false,
-                "creationDate": "2026-01-02T03:04:05Z",
-                "closedDate": "2026-01-03T03:04:05Z",
-                "sourceRefName": "refs/heads/parser",
-                "targetRefName": "refs/heads/main",
+                "pullRequestId": 7, "status": status, "mergeStatus": merge,
+                "title": "Add the parser", "isDraft": false,
+                "creationDate": "2026-01-02T03:04:05Z", "closedDate": "2026-01-03T03:04:05Z",
+                "sourceRefName": "refs/heads/parser", "targetRefName": "refs/heads/main",
                 "createdBy": { "id": "a1", "displayName": "Ada", "uniqueName": "ada@example.test" },
                 "reviewers": reviewers,
             })
@@ -796,16 +657,27 @@ mod tests {
         let voter = |vote: i64, required: bool| json!({ "id": "b2", "uniqueName": "bo@example.test", "vote": vote, "isRequired": required });
         let completed = pr("completed", "succeeded", json!([voter(10, true)]));
         let read = snapshot(&completed, &[], mergeability(&completed), 0).unwrap();
-        assert_eq!(read.state, PullRequestState::Merged);
-        assert_eq!(read.merged_at.as_deref(), Some("2026-01-03T03:04:05Z"));
-        assert_eq!(read.head_branch, "parser");
-        assert_eq!(read.review_decision, Some(ReviewDecision::Approved));
-        assert_eq!(read.author.unwrap().login, "ada@example.test");
+        assert_eq!(
+            (
+                read.state,
+                read.merged_at.as_deref(),
+                read.head_branch.as_str()
+            ),
+            (
+                PullRequestState::Merged,
+                Some("2026-01-03T03:04:05Z"),
+                "parser"
+            )
+        );
+        assert_eq!(
+            (read.review_decision, read.author.unwrap().login.as_str()),
+            (Some(ReviewDecision::Approved), "ada@example.test")
+        );
         assert_eq!(
             state(&pr("abandoned", "notSet", json!([]))),
             Some(PullRequestState::Closed)
         );
-        for (merge, read) in [
+        for (merge, expected) in [
             ("succeeded", Mergeability::Clean),
             ("conflicts", Mergeability::Conflicting),
             ("queued", Mergeability::Pending),
@@ -814,11 +686,10 @@ mod tests {
         ] {
             assert_eq!(
                 mergeability(&pr("active", merge, json!([]))),
-                read,
+                expected,
                 "{merge}"
             );
         }
-        // 5 approves with suggestions; -5 waits for the author.
         for (reviewers, decision) in [
             (json!([voter(5, false)]), Some(ReviewDecision::Approved)),
             (
@@ -833,12 +704,11 @@ mod tests {
                 decision
             );
         }
-        // An explicit mergeStrategy decides; without one, the deprecated squashMerge does.
         let armed = |options: Value| {
-            let mut read = pr("active", "succeeded", json!([]));
-            read["autoCompleteSetBy"] = json!({ "id": "a1" });
-            read["completionOptions"] = options;
-            auto_complete(&read)
+            let mut r = pr("active", "succeeded", json!([]));
+            r["autoCompleteSetBy"] = json!({ "id": "a1" });
+            r["completionOptions"] = options;
+            auto_complete(&r)
         };
         assert_eq!(
             armed(json!({ "mergeStrategy": "rebase", "squashMerge": true })),
@@ -856,22 +726,18 @@ mod tests {
         assert_eq!(auto_complete(&pr("active", "succeeded", json!([]))), None);
     }
 
-    /// Statuses and policy evaluations as Azure lists them (shape: Azure DevOps REST 7.1,
-    /// "Pull Request Statuses - List" GitStatus with `context.genre`, `context.name`,
-    /// `state`; "Evaluations - List" PolicyEvaluationRecord with `status` and `configuration`'s
-    /// `isBlocking`, `isEnabled`, `type.displayName`; content invented). A blocking policy not
-    /// yet approved holds completion back.
     #[test]
     fn statuses_and_policies_read_as_checks() {
         let statuses = status_checks(&json!({ "value": [
             { "id": 1, "state": "failed", "context": { "genre": "ci", "name": "build" } },
             { "id": 2, "state": "notApplicable", "context": { "genre": "", "name": "lint" } },
         ]}));
+        let got: Vec<_> = statuses
+            .iter()
+            .map(|c| (c.name.as_str(), c.status))
+            .collect();
         assert_eq!(
-            statuses
-                .iter()
-                .map(|check| (check.name.as_str(), check.status))
-                .collect::<Vec<_>>(),
+            got,
             [
                 ("ci/build", CheckStatus::Failure),
                 ("lint", CheckStatus::Skipped)
@@ -882,16 +748,12 @@ mod tests {
                 "isBlocking": blocking, "isEnabled": enabled,
                 "type": { "displayName": "Minimum number of reviewers" }, "settings": {} } })
         };
-        let policies = policy_checks(&json!({ "value": [
-            policy("queued", true, true),
-            policy("approved", false, true),
-            policy("rejected", true, false),
-        ]}));
+        let policies = policy_checks(
+            &json!({ "value": [policy("queued", true, true), policy("approved", false, true), policy("rejected", true, false)] }),
+        );
+        let got: Vec<_> = policies.iter().map(|c| (c.status, c.required)).collect();
         assert_eq!(
-            policies
-                .iter()
-                .map(|check| (check.status, check.required))
-                .collect::<Vec<_>>(),
+            got,
             [
                 (CheckStatus::Pending, Some(true)),
                 (CheckStatus::Success, Some(false))
@@ -908,64 +770,46 @@ mod tests {
         );
     }
 
-    /// Threads as Azure lists them (shape: Azure DevOps REST 7.1, "Pull Request Threads -
-    /// List" sample: GitPullRequestCommentThread with `comments` of `commentType` `system` or
-    /// `text`, a soft-deleted reply, `threadContext.filePath` with `rightFileStart`, and
-    /// `pullRequestThreadContext.iterationContext`; GitPullRequestIteration's
-    /// `sourceRefCommit` and `commonRefCommit`; content invented). Azure's own events are no
-    /// comments, a thread on a file's lines anchors at the head it was written against, and it
-    /// is outdated once a later push exists.
     #[test]
     fn threads_read_as_azure_lists_them() {
         let author = json!({ "id": "a1", "displayName": "Ada", "uniqueName": "ada@example.test" });
         let comment = |id: u64, kind: &str, content: &str| {
             json!({ "id": id, "parentCommentId": id - 1, "author": author, "content": content,
                     "publishedDate": format!("2026-01-0{id}T00:00:00Z"),
-                    "lastContentUpdatedDate": format!("2026-01-0{id}T00:00:00Z"),
-                    "commentType": kind })
+                    "lastContentUpdatedDate": format!("2026-01-0{id}T00:00:00Z"), "commentType": kind })
         };
         let mut deleted = comment(2, "text", "");
         deleted["isDeleted"] = json!(true);
         let threads = [
             json!({ "id": 141, "pullRequestThreadContext": null, "threadContext": null,
-                    "comments": [comment(1, "system", "The reference was updated.")],
-                    "isDeleted": false }),
+                    "comments": [comment(1, "system", "The reference was updated.")], "isDeleted": false }),
             json!({ "id": 147, "status": "active", "threadContext": null,
                     "comments": [comment(3, "text", "Looks good")], "isDeleted": false }),
             json!({ "id": 148, "status": "fixed", "isDeleted": false,
                     "pullRequestThreadContext": { "changeTrackingId": 1, "iterationContext":
                         { "firstComparingIteration": 1, "secondComparingIteration": 2 } },
                     "threadContext": { "filePath": "/src/main.rs",
-                        "rightFileStart": { "line": 5, "offset": 1 },
-                        "rightFileEnd": { "line": 6, "offset": 13 } },
+                        "rightFileStart": { "line": 5, "offset": 1 }, "rightFileEnd": { "line": 6, "offset": 13 } },
                     "comments": [comment(1, "text", "What does this mean?"), deleted] }),
         ];
         let push = |id: u64, head: &str| {
-            iteration(&json!({ "id": id, "sourceRefCommit": { "commitId": head },
-                               "commonRefCommit": { "commitId": "base0" } }))
-            .unwrap()
+            iteration(&json!({ "id": id, "sourceRefCommit": { "commitId": head }, "commonRefCommit": { "commitId": "base0" } })).unwrap()
         };
-        let pr = json!({ "description": "Adds the parser", "creationDate": "2026-01-01T00:00:00Z",
-                         "createdBy": author, "reviewers": [] });
+        let pr = json!({ "description": "Adds the parser", "creationDate": "2026-01-01T00:00:00Z", "createdBy": author, "reviewers": [] });
         let url = "https://dev.azure.com/fabrikam/web/_git/web/pullrequest/7";
         let iterations = [push(1, "head1"), push(2, "head2"), push(3, "head3")];
         let read = conversation(&pr, &threads, &iterations, Some("a1"), url).unwrap();
-        assert_eq!(
-            read.comments
-                .iter()
-                .map(|comment| comment.body.as_str())
-                .collect::<Vec<_>>(),
-            ["Looks good"]
-        );
+        let bodies: Vec<_> = read.comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(bodies, ["Looks good"]);
         assert!(read.comments[0].viewer_can_update);
         let [thread] = read.threads.as_slice() else {
             panic!("one file thread")
         };
-        assert_eq!(thread.id, "148");
-        assert_eq!(thread.path, "src/main.rs");
-        assert!(thread.resolved);
-        assert!(thread.outdated);
-        assert_eq!(thread.comments.len(), 1);
+        assert_eq!(
+            (thread.id.as_str(), thread.path.as_str()),
+            ("148", "src/main.rs")
+        );
+        assert!(thread.resolved && thread.outdated && thread.comments.len() == 1);
         assert_eq!(
             thread.anchor,
             Some(PullRequestReviewAnchor {
@@ -973,7 +817,7 @@ mod tests {
                 path: "src/main.rs".into(),
                 side: ReviewSide::New,
                 start_line: 5,
-                end_line: 6,
+                end_line: 6
             })
         );
     }

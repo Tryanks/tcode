@@ -1,7 +1,3 @@
-//! A WebKitGTK page on the nest, hosted as the preview hosts it: GTK in this
-//! process on the nest's socket and run by [`run_gtk`], the view drawn on a
-//! surface of the session, the session's pointer on that surface.
-
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
@@ -13,11 +9,8 @@ use webkit2gtk::WebViewExt as _;
 use super::{HEIGHT, Session, WIDTH};
 
 pub const VIEW: ViewId = ViewId(0);
-/// The page's background, `rgb(0, 128, 0)`.
 pub const BACKGROUND: [u8; 3] = [0, 128, 0];
 
-/// A green page with a `<select>` at the top left, a file input under it and
-/// a text field below that. The page reports its state through its title.
 pub const PAGE: &str = r#"<!doctype html>
 <style>
   html, body { margin: 0; background: rgb(0, 128, 0); }
@@ -48,19 +41,13 @@ pub struct Page {
     pub nest: Nest,
     pub window: gtk::Window,
     pub webview: webkit2gtk::WebView,
-    /// Told each time the page's title, where it reports its state, changes.
     titles: async_channel::Receiver<()>,
     events: async_channel::Receiver<Event>,
     gtk: Pin<Box<dyn Future<Output = Infallible>>>,
-    /// The host's clipboard: what the page is given when it pastes, and
-    /// where what it copies goes.
     pub clipboard: Option<String>,
 }
 
 impl Page {
-    /// Starts a session, the nest in it and GTK on the nest, then opens
-    /// [`PAGE`] in a view that fills the host's surface and has the
-    /// keyboard, and waits for the session to show it.
     pub fn open() -> Self {
         let session = Session::start();
         // SAFETY: the session's connection and surface outlive the test.
@@ -111,14 +98,11 @@ impl Page {
         page
     }
 
-    /// Clicks the page's text field and waits for its focus.
     pub fn focus_field(&mut self) {
         self.session.click(100, 214);
         self.run_until("the field's focus", |state| state["active"] == "INPUT");
     }
 
-    /// Types `text` as fast as it can be sent: a character the US layout
-    /// types by its key, any other through [`Nest::type_char`].
     pub fn type_mixed(&self, text: &str) {
         for c in text.chars() {
             match evdev_key(&c.to_string()) {
@@ -128,7 +112,6 @@ impl Page {
         }
     }
 
-    /// The page's reported state.
     pub fn state(&self) -> serde_json::Value {
         self.webview
             .title()
@@ -136,17 +119,12 @@ impl Page {
             .unwrap_or_default()
     }
 
-    /// Runs GTK, answering the page as the host does, until `done` holds for
-    /// the page's state. Looks again at each change of state and each event
-    /// of the nest.
     pub fn run_until(&mut self, what: &str, mut done: impl FnMut(&serde_json::Value) -> bool) {
         while !done(&self.state()) {
             self.turn(what);
         }
     }
 
-    /// Runs GTK until the page has copied to the host's clipboard again;
-    /// returns what it copied.
     pub fn next_copy(&mut self) -> String {
         loop {
             if let Some(Event::Copied(text)) = self.turn("a copy") {
@@ -155,8 +133,6 @@ impl Page {
         }
     }
 
-    /// Runs GTK until the session shows something at `(x, y)` of the view
-    /// that `done` accepts.
     pub fn until_shown(
         &mut self,
         what: &str,
@@ -173,8 +149,6 @@ impl Page {
         }
     }
 
-    /// Runs GTK until the page's state changes or the nest sends an event,
-    /// which is handled as the host handles it and returned.
     fn turn(&mut self, what: &str) -> Option<Event> {
         let (titles, events) = (self.titles.clone(), self.events.clone());
         let woke = drive(&mut self.gtk, async {
@@ -199,7 +173,6 @@ impl Page {
         }
     }
 
-    /// Types `key` (a character or key name) with `modifiers` held.
     pub fn press(&self, modifiers: &[u32], key: &str) {
         let (code, shift) = evdev_key(key).expect("a US key");
         let shift = shift.then_some(modifier::SHIFT);
@@ -216,13 +189,10 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
-        // As the host does before it closes its connection to the session.
         self.nest.leave_host();
     }
 }
 
-/// Runs `future` to its end with GTK running beside it, as the host's loop
-/// runs both.
 fn drive<T>(
     gtk: &mut Pin<Box<dyn Future<Output = Infallible>>>,
     future: impl Future<Output = T>,

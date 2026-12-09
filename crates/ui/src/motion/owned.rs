@@ -1,42 +1,17 @@
-//! Where motion keeps its clocks: in element state, or in a store a view
-//! holds, so it survives the element tree moving the view.
-//!
-//! gpui-base's `transition` (and so every sampler built on it) keeps its
-//! clock in keyed element state, keyed by the full id path from the window
-//! root. A view drawn under another parent starts all of it over at its
-//! target: gpui-base's dock re-parents a tab group whenever its tree changes
-//! (see `panes::ThreadPanes`), so a pane's fade under way when its group
-//! moved snapped to its end. [`Owned`] keeps the same clocks in a store the
-//! view holds, sampled along their [`Curve`] against the executor's
-//! clock, timing a glide and a reversal by the rule gpui-base's `transition`
-//! uses, and settled at once under reduced motion as `transition` settles.
-//! Every sampler is written once over a [`Clock`]; its `Element` arm is
-//! gpui-base's own. Remove [`Owned`] once gpui-base's samplers can key their
-//! state by an owner instead of an element path.
-
+use crate::motion::Instant;
+use crate::ui_prelude::*;
+use gpui_base::motion::{Interpolate, MotionStatus, Presence, PresencePhase, PresenceSample};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
-use gpui::{AnyElement, App, ElementId, SharedString, Window};
-use gpui_base::motion::{Interpolate, MotionStatus, Presence, PresencePhase, PresenceSample};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use super::{CrossFade, Curve, Measure, Shown, child_id};
 
-/// Where a sampler keeps its clocks and what it remembers between frames.
 #[derive(Clone, Copy)]
 pub(crate) enum Clock<'a> {
-    /// In keyed element state under the sampling element's id path, as
-    /// gpui-base keeps its own.
     Element,
-    /// In a view's store, so motion under way carries on when the view is
-    /// drawn under a new parent.
     Owned(&'a Owned),
 }
 
@@ -53,9 +28,6 @@ impl<'a> From<Option<&'a Owned>> for Clock<'a> {
 }
 
 impl Clock<'_> {
-    /// The value now of a glide toward `target` along `curve`, and whether
-    /// it is at rest: the first target is taken at once; a later one is
-    /// glided to from wherever the value is when it changes.
     pub(crate) fn glide<T>(
         self,
         id: impl Into<ElementId>,
@@ -83,7 +55,6 @@ impl Clock<'_> {
         }
     }
 
-    /// [`Self::glide`]'s value alone.
     pub(crate) fn transition<T>(
         self,
         id: impl Into<ElementId>,
@@ -98,8 +69,6 @@ impl Clock<'_> {
         self.glide(id, target, curve, window, cx).0
     }
 
-    /// gpui-base's presence: how far in something that comes and goes is,
-    /// coming in from nothing the first time it is present.
     pub(crate) fn appear(
         self,
         id: impl Into<ElementId>,
@@ -136,8 +105,6 @@ impl Clock<'_> {
         }
     }
 
-    /// The handle kept under `id`: made the first time it is asked for, the
-    /// same one every time after, for state a sampler shares through clones.
     pub(crate) fn keep<T: Clone + Default + 'static>(
         self,
         id: impl Into<ElementId>,
@@ -153,11 +120,6 @@ impl Clock<'_> {
         }
     }
 
-    /// gpui-base's `spring` for a position in pixels, responding over
-    /// `response` and at rest a quarter pixel away: the value now of a
-    /// position springing toward `target`, which a new target redirects with
-    /// the velocity it has. The first target is taken at once; reduced
-    /// motion takes every target at once.
     pub(crate) fn follow(
         self,
         id: impl Into<ElementId>,
@@ -178,13 +140,6 @@ impl Clock<'_> {
         }
     }
 
-    /// Something a page shows only some of the time: what to draw, and how
-    /// far in it is, along `curve`. Once `value` is `None` the last value it
-    /// had is kept until it has gone, so whatever leaves is drawn as it was.
-    /// A page that opens with it shows it at rest. The caller draws the
-    /// result through [`Shown::fold`] or [`Shown::fade`] whenever this is
-    /// `Some`, at the same place in the tree, so the element keeps its ids
-    /// while it comes and goes.
     pub(crate) fn shown<T: Clone + PartialEq + 'static>(
         self,
         id: impl Into<ElementId>,
@@ -224,10 +179,6 @@ impl Clock<'_> {
         })
     }
 
-    /// How far in, from 0 to 1, what `value` names is: a value other than
-    /// the last one asked about comes in along `curve`, the first is in at
-    /// once. For something drawn in another's place (a section, a page) that
-    /// fades in.
     pub(crate) fn entered<T: PartialEq + 'static>(
         self,
         id: impl Into<ElementId>,
@@ -256,7 +207,6 @@ impl Clock<'_> {
         };
         let clock = |generation: u64| child_id(&id, format!("entered-{generation}"));
         if changed {
-            // Each value has a clock of its own, which starts from nothing.
             if let Self::Owned(owned) = self {
                 owned.forget_exact(owned.key(clock(generation - 1)));
             }
@@ -265,9 +215,6 @@ impl Clock<'_> {
         self.transition(clock(generation), 1f32, curve, window, cx)
     }
 
-    /// Layer `current` of `count` coming in along `curve` while the others
-    /// fade out: a [`CrossFade`] over this clock. `id` is also the region's
-    /// element id.
     pub(crate) fn layers(
         self,
         id: impl Into<ElementId>,
@@ -294,29 +241,10 @@ impl Clock<'_> {
         CrossFade::sampled(id, current, opacity).at_rest(at_rest)
     }
 
-    /// Content that changes to another of its states (a status, a QR for a
-    /// new link) cross-fading along `curve` from the one it showed. Each
-    /// state is drawn under its own slot, which it keeps while it fades out
-    /// on top of the next, taking no input. `cx` is the caller's own
-    /// context, so a view's `build` can make listeners.
-    pub(crate) fn cross_fade<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<App>>(
-        self,
-        id: impl Into<ElementId>,
-        value: T,
-        curve: &Curve,
-        window: &mut Window,
-        cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
-    ) -> AnyElement {
-        self.swap(id.into(), value, true, curve, window, cx, build)
-    }
-
-    /// [`Self::cross_fade`] for a part of a control (its glyph, its status),
-    /// which takes no input of its own: what leaves covers nothing, so a
-    /// press during the fade still reaches the control.
-    pub(crate) fn cross_fade_part<
+    pub(crate) fn cross_fade<
         T: Clone + PartialEq + 'static,
         C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
     >(
         self,
         id: impl Into<ElementId>,
@@ -324,13 +252,29 @@ impl Clock<'_> {
         curve: &Curve,
         window: &mut Window,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
+    ) -> AnyElement {
+        self.swap(id.into(), value, true, curve, window, cx, build)
+    }
+
+    pub(crate) fn cross_fade_part<
+        T: Clone + PartialEq + 'static,
+        C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
+    >(
+        self,
+        id: impl Into<ElementId>,
+        value: T,
+        curve: &Curve,
+        window: &mut Window,
+        cx: &mut C,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement {
         self.swap(id.into(), value, false, curve, window, cx, build)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn swap<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<App>>(
+    fn swap<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<App>, E: IntoElement>(
         self,
         id: ElementId,
         value: T,
@@ -338,7 +282,7 @@ impl Clock<'_> {
         curve: &Curve,
         window: &mut Window,
         cx: &mut C,
-        mut build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        mut build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement {
         let app: &mut App = std::borrow::BorrowMut::borrow_mut(cx);
         let state: Rc<RefCell<Option<Change<T>>>> =
@@ -373,8 +317,9 @@ impl Clock<'_> {
             }
             (change.current.clone(), change.previous.clone())
         };
-        let current = build(&current, window, cx);
-        let previous = previous.map(|(value, generation)| (build(&value, window, cx), generation));
+        let current = build(&current, window, cx).into_any_element();
+        let previous = previous
+            .map(|(value, generation)| (build(&value, window, cx).into_any_element(), generation));
         super::draw_change(
             id,
             (current, generation),
@@ -386,37 +331,26 @@ impl Clock<'_> {
     }
 }
 
-/// How near its target, in pixels, [`Clock::follow`]'s spring comes to rest.
 const FOLLOW_EPSILON: f32 = 0.25;
 
-/// What [`Clock::cross_fade`] keeps: the value shown, and the one it
-/// replaced while that fades out.
 struct Change<T> {
     current: T,
     generation: u64,
     previous: Option<(T, u64)>,
 }
 
-/// The motion state of one view, by key: clone it into whatever samples it
-/// (a renderer drawing the view's frame); every clone is the same store.
 #[derive(Clone, Default)]
 pub(crate) struct Owned {
     values: Rc<RefCell<HashMap<SharedString, Entry>>>,
-    /// What this handle's keys are kept under: nothing for the store's own,
-    /// a part's name for [`Self::scope`]'s.
     prefix: SharedString,
-    /// The scene the store keeps the motion of, when it is a surface's.
     scene: super::InScene,
 }
 
 struct Entry {
     value: Box<dyn Any>,
-    /// Sampled or kept since the last [`Owned::sweep`].
     seen: bool,
 }
 
-/// A spring [`Owned::follow`] keeps: where it is, how fast it moves, where
-/// it was heading over the frame that last advanced it, and when that was.
 struct Follow {
     state: gpui::SpringState,
     target: f32,
@@ -428,17 +362,10 @@ struct Glide<T> {
     target: T,
     started_at: Instant,
     duration: Duration,
-    /// gpui-base's `reversing_factor`: the share of a full glide this one
-    /// takes, below one when it turned back part of the way, so it returns
-    /// in the time it had travelled.
     share: f32,
 }
 
 impl Owned {
-    /// The store of a surface in `epoch`: what it draws in a new scene
-    /// takes its first target at once, as the first thing a view draws
-    /// does, rather than gliding from what the last scene drew under the
-    /// same key.
     pub(crate) fn in_scene(epoch: &super::Epoch) -> Self {
         Self {
             scene: super::InScene::new(epoch),
@@ -446,7 +373,6 @@ impl Owned {
         }
     }
 
-    /// Every value, the last scene's forgotten.
     fn values(&self) -> std::cell::RefMut<'_, HashMap<SharedString, Entry>> {
         let mut values = self.values.borrow_mut();
         if self.scene.entered() {
@@ -455,14 +381,10 @@ impl Owned {
         values
     }
 
-    /// This store as the clock its samplers keep.
     pub(crate) fn clock(&self) -> Clock<'_> {
         Clock::Owned(self)
     }
 
-    /// The same store, its keys under `part`: for parts of a view drawn
-    /// more than once, or by code that names its keys without knowing its
-    /// neighbours' (a message's Markdown, a row drawn again as it leaves).
     pub(crate) fn scope(&self, part: impl AsRef<str>) -> Self {
         Self {
             values: self.values.clone(),
@@ -471,12 +393,6 @@ impl Owned {
         }
     }
 
-    /// Forgets every value not sampled or kept since the last sweep, as
-    /// element state forgets an element not drawn: for a view whose parts
-    /// come and go by key (a timeline's rows scrolled away), which sweeps
-    /// as it starts to render.
-    /// Something drawn again after a sweep starts at rest, as one drawn for
-    /// the first time does.
     pub(crate) fn sweep(&self) {
         self.values().retain(|_, entry| {
             let seen = entry.seen;
@@ -485,10 +401,6 @@ impl Owned {
         });
     }
 
-    /// Forgets `key`'s values, every layer's and channel's: what it draws
-    /// next takes its target at once, for a part whose owner shows its
-    /// changes some other way (a view a host holds unseen, to fade it in
-    /// itself).
     pub(crate) fn forget(&self, key: impl Into<SharedString>) {
         let key = self.key(key.into());
         let channel = format!("{key}-");
@@ -500,7 +412,6 @@ impl Owned {
         self.values().remove(&key);
     }
 
-    /// The key `id` is kept under in this handle's scope.
     fn key(&self, id: impl Into<ElementId>) -> SharedString {
         let id = id.into();
         if self.prefix.is_empty() {
@@ -510,8 +421,20 @@ impl Owned {
         }
     }
 
-    /// [`Clock::transition`] kept here.
     pub(crate) fn transition<T>(
+        &self,
+        key: impl Into<SharedString>,
+        target: T,
+        window: &mut Window,
+        cx: &App,
+    ) -> T
+    where
+        T: Interpolate + PartialEq + 'static,
+    {
+        self.transition_with(key, target, Curve::STEP, window, cx)
+    }
+
+    pub(crate) fn transition_with<T>(
         &self,
         key: impl Into<SharedString>,
         target: T,
@@ -526,71 +449,96 @@ impl Owned {
             .0
     }
 
-    /// [`Clock::layers`] kept here.
     pub(crate) fn layers(
         &self,
         key: impl Into<SharedString>,
         current: usize,
         count: usize,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> CrossFade {
         self.clock()
-            .layers(key.into(), current, count, &curve.into(), window, cx)
+            .layers(key.into(), current, count, &Curve::STEP, window, cx)
     }
 
-    /// [`Clock::cross_fade`] kept here.
-    pub(crate) fn cross_fade<T, C>(
+    pub(crate) fn cross_fade<T, C, E>(
         &self,
         key: impl Into<SharedString>,
         value: T,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement
     where
         T: Clone + PartialEq + 'static,
         C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
     {
         self.clock()
-            .cross_fade(key.into(), value, &curve.into(), window, cx, build)
+            .cross_fade(key.into(), value, &Curve::STEP, window, cx, build)
     }
 
-    /// [`Clock::cross_fade_part`] kept here.
-    pub(crate) fn cross_fade_part<T, C>(
+    pub(crate) fn cross_fade_part<T, C, E>(
         &self,
         key: impl Into<SharedString>,
         value: T,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement
     where
         T: Clone + PartialEq + 'static,
         C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
     {
         self.clock()
-            .cross_fade_part(key.into(), value, &curve.into(), window, cx, build)
+            .cross_fade_part(key.into(), value, &Curve::STEP, window, cx, build)
     }
 
-    /// [`Clock::shown`] kept here, its fold's measurement too.
     pub(crate) fn shown<T: Clone + PartialEq + 'static>(
         &self,
         key: impl Into<SharedString>,
         value: Option<T>,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Shown<T>> {
         self.clock()
-            .shown(key.into(), value, &curve.into(), window, cx)
+            .shown(key.into(), value, &Curve::STEP, window, cx)
     }
 
-    /// [`Clock::appear`]'s progress kept here.
+    pub(crate) fn shown_if(
+        &self,
+        key: impl Into<SharedString>,
+        present: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Shown<()>> {
+        self.shown(key, present.then_some(()), window, cx)
+    }
+
+    pub(crate) fn fold_if<E: IntoElement>(
+        &self,
+        key: impl Into<SharedString>,
+        present: bool,
+        window: &mut Window,
+        cx: &mut App,
+        build: impl FnOnce(&mut Window, &mut App) -> E,
+    ) -> Option<AnyElement> {
+        self.shown_if(key, present, window, cx)
+            .map(|s| s.fold(build(window, cx)))
+    }
+
     pub(crate) fn appear(
+        &self,
+        key: impl Into<SharedString>,
+        present: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> f32 {
+        self.appear_with(key, present, Curve::STEP, window, cx)
+    }
+
+    pub(crate) fn appear_with(
         &self,
         key: impl Into<SharedString>,
         present: bool,
@@ -603,24 +551,31 @@ impl Owned {
             .progress
     }
 
-    /// [`Clock::entered`] kept here.
     pub(crate) fn entered<T: PartialEq + 'static>(
         &self,
         key: impl Into<SharedString>,
         value: T,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> f32 {
         self.clock()
-            .entered(key.into(), value, &curve.into(), window, cx)
+            .entered(key.into(), value, &Curve::STEP, window, cx)
     }
 
-    /// The handle kept under `key`: made the first time it is asked for,
-    /// the same one every time after, for state a sampler shares through
-    /// clones (a [`super::GlideState`], a [`super::reflow::ReflowState`]).
     pub(crate) fn keep<T: Clone + Default + 'static>(&self, key: impl Into<SharedString>) -> T {
         self.kept(self.key(key.into()))
+    }
+
+    pub(crate) fn keep_last<T: Clone + 'static>(
+        &self,
+        key: impl Into<SharedString>,
+        current: Option<T>,
+    ) -> Option<T> {
+        let slot: Rc<RefCell<Option<T>>> = self.keep(key);
+        if let Some(value) = current {
+            slot.replace(Some(value));
+        }
+        slot.borrow().clone()
     }
 
     fn kept<T: Clone + Default + 'static>(&self, key: SharedString) -> T {
@@ -632,10 +587,6 @@ impl Owned {
         entry.downcast_ref::<T>().expect("checked above").clone()
     }
 
-    /// The reflow scope `key` for the layout `layout` names, kept here so a
-    /// layout the window draws under another parent when it changes (a page
-    /// re-parented as the window turns compact or wide) still glides its
-    /// parts from where the last one drew them.
     pub(crate) fn reflow(
         &self,
         key: impl Into<SharedString>,
@@ -644,9 +595,6 @@ impl Owned {
         self.keep::<super::reflow::ReflowState>(key).scope(layout)
     }
 
-    /// [`Self::reflow`] whose width changing also makes a reflow, on frames
-    /// it was drawn the frame before where it is now; see
-    /// [`super::reflow::ReflowState::scope_in`].
     pub(crate) fn reflow_in(
         &self,
         key: impl Into<SharedString>,
@@ -659,39 +607,27 @@ impl Owned {
             .scope_in(self.key(key), layout, window, cx)
     }
 
-    /// A [`super::SizeGlide`]'s state, kept here.
     pub(crate) fn glide_state(&self, key: impl Into<SharedString>) -> super::GlideState {
         self.keep(key)
     }
 
-    /// Layer `current` of `count` coming in over the others, and the
-    /// region's height gliding to the new layer's, both on clocks kept
-    /// here: one layout swapped for another (an accordion for a dropdown,
-    /// a control that only one layout has) without a jump of what is below.
     pub(crate) fn swap(
         &self,
         key: impl Into<SharedString>,
         current: usize,
         count: usize,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> Swap {
         let key = key.into();
         Swap {
-            fade: self
-                .layers(key.clone(), current, count, curve, window, cx)
-                .span(),
+            fade: self.layers(key.clone(), current, count, window, cx).span(),
             height: self.glide_state(key),
             current,
             axes: super::GlideAxes::Height,
         }
     }
 
-    /// [`Clock::follow`] kept here. gpui-base keeps a spring's state by
-    /// element path and builds its physics privately, so this steps GPUI's
-    /// spring with the parameters gpui-base's `Spring::new(response)` names
-    /// (its response, critically damped), as gpui-base steps it.
     fn follow(
         &self,
         key: SharedString,
@@ -739,7 +675,6 @@ impl Owned {
         stepped.position
     }
 
-    /// The value under `key`, made by `init` the first time, marked seen.
     fn entry<T: 'static>(
         values: &mut HashMap<SharedString, Entry>,
         key: SharedString,
@@ -753,8 +688,6 @@ impl Owned {
         &mut entry.value
     }
 
-    /// Starts `key`'s glide at `from` when it has none, so its first target
-    /// is glided to rather than taken at once.
     pub(super) fn seed<T: Interpolate + PartialEq + 'static>(
         &self,
         key: SharedString,
@@ -804,16 +737,12 @@ impl Owned {
         let elapsed = now.saturating_duration_since(glide.started_at);
         let finished = elapsed >= glide.duration;
         let progress = Curve::new(glide.duration).progress(elapsed);
-        // A finished glide is at its target exactly, as gpui-base's is, not
-        // wherever interpolating all the way rounds to.
         let value = if finished {
             glide.target.clone()
         } else {
             glide.from.interpolate(&glide.target, progress)
         };
         if glide.target != target {
-            // gpui-base's reversal: turning back toward where the glide
-            // started takes the share of a full glide it had travelled.
             let share = if target == glide.from {
                 (progress * glide.share + (1. - glide.share)).clamp(0., 1.)
             } else {
@@ -841,8 +770,6 @@ impl Owned {
     }
 }
 
-/// One of several layouts cross-fading in a region whose height glides; see
-/// [`Owned::swap`].
 pub(crate) struct Swap {
     fade: CrossFade,
     height: super::GlideState,
@@ -851,20 +778,15 @@ pub(crate) struct Swap {
 }
 
 impl Swap {
-    /// Whether `layer` is drawn this frame, so only those are built.
     pub(crate) fn shows(&self, layer: usize) -> bool {
         self.fade.shows(layer)
     }
 
-    /// The swap of layouts side by side with others in a row (a toolbar's
-    /// controls for their labelled selves): the region's width glides, not
-    /// its height, so what is beside it moves over as it does.
     pub(crate) fn across(mut self) -> Self {
         self.axes = super::GlideAxes::Width;
         self
     }
 
-    /// The region holding `layers`, each tagged with its index.
     pub(crate) fn render(
         self,
         layers: impl IntoIterator<Item = (usize, gpui::AnyElement)>,

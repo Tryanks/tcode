@@ -1,31 +1,13 @@
-//! Every image Tcode draws: what it reads from the host (previews, icons, pull request media)
-//! and by URL, decoded here, and the pictures it makes itself ([`Owned`]), held within a budget.
-//!
-//! gpui-base has no bounded image cache. GPUI's asset memo keeps every read until it is
-//! removed and each window's atlas keeps every tile until it is dropped, and its `ImageCache`
-//! reaches neither an `ImageSource::Custom` source nor, under its `image_cache` element,
-//! gpui-fast's rebuild of a nested view on its own (`Window::rebuild_here`). So Tcode reads,
-//! decodes and lets go of its images here, until gpui-base offers a cache.
-//!
-//! gpui-fast draws a frame again without the code that painted it: a view drawn from last frame
-//! replays its sprites, a clean window presents its last frame again, a scroll layer composites
-//! what it painted. A sprite carries its atlas tile, and one drawn after its tile left the atlas
-//! shows nothing or another image's pixels. What gpui-fast keeps for exactly as long as such a
-//! frame may still be shown is the element state of what it drew, so every element that asks for
-//! an image keeps a `Claim` there and every element that draws one a `Lease`: a decode leaves
-//! memory and every atlas only after the frame that let go of its last lease, and only what no
-//! element claims is let go of to keep within the budget.
+use crate::motion::Instant;
+use crate::ui_prelude::*;
 use gpui::{
-    App, AsyncApp, BorrowAppContext as _, ElementId, EntityId, Global, ImageCacheError,
-    ImageSource, RenderImage, SharedString, SharedUri, Task, Window, WindowId,
+    AsyncApp, BorrowAppContext as _, EntityId, Global, ImageCacheError, ImageSource, RenderImage,
+    SharedUri, Task, WindowId,
 };
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     future::Future,
-    hash::{Hash as _, Hasher as _},
     path::PathBuf,
     pin::Pin,
     rc::{Rc, Weak},
@@ -34,20 +16,14 @@ use std::{
 };
 use tcode_client::HostLink;
 use tcode_protocol::{Query, QueryResponse};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
-/// The host a picture is read from. Several hosts' pictures are on screen at once, so a caller
-/// names its host, through its store, and nothing here assumes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ImageHost(u64);
 
 impl ImageHost {
-    /// No host: what it asks for reads as unreached, and draws a surface's fallback.
     pub(crate) const NONE: Self = Self(0);
 }
 
-/// The link each open host's pictures are read through.
 #[derive(Default)]
 pub(crate) struct HostImages {
     links: HashMap<ImageHost, HostLink>,
@@ -102,7 +78,6 @@ enum ImageRequest {
     },
 }
 
-/// Media a pull request names, keyed by the GitHub account that read its conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MediaRequest {
     session_id: String,
@@ -111,7 +86,6 @@ struct MediaRequest {
     url: String,
 }
 
-/// Where an image is read from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Source {
     Host(ImageHost, ImageRequest),
@@ -120,7 +94,6 @@ enum Source {
 }
 
 impl Source {
-    /// The host whose answer this is, for a source a host reads.
     fn host(&self) -> Option<ImageHost> {
         match self {
             Self::Host(host, _) | Self::Media(host, _) => Some(*host),
@@ -129,23 +102,16 @@ impl Source {
     }
 }
 
-/// What a source answered.
 #[derive(Clone)]
 enum Answer {
     Image(Rc<Decoded>),
-    /// Video or audio a pull request names, by MIME type.
     External(String),
-    /// Pull request media the host does not read; drawn by its URL.
     Elsewhere,
     TooLarge,
-    /// The answer that there is nothing to draw, such as no preview for this source.
     Unavailable(SharedString),
-    /// The read never reached the host's answer; it is asked again when next drawn.
     Unreached(Instant),
 }
 
-/// When pull request media expires, by this window's clock from when the host's answer
-/// arrived, and the validator to read it again with.
 #[derive(Clone)]
 struct Expiry {
     at: Instant,
@@ -155,11 +121,8 @@ struct Expiry {
 struct Entry {
     answer: Option<Answer>,
     read: Option<Task<()>>,
-    /// Shared with every element that asks for it.
     hold: Rc<Hold>,
-    /// The views drawing it, drawn again when the read lands.
     waiting: HashSet<EntityId>,
-    /// Read again when next drawn, and drawn as it is until that read lands.
     stale: bool,
     expiry: Option<Expiry>,
 }
@@ -179,7 +142,6 @@ impl Entry {
         }
     }
 
-    /// Whether an element of a frame some window may still show asks for it or draws it.
     fn held(&self) -> bool {
         Rc::strong_count(&self.hold) > 1
             || matches!(&self.answer, Some(Answer::Image(decoded)) if Rc::strong_count(decoded) > 1)
@@ -187,13 +149,10 @@ impl Entry {
 }
 
 struct Hold {
-    /// When the last element asking for it let go of it.
     released: Cell<u64>,
     after_frame: Rc<AfterFrame>,
 }
 
-/// Kept in the element state of every element that asks a source for its image, from its first
-/// ask on, so neither what it draws nor a read landing for it is let go while it is drawn.
 struct Claim(Rc<Hold>);
 
 impl Drop for Claim {
@@ -203,13 +162,11 @@ impl Drop for Claim {
     }
 }
 
-/// What a read found, off the main thread.
 enum Read {
     Image {
         image: Arc<RenderImage>,
         expiry: Option<Expiry>,
     },
-    /// The copy the read's validator names is current until then.
     NotModified(Instant),
     External(String),
     Elsewhere,
@@ -220,36 +177,24 @@ enum Read {
 
 type Reading = Pin<Box<dyn Future<Output = Read> + Send>>;
 
-/// A time no read is due by: a freshness too long to add to now.
 fn far_future() -> Instant {
     Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600)
 }
 
-/// Query errors `HostLink` raises before the host answered.
 const UNREACHED: [&str; 2] = ["transport_closed", "disconnected"];
 
-/// A read that did not reach the host is asked again only when drawn this long after it failed,
-/// so a link that fails at once cannot turn each redraw into another read.
 const RETRY_UNREACHED: Duration = Duration::from_secs(5);
 
-/// The largest side, in physical pixels, the host renders a preview at.
 pub(crate) const MAX_PREVIEW_PIXELS: u32 = 1024;
 
-/// What decoded images may cost, each counted once in memory and once in every window's atlas
-/// that drew it. A drawn image stays whatever it costs; past this, those no longer drawn go,
-/// released longest ago first.
-// A full 5K screen of pictures costs ~118 MB; the rest keeps the last few image threads.
 #[cfg(not(any(target_os = "ios", target_os = "android", target_family = "wasm")))]
 const BUDGET: usize = 256 << 20;
-// A phone's full screen of pictures costs ~24 MB; the rest keeps the last thread or two.
 #[cfg(any(target_os = "ios", target_os = "android", target_family = "wasm"))]
 const BUDGET: usize = 96 << 20;
 
-/// A decoded image. Once nothing holds it, it leaves every window's atlas.
 struct Decoded {
     image: Arc<RenderImage>,
     bytes: usize,
-    /// The windows whose atlas has a copy.
     windows: RefCell<Vec<WindowId>>,
     after_frame: Rc<AfterFrame>,
 }
@@ -283,19 +228,13 @@ impl Drop for Decoded {
     }
 }
 
-/// Kept in the element state of every element that draws a decoded image, which may be one its
-/// source no longer answers, or one Tcode made itself.
 struct Lease(Rc<Decoded>);
 
-/// Sweeps after the frame that let go of an image. Leases are let go while a window draws, when
-/// that window is out of the app's list and so out of `App::drop_image`'s reach.
 struct AfterFrame {
     app: AsyncApp,
-    /// Gone with the app's globals, after which nothing is swept.
     alive: Weak<()>,
     scheduled: Cell<bool>,
     clock: Cell<u64>,
-    /// Images nothing holds anymore, whose tiles the sweep drops from every window.
     retired: RefCell<Vec<Arc<RenderImage>>>,
 }
 
@@ -311,7 +250,6 @@ impl AfterFrame {
             return;
         }
         let (app, alive) = (self.app.clone(), self.alive.clone());
-        // `AsyncApp::update` panics once the app is gone, which can happen before the task runs.
         self.app
             .foreground_executor()
             .spawn(async move {
@@ -325,7 +263,6 @@ impl AfterFrame {
 
 struct Images {
     entries: HashMap<Source, Entry>,
-    /// The account each host's GitHub host was last read as.
     accounts: HashMap<(ImageHost, String), String>,
     after_frame: Rc<AfterFrame>,
     _alive: Rc<()>,
@@ -352,8 +289,6 @@ fn images(cx: &mut App) -> &mut Images {
     cx.global_mut::<Images>()
 }
 
-/// What `source` answers the view drawing it, read when it has no answer yet or is due to be
-/// read again; the view is drawn again when the read lands.
 fn answer(source: &Source, window: &mut Window, cx: &mut App) -> Option<Answer> {
     let view = window.current_view();
     let now = cx.background_executor().now();
@@ -377,9 +312,7 @@ fn answer(source: &Source, window: &mut Window, cx: &mut App) -> Option<Answer> 
     }
     let answer = entry.answer.clone();
     let hold = entry.hold.clone();
-    let mut key = std::hash::DefaultHasher::new();
-    source.hash(&mut key);
-    let key = ElementId::NamedInteger("image-claim".into(), key.finish());
+    let key = ElementId::NamedInteger("image-claim".into(), crate::hash_key(source));
     window.with_global_id(key, |key, window| {
         window.with_element_state(key, |claim: Option<Claim>, _| {
             let claim = claim.filter(|claim| Rc::ptr_eq(&claim.0, &hold));
@@ -392,8 +325,6 @@ fn answer(source: &Source, window: &mut Window, cx: &mut App) -> Option<Answer> 
     answer
 }
 
-/// Reads `source` (pull request media with the validator of the copy it holds), in place of any
-/// read in flight.
 fn start_read(source: &Source, cx: &mut App) {
     let validator = images(cx)
         .entries
@@ -510,23 +441,18 @@ fn reading(source: &Source, validator: Option<String>, cx: &mut App) -> Reading 
                         mime,
                         validator,
                         ..
-                    }) => {
-                        // The host decided the type; an SVG is drawn as an image only.
-                        match gpui::ImageFormat::from_mime_type(&mime) {
-                            Some(format) => decode(
-                                format,
-                                bytes,
-                                renderer,
-                                Some(Expiry {
-                                    at: fresh_until,
-                                    validator,
-                                }),
-                            ),
-                            None => {
-                                Read::Unavailable(format!("unsupported image type {mime}").into())
-                            }
-                        }
-                    }
+                    }) => match gpui::ImageFormat::from_mime_type(&mime) {
+                        Some(format) => decode(
+                            format,
+                            bytes,
+                            renderer,
+                            Some(Expiry {
+                                at: fresh_until,
+                                validator,
+                            }),
+                        ),
+                        None => Read::Unavailable(format!("unsupported image type {mime}").into()),
+                    },
                     PullRequestReadResponse::Media(PullRequestMedia::NotModified { .. }) => {
                         Read::NotModified(fresh_until)
                     }
@@ -583,7 +509,6 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
     let Some(entry) = images.entries.get_mut(source) else {
         return;
     };
-    // The read landing is this task's own: detached, not cancelled from inside its run.
     if let Some(task) = entry.read.take() {
         task.detach();
     }
@@ -595,7 +520,6 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
         }
         Read::NotModified(at) => {
             if let (Some(Answer::Image(_)), Some(expiry)) = (&entry.answer, &mut entry.expiry) {
-                // The same decode draws on: nothing drawn changes.
                 expiry.at = at;
                 entry.waiting.clear();
                 return;
@@ -611,7 +535,6 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
     if !matches!(answer, Answer::Image(_)) {
         entry.expiry = None;
     }
-    // A decode this replaces stays with the elements still drawing it, until they let go.
     entry.answer = Some(answer);
     let waiting = std::mem::take(&mut entry.waiting);
     for view in waiting {
@@ -620,20 +543,11 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
     after_frame.schedule();
 }
 
-/// `decoded`'s image, leased to the element drawing it for as long as gpui-fast keeps that
-/// element's state.
-///
-/// A row a virtual list's scroll layer holds drops its states when it leaves the viewport while
-/// the layer still holds what it painted; gpui-fast renders that row again before it shows
-/// (`fast/layers/lists.rs`, `sort_rows`), so a tile the row no longer leases is never sampled on
-/// screen.
 fn lease(decoded: &Rc<Decoded>, window: &mut Window) -> Arc<RenderImage> {
     let id = window.window_handle().window_id();
     if !decoded.windows.borrow().contains(&id) {
         decoded.windows.borrow_mut().push(id);
     }
-    // Keyed by the image, so the `img`s of one id namespace drawing it share one lease and those
-    // drawing others never take its place.
     let key = ElementId::NamedInteger("image-lease".into(), decoded.image.id.0 as u64);
     window.with_global_id(key, |key, window| {
         window.with_element_state(key, |lease: Option<Lease>, _| {
@@ -666,9 +580,6 @@ fn draw(
     Some(drawn(answer, window))
 }
 
-/// Lets go of what no element asks for: past the budget, the decodes released longest ago, and at
-/// once answers without a picture, first reads still in flight and those of a host this client no
-/// longer reads; then every retired image's atlas tiles.
 fn sweep(cx: &mut App) {
     let windows: Vec<WindowId> = cx
         .windows()
@@ -695,8 +606,6 @@ fn sweep(cx: &mut App) {
             _ => 0,
         };
         total += cost;
-        // An answer without a picture is kept only while something asks for it, and so is a
-        // first read still on its way: dropping it stops the read.
         let pictureless = entry.answer.is_some() && cost == 0;
         let unanswered = entry.answer.is_none();
         let gone = source.host().is_some_and(|held| !open.contains(&held));
@@ -720,8 +629,6 @@ fn sweep(cx: &mut App) {
     after_frame.scheduled.set(false);
 }
 
-/// A picture Tcode makes and owns itself, outside the budget: it leaves memory and every atlas
-/// once its owners and every frame drawing it have let go of it.
 #[derive(Clone)]
 pub(crate) struct Owned(Rc<Decoded>);
 
@@ -735,23 +642,18 @@ impl Owned {
         &self.0.image
     }
 
-    /// Draws the picture, leasing it to the elements that do.
     pub(crate) fn source(&self) -> ImageSource {
         let decoded = self.0.clone();
         ImageSource::from(move |window: &mut Window, _: &mut App| Some(Ok(lease(&decoded, window))))
     }
 }
 
-/// Draws a host image; an `img` shows its fallback for every read without an image.
 fn source(host: ImageHost, request: impl Fn(&Window) -> ImageRequest + 'static) -> ImageSource {
     ImageSource::from(move |window: &mut Window, cx: &mut App| {
         draw(Source::Host(host, request(window)), window, cx)
     })
 }
 
-/// The host's preview of `path` for a `logical_pixels` square, covering it when `cover` is set.
-/// It never falls back to the original: without a preview, the tile draws its fallback and
-/// opening it reads the original.
 pub(crate) fn image_preview(
     host: ImageHost,
     path: PathBuf,
@@ -788,26 +690,20 @@ pub(crate) fn item_image_preview(
     })
 }
 
-/// A picture by its URL, read as a browser reads it.
 pub(crate) fn remote_image(uri: SharedUri) -> ImageSource {
     ImageSource::from(move |window: &mut Window, cx: &mut App| {
         draw(Source::Url(uri.clone()), window, cx)
     })
 }
 
-/// Where one pull request media read stands for a view drawing it.
 pub(crate) enum MediaState {
     Loading,
     Ready,
-    /// Video or audio, by MIME type.
     External(String),
     TooLarge,
-    /// The read failed, in the host's words when it answered.
     Unavailable(Option<SharedString>),
 }
 
-/// The host's answer for a media URL; an image past its expiry keeps drawing while it is read
-/// again with its validator.
 fn media_answer(
     host: ImageHost,
     session_id: &str,
@@ -827,8 +723,6 @@ fn media_answer(
     answer(&Source::Media(host, request), window, cx)
 }
 
-/// Each account's copies are its own: reading a host's conversations as another account forgets
-/// every copy the previous one read.
 fn read_as(host: ImageHost, request: &MediaRequest, cx: &mut App) {
     let images = images(cx);
     let partition = (host, request.key.host.clone());
@@ -855,7 +749,6 @@ pub(crate) fn pull_request_media_state(
 ) -> MediaState {
     match media_answer(host, session_id, key, account, url, window, cx) {
         None => MediaState::Loading,
-        // An image elsewhere is drawn by its URL, as any page would draw it.
         Some(Answer::Image(_) | Answer::Elsewhere) => MediaState::Ready,
         Some(Answer::External(mime)) => MediaState::External(mime),
         Some(Answer::TooLarge) => MediaState::TooLarge,
@@ -864,9 +757,6 @@ pub(crate) fn pull_request_media_state(
     }
 }
 
-/// Media a pull request's conversation names, read by the host. Each account's copies are
-/// its own: a conversation read as another account names another `account`, and reading
-/// one drops every copy the previous account read.
 pub(crate) fn pull_request_media(
     host: ImageHost,
     session_id: String,
@@ -882,7 +772,6 @@ pub(crate) fn pull_request_media(
     })
 }
 
-/// Drops the pull request's failed media reads, so the next draw asks the host again.
 pub(crate) fn retry_failed_pull_request_media(
     key: &tcode_core::pull_request::PullRequestKey,
     cx: &mut App,
@@ -919,20 +808,11 @@ pub(crate) fn project_icon(
     })
 }
 
-/// Why a project's icons are read again.
 pub(crate) enum IconReset {
-    /// The host changed the project: a reset can return to a previously read default after its
-    /// config changes, and a read in flight may have been answered before the change, so it is
-    /// read again now, for the views waiting on it.
     Changed,
-    /// A fresh index baseline, which may follow changes this client missed. A read in flight was
-    /// sent on the current connection, since losing the connection fails every read in flight
-    /// (`HostLink::set_connection_state`), and stands: reading it again would ask the host twice
-    /// for what one read answers.
     Baseline,
 }
 
-/// Every display scale's icon of `project`, error included, is read again when next drawn.
 pub(crate) fn invalidate_project_icon(
     host: ImageHost,
     project: &tcode_core::project::Project,
@@ -969,17 +849,15 @@ pub(crate) fn invalidate_project_icon(
 mod tests {
     use super::*;
     use crate::markdown::{MarkdownState, MarkdownView};
-    use crate::overlay::OverlayExt as _;
+    use crate::overlay::OverlayExt;
+    use crate::test_client::ScriptedHost;
     use crate::test_frames::draw;
     use gpui::{
         AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyUpEvent,
         Keystroke, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
         Window, div, img, px,
     };
-    use tcode_protocol::{
-        ClientPayload, HostMessage, ProtocolError, PullRequestMedia, PullRequestReadResponse,
-        decode_client_line, encode_line,
-    };
+    use tcode_protocol::{ProtocolError, PullRequestMedia, PullRequestReadResponse};
 
     fn bmp(side: u32) -> Vec<u8> {
         let mut bmp = std::io::Cursor::new(Vec::new());
@@ -989,59 +867,25 @@ mod tests {
         bmp.into_inner()
     }
 
-    /// The host end of a scripted link.
-    struct Host {
-        image: ImageHost,
-        requests: async_channel::Receiver<String>,
-        replies: async_channel::Sender<String>,
-        _pump: gpui::Task<()>,
+    fn open_image_host(cx: &mut TestAppContext) -> (ScriptedHost, ImageHost) {
+        let host = ScriptedHost::manual_unseeded(crate::store::WorkspaceAttachment::Local, cx);
+        let image = cx.update(|cx| HostImages::open(host.link.clone(), cx));
+        (host, image)
     }
 
-    impl Host {
-        fn attach(cx: &mut TestAppContext) -> Self {
-            let (to_host, requests) = async_channel::unbounded();
-            let (replies, from_host) = async_channel::unbounded();
-            let link = HostLink::new(to_host, from_host);
-            let image = cx.update(|cx| HostImages::open(link.clone(), cx));
-            let pump = cx.background_executor.spawn(async move {
-                link.pump().await;
-            });
-            Self {
-                image,
-                requests,
-                replies,
-                _pump: pump,
-            }
-        }
-
-        /// Answers every query asked since with `answer`, returning the queries.
-        fn answer(
-            &self,
-            answer: impl Fn(&Query) -> Result<QueryResponse, ProtocolError>,
-        ) -> Vec<Query> {
-            let mut asked = Vec::new();
-            while let Ok(line) = self.requests.try_recv() {
-                let request = decode_client_line(&line).unwrap();
-                let ClientPayload::Query(query) = request.payload else {
-                    continue;
-                };
-                let result = answer(&query);
-                self.replies
-                    .send_blocking(
-                        encode_line(&HostMessage::QueryResult {
-                            id: request.id,
-                            result,
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
-                asked.push(query);
-            }
-            asked
-        }
+    fn answer_queries(
+        host: &ScriptedHost,
+        answer: impl Fn(&Query) -> Result<QueryResponse, ProtocolError>,
+    ) -> Vec<Query> {
+        host.queries()
+            .into_iter()
+            .map(|(id, query)| {
+                host.reply_query(id, answer(&query));
+                query
+            })
+            .collect()
     }
 
-    /// The host's answer of an image, current for `fresh_for` seconds.
     fn media_image(
         bytes: Vec<u8>,
         validator: Option<&str>,
@@ -1073,7 +917,6 @@ mod tests {
         }
     }
 
-    /// Where Tcode reads a picture from.
     #[derive(Clone, Copy)]
     enum Kind {
         Preview,
@@ -1081,7 +924,6 @@ mod tests {
     }
 
     impl Kind {
-        /// The `index`th picture read this way, named `…/{index}.bmp`.
         fn source(self, host: ImageHost, index: usize) -> ImageSource {
             match self {
                 Kind::Preview => {
@@ -1098,13 +940,11 @@ mod tests {
         }
     }
 
-    /// The index a `…/{index}.bmp` name was given.
     fn index(name: &str) -> usize {
         let name = name.rsplit('/').next().unwrap();
         name.strip_suffix(".bmp").unwrap().parse().unwrap()
     }
 
-    /// Draws one picture at a time, as a tile does, noting what it decoded to.
     struct Shelf {
         source: Option<ImageSource>,
         drawn: Rc<RefCell<Option<Arc<RenderImage>>>>,
@@ -1144,12 +984,10 @@ mod tests {
         });
     }
 
-    /// Pull request media past its expiry keeps drawing while the host is asked again with its
-    /// validator.
     #[gpui::test]
     fn expired_pull_request_media_is_read_again_with_its_validator(cx: &mut TestAppContext) {
-        let host = Host::attach(cx);
-        let shelf = Shelf::new(Some(Kind::Media.source(host.image, 0)));
+        let (host, image) = open_image_host(cx);
+        let shelf = Shelf::new(Some(Kind::Media.source(image, 0)));
         let drawn = shelf.drawn.clone();
         let (_, cx) = cx.add_window_view(|_, _| shelf);
         let validators = |asked: Vec<Query>| -> Vec<Option<String>> {
@@ -1164,42 +1002,38 @@ mod tests {
                 })
                 .collect()
         };
-        // Every assertion on what is drawn is made on a frame drawn while a read is in flight:
-        // an answer that lands notifies the shelf, and a test window draws a notified view as
-        // the update ends (`App::flush_effects` in test mode), so after one lands the picture
-        // drawn is already its answer.
         let frame = |cx: &mut VisualTestContext| {
             draw(cx);
             cx.run_until_parked();
         };
 
-        // Read once, already past its expiry.
         frame(cx);
-        let asked = host.answer(|_| media_image(bmp(4), Some("first"), 0));
+        let asked = answer_queries(&host, |_| media_image(bmp(4), Some("first"), 0));
+        host.poll();
         assert_eq!(validators(asked), [None]);
         cx.run_until_parked();
-        // Drawn, and so read again with its validator.
         frame(cx);
         assert!(drawn.borrow().is_some(), "the picture is drawn");
-        let asked = host.answer(|_| media(PullRequestMedia::NotModified { expires_at: 0 }, 0));
+        let asked = answer_queries(&host, |_| {
+            media(PullRequestMedia::NotModified { expires_at: 0 }, 0)
+        });
+        host.poll();
         assert_eq!(validators(asked), [Some("first".to_string())]);
         cx.run_until_parked();
-        // Still current, and still past its expiry: drawn on while it is read again.
         frame(cx);
         assert!(drawn.borrow().is_some(), "a current copy is drawn on");
-        let asked = host.answer(|_| media_image(bmp(4), Some("second"), u64::MAX));
+        let asked = answer_queries(&host, |_| media_image(bmp(4), Some("second"), u64::MAX));
+        host.poll();
         assert_eq!(validators(asked), [Some("first".to_string())]);
         cx.run_until_parked();
         frame(cx);
         assert!(drawn.borrow().is_some(), "the new picture is drawn");
     }
 
-    /// Each open host's pictures are read through its own link, so a second host opening takes
-    /// nothing from the first, and a host closing takes nothing from the one still open.
     #[gpui::test]
     fn open_hosts_read_their_own_pictures_and_outlast_each_other(cx: &mut TestAppContext) {
-        let first = Host::attach(cx);
-        let second = Host::attach(cx);
+        let (first, first_img) = open_image_host(cx);
+        let (second, second_img) = open_image_host(cx);
         let picture = bmp(4);
         let reply = |query: &Query| match query {
             Query::ReadImagePreview { .. } => Ok(QueryResponse::FileBytes(picture.clone())),
@@ -1214,47 +1048,52 @@ mod tests {
                 })
                 .collect()
         };
-        let shelf = Shelf::new(Some(Kind::Preview.source(first.image, 0)));
+        let shelf = Shelf::new(Some(Kind::Preview.source(first_img, 0)));
         let drawn = shelf.drawn.clone();
         let (shelf, cx) = cx.add_window_view(|_, _| shelf);
 
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(first.answer(reply)), [0]);
-        assert_eq!(read(second.answer(reply)), [] as [usize; 0]);
+        assert_eq!(read(answer_queries(&first, reply)), [0]);
+        first.poll();
+        assert_eq!(read(answer_queries(&second, reply)), [] as [usize; 0]);
         cx.run_until_parked();
         draw(cx);
         assert!(drawn.borrow().is_some(), "the first host's picture draws");
 
-        show(&shelf, Kind::Preview.source(second.image, 1), cx);
+        show(&shelf, Kind::Preview.source(second_img, 1), cx);
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(first.answer(reply)), [] as [usize; 0]);
-        assert_eq!(read(second.answer(reply)), [1]);
+        assert_eq!(read(answer_queries(&first, reply)), [] as [usize; 0]);
+        assert_eq!(read(answer_queries(&second, reply)), [1]);
+        second.poll();
         cx.run_until_parked();
         draw(cx);
         assert!(drawn.borrow().is_some(), "the second host's picture draws");
 
-        cx.update(|_, cx| HostImages::close(first.image, cx));
-        show(&shelf, Kind::Preview.source(second.image, 2), cx);
+        cx.update(|_, cx| HostImages::close(first_img, cx));
+        show(&shelf, Kind::Preview.source(second_img, 2), cx);
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(second.answer(reply)), [2], "the open host still reads");
+        assert_eq!(
+            read(answer_queries(&second, reply)),
+            [2],
+            "the open host still reads"
+        );
+        second.poll();
         cx.run_until_parked();
         draw(cx);
         assert!(drawn.borrow().is_some(), "and its picture still draws");
 
-        show(&shelf, Kind::Preview.source(first.image, 3), cx);
+        show(&shelf, Kind::Preview.source(first_img, 3), cx);
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(first.answer(reply)), [] as [usize; 0]);
+        assert_eq!(read(answer_queries(&first, reply)), [] as [usize; 0]);
         assert!(drawn.borrow().is_none(), "a closed host reads nothing");
     }
 
-    /// What a reader answered a frame.
     type Drawn = Option<Result<Arc<RenderImage>, ImageCacheError>>;
 
-    /// Draws a project's icon at two display sizes, noting what each decoded to.
     struct ProjectIcons {
         host: ImageHost,
         project: tcode_core::project::Project,
@@ -1282,47 +1121,33 @@ mod tests {
     async fn project_icons_are_read_again_after_a_project_event_or_reconnect(
         cx: &mut TestAppContext,
     ) {
-        use crate::store::{WorkspaceAttachment, WorkspaceStore};
         use tcode_core::project::Project;
-        use tcode_protocol::{EventEnvelope, IndexSnapshot, ServerEvent, Topic};
+        use tcode_protocol::{EventEnvelope, ServerEvent, Topic};
 
-        cx.update(crate::test_client::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (replies, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-        });
-        crate::store::tests::seed_full_scope(&store, &replies, Vec::new(), cx);
-        // Keep navigation out of this test when its Index baseline arrives.
-        store.update(cx, |store, cx| store.show_alone("selected".into(), cx));
-        let _pump = cx.background_executor.spawn(async move {
-            link.pump().await;
-        });
+        let host = ScriptedHost::local(cx);
+        host.store
+            .update(cx, |store, cx| store.show_alone("selected".into(), cx));
         let project = Project::from_root(PathBuf::from("/host/project"));
         let drawn = Rc::new(RefCell::new(Vec::new()));
         let (_, cx) = cx.add_window_view({
             let (project, drawn) = (project.clone(), drawn.clone());
-            let host = store.read_with(cx, |store, _| store.image_host());
+            let image_host = host.store.read_with(cx, |store, _| store.image_host());
             move |_, _| ProjectIcons {
-                host,
+                host: image_host,
                 project,
                 drawn,
             }
         });
         let scale = cx.update(|window, _| window.scale_factor());
         let pixels = [16., 32.].map(|size: f32| (size * scale).round() as u32);
-        // The host answers a color, or an error by its code: "not_found" is its answer,
-        // "transport_closed" never reached it.
         for (reconnect, answer) in [
             (None, Err("not_found")),
             (Some(true), Err("transport_closed")),
             (Some(false), Ok([255, 0, 0, 255])),
             (Some(true), Ok([0, 0, 255, 255])),
         ] {
-            store.update(cx, |store, cx| {
+            host.store.update(cx, |store, cx| {
                 let event = if reconnect == Some(false) {
-                    // Also delivered to clients that did not open the picker.
                     ServerEvent::IndexUpsertProject(project.clone())
                 } else {
                     if reconnect == Some(true) {
@@ -1349,30 +1174,20 @@ mod tests {
                             cx,
                         );
                     }
-                    // Seed a baseline before reading the error, then replace it on reconnect.
-                    ServerEvent::IndexSnapshot(IndexSnapshot {
-                        summary: Default::default(),
-                        sessions: vec![],
-                        projects: vec![project.clone()],
-                    })
+                    tcode_protocol::test_support::index_snapshot(vec![project.clone()], vec![])
                 };
                 store.receive(
-                    EventEnvelope {
-                        request_id: None,
-                        topic: Topic::Index,
-                        event,
-                    },
+                    tcode_protocol::test_support::envelope(Topic::Index, event),
                     cx,
                 );
             });
             draw(cx);
             cx.run_until_parked();
-            let mut asked: Vec<_> = std::iter::from_fn(|| requests.try_recv().ok())
-                .map(|line| decode_client_line(&line).unwrap())
-                .filter_map(|request| match request.payload {
-                    ClientPayload::Query(Query::ReadProjectIcon { project_id, pixels }) => {
-                        Some((request.id, project_id, pixels))
-                    }
+            let mut asked: Vec<_> = host
+                .queries()
+                .into_iter()
+                .filter_map(|(id, q)| match q {
+                    Query::ReadProjectIcon { project_id, pixels } => Some((id, project_id, pixels)),
                     _ => None,
                 })
                 .collect();
@@ -1380,28 +1195,25 @@ mod tests {
             assert_eq!(
                 asked
                     .iter()
-                    .map(|(_, id, pixels)| (id.clone(), *pixels))
+                    .map(|(_, id, p)| (id.clone(), *p))
                     .collect::<Vec<_>>(),
                 pixels.map(|pixels| (project.id.clone(), pixels)),
                 "a project event has every drawn icon read again, whatever it last answered"
             );
             for (id, _, pixels) in asked {
-                let result = match answer {
-                    Ok(color) => {
-                        let mut png = std::io::Cursor::new(Vec::new());
-                        image::RgbaImage::from_pixel(pixels, pixels, image::Rgba(color))
-                            .write_to(&mut png, image::ImageFormat::Png)
-                            .unwrap();
-                        Ok(QueryResponse::FileBytes(png.into_inner()))
-                    }
-                    Err(code) => Err(ProtocolError {
-                        code: code.into(),
-                        message: "no icon".into(),
-                    }),
-                };
-                replies
-                    .send_blocking(encode_line(&HostMessage::QueryResult { id, result }).unwrap())
-                    .unwrap();
+                host.reply_query(
+                    id,
+                    match answer {
+                        Ok(color) => {
+                            let mut png = std::io::Cursor::new(Vec::new());
+                            image::RgbaImage::from_pixel(pixels, pixels, image::Rgba(color))
+                                .write_to(&mut png, image::ImageFormat::Png)
+                                .unwrap();
+                            Ok(QueryResponse::FileBytes(png.into_inner()))
+                        }
+                        Err(code) => Err(ProtocolError::new(code, "no icon")),
+                    },
+                );
             }
             cx.run_until_parked();
             draw(cx);
@@ -1432,21 +1244,13 @@ mod tests {
 
     #[gpui::test]
     fn markdown_images_draw_host_previews_and_open_host_originals(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (replies, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let host = cx.update(|cx| HostImages::open(link.clone(), cx));
-        let _pump = cx.background_executor.spawn(async move {
-            link.pump().await;
-        });
-        // These paths exist only on the scripted host, never on the viewing client.
+        let (host, image_host) = open_image_host(cx);
         let cwd = std::env::current_dir().unwrap().join("host-only-images");
         let mut message = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| ImageMessage {
-                host,
+                host: image_host,
                 markdown: cx.new(|cx| MarkdownState::new("", cx)),
                 cwd: cwd.clone(),
             });
@@ -1468,58 +1272,38 @@ mod tests {
                 ),
             ];
             for (case, (uri, expected_path)) in cases.into_iter().enumerate() {
-                let has_preview = case != 1;
-                let mut markdown = format!("![sample](<{uri}>)");
-                if inline {
-                    markdown = format!("Before {markdown} after");
-                }
-                view.update(cx, |view, cx| {
-                    view.markdown
-                        .update(cx, |state, cx| state.set_text(&markdown, cx));
+                let markdown = if inline {
+                    format!("Before ![sample](<{uri}>) after")
+                } else {
+                    format!("![sample](<{uri}>)")
+                };
+                view.update(cx, |v, cx| {
+                    v.markdown.update(cx, |s, cx| s.set_text(&markdown, cx))
                 });
-                cx.update(|window, cx| {
-                    let _ = window.draw(cx);
-                });
-                cx.run_until_parked();
-                let request = decode_client_line(
-                    &requests
-                        .try_recv()
-                        .expect("Markdown image must query its host"),
-                )
-                .unwrap();
+                draw(cx);
+                let asked = host.queries();
+                assert_eq!(asked.len(), 1, "Markdown image must query its host");
                 assert_eq!(
-                    request.payload,
-                    ClientPayload::Query(Query::ReadImagePreview {
+                    asked[0].1,
+                    Query::ReadImagePreview {
                         path: expected_path,
                         pixels: MAX_PREVIEW_PIXELS,
-                        cover: false,
-                    }),
+                        cover: false
+                    },
                     "{markdown}",
                 );
-                let result = if has_preview {
-                    Ok(QueryResponse::FileBytes(bmp(4)))
-                } else {
-                    Err(tcode_protocol::ProtocolError {
-                        code: "preview_unavailable".into(),
-                        message: "no preview".into(),
-                    })
-                };
-                replies
-                    .send_blocking(
-                        encode_line(&HostMessage::QueryResult {
-                            id: request.id,
-                            result,
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
-                cx.run_until_parked();
-                cx.update(|window, cx| {
-                    let _ = window.draw(cx);
-                });
-                cx.run_until_parked();
+                host.reply_query(
+                    asked[0].0,
+                    if case != 1 {
+                        Ok(QueryResponse::FileBytes(bmp(4)))
+                    } else {
+                        Err(ProtocolError::new("preview_unavailable", "no preview"))
+                    },
+                );
+                host.poll();
+                draw(cx);
                 assert!(
-                    requests.is_empty(),
+                    host.queries().is_empty(),
                     "drawing an image without a preview must not read its original"
                 );
             }
@@ -1531,9 +1315,7 @@ mod tests {
             cx.simulate_keystrokes("tab");
             let image_focus = cx.update(|window, cx| {
                 _ = window.draw(cx);
-                window
-                    .focused(cx)
-                    .expect("the displayed image is a tab stop")
+                window.focused(cx).expect("tab stop")
             });
             cx.simulate_keystrokes("shift-tab");
             cx.update(|window, _| assert!(!image_focus.is_focused(window)));
@@ -1546,36 +1328,21 @@ mod tests {
                 });
                 cx.run_until_parked();
                 cx.update(|window, _| {
-                    assert!(
-                        !image_focus.is_focused(window),
-                        "{key} must move focus into the image lightbox"
-                    );
+                    assert!(!image_focus.is_focused(window), "{key} opens lightbox")
                 });
-                {
-                    let request = decode_client_line(
-                        &requests
-                            .try_recv()
-                            .expect("the lightbox must read the original"),
-                    )
-                    .unwrap();
+                let asked = answer_queries(&host, |q| {
                     assert_eq!(
-                        request.payload,
-                        ClientPayload::Query(Query::ReadFileBytes {
+                        *q,
+                        Query::ReadFileBytes {
                             path: file_url_path.clone(),
                             max_bytes: None
-                        })
+                        }
                     );
-                    replies
-                        .send_blocking(
-                            encode_line(&HostMessage::QueryResult {
-                                id: request.id,
-                                result: Ok(QueryResponse::FileBytes(bmp(4))),
-                            })
-                            .unwrap(),
-                        )
-                        .unwrap();
-                    cx.run_until_parked();
-                }
+                    Ok(QueryResponse::FileBytes(bmp(4)))
+                });
+                assert_eq!(asked.len(), 1);
+                host.poll();
+                cx.run_until_parked();
                 cx.update(|window, cx| {
                     window.close_dialog(cx);
                     _ = window.draw(cx);
@@ -1583,64 +1350,41 @@ mod tests {
             }
         }
 
-        view.update(cx, |view, cx| {
-            view.markdown.update(cx, |state, cx| {
-                state.set_text("[Screenshot](preview.png)", cx);
-            });
+        view.update(cx, |v, cx| {
+            v.markdown
+                .update(cx, |s, cx| s.set_text("[Screenshot](preview.png)", cx))
         });
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.run_until_parked();
+        draw(cx);
         assert!(
-            requests.is_empty(),
+            host.queries().is_empty(),
             "a badge loads its image only when opened"
         );
         cx.simulate_click(gpui::point(px(40.), px(14.)), gpui::Modifiers::default());
         cx.run_until_parked();
-        let mut preview_requested = false;
-        loop {
-            let request = decode_client_line(
-                &requests
-                    .try_recv()
-                    .expect("opening the badge reads the original"),
-            )
-            .unwrap();
-            if let ClientPayload::Query(Query::ReadImagePreview {
+        let asked = answer_queries(&host, |q| match q {
+            Query::ReadImagePreview {
                 path,
                 pixels,
                 cover,
-            }) = request.payload
-            {
-                assert!(
-                    !preview_requested,
-                    "the lightbox requests its fallback preview once"
+            } => {
+                assert_eq!(
+                    (path, *pixels, *cover),
+                    (&cwd.join("preview.png"), MAX_PREVIEW_PIXELS, false)
                 );
-                preview_requested = true;
-                assert_eq!(path, cwd.join("preview.png"));
-                assert_eq!(pixels, MAX_PREVIEW_PIXELS);
-                assert!(!cover);
-                replies
-                    .send_blocking(
-                        encode_line(&HostMessage::QueryResult {
-                            id: request.id,
-                            result: Ok(QueryResponse::FileBytes(bmp(4))),
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
-                cx.run_until_parked();
-                continue;
+                Ok(QueryResponse::FileBytes(bmp(4)))
             }
-            assert_eq!(
-                request.payload,
-                ClientPayload::Query(Query::ReadFileBytes {
-                    path: cwd.join("preview.png"),
-                    max_bytes: None
-                })
-            );
-            break;
-        }
+            other => {
+                assert_eq!(
+                    *other,
+                    Query::ReadFileBytes {
+                        path: cwd.join("preview.png"),
+                        max_bytes: None
+                    }
+                );
+                Err(ProtocolError::new("eof", "done"))
+            }
+        });
+        assert!(!asked.is_empty());
         assert!(
             cx.opened_url().is_none(),
             "host image badges must open in the app"

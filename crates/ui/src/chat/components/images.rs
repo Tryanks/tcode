@@ -1,27 +1,14 @@
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 
 use agent::ItemContent;
-use gpui::{
-    AnyElement, App, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, img, px,
-};
-use gpui_base::h_flex;
+use gpui::{ImageSource, ObjectFit, Role, StyledImage as _, img};
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use crate::store::ImageHost;
-use crate::theme::ActiveTheme as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a picture drawn here takes to fade in once it has decoded.
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The images a run of reads showed, as tiles in a row that wraps. A tile
-/// that arrives widens in, a tile it pushes onto another line glides there,
-/// and the row's height glides to a line it starts.
 pub(crate) fn image_tiles(
     host: ImageHost,
     entries: &[&TimelineEntry],
@@ -71,10 +58,10 @@ pub(crate) fn image_tiles(
         .collect();
     tile_row(
         host,
-        SharedString::from(format!(
+        ss!(
             "image-tiles-{}",
             entries.first().map_or("", |entry| entry.id.as_str())
-        )),
+        ),
         tiles,
         session_id,
         motion,
@@ -83,7 +70,6 @@ pub(crate) fn image_tiles(
     )
 }
 
-/// One image an item read, as its tile knows it.
 #[derive(Clone)]
 pub(crate) struct Tile {
     entry_id: String,
@@ -105,12 +91,10 @@ impl Tile {
     }
 
     pub(crate) fn key(&self) -> SharedString {
-        SharedString::from(format!("image-read-{}-{}", self.entry_id, self.index))
+        ss!("image-read-{}-{}", self.entry_id, self.index)
     }
 }
 
-/// `tiles` in a row that wraps, keyed by image, its motion kept by
-/// `motion`.
 pub(crate) fn tile_row(
     host: ImageHost,
     id: SharedString,
@@ -128,7 +112,6 @@ pub(crate) fn tile_row(
         id,
         crate::motion::keyed::Fold::Across(px(0.)),
         tiles,
-        ROWS,
         window,
         cx,
         |_, tile, _, cx| item_tile(host, tile.clone(), &session_id, motion, cx),
@@ -139,7 +122,6 @@ pub(crate) fn tile_row(
         .into_any_element()
 }
 
-/// [`tile_row`] for a caller that holds only `&App`.
 pub(crate) fn sampled_tile_row(
     host: ImageHost,
     id: SharedString,
@@ -154,7 +136,6 @@ pub(crate) fn sampled_tile_row(
     .into_any_element()
 }
 
-/// One image an item read, as a thumbnail that opens the image viewer.
 pub(crate) fn item_tile(
     host: ImageHost,
     tile: Tile,
@@ -180,7 +161,6 @@ pub(crate) fn item_tile(
         )
     };
     let viewer_preview = preview();
-    // The image is the control; a `Button` would add chrome around a picture.
     crate::material::accessible_clickable(
         gpui::div()
             .w(px(120.))
@@ -192,15 +172,14 @@ pub(crate) fn item_tile(
             .bg(cx.theme().muted)
             .child(crate::motion::Sampled::new({
                 let source = preview();
-                let id = SharedString::from(format!("image-read-{entry_id}-{index}"));
+                let id = ss!("image-read-{entry_id}-{index}");
                 let motion = motion.clone();
-                // The picture fades in over the tile's fill once it decodes.
                 move |window, cx| {
                     let arrived = crate::motion::image_arrival(
                         crate::motion::Clock::from(&motion),
                         id,
                         &source,
-                        ARRIVE,
+                        STEP,
                         window,
                         cx,
                     );
@@ -214,15 +193,12 @@ pub(crate) fn item_tile(
                         .into_any_element()
                 }
             })),
-        SharedString::from(format!("image-read-{entry_id}-{index}")),
+        ss!("image-read-{entry_id}-{index}"),
         Role::Button,
         title.clone(),
         cx,
     )
-    .debug_selector({
-        let selector = format!("image-read-{entry_id}-{index}");
-        move || selector.clone()
-    })
+    .dbg(format!("image-read-{entry_id}-{index}"))
     .on_click({
         let session_id = session_id.to_owned();
         let entry_id = entry_id.clone();
@@ -242,15 +218,11 @@ pub(crate) fn item_tile(
         copy_items
             .iter()
             .cloned()
-            .fold(menu, |menu, (label, text)| {
-                menu.menu(label, Box::new(CopyText(text)))
-            })
+            .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
     })
     .into_any_element()
 }
 
-/// What the image viewer opens on for the `index`th image item `entry_id`
-/// read: its original, read from `host`, with `preview` until it arrives.
 pub(crate) fn item_original(
     host: ImageHost,
     session_id: &str,

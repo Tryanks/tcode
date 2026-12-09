@@ -1,18 +1,4 @@
-//! Session-keyed ownership of native preview browsers.
-//!
-//! This module is the lifecycle seam for native children: slots, platform
-//! creation, visibility, page events, key migration, pruning, and
-//! teardown all live here. Callers must preserve two ordering facts:
-//!
-//! - Native children outlive GPUI layout nodes. Before a Preview panel can be
-//!   unmounted, call [`BrowserLifecycle::hide_except`] with the key it may keep
-//!   mounted (or `None` to let its page go). Only call
-//!   [`BrowserLifecycle::show_for`] after the owning WebView element has been
-//!   laid out for the current frame.
-//! - A page's calls wait on its events (`events::PageEvents`), not on time:
-//!   wry drops evaluation callbacks before a first navigation commits, and
-//!   a page agent exists only once a document has started.
-
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::rc::Weak;
 use std::time::Duration;
@@ -21,7 +7,7 @@ use std::time::Duration;
 use super::android::WebView;
 #[cfg(target_os = "windows")]
 use super::webview2::WebView;
-use gpui::{App, AppContext as _, Context, Entity, EntityId, WeakEntity, Window};
+use gpui::{EntityId, WeakEntity};
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
 use gpui_webview::WebView;
 use serde_json::Value;
@@ -38,7 +24,6 @@ pub(super) const STARTING_MESSAGE: &str = "preview is starting; retry the operat
 
 #[derive(Clone)]
 pub enum Availability {
-    /// Windows and Android create a page asynchronously.
     #[cfg(any(target_os = "windows", target_os = "android"))]
     Starting,
     Ready(Entity<WebView>),
@@ -59,8 +44,6 @@ enum WebViewSlot {
     },
 }
 
-/// One page's identity for its event stream, which outlives key
-/// migrations, and what it reported.
 struct Page {
     id: u64,
     events: PageEvents,
@@ -107,34 +90,21 @@ impl WebViewSlot {
 enum Creator {
     Available(platform::Adapter),
     Unavailable {
-        /// Preserve an initialized WebView2 environment for already-ready Windows views.
         adapter: Option<platform::Adapter>,
         error: String,
     },
 }
 
-/// The browser lifecycle is an entity so the Windows adapter can complete on
-/// GPUI's foreground executor without routing back through `PreviewPanel`.
-/// `owner` remains weak deliberately: a completion may install only while the
-/// owning panel, the GPUI window, and its exact generation are all still live.
 pub struct BrowserLifecycle {
     owner: Weak<()>,
-    /// Where the user's own input in a page is reported.
     store: WeakEntity<WorkspaceStore>,
     slots: HashMap<String, WebViewSlot>,
     next_page: u64,
-    /// The session and key each panel addresses.
     active_identity: HashMap<EntityId, (String, String)>,
-    /// The key each panel last showed; one panel per pane can show a page.
-    /// Any other page still on screen is leaving: it fades out
-    /// (`PreviewPanel::native_fade`) and hides when that lands.
     shown: HashMap<EntityId, String>,
-    /// The size the Preview panel last showed a page at: what a conversation
-    /// nobody is looking at would get on screen.
     #[cfg(not(target_os = "android"))]
     panel_size: Option<gpui::Size<gpui::Pixels>>,
     creator: Creator,
-    /// Windows gives the proxy to its WebView2 environment, in the adapter.
     #[cfg(not(target_os = "windows"))]
     proxy: Option<tcode_traverse::preview::ProxyEntry>,
     endpoint: Option<tcode_traverse::preview::PreviewEndpoint>,
@@ -160,8 +130,6 @@ impl BrowserLifecycle {
         });
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
         let mut native_proxy = None;
-        // The browser engine is pointed at a loopback bridge; macOS and iOS
-        // map URLs per route instead and need no entry.
         let proxy: Result<Option<tcode_traverse::preview::ProxyEntry>, String> =
             proxy.and_then(|target| {
                 target
@@ -230,12 +198,10 @@ impl BrowserLifecycle {
         self.active_identity.get(&owner)
     }
 
-    /// Whether a panel has `key`'s page on screen.
     pub(super) fn is_shown(&self, key: &str) -> bool {
         self.shown.values().any(|shown| shown == key)
     }
 
-    /// The panel `owner` is gone: it shows and addresses nothing any more.
     pub(super) fn forget_owner(&mut self, owner: EntityId, cx: &mut Context<Self>) {
         self.active_identity.remove(&owner);
         self.hide_except(owner, None, cx);
@@ -245,10 +211,6 @@ impl BrowserLifecycle {
         self.owner.upgrade().is_some()
     }
 
-    /// Get or lazily create the browser for `key`.
-    ///
-    /// Windows and Android retain the newest URL while asynchronous creation runs.
-    /// The synchronous adapter starts with no document.
     pub fn ensure(
         &mut self,
         key: &str,
@@ -265,8 +227,6 @@ impl BrowserLifecycle {
         platform::start(self, key, initial_url, window, cx)
     }
 
-    /// Navigate a session; calls wait for the document it loads.
-    /// An asynchronous creation in progress retains the newest requested URL instead.
     pub fn navigate(
         &mut self,
         key: &str,
@@ -291,12 +251,7 @@ impl BrowserLifecycle {
         availability
     }
 
-    /// Load `url` into `key`'s page: calls wait for the document it loads.
     fn load(&mut self, key: &str, webview: &Entity<WebView>, url: &str, cx: &mut Context<Self>) {
-        // Calls wait for the next document now rather than from
-        // WebKit's asynchronous didStart, so a wait_for issued right
-        // after this navigation cannot read the old page or fail on
-        // its record.
         if let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) {
             let outcome = page.events.navigate(cx.background_executor().now());
             self.apply(key, outcome, cx);
@@ -316,8 +271,6 @@ impl BrowserLifecycle {
         };
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let url = mapped.as_deref().unwrap_or(url);
-        // wry unwraps `NSURL URLWithString:`, which is nil for a
-        // string WebKit cannot load: report it as the page would.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(url))
             .is_none()
@@ -331,8 +284,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// End the navigation `load` started on `key` as failed before the
-    /// engine took it: its calls and waits answer with the failure.
     fn fail_load(
         &mut self,
         key: &str,
@@ -401,8 +352,6 @@ impl BrowserLifecycle {
         let _ = fading;
     }
 
-    /// Record the page `owner` wants on screen; whether that changed, so a
-    /// fade starts.
     fn set_wanted(&mut self, owner: EntityId, key: Option<&str>) -> bool {
         if self.shown.get(&owner).map(String::as_str) == key {
             return false;
@@ -414,10 +363,6 @@ impl BrowserLifecycle {
         true
     }
 
-    /// Give a hidden browser the viewport it would have on screen: `canvas`
-    /// when the conversation fixed one, else the panel's, else `fallback`.
-    /// A browser that was never shown is otherwise laid out at 0×0, which
-    /// leaves an agent driving a background conversation with an empty page.
     #[cfg(not(target_os = "android"))]
     pub fn stage_hidden(
         &self,
@@ -454,9 +399,6 @@ impl BrowserLifecycle {
         );
     }
 
-    /// Hide children `owner` cannot keep mounted, without showing a newly
-    /// selected child before its GPUI owner has current bounds. Pages other
-    /// panels show stay.
     pub(super) fn hide_except(
         &mut self,
         owner: EntityId,
@@ -478,8 +420,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Hide `key`'s page, or every page, now, with no fade, for a pointer
-    /// that must not reach one before the next frame.
     pub fn hide_now(&mut self, key: Option<&str>, cx: &mut Context<Self>) {
         self.shown
             .retain(|_, shown| key.is_some_and(|key| key != shown));
@@ -494,13 +434,11 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Whether any page is held, made or on its way.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn has_pages(&self) -> bool {
         !self.slots.is_empty()
     }
 
-    /// Every ready page and whether the panel wants it on screen.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn native_pages(
         &self,
@@ -509,8 +447,6 @@ impl BrowserLifecycle {
             .iter()
             .filter_map(|(key, slot)| {
                 let view = slot.ready()?;
-                // Keyed by the browser, which keeps its fade when a draft's
-                // key migrates to the stored thread's.
                 Some((
                     view.entity_id().to_string().into(),
                     view.clone(),
@@ -520,10 +456,6 @@ impl BrowserLifecycle {
             .collect()
     }
 
-    /// Reconcile the physical session with its stable cache key. Draft -> stored
-    /// commits retain the physical id, so every cached lifecycle fact moves as
-    /// one operation. The returned old key lets chrome preserve an in-progress
-    /// address-bar edit while it updates only its mirror identity.
     pub(super) fn reconcile_key(
         &mut self,
         owner: EntityId,
@@ -561,13 +493,11 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Tear down one ready or in-progress browser generation.
     pub fn drop_view(&mut self, key: &str, cx: &App) {
         self.close_page(key, cx);
         self.slots.remove(key);
     }
 
-    /// Tear down every browser whose session key is no longer live.
     pub fn prune(&mut self, live: impl Fn(&str, &App) -> bool, cx: &App) {
         let deleted = self
             .slots
@@ -581,8 +511,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// The last navigation failure the platform reported for this browser, if
-    /// the current page is still the one it left behind.
     pub(super) fn load_error(&self, key: &str, cx: &App) -> Option<LoadError> {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(remote) = self.remote_browser(key) {
@@ -634,8 +562,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// The page is going away: its callers hear so, and its engine stops
-    /// reporting.
     fn close_page(&mut self, key: &str, cx: &App) {
         if let Some(view) = self.ready_view(key) {
             page_agent::forget(view.read(cx).raw());
@@ -656,8 +582,6 @@ impl BrowserLifecycle {
         self.slots.get(key).and_then(WebViewSlot::ready).cloned()
     }
 
-    /// A new page's event stream: what its engine and agent report, and the
-    /// nonce the agent signs with.
     fn open_page(
         &mut self,
         nonce: String,
@@ -679,17 +603,10 @@ impl BrowserLifecycle {
         )
     }
 
-    /// Feed a page's events to it for as long as its engine reports any.
     fn watch_page(&self, id: u64, events: async_channel::Receiver<Event>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            while let Ok(event) = events.recv().await {
-                if this
-                    .update(cx, |lifecycle, cx| lifecycle.page_event(id, event, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
+        use crate::ContextSpawnExt as _;
+        cx.spawn_recv(events, move |lifecycle, event, cx| {
+            lifecycle.page_event(id, event, cx);
         })
         .detach();
     }
@@ -716,7 +633,6 @@ impl BrowserLifecycle {
         self.apply(&key, outcome, cx);
     }
 
-    /// Carry out what a page's state change asks for.
     fn apply(&mut self, key: &str, outcome: Outcome, cx: &mut Context<Self>) {
         if let Some(view) = self.ready_view(key) {
             for script in &outcome.scripts {
@@ -737,10 +653,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Forget `call` once nobody waits for its answer: a page whose script is
-    /// stuck, or blocked by a dialog, never answers, and the call is waited
-    /// for until its caller gives up (the harness cancels it, its turn is
-    /// interrupted). A wait also ends when its own `deadline` passes.
     fn watch(
         &self,
         key: &str,
@@ -790,7 +702,6 @@ impl BrowserLifecycle {
         .detach();
     }
 
-    /// Ask `key`'s page agent to run `method`.
     pub fn call(
         &mut self,
         key: &str,
@@ -811,7 +722,6 @@ impl BrowserLifecycle {
         answered
     }
 
-    /// Wait until `key`'s page meets every condition, or `timeout` passes.
     pub fn wait(
         &mut self,
         key: &str,
@@ -853,7 +763,6 @@ impl BrowserLifecycle {
         answered
     }
 
-    /// Tcode loads a document into `view` itself: calls wait for it.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn loading(&mut self, view: &Entity<WebView>, cx: &mut Context<Self>) {
         let Some((key, page)) = self.slots.iter_mut().find_map(|(key, slot)| match slot {
@@ -870,7 +779,6 @@ impl BrowserLifecycle {
         self.apply(&key, outcome, cx);
     }
 
-    /// Stop `key`'s page loading, as a browser's Stop does.
     pub(super) fn stop(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(WebViewSlot::Ready { view, page, .. }) = self.slots.get_mut(key) else {
             return;
@@ -880,7 +788,6 @@ impl BrowserLifecycle {
         self.apply(key, outcome, cx);
     }
 
-    /// Whether `key`'s page agent can answer now.
     pub(super) fn page_settled(&self, key: &str) -> bool {
         self.slots
             .get(key)
@@ -888,8 +795,6 @@ impl BrowserLifecycle {
             .is_some_and(|page| page.events.settled())
     }
 
-    /// A picture of `key`'s page: what is on screen, the element
-    /// `reference` names, or the whole document.
     pub fn screenshot(
         &mut self,
         key: &str,
@@ -898,7 +803,6 @@ impl BrowserLifecycle {
         cx: &mut Context<Self>,
     ) -> async_channel::Receiver<Result<PreviewResponse, String>> {
         let (reply, pictured) = async_channel::bounded(1);
-        // Android draws a WebView only while it is on screen.
         #[cfg(target_os = "android")]
         if !self.is_shown(key) {
             let _ = reply.try_send(Err(
@@ -949,7 +853,6 @@ impl BrowserLifecycle {
         pictured
     }
 
-    /// Whether a navigation is replacing `key`'s document.
     pub(super) fn page_loading(&self, key: &str) -> bool {
         self.slots
             .get(key)
@@ -957,7 +860,6 @@ impl BrowserLifecycle {
             .is_some_and(|page| page.events.navigating())
     }
 
-    /// The console since `key`'s last navigation.
     pub fn page_summary(&self, key: &str) -> Option<Value> {
         Some(self.slots.get(key)?.page()?.events.summary())
     }
@@ -970,8 +872,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Evaluate `script` in `key`'s page, in the page's own world, once no
-    /// navigation is replacing the document.
     pub(super) fn evaluate_json(
         &mut self,
         key: &str,
@@ -1016,8 +916,6 @@ impl BrowserLifecycle {
             Creator::Unavailable { adapter, .. } => adapter,
         };
         self.creator = Creator::Unavailable { adapter, error };
-        // An unavailable platform component invalidates every queued build.
-        // Already-ready children remain usable until their normal teardown.
         self.slots.retain(|_, slot| slot.is_ready());
         cx.notify();
     }
@@ -1087,7 +985,6 @@ impl BrowserLifecycle {
     }
 }
 
-/// Evaluate `script` in the page's own world; `reply` gets its JSON value.
 fn evaluate_in_page(
     view: &Entity<WebView>,
     script: &str,
@@ -1104,21 +1001,19 @@ fn evaluate_in_page(
     });
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        let result = view.read(cx).raw().evaluate_script_with_callback(script, {
-            let reply = reply.clone();
-            move |raw: String| {
+        let result = view.read(cx).raw().evaluate_script_with_callback(
+            script,
+            clone_move!(reply => move |raw: String| {
                 let value = preview_mcp::page::parse_result(&raw);
                 let _ = reply.try_send(Ok(PreviewResponse::Json(value)));
-            }
-        });
+            }),
+        );
         if result.is_err() {
             let _ = reply.try_send(Err("failed to evaluate script in preview".into()));
         }
     }
 }
 
-/// A page the panel no longer wants on screen. On macOS and iOS it stays
-/// until `PreviewPanel::native_fade` has faded it out.
 fn leave(view: &Entity<WebView>, cx: &mut App) {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     let _ = (view, cx);
@@ -1163,8 +1058,6 @@ mod fade {
             set_alpha(self.read(cx).raw(), alpha);
         }
 
-        /// UIKit delivers a touch to the page before GPUI sees it, so no GPUI
-        /// hitbox can cover a leaving page there.
         #[cfg(target_os = "ios")]
         fn set_inert(&self, inert: bool, cx: &App) {
             use wry::WebViewExtIOS as _;
@@ -1223,17 +1116,11 @@ mod platform {
         window: &mut Window,
         cx: &mut Context<BrowserLifecycle>,
     ) -> Availability {
-        // Tcode does not link WebKitGTK, so it starts where it is missing;
-        // the first page loads it, and without it the panel says why.
         #[cfg(target_os = "linux")]
         if let Err(error) = gtk_dlopen::load() {
             lifecycle.record_unavailable(format!("WebKitGTK 4.1 could not be loaded: {error}"), cx);
             return Availability::Unavailable;
         }
-        // No first document: an evaluation before one runs in the empty page
-        // on macOS and iOS, and on Linux is held back by wry until a
-        // navigation commits; the page agent's calls wait for its first
-        // document (`PageEvents`).
         let nonce = page_agent::nonce();
         let (page, events, receiver) = lifecycle.open_page(nonce.clone(), false);
         let builder = page_agent::observe(wry::WebViewBuilder::new().with_devtools(true), &events);
@@ -1302,7 +1189,6 @@ mod platform {
         use wry::WebViewExtMacOS as _;
 
         let webview = raw.webview();
-        // WebKit's private API: a macOS without it would raise on the call.
         if !webview.respondsToSelector(objc2::sel!(_setShouldSuppressFirstResponderChanges:)) {
             log::warn!("preview: a page's script can take the keyboard on this macOS");
             return;
@@ -1312,13 +1198,6 @@ mod platform {
     }
 }
 
-/// gpui-webview releases a webview by destroying its X11 composition
-/// surface through GPUI's xcb connection while GDK's Xlib connection still
-/// holds unsent requests for the WebKit windows inside it. Those requests then
-/// fail with `BadWindow`, which GDK's default handler turns into `exit(1)` —
-/// on closing a page, deleting its thread, or quitting. GDK's connection
-/// carries only the embedded WebKit windows, so its X errors are trapped for
-/// the rest of the process once GTK is up.
 #[cfg(target_os = "linux")]
 fn trap_gdk_x_errors() {
     static TRAPPED: std::sync::Once = std::sync::Once::new();
@@ -1334,7 +1213,6 @@ mod platform {
 
     pub(super) struct Adapter {
         environment: Rc<webview2::Environment>,
-        /// Whether pages are in-private: those of an attached browser.
         private: bool,
         next_creation_id: u64,
     }
@@ -1404,9 +1282,6 @@ mod platform {
                 return;
             }
 
-            // The HWND may be destroyed while WebView2 builds the controller
-            // by design; creation then fails, or completes with a controller
-            // discarded unless the same window/panel/generation are still live.
             let built = match webview2::create(environment, parent, private).await {
                 Ok(controller) => {
                     let prepared = match webview2::core_webview(&controller) {
@@ -1590,8 +1465,6 @@ mod tests {
 
     use super::BrowserLifecycle;
 
-    /// Two panes can show a page each: one panel letting its page go, or
-    /// moving to another, leaves the other panel's on screen.
     #[gpui::test]
     fn each_panel_keeps_the_page_it_shows(cx: &mut TestAppContext) {
         let (left, right) = (cx.new(|_| ()).entity_id(), cx.new(|_| ()).entity_id());

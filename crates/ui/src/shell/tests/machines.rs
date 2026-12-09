@@ -1,7 +1,5 @@
 use super::*;
 
-/// The call that started `agent` on `host-b` as a subagent of the thread it
-/// is in, as the lead's harness reports it once it answered.
 const START: &str = "start-on-b";
 
 fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
@@ -9,54 +7,20 @@ fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
         image_reads: Vec::new(),
         name: "mcp__tcode_control__start_thread_on_machine".into(),
         input: serde_json::json!({
-            "machine": "host-b",
-            "project_id": "project-b",
-            "provider": "codex",
-            "title": "agent",
-            "message": "Survey the parser.",
-            "subagent": true,
-            "request_id": "start-1",
+            "machine": "host-b", "project_id": "project-b", "provider": "codex",
+            "title": "agent", "message": "Survey the parser.", "subagent": true, "request_id": "start-1"
         }),
-        output: Some(
-            serde_json::json!({
-                "thread_id": "agent",
-                "link": "tcode-thread://agent@host-b",
-                "created": true,
-                "title": "agent",
-                "subagent": true,
-                "machine": { "id": "host-b", "name": "host-b" },
-            })
-            .to_string(),
-        ),
+        output: Some(r#"{"thread_id":"agent","link":"tcode-thread://agent@host-b","created":true,"title":"agent","subagent":true,"machine":{"id":"host-b","name":"host-b"}}"#.into()),
         status: agent::ItemStatus::Completed,
         family: None,
     };
     vec![
-        agent::AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        }
-        .into(),
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id: START.into(),
-            parent_item_id: None,
-            content: call,
-        })
-        .into(),
-        agent::AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        }
-        .into(),
+        turn_start("turn-1").into(),
+        agent::AgentEvent::ItemCompleted(item(START, call)).into(),
+        turn_done("turn-1").into(),
     ]
 }
 
-/// A subagent a lead started on another machine of its group is that
-/// machine's thread: while the window is linked to that machine it stands as
-/// that machine's store says, whatever the lead's host last heard; once that
-/// link is down it stands as out of reach, not as failed, since its machine
-/// may still be running it, and its card in the lead says so on a line of
-/// its own.
 #[gpui::test]
 fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     cx: &mut TestAppContext,
@@ -64,30 +28,16 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     use crate::agents_panel::{AgentState, Agents};
     use tcode_core::control::{RemoteChild, RemoteChildState};
     use tcode_core::settlement::AgentExecution;
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (key_a, key_b) = (remote("host-a"), remote("host-b"));
     let (a, b) = (
         store_on(&shell, "host-a", cx),
         store_on(&shell, "host-b", cx),
     );
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
-    let thread = |id: &str| {
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::Codex,
-            PANES_CWD.into(),
-            None,
-        );
-        meta.id = id.into();
-        meta.title = id.into();
-        meta
-    };
-    // The lead's host last heard its agent running.
-    let mut lead = thread("lead");
+    let mut lead = codex_meta(PANES_CWD, "lead", 0);
     lead.remote_children = vec![RemoteChild {
         machine: "host-b".into(),
         thread_id: "agent".into(),
@@ -100,19 +50,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         report_taken: None,
         report_taken_unsent: false,
     }];
-    let index = |sessions| {
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                summary: Default::default(),
-                sessions,
-                projects: Vec::new(),
-            }),
-        )
-    };
-    send_events(&hosts[&key_a].host, vec![index(vec![lead])]);
-    // Its own machine has it at rest: its turn ended, and says so as the host
-    // does for a thread with a lead.
+    hosts[&key_a].host.send([ev_index(vec![lead], Vec::new())]);
     let at_rest = |execution| {
         let mut summary = tcode_protocol::IndexSummary::default();
         summary.activity.insert(
@@ -125,60 +63,35 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
                     run_started_at: None,
                     run_completed_at: None,
                 }),
-                working: false,
-                turn_running: false,
-                background: Default::default(),
-                unsettled: 0,
-                wakes: Default::default(),
-                waiting_for_approval: false,
-                waiting_for_input: false,
-                asking: Vec::new(),
-                settle_blocked: false,
-                failed: false,
-                unread: false,
-                last_activity_at: None,
-                fork: tcode_protocol::ForkAvailability::Available,
-                latest_activity: None,
+                ..crate::test_client::session_activity()
             },
         );
         (
             Topic::Index,
             ServerEvent::IndexSnapshot(IndexSnapshot {
                 summary,
-                sessions: vec![thread("agent")],
+                sessions: vec![codex_meta(PANES_CWD, "agent", 0)],
                 projects: Vec::new(),
             }),
         )
     };
-    send_events(&hosts[&key_b].host, vec![at_rest(AgentExecution::Finished)]);
+    hosts[&key_b].host.send([at_rest(AgentExecution::Finished)]);
     serve_status(&hosts[&key_a].host, "lead", false);
-    send_events(
-        &hosts[&key_a].host,
-        vec![(
-            Topic::SessionEvents {
-                session_id: "lead".into(),
-            },
-            ServerEvent::SessionSnapshot {
-                total: 3,
-                total_turns: 1,
-                truncated: false,
-                from: 0,
-                end: 3,
-                records: started_on_b(),
-            },
-        )],
+    hosts[&key_a].host.send1(
+        Topic::SessionEvents {
+            session_id: "lead".into(),
+        },
+        snapshot(1, started_on_b()),
     );
-    a.update(cx, |store, cx| store.show_thread("lead".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("lead"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    store_show(&a, "lead", cx);
+    await_loaded(&shell, "lead", cx);
+    settle(cx);
     let standing = |cx: &mut VisualTestContext| {
-        a.read_with(cx, |store, cx| {
-            Agents::of(store, "lead", cx)
+        a.read_with(cx, |s, cx| {
+            Agents::of(s, "lead", cx)
                 .lines()
                 .into_iter()
-                .map(|line| (line.key, line.state))
+                .map(|l| (l.key, l.state))
                 .collect::<Vec<_>>()
         })
     };
@@ -189,23 +102,14 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
             Some(AgentState::Execution(AgentExecution::Finished))
         )]
     );
-    assert!(
-        cx.debug_bounds(format!("thread-card-{START}").leak())
-            .is_some()
-    );
-    assert!(
-        cx.debug_bounds(format!("thread-card-notes-{START}").leak())
-            .is_none()
-    );
+    assert!(bound(format!("thread-card-{START}").leak(), cx));
+    assert!(!bound(format!("thread-card-notes-{START}").leak(), cx));
 
-    // Its turn is interrupted on its machine, which the lead's record cannot
-    // tell from running.
-    send_events(
-        &hosts[&key_b].host,
-        vec![at_rest(AgentExecution::Interrupted)],
-    );
+    hosts[&key_b]
+        .host
+        .send([at_rest(AgentExecution::Interrupted)]);
     cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         standing(cx),
         [(
@@ -223,13 +127,10 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         })
         .unwrap();
     cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         standing(cx),
         [("agent@host-b".to_owned(), Some(AgentState::Unreachable))]
     );
-    assert!(
-        cx.debug_bounds(format!("thread-card-notes-{START}").leak())
-            .is_some()
-    );
+    assert!(bound(format!("thread-card-notes-{START}").leak(), cx));
 }

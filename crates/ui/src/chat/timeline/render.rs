@@ -3,55 +3,31 @@ use crate::chat::tools;
 use crate::widgets::input::{InputEvent, TextareaState};
 use tcode_core::notice::CallbackEvent;
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// A whole tool output fetched on request.
 pub(in crate::chat) enum FullOutput {
-    /// Dropping the task cancels the fetch.
-    Loading {
-        _request: Task<()>,
-    },
+    Loading { _request: Task<()> },
     Loaded(SharedString),
     Failed(String),
 }
 
-/// A withheld record being read whole on request, or why that failed; once
-/// read it takes its placeholder's place in the store's log.
 pub(in crate::chat) enum WithheldLoad {
-    /// Dropping the task stops the read.
-    Loading {
-        _request: Task<()>,
-    },
+    Loading { _request: Task<()> },
     Failed(String),
 }
 
-/// A timeline row as drawn: what its segment shows, and on the turn's last
-/// row the turn's trailer below it, the gap between the two its own.
 pub(in crate::chat) struct RenderedRow {
     pub(in crate::chat) content: AnyElement,
     pub(in crate::chat) trailer: Option<gpui::Div>,
 }
 
-/// How one activity row is drawn where it stands.
 pub(in crate::chat) struct ActivityRow {
     pub(in crate::chat) compact: bool,
     pub(in crate::chat) live_reasoning: bool,
     pub(in crate::chat) auto_expand: bool,
     pub(in crate::chat) recency: AutoActivityRecency,
-    /// A completed call's images show as tiles above its row instead.
     pub(in crate::chat) images_inline: bool,
 }
 
 impl TimelineView {
-    /// `model` by the name the host's model list gives it for this thread's
-    /// profile, or as the harness gave it where the list does not know it.
     pub(super) fn model_name(&self, model: &str, cx: &App) -> String {
         self.session_id
             .as_deref()
@@ -63,14 +39,6 @@ impl TimelineView {
             .unwrap_or_else(|| model.to_owned())
     }
 
-    /// Render one timeline row: the segment it spans (a message, an error, a
-    /// Work Log run or a part of an expanded one) and, on the turn's last
-    /// row, the turn's trailer.
-    ///
-    /// The trailer reads the whole turn (pending steers, the last
-    /// timestamp). `pinned` carries the ids of the last user / last assistant
-    /// message in the whole timeline: their action rows stay visible instead
-    /// of waiting for a hover, except a turn footer's, which always waits.
     pub(in crate::chat) fn render_row(
         &mut self,
         args: RowRenderArgs<'_>,
@@ -81,11 +49,8 @@ impl TimelineView {
         let index = row.turn;
         let mut column = v_flex().w_full().gap(px(SEGMENT_GAP));
 
-        // A row's entries re-segment to the one segment it was indexed from.
         let segmented = segment_entries(own, turn.running);
         let segments = &segmented.flow;
-        // The actions of the message the turn ends on, which its footer draws,
-        // and the text they copy.
         let mut ending = None;
 
         for segment in segments.iter() {
@@ -154,8 +119,6 @@ impl TimelineView {
                     ));
                 }
                 Segment::Images(images) => {
-                    // Images are read through their thread; a timeline with
-                    // none has nothing to read them from.
                     if let Some(session) = self.session_key.clone() {
                         column = column.child(components::images::image_tiles(
                             self.workspace_store.read(cx).image_host(),
@@ -263,12 +226,11 @@ impl TimelineView {
                         unreachable!();
                     };
                     let label = match reason.as_deref() {
-                        Some(reason) => crate::tr!(
+                        Some(reason) => tr_s!(
                             "chat.plan_mode_entered_reason",
                             reason = crate::chat::model::one_line(reason)
-                        )
-                        .into_owned(),
-                        None => crate::tr!("chat.plan_mode_entered").into_owned(),
+                        ),
+                        None => tr_s!("chat.plan_mode_entered"),
                     };
                     let key = format!("plan-mode-entered-{}", entry.id);
                     let said = components::notices::Said {
@@ -495,21 +457,13 @@ impl TimelineView {
         }
         let mut column = v_flex().w_full().gap(px(SEGMENT_GAP));
         let mut trailing = false;
-        // The trailer keeps its motion and what the reader opened in it under
-        // the turn's number in the whole thread, not its place in the window:
-        // a page of history renumbers the window's turns, and each would take
-        // up the state of the turn whose place it took.
         let number = self
             .workspace_store
             .read(cx)
             .absolute_turn_for(self.session_id.as_deref(), index);
         let motion = self.motion.scope(format!("turn-{number}"));
-        // The gap between the row's segment and the trailer.
         let gap_above = (!segments.is_empty()).then(|| px(SEGMENT_GAP) * trailer_gap);
 
-        // Changed-file evidence is the turn's settled summary: while the turn
-        // still runs, the live per-file rows inside the work log carry this
-        // information, so the section folds in only once the turn finishes.
         let (changes, completeness) = self.workspace_store.read(cx).chat_turn_changes_for(
             self.session_id.as_deref(),
             index,
@@ -519,7 +473,6 @@ impl TimelineView {
             .shown(
                 "changed-files-fold",
                 (!turn.running && !changes.is_empty()).then_some(()),
-                SHOW,
                 window,
                 cx,
             )
@@ -545,7 +498,6 @@ impl TimelineView {
                     })
                     .collect(),
             };
-            // The gap below it folds with it.
             fold.fold(
                 div()
                     .pb(px(SEGMENT_GAP))
@@ -563,16 +515,8 @@ impl TimelineView {
         });
         trailing |= changes.is_some();
 
-        // The turn's liveness, bare after everything it produced: no fold can
-        // reach it, so collapsing the last disclosure never hides that we work.
-        // It cross-fades into the finished turn's footer as the turn ends:
-        // the actions of the message it ends on, and its time row.
         let finished_at = turn.end_ts.or(entries.last().and_then(|e| e.ts));
         let mut status = None;
-        // The stop for all the harness still runs in the background stands
-        // in the footer of the thread's last turn once that has finished,
-        // and goes when the next turn starts; a turn that would have had no
-        // footer has one for it.
         let last = self
             .rows
             .last()
@@ -592,22 +536,17 @@ impl TimelineView {
             let served_model =
                 divergent_served_model(turn.served_model.as_deref(), requested_model.as_deref())
                     .map(|served| self.model_name(served, cx));
-            // After Stop the turn says it is stopping until it ends, however
-            // long its harness takes to take the stop.
             let stopping = self
                 .workspace_store
                 .read(cx)
                 .session_status_for(self.session_id.as_deref(), cx)
                 .is_some_and(|status| status.stopping);
-            // The host stamped the start; the timer ticks on this client.
             let started_here = turn
                 .start_ts
                 .map(|start| self.workspace_store.read(cx).host_moment_here(start));
             let turn = turn.clone();
             trailing = true;
-            // The status moves with the trailer when the turn gains a last
-            // row, as a steer landing after everything does.
-            let status_key = SharedString::from(format!("turn-status-{number}"));
+            let status_key = ss!("turn-status-{number}");
             self.shared.arrive(
                 &status_key,
                 &SharedString::from(row.identity.to_string()),
@@ -663,9 +602,6 @@ impl TimelineView {
                 Vec::new()
             };
             let hover = self.hover.clone();
-            // The footer is one hover with the message whose actions it
-            // draws, the gap above it included when it leads the trailer:
-            // the pointer crossing from the message to Copy never leaves it.
             let on_hover = ending
                 .as_ref()
                 .and_then(|(actions, _)| actions.on_hover(&hover));
@@ -675,7 +611,6 @@ impl TimelineView {
                 motion.cross_fade(
                     "turn-status",
                     turn.running,
-                    CHANGE,
                     window,
                     cx,
                     move |running, window, cx| {
@@ -725,15 +660,8 @@ impl TimelineView {
             );
         }
 
-        // Without the footer to lead it, the trailer keeps the gap above it.
         let lead_gap = gap_above.filter(|_| changes.is_some() || status.is_none());
 
-        // Pending steers float below every live transcript/work-log element.
-        // They are read from the whole turn, not this row's segment, so FIFO
-        // order holds without making their request-time position look
-        // model-visible.
-        // A steer the agent takes leaves them: its place folds away, and the
-        // message travels to where it now stands in the turn.
         let pending: Vec<_> = segment_entries(entries, turn.running)
             .pending_steers
             .into_iter()
@@ -746,12 +674,11 @@ impl TimelineView {
             "pending-steers",
             crate::motion::keyed::Fold::Down,
             pending,
-            ROWS,
             window,
             cx,
             |key, id, window, cx| {
                 let Some(entry) = entries.iter().find(|entry| entry.id == *id) else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let steering = matches!(
                     entry.content,
@@ -770,10 +697,8 @@ impl TimelineView {
                     .shared
                     .departed(&format!("steer-{key}").into(), &"trailer".into())
                 {
-                    // It is on its way to its place in the turn.
-                    div().into_any_element()
+                    crate::empty()
                 } else {
-                    // Its place in the turn is not drawn: it fades here.
                     let shared = std::mem::take(&mut self.shared);
                     let message = self.compose_user_entry(
                         (index, entry, cwd, pinned.0 == Some(entry.id.as_str())),
@@ -786,23 +711,22 @@ impl TimelineView {
                 div().w_full().pt(gap).child(message).into_any_element()
             },
         );
-        // Each steer brings the gap above it, so none stays behind when the
-        // last has gone.
-        column = column.child(
-            v_flex()
-                .w_full()
-                .children(status)
-                .child(steers.render(v_flex().w_full())),
-        );
+        column = column.child(kids!(
+            v_flex().w_full(),
+            ..status,
+            steers.render(v_flex().w_full())
+        ));
 
         RenderedRow {
             content,
             trailer: trailing.then(|| {
-                v_flex()
-                    .w_full()
-                    .when_some(lead_gap, |trailer, gap| trailer.pt(gap))
-                    .children(changes)
-                    .child(column)
+                kids!(
+                    v_flex()
+                        .w_full()
+                        .when_some(lead_gap, |trailer, gap| trailer.pt(gap)),
+                    ..changes,
+                    column
+                )
             }),
         }
     }
@@ -837,8 +761,6 @@ impl TimelineView {
         self.open_rewind(key, turn, steer, window, cx);
     }
 
-    /// The fork an answer's context menu offers: it carries over the words
-    /// the reader has selected, when any are.
     pub(in crate::chat) fn on_fork_through_turn(
         &mut self,
         action: &ForkThroughTurn,
@@ -850,7 +772,6 @@ impl TimelineView {
         self.fork_through_turn(action.turn, quote, window, cx);
     }
 
-    /// Fork the thread through `turn` once the reader agrees to.
     fn fork_through_turn(
         &mut self,
         turn: usize,
@@ -886,7 +807,6 @@ impl TimelineView {
         });
     }
 
-    /// The fork finished turn `turn` offers beside its answer's Copy.
     fn turn_fork(
         &self,
         turn: usize,
@@ -909,9 +829,6 @@ impl TimelineView {
         })
     }
 
-    /// A rewind's divider, with its removed turns to read and the Harness's
-    /// undo while it lasts, then the branch it left where the Harness keeps
-    /// one.
     fn compose_rewound(
         &self,
         turn: usize,
@@ -930,8 +847,6 @@ impl TimelineView {
         let status = store
             .session_status_for(self.session_id.as_deref(), cx)
             .and_then(|status| status.rewind.as_ref())
-            // A machine that lets this device only view it takes no undo from it, and
-            // opens no branch for it.
             .filter(|_| !store.view_only());
         let checkpoint = rewound.checkpoint_id.clone();
         let this = cx.entity().downgrade();
@@ -1004,8 +919,6 @@ impl TimelineView {
         )
     }
 
-    /// The message's rewind: its action opening the dialog, or what shows
-    /// while the rewind is made.
     fn compose_rewind(
         &self,
         menu: &components::bubble::RewindMenu,
@@ -1071,10 +984,9 @@ impl TimelineView {
                 entry_id == format!("local-user-{key}") || entry_id == format!("local-steer-{key}")
             })
         {
-            return div().into_any_element();
+            return crate::empty();
         }
 
-        // A steer is a target only once its harness has a restore point for it.
         let steer = matches!(steering, Some(SteeringStatus::Accepted)).then(|| entry_id.to_owned());
         let rewind_target = (steering.is_none() || steer.is_some())
             .then(|| {
@@ -1086,8 +998,6 @@ impl TimelineView {
                 )
             })
             .flatten();
-        // What the last rewind to the message failed at stands in its action
-        // row until a message is sent, while no other is being made.
         let rewind_failure = rewind_target
             .as_ref()
             .filter(|target| !target.in_progress)
@@ -1140,10 +1050,8 @@ impl TimelineView {
                 })) as components::bubble::ClickHandler
             })
             .collect();
-        // A steer is one message from the moment it is sent: pending in the
-        // turn's trailer, then taken where the agent took it.
         let steer = steering.map(|steering| {
-            let key = SharedString::from(format!("steer-{entry_id}"));
+            let key = ss!("steer-{entry_id}");
             let site = SharedString::new_static(match steering {
                 SteeringStatus::Pending => "trailer",
                 SteeringStatus::Accepted => "flow",
@@ -1195,29 +1103,22 @@ impl TimelineView {
             entry_id,
             cx,
         ) {
-            // Inset by the bubble's own padding, so the name lines up with the
-            // message text rather than the bubble's rounded corner.
-            v_flex()
-                .w_full()
-                .items_end()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .max_w_3_4()
-                        .px(cx.theme().tokens.spacing.md)
-                        .text_secondary(false, cx)
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(author)),
-                )
-                .child(bubble)
-                .into_any_element()
+            kids!(
+                v_flex().w_full().items_end().gap(px(2.)),
+                div()
+                    .max_w_3_4()
+                    .px(cx.theme().tokens.spacing.md)
+                    .text_secondary(false, cx)
+                    .overflow_hidden()
+                    .child(fade_text(author)),
+                bubble
+            )
+            .into_any_element()
         } else {
             bubble
         }
     }
 
-    /// A visualization: the page its call asked for, once the timeline
-    /// holds it.
     fn compose_visualize(&mut self, entry: &TimelineEntry, cx: &mut Context<Self>) -> AnyElement {
         use components::visualize::{FileRead, Shown};
         let Some(visualization) = tools::visualize::card(entry) else {
@@ -1244,8 +1145,6 @@ impl TimelineView {
         components::visualize::visualization(&entry.id, shown, self.visual_width(), cx)
     }
 
-    /// How wide a visualization's page is drawn: as a reply's text is, the
-    /// body within its margins, up to the column's width.
     pub(super) fn visual_width(&self) -> Option<f32> {
         let body = f32::from(self.layout.width);
         (body > 0.0).then(|| {
@@ -1254,7 +1153,6 @@ impl TimelineView {
         })
     }
 
-    /// A proposed plan's block, carrying the decision its agent waits on.
     fn compose_plan(
         &self,
         turn: usize,
@@ -1293,7 +1191,6 @@ impl TimelineView {
                 )
             });
         });
-        // A plan opens expanded; the key marks one the user collapsed.
         let toggle_key = format!("plan-collapsed:{}", entry.id);
         let expanded = !self.expanded.contains(&toggle_key);
         let copy_key = format!("plan:{}", entry.id);
@@ -1355,7 +1252,6 @@ impl TimelineView {
         }
     }
 
-    /// The plan decision this thread's agent waits on for plan item `item_id`.
     fn pending_plan_request(&self, item_id: &str, cx: &App) -> Option<agent::ApprovalRequest> {
         self.workspace_store
             .read(cx)
@@ -1368,8 +1264,6 @@ impl TimelineView {
             .cloned()
     }
 
-    /// A user-role entry, sent or still steering: the notice the host wrote,
-    /// or else the user's bubble.
     fn compose_user_entry(
         &self,
         (turn, entry, cwd, pinned): (usize, &TimelineEntry, &Path, bool),
@@ -1384,8 +1278,6 @@ impl TimelineView {
                 cx,
             );
         };
-        // A notice is the host's, never the user's words: a card, or the
-        // message coming in, without an action row.
         let pending = steering == Some(SteeringStatus::Pending);
         let mut column = v_flex().w_full().gap_2();
         let mut keys = notice_keys(&notice, &entry.id).into_iter();
@@ -1435,8 +1327,6 @@ impl TimelineView {
         let request = self.callback_request(turn, &key, callback, window, cx);
         let expanded = self.expanded.contains(&key);
         let child_id = callback.child_id.clone();
-        // A child on another machine of the group is that machine's thread,
-        // known here while this window is linked to that machine.
         let machine = callback
             .machine
             .as_deref()
@@ -1482,8 +1372,7 @@ impl TimelineView {
         let exists = glyph.is_some();
         let store = self.workspace_store.clone();
         let host = self.agent_host(cx);
-        // The agent opens out of the card that opens it.
-        let origin = SharedString::from(format!("callback-{key}"));
+        let origin = ss!("callback-{key}");
         let beside = machine.is_none();
         let on_open = exists.then(|| {
             let origin = origin.clone();
@@ -1531,10 +1420,6 @@ impl TimelineView {
         }
     }
 
-    /// Where the request `callback` carries stands: how the lead's log says
-    /// it was settled, else the child waits on it in the lead's status, which
-    /// the card then answers, else it is no longer pending. `None` for an
-    /// ending.
     fn callback_request(
         &self,
         turn: usize,
@@ -1564,9 +1449,6 @@ impl TimelineView {
                 components::callback_card::settled_lines(&answer, callback),
             ));
         }
-        // A child on another machine of the group waits there, and no host
-        // takes the answer for it from the lead's: it is answered in its own
-        // thread. Its machine's store says whether it still waits.
         if let Some(machine) = callback.machine.as_deref() {
             let thread = child_id.as_str();
             let machine = crate::machines::machine(machine, cx);
@@ -1583,11 +1465,10 @@ impl TimelineView {
             return Some(match waits {
                 Some(false) => CallbackRequest::Gone,
                 _ => CallbackRequest::Elsewhere(
-                    crate::tr!(
+                    tr_s!(
                         "machines.dispatch.answer_there",
                         machine = machine.name.as_str()
                     )
-                    .into_owned()
                     .into(),
                 ),
             });
@@ -1601,7 +1482,6 @@ impl TimelineView {
             .find(|waiting| waiting.child_id == child_id);
         let online = !matches!(store.connection_state(),
             tcode_client::ConnectionState::Offline { reason } if reason.is_terminal());
-        // A machine that lets this device only view it takes no answer from it.
         let online = online && !store.view_only();
         Some(match callback.event {
             CallbackEvent::Approval => {
@@ -1666,8 +1546,6 @@ impl TimelineView {
         })
     }
 
-    /// The answers chosen so far to the question card `key` shows, begun for
-    /// `pending` when the card first shows it.
     fn callback_draft(
         &self,
         turn: usize,
@@ -1684,11 +1562,7 @@ impl TimelineView {
         {
             return (draft.index, draft.selections.clone(), draft.input.clone());
         }
-        let prefill = pending
-            .questions
-            .first()
-            .and_then(|question| question.prefill.clone())
-            .unwrap_or_default();
+        let prefill = crate::composer::model::question_prefill(&pending.questions, 0).to_owned();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .input_action(gpui::TextInputAction::Enter)
@@ -1710,7 +1584,6 @@ impl TimelineView {
                     window,
                     cx,
                 ),
-                // A line typed or wrapped grows the card.
                 InputEvent::Change => {
                     this.remeasure_turn(turn);
                     cx.notify();
@@ -1733,9 +1606,6 @@ impl TimelineView {
         (0, HashMap::new(), input)
     }
 
-    /// A step taken in the question card `key`, by the composer's rules:
-    /// a single-select choice or a typed answer moves on, the set goes to
-    /// the child once every question is answered.
     #[allow(clippy::too_many_arguments)]
     fn act_on_callback_question(
         &mut self,
@@ -1780,21 +1650,15 @@ impl TimelineView {
                 submit_typed_user_input(&mut draft.selections, question, &typed)
             }
             QuestionAction::Confirm => {
-                // What is typed and not yet sent is part of the answer.
                 if !typed.trim().is_empty() {
                     record_typed_user_input(&mut draft.selections, question, typed.trim().into());
                 }
                 true
             }
         };
-        let prefill = |index: usize| {
-            questions
-                .get(index)
-                .and_then(|question| question.prefill.clone())
-                .unwrap_or_default()
-        };
         let mut answers = None;
-        let mut value = (draft.index != at).then(|| prefill(draft.index));
+        let mut value = (draft.index != at)
+            .then(|| crate::composer::model::question_prefill(questions, draft.index).to_owned());
         match moves_on
             .then(|| user_input_step(questions, &draft.selections, at))
             .flatten()
@@ -1807,7 +1671,7 @@ impl TimelineView {
             }
             Some(UserInputStep::Question(next)) => {
                 draft.index = next;
-                value = Some(prefill(next));
+                value = Some(crate::composer::model::question_prefill(questions, next).to_owned());
             }
             None => {}
         }
@@ -1829,10 +1693,6 @@ impl TimelineView {
         cx.notify();
     }
 
-    /// The row signature sees neither the lead's status nor what its log
-    /// says of a child's request, so when either changes, the turns that
-    /// hold a child's callback are measured again, and the answers begun for
-    /// a request no longer pending go.
     pub(in crate::chat) fn sync_callback_requests(&mut self, cx: &mut Context<Self>) {
         let store = self.workspace_store.read(cx);
         let status = store.session_status_for(self.session_id.as_deref(), cx);
@@ -1894,8 +1754,6 @@ impl TimelineView {
         }
     }
 
-    /// Prepare one stateless Work Log capsule, or the part of an expanded one
-    /// that `part` names.
     fn compose_work_log(
         &mut self,
         args: components::work_log::WorkLogArgs<'_>,
@@ -1952,16 +1810,14 @@ impl TimelineView {
             let segment_counts = work_log_counts(folded);
             let mut capsule_label = work_log_capsule_label(&segment_counts, folded.len());
             if capsule_label.is_empty() {
-                capsule_label = crate::tr!("chat.work_log").into_owned();
+                capsule_label = tr_s!("chat.work_log");
             }
             if running_in_folded > 0 {
-                let running_label = crate::tr!("chat.work_log_running", count = running_in_folded);
+                let running_label = tr!("chat.work_log_running", count = running_in_folded);
                 capsule_label = format!("{capsule_label} · {running_label}");
             }
             let duration = activity_run_duration_ms(folded).map(format_elapsed);
             let mut outcome = work_log_outcome(turn, is_last);
-            // The turn was stopped, but what a call of this run started goes
-            // on in the background, as its row says: the run is not over.
             if outcome == agent::TurnStatus::Interrupted
                 && folded.iter().any(|entry| {
                     let status = tools::activity(entry, false, cwd).status;
@@ -1999,8 +1855,6 @@ impl TimelineView {
         }
 
         if !visible.is_empty() && !header_only {
-            // The activities a collapse folds away stood between the header
-            // and the live window.
             if !folded.is_empty() {
                 flow = flow.children(std::mem::take(&mut self.row_folds));
             }
@@ -2049,10 +1903,6 @@ impl TimelineView {
         rows
     }
 
-    /// A live run's newest activities, one window each. As the run moves
-    /// on, the oldest folds away into the Work Log's header, rebuilt from
-    /// the run (`run`, which holds it still) while it goes, and a new one
-    /// folds in.
     #[allow(clippy::too_many_arguments)]
     fn compose_live_window(
         &mut self,
@@ -2079,7 +1929,6 @@ impl TimelineView {
             format!("live-window-{index}-{segment_id}"),
             crate::motion::keyed::Fold::Down,
             items,
-            ROWS,
             window,
             cx,
             |_, (ids, newer), window, cx| {
@@ -2088,8 +1937,7 @@ impl TimelineView {
                     .filter_map(|id| run.iter().find(|entry| entry.id == *id).copied())
                     .collect();
                 if entries.is_empty() {
-                    // It left the run: only its place folds away.
-                    return div().into_any_element();
+                    return crate::empty();
                 }
                 let rows = self.compose_activity_window(
                     &entries,
@@ -2107,14 +1955,9 @@ impl TimelineView {
                     .into_any_element()
             },
         )
-        // Each window brings its gap below it; the last one's is not the
-        // list's.
         .render(v_flex().w_full().mb(-gap))
     }
 
-    /// One window of a Work Log: a computer run, an edit's file windows, the
-    /// one window of the files a command changed, or one activity, with
-    /// `newer` windows after it in its list that have taken its place.
     fn compose_activity_window(
         &mut self,
         activities: &[&TimelineEntry],
@@ -2150,8 +1993,6 @@ impl TimelineView {
         vec![self.shared_call(entry, "run", row, cx)]
     }
 
-    /// A tool call's window, which leaves its run for the turn's images
-    /// once the call completes with the pictures it read, and travels there.
     fn shared_call(
         &self,
         entry: &TimelineEntry,
@@ -2165,14 +2006,12 @@ impl TimelineView {
         ) {
             return row;
         }
-        let key = SharedString::from(format!("activity-{}", entry.id));
+        let key = ss!("activity-{}", entry.id);
         self.shared
             .arrive(&key, &SharedString::new_static(site), cx);
         self.shared.element(key, row).into_any_element()
     }
 
-    /// The one window of the files a command changed, which opens on a
-    /// window per file.
     fn compose_changed_files(
         &mut self,
         entry: &TimelineEntry,
@@ -2219,8 +2058,6 @@ impl TimelineView {
         )
     }
 
-    /// An edit's windows, one per file it touched. A harness's own diff
-    /// opens by itself while it is the latest.
     #[allow(clippy::too_many_arguments)]
     fn compose_edit_rows(
         &mut self,
@@ -2240,7 +2077,6 @@ impl TimelineView {
             let expanded =
                 self.auto_activity_expanded((turn, &entry.id), &key, enabled, recency, cx);
             let window_key = format!("{}-file-{file_index}", entry.id);
-            // What the harness gave back belongs to the edit, told once.
             let output = edit.output.filter(|_| file_index == 0);
             let detail = if file.row.counts.is_none() && output.is_none() {
                 tools::window::Detail::None
@@ -2275,7 +2111,6 @@ impl TimelineView {
                 }
             };
             let header = tools::diff::file_header(file, edit.status);
-            // The edit's time belongs to it, told once.
             let elapsed_ms = (file_index == 0)
                 .then(|| tools::window::elapsed(&header, entry))
                 .flatten();
@@ -2310,9 +2145,6 @@ impl TimelineView {
         rows
     }
 
-    /// Whether the work `entry` started goes on in the background: the call
-    /// returned to the model and is still running, or its harness lists its
-    /// work as running there, whatever the call itself returned.
     fn runs_in_background(
         &self,
         entry: &TimelineEntry,
@@ -2333,8 +2165,6 @@ impl TimelineView {
                     }))
     }
 
-    /// One Work Log activity as its window: a header in the shared grammar,
-    /// and its body while it is open or folding shut.
     pub(in crate::chat) fn compose_activity_row(
         &mut self,
         (entry, cwd): (&TimelineEntry, &Path),
@@ -2358,8 +2188,6 @@ impl TimelineView {
             path,
             ..
         } = activity;
-        // A running command the harness can move into the background, as
-        // its own Ctrl+B does.
         let movable = self.moves_to_background(cx)
             && matches!(
                 &entry.content,
@@ -2374,7 +2202,6 @@ impl TimelineView {
         } else if movable && status == agent::ItemStatus::InProgress {
             header.actions.push(self.move_to_background(&entry.id));
         }
-        // Of an output the record holds a preview of, Copy takes the whole.
         let elided = self
             .workspace_store
             .read(cx)
@@ -2384,7 +2211,7 @@ impl TimelineView {
                 cx,
             )
             .unwrap_or(false);
-        let label = crate::tr!("chat.copy_output").into_owned();
+        let label = tr_s!("chat.copy_output");
         let whole_output = (elided && copy.iter().any(|(item, _)| *item == label)).then(|| {
             copy.retain(|(item, _)| *item != label);
             (
@@ -2439,8 +2266,6 @@ impl TimelineView {
         )
     }
 
-    /// `element`, the call `item_id`'s, ringed a while once a row of the
-    /// background work that names it is pressed.
     fn ringed_when_located(
         &self,
         item_id: &str,
@@ -2454,31 +2279,25 @@ impl TimelineView {
             .shown(
                 format!("located-{item_id}"),
                 (self.located.as_deref() == Some(item_id)).then_some(()),
-                CHANGE,
                 window,
                 cx,
             )
             .map(|shown| shown.progress());
         match located {
-            Some(progress) => div()
-                .relative()
-                .w_full()
-                .child(element)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(radius)
-                        .border_2()
-                        .border_color(cx.theme().primary.opacity(progress)),
-                )
-                .into_any_element(),
+            Some(progress) => kids!(
+                div().relative().w_full(),
+                element,
+                div()
+                    .fill_abs()
+                    .rounded(radius)
+                    .border_2()
+                    .border_color(cx.theme().primary.opacity(progress))
+            )
+            .into_any_element(),
             None => element,
         }
     }
 
-    /// Whether the thread's harness can move a running call into the
-    /// background, for a device the machine lets do more than view it.
     fn moves_to_background(&self, cx: &App) -> bool {
         let store = self.workspace_store.read(cx);
         !store.view_only()
@@ -2491,49 +2310,40 @@ impl TimelineView {
                 })
     }
 
-    /// The way from a call's window to its row among the background work.
     fn background_link(&self, item_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let item = item_id.to_owned();
-        let selector = item.clone();
         let chat = self.chat.clone();
-        h_flex()
-            .id(SharedString::from(format!("background-link-{item_id}")))
-            .debug_selector(move || format!("background-link-{selector}"))
-            .flex_none()
-            .gap_0p5()
-            .items_center()
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .text_secondary(false, cx)
-            .text_color(cx.theme().muted_foreground)
-            .hover(|link| link.text_color(cx.theme().foreground))
-            // Not a chevron, which would read as the window's own that
-            // opens its body.
-            .child(Icon::new(IconName::Layers).xsmall())
-            .child(crate::widgets::fade_text(crate::tr!("background.in_list")))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let item = item.clone();
-                let _ = chat.update(cx, |chat, cx| chat.reveal_background(item, cx));
-            })
-            .into_any_element()
+        kids!(
+            h_flex()
+                .id_dbg(ss!("background-link-{item_id}"))
+                .flex_none()
+                .gap_0p5()
+                .items_center()
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .text_secondary(false, cx)
+                .muted_fg(cx)
+                .hover(|link| link.fg(cx)),
+            Icon::new(IconName::Layers).xsmall(),
+            fade_text(tr!("background.in_list"))
+        )
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let item = item.clone();
+            let _ = chat.update(cx, |chat, cx| chat.reveal_background(item, cx));
+        })
+        .into_any_element()
     }
 
-    /// Moves a running call into the background.
     fn move_to_background(&self, item_id: &str) -> AnyElement {
         let item = item_id.to_owned();
-        let selector = item.clone();
         let store = self.workspace_store.clone();
         let session_id = self.session_id.clone();
-        Button::new(SharedString::from(format!("move-to-background-{item_id}")))
+        Button::new_dbg(ss!("move-to-background-{item_id}"))
             .motion(&self.motion)
-            .debug_selector(move || format!("move-to-background-{selector}"))
-            .ghost()
-            .xsmall()
-            // The window's header is the one stop the keyboard makes on it,
-            // as for the way to its background row beside it.
+            .ghost_xs()
             .focusable(false)
-            .label(crate::tr!("background.move").into_owned())
+            .label(tr!("background.move"))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 if let Some(session_id) = session_id.clone() {
@@ -2545,9 +2355,6 @@ impl TimelineView {
             .into_any_element()
     }
 
-    /// What an open activity window's body shows, as far as its height goes:
-    /// whether the call is done, how much of its output this client holds,
-    /// and which of its parts the reader opened.
     fn activity_body_key(&self, entry: &TimelineEntry, status: agent::ItemStatus) -> u64 {
         use std::hash::{Hash as _, Hasher as _};
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -2566,7 +2373,6 @@ impl TimelineView {
         hash.finish()
     }
 
-    /// The body of an open activity window.
     fn activity_body(
         &mut self,
         entry: &TimelineEntry,
@@ -2575,7 +2381,7 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let EntryContent::Item(item) = &entry.content else {
-            return div().into_any_element();
+            return crate::empty();
         };
         match item {
             ItemContent::CommandExecution {
@@ -2616,12 +2422,10 @@ impl TimelineView {
                 .whitespace_normal()
                 .child(text.clone())
                 .into_any_element(),
-            _ => div().into_any_element(),
+            _ => crate::empty(),
         }
     }
 
-    /// How much of a shortened tool output the reader has, or `None` when the
-    /// record carried it whole.
     pub(in crate::chat) fn elided_output(
         &mut self,
         item_id: &str,
@@ -2654,7 +2458,6 @@ impl TimelineView {
         })
     }
 
-    /// The control of the record withheld from `row`, in `turn`.
     fn withheld_read(
         &mut self,
         row: u64,
@@ -2747,8 +2550,6 @@ impl TimelineView {
         cx.notify();
     }
 
-    /// Release the screens of panels no longer laid out and remeasure the
-    /// rows whose panel changed height with a new screen.
     pub(in crate::chat) fn apply_command_panel_changes(
         &mut self,
         changes: tools::shell::PanelChanges,
@@ -2770,7 +2571,6 @@ impl TimelineView {
         cx.notify();
     }
 
-    /// Show the "Copied!" confirmation on `key` for 2s; a second copy re-arms the timer.
     fn mark_copied(&mut self, key: String, cx: &mut Context<Self>) {
         self.copied.mark(key, |this| &mut this.copied, cx);
     }
@@ -2801,22 +2601,19 @@ impl TimelineView {
                         Ok(tcode_protocol::CommandResponse::PullRequestLinked {
                             key,
                             already_linked,
-                        }) => crate::overlay::Notification::info(
-                            crate::tr!(
-                                if already_linked {
-                                    "pull_requests.already_linked"
-                                } else {
-                                    "pull_requests.linked_toast"
-                                },
-                                number = key.number.to_string()
-                            )
-                            .into_owned(),
-                        ),
+                        }) => crate::overlay::Notification::info(tr!(
+                            if already_linked {
+                                "pull_requests.already_linked"
+                            } else {
+                                "pull_requests.linked_toast"
+                            },
+                            number = key.number
+                        )),
                         Ok(_) => return,
-                        Err(error) => crate::overlay::Notification::error(
-                            crate::tr!("pull_requests.link_failed", reason = error.message)
-                                .into_owned(),
-                        ),
+                        Err(error) => crate::overlay::Notification::error(tr!(
+                            "pull_requests.link_failed",
+                            reason = error.message
+                        )),
                     },
                     cx,
                 )
@@ -2830,8 +2627,6 @@ fn file_opens_by_itself(file: &tools::diff::EditedFile, auto_expand: bool) -> bo
     auto_expand && file.row.counts.is_some()
 }
 
-/// Whether `entry` is still going on: a call that has not returned, a
-/// thought still streaming.
 fn goes_on(entry: &TimelineEntry, live_reasoning_id: Option<&str>) -> bool {
     match &entry.content {
         EntryContent::Item(ItemContent::Reasoning { .. }) => {
@@ -2856,12 +2651,6 @@ impl TimelineView {
             && self.workspace_store.read(cx).live_command_panel()
     }
 
-    /// For each of `windows`, how many of the windows after it have taken
-    /// its place: those that ended, and those still going on that already
-    /// show something of their own, as a running command's output or an
-    /// edit's streamed diff. One still going on with nothing to show yet —
-    /// an edit before its diff, a thought, a call not yet returned — leaves
-    /// what is open before it open.
     fn successors(
         &self,
         activities: &[&TimelineEntry],

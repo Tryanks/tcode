@@ -3,15 +3,22 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
+macro_rules! extract {
+    ($expr:expr, $pat:pat => $out:expr) => {
+        match $expr {
+            $pat => $out,
+            __other => panic!("expected {}, got {__other:?}", stringify!($pat)),
+        }
+    };
+}
+pub(crate) use extract;
+
 use crate::host::HostFn;
 use tcode_protocol::{
     ClientMessage, ClientPayload, Command, CommandResponse, HostMessage, Principal, Query,
     Subscription, decode_host_line,
 };
 
-/// What a client attached to the test host has been sent on the topics it
-/// holds, kept as a client keeps it: the latest status of each thread, the
-/// records of each thread's log, the index, and the answers to its requests.
 #[derive(Default)]
 pub(super) struct ClientView {
     statuses: HashMap<String, SessionStatus>,
@@ -108,7 +115,6 @@ impl ClientView {
         }
     }
 
-    /// Keep the threads of a page read from outside the index.
     fn hold(&mut self, page: tcode_protocol::SessionPage) {
         self.activity.extend(page.activity);
         self.worktree_shared.extend(page.worktree_shared);
@@ -119,7 +125,6 @@ impl ClientView {
         );
     }
 
-    /// The thread's status as its status topic last gave it.
     pub(super) fn status(&self, session_id: &str) -> &SessionStatus {
         self.statuses
             .get(session_id)
@@ -130,74 +135,61 @@ impl ClientView {
         self.statuses.contains_key(session_id)
     }
 
-    /// The thread's log as its events topic gave it.
     pub(super) fn records(&self, session_id: &str) -> &[StoredEvent] {
         self.records.get(session_id).map_or(&[], Vec::as_slice)
     }
 
-    /// The thread's records as a client folds them.
     pub(super) fn timeline(&self, session_id: &str) -> Timeline {
         Timeline::fold_stored(self.records(session_id))
     }
 
-    /// A thread of the index.
     pub(super) fn session(&self, session_id: &str) -> Option<&SessionMeta> {
         self.sessions.get(session_id)
     }
 
-    /// The index's threads.
     pub(super) fn sessions(&self) -> impl Iterator<Item = &SessionMeta> {
         self.sessions.values()
     }
 
-    /// The index's activity of a thread.
     pub(super) fn activity(&self, session_id: &str) -> Option<&SessionActivity> {
         self.activity.get(session_id)
     }
 
-    /// Whether the index says a title is being made for the thread.
     pub(super) fn title_generating(&self, session_id: &str) -> bool {
         self.title_generating.contains(session_id)
     }
 
-    /// Whether the index says another thread works in the thread's worktree.
     pub(super) fn worktree_shared(&self, session_id: &str) -> bool {
         self.worktree_shared.contains(session_id)
     }
 
-    /// The thread of the index that mirrors the harness's own subagent `native`.
     pub(super) fn mirror(&self, native: &str) -> Option<&SessionMeta> {
         self.sessions
             .values()
             .find(|meta| meta.native_subagent.as_deref() == Some(native))
     }
 
-    /// The providers topic as it last stood.
     pub(super) fn providers(&self) -> &ProvidersStatus {
         self.providers
             .as_ref()
             .expect("the client holds the providers topic")
     }
 
-    /// Every runtime notification the client was sent.
     pub(super) fn notifications(&self) -> &[RuntimeEvent] {
         &self.notifications
     }
 }
 
-/// What reaches the host from work running off it.
 enum Arrival<T> {
     Message(HostFn),
     Line(String),
     Other(T),
 }
 
-/// The wall time a test's host clock starts at.
 pub(super) fn test_start() -> std::time::SystemTime {
     std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_780_000_000)
 }
 
-/// [`test_start`] in unix milliseconds.
 pub(super) fn test_start_millis() -> u64 {
     test_start()
         .duration_since(std::time::UNIX_EPOCH)
@@ -205,7 +197,6 @@ pub(super) fn test_start_millis() -> u64 {
         .as_millis() as u64
 }
 
-/// A host clock for a test, whose wall starts at [`test_start`].
 pub(super) fn test_clock() -> std::sync::Arc<crate::clock::ManualClock> {
     crate::clock::ManualClock::starting_at(test_start())
 }
@@ -216,6 +207,27 @@ impl TestStore {
     pub(super) fn new(prefix: &str) -> Self {
         let root = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         Self(SessionStore::open_at(root).unwrap())
+    }
+
+    pub(super) fn thread_in(
+        &self,
+        id: &str,
+        provider: ProviderKind,
+        project: &str,
+        cwd: &Path,
+        edit: impl FnOnce(&mut SessionMeta),
+    ) -> SessionMeta {
+        stored_thread(self, id, provider, cwd, |m| {
+            m.project_id = Some(project.into());
+            m.title = format!("Thread {id}");
+            edit(m);
+        })
+    }
+
+    pub(super) fn save_settings(&self, settings: &Settings) {
+        tcode_services::settings::SettingsStore::new(self.root().clone())
+            .save(settings)
+            .unwrap();
     }
 }
 
@@ -233,24 +245,16 @@ impl Drop for TestStore {
     }
 }
 
-/// Plain smol/mailbox replacement for the former gpui test context.
-///
-/// Tests still exercise the exact production [`HostCx`] seam: background
-/// completions must re-enter through the host mailbox, and
-/// `run_until_parked` is the only code that mutates the owned `AppState`.
 pub(super) struct TestAppContext {
     mailbox_tx: smol::channel::Sender<HostFn>,
     mailbox_rx: smol::channel::Receiver<HostFn>,
     outgoing_tx: smol::channel::Sender<String>,
     pub(super) outgoing_rx: smol::channel::Receiver<String>,
     outgoing: Vec<String>,
-    /// Everything the host sent, as the client attached to it keeps it.
     view: ClientView,
-    /// The id of the client's next request.
     next_request: u64,
     domain_diff: Option<DomainDiff>,
     state: Option<Weak<RefCell<TestClientState>>>,
-    /// The host's time, which moves only when the test advances it.
     pub(super) clock: std::sync::Arc<crate::clock::ManualClock>,
 }
 
@@ -265,7 +269,6 @@ impl Default for TestAppContext {
             outgoing_rx,
             outgoing: Vec::new(),
             view: ClientView::default(),
-            // Clear of the ids tests number by hand.
             next_request: 1 << 32,
             domain_diff: None,
             state: None,
@@ -275,9 +278,6 @@ impl Default for TestAppContext {
 }
 
 impl TestAppContext {
-    /// Start the host this context drives. A host started again over the same
-    /// store takes a context of its own: it is another process, and work the
-    /// earlier host left running would otherwise land in it.
     pub(super) fn new_entity(&mut self, state: TestClientState) -> TestEntity {
         assert!(
             self.state.is_none(),
@@ -289,12 +289,10 @@ impl TestAppContext {
         TestEntity(state)
     }
 
-    /// The host's wall time in unix milliseconds.
     pub(super) fn now_millis(&self) -> u64 {
         self.clock.host_clock().unix_millis()
     }
 
-    /// The host's wall time in unix seconds.
     pub(super) fn now_secs(&self) -> u64 {
         self.clock.host_clock().unix_secs()
     }
@@ -307,10 +305,6 @@ impl TestAppContext {
         )
     }
 
-    /// Run what is already queued for the host, and what that queues in turn,
-    /// until the mailbox is empty. Work running off the host (thread-pool
-    /// hops, timers) reports only when it finishes; a test that needs its
-    /// result waits for that state with [`Self::run_until`].
     pub(super) fn run_until_parked(&mut self) {
         let state = self.state();
         let mut store_flushed = false;
@@ -333,9 +327,6 @@ impl TestAppContext {
                 continue;
             }
             if !store_flushed {
-                // Barrier the store-writer task so persisted state is
-                // visible before callers assert on it. Its failure path can
-                // enqueue more work, so keep draining.
                 store_flushed = true;
                 if self.flush_store_writer(&state) {
                     continue;
@@ -343,7 +334,6 @@ impl TestAppContext {
             }
             break;
         }
-        // What a test changed through `TestEntity::update` reaches clients too.
         self.after_input(&mut state.borrow_mut());
     }
 
@@ -358,9 +348,6 @@ impl TestAppContext {
         );
     }
 
-    /// Park repeatedly until `done` observes the state a background chain
-    /// must reach, waiting between parks for that work to hand something
-    /// back to the host.
     pub(super) fn run_until(&mut self, mut done: impl FnMut(&TestClientState) -> bool) {
         loop {
             self.run_until_parked();
@@ -371,9 +358,6 @@ impl TestAppContext {
         }
     }
 
-    /// Park repeatedly until `pick` finds what the test waits for among the
-    /// messages the host sends; return it with every message drained on the
-    /// way.
     pub(super) fn run_until_sent<T>(
         &mut self,
         mut pick: impl FnMut(&HostMessage) -> Option<T>,
@@ -390,9 +374,6 @@ impl TestAppContext {
         }
     }
 
-    /// Run until the provider behind `commands` is sent a command a test
-    /// scripts and return it, answering usage reads on the way as
-    /// [`next_command`] does.
     pub(super) fn run_until_command(
         &mut self,
         commands: &smol::channel::Receiver<SessionCommand>,
@@ -405,9 +386,6 @@ impl TestAppContext {
         }
     }
 
-    /// Run the host until `receiver` hears something, and return it with
-    /// the host parked again: work off the host (a provider's launch, a
-    /// control call's reply) sends on such channels directly.
     pub(super) fn run_until_recv<T>(&mut self, receiver: &smol::channel::Receiver<T>) -> T {
         loop {
             self.run_until_parked();
@@ -425,9 +403,6 @@ impl TestAppContext {
         }
     }
 
-    /// Wait for background work to queue a message on the mailbox and run
-    /// that one message alone, keeping what it emitted for
-    /// [`TestAppContext::drain_outgoing`].
     pub(super) fn run_next(&mut self) {
         let message = self
             .mailbox_rx
@@ -453,10 +428,6 @@ impl TestAppContext {
         }
     }
 
-    /// Block until work running off the host hands it a message or sends a
-    /// line, and take that in; or until `other` is ready, and return it.
-    /// This context holds the mailbox's and the output's senders, so a chain
-    /// that never arrives is ended by the test runner's timeout.
     fn wait_for_host<T>(&mut self, other: impl std::future::Future<Output = T>) -> Option<T> {
         let mailbox = self.mailbox_rx.clone();
         let outgoing = self.outgoing_rx.clone();
@@ -484,8 +455,6 @@ impl TestAppContext {
         }
     }
 
-    /// Drain and decode every NDJSON line emitted by the host so tests assert
-    /// on the same serialized traffic consumed by production clients.
     pub(super) fn drain_outgoing(&mut self) -> Vec<HostMessage> {
         while let Ok(line) = self.outgoing_rx.try_recv() {
             self.take(line);
@@ -496,21 +465,16 @@ impl TestAppContext {
             .collect()
     }
 
-    /// Take in a line the host sent: the client attached to it keeps what it
-    /// says, and the test can still drain it.
     fn take(&mut self, line: String) {
         self.view
             .apply(decode_host_line(&line).expect("decode outgoing host NDJSON"));
         self.outgoing.push(line);
     }
 
-    /// What the client attached to the host has been sent so far.
     pub(super) fn seen(&self) -> &ClientView {
         &self.view
     }
 
-    /// Run the host until what the client has been sent satisfies `done`,
-    /// waiting between parks for work off the host to hand something back.
     pub(super) fn run_until_seen(&mut self, mut done: impl FnMut(&ClientView) -> bool) {
         loop {
             self.run_until_parked();
@@ -526,22 +490,16 @@ impl TestAppContext {
         self.next_request
     }
 
-    /// Push a `StoreWrite::Flush` barrier through the store-writer task and
-    /// wait for its echo. Returns false when no writer is running.
     fn flush_store_writer(&self, state: &Rc<RefCell<TestClientState>>) -> bool {
         let (tx, rx) = smol::channel::bounded(1);
         {
             let state = state.borrow();
-            // The writer task spawns lazily on the first enqueued write; a
-            // still-present receiver means it never started — nothing to flush.
             if state.store_write_receiver.is_some()
                 || state.store_writes.try_send(StoreWrite::Flush(tx)).is_err()
             {
                 return false;
             }
         }
-        // A failed write answers the barrier too; tests that make writes
-        // fail read the failure from the host.
         let _answered = rx
             .recv_blocking()
             .expect("the store writer ended before it flushed");
@@ -560,8 +518,6 @@ impl TestEntity {
         self.deliver_as(cx, id, None, None, payload);
     }
 
-    /// [`Self::deliver`] from a client whose device is admitted as
-    /// `principal`, as the mux stamps its messages.
     fn deliver_as(
         &self,
         cx: &mut TestAppContext,
@@ -586,56 +542,56 @@ impl TestEntity {
         cx.after_input(&mut state);
     }
 
-    /// [`Self::command`] under the idempotency `key` a client gives a request
-    /// it may send again.
+    fn send_cmd(
+        &self,
+        cx: &mut TestAppContext,
+        principal: Option<Principal>,
+        key: Option<String>,
+        command: Command,
+    ) -> Result<CommandResponse, ProtocolError> {
+        let id = cx.request_id();
+        self.deliver_as(cx, id, principal, key, ClientPayload::Command(command));
+        cx.run_until_seen(|view| view.acks.contains_key(&id));
+        cx.view.acks.remove(&id).unwrap()
+    }
+
+    fn send_query(
+        &self,
+        cx: &mut TestAppContext,
+        principal: Option<Principal>,
+        query: Query,
+    ) -> Result<QueryResponse, ProtocolError> {
+        let id = cx.request_id();
+        self.deliver_as(cx, id, principal, None, ClientPayload::Query(query));
+        cx.run_until_seen(|view| view.answers.contains_key(&id));
+        cx.view.answers.remove(&id).unwrap()
+    }
+
     pub(super) fn command_keyed(
         &self,
         cx: &mut TestAppContext,
         key: &str,
         command: Command,
     ) -> Result<CommandResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver_as(
-            cx,
-            id,
-            None,
-            Some(key.into()),
-            ClientPayload::Command(command),
-        );
-        cx.run_until_seen(|view| view.acks.contains_key(&id));
-        cx.view.acks.remove(&id).unwrap()
+        self.send_cmd(cx, None, Some(key.into()), command)
     }
 
-    /// [`Self::command`] from a member device admitted as `principal`.
     pub(super) fn command_as(
         &self,
         cx: &mut TestAppContext,
         principal: Principal,
         command: Command,
     ) -> Result<CommandResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver_as(
-            cx,
-            id,
-            Some(principal),
-            None,
-            ClientPayload::Command(command),
-        );
-        cx.run_until_seen(|view| view.acks.contains_key(&id));
-        cx.view.acks.remove(&id).unwrap()
+        self.send_cmd(cx, Some(principal), None, command)
     }
 
-    /// [`Self::query`] from a member device admitted as `principal`.
     pub(super) fn query_as(
         &self,
         cx: &mut TestAppContext,
         principal: Principal,
         query: Query,
     ) -> Result<QueryResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver_as(cx, id, Some(principal), None, ClientPayload::Query(query));
-        cx.run_until_seen(|view| view.answers.contains_key(&id));
-        cx.view.answers.remove(&id).unwrap()
+        self.send_query(cx, Some(principal), query)
     }
 
     pub(super) fn update<R>(
@@ -651,33 +607,70 @@ impl TestEntity {
         read(&self.0.borrow())
     }
 
-    /// Send `command` as the client does, and run the host until it answers.
     pub(super) fn command(
         &self,
         cx: &mut TestAppContext,
         command: Command,
     ) -> Result<CommandResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver(cx, id, ClientPayload::Command(command));
-        cx.run_until_seen(|view| view.acks.contains_key(&id));
-        cx.view.acks.remove(&id).unwrap()
+        self.send_cmd(cx, None, None, command)
     }
 
-    /// Ask `query` as the client does, and run the host until it answers.
+    pub(super) fn cmd_ok(&self, cx: &mut TestAppContext, command: Command) -> CommandResponse {
+        self.command(cx, command).unwrap()
+    }
+
+    pub(super) fn cmd_err_code(&self, cx: &mut TestAppContext, command: Command) -> String {
+        self.command(cx, command).unwrap_err().code
+    }
+
+    pub(super) fn patch(
+        &self,
+        cx: &mut TestAppContext,
+        patch: tcode_core::settings::SettingsPatch,
+    ) {
+        self.cmd_ok(cx, Command::PatchSettings { patch });
+    }
+
+    pub(super) fn set_model(
+        &self,
+        cx: &mut TestAppContext,
+        session_id: &str,
+        provider: ProviderKind,
+        model: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<CommandResponse, ProtocolError> {
+        self.command(
+            cx,
+            Command::SetActiveModel {
+                session_id: session_id.into(),
+                provider,
+                model: model.map(str::to_owned),
+                profile_id: profile_id.map(str::to_owned),
+            },
+        )
+    }
+
+    pub(super) fn control_op(
+        &self,
+        cx: &mut TestAppContext,
+        caller: &str,
+        op: control_mcp::ControlOp,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, response) = smol::channel::bounded(1);
+        self.update(cx, |state, cx| {
+            state.handle_control_call(caller.into(), op, None, reply, cx)
+        });
+        cx.run_until_recv(&response)
+    }
+
     pub(super) fn query(
         &self,
         cx: &mut TestAppContext,
         query: Query,
     ) -> Result<QueryResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver(cx, id, ClientPayload::Query(query));
-        cx.run_until_seen(|view| view.answers.contains_key(&id));
-        cx.view.answers.remove(&id).unwrap()
+        self.send_query(cx, None, query)
     }
 
-    /// Hold `topic`, as a client showing what it carries does. One that
-    /// holds the index reads what the index leaves out as well, as a client
-    /// does that opens every Settled shelf and every thread on them.
     pub(super) fn subscribe(&self, cx: &mut TestAppContext, topic: Topic) {
         let id = cx.request_id();
         let index = topic == Topic::Index;
@@ -692,33 +685,32 @@ impl TestEntity {
         );
         cx.run_until_parked();
         if index {
-            let settled = self.query(
-                cx,
-                Query::SettledSessions {
-                    scope: Default::default(),
-                    before: None,
-                    limit: u32::MAX,
-                },
-            );
-            let Ok(QueryResponse::SettledSessions(settled)) = settled else {
-                panic!("the settled threads could not be read: {settled:?}");
-            };
-            for meta in &settled.sessions {
-                let family = self.query(
+            let settled = extract!(
+                self.query(
                     cx,
-                    Query::ThreadFamily {
-                        session_id: meta.id.clone(),
+                    Query::SettledSessions {
+                        scope: Default::default(),
+                        before: None,
+                        limit: u32::MAX,
                     },
+                ),
+                Ok(QueryResponse::SettledSessions(settled)) => settled
+            );
+            for meta in &settled.sessions {
+                let family = extract!(
+                    self.query(
+                        cx,
+                        Query::ThreadFamily {
+                            session_id: meta.id.clone(),
+                        },
+                    ),
+                    Ok(QueryResponse::ThreadFamily(family)) => family
                 );
-                let Ok(QueryResponse::ThreadFamily(family)) = family else {
-                    panic!("the family of {} could not be read: {family:?}", meta.id);
-                };
                 cx.view.hold(family);
             }
         }
     }
 
-    /// Let `topic` go.
     pub(super) fn unsubscribe(&self, cx: &mut TestAppContext, topic: Topic) {
         let id = cx.request_id();
         self.deliver(
@@ -733,8 +725,6 @@ impl TestEntity {
         cx.run_until_parked();
     }
 
-    /// Open thread `id` as a client showing it does, holding its status and
-    /// its log, and run until both have reached the client.
     pub(super) fn open(&self, cx: &mut TestAppContext, id: &str) {
         self.subscribe(
             cx,
@@ -751,7 +741,6 @@ impl TestEntity {
         cx.run_until_seen(|view| view.has_status(id) && view.records.contains_key(id));
     }
 
-    /// Leave thread `id`, as a client that shows another does.
     pub(super) fn leave(&self, cx: &mut TestAppContext, id: &str) {
         for topic in [
             Topic::SessionStatus {
@@ -765,7 +754,6 @@ impl TestEntity {
         }
     }
 
-    /// The user sends `text` to thread `id`.
     pub(super) fn send(&self, cx: &mut TestAppContext, id: &str, text: &str) {
         self.command(
             cx,
@@ -778,11 +766,6 @@ impl TestEntity {
         .expect("the host takes the message");
     }
 
-    /// Open the parked thread `id` again, as a client selecting it does, and
-    /// run until the timeline that reopening rebuilds from its log off the
-    /// host has landed. The parked timeline is emptied first so the rebuild
-    /// can be seen landing; the rebuild replaces it whole, so this changes
-    /// nothing it holds.
     pub(super) fn reopen(&self, cx: &mut TestAppContext, id: &str) {
         self.update(cx, |state, cx| {
             state
@@ -802,9 +785,6 @@ impl TestEntity {
     }
 }
 
-/// Single-client fixture: selection belongs to this test client, never AppState.
-/// Existing lifecycle scenarios use this facade to adopt and park their targets;
-/// every forwarded runtime operation captures its explicit session id.
 pub(super) struct TestClientState {
     pub(super) host: AppState,
     pub(super) selected: Option<String>,
@@ -862,20 +842,13 @@ impl TestClientState {
     }
 }
 
-/// What holds a start back until it goes.
 type Gate = smol::channel::Sender<()>;
 
-/// Every provider the host starts, each played by the test on channels of
-/// its own, in the order the host started them.
 #[derive(Clone)]
 pub(super) struct Providers {
     started: Arc<std::sync::Mutex<Vec<Played>>>,
-    /// Starts in these directories fail with what the adapter says.
     refused: Arc<std::sync::Mutex<Vec<(PathBuf, String)>>>,
-    /// While held, each start goes on until it is let go: the gate of every
-    /// start, by its number, open once its sender is gone.
     held: Arc<std::sync::Mutex<Option<Vec<Option<Gate>>>>>,
-    /// Told of each start, which happens off the host.
     starts: smol::channel::Receiver<()>,
     start: smol::channel::Sender<()>,
 }
@@ -893,8 +866,6 @@ impl Default for Providers {
     }
 }
 
-/// One provider the host started: the test plays its adapter's half of the
-/// canonical stream.
 #[derive(Clone)]
 pub(super) struct Played {
     pub(super) provider: ProviderKind,
@@ -946,18 +917,14 @@ impl Providers {
         }))
     }
 
-    /// The providers the host starts from now on are still starting, as a
-    /// harness is for the seconds it takes, until [`Self::let_go`].
     pub(super) fn hold(&self) {
         *self.held.lock().unwrap() = Some(Vec::new());
     }
 
-    /// The starts held go on, and the ones after them are not held.
     pub(super) fn let_go(&self) {
         self.held.lock().unwrap().take();
     }
 
-    /// The start the host made `n`th, held, goes on.
     pub(super) fn let_go_of(&self, n: usize) {
         if let Some(gate) = self
             .held
@@ -970,8 +937,6 @@ impl Providers {
         }
     }
 
-    /// A provider started in `cwd` from now on fails to start, its adapter
-    /// saying `error`.
     pub(super) fn refuse_in(&self, cwd: &Path, error: String) {
         self.refused
             .lock()
@@ -979,12 +944,10 @@ impl Providers {
             .push((cwd.to_path_buf(), error));
     }
 
-    /// How many providers the host has started.
     pub(super) fn count(&self) -> usize {
         self.started.lock().unwrap().len()
     }
 
-    /// The provider the host started `n`th, from 0, once it has.
     pub(super) fn started(&self, cx: &mut TestAppContext, n: usize) -> Played {
         while self.count() <= n {
             cx.run_until_recv(&self.starts);
@@ -992,8 +955,6 @@ impl Providers {
         self.started.lock().unwrap()[n].clone()
     }
 
-    /// The provider the host started in `cwd`, once it has: the one a thread
-    /// working there runs.
     pub(super) fn started_in(&self, cx: &mut TestAppContext, cwd: &Path) -> Played {
         loop {
             if let Some(played) = self
@@ -1011,32 +972,18 @@ impl Providers {
 }
 
 impl Played {
-    /// The next command the host sends the provider, with the usage reads a
-    /// harness answers on its own answered on the way.
     pub(super) fn next_command(&self, cx: &mut TestAppContext) -> SessionCommand {
         cx.run_until_command(&self.commands)
     }
 
-    /// The next message the host steers into the running turn.
     pub(super) fn next_steer(&self, cx: &mut TestAppContext) -> String {
-        match self.next_command(cx) {
-            SessionCommand::Steer { text, .. } => text,
-            other => panic!("expected a steer, got {other:?}"),
-        }
+        extract!(self.next_command(cx), SessionCommand::Steer { text, .. } => text)
     }
 
-    /// The next turn the host sends: its delivery id and text.
     pub(super) fn next_turn(&self, cx: &mut TestAppContext) -> (u64, String) {
-        match self.next_command(cx) {
-            SessionCommand::SendTurn {
-                delivery_id, text, ..
-            } => (delivery_id, text),
-            other => panic!("expected a turn, got {other:?}"),
-        }
+        extract!(self.next_command(cx), SessionCommand::SendTurn { delivery_id, text, .. } => (delivery_id, text))
     }
 
-    /// The provider says `events` happened, in order. They reach the host off
-    /// it; a test waits for what the last of them changes.
     pub(super) fn play(&self, events: impl IntoIterator<Item = AgentEvent>) {
         for event in events {
             self.events
@@ -1045,16 +992,10 @@ impl Played {
         }
     }
 
-    /// The provider's event stream ends, as an adapter's does when its
-    /// process is gone.
     pub(super) fn end_stream(&self) {
         self.events.close();
     }
 
-    /// Run until the host has taken every event played so far: the provider
-    /// lists its commands after them, which nothing else of the thread
-    /// reads, and the client showing thread `id`, the thread this provider
-    /// runs, is sent that list last.
     pub(super) fn fence(&self, cx: &mut TestAppContext, id: &str) {
         static FENCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mark = format!(
@@ -1076,9 +1017,6 @@ impl Played {
         });
     }
 
-    /// The provider takes the next turn the host sends and starts it as
-    /// `turn_id`, as an adapter does once the message is written; returns
-    /// the turn's delivery id.
     pub(super) fn start_turn(&self, cx: &mut TestAppContext, turn_id: &str) -> u64 {
         let (delivery_id, _) = self.next_turn(cx);
         self.play([
@@ -1092,64 +1030,121 @@ impl Played {
 }
 
 impl Played {
-    /// The model calls `tcode_control`'s `tool` with `arguments`, as its
-    /// harness does over the MCP server the host gave it at launch: the
-    /// tool's answer, or the error it gave.
     pub(super) fn control(
         &self,
         cx: &mut TestAppContext,
         tool: &str,
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        let registration = self
-            .options
-            .mcp_servers
-            .iter()
-            .find(|server| server.name == "tcode_control")
-            .expect("the provider was given tcode_control")
-            .clone();
-        let (answer, answered) = smol::channel::bounded(1);
-        let tool = tool.to_owned();
-        std::thread::spawn(move || {
-            let (url, token) = (&registration.url, &registration.bearer_token);
-            let (_, session) = rpc(
-                url,
-                token,
-                None,
-                serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-provider","version":"1"}}}),
-            );
-            rpc(
-                url,
-                token,
-                session.as_deref(),
-                serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-            );
-            let (reply, _) = rpc(
-                url,
-                token,
-                session.as_deref(),
-                serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
-            );
-            let _ = answer.send_blocking(reply);
-        });
+        let answered =
+            McpClient::connect_server(&self.options, agent::McpRegistration::SERVER_NAME_CONTROL)
+                .call_async(tool, arguments);
         let reply = cx.run_until_recv(&answered);
-        if let Some(error) = reply.get("error") {
-            return Err(error["message"].as_str().unwrap_or_default().to_owned());
-        }
-        let text = reply["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        if reply["result"]["isError"] == true {
-            Err(text)
-        } else {
-            Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
+        parse_mcp_reply(&reply)
+    }
+
+    pub(super) fn next_worktree_answer(
+        &self,
+        cx: &mut TestAppContext,
+    ) -> (String, agent::WorktreeAnswer) {
+        loop {
+            if let SessionCommand::RespondWorktree { request_id, answer } = self.next_command(cx) {
+                return (request_id, answer);
+            }
         }
     }
 }
 
-/// [`played_host`], offering its providers `tcode_control` on loopback as a
-/// composition root does.
+#[derive(Clone)]
+pub(crate) struct McpClient(pub(crate) agent::McpRegistration, pub(crate) Option<String>);
+
+impl McpClient {
+    pub(crate) fn connect(reg: &agent::McpRegistration) -> Self {
+        let (_, session) = rpc(
+            &reg.url,
+            &reg.bearer_token,
+            None,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test-harness","version":"1"}}}),
+        );
+        rpc(
+            &reg.url,
+            &reg.bearer_token,
+            session.as_deref(),
+            serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        );
+        Self(reg.clone(), session)
+    }
+
+    pub(crate) fn connect_server(options: &agent::SessionOptions, server: &str) -> Self {
+        Self::connect(
+            options
+                .mcp_servers
+                .iter()
+                .find(|s| s.name == server)
+                .unwrap_or_else(|| panic!("missing MCP server {server}")),
+        )
+    }
+
+    pub(crate) fn rpc(&self, body: serde_json::Value) -> serde_json::Value {
+        rpc(&self.0.url, &self.0.bearer_token, self.1.as_deref(), body).0
+    }
+
+    pub(crate) fn listed(&self) -> Vec<String> {
+        let listed = self.rpc(serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+        let mut names: Vec<String> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub(crate) fn call(
+        &self,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        parse_mcp_reply(&self.rpc(serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool,"arguments":arguments}})))
+    }
+
+    pub(crate) fn call_async(
+        &self,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> smol::channel::Receiver<serde_json::Value> {
+        let (answer, answered) = smol::channel::bounded(1);
+        let (client, tool) = (self.clone(), tool.to_owned());
+        std::thread::spawn(move || {
+            let reply = client.rpc(serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}));
+            if !reply.is_null() {
+                let _ = answer.send_blocking(reply);
+            }
+        });
+        answered
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.rpc(serde_json::json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}));
+    }
+}
+
+pub(crate) fn parse_mcp_reply(reply: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if let Some(error) = reply.get("error") {
+        return Err(error["message"].as_str().unwrap_or_default().to_owned());
+    }
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    if reply["result"]["isError"] == true {
+        Err(text)
+    } else {
+        Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
+    }
+}
+
 pub(super) fn controlled_host(
     cx: &mut TestAppContext,
     store: &SessionStore,
@@ -1170,8 +1165,6 @@ pub(super) fn controlled_host(
     (state, providers)
 }
 
-/// The user sends thread `id`, shown on the client, its first message, and
-/// the provider the host starts `n`th takes it and starts a turn.
 pub(super) fn first_turn(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -1187,7 +1180,6 @@ pub(super) fn first_turn(
     provider
 }
 
-/// A host over `store` whose providers the test plays.
 pub(super) fn played_host(
     cx: &mut TestAppContext,
     store: &SessionStore,
@@ -1196,7 +1188,6 @@ pub(super) fn played_host(
     let mut state = TestClientState::new(store.clone());
     state.set_provider_launcher(providers.launcher());
     let state = cx.new_entity(state);
-    // What a host does as it starts over a store an earlier one left.
     state.update(cx, |state, cx| {
         state.resume_undelivered_reports(cx);
         state.start_activity(cx);
@@ -1204,8 +1195,6 @@ pub(super) fn played_host(
     (state, providers)
 }
 
-/// A thread of `provider` working in `cwd`, as a host that ran it before left
-/// it on disk.
 pub(super) fn stored_thread(
     store: &SessionStore,
     id: &str,
@@ -1221,8 +1210,15 @@ pub(super) fn stored_thread(
     meta
 }
 
-/// One JSON-RPC exchange with an in-process MCP server, as a provider makes it: the reply
-/// and the session id the server assigned.
+pub(super) fn model_spec(id: &str, name: &str, is_default: bool) -> agent::ModelSpec {
+    agent::ModelSpec {
+        id: id.into(),
+        display_name: name.into(),
+        is_default,
+        options: Vec::new(),
+    }
+}
+
 pub(crate) fn rpc(
     url: &str,
     token: &str,
@@ -1263,9 +1259,6 @@ pub(crate) fn rpc(
     )
 }
 
-/// The next command a scripted provider receives that a test scripts: the
-/// usage reads a finished turn asks of a running harness are answered on the
-/// way, as a harness answers them without the conversation moving.
 pub(crate) fn next_command(
     commands: &smol::channel::Receiver<SessionCommand>,
 ) -> Result<SessionCommand, smol::channel::TryRecvError> {
@@ -1277,7 +1270,6 @@ pub(crate) fn next_command(
     }
 }
 
-/// [`next_command`], waiting for it.
 pub(crate) fn next_command_blocking(
     commands: &smol::channel::Receiver<SessionCommand>,
 ) -> Result<SessionCommand, smol::channel::RecvError> {

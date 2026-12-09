@@ -4,24 +4,15 @@ use tcode_protocol::{PendingRewind, RewindBlocked, RewindStatus};
 
 use super::*;
 
-/// A rewind, or the undo of one, the host asked a harness for and has no
-/// answer to yet. Kept in memory: the harness's answer is the only authority
-/// that can settle it.
 pub(super) struct RewindRequest {
     pub(super) checkpoint_id: String,
     pub(super) mode: RewindMode,
-    /// The undo token of the rewind being undone; `None` for a rewind.
     pub(super) undo_token: Option<String>,
-    /// The client whose composer takes the restored prompt.
     pub(super) client_id: Option<String>,
-    /// Told the harness's answer (a `tcode_control` call waiting on it).
     pub(super) waiters: Vec<smol::channel::Sender<AgentEvent>>,
-    /// The backend the thread left to make this rewind in a session a
-    /// handoff had left, which it goes back to unless the rewind is made.
     pub(super) came_from: Option<Box<Backend>>,
 }
 
-/// The backend a thread runs against and the native session it holds there.
 pub(super) struct Backend {
     provider: ProviderKind,
     acp_agent_id: Option<String>,
@@ -36,8 +27,6 @@ pub(super) struct Backend {
 }
 
 impl Backend {
-    /// Stop the thread's provider and point the thread at this backend,
-    /// answering the one it was on.
     fn replace(self, active: &mut ActiveSession) -> Self {
         active.shutdown_to_idle();
         active.provider_options.clear();
@@ -67,8 +56,6 @@ impl Backend {
     }
 }
 
-/// The session a rewind returns the thread to
-/// ([`tcode_core::session::RewindReturn`]).
 struct ReturnTo {
     provider: ProviderKind,
     model: Option<String>,
@@ -106,16 +93,12 @@ impl RewindRequest {
     }
 }
 
-/// The message a rewind goes to before: the prompt that opened absolute
-/// turn `turn`, or the steer `steer` in it, with the restore point the asker
-/// saw there when it says.
 pub struct RewindAt<'a> {
     pub turn: usize,
     pub steer: Option<&'a str>,
     pub checkpoint: Option<&'a str>,
 }
 
-/// A client waiting for what a rewind would restore.
 pub(super) struct PreviewRequest {
     checkpoint_id: String,
     mode: RewindMode,
@@ -123,13 +106,10 @@ pub(super) struct PreviewRequest {
 }
 
 impl AppState {
-    /// What a rewind does in this thread and whether one can start now.
     pub(super) fn rewind_status(&self, active: &ActiveSession) -> Option<RewindStatus> {
         if Self::conversation_read_only(&active.meta) {
             return None;
         }
-        // A thread whose own session has no rewind still has those of the
-        // sessions its handoffs left ([`Timeline::rewind_return`]).
         let control = active
             .meta
             .provider
@@ -173,8 +153,6 @@ impl AppState {
         })
     }
 
-    /// The harness's restore point for the prompt that opened `turn`, or for
-    /// the steer `steer` in it, when `mode` can restore it now.
     pub(super) fn rewind_checkpoint(
         &self,
         active: &ActiveSession,
@@ -184,7 +162,6 @@ impl AppState {
         let status = self.rewind_status(active)?;
         let elsewhere = match at.steer {
             None => active.timeline.rewind_return(at.turn, at.turn),
-            // A steer in a session a handoff left is no target.
             Some(_) => active.timeline.left_session(at.turn).map(|_| None),
         };
         let offered = match elsewhere {
@@ -210,8 +187,6 @@ impl AppState {
         .filter(|checkpoint| at.checkpoint.is_none_or(|seen| seen == checkpoint))
     }
 
-    /// The undo token of the thread's latest rewind to `checkpoint_id`, while
-    /// it can be undone now.
     pub(super) fn rewind_undo_token(
         &self,
         active: &ActiveSession,
@@ -233,9 +208,6 @@ impl AppState {
             .and_then(|rewound| rewound.undo_token.clone())
     }
 
-    /// Ask the harness to restore one of its own restore points. Nothing local
-    /// changes until it answers: the timeline cuts only on its confirmation.
-    /// Queued messages wait from now until the user next sends one.
     pub fn rewind_turn(
         &mut self,
         target_id: &str,
@@ -279,8 +251,6 @@ impl AppState {
         tcode_services::user_files::write_journal_dir(self.store.root(), session_id)
     }
 
-    /// The restore points of turn `turn` and every turn after it, whose
-    /// writes a restore to before `turn` takes back.
     fn restore_points_from(active: &ActiveSession, turn: usize) -> Vec<String> {
         active
             .timeline
@@ -291,12 +261,6 @@ impl AppState {
             .collect()
     }
 
-    /// Make a rewind for a harness that has none
-    /// ([`agent::Caps::relayed_history`]), which is asked for nothing: the
-    /// files its sessions reported writing from the turn on are put back,
-    /// and for the conversation the thread leaves its session, the log being
-    /// cut as a harness's own rewind cuts it. The next message starts a
-    /// session anew and hands it what the cut left.
     fn begin_own_rewind(
         &mut self,
         target_id: &str,
@@ -309,7 +273,6 @@ impl AppState {
         let (waiter, answer) = smol::channel::bounded(1);
         request.waiters.push(waiter);
         let (checkpoint_id, mode) = (request.checkpoint_id.clone(), request.mode);
-        // A running turn goes on writing files and is the user's to stop.
         let running = active.turn_in_flight || active.timeline.turn_running;
         if !running && !active.queue.is_empty() {
             active.queue_held = true;
@@ -354,7 +317,6 @@ impl AppState {
         files: Option<Result<agent::RewindFiles, String>>,
         cx: &mut HostCx,
     ) {
-        // The thread was closed, or its provider shut down, meanwhile.
         if !self.rewind_requests.contains_key(session_id) {
             return;
         }
@@ -373,8 +335,6 @@ impl AppState {
         if mode.includes_conversation()
             && let Some(active) = self.resident_mut(session_id)
         {
-            // The session holds the turns the cut takes out, and no harness
-            // of this kind takes them out of it.
             active.shutdown_to_idle();
             active.meta.resume_cursor = None;
             active.meta.pending_fork = None;
@@ -393,11 +353,6 @@ impl AppState {
         self.on_rewind_outcome(session_id, made, cx);
     }
 
-    /// Rewind to a message of a session a handoff left: the thread goes back
-    /// to that session's backend, whose harness then makes the rewind; or,
-    /// for the message the handoff carried, goes on in the session as it was
-    /// left, with nothing for a harness to do. The thread stays on the
-    /// backend only if the rewind is made.
     fn begin_return(
         &mut self,
         target_id: &str,
@@ -428,7 +383,6 @@ impl AppState {
             active.queue_held = true;
         }
         let came_from = backend.replace(active);
-        // Only a harness can refuse, and send the thread back.
         request.came_from = to.harness_rewinds.then(|| Box::new(came_from));
         let (waiter, answer) = smol::channel::bounded(1);
         request.waiters.push(waiter);
@@ -436,8 +390,6 @@ impl AppState {
             relay: request.checkpoint_id.clone(),
         };
         self.rewind_requests.insert(session_id.clone(), request);
-        // The provider that ran it is gone; the request above keeps the queue
-        // from going out as the turn closes.
         self.close_abandoned_turn(&session_id, cx);
         if to.harness_rewinds {
             self.ensure_started(target_id, cx);
@@ -447,7 +399,6 @@ impl AppState {
         Some(answer)
     }
 
-    /// Ask the harness to undo the thread's latest rewind.
     pub fn undo_rewind(
         &mut self,
         target_id: &str,
@@ -487,9 +438,6 @@ impl AppState {
     ) -> Option<smol::channel::Receiver<AgentEvent>> {
         let active = self.resident_mut(target_id)?;
         let session_id = active.meta.id.clone();
-        // What was queued when the rewind was asked for waits for the
-        // user's next message; what is queued later only waits for the
-        // rewind itself.
         if request.undo_token.is_none() && !active.queue.is_empty() {
             active.queue_held = true;
         }
@@ -517,8 +465,6 @@ impl AppState {
         Some(answer)
     }
 
-    /// What a rewind would restore, from the harness, without restoring
-    /// anything. Starts an idle provider to ask it.
     pub fn preview_rewind(
         &mut self,
         target_id: &str,
@@ -538,7 +484,6 @@ impl AppState {
             .caps()
             .rewind
             .is_some_and(|control| control.preview != agent::RewindPreviewKind::None);
-        // A session a handoff left has no provider running to ask.
         let elsewhere =
             at.steer.is_none() && active.timeline.rewind_return(at.turn, at.turn).is_some();
         let Some(checkpoint_id) = self
@@ -550,7 +495,6 @@ impl AppState {
         };
         let session_id = active.meta.id.clone();
         if active.meta.provider.caps().relayed_history {
-            // Tcode's own rewind: the journal answers, and no harness is asked.
             let checkpoints = if mode.includes_files() {
                 Self::restore_points_from(active, at.turn)
             } else {
@@ -595,8 +539,6 @@ impl AppState {
         answer
     }
 
-    /// Send what waited for the provider to start. Returns whether a rewind
-    /// went, which takes the place of the queue's next message.
     pub(super) fn send_waiting_rewinds(
         &mut self,
         session_id: &str,
@@ -622,8 +564,6 @@ impl AppState {
         true
     }
 
-    /// The provider is gone or never came: whatever waited on it fails. A
-    /// rewind it had been asked for is recorded as failed in the thread.
     pub(super) fn settle_rewind_unanswered(
         &mut self,
         session_id: &str,
@@ -652,7 +592,6 @@ impl AppState {
         }
     }
 
-    /// Forget what waits on a provider shut down on purpose.
     pub(super) fn drop_rewind_requests(&mut self, session_id: &str) {
         if let Some(came_from) = self
             .rewind_requests
@@ -665,8 +604,6 @@ impl AppState {
         self.settle_previews(session_id, RewindFailureReason::ProcessGone);
     }
 
-    /// The harness answered a preview, a rewind or an undo; or the thread
-    /// went back to the session a handoff left, with no harness to answer.
     pub(super) fn on_rewind_outcome(
         &mut self,
         session_id: &str,
@@ -708,8 +645,6 @@ impl AppState {
             .and_then(|request| request.came_from.take())
         {
             match &mut event {
-                // The turns it took out ran in another session, which neither
-                // an undo nor a branch of this one brings back.
                 AgentEvent::RewindCompleted { undo_token, .. } => *undo_token = None,
                 _ => {
                     if let Some(active) = self.resident_mut(session_id) {
@@ -730,10 +665,6 @@ impl AppState {
                 .resident(session_id)
                 .and_then(|active| stored_prompt(&active.timeline, checkpoint_id))
         {
-            // A Harness that answers without the prompt (Codex) has its own
-            // client refill it from the transcript it keeps; Tcode refills it
-            // from the one it stored. The images Tcode sent with it come back
-            // whatever the Harness kept of them.
             prefill.get_or_insert(text);
             if prefill_attachments.is_empty() {
                 *prefill_attachments = attachments;
@@ -792,15 +723,10 @@ impl AppState {
                 cx,
             );
         }
-        if let Some(meta) = self.meta_mut(session_id) {
-            meta.updated_at = cx.clock().unix_secs();
-            let meta = meta.clone();
-            self.persist_meta(&meta, cx);
-        }
+        self.mutate_resident_meta(session_id, true, cx, |_| {});
         for waiter in request.into_iter().flat_map(|request| request.waiters) {
             let _ = waiter.try_send(event.clone());
         }
-        // A rewind the harness did not make leaves the queue as it was.
         if matches!(event, AgentEvent::RewindFailed { .. })
             && let Some(resident) = self.resident_mut(session_id)
         {
@@ -810,17 +736,11 @@ impl AppState {
             self.on_background_turn_completed(session_id, cx);
             return;
         }
-        // Sends made while the rewind was made waited for it.
         self.resume_provider_queue(session_id, cx);
-        // A provider started only to rewind goes back to idle like one that
-        // finished a turn, so its process is reaped after the grace.
         self.mark_resident_idle(session_id, cx);
     }
 }
 
-/// The words and images of the message the restore point `checkpoint_id`
-/// stands before, as Tcode stored them: the prompt that opened its turn, or
-/// the steer.
 fn stored_prompt(
     timeline: &tcode_core::session::Timeline,
     checkpoint_id: &str,
@@ -841,8 +761,6 @@ fn stored_prompt(
     message_in(timeline, turn, steer)
 }
 
-/// The words and images of the message a handoff carried, by the name of the
-/// session it left.
 fn handoff_prompt(
     timeline: &tcode_core::session::Timeline,
     relay: &str,
@@ -859,7 +777,6 @@ fn handoff_prompt(
     message_in(timeline, turn, None)
 }
 
-/// The prompt that opened `turn`, or the steer `steer` in it.
 fn message_in(
     timeline: &tcode_core::session::Timeline,
     turn: usize,

@@ -1,11 +1,14 @@
-//! Writes to an Azure DevOps pull request. Each is sent once; an answer that cannot say
-//! whether Azure applied it is uncertain, never retried.
-
 use super::{
     api::{PREVIEW, Request, Response},
     reads::{PULL_REQUEST, Pr, head, merge_strategy, text, votes},
 };
-use crate::forge::{ForgeError, Step, answered, in_order};
+use crate::forge::{
+    ForgeError, Step, answered, in_order,
+    rest::{
+        blank, check_edit_comment, check_head_with, check_non_empty, parse_u64_id,
+        require_non_blank, run_action, step_one,
+    },
+};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -16,11 +19,8 @@ use tcode_protocol::{
     PullRequestRejection as Rejection, PullRequestReviewVerdict,
 };
 
-/// The identity Azure takes as nobody, which cancels auto-complete.
 const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The votes a review casts: approve, and wait for the author, which is what asking for
-/// changes is on Azure; rejecting (-10) is a stronger refusal no Tcode verdict means.
 fn vote(verdict: PullRequestReviewVerdict) -> Option<i64> {
     match verdict {
         PullRequestReviewVerdict::Approve => Some(10),
@@ -47,17 +47,10 @@ impl Pr<'_> {
         self.write("PATCH", self.path(""), Some(body), operation)
     }
 
-    /// The pull request at `head`, or the head it moved to.
     fn at_head(&self, at: &str) -> Result<Value, Rejection> {
-        let pr = self.pr().map_err(ForgeError::rejection)?;
-        let current = head(&pr).ok_or(Rejection::Failed)?;
-        if current != at {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(pr)
+        check_head_with(self.pr(), head, at)
     }
 
-    /// The reading account's identity id, which votes and auto-complete name.
     fn viewer_id(&self) -> Result<String, Rejection> {
         self.viewer()
             .map_err(ForgeError::rejection)?
@@ -77,8 +70,6 @@ impl Pr<'_> {
         remove_credits: bool,
     ) -> Result<Outcome, Rejection> {
         let pr = self.at_head(at)?;
-        // Rebasing keeps each commit's own message. Azure's page offers the title and the
-        // description as the message, which is sent without agents' credits.
         let message = (remove_credits && method != PullRequestMergeMethod::Rebase).then(|| {
             let mut message = format!(
                 "Merged PR {}: {}",
@@ -106,7 +97,6 @@ impl Pr<'_> {
                 },
             );
         }
-        // Azure completes only at the head it is told, so a push in between is refused.
         let body = json!({
             "status": "completed",
             "lastMergeSourceCommit": { "commitId": at },
@@ -115,15 +105,12 @@ impl Pr<'_> {
         Ok(match self.update(body, "Complete") {
             Ok(response) => match response.json::<Value>() {
                 Ok(answer) if answer["status"].as_str() == Some("completed") => Outcome::Applied,
-                // Taken, and merged once Azure's merge of it finishes.
                 _ => Outcome::Uncertain,
             },
             Err(error) => answered::<()>(Err(error)),
         })
     }
 
-    /// Adds the reviewers not on the pull request yet, as optional, and removes the others, one
-    /// request each; a reviewer already there keeps their vote.
     fn set_reviewers(
         &self,
         add: &[tcode_protocol::PullRequestReviewer],
@@ -174,31 +161,21 @@ impl Pr<'_> {
             ));
         }
         for name in remove {
-            let path = self.path(&format!(
-                "/labels/{}",
-                crate::github::pull_request_reads::percent_encode(name)
-            ));
-            steps.push((
-                vec![name.clone()],
-                Box::new(move || {
-                    answered(self.api.send(
-                        self.authority(),
-                        Request {
-                            version: PREVIEW,
-                            ..Request::write("DELETE", path, None, "RemoveLabel")
-                        },
-                    ))
-                }),
-            ));
+            let path = self.path(&format!("/labels/{}", crate::forge::percent_encode(name)));
+            steps.push(step_one(name, move || {
+                answered(self.api.send(
+                    self.authority(),
+                    Request {
+                        version: PREVIEW,
+                        ..Request::write("DELETE", path, None, "RemoveLabel")
+                    },
+                ))
+            }));
         }
         Ok(in_order(steps))
     }
 }
 
-/// The completion options a merge or auto-complete sends: the ones the pull request holds, so
-/// the author's choices (deleting the source branch, completing work items) stay, with `method`
-/// and, when given, `message`. A policy bypass is never sent on the author's behalf, and the
-/// legacy `squashMerge` would contradict the strategy.
 fn completion_options(
     pr: &Value,
     method: PullRequestMergeMethod,
@@ -218,7 +195,6 @@ fn completion_options(
     Value::Object(options)
 }
 
-/// A thread opening with `body`, on no file's lines.
 fn thread(body: &str) -> Value {
     json!({
         "comments": [{ "parentCommentId": 0, "content": body, "commentType": 1 }],
@@ -226,9 +202,6 @@ fn thread(body: &str) -> Value {
     })
 }
 
-/// A thread on a pending comment's lines, compared at push `iteration` against the common
-/// commit (as Tcode's hunks are), on the file Azure tracks as `tracking`, so a read of it
-/// later anchors it at that push and knows it outdated after another.
 fn line_thread(
     comment: &PullRequestReviewDraftComment,
     files: &[PullRequestFile],
@@ -239,7 +212,6 @@ fn line_thread(
         ReviewSide::New => ("rightFileStart", "rightFileEnd"),
         ReviewSide::Old => ("leftFileStart", "leftFileEnd"),
     };
-    // Offsets are columns from 1; the range ends after the last line's last character.
     let end_offset =
         line_length(files, &comment.path, comment.side, comment.end_line).unwrap_or(0) + 1;
     let mut opened = thread(&comment.body);
@@ -260,41 +232,27 @@ fn line_thread(
     opened
 }
 
-/// An identity id as a path segment: Azure's are GUIDs.
 fn identity(id: &str) -> Result<&str, Rejection> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .then_some(id)
         .ok_or(Rejection::Invalid)
 }
 
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
-}
-
-/// A comment id, `{thread}:{comment}`.
 fn comment_id(id: &str) -> Result<(u64, u64), Rejection> {
     let (thread, comment) = id.split_once(':').ok_or(Rejection::Invalid)?;
-    Ok((
-        thread.parse().map_err(|_| Rejection::Invalid)?,
-        comment.parse().map_err(|_| Rejection::Invalid)?,
-    ))
+    Ok((parse_u64_id(thread)?, parse_u64_id(comment)?))
 }
 
 pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 pr.new_thread(thread(body), "Comment")
             }
-            // The path names the pull request, so Azure answers not found for another's thread.
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                let thread: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                let thread = parse_u64_id(thread_id)?;
+                require_non_blank(body)?;
                 answered(pr.write(
                     "POST",
                     pr.path(&format!("/threads/{thread}/comments")),
@@ -306,7 +264,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 thread_id,
                 resolved,
             } => {
-                let thread: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
+                let thread = parse_u64_id(thread_id)?;
                 answered(pr.write(
                     "PATCH",
                     pr.path(&format!("/threads/{thread}")),
@@ -318,9 +276,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 comment_id: id,
                 body,
             } => {
-                if blank(body) || id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
+                check_edit_comment(id, PULL_REQUEST, body)?;
                 let (thread, comment) = comment_id(id)?;
                 answered(pr.write(
                     "PATCH",
@@ -330,31 +286,15 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::Edit { title, body } => {
-                let mut fields = serde_json::Map::new();
-                if let Some(title) = title {
-                    if blank(title) {
-                        return Err(Rejection::Invalid);
-                    }
-                    fields.insert("title".into(), json!(title));
-                }
-                if let Some(body) = body {
-                    fields.insert("description".into(), json!(body));
-                }
-                if fields.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                let fields = crate::forge::rest::edit_body(title, body, "description")?;
                 answered(pr.update(Value::Object(fields), "Edit"))
             }
             PullRequestAction::SetLabels { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 pr.set_labels(add, remove)?
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 pr.set_reviewers(add, remove)?
             }
             PullRequestAction::ReadyForReview | PullRequestAction::ConvertToDraft => {
@@ -384,11 +324,9 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
-/// The length of a line on one side of a file's hunks, `None` outside them.
 fn line_length(
     files: &[PullRequestFile],
     path: &str,
@@ -398,45 +336,11 @@ fn line_length(
     let PullRequestPatch::Hunks(hunks) = &files.iter().find(|file| file.path == path)?.patch else {
         return None;
     };
-    let (mut old, mut new) = (0u32, 0u32);
-    for raw in hunks.lines() {
-        if let Some(header) = raw.strip_prefix("@@ ") {
-            let mut ranges = header.split_whitespace();
-            let start = |range: Option<&str>, sign: char| {
-                range?
-                    .strip_prefix(sign)?
-                    .split(',')
-                    .next()?
-                    .parse::<u32>()
-                    .ok()
-            };
-            old = start(ranges.next(), '-')?;
-            new = start(ranges.next(), '+')?;
-            continue;
-        }
-        let (on_old, on_new) = match raw.chars().next() {
-            Some('\\') => continue,
-            Some('-') => (true, false),
-            Some('+') => (false, true),
-            _ => (true, true),
-        };
-        let at = match side {
-            ReviewSide::Old if on_old => Some(old),
-            ReviewSide::New if on_new => Some(new),
-            _ => None,
-        };
-        if at == Some(line) {
-            return Some(raw.chars().count().saturating_sub(1));
-        }
-        old += u32::from(on_old);
-        new += u32::from(on_new);
-    }
-    None
+    crate::forge::anchors::find_hunk_line(hunks, side, line, |_, _, raw| {
+        Some(raw.chars().count().saturating_sub(1))
+    })
 }
 
-/// Azure has no review: each line comment opens a thread on its lines of the diff the pull
-/// request has now, then the summary opens one of its own, then the vote is cast, so a review
-/// cut short is never an approval. One that stops part way is [`Outcome::Partial`].
 pub(super) fn submit_review(
     pr: &Pr<'_>,
     latest: Option<&super::Latest>,
@@ -445,9 +349,6 @@ pub(super) fn submit_review(
     body: &str,
     comments: &[PullRequestReviewDraftComment],
 ) -> Outcome {
-    if verdict == PullRequestReviewVerdict::Comment && blank(body) && comments.is_empty() {
-        return Outcome::Rejected(Rejection::Invalid);
-    }
     if let Err(rejection) = pr.at_head(at) {
         return Outcome::Rejected(rejection);
     }
@@ -463,8 +364,7 @@ pub(super) fn submit_review(
         };
         let files = &latest.files.files;
         let lines = (comment.start_line, comment.end_line);
-        if !crate::github::pull_request_actions::in_hunks(files, &comment.path, comment.side, lines)
-        {
+        if !crate::forge::anchors::in_hunks(files, &comment.path, comment.side, lines) {
             return Outcome::Rejected(Rejection::Invalid);
         }
         let tracking = latest
@@ -473,16 +373,15 @@ pub(super) fn submit_review(
             .find(|change| change.path == comment.path)
             .and_then(|change| change.tracking);
         let opened = line_thread(comment, files, latest.iteration, tracking);
-        steps.push((
-            vec![format!("{}:{}", comment.path, comment.end_line)],
-            Box::new(move || pr.new_thread(opened, "ReviewComment")),
+        steps.push(step_one(
+            format!("{}:{}", comment.path, comment.end_line),
+            move || pr.new_thread(opened, "ReviewComment"),
         ));
     }
     if !blank(body) {
-        steps.push((
-            vec!["summary".into()],
-            Box::new(move || pr.new_thread(thread(body), "ReviewSummary")),
-        ));
+        steps.push(step_one("summary", move || {
+            pr.new_thread(thread(body), "ReviewSummary")
+        }));
     }
     if let Some((viewer, vote)) = voter {
         let name = match verdict {
@@ -490,12 +389,9 @@ pub(super) fn submit_review(
             _ => "request changes",
         };
         let path = pr.path(&format!("/reviewers/{viewer}"));
-        steps.push((
-            vec![name.into()],
-            Box::new(move || {
-                answered(pr.write("PUT", path, Some(json!({ "vote": vote })), "Vote"))
-            }),
-        ));
+        steps.push(step_one(name, move || {
+            answered(pr.write("PUT", path, Some(json!({ "vote": vote })), "Vote"))
+        }));
     }
     in_order(steps)
 }

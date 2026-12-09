@@ -1,41 +1,3 @@
-//! What crosses a QUIC connection before and around the NDJSON protocol.
-//!
-//! Three ALPNs. `tcode/pair/1` carries one bi stream with a `pair` line and its
-//! `paired`/`pair_rejected` answer. `tcode/group/1` connects the machines of a
-//! group; see [`crate::group`]. `tcode/1` is accepted only from a paired
-//! `EndpointId`; its first bi stream opens with `hello` and, after `hello_ok`,
-//! carries `ClientMessage`/`HostMessage` lines. Every control line is JSON
-//! terminated by `\n` and at most [`MAX_CONTROL_LINE`] bytes, and must arrive
-//! within [`CONTROL_TIMEOUT`], except the first line of a stream a paired
-//! device opens on `tcode/1`.
-//!
-//! The protocol lines after `hello_ok` travel as one raw deflate stream per
-//! direction ([`LineWriter`], [`LineStream`]), sync-flushed after every line
-//! so each line decodes as soon as it arrives. One dictionary spans the
-//! connection: a line mostly repeats the keys and ids of earlier ones.
-//!
-//! After hello, a further bi stream on `tcode/1` opening with
-//! `{"type":"connect","host":..,"port":..}` carries one Preview TCP tunnel:
-//! the machine dials `host:port` the way any local program would (loopback
-//! included), answers `connected` or `connect_failed` before any tunnel
-//! byte, and from then on both directions are opaque bytes. Finishing the
-//! device's send side shuts down the machine's write half to the service;
-//! the service closing is a finished stream back; a reset closes both. A
-//! `connect` before hello is refused, and one connection holds at most
-//! [`MAX_TUNNELS`] tunnels at once.
-//!
-//! A bi stream opening with `{"type":"ssh"}` after hello carries one SSH
-//! connection to the machine's own SSH server, which runs in the host process
-//! and listens on no port. The machine answers `connected` before the first
-//! SSH byte, or `refused` when the device may not open one. These streams
-//! share the tunnel bound.
-//!
-//! Another machine of the machine's group connects on `tcode/1` too, under
-//! its own key, and opens only streams that start with
-//! `{"type":"machine","protocol_version":..}`: one line follows with a
-//! `MachineRequest` of at most [`MAX_LINE`] bytes, the machine answers with
-//! one `machine_reply` line, and the stream ends. A device's connection may
-//! not open one, and a machine's connection may open nothing else.
 use std::{io, time::Duration};
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
@@ -45,27 +7,15 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, BufReader};
 
 pub const ALPN_PAIR: &[u8] = b"tcode/pair/1";
 pub const ALPN_MAIN: &[u8] = b"tcode/1";
-
-/// Bound on any control line and on the first line of any stream.
 pub const MAX_CONTROL_LINE: usize = 4096;
-/// How long a peer has to send a stream's first line.
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bound on one NDJSON line after hello, in either direction.
 pub const MAX_LINE: usize = tcode_protocol::MAX_LINE_BYTES;
-/// Bi streams one connection may hold open at once.
 pub const MAX_STREAMS: u32 = 64;
-/// Preview tunnels and SSH connections one connection may hold open at once,
-/// leaving streams for the main stream and for answering refusals.
 pub const MAX_TUNNELS: usize = MAX_STREAMS as usize - 8;
-/// How long the machine dials a tunnel target before answering
-/// `connect_failed`.
 pub const TUNNEL_CONNECT: Duration = Duration::from_secs(10);
-
 pub const KEEP_ALIVE: Duration = Duration::from_secs(10);
 pub const MAX_IDLE: Duration = Duration::from_secs(30);
 
-/// Both endpoints share one QUIC profile: keep-alives every 10 s, a 30 s idle
-/// limit, and no more streams than the host is willing to serve.
 pub fn transport_config() -> QuicTransportConfig {
     QuicTransportConfig::builder()
         .keep_alive_interval(KEEP_ALIVE)
@@ -79,7 +29,6 @@ pub fn transport_config() -> QuicTransportConfig {
         .build()
 }
 
-/// How a device introduces itself when pairing and connecting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceClaim {
     pub name: String,
@@ -93,7 +42,6 @@ impl DeviceClaim {
         !self.name.trim().is_empty() && ok(&self.name) && self.platform.as_deref().is_none_or(ok)
     }
 
-    /// The claim as the host records it: trimmed, empty platform dropped.
     pub fn normalized(&self) -> (String, Option<String>) {
         (
             self.name.trim().to_owned(),
@@ -106,11 +54,9 @@ impl DeviceClaim {
     }
 }
 
-/// First line a device sends on a stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientLine {
-    /// Present an invitation's secret to join the allow list.
     Pair {
         secret: String,
         device: DeviceClaim,
@@ -121,19 +67,19 @@ pub enum ClientLine {
         protocol_version: u32,
         device: DeviceClaim,
     },
-    /// Open a Preview tunnel; see the module documentation.
-    Connect { host: String, port: u16 },
-    /// Open an SSH connection to the machine; see the module documentation.
+    Connect {
+        host: String,
+        port: u16,
+    },
     Ssh,
     Original {
         target: tcode_protocol::OriginalTarget,
     },
-    /// A machine of the group's request; see the module documentation.
-    Machine { protocol_version: u32 },
+    Machine {
+        protocol_version: u32,
+    },
 }
 
-/// Whether a `connect` line names something the machine will dial: a host
-/// name or IP literal without brackets, and a real port.
 pub fn valid_tunnel_target(host: &str, port: u16) -> bool {
     port != 0
         && !host.is_empty()
@@ -146,11 +92,8 @@ pub fn valid_tunnel_target(host: &str, port: u16) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PairRejection {
-    /// Wrong, expired or already used invitation.
     Invalid,
-    /// The machine is not accepting new devices.
     Disabled,
-    /// The machine could not record the pairing; try again.
     Busy,
     AlreadyMember,
     SpaceUnavailable,
@@ -161,11 +104,9 @@ pub enum PairRejection {
 pub enum HelloRejection {
     Protocol,
     Unpaired,
-    /// This machine admits none of its group's other devices.
     Closed,
 }
 
-/// The machine's answer to a [`ClientLine`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostLine {
@@ -182,25 +123,19 @@ pub enum HostLine {
     HelloOk {
         host_name: String,
         protocol_version: u32,
-        /// The group's machines, for a full device of a group's machine.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<crate::group::Roster>,
     },
     HelloRejected {
         reason: HelloRejection,
     },
-    /// The tunnel target accepted the connection, or the SSH server took
-    /// the stream; its bytes follow.
     Connected,
-    /// The tunnel target could not be reached; the stream ends here.
     ConnectFailed {
         reason: String,
     },
-    /// A stream whose first line the machine does not serve.
     Refused {
         reason: String,
     },
-    /// The answer to a machine stream's request.
     MachineReply {
         result: Result<tcode_protocol::MachineResponse, tcode_protocol::ProtocolError>,
     },
@@ -212,8 +147,6 @@ pub fn reader(recv: RecvStream) -> LineReader {
     BufReader::new(recv)
 }
 
-/// Read one `\n`-terminated line of at most `max` bytes. `None` at a clean
-/// end of stream; a partial trailing line is an error.
 pub async fn read_line(reader: &mut LineReader, max: usize) -> io::Result<Option<String>> {
     let mut line = Vec::new();
     loop {
@@ -250,15 +183,12 @@ pub async fn read_line(reader: &mut LineReader, max: usize) -> io::Result<Option
     Ok(Some(line))
 }
 
-/// Read a control line within [`CONTROL_TIMEOUT`] and decode it.
 pub async fn read_control<T: serde::de::DeserializeOwned>(
     reader: &mut LineReader,
 ) -> io::Result<T> {
     read_control_within(reader, MAX_CONTROL_LINE).await
 }
 
-/// [`read_control`] for a line that may be longer: a reply carrying a
-/// group's machines, or a `tcode/group/1` line.
 pub async fn read_control_within<T: serde::de::DeserializeOwned>(
     reader: &mut LineReader,
     max: usize,
@@ -268,8 +198,6 @@ pub async fn read_control_within<T: serde::de::DeserializeOwned>(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "control line timed out"))?
 }
 
-/// Read a stream's first line of at most `max` bytes and decode it, for as
-/// long as the peer takes.
 pub async fn read_first<T: serde::de::DeserializeOwned>(
     reader: &mut LineReader,
     max: usize,
@@ -287,7 +215,11 @@ pub async fn write_line<T: Serialize>(send: &mut SendStream, value: &T) -> io::R
     Ok(())
 }
 
-/// Writes the protocol lines of a main stream, compressed.
+pub(crate) async fn finish_line<T: Serialize>(send: &mut SendStream, value: &T) -> io::Result<()> {
+    write_line(send, value).await?;
+    send.finish().map_err(io::Error::other)
+}
+
 pub struct LineWriter {
     send: SendStream,
     deflate: Compress,
@@ -334,25 +266,20 @@ fn deflate(
             .compress_vec(input, output, flush)
             .map_err(io::Error::other)?;
         input = &input[(deflate.total_in() - consumed) as usize..];
-        // Spare room left after a call means the flush produced everything.
         if input.is_empty() && output.len() < output.capacity() {
             return Ok(());
         }
     }
 }
 
-/// Reads the protocol lines of a main stream, decompressed.
 pub struct LineStream<R = LineReader> {
     reader: R,
     inflate: Decompress,
     pending: Vec<u8>,
-    /// How much of `pending` holds no newline.
     scanned: usize,
 }
 
 impl<R: AsyncBufRead + Unpin> LineStream<R> {
-    /// Continue `reader` after its control line; bytes it already buffered
-    /// are the start of the compressed stream.
     pub fn new(reader: R) -> Self {
         Self {
             reader,
@@ -362,7 +289,6 @@ impl<R: AsyncBufRead + Unpin> LineStream<R> {
         }
     }
 
-    /// Read one line of at most `max` bytes, as [`read_line`] does.
     pub async fn read_line(&mut self, max: usize) -> io::Result<Option<String>> {
         loop {
             if let Some(newline) = self.pending[self.scanned..]
@@ -402,8 +328,6 @@ impl<R: AsyncBufRead + Unpin> LineStream<R> {
                 self.inflate
                     .decompress_vec(input, &mut self.pending, FlushDecompress::None)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                // A full buffer can leave output inside the inflater even with
-                // every input byte consumed; spare room means it holds none.
                 if self.pending.len() < self.pending.capacity() {
                     break;
                 }
@@ -439,13 +363,55 @@ mod tests {
             serde_json::to_value(&pair).unwrap(),
             serde_json::json!({"type":"pair","secret":"AAECAwQFBgcICQoLDA0ODw","device":{"name":"Phone","platform":"Android 15"}})
         );
-        assert_eq!(
-            serde_json::to_value(HostLine::PairRejected {
-                reason: PairRejection::Invalid
-            })
-            .unwrap(),
-            serde_json::json!({"type":"pair_rejected","reason":"invalid"})
-        );
+        for (line, json) in [
+            (
+                HostLine::PairRejected {
+                    reason: PairRejection::Invalid,
+                },
+                serde_json::json!({"type":"pair_rejected","reason":"invalid"}),
+            ),
+            (
+                HostLine::PairRejected {
+                    reason: PairRejection::Disabled,
+                },
+                serde_json::json!({"type":"pair_rejected","reason":"disabled"}),
+            ),
+            (
+                HostLine::HelloRejected {
+                    reason: HelloRejection::Unpaired,
+                },
+                serde_json::json!({"type":"hello_rejected","reason":"unpaired"}),
+            ),
+            (
+                HostLine::HelloRejected {
+                    reason: HelloRejection::Closed,
+                },
+                serde_json::json!({"type":"hello_rejected","reason":"closed"}),
+            ),
+            (
+                HostLine::HelloOk {
+                    host_name: "Desk".into(),
+                    protocol_version: 5,
+                    group: None,
+                },
+                serde_json::json!({"type":"hello_ok","host_name":"Desk","protocol_version":5}),
+            ),
+            (HostLine::Connected, serde_json::json!({"type":"connected"})),
+            (
+                HostLine::ConnectFailed {
+                    reason: "refused".into(),
+                },
+                serde_json::json!({"type":"connect_failed","reason":"refused"}),
+            ),
+            (
+                HostLine::MachineReply {
+                    result: Ok(tcode_protocol::MachineResponse::Pong),
+                },
+                serde_json::json!({"type":"machine_reply","result":{"Ok":{"type":"pong"}}}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&line).unwrap(), json);
+        }
         assert_eq!(
             serde_json::from_str::<ClientLine>(
                 r#"{"type":"hello","protocol_version":5,"device":{"name":"Phone"}}"#
@@ -460,29 +426,6 @@ mod tests {
             }
         );
         assert_eq!(
-            serde_json::to_value(HostLine::PairRejected {
-                reason: PairRejection::Disabled
-            })
-            .unwrap(),
-            serde_json::json!({"type":"pair_rejected","reason":"disabled"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::HelloRejected {
-                reason: HelloRejection::Unpaired
-            })
-            .unwrap(),
-            serde_json::json!({"type":"hello_rejected","reason":"unpaired"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::HelloOk {
-                host_name: "Desk".into(),
-                protocol_version: 5,
-                group: None,
-            })
-            .unwrap(),
-            serde_json::json!({"type":"hello_ok","host_name":"Desk","protocol_version":5})
-        );
-        assert_eq!(
             serde_json::from_str::<ClientLine>(
                 r#"{"type":"connect","host":"localhost","port":5173}"#
             )
@@ -493,41 +436,18 @@ mod tests {
             }
         );
         assert_eq!(
-            serde_json::to_value(HostLine::Connected).unwrap(),
-            serde_json::json!({"type":"connected"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::ConnectFailed {
-                reason: "refused".into()
-            })
-            .unwrap(),
-            serde_json::json!({"type":"connect_failed","reason":"refused"})
-        );
-        assert_eq!(
             serde_json::from_str::<ClientLine>(r#"{"type":"machine","protocol_version":33}"#)
                 .unwrap(),
             ClientLine::Machine {
                 protocol_version: 33
             }
         );
-        assert_eq!(
-            serde_json::to_value(HostLine::HelloRejected {
-                reason: HelloRejection::Closed
-            })
-            .unwrap(),
-            serde_json::json!({"type":"hello_rejected","reason":"closed"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::MachineReply {
-                result: Ok(tcode_protocol::MachineResponse::Pong)
-            })
-            .unwrap(),
-            serde_json::json!({"type":"machine_reply","result":{"Ok":{"type":"pong"}}})
-        );
         assert!(valid_tunnel_target("::1", 80));
-        assert!(!valid_tunnel_target("[::1]", 80));
-        assert!(!valid_tunnel_target("localhost", 0));
-        assert!(!valid_tunnel_target("", 80));
+        assert!(
+            !valid_tunnel_target("[::1]", 80)
+                && !valid_tunnel_target("localhost", 0)
+                && !valid_tunnel_target("", 80)
+        );
         assert!(
             !DeviceClaim {
                 name: " ".into(),
@@ -557,7 +477,6 @@ mod tests {
             &mut compressed,
         )
         .unwrap();
-        // The peer keeps the stream open: nothing follows until its next line.
         let (mut peer, local) = tokio::io::duplex(64 * 1024);
         tokio::io::AsyncWriteExt::write_all(&mut peer, &compressed)
             .await

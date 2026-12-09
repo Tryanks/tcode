@@ -1,8 +1,3 @@
-//! The host's writes to a native stack: an asynchronous merge it follows until the pull request
-//! host answers or five minutes pass, and a rebase it runs layer by layer. Either one is the
-//! stack's operation, recorded with every thread that shows the stack so each client, and a
-//! restarted host, knows it; one runs per stack at a time.
-
 use super::pull_requests::failure;
 use super::*;
 use tcode_core::pull_request::{
@@ -15,14 +10,9 @@ use tcode_protocol::{
 };
 use tcode_services::forge::{MergeSubmission, StackRebase};
 
-/// An unconfirmed merge is kept this long when no sync reads what became of it.
 const UNCONFIRMED_KEPT_SECS: u64 = 24 * 60 * 60;
-
-/// How long the host follows a pending merge after submitting it.
 const MERGE_DEADLINE_SECS: u64 = 300;
 
-/// The seconds after submission at which a pending merge is asked about again: 1, 2, 4, 8 and
-/// then 10 seconds apart, up to five minutes.
 fn poll_schedule() -> Vec<u64> {
     let mut at = Vec::new();
     let mut elapsed = 0;
@@ -36,8 +26,6 @@ fn poll_schedule() -> Vec<u64> {
     at
 }
 
-/// The asks still due `elapsed` seconds after submission: what is left of the schedule, or one
-/// now when a restarted host finds it already past.
 fn due_asks(elapsed: u64) -> Vec<u64> {
     let due: Vec<_> = poll_schedule()
         .into_iter()
@@ -46,7 +34,6 @@ fn due_asks(elapsed: u64) -> Vec<u64> {
     if due.is_empty() { vec![elapsed] } else { due }
 }
 
-/// A native stack, by host, repository and number.
 pub(super) type StackKey = (String, String, u64);
 
 fn answer(outcome: Outcome) -> Result<CommandResponse, ProtocolError> {
@@ -55,6 +42,10 @@ fn answer(outcome: Outcome) -> Result<CommandResponse, ProtocolError> {
 
 fn stack_key(key: &PullRequestKey, stack: u64) -> StackKey {
     (key.host.clone(), key.repository.clone(), stack)
+}
+
+fn stack_op_key(op: &PullRequestStackOperation) -> StackKey {
+    (op.host.clone(), op.repository.clone(), op.stack)
 }
 
 fn shows_stack(meta: &SessionMeta, (host, repository, number): &StackKey) -> bool {
@@ -67,7 +58,6 @@ fn shows_stack(meta: &SessionMeta, (host, repository, number): &StackKey) -> boo
 }
 
 impl AppState {
-    /// The stack's operation as the threads record it.
     fn stack_operation_record(&self, stack: &StackKey) -> Option<PullRequestStackOperation> {
         self.sessions.iter().find_map(|meta| {
             self.find_meta(&meta.id)?
@@ -77,8 +67,6 @@ impl AppState {
         })
     }
 
-    /// Records the stack's operation with every thread that shows the stack, or clears it from
-    /// every thread that has it.
     fn put_stack_operation(
         &mut self,
         stack: &StackKey,
@@ -107,7 +95,6 @@ impl AppState {
         }
     }
 
-    /// The thread a stack's result opens into, and the base its layers merge into.
     fn stack_context(&self, stack: &StackKey) -> Option<(String, String)> {
         self.sessions.iter().find_map(|meta| {
             let meta = self.find_meta(&meta.id)?;
@@ -159,8 +146,6 @@ impl AppState {
         }
     }
 
-    /// A merge or rebase of the stack `key` is a layer of. Only a pull request the thread links
-    /// writes to its stack, one write per stack at a time.
     pub(super) fn run_stack_action(
         &mut self,
         session_id: &str,
@@ -266,9 +251,6 @@ impl AppState {
         })
     }
 
-    /// Asks the host what became of the operation on the poll schedule from its submission, and
-    /// once more when a restarted host finds its schedule already past. Still pending at the
-    /// deadline, it is recorded as unconfirmed and never submitted again.
     fn follow_stack_merge(&mut self, operation: PullRequestStackOperation, cx: &mut HostCx) {
         let StackOperationKind::Merging { id, target, .. } = &operation.kind else {
             return;
@@ -295,7 +277,6 @@ impl AppState {
                         ended = Some(outcome);
                         break;
                     }
-                    // An unanswered ask is no answer; the next one may be.
                     Err(error) => log::debug!("stack merge status skipped: {error}"),
                 }
             }
@@ -434,8 +415,6 @@ impl AppState {
         self.pull_requests.workers.push(task);
     }
 
-    /// Stops the stack's running rebase on the layer it is on: the Git command running is
-    /// killed, and the rebase ends as it does when a layer fails.
     pub(crate) fn stop_stack_rebase(&mut self, key: &PullRequestKey, stack: u64) {
         self.pull_requests
             .rebase_stops
@@ -462,7 +441,6 @@ impl AppState {
         self.put_stack_operation(stack, Some(operation), cx);
     }
 
-    /// Keeps the rebase with each layer's final step until the next full sync, which drops it.
     fn end_stack_rebase(&mut self, stack: &StackKey, cx: &mut HostCx) {
         let Some(mut operation) = self.stack_operation_record(stack) else {
             return;
@@ -474,44 +452,31 @@ impl AppState {
         self.put_stack_operation(stack, Some(operation), cx);
     }
 
-    /// Drops every ended rebase: a full sync reads its layers as they now are.
-    pub(super) fn drop_ended_rebases(&mut self, cx: &mut HostCx) {
-        let ended: HashSet<StackKey> = self
-            .sessions
+    fn unique_stack_operations(&self) -> Vec<PullRequestStackOperation> {
+        let mut seen = HashSet::new();
+        self.sessions
             .iter()
             .filter_map(|meta| self.find_meta(&meta.id))
             .flat_map(|meta| meta.pull_request_operations)
-            .filter(|operation| matches!(operation.kind, StackOperationKind::RebaseEnded { .. }))
-            .map(|operation| (operation.host, operation.repository, operation.stack))
+            .filter(|op| seen.insert(stack_op_key(op)))
+            .collect()
+    }
+
+    pub(super) fn drop_ended_rebases(&mut self, cx: &mut HostCx) {
+        let ended: Vec<_> = self
+            .unique_stack_operations()
+            .into_iter()
+            .filter(|op| matches!(op.kind, StackOperationKind::RebaseEnded { .. }))
+            .map(|op| stack_op_key(&op))
             .collect();
         for stack in ended {
             self.put_stack_operation(&stack, None, cx);
         }
     }
 
-    /// After a restart: a merge is followed again from where its schedule stands; a rebase
-    /// cannot be, since its Git process ended with the host, so its layers are read again.
     pub(super) fn resume_stack_operations(&mut self, cx: &mut HostCx) {
-        let mut seen = HashSet::new();
-        let operations: Vec<_> = self
-            .sessions
-            .iter()
-            .filter_map(|meta| self.find_meta(&meta.id))
-            .flat_map(|meta| meta.pull_request_operations)
-            .filter(|operation| {
-                seen.insert((
-                    operation.host.clone(),
-                    operation.repository.clone(),
-                    operation.stack,
-                ))
-            })
-            .collect();
-        for operation in operations {
-            let stack = (
-                operation.host.clone(),
-                operation.repository.clone(),
-                operation.stack,
-            );
+        for operation in self.unique_stack_operations() {
+            let stack = stack_op_key(&operation);
             match &operation.kind {
                 StackOperationKind::Merging { .. } => self.follow_stack_merge(operation, cx),
                 StackOperationKind::Rebasing { layers } => {
@@ -525,35 +490,13 @@ impl AppState {
         }
     }
 
-    /// What a sync read of `key` says of an unconfirmed merge it is the target of: merged or
-    /// closed ends it, and still open lets the stack's writes go again, a later attempt
-    /// following the host's operation should it still run. Past a day it is dropped unread.
     pub(super) fn reconcile_unconfirmed_merges(
         &mut self,
         key: Option<(&PullRequestKey, PullRequestState)>,
         cx: &mut HostCx,
     ) {
-        let mut seen = HashSet::new();
-        let unconfirmed: Vec<_> = self
-            .sessions
-            .iter()
-            .filter_map(|meta| self.find_meta(&meta.id))
-            .flat_map(|meta| meta.pull_request_operations)
-            .filter(|operation| {
-                matches!(operation.kind, StackOperationKind::MergeUnconfirmed { .. })
-                    && seen.insert((
-                        operation.host.clone(),
-                        operation.repository.clone(),
-                        operation.stack,
-                    ))
-            })
-            .collect();
-        for mut operation in unconfirmed {
-            let stack = (
-                operation.host.clone(),
-                operation.repository.clone(),
-                operation.stack,
-            );
+        for mut operation in self.unique_stack_operations() {
+            let stack = stack_op_key(&operation);
             let StackOperationKind::MergeUnconfirmed {
                 target,
                 layers,

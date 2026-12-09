@@ -1,38 +1,20 @@
-//! Who may use a machine's SSH pipe: the Zed that Tcode launched for it.
-//!
-//! A connection to the pipe is traced back through its processes: `tcode
-//! ssh-proxy`, started by `ssh`, started directly by Zed's main process as
-//! the platform identifies Zed. Where Zed opens a machine through one
-//! ControlMaster connection (macOS and Linux), the ssh must also be such a
-//! master, which a command typed into Zed's terminal or run by its tasks is
-//! not unless it imitates one. On Windows Zed's own ssh commands carry
-//! nothing a command started directly by Zed would not. A connection is
-//! admitted for a machine only within the window that opens when the user
-//! asks Tcode to open the machine in Zed; that Zed then keeps the machine
-//! until it exits. Programs running as the same user can imitate any of
-//! this; the pipe does not stand between a user and their own programs.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-/// How long after Open in Zed the launched Zed has to connect.
 pub(super) const WINDOW: Duration = Duration::from_secs(60);
 
-/// One process behind a connection, as the operating system reports it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Process {
     pub(super) pid: u32,
     pub(super) exe: Option<PathBuf>,
-    /// `None` where the platform does not tell.
     pub(super) args: Option<Vec<String>>,
     pub(super) started: Option<u64>,
-    /// Whether the platform identifies it as Zed's main process.
     pub(super) zed: bool,
 }
 
-/// The proxy that connected, its parent and its grandparent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Chain {
     pub(super) proxy: Process,
@@ -40,26 +22,18 @@ pub(super) struct Chain {
     pub(super) zed: Process,
 }
 
-/// A process, by pid and start, so a later process reusing the pid is a
-/// different one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ProcessKey {
     pub(super) pid: u32,
     pub(super) started: Option<u64>,
 }
 
-/// Why a connection was turned away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Refusal {
-    /// The chain behind the connection is not Tcode's proxy under Zed's ssh.
     NotZed,
-    /// A Zed, but not the one Tcode opened this machine in.
     NotGranted,
 }
 
-/// The Zed behind `chain`: the proxy is this Tcode executable, its parent
-/// is `ssh`, a ControlMaster invocation where `master_only`, and ssh's
-/// parent is Zed's main process itself.
 pub(super) fn zed_behind(
     chain: &Chain,
     own_exe: &Path,
@@ -83,11 +57,7 @@ pub(super) fn zed_behind(
     })
 }
 
-/// Whether ssh's arguments make it a ControlMaster, as Zed starts its
-/// connection: `-o ControlMaster=yes` among the options, which end at the
-/// destination as ssh's own parsing ends there.
 fn control_master(args: Option<&[String]>) -> bool {
-    /// ssh's options that take a value (ssh(1)).
     const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
     let Some(args) = args else {
         return false;
@@ -128,22 +98,16 @@ fn control_master(args: Option<&[String]>) -> bool {
 
 #[derive(Debug, Clone, Copy)]
 enum Grant {
-    /// Open in Zed was chosen; the first Zed to connect takes the machine.
-    Open {
-        until: Instant,
-    },
+    Open { until: Instant },
     Bound(ProcessKey),
 }
 
-/// Each machine's grant.
 #[derive(Default)]
 pub(super) struct Grants {
     machines: HashMap<String, Grant>,
 }
 
 impl Grants {
-    /// The user chose Open in Zed for `machine`. A Zed already bound to it
-    /// stays bound while it runs: that is the Zed the request goes to.
     pub(super) fn open(&mut self, machine: &str, now: Instant, alive: impl Fn(ProcessKey) -> bool) {
         if let Some(Grant::Bound(zed)) = self.machines.get(machine)
             && alive(*zed)
@@ -158,7 +122,6 @@ impl Grants {
         );
     }
 
-    /// Admit `zed` to `machine`'s pipe, binding it when the window is open.
     pub(super) fn admit(
         &mut self,
         machine: &str,
@@ -207,8 +170,6 @@ mod tests {
         let tcode = Path::new(TCODE);
         let proxy = process(102, TCODE, &[TCODE, "ssh-proxy", "m"], false);
         let zed = process(100, ZED, &[ZED], true);
-        // As Zed starts its connection (crates/remote/src/transport/ssh.rs,
-        // MasterProcess::new).
         let master = process(
             101,
             "/usr/bin/ssh",
@@ -244,21 +205,17 @@ mod tests {
             false,
         );
         let refused = [
-            // `exec ssh tcode-m` in Zed's terminal: Zed's child, no master.
             chain(proxy.clone(), typed.clone(), zed.clone()),
-            // Something else posing as the proxy.
             chain(
                 process(120, "/tmp/tcode", &["/tmp/tcode"], false),
                 master.clone(),
                 zed.clone(),
             ),
-            // A master started by anything but Zed.
             chain(
                 proxy.clone(),
                 master.clone(),
                 process(130, "/tmp/Zed.app/Contents/MacOS/zed", &[], false),
             ),
-            // Not ssh.
             chain(
                 proxy.clone(),
                 process(140, "/bin/zsh", &["zsh"], false),
@@ -315,8 +272,6 @@ mod tests {
             "the bound Zed stays admitted after the window"
         );
 
-        // The bound Zed exits; a late connection finds nothing, and the
-        // next Open in Zed lets the other Zed take the machine.
         let only_second = |key: ProcessKey| key == second;
         let later = now + WINDOW * 2;
         assert_eq!(

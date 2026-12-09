@@ -3,18 +3,13 @@ use std::collections::HashMap;
 use agent::{AgentEvent, ContextFreshness, ItemContent};
 use serde::{Deserialize, Serialize};
 
-/// The part of a timeline needed to assign records to turns. Both the rendered
-/// fold and the append transaction advance this state through `apply`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnBoundaries {
     turns: Vec<Boundary>,
     users: HashMap<String, User>,
     compacting: bool,
-    /// Steer restore points, by checkpoint id: the steer's request id.
     steer_checkpoints: HashMap<String, String>,
-    /// The next message's [`User::seq`].
     next_seq: u64,
-    /// What the latest rewind removed while the harness can still undo it.
     undo: Option<Box<UndoState>>,
 }
 
@@ -32,7 +27,6 @@ struct Boundary {
     checkpoint: Option<String>,
     closed: bool,
     running: bool,
-    /// The handoff that opened the turn, by the name of the session it left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<String>,
 }
@@ -41,26 +35,18 @@ struct Boundary {
 struct User {
     turn: usize,
     pending: bool,
-    /// When the message joined the fold, which orders a turn's messages:
-    /// a cut at a steer removes it and the messages after it.
     seq: u64,
 }
 
-/// Decisions the timeline consumes while applying the same event's payload.
 #[derive(Debug, Clone, Default)]
 pub struct TurnBoundaryChange {
     pub opened: bool,
     pub changed: bool,
     pub target: Option<usize>,
-    /// A conversation rewind cut here; the row opened the turn the cut
-    /// leaves for what comes next.
     pub rewind: Option<RewindCut>,
-    /// The latest rewind was undone: the turns it removed are back.
     pub undone: bool,
 }
 
-/// Where a conversation rewind cut: before turn `turn`, or before the steer
-/// `steer` inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewindCut {
     pub turn: usize,
@@ -84,9 +70,6 @@ impl TurnBoundaries {
         self.turns.last().is_some_and(|turn| !turn.closed)
     }
 
-    /// The turn the provider names `id`: the latest so named, since a
-    /// provider process numbers its turns from scratch (Claude Code's and an
-    /// ACP agent's `turn-1`, …) and a thread outlives its processes.
     pub fn provider_turn(&self, id: &str) -> Option<usize> {
         self.turns
             .iter()
@@ -232,7 +215,6 @@ impl TurnBoundaries {
             {
                 if matches!(item.content, ItemContent::UserMessage { .. }) {
                     change.changed = true;
-                    // A message sent after a rewind makes it final.
                     self.undo = None;
                     if let Some(turn) = self.current() {
                         let seq = self.next_seq;
@@ -290,8 +272,6 @@ impl TurnBoundaries {
         change
     }
 
-    /// Take the conversation from `cut` on out of the turns, and open the
-    /// turn of what comes next, which the cut's divider opens.
     fn cut_at(&mut self, cut: RewindCut, change: &mut TurnBoundaryChange) {
         let kept = match &cut.steer {
             Some(steer) => {
@@ -319,7 +299,6 @@ impl TurnBoundaries {
         change.target = self.current();
     }
 
-    /// Where the restore point `checkpoint` cuts the conversation.
     fn cut(&self, checkpoint: &str) -> Option<RewindCut> {
         if let Some(turn) = self
             .turns
@@ -410,14 +389,9 @@ impl TurnBoundaries {
     }
 }
 
-/// The log rows that opened the turns a fold holds now, in order. A reader
-/// of the log is sent windows that begin at one of them: a window that began
-/// inside turns a later rewind took out would hold the rewind but not its
-/// target, and the reader's fold could not cut where the whole log's does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnStarts {
     rows: Vec<u64>,
-    /// The rows before the latest rewind, which its undo puts back.
     before_rewind: Option<Vec<u64>>,
 }
 
@@ -426,7 +400,6 @@ impl TurnStarts {
         &self.rows
     }
 
-    /// Follow what the record at `row` did to the turns.
     pub fn apply(&mut self, change: &TurnBoundaryChange, row: u64) {
         if change.undone
             && let Some(rows) = self.before_rewind.take()

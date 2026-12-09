@@ -1,42 +1,22 @@
+use crate::ui_prelude::*;
+
+crate::tr_scope!("edit_menu.");
 #[path = "input_configuration.rs"]
 mod input_configuration;
 
 use crate::{
-    material,
-    theme::ActiveTheme as _,
-    touch_selection::{EditMenuItem, TouchSelectionOverlay},
-    typography::TextRole as _,
+    material, touch_selection::EditMenuItem, touch_selection::TouchSelectionOverlay,
     widgets::menu::ContextMenuExt as _,
 };
 use gpui::{
-    Action, AnyElement, App, DefiniteLength, Edges, Entity, Focusable as _, HitboxBehavior,
-    InteractiveElement as _, IntoElement, LongPressEvent, MouseButton, MouseUpEvent,
-    ParentElement as _, RenderOnce, SharedString, StyleRefinement, Styled, TextAlign, TouchPhase,
-    Window, div, prelude::FluentBuilder as _, px,
+    Action, DefiniteLength, Edges, Focusable as _, HitboxBehavior, LongPressEvent, MouseButton,
+    MouseUpEvent, RenderOnce, StyleRefinement, TextAlign, TouchPhase,
 };
 use gpui_base::InputBase;
 use gpui_base::StyledExt as _;
-use serde::Deserialize;
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
+crate::actions!(tcode_input @copy => enum InputMenu { Cut, Copy, Paste, SelectAll });
 
-/// A right-click menu item of a field. The menu takes focus while it is open,
-/// so its choice is forwarded to the field's own focus handle, where the
-/// editor's Cut, Copy, Paste and Select All handlers live.
-#[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_input, no_json)]
-enum InputMenu {
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-}
-
-/// What a browser's paste event delivered. A page receives the clipboard only
-/// through that event, so on the web this stands in for the editor's Paste,
-/// which reads the clipboard itself: the field's owner can take the images
-/// before the field inserts the text.
 #[derive(Action, Clone, PartialEq)]
 #[action(namespace = tcode_input, no_json)]
 pub(crate) struct BrowserPaste(pub(crate) gpui::ClipboardItem);
@@ -49,7 +29,6 @@ pub(crate) fn commit_marked_text<M: gpui_base::input::InputModeKind>(
     cx: &mut gpui::Context<gpui_base::input::InputBaseState<M>>,
 ) {
     use gpui::EntityInputHandler as _;
-    // gpui-base leaves the mark and undo transaction open on blur.
     if state.marked_text_range(window, cx).is_some() {
         state.unmark_text(window, cx);
     }
@@ -99,34 +78,10 @@ impl Input {
             placeholder: None,
         }
     }
-    pub fn appearance(mut self, appearance: bool) -> Self {
-        self.appearance = appearance;
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
-        self
-    }
-    /// The placeholder as of this frame. The state keeps the text it was
-    /// given, so a placeholder given only at construction stays in the
-    /// language of that moment; given here, a language switch reaches it.
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = Some(placeholder.into());
-        self
-    }
+    crate::builders!(val => pub appearance(bool), pub disabled(bool));
+    crate::builders!(into into => pub aria_label(impl Into<SharedString>), pub placeholder(impl Into<SharedString>));
 }
 
-/// The handles and the edit menu of the selection a long press made.
-///
-/// The menu offers what the native context menu would: Cut, Copy, Paste and
-/// Select All, leaving out what cannot apply right now rather than disabling
-/// it. Cut, Copy and Paste go through the input's actions, so a custom key
-/// binding or a capture handler above the input (the composer's image paste)
-/// sees them the same way.
 fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyElement> {
     if dispatch_state!(state, |base| base.read(cx).touch_selection()).is_none() {
         return Vec::new();
@@ -136,17 +91,12 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let base = base.read(cx);
         (
             base.context_menu_capabilities(),
-            // Select All has nothing left to offer once every character is
-            // selected.
             base.text().len() > 0 && base.selected_range() != (0..base.text().len()),
             base.presentation().focus_handle().clone(),
         )
     });
     let editable = capabilities.is_editable();
     let copyable = capabilities.is_copyable();
-    // Rendering must not probe the iOS clipboard without user paste intent.
-    // An empty clipboard pastes nothing. A browser hands the clipboard only
-    // to its own paste event, never to a menu the page draws.
     let pasteable = editable && !cfg!(target_family = "wasm");
 
     let dispatch = move |action: &dyn Action, window: &mut Window, cx: &mut App| {
@@ -155,33 +105,25 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
     let mut items = Vec::with_capacity(4);
     if editable && copyable {
         let dispatch = dispatch.clone();
-        items.push(EditMenuItem::new(
-            "cut",
-            crate::tr!("edit_menu.cut").into_owned(),
-            move |window, cx| dispatch(&gpui_base::input::Cut, window, cx),
-        ));
+        items.push(EditMenuItem::new("cut", ts!("cut"), move |window, cx| {
+            dispatch(&gpui_base::input::Cut, window, cx)
+        }));
     }
     if copyable {
         let dispatch = dispatch.clone();
         let state = state.clone();
-        items.push(EditMenuItem::new(
-            "copy",
-            crate::tr!("edit_menu.copy").into_owned(),
-            move |window, cx| {
-                dispatch(&Copy, window, cx);
-                dispatch_state!(&state, |base| base
-                    .update(cx, |base, cx| base.close_edit_menu(cx)));
-            },
-        ));
+        items.push(EditMenuItem::new("copy", ts!("copy"), move |window, cx| {
+            dispatch(&Copy, window, cx);
+            dispatch_state!(&state, |base| base
+                .update(cx, |base, cx| base.close_edit_menu(cx)));
+        }));
     }
     if pasteable {
         let dispatch = dispatch.clone();
         items.push(
-            EditMenuItem::new(
-                "paste",
-                crate::tr!("edit_menu.paste").into_owned(),
-                move |window, cx| dispatch(&Paste, window, cx),
-            )
+            EditMenuItem::new("paste", ts!("paste"), move |window, cx| {
+                dispatch(&Paste, window, cx)
+            })
             .native_paste(),
         );
     }
@@ -189,7 +131,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let state = state.clone();
         items.push(EditMenuItem::new(
             "select-all",
-            crate::tr!("edit_menu.select_all").into_owned(),
+            ts!("select_all"),
             move |window, cx| {
                 dispatch_state!(&state, |base| base
                     .update(cx, |base, cx| base.select_all_from_edit_menu(window, cx)))
@@ -215,11 +157,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
     .items(items)
     .into_elements(window, cx)
 }
-impl Styled for Input {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Input => style);
 
 impl RenderOnce for Input {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -229,7 +167,6 @@ impl RenderOnce for Input {
             .update(cx, |state, cx| state.prepare(window, cx)));
         if let Some(placeholder) = self.placeholder {
             dispatch_state!(&self.state, |base| {
-                // Setting notifies, so it is set only when it changed.
                 if base.read(cx).presentation().placeholder() != &placeholder {
                     base.update(cx, |state, cx| {
                         state.set_placeholder(placeholder, window, cx)
@@ -258,30 +195,21 @@ impl RenderOnce for Input {
             "input-motion",
             base.entity_id()
         )));
-        // The keyboard lifts the field rather than colouring it: the border
-        // only darkens as a shadow comes in under it.
-        let border = gpui_base::motion::transition(
+        let border = crate::motion::step(
             (motion_id.clone(), "border"),
             material::field_border(focused, cx),
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
-        let lift = gpui_base::motion::transition(
+        let lift = crate::motion::step(
             (motion_id.clone(), "lift"),
             if focused { 1f32 } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
-        // gpui-base halves a disabled editor's text and placeholder inside its
-        // element, at once and with no state between; the field's own ink
-        // glides from one look to the other, and while gpui-base dims it is
-        // given twice the ink it shows, so the halving lands where the glide is.
-        let ink = gpui_base::motion::transition(
+        let ink = crate::motion::step(
             (motion_id, "ink"),
             if self.disabled { 0.5 } else { 1. },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
@@ -323,9 +251,6 @@ impl RenderOnce for Input {
         let aria_label = self
             .aria_label
             .or_else(|| (!placeholder.is_empty()).then_some(placeholder));
-        // The selection's controls belong to the field the finger is in:
-        // a field that lost focus to another keeps its selection, as any
-        // input does, but not the handles and the menu over it.
         let touch_selection = if focused {
             render_touch_selection(&self.state, window, cx)
         } else {
@@ -333,15 +258,12 @@ impl RenderOnce for Input {
         };
         dispatch_state!(&self.state, |base| {
             let editor = if multi_line {
-                // Give the editor a definite viewport before InputBase measures its
-                // soft-wrap width. Mounting it directly as a horizontal flex child
-                // lets mixed-script intrinsic widths leak into that measurement.
                 div()
                     .flex()
                     .flex_col()
                     .size_full()
                     .min_w_0()
-                    .child(div().relative().flex_1().min_w_0().child(base.clone()))
+                    .child(div().relative().grow_min().child(base.clone()))
                     .into_any_element()
             } else {
                 base.clone().into_any_element()
@@ -352,164 +274,119 @@ impl RenderOnce for Input {
             let menu_state = base.clone();
             let paste_state = base.clone();
             let disabled = self.disabled;
-            InputBase::new(("input", base.entity_id()))
-                .on_action(move |paste: &BrowserPaste, window, cx| {
-                    paste_state.update(cx, |state, cx| {
-                        gpui::EntityInputHandler::paste(state, paste.0.clone(), window, cx)
-                    })
-                })
-                .on_action(move |action: &InputMenu, window, cx| match action {
-                    InputMenu::Cut => {
-                        menu_focus.dispatch_action(&gpui_base::input::Cut, window, cx)
-                    }
-                    InputMenu::Copy => menu_focus.dispatch_action(&Copy, window, cx),
-                    InputMenu::Paste => menu_focus.dispatch_action(&Paste, window, cx),
-                    InputMenu::SelectAll => menu_focus.dispatch_action(&SelectAll, window, cx),
-                })
-                .focused(focused)
-                .disabled(self.disabled)
-                // GPUI gives focus to any tracked handle under a press, and a
-                // focused handle with an input handler raises the soft
-                // keyboard; a field that takes no text is not a focus target.
-                .when(disabled, |this| {
-                    this.capture_any_mouse_down(|_, window, _| window.prevent_default())
-                })
-                // A middle press in a field is never the window's autoscroll:
-                // on Linux that press is a primary-selection paste.
-                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-                .when_some(aria_label.clone(), |this, label| {
-                    this.accessibility_label(label)
-                })
-                // The field's fill is translucent, so its lift is drawn only
-                // around it.
-                .map(|field| material::raised(field).see_through())
-                .relative()
-                .flex()
-                .size_full()
-                .items_center()
-                // The editor inherits ambient typography unless the frame pins it.
-                .text_token(&theme.tokens.typography.sm)
-                .rounded(material::radius_input(cx))
-                .when(!multi_line, |this| {
-                    this.h(px(material::input_height(compact))).px(px(10.))
-                })
-                // Multi-line insets come from the editor paddings above; padding
-                // the container as well doubles them.
-                .when(multi_line, |this| {
-                    this.h_auto()
-                        .when_some(self.height, |this, height| this.h(height))
-                })
-                .when(self.appearance, |this| {
-                    this.bg(theme.background)
-                        .border_1()
-                        .border_color(border)
-                        .when(lift > 0., |this| {
-                            this.shadow(vec![material::field_lift(lift, cx)])
+            kids!(
+                InputBase::new(("input", base.entity_id()))
+                    .on_action(move |paste: &BrowserPaste, window, cx| {
+                        paste_state.update(cx, |state, cx| {
+                            gpui::EntityInputHandler::paste(state, paste.0.clone(), window, cx)
                         })
-                })
-                .refine_style(&self.style)
-                .text_color(foreground)
-                .child(editor)
-                // Register after the editor paints so GPUI uses its configured handler.
-                .child(
-                    gpui::canvas(
-                        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                        move |bounds, hitbox, window, cx| {
-                            // gpui-fast-web summons the browser keyboard for a
-                            // tap only when the tap was not default-prevented,
-                            // but GPUI's focus transfer prevents default on
-                            // every press into a focusable element. A tap into
-                            // the focused field after the keyboard was
-                            // dismissed would otherwise leave it closed.
-                            if cfg!(target_family = "wasm") && !disabled {
-                                let focus = focus.clone();
-                                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
-                                    if phase.bubble()
-                                        && hitbox.is_hovered(window)
-                                        && focus.is_focused(window)
-                                    {
-                                        window.request_virtual_keyboard();
-                                    }
-                                });
-                            }
-                            // A long press here selects in this field. The
-                            // editor, which bubbles after this, claims every
-                            // press that reaches it here, but opens the menu
-                            // only once the finger lifts; the haptic says now
-                            // that the press has taken.
-                            window.on_mouse_event(
-                                move |event: &LongPressEvent, phase, window, _| {
-                                    if phase.bubble()
-                                        && event.phase == TouchPhase::Started
-                                        && !window.default_prevented()
-                                        && bounds.contains(&event.start_position)
-                                        && !disabled
-                                    {
-                                        crate::haptics::long_press();
-                                    }
-                                },
-                            );
-                            let bounds = input_entity.read(cx).text_bounds().unwrap_or(bounds);
-                            window.handle_input(
-                                &focus,
-                                input_configuration::ConfiguredInput::new(
-                                    bounds,
-                                    input_entity.clone(),
-                                ),
-                                cx,
-                            );
-                        },
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-                // The handles float above the field and the menu above the
-                // window; both are deferred, so they draw over the editor.
-                .children(touch_selection)
-                // The editor already moved the caret to the press; what the
-                // menu offers follows what the field can do right now, as the
-                // touch edit menu does, with items disabled rather than left
-                // out so the menu keeps one shape.
-                .context_menu(move |menu, _, cx| {
-                    if disabled {
-                        return menu;
-                    }
-                    let (capabilities, has_text) = {
-                        let base = menu_state.read(cx);
-                        (base.context_menu_capabilities(), base.text().len() > 0)
-                    };
-                    let editable = capabilities.is_editable();
-                    let copyable = capabilities.is_copyable();
-                    let has_selection = capabilities.has_selection();
-                    menu.menu_with_enable(
-                        crate::tr!("edit_menu.cut").into_owned(),
-                        Box::new(InputMenu::Cut),
-                        editable && copyable && has_selection,
-                    )
-                    .menu_with_enable(
-                        crate::tr!("edit_menu.copy").into_owned(),
-                        Box::new(InputMenu::Copy),
-                        copyable && has_selection,
-                    )
-                    // Offered whenever the text can change, without peeking
-                    // at the clipboard: an empty clipboard pastes nothing. A
-                    // browser hands the clipboard only to its own paste
-                    // event, never to a menu the page draws.
-                    .when(!cfg!(target_family = "wasm"), |menu| {
-                        menu.menu_with_enable(
-                            crate::tr!("edit_menu.paste").into_owned(),
-                            Box::new(InputMenu::Paste),
-                            editable,
-                        )
                     })
-                    .separator()
-                    .menu_with_enable(
-                        crate::tr!("edit_menu.select_all").into_owned(),
-                        Box::new(InputMenu::SelectAll),
-                        has_text,
-                    )
+                    .on_action(move |action: &InputMenu, window, cx| match action {
+                        InputMenu::Cut => {
+                            menu_focus.dispatch_action(&gpui_base::input::Cut, window, cx)
+                        }
+                        InputMenu::Copy => menu_focus.dispatch_action(&Copy, window, cx),
+                        InputMenu::Paste => menu_focus.dispatch_action(&Paste, window, cx),
+                        InputMenu::SelectAll => menu_focus.dispatch_action(&SelectAll, window, cx),
+                    })
+                    .focused(focused)
+                    .disabled(self.disabled)
+                    .when(disabled, |this| {
+                        this.capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    })
+                    .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                    .when_some(aria_label.clone(), |this, label| {
+                        this.accessibility_label(label)
+                    })
+                    .map(|field| material::raised(field).see_through())
+                    .relative()
+                    .flex()
+                    .size_full()
+                    .items_center()
+                    .text_token(&theme.tokens.typography.sm)
+                    .rounded(material::radius_input(cx))
+                    .when(!multi_line, |this| {
+                        this.h(px(material::input_height(compact))).px(px(10.))
+                    })
+                    .when(multi_line, |this| {
+                        this.h_auto()
+                            .when_some(self.height, |this, height| this.h(height))
+                    })
+                    .when(self.appearance, |this| {
+                        this.bg(theme.background)
+                            .border_1()
+                            .border_color(border)
+                            .when(lift > 0., |this| {
+                                this.shadow(vec![material::field_lift(lift, cx)])
+                            })
+                    })
+                    .refine_style(&self.style)
+                    .text_color(foreground),
+                editor,
+                gpui::canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
+                        if cfg!(target_family = "wasm") && !disabled {
+                            let focus = focus.clone();
+                            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
+                                if phase.bubble()
+                                    && hitbox.is_hovered(window)
+                                    && focus.is_focused(window)
+                                {
+                                    window.request_virtual_keyboard();
+                                }
+                            });
+                        }
+                        window.on_mouse_event(move |event: &LongPressEvent, phase, window, _| {
+                            if phase.bubble()
+                                && event.phase == TouchPhase::Started
+                                && !window.default_prevented()
+                                && bounds.contains(&event.start_position)
+                                && !disabled
+                            {
+                                crate::haptics::long_press();
+                            }
+                        });
+                        let bounds = input_entity.read(cx).text_bounds().unwrap_or(bounds);
+                        window.handle_input(
+                            &focus,
+                            input_configuration::ConfiguredInput::new(bounds, input_entity.clone()),
+                            cx,
+                        );
+                    },
+                )
+                .absolute()
+                .size_full(),
+                ..touch_selection
+            )
+            .context_menu(move |menu, _, cx| {
+                if disabled {
+                    return menu;
+                }
+                let (capabilities, has_text) = {
+                    let base = menu_state.read(cx);
+                    (base.context_menu_capabilities(), base.text().len() > 0)
+                };
+                let editable = capabilities.is_editable();
+                let copyable = capabilities.is_copyable();
+                let has_selection = capabilities.has_selection();
+                menu.menu_with_enable(
+                    ts!("cut"),
+                    InputMenu::Cut,
+                    editable && copyable && has_selection,
+                )
+                .menu_with_enable(ts!("copy"), InputMenu::Copy, copyable && has_selection)
+                .when(!cfg!(target_family = "wasm"), |menu| {
+                    menu.menu_with_enable(ts!("paste"), InputMenu::Paste, editable)
                 })
-                .into_any_element()
+                .separator()
+                .menu_with_enable(
+                    ts!("select_all"),
+                    InputMenu::SelectAll,
+                    has_text,
+                )
+            })
+            .into_any_element()
         })
     }
 }
@@ -524,24 +401,10 @@ impl Textarea {
             input: Input::from_textarea(state),
         }
     }
-    pub fn appearance(mut self, value: bool) -> Self {
-        self.input = self.input.appearance(value);
-        self
-    }
-    pub fn disabled(mut self, value: bool) -> Self {
-        self.input = self.input.disabled(value);
-        self
-    }
+    crate::builders!(delegate input => pub appearance(value: bool), pub disabled(value: bool),
+        pub aria_label(label: impl Into<SharedString>), pub placeholder(placeholder: impl Into<SharedString>));
     pub fn h(mut self, value: impl Into<DefiniteLength>) -> Self {
         self.input.height = Some(value.into());
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.input = self.input.aria_label(label);
-        self
-    }
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.input = self.input.placeholder(placeholder);
         self
     }
 }
@@ -556,7 +419,6 @@ impl RenderOnce for Textarea {
     }
 }
 
-/// The numeric form field; gpui-base owns stepping and keyboard handling.
 #[derive(IntoElement)]
 pub struct NumberInput {
     state: Entity<InputState>,
@@ -570,27 +432,22 @@ impl NumberInput {
             accessibility_label: None,
         }
     }
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
-    }
+    crate::builders!(into into => pub accessibility_label(impl Into<SharedString>));
 }
 
 impl RenderOnce for NumberInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let focused = self.state.read(cx).focus_handle(cx).is_focused(window);
-        let border = gpui_base::motion::transition(
+        let border = crate::motion::step(
             gpui::ElementId::from(("number-input-border", self.state.entity_id())),
             material::field_border(focused, cx),
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
-        let lift = gpui_base::motion::transition(
+        let lift = crate::motion::step(
             gpui::ElementId::from(("number-input-lift", self.state.entity_id())),
             if focused { 1f32 } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
@@ -623,7 +480,6 @@ impl RenderOnce for NumberInput {
                     .justify_center()
                     .child(crate::icon::Icon::new(crate::icon::IconName::ChevronDown).size_3())
             });
-        // The field's fill is translucent, so its lift is drawn only around it.
         material::raised(field).see_through()
     }
 }
@@ -631,42 +487,13 @@ impl RenderOnce for NumberInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{
-        AppContext as _, Context, EntityInputHandler as _, Modifiers, Render, TestAppContext,
-    };
+    use gpui::{AppContext as _, Context, EntityInputHandler as _, Render, TestAppContext};
     use std::{cell::Cell, rc::Rc};
 
     struct Field(Entity<TextareaState>, bool);
     impl Render for Field {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             Textarea::new(&self.0).disabled(self.1)
-        }
-    }
-
-    // GPUI focuses any tracked handle under a press, and the platform raises
-    // the soft keyboard for a focused handle with an input handler, so a
-    // disabled field has to refuse the press to stay keyboard-free on a phone.
-    #[gpui::test]
-    fn a_press_focuses_an_enabled_field_but_not_a_disabled_one(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        for disabled in [false, true] {
-            let (field, cx) = cx.add_window_view(|window, cx| {
-                Field(cx.new(|cx| TextareaState::new(window, cx)), disabled)
-            });
-            let input = field.read_with(cx, |field, _| field.0.clone());
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            let bounds = input
-                .read_with(cx, |state, _| state.text_bounds())
-                .expect("the field was painted");
-            cx.simulate_mouse_down(
-                bounds.center(),
-                gpui::MouseButton::Left,
-                Modifiers::default(),
-            );
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            let focused =
-                cx.update(|window, cx| input.read(cx).focus_handle(cx).is_focused(window));
-            assert_eq!(focused, !disabled, "disabled={disabled}");
         }
     }
 

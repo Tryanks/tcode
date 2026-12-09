@@ -7,16 +7,9 @@ use tcode_core::{
         ProjectSettlementSettings, ProjectStart, Settings,
     },
 };
+use tcode_protocol::SettingsPatch;
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
+crate::tr_scope!("settings.");
 pub(crate) fn open_project_rules(
     store: Entity<WorkspaceStore>,
     project: Project,
@@ -33,24 +26,18 @@ pub(crate) fn open_project_rules(
             .title(title.clone())
             .content(move |body, _, _| body.child(content.clone()))
             .on_ok(move |_, window, cx| save.update(cx, |editor, cx| editor.save(window, cx)))
-            .footer(
-                crate::overlay::DialogActions::new()
-                    .child(
-                        Button::new("project-rules-cancel")
-                            .label(crate::tr!("settings.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("project-rules-save")
-                            .primary()
-                            .label(crate::tr!("settings.auto_settle.save"))
-                            .on_click(move |_, window, cx| {
-                                if button_save.update(cx, |editor, cx| editor.save(window, cx)) {
-                                    window.close_dialog(cx);
-                                }
-                            }),
-                    ),
-            )
+            .footer(DialogActions::cancel_primary(
+                "project-rules-cancel",
+                t!("cancel"),
+                Button::new("project-rules-save")
+                    .primary()
+                    .label(t!("auto_settle.save"))
+                    .on_click(move |_, window, cx| {
+                        if button_save.update(cx, |editor, cx| editor.save(window, cx)) {
+                            window.close_dialog(cx);
+                        }
+                    }),
+            ))
     });
 }
 
@@ -76,7 +63,7 @@ impl SettingsPage {
         self.auto_settle_input.push(value.to_string(), window, cx);
         if parsed.is_some() {
             self.dispatch_settings(
-                move |store| store.set_auto_settle_after_days(Some(value)),
+                move |store| store.patch_settings(SettingsPatch::AutoSettleAfterDays(Some(value))),
                 cx,
             );
         }
@@ -88,87 +75,60 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let settings = self.store.read(cx).settings();
-        let delete_confirm_reset = crate::settings_rows::reset_action(
-            "reset-delete-confirm",
-            settings.skip_delete_confirmation,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_skip_delete_confirmation(false), cx)
-            }),
-        );
-        let scroll_on_send_reset = crate::settings_rows::reset_action(
-            "reset-scroll-to-latest-on-send",
-            !settings.scroll_to_latest_on_send,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_scroll_to_latest_on_send(true), cx)
-            }),
-        );
-        let shorten_commands_reset = crate::settings_rows::reset_action(
-            "reset-shorten-long-commands",
-            !settings.shorten_long_commands,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_shorten_long_commands(true), cx)
-            }),
-        );
-        let background_on_steer_reset = crate::settings_rows::reset_action(
-            "reset-background-commands-on-steer",
-            settings.background_commands_on_steer,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_background_commands_on_steer(false), cx)
-            }),
-        );
-        let resume_on_limit_reset_reset = crate::settings_rows::reset_action(
-            "reset-resume-on-limit-reset",
-            !settings.resume_on_limit_reset,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_resume_on_limit_reset(true), cx)
-            }),
-        );
         let threads = vec![
             self.title_generation_row(cx),
-            self.toggle_row(
-                "delete-confirm",
-                crate::tr!("settings.delete_confirmation.title"),
-                crate::tr!("settings.delete_confirmation.description"),
-                !settings.skip_delete_confirmation,
-                delete_confirm_reset,
+            self.bool_setting(
+                ("delete-confirm", "reset-delete-confirm"),
+                (
+                    t!("delete_confirmation.title"),
+                    t!("delete_confirmation.description"),
+                ),
+                (!settings.skip_delete_confirmation, true),
                 cx,
-                |store, checked| store.set_skip_delete_confirmation(!checked),
+                |checked| SettingsPatch::SkipDeleteConfirmation(!checked),
             ),
-            self.toggle_row(
-                "scroll-to-latest-on-send",
-                crate::tr!("settings.scroll_to_latest_on_send.title"),
-                crate::tr!("settings.scroll_to_latest_on_send.description"),
-                settings.scroll_to_latest_on_send,
-                scroll_on_send_reset,
+            self.bool_setting(
+                ("scroll-to-latest-on-send", "reset-scroll-to-latest-on-send"),
+                (
+                    t!("scroll_to_latest_on_send.title"),
+                    t!("scroll_to_latest_on_send.description"),
+                ),
+                (settings.scroll_to_latest_on_send, true),
                 cx,
-                WorkspaceStore::set_scroll_to_latest_on_send,
+                SettingsPatch::ScrollToLatestOnSend,
             ),
-            self.toggle_row(
-                "shorten-long-commands",
-                crate::tr!("settings.shorten_long_commands.title"),
-                crate::tr!("settings.shorten_long_commands.description"),
-                settings.shorten_long_commands,
-                shorten_commands_reset,
+            self.bool_setting(
+                ("shorten-long-commands", "reset-shorten-long-commands"),
+                (
+                    t!("shorten_long_commands.title"),
+                    t!("shorten_long_commands.description"),
+                ),
+                (settings.shorten_long_commands, true),
                 cx,
-                WorkspaceStore::set_shorten_long_commands,
+                SettingsPatch::ShortenLongCommands,
             ),
-            self.toggle_row(
-                "background-commands-on-steer",
-                crate::tr!("settings.background_commands_on_steer.title"),
-                crate::tr!("settings.background_commands_on_steer.description"),
-                settings.background_commands_on_steer,
-                background_on_steer_reset,
+            self.bool_setting(
+                (
+                    "background-commands-on-steer",
+                    "reset-background-commands-on-steer",
+                ),
+                (
+                    t!("background_commands_on_steer.title"),
+                    t!("background_commands_on_steer.description"),
+                ),
+                (settings.background_commands_on_steer, false),
                 cx,
-                WorkspaceStore::set_background_commands_on_steer,
+                SettingsPatch::BackgroundCommandsOnSteer,
             ),
-            self.toggle_row(
-                "resume-on-limit-reset",
-                crate::tr!("settings.resume_on_limit_reset.title"),
-                crate::tr!("settings.resume_on_limit_reset.description"),
-                settings.resume_on_limit_reset,
-                resume_on_limit_reset_reset,
+            self.bool_setting(
+                ("resume-on-limit-reset", "reset-resume-on-limit-reset"),
+                (
+                    t!("resume_on_limit_reset.title"),
+                    t!("resume_on_limit_reset.description"),
+                ),
+                (settings.resume_on_limit_reset, true),
                 cx,
-                WorkspaceStore::set_resume_on_limit_reset,
+                SettingsPatch::ResumeOnLimitReset,
             ),
         ];
         let settling = self.settling_rows(&settings, window, cx);
@@ -179,88 +139,69 @@ impl SettingsPage {
         }
         let projects = self.project_rows(&settings, cx);
         let compact = self.window_state.read(cx).compact;
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.threads_section"),
-                threads,
+        kids!(v_flex()
+        .gap(crate::material::section_gap(cx)), crate::settings_rows::settings_group(
+            t!("threads_section"),
+            threads,
+            cx,
+        ), crate::settings_rows::settings_group(t!("settling_section"), settling, cx).child(
+                crate::settings_rows::footnote(t!("auto_settle.footnote"), compact, cx),
+            ), crate::settings_rows::settings_group(
+            t!("panels_section"),
+            panels,
+            cx,
+        ), if can_manage_host => crate::settings_rows::settings_group(
+                t!("projects_section"),
+                projects,
                 cx,
             ))
-            .child(
-                crate::settings_rows::settings_group(
-                    crate::tr!("settings.settling_section"),
-                    settling,
-                    cx,
-                )
-                .child(crate::settings_rows::footnote(
-                    crate::tr!("settings.auto_settle.footnote"),
-                    compact,
-                    cx,
-                )),
-            )
-            .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.panels_section"),
-                panels,
-                cx,
-            ))
-            .when(can_manage_host, |page| {
-                page.child(crate::settings_rows::settings_group(
-                    crate::tr!("settings.projects_section"),
-                    projects,
-                    cx,
-                ))
-            })
     }
 
-    /// Projects: where Create puts a new project, and where Add Project's
-    /// folder list starts — the home, that same folder, or a folder of the
-    /// user's, whose field folds open with the choice.
     fn project_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let home = self.host_home.clone();
         let on_host = move |path: &str| -> SharedString {
             crate::add_project_dialog::under_host_home(path, home.as_deref()).into()
         };
-        let compact = self.window_state.read(cx).compact;
-
+        let on_host_for_new = on_host.clone();
         let new_dir_reset = crate::settings_rows::reset_action(
             "reset-new-project-dir",
             settings.new_project_dir.is_some(),
             cx.listener(|this, _, window, cx| {
-                this.dispatch_settings(|store| store.set_new_project_dir(None), cx);
+                this.patch(SettingsPatch::NewProjectDir(None), cx);
                 this.new_project_dir_input.push(String::new(), window, cx);
             }),
         );
-        let row = self.flip_row("new-project-dir", cx);
-        let layout = row.row(
-            crate::settings_rows::row_labels(
-                crate::tr!("settings.new_project_dir.title"),
-                Some(crate::tr!("settings.new_project_dir.description").into()),
-                new_dir_reset,
-                compact,
-                cx,
+        let new_dir_row = self.labeled_row(
+            "new-project-dir",
+            (
+                t!("new_project_dir.title"),
+                t!("new_project_dir.description"),
             ),
-            row.field(
-                Input::new(&self.new_project_dir_input.state)
-                    .placeholder(on_host(DEFAULT_NEW_PROJECT_DIR)),
-                cx,
-            ),
+            new_dir_reset,
+            None,
+            |row, cx| {
+                row.field(
+                    Input::new(&self.new_project_dir_input.state)
+                        .placeholder(on_host_for_new(DEFAULT_NEW_PROJECT_DIR)),
+                    cx,
+                )
+                .into_any_element()
+            },
             cx,
         );
-        let new_dir_row = row.render(layout);
 
         let start = settings.project_start;
         let label = |value: ProjectStart| -> SharedString {
             match value {
-                ProjectStart::Home => crate::tr!("settings.project_start_dir.home"),
+                ProjectStart::Home => t!("project_start_dir.home"),
                 ProjectStart::NewProjectDir => {
-                    crate::tr!("settings.project_start_dir.new_project_dir")
+                    t!("project_start_dir.new_project_dir")
                 }
-                ProjectStart::Custom => crate::tr!("settings.project_start_dir.custom"),
+                ProjectStart::Custom => t!("project_start_dir.custom"),
             }
             .into_owned()
             .into()
         };
-        // Each choice says which folder it opens on.
         let options = [
             (ProjectStart::Home, "project-start-home", on_host("~")),
             (
@@ -271,9 +212,7 @@ impl SettingsPage {
             (
                 ProjectStart::Custom,
                 "project-start-custom",
-                crate::tr!("settings.project_start_dir.custom_description")
-                    .into_owned()
-                    .into(),
+                ts!("project_start_dir.custom_description").into(),
             ),
         ]
         .into_iter()
@@ -285,134 +224,102 @@ impl SettingsPage {
             selected: value == start,
         })
         .collect();
-        let start_reset = crate::settings_rows::reset_action(
+        let start_reset = self.reset_patch(
             "reset-project-start",
             !start.is_default(),
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_project_start(ProjectStart::Home), cx)
-            }),
-        );
-        let start_row = crate::settings_rows::select_row(
-            "project-start-dropdown",
-            "project-start-popover",
-            "project-start-menu",
-            320.,
-            crate::tr!("settings.project_start_dir.title")
-                .into_owned()
-                .into(),
-            Some(
-                crate::tr!("settings.project_start_dir.description")
-                    .into_owned()
-                    .into(),
-            ),
-            label(start),
-            options,
-            start_reset,
-            self.flip_row("project-start-dropdown", cx),
-            {
-                let page = cx.entity();
-                move |value, _, cx| {
-                    page.update(cx, |page, cx| {
-                        page.dispatch_settings(move |store| store.set_project_start(value), cx)
-                    })
-                }
-            },
+            SettingsPatch::ProjectStart(ProjectStart::Home),
             cx,
         );
+        let page = cx.entity();
+        let start_row = crate::settings_rows::SelectRow::new(
+            "project-start-dropdown",
+            ts!("project_start_dir.title"),
+            label(start),
+            options,
+            move |value, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.dispatch_settings(
+                        move |store| store.patch_settings(SettingsPatch::ProjectStart(value)),
+                        cx,
+                    )
+                })
+            },
+        )
+        .popover_id("project-start-popover")
+        .menu_id("project-start-menu")
+        .menu_width(320.)
+        .description(ts!("project_start_dir.description"))
+        .reset(start_reset)
+        .render_with(self.flip_row("project-start-dropdown", cx), cx);
 
-        // The custom folder applies only while Custom is chosen, and folds with it.
         let custom_row = crate::widgets::Collapsible::new(
             "project-start-custom-fold",
             start == ProjectStart::Custom,
         )
         .motion(&self.motion)
         .w_full()
-        .content({
-            let row = self.flip_row("project-start-custom", cx);
-            let layout = row.row(
-                crate::settings_rows::row_labels(
-                    crate::tr!("settings.project_start_dir.custom_title"),
-                    Some(crate::tr!("settings.project_start_dir.custom_field_description").into()),
-                    None,
-                    row.compact(),
-                    cx,
-                ),
+        .content(self.labeled_row(
+            "project-start-custom",
+            (
+                t!("project_start_dir.custom_title"),
+                t!("project_start_dir.custom_field_description"),
+            ),
+            None,
+            None,
+            |row, cx| {
                 row.field(
                     Input::new(&self.project_start_custom_input.state).placeholder(on_host("~")),
                     cx,
-                ),
-                cx,
-            );
-            row.render(layout)
-        })
+                )
+                .into_any_element()
+            },
+            cx,
+        ))
         .into_any_element();
 
         vec![new_dir_row, start_row, custom_row]
     }
 
     fn panel_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let live_command_panel_reset = crate::settings_rows::reset_action(
-            "reset-live-command-panel",
-            settings.live_command_panel_disabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_live_command_panel_disabled(false), cx)
-            }),
-        );
-        let word_wrap_reset = crate::settings_rows::reset_action(
-            "reset-word-wrap",
-            settings.word_wrap_diffs,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_word_wrap_diffs(false), cx)
-            }),
-        );
         vec![
-            self.toggle_row(
-                "live-command-panel",
-                crate::tr!("settings.live_command_panel.title"),
-                crate::tr!("settings.live_command_panel.description"),
-                !settings.live_command_panel_disabled,
-                live_command_panel_reset,
+            self.bool_setting(
+                ("live-command-panel", "reset-live-command-panel"),
+                (
+                    t!("live_command_panel.title"),
+                    t!("live_command_panel.description"),
+                ),
+                (!settings.live_command_panel_disabled, true),
                 cx,
-                |store, checked| store.set_live_command_panel_disabled(!checked),
+                |checked| SettingsPatch::LiveCommandPanelDisabled(!checked),
             ),
-            self.toggle_row(
-                "word-wrap",
-                crate::tr!("settings.word_wrap.title"),
-                crate::tr!("settings.word_wrap.description"),
-                settings.word_wrap_diffs,
-                word_wrap_reset,
+            self.bool_setting(
+                ("word-wrap", "reset-word-wrap"),
+                (t!("word_wrap.title"), t!("word_wrap.description")),
+                (settings.word_wrap_diffs, false),
                 cx,
-                WorkspaceStore::set_word_wrap_diffs,
+                SettingsPatch::WordWrapDiffs,
             ),
         ]
     }
 
-    /// Auto-settle, its days and merge rules, and the per-project overrides:
-    /// a phone lists every project as a link to its rules page; a wide window
-    /// adds overrides from a menu and edits them in a dialog.
-    /// How far Tcode settles threads on its own.
     fn settlement_automation_row(
         &mut self,
         settings: &Settings,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let automation = settings.settlement_automation;
-        let reset = crate::settings_rows::reset_action(
+        let reset = self.reset_patch(
             "reset-settlement-automation",
             !automation.is_default(),
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.set_settlement_automation(SettlementAutomation::default()),
-                    cx,
-                )
-            }),
+            SettingsPatch::SettlementAutomation(SettlementAutomation::default()),
+            cx,
         );
         let label = |value: SettlementAutomation| -> SharedString {
             match value {
-                SettlementAutomation::Off => crate::tr!("control.settings.automation_off"),
-                SettlementAutomation::Suggest => crate::tr!("control.settings.automation_suggest"),
+                SettlementAutomation::Off => tr!("control.settings.automation_off"),
+                SettlementAutomation::Suggest => tr!("control.settings.automation_suggest"),
                 SettlementAutomation::ExplicitSignals => {
-                    crate::tr!("control.settings.automation_explicit")
+                    tr!("control.settings.automation_explicit")
                 }
             }
             .into_owned()
@@ -440,40 +347,33 @@ impl SettingsPage {
             value,
             id: id.into(),
             label: label(value),
-            description: Some(crate::tr!(description).into_owned().into()),
+            description: Some(tr!(description).into()),
             selected: value == automation,
         })
         .collect();
-        crate::settings_rows::select_row(
+        let page = cx.entity();
+        crate::settings_rows::SelectRow::new(
             "settlement-automation-dropdown",
-            "settlement-automation-popover",
-            "settlement-automation-menu",
-            320.,
-            crate::tr!("control.settings.automation")
-                .into_owned()
-                .into(),
-            Some(
-                crate::tr!("control.settings.automation_description")
-                    .into_owned()
-                    .into(),
-            ),
+            tr_s!("control.settings.automation"),
             label(automation),
             options,
-            reset,
-            self.flip_row("settlement-automation-dropdown", cx),
-            {
-                let page = cx.entity();
-                move |value, _, cx| {
-                    page.update(cx, |page, cx| {
-                        page.dispatch_settings(
-                            move |store| store.set_settlement_automation(value),
-                            cx,
-                        )
-                    })
-                }
+            move |value, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.dispatch_settings(
+                        move |store| {
+                            store.patch_settings(SettingsPatch::SettlementAutomation(value))
+                        },
+                        cx,
+                    )
+                })
             },
-            cx,
         )
+        .popover_id("settlement-automation-popover")
+        .menu_id("settlement-automation-menu")
+        .menu_width(320.)
+        .description(tr_s!("control.settings.automation_description"))
+        .reset(reset)
+        .render_with(self.flip_row("settlement-automation-dropdown", cx), cx)
     }
 
     fn settling_rows(
@@ -482,29 +382,24 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let reset = crate::settings_rows::reset_action(
+        let reset = self.reset_patch(
             "reset-auto-settle",
             settings.auto_settle_after_days != Some(AUTO_SETTLE_DEFAULT_DAYS),
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.set_auto_settle_after_days(Some(AUTO_SETTLE_DEFAULT_DAYS)),
-                    cx,
-                )
-            }),
+            SettingsPatch::AutoSettleAfterDays(Some(AUTO_SETTLE_DEFAULT_DAYS)),
+            cx,
         );
         let mut rows = vec![self.settlement_automation_row(settings, cx)];
         rows.push(self.toggle_row(
             "auto-settle-inactive",
-            crate::tr!("settings.auto_settle.title"),
-            crate::tr!("settings.auto_settle.description"),
+            t!("auto_settle.title"),
+            t!("auto_settle.description"),
             settings.auto_settle_after_days.is_some(),
             reset,
             cx,
-            |store, checked| {
-                store.set_auto_settle_after_days(checked.then_some(AUTO_SETTLE_DEFAULT_DAYS))
+            |checked| {
+                SettingsPatch::AutoSettleAfterDays(checked.then_some(AUTO_SETTLE_DEFAULT_DAYS))
             },
         ));
-        // The days apply only while auto-settle is on, and fold with it.
         rows.push(
             crate::widgets::Collapsible::new(
                 "auto-settle-days-fold",
@@ -512,70 +407,48 @@ impl SettingsPage {
             )
             .motion(&self.motion)
             .w_full()
-            .content({
-                let row = self.flip_row("auto-settle-days", cx);
-                let layout = row.row(
-                    crate::settings_rows::row_labels(
-                        crate::tr!("settings.auto_settle.days"),
-                        Some(crate::tr!("settings.auto_settle.days_description").into()),
-                        None,
-                        row.compact(),
-                        cx,
-                    ),
+            .content(self.labeled_row(
+                "auto-settle-days",
+                (t!("auto_settle.days"), t!("auto_settle.days_description")),
+                None,
+                None,
+                |_, _| {
                     crate::widgets::input::NumberInput::new(&self.auto_settle_input.state)
-                        .accessibility_label(crate::tr!("settings.auto_settle.days")),
-                    cx,
-                );
-                row.render(layout)
-            })
+                        .accessibility_label(t!("auto_settle.days"))
+                        .into_any_element()
+                },
+                cx,
+            ))
             .into_any_element(),
         );
-        let merge_reset = crate::settings_rows::reset_action(
-            "reset-auto-settle-on-merge",
-            settings.auto_settle_on_merge,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_auto_settle_on_merge(false), cx)
-            }),
-        );
-        rows.push(self.toggle_row(
-            "auto-settle-on-merge",
-            crate::tr!("settings.auto_settle.on_merge"),
-            crate::tr!("settings.auto_settle.on_merge_description"),
-            settings.auto_settle_on_merge,
-            merge_reset,
+        rows.push(self.bool_setting(
+            ("auto-settle-on-merge", "reset-auto-settle-on-merge"),
+            (
+                t!("auto_settle.on_merge"),
+                t!("auto_settle.on_merge_description"),
+            ),
+            (settings.auto_settle_on_merge, false),
             cx,
-            |store, checked| store.set_auto_settle_on_merge(checked),
+            SettingsPatch::AutoSettleOnMerge,
         ));
         let projects = self.store.read(cx).projects();
         let summary = |project: &Project| -> Option<SharedString> {
             let rules = settings.project_settlement_overrides.get(&project.id)?;
-            let parts: Vec<SharedString> = rules
-                .auto_settle_after_days
-                .map(days_label)
-                .into_iter()
-                .chain(rules.auto_settle_on_merge.map(|on| {
-                    crate::tr!(
-                        "settings.auto_settle.summary_merge",
-                        value = on_off_label(on).to_string()
-                    )
-                    .into_owned()
-                    .into()
-                }))
-                .collect();
+            let parts: Vec<SharedString> =
+                rules
+                    .auto_settle_after_days
+                    .map(days_label)
+                    .into_iter()
+                    .chain(rules.auto_settle_on_merge.map(|on| {
+                        ts!("auto_settle.summary_merge", value = on_off_label(on)).into()
+                    }))
+                    .collect();
             (!parts.is_empty()).then(|| parts.join(" · ").into())
         };
-        // The phone's project links and the desktop's dropdown and list
-        // trade places when the window turns, cross-fading while the
-        // group's height glides.
         let compact = self.window_state.read(cx).compact;
-        let swap = self.motion.swap(
-            "project-rules-form",
-            usize::from(compact),
-            2,
-            CHANGE,
-            window,
-            cx,
-        );
+        let swap = self
+            .motion
+            .swap("project-rules-form", usize::from(compact), 2, window, cx);
         let mut layers = Vec::new();
         for (layer, compact) in [(0, false), (1, true)] {
             if !swap.shows(layer) {
@@ -583,13 +456,11 @@ impl SettingsPage {
             }
             let mut form = Vec::new();
             if compact {
-                // Phone: every project is a row that pushes its rules page; there
-                // is no dropdown or dialog to pick one from.
                 form.push(
                     crate::settings_rows::row_frame(true, cx)
                         .child(crate::settings_rows::row_labels(
-                            crate::tr!("settings.auto_settle.overrides"),
-                            Some(crate::tr!("settings.auto_settle.overrides_description").into()),
+                            t!("auto_settle.overrides"),
+                            Some(t!("auto_settle.overrides_description").into()),
                             None,
                             true,
                             cx,
@@ -603,43 +474,33 @@ impl SettingsPage {
                 let list = crate::motion::keyed(
                     "project-rules",
                     projects,
-                    ROWS,
                     window,
                     cx,
                     |_, project, _, cx| {
                         let summary = summary(project);
                         let edit = project.clone();
-                        crate::material::accessible_clickable(
-                            crate::material::group_row(cx),
-                            SharedString::from(format!("project-rules-{}", project.id)),
-                            Role::Button,
-                            SharedString::from(project.name.clone()),
-                            cx,
-                        )
-                        .cursor_pointer()
-                        .relative()
-                        .child(crate::material::row_hover(gpui::px(0.), cx))
-                        .text_body(true, cx)
-                        .child(crate::project_icon::artwork(
-                            self.store.read(cx).image_host(),
-                            project,
-                            16.,
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(project.name.clone())),
-                        )
-                        .children(summary.map(|summary| {
-                            div()
-                                .text_secondary(true, cx)
-                                .child(crate::widgets::fade_text(summary))
-                        }))
-                        .child(
-                            Icon::new(IconName::ChevronRight)
-                                .text_color(cx.theme().muted_foreground),
+                        kids!(
+                            crate::material::accessible_clickable(
+                                crate::material::group_row(cx),
+                                ss!("project-rules-{}", project.id),
+                                Role::Button,
+                                SharedString::from(project.name.clone()),
+                                cx,
+                            )
+                            .cursor_pointer()
+                            .relative()
+                            .child(crate::material::row_hover(gpui::px(0.), cx))
+                            .text_body(true, cx),
+                            crate::project_icon::artwork(
+                                self.store.read(cx).image_host(),
+                                project,
+                                16.,
+                            ),
+                            fade_flex(project.name.clone()),
+                            ..summary.map(|summary| {
+                                crate::typography::secondary(fade_text(summary), true, cx)
+                            }),
+                            crate::muted_icon(IconName::ChevronRight, cx)
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_project_rules(edit.clone(), window, cx)
@@ -664,33 +525,25 @@ impl SettingsPage {
                         description: None,
                     })
                     .collect();
-                form.push(crate::settings_rows::select_row(
-                    "add-project-rules",
-                    "project-rules-popover",
-                    "project-rules-menu",
-                    240.,
-                    crate::tr!("settings.auto_settle.overrides")
-                        .into_owned()
-                        .into(),
-                    Some(
-                        crate::tr!("settings.auto_settle.overrides_description")
-                            .into_owned()
-                            .into(),
-                    ),
-                    crate::tr!("settings.auto_settle.add_override")
-                        .into_owned()
-                        .into(),
-                    options,
-                    None,
-                    crate::settings_rows::flip_row(&self.motion, "add-project-rules", false),
-                    {
-                        let page = cx.entity();
+                let page = cx.entity();
+                form.push(
+                    crate::settings_rows::SelectRow::new(
+                        "add-project-rules",
+                        ts!("auto_settle.overrides"),
+                        ts!("auto_settle.add_override"),
+                        options,
                         move |project, window, cx| {
                             page.update(cx, |page, cx| page.edit_project_rules(project, window, cx))
-                        }
-                    },
-                    cx,
-                ));
+                        },
+                    )
+                    .popover_id("project-rules-popover")
+                    .menu_id("project-rules-menu")
+                    .description(ts!("auto_settle.overrides_description"))
+                    .render_with(
+                        crate::settings_rows::flip_row(&self.motion, "add-project-rules", false),
+                        cx,
+                    ),
+                );
                 let overrides = projects
                     .clone()
                     .into_iter()
@@ -706,52 +559,41 @@ impl SettingsPage {
                 let list = crate::motion::keyed(
                     "settle-overrides",
                     overrides,
-                    ROWS,
                     window,
                     cx,
                     |_, (project, summary), _, cx| {
                         let edit = project.clone();
                         let id = project.id.clone();
-                        crate::material::group_row(cx)
-                            .text_body(false, cx)
-                            .child(crate::project_icon::artwork(
+                        kids!(
+                            crate::material::group_row(cx).text_body(false, cx),
+                            crate::project_icon::artwork(
                                 self.store.read(cx).image_host(),
                                 project,
                                 16.,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(crate::widgets::fade_text(project.name.clone())),
-                            )
-                            .child(
-                                div()
-                                    .text_secondary(false, cx)
-                                    .child(crate::widgets::fade_text(summary.clone())),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("edit-rules-{id}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .label(crate::tr!("settings.auto_settle.edit"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.edit_project_rules(edit.clone(), window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("remove-rules-{id}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Close)
-                                    .tooltip(crate::tr!("settings.auto_settle.remove_override"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch_settings(
-                                            |store| store.set_project_settlement(id.clone(), None),
-                                            cx,
-                                        )
-                                    })),
-                            )
-                            .into_any_element()
+                            ),
+                            div().flex_1().child(fade_text(project.name.clone())),
+                            crate::typography::secondary(fade_text(summary.clone()), false, cx,),
+                            Button::new(ss!("edit-rules-{id}"))
+                                .ghost_xs()
+                                .label(t!("auto_settle.edit"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.edit_project_rules(edit.clone(), window, cx)
+                                })),
+                            Button::new(ss!("remove-rules-{id}"))
+                                .ghost_xs()
+                                .icon(IconName::Close)
+                                .tooltip(t!("auto_settle.remove_override"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.patch(
+                                        SettingsPatch::ProjectSettlement {
+                                            project_id: id.clone(),
+                                            value: None,
+                                        },
+                                        cx,
+                                    )
+                                }))
+                        )
+                        .into_any_element()
                     },
                 );
                 form.push(list.render(v_flex().w_full()));
@@ -792,12 +634,12 @@ impl SettingsPage {
 
 fn days_label(value: Option<f64>) -> SharedString {
     value.map_or_else(
-        || crate::tr!("settings.auto_settle.never").into_owned().into(),
+        || t!("auto_settle.never").into(),
         |days| {
             if days == 1. {
-                crate::tr!("settings.auto_settle.days_value_one")
+                t!("auto_settle.days_value_one")
             } else {
-                crate::tr!("settings.auto_settle.days_value", count = days)
+                t!("auto_settle.days_value", count = days)
             }
             .into_owned()
             .into()
@@ -808,8 +650,6 @@ fn days_label(value: Option<f64>) -> SharedString {
 pub(super) struct ProjectRulesEditor {
     store: Entity<WorkspaceStore>,
     pub(super) project: Project,
-    /// The editor's size-class motion: it is drawn as a phone page or in a
-    /// settings section under different parents.
     motion: crate::motion::owned::Owned,
     draft: ProjectSettlementSettings,
     days: Entity<InputState>,
@@ -859,11 +699,10 @@ impl ProjectRulesEditor {
     }
 
     pub(super) fn title(&self) -> SharedString {
-        crate::tr!(
-            "settings.auto_settle.dialog_title",
+        ts!(
+            "auto_settle.dialog_title",
             project = self.project.name.clone()
         )
-        .into_owned()
         .into()
     }
 
@@ -896,7 +735,10 @@ impl ProjectRulesEditor {
         let value =
             (self.draft != ProjectSettlementSettings::default()).then(|| self.draft.clone());
         self.store.update(cx, |store, _| {
-            store.set_project_settlement(self.project.id.clone(), value)
+            store.patch_settings(SettingsPatch::ProjectSettlement {
+                project_id: self.project.id.clone(),
+                value,
+            })
         });
         true
     }
@@ -907,18 +749,8 @@ impl Render for ProjectRulesEditor {
         let settings = self.store.read(cx).settings();
         let default = days_label(settings.auto_settle_after_days);
         let days_choices = vec![
-            (
-                None,
-                crate::tr!(
-                    "settings.auto_settle.use_default",
-                    value = default.to_string()
-                )
-                .into_owned(),
-            ),
-            (
-                Some(None),
-                crate::tr!("settings.auto_settle.never").into_owned(),
-            ),
+            (None, ts!("auto_settle.use_default", value = default)),
+            (Some(None), ts!("auto_settle.never")),
             (
                 Some(Some(
                     self.draft
@@ -926,7 +758,7 @@ impl Render for ProjectRulesEditor {
                         .flatten()
                         .unwrap_or(AUTO_SETTLE_DEFAULT_DAYS),
                 )),
-                crate::tr!("settings.auto_settle.after_days").into_owned(),
+                ts!("auto_settle.after_days"),
             ),
         ];
         let selected = self.draft.auto_settle_after_days;
@@ -938,11 +770,10 @@ impl Render for ProjectRulesEditor {
         let merge_choices = vec![
             (
                 None,
-                crate::tr!(
-                    "settings.auto_settle.use_default",
-                    value = on_off_label(settings.auto_settle_on_merge).to_string()
-                )
-                .into_owned(),
+                ts!(
+                    "auto_settle.use_default",
+                    value = on_off_label(settings.auto_settle_on_merge)
+                ),
             ),
             (Some(true), on_off_label(true).into()),
             (Some(false), on_off_label(false).into()),
@@ -953,23 +784,20 @@ impl Render for ProjectRulesEditor {
             Some(false) => 2,
         };
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let mut content = v_flex()
-            .gap_3()
-            .child(
-                div()
-                    .text_body(compact, cx)
-                    .child(crate::tr!("settings.auto_settle.title")),
-            )
-            .child(rule_selector(
+        let mut content = kids!(
+            v_flex().gap_3(),
+            crate::typography::body(t!("auto_settle.title"), compact, cx,),
+            rule_selector(
                 "project-auto-settle",
-                crate::tr!("settings.auto_settle.title").into_owned().into(),
+                t!("auto_settle.title").into(),
                 days_choices,
                 days_index,
                 |editor, value| editor.draft.auto_settle_after_days = value,
                 &self.motion,
                 window,
                 cx,
-            ));
+            )
+        );
         content = content.child(
             crate::widgets::Collapsible::new(
                 "project-auto-settle-days-fold",
@@ -977,26 +805,16 @@ impl Render for ProjectRulesEditor {
             )
             .motion(&self.motion)
             .w_full()
-            .content(
-                v_flex()
-                    .w_full()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::tr!("settings.auto_settle.days")),
-                    )
-                    .child(
-                        crate::widgets::input::NumberInput::new(&self.days)
-                            .accessibility_label(crate::tr!("settings.auto_settle.days")),
-                    ),
-            ),
+            .content(kids!(
+                v_flex().w_full().gap_3(),
+                crate::typography::caption(t!("auto_settle.days"), cx),
+                crate::widgets::input::NumberInput::new(&self.days)
+                    .accessibility_label(t!("auto_settle.days"))
+            )),
         );
         let merge = rule_selector(
             "project-auto-settle-merge",
-            crate::tr!("settings.auto_settle.on_merge")
-                .into_owned()
-                .into(),
+            ts!("auto_settle.on_merge").into(),
             merge_choices,
             merge_index,
             |editor, value| editor.draft.auto_settle_on_merge = value,
@@ -1004,17 +822,9 @@ impl Render for ProjectRulesEditor {
             window,
             cx,
         );
-        // A phone page saves with its own button, which folds in under the
-        // last choice when the window turns compact and away when it turns
-        // wide, bringing its gap with it.
-        let save = self.motion.swap(
-            "save-project-rules",
-            usize::from(compact),
-            2,
-            CHANGE,
-            window,
-            cx,
-        );
+        let save = self
+            .motion
+            .swap("save-project-rules", usize::from(compact), 2, window, cx);
         let layers = save.shows(1).then(|| {
             (
                 1,
@@ -1022,7 +832,7 @@ impl Render for ProjectRulesEditor {
                     .pt_3()
                     .child(
                         Button::new("save-project-rules")
-                            .label(crate::tr!("settings.auto_settle.save"))
+                            .label(t!("auto_settle.save"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.save(window, cx);
                                 cx.emit(gpui::DismissEvent);
@@ -1031,27 +841,20 @@ impl Render for ProjectRulesEditor {
                     .into_any_element(),
             )
         });
-        content
-            .child(
-                div()
-                    .text_body(compact, cx)
-                    .child(crate::tr!("settings.auto_settle.on_merge")),
-            )
-            .child(v_flex().w_full().child(merge).child(save.render(layers)))
+        kids!(
+            content,
+            crate::typography::body(t!("auto_settle.on_merge"), compact, cx,),
+            kids!(v_flex().w_full(), merge, save.render(layers))
+        )
     }
 }
 
 fn on_off_label(on: bool) -> SharedString {
-    if on {
-        crate::tr!("settings.auto_settle.on")
-    } else {
-        crate::tr!("settings.auto_settle.off")
-    }
-    .into_owned()
-    .into()
+    t_if!(on, "auto_settle.on", "auto_settle.off")
+        .into_owned()
+        .into()
 }
 
-/// One project rule's choices: a phone page lists them; a dialog opens a dropdown.
 #[allow(clippy::too_many_arguments)]
 fn rule_selector<T: Clone + 'static>(
     id: &'static str,
@@ -1064,8 +867,7 @@ fn rule_selector<T: Clone + 'static>(
     cx: &mut Context<ProjectRulesEditor>,
 ) -> AnyElement {
     let compact = crate::window_seam::window_is_compact(window, cx);
-    // The list and the dropdown trade places when the window turns.
-    let swap = motion.swap(id, usize::from(compact), 2, CHANGE, window, cx);
+    let swap = motion.swap(id, usize::from(compact), 2, window, cx);
     let mut layers = Vec::new();
     if swap.shows(0) {
         layers.push((
@@ -1095,17 +897,15 @@ fn rule_list<T: Clone + 'static>(
             .map(|(index, (value, label))| {
                 let checked = index == selected;
                 let editor = editor.clone();
-                // The mark fades from the last choice to the new one.
-                let mark = gpui_base::motion::transition(
-                    SharedString::from(format!("{id}-check-{index}")),
+                let mark = crate::motion::step(
+                    ss!("{id}-check-{index}"),
                     if checked { 1. } else { 0. },
-                    gpui_base::motion::Transition::new(GLIDE),
                     window,
                     cx,
                 );
-                crate::material::accessible_clickable(
+                kids!(crate::material::accessible_clickable(
                     crate::material::group_row(cx),
-                    (SharedString::from(format!("{id}-choice")), index),
+                    (ss!("{id}-choice"), index),
                     Role::Button,
                     SharedString::from(label.clone()),
                     cx,
@@ -1114,15 +914,9 @@ fn rule_list<T: Clone + 'static>(
                 .cursor_pointer()
                 .relative()
                 .child(crate::material::row_hover(gpui::px(0.), cx))
-                .text_body(true, cx)
-                .child(div().flex_1().child(crate::widgets::fade_text(label)))
-                .when(mark > 0., |row| {
-                    row.child(
-                        Icon::new(IconName::Check)
+                .text_body(true, cx), div().flex_1().child(fade_text(label)), if mark > 0. => Icon::new(IconName::Check)
                             .text_color(cx.theme().primary)
-                            .opacity(mark),
-                    )
-                })
+                            .opacity(mark))
                 .on_click(move |_, _, cx| {
                     editor.update(cx, |editor, cx| {
                         pick(editor, value.clone());
@@ -1149,19 +943,17 @@ fn rule_dropdown<T: Clone + 'static>(
         .get(selected)
         .map(|(_, label)| label.clone())
         .unwrap_or_default();
-    let trigger = Button::new(SharedString::from(format!("{id}-choice")))
-        .ghost()
-        .outline()
-        .compact()
-        .child(
+    let trigger = Button::new(ss!("{id}-choice"))
+        .ghost_outline_compact()
+        .child(kids!(
             gpui_base::h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap_2()
-                .child(crate::widgets::fade_text(trigger_label))
-                .child(Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground)),
-        );
+                .gap_2(),
+            fade_text(trigger_label),
+            crate::muted_icon(IconName::ChevronDown, cx)
+        ));
     let options = choices
         .into_iter()
         .enumerate()
@@ -1178,7 +970,7 @@ fn rule_dropdown<T: Clone + 'static>(
     crate::settings_rows::select_menu(
         trigger,
         id,
-        SharedString::from(format!("{id}-menu")),
+        ss!("{id}-menu"),
         240.,
         label,
         options,

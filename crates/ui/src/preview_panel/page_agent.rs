@@ -15,9 +15,6 @@ use super::events::Event;
 
 pub(super) type Events = async_channel::Sender<Event>;
 
-/// A secret the agent puts in every message: the page cannot read it from
-/// the agent's closure, so it cannot pass its own messages off as the
-/// agent's.
 pub(super) fn nonce() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
@@ -64,8 +61,6 @@ mod imp {
     const POST: &str = "((handler) => (message) => handler.postMessage(message))(window.webkit.messageHandlers.tcode)";
 
     thread_local! {
-        /// The pages whose navigation delegate callbacks, plain IMPs on
-        /// wry's class, report here; keyed by the WKWebView.
         static PAGES: RefCell<HashMap<usize, Events>> = RefCell::new(HashMap::new());
     }
 
@@ -81,7 +76,6 @@ mod imp {
         });
     }
 
-    /// Tcode's world, where the page's scripts cannot reach the agent.
     fn world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
         unsafe { WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm) }
     }
@@ -120,11 +114,6 @@ mod imp {
         }
     }
 
-    /// wry's callbacks, built into the page before it exists: the end of
-    /// a navigation, which no delegate method Tcode can add to wry's class
-    /// reports, and a request for a new window, which loads in this page.
-    /// iOS: wry's UI delegate has no new-window method there, so such a
-    /// request does nothing.
     pub(crate) fn observe<'a>(
         builder: wry::WebViewBuilder<'a>,
         events: &Events,
@@ -186,10 +175,8 @@ mod imp {
         }
     }
 
-    /// `stopLoading`: wry has no Stop of its own.
     pub(crate) fn stop(raw: &wry::WebView) {
         let webview = raw.webview();
-        // objc2-web-kit declares WKWebView for macOS only.
         unsafe {
             let () = msg_send![&*webview, stopLoading];
         }
@@ -201,13 +188,11 @@ mod imp {
         };
         let world = world(mtm);
         let webview = raw.webview();
-        // The answer comes from the agent; only a failure is of interest.
         let done = block2::RcBlock::new(|_: *mut AnyObject, error: *mut NSError| {
             if let Some(error) = unsafe { error.as_ref() } {
                 log::debug!("preview: page agent call failed: {error:?}");
             }
         });
-        // objc2-web-kit declares WKWebView for macOS only.
         unsafe {
             let () = msg_send![
                 &*webview,
@@ -240,14 +225,12 @@ mod imp {
             done(match (value, error) {
                 (_, Some(error)) => Err(script_error(error)),
                 (None, None) => Ok(String::new()),
-                // A page may have replaced `JSON.stringify`.
                 (Some(value), None) => value
                     .downcast_ref::<NSString>()
                     .map(NSString::to_string)
                     .ok_or_else(|| "the page's JSON.stringify did not return text".to_owned()),
             });
         });
-        // objc2-web-kit declares WKWebView for macOS only.
         unsafe {
             let () = msg_send![
                 &*webview,
@@ -257,7 +240,6 @@ mod imp {
         }
     }
 
-    /// The exception a script threw, where that is what failed.
     fn script_error(error: &NSError) -> String {
         let thrown = NSString::from_str("WKJavaScriptExceptionMessage");
         error
@@ -274,11 +256,6 @@ mod imp {
         PAGES.with_borrow_mut(|pages| pages.remove(&key(raw)));
     }
 
-    /// wry's `WryNavigationDelegate` implements navigation policy,
-    /// `didCommit`, `didFinish`, downloads and content-process termination
-    /// only, so nothing observes a navigation starting or failing. Add the
-    /// missing callbacks to its class — once for the process, and only where
-    /// a future wry does not define them.
     fn observe_navigation(raw: &wry::WebView) {
         static PATCHED: std::sync::Once = std::sync::Once::new();
 
@@ -328,9 +305,6 @@ mod imp {
                 );
             }
         });
-        // WKWebView caches which delegate methods exist when the delegate is
-        // assigned, so re-assign it: without this the very first webview (whose
-        // delegate was installed before the patch above) never calls them.
         unsafe {
             webview.setNavigationDelegate(None);
             webview.setNavigationDelegate(Some(&delegate));
@@ -371,7 +345,6 @@ mod imp {
         let Some(error) = (unsafe { error.as_ref() }) else {
             return;
         };
-        // A navigation another replaced: NSURLErrorCancelled.
         if error.code() == -999 && error.domain().to_string() == "NSURLErrorDomain" {
             return;
         }
@@ -386,8 +359,6 @@ mod imp {
         send(webview as usize, Event::Failed(failure));
     }
 
-    /// The URL WebKit was loading, which is *not* `WKWebView.URL` for a
-    /// provisional failure — that still points at the page left on screen.
     fn failing_url(error: &NSError) -> Option<String> {
         let info = error.userInfo();
         let failing = unsafe { info.objectForKey(NSURLErrorFailingURLErrorKey) }?;
@@ -424,15 +395,11 @@ mod imp {
     use crate::preview_panel::webview2::RawWebView;
     use preview_mcp::page::ConsoleEntry;
 
-    /// The isolated world the agent runs in, and the binding it posts
-    /// through, which exists only there.
     const WORLD: &str = "tcode";
     const BINDING: &str = "__tcodePost";
     const POST: &str = "((binding) => (message) => binding(message))(globalThis.__tcodePost)";
 
     thread_local! {
-        /// Each page's agent context: Runtime.evaluate needs its id, which
-        /// the agent's `ready` arrives with.
         static CONTEXTS: RefCell<HashMap<usize, Rc<Cell<Option<i64>>>>> = RefCell::new(HashMap::new());
     }
 
@@ -440,7 +407,6 @@ mod imp {
         raw.webview().as_raw() as usize
     }
 
-    /// Call a DevTools method; `done` gets its result.
     fn cdp_call(
         webview: &ICoreWebView2,
         method: &str,
@@ -477,7 +443,6 @@ mod imp {
         }
     }
 
-    /// Call a DevTools method and await its result.
     pub(crate) async fn devtools(
         webview: &ICoreWebView2,
         method: &str,
@@ -492,9 +457,6 @@ mod imp {
             .map_err(|_| format!("{method} was cancelled"))?
     }
 
-    /// Before the page's first navigation: the agent in its own world, the
-    /// binding it posts through, and the engine's console, which makes the
-    /// agent's own capture unnecessary.
     pub(crate) async fn prepare(webview: ICoreWebView2, nonce: String) -> Result<(), String> {
         let scripts = page::scripts(
             &Transport {
@@ -565,8 +527,6 @@ mod imp {
         if let Err(error) = unsafe { webview.add_NavigationStarting(&started, &mut token) } {
             log::debug!("preview: failed to observe navigation start: {error}");
         }
-        // WebView2 reports a failed navigation only here; the page itself
-        // keeps showing the previous document.
         let completed = NavigationCompletedEventHandler::create(Box::new({
             let events = events.clone();
             move |webview, args| {
@@ -581,7 +541,6 @@ mod imp {
                 }
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 unsafe { args.WebErrorStatus(&mut status)? };
-                // A navigation another replaced.
                 if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
                     return Ok(());
                 }
@@ -598,7 +557,6 @@ mod imp {
         if let Err(error) = unsafe { webview.add_NavigationCompleted(&completed, &mut token) } {
             log::debug!("preview: failed to observe navigation completion: {error}");
         }
-        // A page asking for a window gets none: what it opens loads here.
         let opened = NewWindowRequestedEventHandler::create(Box::new({
             let events = events.clone();
             move |_, args| {
@@ -677,7 +635,6 @@ mod imp {
         });
     }
 
-    /// A console argument as DevTools prints it.
     fn remote_text(argument: &Value) -> String {
         match &argument["value"] {
             Value::String(text) => text.clone(),
@@ -710,7 +667,6 @@ mod imp {
             log::debug!("preview: no page agent context to run in");
             return;
         };
-        // The answer comes from the agent; only a refusal is of interest.
         cdp_call(
             raw.webview(),
             "Runtime.evaluate",
@@ -738,8 +694,6 @@ mod imp {
         }
     }
 
-    /// WebView2 statuses are a plain integer newtype; report the SDK name so the
-    /// agent (and the user) can recognise e.g. a self-signed certificate.
     fn status_name(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         match status {
             COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT => {
@@ -801,9 +755,6 @@ mod imp {
         fn jsc_value_to_string(value: *mut std::ffi::c_void) -> *mut std::ffi::c_char;
     }
 
-    /// wry's new-window callback, built into the page before it exists:
-    /// what a page opens loads in this page. `load-changed` reports
-    /// navigations directly.
     pub(crate) fn observe<'a>(
         builder: wry::WebViewBuilder<'a>,
         events: &Events,
@@ -817,10 +768,6 @@ mod imp {
 
     pub(crate) fn install(raw: &wry::WebView, events: Events, nonce: &str) {
         let webview = raw.webview();
-        // WebKitGTK reports a failed navigation through `load-failed`, and an
-        // untrusted certificate first through `load-failed-with-tls-errors`.
-        // `load-failed` is handled so WebKit does not load its stock error
-        // page: the other engines keep the previous document on screen too.
         webview.connect_load_changed({
             let events = events.clone();
             move |_, event| match event {
@@ -836,7 +783,6 @@ mod imp {
         webview.connect_load_failed({
             let events = events.clone();
             move |_, _, uri, error| {
-                // A certificate failure was already recorded with its flags.
                 if error.kind::<gio::TlsError>().is_none()
                     && error.kind::<NetworkError>() != Some(NetworkError::Cancelled)
                 {
@@ -911,8 +857,6 @@ mod imp {
         raw.webview().stop_loading();
     }
 
-    // `run_javascript_in_world` is deprecated from WebKitGTK 2.40, whose
-    // replacement wry's webkit2gtk features leave out.
     #[allow(deprecated)]
     pub(crate) fn run(raw: &wry::WebView, script: &str) {
         raw.webview()
@@ -925,8 +869,6 @@ mod imp {
 
     pub(crate) fn forget(_raw: &wry::WebView) {}
 
-    /// GLib errors carry a domain and an enum value; name both so a refused
-    /// connection reads differently from a policy cancellation.
     fn error_code(error: &glib::Error) -> String {
         fn named<T: glib::error::ErrorDomain + std::fmt::Debug>(
             error: &glib::Error,
@@ -950,17 +892,9 @@ mod imp {
     use super::{Transport, page};
     use crate::preview_panel::android::RawWebView;
 
-    /// `PreviewHost` installs the agent with
-    /// `WebViewCompat.addDocumentStartJavaScript` and listens with
-    /// `addWebMessageListener`, both in the page's world: Android WebView has
-    /// no other. The listener's object is captured before any page script
-    /// runs, and the nonce stays in the agent's closure.
     const POST: &str =
         "((listener) => (message) => listener.postMessage(message))(globalThis.tcodeAgent)";
 
-    /// The agent's script for `PreviewHost`; Android reports the console
-    /// itself (`onConsoleMessage`), and with one window a page's new-window
-    /// request loads in the page by default.
     pub(crate) fn scripts(nonce: &str) -> String {
         page::scripts(
             &Transport {

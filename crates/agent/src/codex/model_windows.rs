@@ -1,7 +1,3 @@
-//! Native and largest context windows of Codex models. `model/list` does not
-//! carry them; Codex keeps them in the model catalog it caches under its home
-//! (`models_cache.json`), refreshed whenever the CLI runs.
-
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -9,9 +5,7 @@ use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ModelWindows {
-    /// The window the model runs at unless `model_context_window` says otherwise.
     pub native: u64,
-    /// The window Codex clamps `model_context_window` to.
     pub largest: u64,
 }
 
@@ -27,7 +21,6 @@ struct CachedModel {
     max_context_window: Option<u64>,
 }
 
-/// Windows by model slug; empty when the cache is missing or unreadable.
 pub(super) fn read(home: &Path) -> HashMap<String, ModelWindows> {
     let path = home.join("models_cache.json");
     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -60,9 +53,6 @@ fn parse(cache: Cache) -> HashMap<String, ModelWindows> {
 mod tests {
     use super::*;
 
-    /// The cache's shape is not in the app-server schema; its field names
-    /// (`fetched_at`, `slug`, `context_window`, `max_context_window`,
-    /// `visibility`) are the ones the codex-cli 0.167.0 binary deserializes.
     #[test]
     fn reads_windows_from_the_cached_catalog() {
         let dir = std::env::temp_dir().join(format!("tcode-codex-windows-{}", std::process::id()));

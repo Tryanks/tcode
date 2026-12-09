@@ -1,9 +1,4 @@
-//! Tcode's tab bars: styled compositions of `gpui_base::Tabs`/`Tab`.
-//!
-//! [`TabBar`] has three forms and one geometry per form: [`TabBar::underline`]
-//! for page and view navigation, [`TabBar::segmented`] for a view switch
-//! inside a panel, and [`TabBar::rail`] for a vertical navigation list. The
-//! segmented drawing is shared with [`super::choice::ChoiceGroup`].
+use crate::dsl::StyledUiExt as _;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::Icon,
@@ -12,10 +7,7 @@ use crate::{
     scroll::{ScrollArea, ScrollableElement as _},
     theme::ActiveTheme as _,
     typography::TextRole as _,
-    widgets::{
-        Tooltip,
-        menu::{ContextMenuExt as _, PopupMenu},
-    },
+    widgets::menu::{ContextMenuExt as _, PopupMenu},
 };
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement,
@@ -23,21 +15,13 @@ use gpui::{
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point,
     prelude::FluentBuilder, px,
 };
-use gpui_base::motion::{Transition, transition};
 use gpui_base::{ElementExt as _, StyledExt as _, Tab, Tabs};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 type ElementBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
-/// The underline indicator's weight.
 const INDICATOR: f32 = 2.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,7 +31,6 @@ enum Form {
     Rail,
 }
 
-/// One tab of a [`TabBar`].
 #[derive(Clone)]
 pub struct TabItem {
     id: ElementId,
@@ -73,53 +56,16 @@ impl TabItem {
             context_menu: None,
         }
     }
-    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.icon = Some(icon.into());
-        self
-    }
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-    /// A muted count after the label, also read out with it.
-    pub fn count(mut self, count: usize) -> Self {
-        self.count = Some(count);
-        self
-    }
-    /// A control or mark beside the label, such as a close button. It shares
-    /// the tab's surface but not its click, focus or accessible name. It is
-    /// built each time the tab is drawn, so a tab that goes is drawn with it
-    /// while it folds away.
-    pub fn trailing(
-        mut self,
-        build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
-    ) -> Self {
-        self.trailing = Some(Rc::new(build));
-        self
-    }
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
-    /// A right-click menu on the whole surface, including its trailing control.
-    pub fn context_menu(
-        mut self,
-        builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
-    ) -> Self {
-        self.context_menu = Some(Rc::new(builder));
-        self
-    }
+    crate::builders!(into into => pub icon(impl Into<Icon>));
+    crate::builders!(val => pub selected(bool));
+    crate::builders!(some => pub count(usize));
+    crate::builders!(rc =>
+        pub trailing(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
+        pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static),
+        pub context_menu(impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static),
+    );
 }
 
-/// The tab list of a page, panel or navigation rail.
-///
-/// Its own styles place the bar (width, flex, margins); the form owns
-/// everything inside it. A tab that joins the bar folds in, and one that
-/// leaves it folds away, as the others move over and the selection mark
-/// follows its tab.
 #[derive(IntoElement)]
 pub struct TabBar {
     id: ElementId,
@@ -130,12 +76,10 @@ pub struct TabBar {
     label_max_w: Option<Pixels>,
     aria_label: Option<SharedString>,
     items: Vec<TabItem>,
-    /// A rail's mark kept by the column that holds several rails.
     mark: Option<Rc<Glide>>,
     style: StyleRefinement,
 }
 impl TabBar {
-    /// An underline bar, the default form.
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
@@ -150,53 +94,12 @@ impl TabBar {
             style: StyleRefinement::default(),
         }
     }
-    /// Horizontal page or view navigation over a hairline.
-    pub fn underline(mut self) -> Self {
-        self.form = Form::Underline;
-        self
-    }
-    /// Whether the underline bar draws its separator. Disable when its toolbar
-    /// draws the same hairline so translucent borders are painted only once.
-    pub fn hairline(mut self, hairline: bool) -> Self {
-        self.hairline = hairline;
-        self
-    }
-    /// A horizontal view switch inside a panel: a pill track.
-    pub fn segmented(mut self) -> Self {
-        self.form = Form::Segmented;
-        self
-    }
-    /// A vertical navigation list.
-    pub fn rail(mut self) -> Self {
-        self.form = Form::Rail;
-        self
-    }
-    /// Touch geometry: every tab is at least a [`TOUCH_TARGET`] tall.
-    pub fn compact(mut self, compact: bool) -> Self {
-        self.compact = compact;
-        self
-    }
-    /// Tabs show only their icons, each named by a tooltip with its label.
-    pub fn icon_only(mut self, icon_only: bool) -> Self {
-        self.icon_only = icon_only;
-        self
-    }
-    /// Clamp visible labels while keeping their full accessible names.
-    /// Unset by default; overflowing bars still scroll.
-    pub fn label_max_w(mut self, width: impl Into<Pixels>) -> Self {
-        self.label_max_w = Some(width.into());
-        self
-    }
-    /// A rail that is one of several in a column sharing one selection:
-    /// its items are placed in `mark`, which the column draws with
-    /// [`Glide::rail`] under all of them, so the selected fill glides from
-    /// one rail to the next as it does within one.
+    crate::builders!(set => pub underline: form = Form::Underline, pub segmented: form = Form::Segmented, pub rail: form = Form::Rail);
+    crate::builders!(val => pub hairline(bool), pub compact(bool), pub icon_only(bool));
+    crate::builders!(into into => pub label_max_w(impl Into<Pixels>));
+    crate::builders!(opt_str => pub aria_label);
     pub(crate) fn shared_mark(mut self, mark: Rc<Glide>) -> Self {
         self.mark = Some(mark);
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
         self
     }
     pub fn item(mut self, item: TabItem) -> Self {
@@ -209,23 +112,12 @@ impl TabBar {
     }
 }
 
-impl Styled for TabBar {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(TabBar => style);
 
-/// Per-form sizes. Desktop tabs share the 28pt of a small toolbar control;
-/// compact tabs are a full touch target. A rail row's height, padding and
-/// gap are [`material::selectable_row`]'s.
 struct Metrics {
-    /// The height of each tab's surface.
     item: f32,
-    /// The surface's inline padding.
     pad: f32,
-    /// The bar's height, for horizontal forms.
     bar: f32,
-    /// An icon-only tab's glyph; beside a label the icon takes the text size.
     icon: f32,
 }
 
@@ -265,8 +157,6 @@ fn segment_height(compact: bool) -> f32 {
     if compact { TOUCH_TARGET } else { 28. }
 }
 
-/// Where the underline mark starts and ends inside its tab: inside the tab's
-/// padding, or under the label alone when a trailing control follows it.
 fn underline_inset(m: &Metrics, compact: bool, icon_only: bool, trailing: bool) -> (f32, f32) {
     if icon_only {
         (6., 6.)
@@ -278,36 +168,21 @@ fn underline_inset(m: &Metrics, compact: bool, icon_only: bool, trailing: bool) 
 }
 
 type Places = Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>;
-/// Where a mark lies inside an item, given the item's bounds and its list's.
 type Place = Box<dyn Fn(&SharedString, Bounds<Pixels>, Bounds<Pixels>) -> Bounds<Pixels>>;
 
-/// A selection mark (the underline, the segment pill) drawn once for the
-/// whole bar, so it can glide from one item to the next, and follow its
-/// item while other items fold in and out around it.
-///
-/// Each item records where it is placed this frame, and the mark, painted
-/// once every item has been placed, is drawn from those places in the same
-/// frame: between the items the selection is leaving, by how far it still
-/// is from them, and the item it is going to.
 pub(crate) struct Glide {
-    /// Where each item is placed this frame, by key, in window coordinates.
     places: Places,
-    /// The items the mark lies between, and how much of the mark each holds.
     weights: Vec<(SharedString, f32)>,
 }
 
-/// Where a bar's selection mark is going and what it is leaving.
 #[derive(Default)]
 struct Selection {
-    /// The items the mark lay between when the selection last changed.
     from: Vec<(SharedString, f32)>,
     to: Option<SharedString>,
-    /// Counts the changes, naming each one's progress.
     change: u64,
 }
 
 impl Glide {
-    /// The mark of the bar `id` with the item `selected` selected, by key.
     pub(crate) fn new(
         id: &ElementId,
         selected: Option<SharedString>,
@@ -315,23 +190,19 @@ impl Glide {
         cx: &mut App,
     ) -> Self {
         let state = window.use_keyed_state((id.clone(), "glide"), cx, |_, _| Selection::default());
-        let progress_id = |change: u64| (id.clone(), SharedString::from(format!("glide-{change}")));
-        let settle = || Transition::new(GLIDE);
+        let progress_id = |change: u64| (id.clone(), crate::ss!("glide-{change}"));
         let (to, change) = {
             let state = state.read(cx);
             (state.to.clone(), state.change)
         };
         if to != selected {
             let from = match (&to, &selected) {
-                // From wherever the mark is now, part way or at rest.
                 (Some(_), Some(_)) => {
-                    let progress = transition(progress_id(change), 1f32, settle(), window, cx);
+                    let progress = crate::motion::step(progress_id(change), 1f32, window, cx);
                     let from = blend(&state.read(cx).from, to.as_ref(), progress);
-                    // Starts from nothing rather than at rest.
-                    transition(progress_id(change + 1), 0f32, settle(), window, cx);
+                    crate::motion::step(progress_id(change + 1), 0f32, window, cx);
                     from
                 }
-                // A mark that appears or goes does so at once.
                 _ => Vec::new(),
             };
             state.update(cx, |state, _| {
@@ -342,7 +213,7 @@ impl Glide {
         }
         let (weights, at_rest) = {
             let change = state.read(cx).change;
-            let progress = transition(progress_id(change), 1f32, settle(), window, cx);
+            let progress = crate::motion::step(progress_id(change), 1f32, window, cx);
             let state = state.read(cx);
             (
                 blend(&state.from, state.to.as_ref(), progress),
@@ -358,7 +229,6 @@ impl Glide {
         }
     }
 
-    /// Records where item `key` is placed this frame.
     pub(crate) fn measure<E: ParentElement>(&self, key: SharedString, el: E) -> E {
         let places = self.places.clone();
         el.on_prepaint(move |bounds, _, _| {
@@ -366,9 +236,6 @@ impl Glide {
         })
     }
 
-    /// The mark, for the list holding the items, which must be positioned:
-    /// `place` puts it inside an item, given the item's bounds and the
-    /// list's, and `style` draws it.
     fn mark(
         &self,
         place: impl Fn(&SharedString, Bounds<Pixels>, Bounds<Pixels>) -> Bounds<Pixels> + 'static,
@@ -383,9 +250,6 @@ impl Glide {
         .into_any_element()
     }
 
-    /// The segment pill under the selected segment, for the list's first
-    /// child so the segments paint over it. `dim` matches a disabled
-    /// selected segment.
     pub(crate) fn pill(&self, dim: bool, cx: &App) -> AnyElement {
         let raised = raised_segment(cx);
         let mut pill = div()
@@ -401,9 +265,6 @@ impl Glide {
         self.mark(|_, item, _| item, style)
     }
 
-    /// A rail's selected fill under the selected row, for the first child
-    /// of the positioned element holding the rail (or rails) whose items
-    /// are placed in this glide, so the rows paint over it.
     pub(crate) fn rail(&self, cx: &App) -> AnyElement {
         let style = div()
             .rounded(cx.theme().tokens.radius.md)
@@ -414,8 +275,6 @@ impl Glide {
     }
 }
 
-/// The weights of `from`, scaled by how far the selection is from them, with
-/// `to` holding the rest.
 fn blend(
     from: &[(SharedString, f32)],
     to: Option<&SharedString>,
@@ -440,7 +299,6 @@ fn blend(
     weights
 }
 
-/// A selection mark, painted from where its items were placed this frame.
 struct Mark {
     places: Places,
     weights: Vec<(SharedString, f32)>,
@@ -449,16 +307,7 @@ struct Mark {
 }
 
 impl gpui::Element for Mark {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), ());
 
     fn request_layout(
         &mut self,
@@ -467,7 +316,6 @@ impl gpui::Element for Mark {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, ()) {
-        // Over the whole list, taking no place in it.
         let style = gpui::Style {
             position: gpui::Position::Absolute,
             inset: gpui::Edges::all(px(0.).into()),
@@ -528,7 +376,6 @@ impl gpui::Element for Mark {
     }
 }
 
-/// A selected label's colour, gliding with the selection.
 pub(crate) fn label_color(
     id: &ElementId,
     channel: &'static str,
@@ -536,16 +383,9 @@ pub(crate) fn label_color(
     window: &mut Window,
     cx: &mut App,
 ) -> Hsla {
-    transition(
-        (id.clone(), channel),
-        target,
-        Transition::new(GLIDE),
-        window,
-        cx,
-    )
+    crate::motion::step((id.clone(), channel), target, window, cx)
 }
 
-/// The key a tab keeps while it comes, stays and goes: its id.
 pub(crate) fn item_key(id: &ElementId) -> SharedString {
     id.to_string().into()
 }
@@ -591,13 +431,11 @@ impl RenderOnce for TabBar {
             (id.clone(), "tabs"),
             fold,
             keyed,
-            ROWS,
             window,
             cx,
             |key, item, window, cx| {
                 let position = positions.get(key).map(|ix| (*ix, count));
                 let mut item = item.clone();
-                // A tab on its way out is no longer the selected one.
                 item.selected &= position.is_some();
                 insets.borrow_mut().insert(
                     key.clone(),
@@ -626,7 +464,6 @@ impl RenderOnce for TabBar {
             glide.mark(
                 move |key, tab, list| {
                     let (start, end) = insets.borrow().get(key).copied().unwrap_or((pad, pad));
-                    // Bottom-aligned with the bar's hairline, which it covers.
                     Bounds::from_corners(
                         point(tab.left() + px(start), list.bottom() - px(INDICATOR)),
                         point(tab.right() - px(end), list.bottom()),
@@ -639,11 +476,13 @@ impl RenderOnce for TabBar {
                     .clone(),
             )
         });
-        let list = Tabs::new(id.clone())
-            .when_some(aria_label, |this, label| this.aria_label(label))
-            .relative()
-            .children(pill)
-            .children(rail);
+        let list = crate::kids!(
+            Tabs::new(id.clone())
+                .when_some(aria_label, |this, label| this.aria_label(label))
+                .relative(),
+            ..pill,
+            ..rail
+        );
         match form {
             Form::Underline => {
                 let list = list
@@ -660,27 +499,21 @@ impl RenderOnce for TabBar {
                     .overflow_x_scroll_area()
                     .wheel_sideways()
                     .child(tabs.followed_by(underline).render(list));
-                div()
+                crate::kids!(div()
                     .debug_selector(|| id.to_string())
                     .relative()
                     .min_w_0()
                     .max_w_full()
                     .h(px(m.bar))
-                    .min_h(px(m.bar))
-                    .when(hairline, |bar| {
-                        bar.child(
-                            div()
+                    .min_h(px(m.bar)), if hairline => div()
                                 .absolute()
                                 .left_0()
                                 .right_0()
                                 .bottom_0()
                                 .h(px(1.))
-                                .bg(cx.theme().border),
-                        )
-                    })
-                    .child(viewport)
-                    .refine_style(&style)
-                    .into_any_element()
+                                .bg(cx.theme().border), viewport)
+                .refine_style(&style)
+                .into_any_element()
             }
             Form::Segmented => {
                 let list = tabs.render(segment_list(list));
@@ -703,7 +536,6 @@ impl RenderOnce for TabBar {
     }
 }
 
-/// The space between an underline bar's tabs.
 const UNDERLINE_GAP: f32 = 4.;
 
 #[allow(clippy::too_many_arguments)]
@@ -730,7 +562,6 @@ fn render_item(
         on_click,
         context_menu,
     } = item;
-    // A rail reads as a list: its labels are body text, its icons muted.
     let (fg, icon_fg) = {
         let theme = cx.theme();
         match form {
@@ -739,8 +570,6 @@ fn render_item(
             _ => (theme.muted_foreground, theme.muted_foreground),
         }
     };
-    // A rail's rows glide their own hover fill; a bar's tab lifts its label
-    // and fills under the pointer, both gliding.
     let (hovered, on_hover) = crate::motion::hovered((id.clone(), "hover"), window, cx);
     let lit = hovered && !selected && form != Form::Rail;
     let fg = label_color(
@@ -763,21 +592,13 @@ fn render_item(
     let trailing = trailing
         .filter(|_| !icon_only)
         .map(|build| build(window, cx));
-    // gpui-base's Tab takes no focus of its own; a `tab_index` tab stop's
-    // handle is GPUI's, leaving only `focus_visible`, which switches at once,
-    // to show the keyboard's focus. The tab tracks this handle instead, and
-    // the ring fades in and out over it (`motion::focus_ring`).
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let theme = cx.theme();
     let accessible = match tally {
-        Some(tally) => crate::tr!("tabs.with_count", label = label.clone(), count = tally)
-            .into_owned()
-            .into(),
+        Some(tally) => crate::tr_s!("tabs.with_count", label = label.clone(), count = tally).into(),
         None => label.clone(),
     };
     let gap = px(if compact { 8. } else { 6. });
-    // The item id doubles as its debug selector, so a test finds a tab by the
-    // id its call site gave it.
     let selector = id.to_string();
     let tab = Tab::new(id.clone())
         .debug_selector(move || selector)
@@ -788,7 +609,6 @@ fn render_item(
         .cursor_pointer()
         .gap(gap);
     let has_trailing = trailing.is_some();
-    // The surface goes on first, so its fill lies under the content.
     let tab = if has_trailing {
         tab
     } else {
@@ -836,9 +656,7 @@ fn render_item(
                 )
             })
         })
-        .when(icon_only, |this| {
-            this.with_tooltip(move |_, _| Tooltip::new(label.clone()))
-        })
+        .when(icon_only, |this| this.with_text_tooltip(label))
         .when_some(on_click, |tab, handler| {
             tab.on_click(move |event, window, cx| handler(event, window, cx))
         });
@@ -853,33 +671,31 @@ fn render_item(
         };
         return crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx).into_any_element();
     };
-    // The trailing control shares the tab's surface but sits beside the tab,
-    // outside its click, focus and accessible name.
-    let row = surface(
-        div().id((id, "surface")).text_color(fg),
-        form,
-        selected,
-        hover_fill,
-        compact,
-        icon_only,
-        true,
-        m,
-        cx,
-    )
-    .when(form != Form::Rail, |row| {
-        row.on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
-    })
-    .child({
-        let mut tab = tab
-            .h_full()
-            .rounded(surface_radius(form, cx))
-            .when(form == Form::Rail, |tab| {
-                tab.flex_1().min_w_0().justify_start()
-            });
-        let corners = tab.style().corner_radii.clone();
-        crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
-    })
-    .child(div().flex_none().flex().items_center().child(trailing));
+    let row = crate::kids!(
+        surface(
+            div().id((id, "surface")).text_color(fg),
+            form,
+            selected,
+            hover_fill,
+            compact,
+            icon_only,
+            true,
+            m,
+            cx,
+        )
+        .when(form != Form::Rail, |row| {
+            row.on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
+        }),
+        {
+            let mut tab = tab
+                .h_full()
+                .rounded(surface_radius(form, cx))
+                .when(form == Form::Rail, |tab| tab.grow_min().justify_start());
+            let corners = tab.style().corner_radii.clone();
+            crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
+        },
+        div().flex_none().flex().items_center().child(trailing)
+    );
     let row = glide.measure(key.clone(), row);
     match context_menu {
         Some(builder) => row
@@ -889,8 +705,6 @@ fn render_item(
     }
 }
 
-/// The visible surface of one tab: the tab itself, or the row holding the tab
-/// and its trailing control.
 #[allow(clippy::too_many_arguments)]
 fn surface<E: Styled + InteractiveElement + ParentElement + FluentBuilder>(
     el: E,
@@ -911,14 +725,10 @@ fn surface<E: Styled + InteractiveElement + ParentElement + FluentBuilder>(
         .flex_none()
         .text_body(compact, cx);
     match form {
-        // Only a rail may change weight with selection: its labels do not
-        // share a line.
         Form::Rail => material::selectable_row_under_mark(el, selected, compact, cx)
             .when(selected, |this| this.font_medium())
             .when(icon_only, |this| this.w(px(m.item)).px_0().justify_center())
             .when(!icon_only, |this| this.w_full().justify_start()),
-        // Weight does not change with selection on a horizontal bar: a bolder
-        // selected label would widen its tab and shift its neighbours.
         Form::Underline | Form::Segmented => el
             .font_medium()
             .gap(px(if compact { 8. } else { 6. }))
@@ -947,20 +757,13 @@ fn surface_radius(form: Form, cx: &App) -> Pixels {
     }
 }
 
-/// The track's padding around its segments.
 const TRACK_INSET: f32 = 2.;
-
-/// The space between a track's segments.
 const SEGMENT_GAP: f32 = 2.;
 
-/// A segment's corners sit concentric inside the track's.
 fn segment_radius(cx: &App) -> Pixels {
     material::radius_input(cx) - px(TRACK_INSET)
 }
 
-/// The list of segments of a [`TabBar::segmented`] or a
-/// [`ChoiceGroup`](super::choice::ChoiceGroup), for [`segmented_track`]: a
-/// pill track whose segments divide the width it is given.
 pub(crate) fn segment_list<E: Styled>(list: E) -> E {
     list.flex()
         .items_center()
@@ -971,9 +774,6 @@ pub(crate) fn segment_list<E: Styled>(list: E) -> E {
         .p(px(TRACK_INSET))
 }
 
-/// The viewport of a [`segment_list`]: the pill track itself, which stays where it is
-/// while its segments scroll sideways once they no longer fit, under a mouse wheel too,
-/// fading into the track at an edge with more past it.
 pub(crate) fn segmented_track(
     id: impl Into<ElementId>,
     list: impl IntoElement,
@@ -997,17 +797,11 @@ pub(crate) fn segmented_track(
         .child(list)
 }
 
-/// The selected segment's pill.
 fn raised_segment(cx: &App) -> Hsla {
     let theme = cx.theme();
-    // The popover surface is the lightest plane in the light theme but
-    // matches the track in the dark one, where the pill is lifted with the
-    // foreground instead.
     theme.by_mode(theme.popover, theme.foreground.opacity(0.12))
 }
 
-/// One segment's surface: `hover_fill` over the track, under the track's
-/// gliding [`Glide::pill`].
 pub(crate) fn segment<E: Styled>(el: E, hover_fill: Hsla, compact: bool, cx: &App) -> E {
     el.relative()
         .h(px(segment_height(compact)))

@@ -1,5 +1,3 @@
-//! GPUI-free infrastructure services shared by the tcode application layers.
-
 pub mod acp_registry;
 pub mod azure;
 pub mod bitbucket;

@@ -1,5 +1,4 @@
 use super::*;
-
 impl TerminalDrawer {
     pub(super) fn render_tab_strip(
         &self,
@@ -13,9 +12,8 @@ impl TerminalDrawer {
             .hairline(false)
             .compact(compact)
             .label_max_w(px(160.))
-            .aria_label(crate::tr!("terminal.tabs"))
-            .flex_1()
-            .min_w_0()
+            .aria_label(t!("tabs"))
+            .grow_min()
             .mb(px(-1.));
         for (id, label, _, bell) in tabs {
             let id = *id;
@@ -37,17 +35,9 @@ impl TerminalDrawer {
                         let bell = *bell;
                         move |window, cx| {
                             let drawer = drawer.clone();
-                            h_flex()
-                                // A bell's dot folds in before the close button,
-                                // and away once the terminal is answered.
-                                .children(
-                                    crate::motion::shown(
-                                        ("terminal-bell", id),
-                                        bell.then_some(()),
-                                        SHOW,
-                                        window,
-                                        cx,
-                                    )
+                            kids!(
+                                h_flex(),
+                                ..crate::motion::shown_if(("terminal-bell", id), bell, window, cx,)
                                     .map(|shown| {
                                         shown.fold_across(
                                             div()
@@ -57,30 +47,24 @@ impl TerminalDrawer {
                                                 .child("●"),
                                         )
                                     }),
-                                )
-                                .child(
-                                    Button::new(("terminal-tab-close", close_id))
-                                        .ghost()
-                                        .compact()
-                                        .xsmall()
-                                        .icon(
-                                            Icon::new(IconName::Close)
-                                                .text_color(cx.theme().muted_foreground),
-                                        )
-                                        .tooltip(crate::tr!("terminal.close_tab"))
-                                        .on_click(move |_, _, cx| {
-                                            _ = drawer.update(cx, |this, cx| {
-                                                this.workspace_store.update(cx, |store, cx| {
-                                                    store.close_terminal_for(
-                                                        this.session_id.clone().unwrap_or_default(),
-                                                        close_id,
-                                                        cx,
-                                                    )
-                                                });
+                                Button::new(("terminal-tab-close", close_id))
+                                    .ghost_compact()
+                                    .xsmall()
+                                    .icon(crate::muted_icon(IconName::Close, cx))
+                                    .tooltip(t!("close_tab"))
+                                    .on_click(move |_, _, cx| {
+                                        _ = drawer.update(cx, |this, cx| {
+                                            this.workspace_store.update(cx, |store, cx| {
+                                                store.close_terminal_for(
+                                                    this.session_id.clone().unwrap_or_default(),
+                                                    close_id,
+                                                    cx,
+                                                )
                                             });
-                                        }),
-                                )
-                                .into_any_element()
+                                        });
+                                    })
+                            )
+                            .into_any_element()
                         }
                     })
                     .context_menu({
@@ -90,26 +74,20 @@ impl TerminalDrawer {
                             .session_status_for(self.session_id.as_deref(), cx)
                             .is_some_and(|status| status.terminal_split_available);
                         move |menu, _, _| {
-                            let item = |kind| Box::new(TerminalTabMenu { id, kind });
-                            menu.menu(
-                                crate::tr!("terminal.restart").into_owned(),
-                                item(TerminalTabMenuKind::Restart),
-                            )
-                            .menu_with_enable(
-                                crate::tr!("terminal.split_horizontal").into_owned(),
-                                item(TerminalTabMenuKind::SplitHorizontal),
-                                can_split,
-                            )
-                            .menu_with_enable(
-                                crate::tr!("terminal.split_vertical").into_owned(),
-                                item(TerminalTabMenuKind::SplitVertical),
-                                can_split,
-                            )
-                            .separator()
-                            .menu(
-                                crate::tr!("terminal.close_tab").into_owned(),
-                                item(TerminalTabMenuKind::Close),
-                            )
+                            let item = |kind| TerminalTabMenu { id, kind };
+                            menu.menu(ts!("restart"), item(TerminalTabMenuKind::Restart))
+                                .menu_with_enable(
+                                    ts!("split_horizontal"),
+                                    item(TerminalTabMenuKind::SplitHorizontal),
+                                    can_split,
+                                )
+                                .menu_with_enable(
+                                    ts!("split_vertical"),
+                                    item(TerminalTabMenuKind::SplitVertical),
+                                    can_split,
+                                )
+                                .separator()
+                                .menu(ts!("close_tab"), item(TerminalTabMenuKind::Close))
                         }
                     }),
             );
@@ -139,13 +117,10 @@ impl TerminalDrawer {
         let active_exited = tabs
             .iter()
             .any(|(id, _, exited, _)| Some(*id) == active_id && *exited);
-        // A compact page gives the drawer one toolbar row on the page inset:
-        // the tab strip, a new-terminal target, and everything else in an
-        // overflow menu rather than five dense controls fighting for 393pt.
         let new_tooltip = if at_limit {
-            crate::tr!("terminal.max_reached", count = MAX_TERMINALS_PER_SESSION)
+            t!("max_reached", count = MAX_TERMINALS_PER_SESSION)
         } else {
-            crate::tr!("terminal.new")
+            t!("new")
         };
         let mut header = material::bar_divider_below(
             material::bar("terminal-toolbar", material::Bar::Toolbar, compact, cx),
@@ -153,14 +128,9 @@ impl TerminalDrawer {
         )
         .child(tab_strip);
         if compact {
-            header = header
-                .child(
-                    material::toolbar_icon_button(
-                        "terminal-new",
-                        IconName::Plus,
-                        new_tooltip,
-                        true,
-                    )
+            header = kids!(
+                header,
+                material::toolbar_icon_button("terminal-new", IconName::Plus, new_tooltip, true,)
                     .flex_none()
                     .disabled(at_limit)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -168,57 +138,42 @@ impl TerminalDrawer {
                             store.new_terminal_for(this.session_id.clone().unwrap_or_default())
                         });
                     })),
+                material::toolbar_icon_button(
+                    "terminal-overflow",
+                    IconName::Ellipsis,
+                    tr!("mobile.more_actions"),
+                    true,
                 )
-                .child(
-                    material::toolbar_icon_button(
-                        "terminal-overflow",
-                        IconName::Ellipsis,
-                        crate::tr!("mobile.more_actions"),
-                        true,
+                .flex_none()
+                .dropdown_menu(move |menu, _, _| {
+                    menu.menu_with_enable(
+                        ts!("split_horizontal"),
+                        TerminalOverflow::SplitHorizontal,
+                        can_split,
                     )
-                    .flex_none()
-                    .dropdown_menu(move |menu, _, _| {
-                        menu.menu_with_enable(
-                            crate::tr!("terminal.split_horizontal").into_owned(),
-                            Box::new(TerminalOverflow::SplitHorizontal),
-                            can_split,
-                        )
-                        .menu_with_enable(
-                            crate::tr!("terminal.split_vertical").into_owned(),
-                            Box::new(TerminalOverflow::SplitVertical),
-                            can_split,
-                        )
-                        .menu_with_enable(
-                            crate::tr!("terminal.restart").into_owned(),
-                            Box::new(TerminalOverflow::Restart),
-                            active_exited,
-                        )
-                        .separator()
-                        .menu(
-                            crate::tr!("terminal.close").into_owned(),
-                            Box::new(TerminalOverflow::Close),
-                        )
-                    }),
-                );
+                    .menu_with_enable(
+                        ts!("split_vertical"),
+                        TerminalOverflow::SplitVertical,
+                        can_split,
+                    )
+                    .menu_with_enable(ts!("restart"), TerminalOverflow::Restart, active_exited)
+                    .separator()
+                    .menu(ts!("close"), TerminalOverflow::Close)
+                })
+            );
         } else {
             let gap = cx.theme().tokens.spacing.xs;
-            let restart = crate::motion::shown(
-                "terminal-restart-shown",
-                active_exited.then_some(()),
-                SHOW,
-                window,
-                cx,
-            );
-            header = header
-                .when_some(restart, |this, shown| {
+            let restart =
+                crate::motion::shown_if("terminal-restart-shown", active_exited, window, cx);
+            header = kids!(
+                header.when_some(restart, |this, shown| {
                     this.child(
                         shown.fold_across_gap(
                             gap,
                             Button::new("terminal-restart")
                                 .flex_none()
-                                .ghost()
-                                .small()
-                                .label(crate::tr!("terminal.restart"))
+                                .ghost_sm()
+                                .label(t!("restart"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.workspace_store.update(cx, |store, _cx| {
                                         store.restart_terminal_for(
@@ -228,75 +183,62 @@ impl TerminalDrawer {
                                 })),
                         ),
                     )
-                })
-                .child(
-                    Button::new("terminal-split-horizontal")
-                        .flex_none()
-                        .ghost()
-                        .small()
-                        .compact()
-                        .label("↔")
-                        .disabled(!can_split)
-                        .tooltip(crate::tr!("terminal.split_horizontal"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace_store.update(cx, |store, _cx| {
-                                store.split_terminal_for(
-                                    this.session_id.clone().unwrap_or_default(),
-                                    TerminalSplitDirection::Horizontal,
-                                )
-                            });
-                        })),
-                )
-                .child(
-                    Button::new("terminal-split-vertical")
-                        .flex_none()
-                        .ghost()
-                        .small()
-                        .compact()
-                        .label("↕")
-                        .disabled(!can_split)
-                        .tooltip(crate::tr!("terminal.split_vertical"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace_store.update(cx, |store, _cx| {
-                                store.split_terminal_for(
-                                    this.session_id.clone().unwrap_or_default(),
-                                    TerminalSplitDirection::Vertical,
-                                )
-                            });
-                        })),
-                )
-                .child(
-                    Button::new("terminal-new")
-                        .flex_none()
-                        .ghost()
-                        .small()
-                        .compact()
-                        .label("+")
-                        .disabled(at_limit)
-                        .tooltip(new_tooltip)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace_store.update(cx, |store, _cx| {
-                                store.new_terminal_for(this.session_id.clone().unwrap_or_default())
-                            });
-                        })),
-                )
-                .child(
-                    material::toolbar_icon_button(
-                        "terminal-close-drawer",
-                        IconName::Close,
-                        crate::tr!("terminal.close"),
-                        false,
-                    )
+                }),
+                Button::new("terminal-split-horizontal")
                     .flex_none()
+                    .ghost_sm_compact()
+                    .label("↔")
+                    .disabled(!can_split)
+                    .tooltip(t!("split_horizontal"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace_store.update(cx, |store, cx| {
-                            store.close_terminal_panel_for(
+                        this.workspace_store.update(cx, |store, _cx| {
+                            store.split_terminal_for(
                                 this.session_id.clone().unwrap_or_default(),
-                                cx,
+                                TerminalSplitDirection::Horizontal,
                             )
                         });
                     })),
-                );
+                Button::new("terminal-split-vertical")
+                    .flex_none()
+                    .ghost_sm_compact()
+                    .label("↕")
+                    .disabled(!can_split)
+                    .tooltip(t!("split_vertical"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace_store.update(cx, |store, _cx| {
+                            store.split_terminal_for(
+                                this.session_id.clone().unwrap_or_default(),
+                                TerminalSplitDirection::Vertical,
+                            )
+                        });
+                    })),
+                Button::new("terminal-new")
+                    .flex_none()
+                    .ghost_sm_compact()
+                    .label("+")
+                    .disabled(at_limit)
+                    .tooltip(new_tooltip)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace_store.update(cx, |store, _cx| {
+                            store.new_terminal_for(this.session_id.clone().unwrap_or_default())
+                        });
+                    })),
+                material::toolbar_icon_button(
+                    "terminal-close-drawer",
+                    IconName::Close,
+                    t!("close"),
+                    false,
+                )
+                .flex_none()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.workspace_store.update(cx, |store, cx| {
+                        store.close_terminal_panel_for(
+                            this.session_id.clone().unwrap_or_default(),
+                            cx,
+                        )
+                    });
+                }))
+            );
         }
         header
     }

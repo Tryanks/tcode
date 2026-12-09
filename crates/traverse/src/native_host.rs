@@ -1,6 +1,3 @@
-//! Native implementation of the transport-agnostic client host contract,
-//! shared by the desktop, iOS and Android bootstraps.
-
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -23,8 +20,31 @@ type FilePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedFile>, Device
 type EditorOpener = dyn Fn(&Path) -> Result<(), String>;
 type MulticastLock = dyn Fn(bool) + Send + Sync;
 
-/// Native clients share hosts.json, mobile.json, device.json, pairing, and
-/// transport policy.
+macro_rules! with_setters {
+    ($($fn:ident ($arg:ident: $ty:ty) => $field:ident = $val:expr;)*) => {
+        $(
+            pub fn $fn(mut self, $arg: $ty) -> Self {
+                self.$field = Some($val);
+                self
+            }
+        )*
+    };
+}
+
+macro_rules! option_caps {
+    ($($sup:ident => $pick:ident -> $ret:ty : $field:ident;)*) => {
+        $(
+            fn $sup(&self) -> bool { self.$field.is_some() }
+            fn $pick(&self) -> HostFuture<'_, $ret> {
+                self.$field.as_ref().map_or_else(
+                    || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
+                    |f| f(),
+                )
+            }
+        )*
+    };
+}
+
 pub struct NativeClientHost {
     speech: Option<std::rc::Rc<dyn tcode_client::speech::SpeechRecognizer>>,
     words: Option<std::rc::Rc<dyn tcode_client::words::WordSegmenter>>,
@@ -42,8 +62,6 @@ pub struct NativeClientHost {
 }
 
 impl NativeClientHost {
-    /// The platform starts as this operating system's description; mobile
-    /// bootstraps replace it with [`NativeClientHost::with_platform`].
     pub fn new(data_dir: PathBuf, device_name: impl Into<String>) -> Self {
         Self {
             speech: None,
@@ -62,7 +80,6 @@ impl NativeClientHost {
         }
     }
 
-    /// The device's Traverse identity, carrying the current name and platform.
     fn device(&self) -> Result<DeviceIdentity, FileFailure> {
         let device = self
             .device
@@ -83,135 +100,46 @@ impl NativeClientHost {
         Ok(device)
     }
 
-    /// The platform saw connectivity change or the app return to the
-    /// foreground: rebind the device endpoint's paths and probe every live
-    /// transport now. Before the first connection there is nothing to
-    /// notify, so the identity is not loaded for this.
     pub fn network_changed(&self) {
         if let Some(Ok(device)) = self.device.get() {
             device.network_changed();
         }
     }
 
-    /// The saved machines changed: the device endpoint, if it is up, follows
-    /// their Traverse instances.
     fn hosts_changed(&self) {
         if let Some(Ok(device)) = self.device.get() {
             device.hosts_changed();
         }
     }
 
-    /// Operating system name and version reported to hosts, e.g. `Android 15`.
-    pub fn with_platform(mut self, platform: impl Into<String>) -> Self {
-        self.platform = Some(platform.into());
-        self
-    }
-
-    pub fn with_qr_scanner(
-        mut self,
-        scanner: impl Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>> + 'static,
-    ) -> Self {
-        self.qr_scanner = Some(Box::new(scanner));
-        self
-    }
-
-    /// Segment words with `segmenter` instead of what the client finds on
-    /// its own.
-    pub fn with_word_segmenter(
-        mut self,
-        segmenter: impl tcode_client::words::WordSegmenter + 'static,
-    ) -> Self {
-        self.words = Some(std::rc::Rc::new(segmenter));
-        self
-    }
-
-    pub fn with_speech_recognizer(
-        mut self,
-        recognizer: impl tcode_client::speech::SpeechRecognizer + 'static,
-    ) -> Self {
-        self.speech = Some(std::rc::Rc::new(recognizer));
-        self
-    }
-
-    /// The platform's own media picker; see [`ClientHost::pick_images`].
-    pub fn with_image_picker(
-        mut self,
-        picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static,
-    ) -> Self {
-        self.image_picker = Some(Box::new(picker));
-        self
-    }
-
-    /// The platform's own file picker; see [`ClientHost::pick_files`].
-    pub fn with_file_picker(
-        mut self,
-        picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static,
-    ) -> Self {
-        self.file_picker = Some(Box::new(picker));
-        self
-    }
-
-    /// Held around every DNS-SD browse: Android delivers multicast to an
-    /// app only while it holds the Wi-Fi multicast lock. Called from the
-    /// transport's threads.
-    pub fn with_multicast_lock(mut self, lock: impl Fn(bool) + Send + Sync + 'static) -> Self {
-        self.multicast_lock = Some(Arc::new(lock));
-        self
-    }
-
-    /// Browse DNS-SD through the platform instead of a socket of our own;
-    /// iOS reserves raw multicast for entitled apps.
-    pub fn with_system_browser(mut self, browser: Arc<SystemBrowser>) -> Self {
-        self.system_browser = Some(browser);
-        self
-    }
-
-    /// Supply the external-editor launcher. It is injected because launching a
-    /// process belongs to the composition root that already owns the process
-    /// helpers, not to this transport crate.
-    pub fn with_editor_opener(
-        mut self,
-        open: impl Fn(&Path) -> Result<(), String> + 'static,
-    ) -> Self {
-        self.editor = Some(Box::new(open));
-        self
-    }
-
-    /// Supply the editor that opens paired machines' directories; see
-    /// [`ClientHost::machine_editor`]. Injected for the same reason as
-    /// [`Self::with_editor_opener`].
-    pub fn with_machine_editor(
-        mut self,
-        editor: impl tcode_client::host::MachineEditor + 'static,
-    ) -> Self {
-        self.machine_editor = Some(std::rc::Rc::new(editor));
-        self
+    with_setters! {
+        with_platform(platform: impl Into<String>) => platform = platform.into();
+        with_qr_scanner(scanner: impl Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>> + 'static) => qr_scanner = Box::new(scanner);
+        with_word_segmenter(segmenter: impl tcode_client::words::WordSegmenter + 'static) => words = std::rc::Rc::new(segmenter);
+        with_speech_recognizer(recognizer: impl tcode_client::speech::SpeechRecognizer + 'static) => speech = std::rc::Rc::new(recognizer);
+        with_image_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => image_picker = Box::new(picker);
+        with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
+        with_multicast_lock(lock: impl Fn(bool) + Send + Sync + 'static) => multicast_lock = Arc::new(lock);
+        with_system_browser(browser: Arc<SystemBrowser>) => system_browser = browser;
+        with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
+        with_machine_editor(editor: impl tcode_client::host::MachineEditor + 'static) => machine_editor = std::rc::Rc::new(editor);
     }
 
     fn prefs_path(&self) -> PathBuf {
         self.data_dir.join(PREFS_FILE)
     }
 
-    /// The saved preferences; a missing file is none.
     fn prefs(&self) -> Result<serde_json::Value, FileFailure> {
-        let read = match fs::read(self.prefs_path()) {
-            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
-                .map_err(io::Error::other)
-                .and_then(|value| {
-                    if value.is_object() {
-                        Ok(value)
-                    } else {
-                        Err(io::Error::new(io::ErrorKind::InvalidData, "not an object"))
-                    }
-                }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({})),
-            Err(error) => Err(error),
-        };
-        read.map_err(|error| FileFailure::new(PREFS_FILE, error))
+        crate::identity::read_json_if_present::<serde_json::Value>(&self.prefs_path())
+            .and_then(|value| match value {
+                Some(v) if !v.is_object() => {
+                    Err(io::Error::new(io::ErrorKind::InvalidData, "not an object"))
+                }
+                v => Ok(v.unwrap_or_else(|| serde_json::json!({}))),
+            })
+            .map_err(|error| FileFailure::new(PREFS_FILE, error))
     }
 
-    /// Change the saved preferences. A file that cannot be read is left as
-    /// it is rather than replaced by the change alone.
     fn update_prefs(&self, update: impl FnOnce(&mut serde_json::Value)) -> Result<(), FileFailure> {
         let mut prefs = self.prefs()?;
         update(&mut prefs);
@@ -219,6 +147,12 @@ impl NativeClientHost {
             .map_err(io::Error::other)
             .and_then(|bytes| write_private(&self.data_dir, &self.prefs_path(), &bytes))
             .map_err(|error| FileFailure::new(PREFS_FILE, error))
+    }
+
+    fn finish_hosts(&self, res: io::Result<()>) -> Result<(), FileFailure> {
+        let out = res.map_err(|error| FileFailure::new(HOSTS_FILE, error));
+        self.hosts_changed();
+        out
     }
 }
 
@@ -234,8 +168,6 @@ impl ClientHost for NativeClientHost {
         self.words.clone().or_else(tcode_client::words::system)
     }
 
-    /// The default name while the preferences cannot be read; the window
-    /// reports that file.
     fn device_name(&self) -> String {
         self.load_preferences()
             .ok()
@@ -244,8 +176,6 @@ impl ClientHost for NativeClientHost {
             .unwrap_or_else(|| self.default_device_name.clone())
     }
 
-    /// The device's `EndpointId`; the machine authenticates it on every
-    /// connection.
     fn device_id(&self) -> Result<String, FileFailure> {
         self.device().map(|device| device.endpoint_id().to_string())
     }
@@ -254,9 +184,6 @@ impl ClientHost for NativeClientHost {
         self.platform.clone()
     }
 
-    /// The whole record: a value of the wrong kind, or one this build does
-    /// not know, makes it unreadable. Keys it has no field for are left to
-    /// whoever wrote them.
     fn load_preferences(&self) -> Result<ClientPreferences, FileFailure> {
         serde_json::from_value(self.prefs()?).map_err(|error| FileFailure::new(PREFS_FILE, error))
     }
@@ -281,12 +208,7 @@ impl ClientHost for NativeClientHost {
     }
 
     fn outbox_storage(&self, host_id: &str) -> Option<Arc<dyn tcode_client::outbox::Storage>> {
-        // Host IDs are opaque; encoding their bytes prevents path traversal.
-        let name: String = host_id
-            .as_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let name = crate::identity::encode_hex(host_id.as_bytes());
         Some(Arc::new(FileOutbox {
             data_dir: self.data_dir.clone(),
             name: format!("outbox-{name}.json"),
@@ -299,10 +221,7 @@ impl ClientHost for NativeClientHost {
     }
 
     fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), FileFailure> {
-        let saved = crate::hosts::save_hosts(&self.data_dir, hosts)
-            .map_err(|error| FileFailure::new(HOSTS_FILE, error));
-        self.hosts_changed();
-        saved
+        self.finish_hosts(crate::hosts::save_hosts(&self.data_dir, hosts))
     }
 
     fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
@@ -310,21 +229,15 @@ impl ClientHost for NativeClientHost {
     }
 
     fn remember_host(&self, host: PairedHost) -> Result<(), FileFailure> {
-        let saved = crate::hosts::update_hosts(&self.data_dir, |hosts| {
+        self.finish_hosts(crate::hosts::update_hosts(&self.data_dir, |hosts| {
             tcode_client::pairing::remember_host(hosts, host);
-        })
-        .map_err(|error| FileFailure::new(HOSTS_FILE, error));
-        self.hosts_changed();
-        saved
+        }))
     }
 
     fn remove_host(&self, host_id: &str) -> Result<(), FileFailure> {
-        let removed = crate::hosts::update_hosts(&self.data_dir, |hosts| {
+        self.finish_hosts(crate::hosts::update_hosts(&self.data_dir, |hosts| {
             hosts.retain(|host| host.host_id != host_id);
-        })
-        .map_err(|error| FileFailure::new(HOSTS_FILE, error));
-        self.hosts_changed();
-        removed
+        }))
     }
 
     fn stamp_connected(&self, host_id: &str, timestamp: u64) {
@@ -348,7 +261,6 @@ impl ClientHost for NativeClientHost {
             .map_err(|error| FileFailure::new(crate::identity::HOST_FILE, error))
     }
 
-    /// None while mobile.json cannot be read; the window reports that file.
     fn last_host_id(&self) -> Option<String> {
         self.prefs()
             .ok()?
@@ -369,8 +281,6 @@ impl ClientHost for NativeClientHost {
         }
     }
 
-    /// Pairing runs on the Traverse runtime; the UI executor only awaits the
-    /// result.
     fn pair(
         &self,
         invite: PairInvite,
@@ -404,8 +314,6 @@ impl ClientHost for NativeClientHost {
         match self.device() {
             Ok(device) => crate::connect(host, &device),
             Err(error) => {
-                // A link that reports itself offline instead of a panic in
-                // the shell; the profile directory is the thing to fix.
                 log::error!("{error}");
                 let (to_host, _) = async_channel::unbounded();
                 let (_, from_host) = async_channel::unbounded();
@@ -424,41 +332,13 @@ impl ClientHost for NativeClientHost {
         }
     }
 
-    fn supports_qr(&self) -> bool {
-        self.qr_scanner.is_some()
-    }
-
-    fn scan_qr(&self) -> HostFuture<'_, Result<Option<String>, DeviceFailure>> {
-        self.qr_scanner.as_ref().map_or_else(
-            || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
-            |scanner| scanner(),
-        )
-    }
-
-    fn supports_image_picker(&self) -> bool {
-        self.image_picker.is_some()
-    }
-
-    fn pick_images(&self) -> HostFuture<'_, Result<Vec<PickedFile>, DeviceFailure>> {
-        self.image_picker.as_ref().map_or_else(
-            || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
-            |picker| picker(),
-        )
-    }
-
-    fn supports_file_picker(&self) -> bool {
-        self.file_picker.is_some()
-    }
-
-    fn pick_files(&self) -> HostFuture<'_, Result<Vec<PickedFile>, DeviceFailure>> {
-        self.file_picker.as_ref().map_or_else(
-            || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
-            |picker| picker(),
-        )
+    option_caps! {
+        supports_qr => scan_qr -> Result<Option<String>, DeviceFailure> : qr_scanner;
+        supports_image_picker => pick_images -> Result<Vec<PickedFile>, DeviceFailure> : image_picker;
+        supports_file_picker => pick_files -> Result<Vec<PickedFile>, DeviceFailure> : file_picker;
     }
 }
 
-/// This machine's name, shared by desktop, headless, and native-client defaults.
 pub fn default_device_name() -> String {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(resolve_default_device_name).clone()
@@ -491,9 +371,6 @@ fn resolve_device_name(
         .unwrap_or_else(|| "Tcode".into())
 }
 
-/// This operating system's name and version, e.g. `macOS 26.0`,
-/// `Windows 10.0.26100` or an `/etc/os-release` pretty name. `None` where the
-/// platform bootstrap supplies it instead.
 pub fn default_device_platform() -> Option<String> {
     static PLATFORM: OnceLock<Option<String>> = OnceLock::new();
     PLATFORM
@@ -644,7 +521,6 @@ fn system_host_name() -> Option<String> {
     None
 }
 
-/// Replace `path` in `data_dir` whole, as the other files of the profile are.
 fn write_private(data_dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(data_dir)?;
     crate::identity::write_private(path, bytes)
@@ -657,13 +533,9 @@ struct FileOutbox {
 
 impl tcode_client::outbox::Storage for FileOutbox {
     fn load(&self) -> Result<Vec<tcode_client::outbox::Entry>, tcode_protocol::ProtocolError> {
-        match fs::read(self.data_dir.join(&self.name)) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(tcode_client::outbox::storage_error)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(tcode_client::outbox::storage_error(error)),
-        }
+        crate::identity::read_json_if_present(&self.data_dir.join(&self.name))
+            .map(Option::unwrap_or_default)
+            .map_err(tcode_client::outbox::storage_error)
     }
     fn save(
         &self,
@@ -774,11 +646,6 @@ mod tests {
         assert_eq!(fs::read(dir.0.join("mobile.json")).unwrap(), damaged);
     }
 
-    /// Every appearance and sidebar layout a release wrote to mobile.json is
-    /// read: v0.1.51 wrote "light", "dark" or null, v0.4.0 also "system"
-    /// and the layouts "flat" and "grouped". A value this build does not
-    /// know, or one of the wrong kind, makes the record unreadable, and a
-    /// save neither replaces nor nulls it.
     #[test]
     fn preferences_releases_wrote_are_read_and_others_are_kept_unread() {
         for (written, appearance, layout) in [
@@ -823,8 +690,6 @@ mod tests {
         }
     }
 
-    /// A hosts.json this build cannot read is reported, not shown as no
-    /// machines, and neither pairing nor forgetting writes over it.
     #[test]
     fn unreadable_saved_machines_are_reported_and_kept() {
         let dir = TestDir::new();
@@ -979,7 +844,6 @@ mod tests {
         assert_eq!(host.last_host_id().as_deref(), Some("next-host"));
         assert_eq!(host.device_name(), "Renamed");
         assert_eq!(host.device_id().unwrap(), device_id);
-        // Check the write before reopening can refresh the identity's details.
         let identity: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.0.join("device.json")).unwrap()).unwrap();
         assert_eq!(identity["v"], 1);

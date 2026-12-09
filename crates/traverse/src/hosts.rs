@@ -1,7 +1,3 @@
-//! `hosts.json`: the machines this device has paired with. Field-level
-//! updates from the UI and the transport, possibly from several app processes
-//! sharing one profile, serialize on a lock file; readers see either complete
-//! version via rename.
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -10,15 +6,9 @@ use std::{
 
 use tcode_client::pairing::{MAX_ADDRS, PairedHost, valid_host_id};
 
-/// The saved machines. A record whose id is not a Traverse machine id is
-/// left out: the previous transport's `hosts.json` named machines by UUID,
-/// and dialling one of those can never succeed.
 pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
-    let hosts: Vec<PairedHost> = match fs::read(data_dir.join("hosts.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
+    let hosts: Vec<PairedHost> =
+        crate::identity::read_json_if_present(&data_dir.join("hosts.json"))?.unwrap_or_default();
     Ok(hosts
         .into_iter()
         .filter(|host| {
@@ -31,7 +21,6 @@ pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
         .collect())
 }
 
-/// The list is read on every render, so an ignored record is reported once.
 fn warn_once(host_id: &str, name: &str) {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
@@ -58,12 +47,6 @@ pub fn update_hosts(data_dir: &Path, update: impl FnOnce(&mut Vec<PairedHost>)) 
     Ok(())
 }
 
-/// Save what a machine of group `group_id` says about the group: every
-/// member machine is kept beside the others with the group's id, and a
-/// machine that is no longer a member loses it but stays saved, since it
-/// still admits this device as one it paired. `roster` is `None` when the
-/// machine that told this device has no group any more. `local` is the
-/// machine sharing this data directory, which is never a remote machine.
 pub fn apply_roster(
     hosts: &mut Vec<PairedHost>,
     from: &str,
@@ -139,8 +122,6 @@ fn hosts_lock(data_dir: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-/// Rust's standard library has no `File::lock` on Android, where it fails
-/// with `Unsupported`; bionic has `flock(2)`, so call it there.
 #[cfg(all(target_os = "android", feature = "native"))]
 fn lock_exclusive(file: &fs::File) -> io::Result<()> {
     use std::os::fd::AsRawFd as _;
@@ -165,12 +146,8 @@ fn write_hosts(data_dir: &Path, hosts: &[PairedHost]) -> io::Result<()> {
     Ok(())
 }
 
-/// Who listens to each data directory's `hosts.json`.
 static WATCHERS: Mutex<Vec<(PathBuf, async_channel::Sender<()>)>> = Mutex::new(Vec::new());
 
-/// Wakes after every write to `data_dir`'s `hosts.json` from this process,
-/// the machine hosted here included, for as long as it is held. Writes
-/// close together wake it once.
 pub fn watch(data_dir: &Path) -> async_channel::Receiver<()> {
     let (sender, receiver) = async_channel::bounded(1);
     WATCHERS
@@ -187,7 +164,6 @@ pub(crate) fn notify(data_dir: &Path) {
 fn changed(data_dir: &Path) {
     WATCHERS.lock().unwrap().retain(|(watched, sender)| {
         if watched == data_dir {
-            // Full: a wake is already waiting to be read.
             let _ = sender.try_send(());
         }
         !sender.is_closed()

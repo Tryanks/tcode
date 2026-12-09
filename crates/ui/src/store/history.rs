@@ -2,25 +2,16 @@ use super::*;
 use tcode_core::session::{Author, MessageOrigin};
 
 pub(super) const HISTORY_WINDOW_SCREENS: f32 = 6.;
-
-/// How long the reader stays at the tail before the pages fetched above it
-/// are dropped, so a glance down and back up does not fetch them again.
 pub(super) const HISTORY_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The records of one thread's log the client holds: they stand for the
-/// cursors `from..end`. The host may merge records, and a row may hold none,
-/// so the range can be longer than the records.
 pub(super) struct HeldHistory {
     pub(super) from: u64,
     pub(super) end: u64,
     pub(super) records: Vec<StoredEvent>,
     pub(super) attribution: Attribution,
-    /// The earlier pages put in front of the window since it arrived, in the
-    /// order they were fetched, so the oldest records come from the last.
     pages: Vec<HeldPage>,
 }
 
-/// Who sent each user message the held records name.
 #[derive(Default)]
 pub(super) struct Attribution {
     pub(super) authors: HashMap<String, Option<Author>>,
@@ -47,8 +38,6 @@ impl Attribution {
                 .as_ref()
                 .map(|author| author.device_id.clone()),
         );
-        // A bubble uses the first matching record, even if later item updates
-        // carry a different author.
         self.authors
             .entry(entry_id.clone())
             .or_insert_with(|| record.author.clone());
@@ -60,10 +49,7 @@ impl Attribution {
 
 struct HeldPage {
     records: usize,
-    /// Where the window started before the page: `from` again once the page
-    /// is dropped.
     end: u64,
-    /// Fetched while the reader followed the tail, which therefore needs it.
     tail: bool,
 }
 
@@ -80,7 +66,6 @@ impl HeldHistory {
         held
     }
 
-    /// Records that continue the held cursor up to `end`.
     pub(super) fn extend(&mut self, records: Vec<StoredEvent>, end: u64) {
         for record in &records {
             self.attribution.index(record);
@@ -100,8 +85,6 @@ impl HeldHistory {
         self.rebuild_attribution();
     }
 
-    /// Put `record` where the one withheld from row `row` stands: whether
-    /// that placeholder is still held.
     fn restore_withheld(&mut self, row: u64, record: StoredEvent) -> bool {
         let Some(held) = self.records.iter_mut().find(|held| {
             matches!(
@@ -127,11 +110,6 @@ impl HeldHistory {
         self.pages.last().is_some_and(|page| !page.tail)
     }
 
-    /// Drop the pages fetched while the reader was away from the tail, back
-    /// to the last page the tail needed. What remains is a window the client
-    /// already held and showed, plus what arrived live since, so it folds as
-    /// that window did; the tail's own pages keep the prefetch satisfied, so
-    /// no page dropped here is fetched again while the reader stays there.
     pub(super) fn drop_pages_above_tail(&mut self) -> bool {
         let mut dropped = 0;
         while let Some(page) = self.pages.pop_if(|page| !page.tail) {
@@ -147,9 +125,6 @@ impl HeldHistory {
 }
 
 impl WorkspaceStore {
-    /// Read whole, through an original, the record withheld from row `row`
-    /// of `session_id`'s log for being longer than this connection's line.
-    /// Dropping the task stops the read.
     pub(crate) fn read_withheld_record(
         &self,
         session_id: String,
@@ -174,9 +149,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// Show `record`, read by [`Self::read_withheld_record`], where its
-    /// placeholder stands in `session_id`'s held log; nothing once a later
-    /// window has replaced what was held.
     pub(crate) fn restore_withheld_record(
         &mut self,
         session_id: &str,
@@ -227,9 +199,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Whether a report of the history window would change anything. One
-    /// that would not is not made: an update of the store builds every view
-    /// that reads it again.
     pub(crate) fn history_window_changes_for(
         &self,
         session_id: Option<&str>,
@@ -260,8 +229,6 @@ impl WorkspaceStore {
             && self.history_page_loadable(session_id)
     }
 
-    /// Whether the trim of pages above the tail is to be scheduled or
-    /// cancelled.
     fn history_trim_changes(thread: &ThreadReplica, following_tail: bool) -> bool {
         if following_tail {
             thread.history_trim.is_none()
@@ -274,8 +241,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Geometry is reported after layout, including the first frame on restore.
-    /// Event counts cannot predict the height of folded turns.
     pub(crate) fn update_history_window_for(
         &mut self,
         session_id: Option<&str>,
@@ -334,14 +299,10 @@ impl WorkspaceStore {
         }
     }
 
-    /// The rows the dropped pages rendered are above the reader, who follows
-    /// the tail, and the list removes them without moving what is on screen.
     fn drop_pages_above_tail(&mut self, session_id: &str) {
         let Some(thread) = self.threads.get_mut(session_id) else {
             return;
         };
-        // A page in flight continues the cursor it was asked from; the next
-        // window replaces whatever is held.
         if thread.history_task.is_some() || thread.catching_up {
             return;
         }
@@ -399,9 +360,6 @@ impl WorkspaceStore {
                     return false;
                 };
                 match result {
-                    // The log moved under the page (a rewind cut it) or a new
-                    // window replaced what it continues: that window is the
-                    // thread now, and the page is not part of it.
                     Ok(QueryResponse::SessionHistoryPage { end, .. })
                         if end != before
                             || thread.history.as_ref().map(|held| held.from) != Some(before) => {}
@@ -436,8 +394,6 @@ impl WorkspaceStore {
                 cx.notify();
                 failed
             }).unwrap_or(false);
-            // Keep the single request gate reserved while layout measures the
-            // prepended rows. The next request uses that fresh geometry.
             cx.background_executor().timer(if failed {
                 std::time::Duration::from_secs(5)
             } else {

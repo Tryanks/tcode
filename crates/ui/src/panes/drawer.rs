@@ -1,36 +1,8 @@
-//! A pane's right panel. A pane is `[conversation | panel]`: the panel holds
-//! its width beside the conversation, which takes what is left, and the seam
-//! between them is the panel's left edge. Opening and closing glide the split
-//! within a thread. A pane too narrow for both has the panel cover it, sliding
-//! in from its right edge, and an expanded panel covers the pane with the
-//! conversation still laid out at its width beneath. The panel never leaves
-//! the pane: other panes each have their own.
-//!
-//! Whether it is open, its tab and whether it is expanded are the
-//! conversation's ([`ConversationUiState`]), so a pane shows the panel exactly
-//! when its thread has it open, and the panel stays with the thread when the
-//! thread changes panes. Its width is one preference of the user's, which
-//! each pane clamps to itself. Another thread in the pane
-//! is a new scene: the panel lands in that thread's state at once, open or
-//! shut, never as if the reader had opened or closed it.
-//!
-//! gpui-base's PopoverState and Sheet are modal: a popover registers a
-//! deferred popup, which suspends the text fields' context menus and the
-//! chat's scrolling capture window-wide, and a sheet traps focus. The panel
-//! leaves the chat beside it working, so it keeps to the pane's own layout,
-//! and where it covers the chat it takes and returns the keyboard itself.
-//!
-//! [`ConversationUiState`]: crate::conversation_ui::ConversationUiState
-
+use crate::ui_prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, AppContext as _, Axis, Bounds, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, actions, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{Axis, Bounds, FocusHandle, WeakEntity, actions};
 use gpui_base::{ElementExt as _, ResizableState, h_resizable, resizable_panel};
 use tcode_core::ui::RightTab;
 
@@ -44,48 +16,25 @@ use crate::window_state::WindowState;
 
 actions!(tcode_shell, [CloseRightPanel]);
 
-/// The key context of a panel covering its pane, where Escape closes it: a
-/// docked one holds comment editors and web pages where Escape means
-/// something else.
 pub(crate) const RIGHT_PANEL_CONTEXT: &str = "RightPanel";
 
-/// How long the panel takes to slide, to grow when expanded, and to go from
-/// beside the conversation to over it.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long one tab takes to fade into the other's layer.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The panel's width until the user drags its edge.
 const RIGHT_PANEL_WIDTH: f32 = 560.;
 
-/// The panel's narrowest: the icon tabs and the panel's own controls fit in
-/// a panel's narrowest content, beside the window's caption buttons where the
-/// panel's strip holds them.
 const RIGHT_PANEL_MIN_WIDTH: f32 =
     crate::material::PANEL_CONTENT_MIN_WIDTH + crate::window_caption::RIGHT_PANEL_CAPTION_WIDTH;
 
-/// The conversation's narrowest beside the panel: a pane's own, so the panel
-/// yields rather than asking the column for more room.
 const CONVERSATION_MIN_WIDTH: f32 = crate::shell::PANE_MIN_WIDTH;
 
-/// Where the panel rests in a pane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Rest {
-    /// Beside the conversation, this wide.
     Beside(Pixels),
-    /// Over the whole pane: there is no room for both.
     Cover,
 }
 
-/// Whether a pane `pane` wide has no room for a conversation and a panel
-/// side by side.
 pub(crate) fn panel_covers(pane: Pixels) -> bool {
     pane < px(RIGHT_PANEL_MIN_WIDTH + CONVERSATION_MIN_WIDTH)
 }
 
-/// The width the user chose, `chosen`, as far as a pane `pane` wide holds it
-/// beside the conversation.
 fn beside_width(chosen: Pixels, pane: Pixels) -> Pixels {
     chosen
         .min(pane - px(CONVERSATION_MIN_WIDTH))
@@ -93,7 +42,6 @@ fn beside_width(chosen: Pixels, pane: Pixels) -> Pixels {
         .min(pane)
 }
 
-/// Where a panel the user chose `chosen` for rests in a pane `pane` wide.
 fn rest_width(chosen: Pixels, pane: Pixels) -> Rest {
     if panel_covers(pane) {
         Rest::Cover
@@ -102,79 +50,42 @@ fn rest_width(chosen: Pixels, pane: Pixels) -> Rest {
     }
 }
 
-/// What one pane keeps of its drawer. Its tabs are made as it first opens
-/// and stay for the pane's life, what they built let go once it has shut.
-///
-/// An entity of its own rather than the pane's state: the panel is laid out
-/// in the frame's prepaint, once the pane's width is known, and what it
-/// keeps from frame to frame is written there. Written into the pane, that
-/// would draw again every view that reads the pane (the threads list reads
-/// which thread it shows) on the frame after each one the pane draws.
 pub(crate) struct Drawer {
-    /// The pane it draws, whose conversation it lays out beside its panel.
     pane: WeakEntity<ThreadPanel>,
-    /// The pane's width this frame, handed by [`Split`].
     pane_width: Pixels,
     store: Entity<WorkspaceStore>,
     window_state: Entity<WindowState>,
-    /// The attachment's panel, which owns the pages this pane's shows.
     browser: Entity<PreviewPanel>,
     tabs: Option<Entity<DiffPanel>>,
-    /// The Preview tab once made, shared with the pane, which syncs its
-    /// page as the window renders without reading the drawer.
     preview: Rc<std::cell::RefCell<Option<Entity<PreviewPanel>>>>,
-    /// The thread the pane shows: another one, or the drawer taking its
-    /// content down, starts a new scene, so what is put up starts at rest.
     scene: crate::motion::Epoch,
-    /// Kept here rather than in element state: the dock draws the pane under
-    /// a new parent whenever the layout around it changes.
     motion: crate::motion::owned::Owned,
-    /// The pane's group (the conversation · the panel's room), whose handle
-    /// is the panel's left edge.
     split: Entity<ResizableState>,
-    /// The panel's room growing out of nothing as it opens, and back.
     glide: ResizeGlide,
-    /// The thread the panel showed last frame.
     subject: Option<String>,
-    /// The pane's width as last handed to the chat it holds, kept here: a
-    /// read of the chat would draw the pane again with every frame the chat
-    /// draws.
     handed_width: Option<(gpui::EntityId, Pixels)>,
-    /// The panel's room in the group last frame, while it is drawn.
     laid_out: Option<Pixels>,
-    /// Where the panel's content holds the keyboard.
     focus: FocusHandle,
-    /// What had the keyboard when the reader opened the panel, given back
-    /// when they close it from inside.
     return_to: Option<FocusHandle>,
-    /// Whether the panel was open, whether it was drawn (open or sliding
-    /// out), and whether it rested over the pane, last frame.
     open: bool,
     drawn: bool,
     covering: bool,
 }
 
-/// How the panel is drawn this frame.
 struct PanelFrame {
     tab: RightTab,
-    /// Whether it rests over the pane, where Escape closes it.
     covers: bool,
-    /// How far it is from docked to floating over the pane.
     lift: f32,
-    /// Whether it is on its way out.
     leaving: bool,
     subject: Option<String>,
 }
 
-/// Lays a pane's content out at the pane's width this frame: the drawer
-/// works out the panel's room from it before the conversation is laid out in
-/// what is left.
 pub(super) type Split = crate::width_frame::WidthFrame<Drawer>;
 
 impl Render for Drawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(pane) = self.pane.upgrade() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let host = pane.read(cx).drawer_host();
         let conversation = ThreadPanel::conversation(&pane, window, cx);
@@ -183,7 +94,6 @@ impl Render for Drawer {
 }
 
 impl Drawer {
-    /// The drawer of `pane`.
     pub(super) fn in_pane(mut self, pane: WeakEntity<ThreadPanel>) -> Self {
         self.pane = pane;
         self
@@ -193,7 +103,6 @@ impl Drawer {
         self.pane_width = width;
     }
 
-    /// Where the drawer keeps its Preview tab once made.
     pub(super) fn preview(&self) -> Rc<std::cell::RefCell<Option<Entity<PreviewPanel>>>> {
         self.preview.clone()
     }
@@ -231,22 +140,15 @@ impl Drawer {
     }
 }
 
-/// What the drawer reads of the pane it sits in, as the pane is now.
 struct Host {
     session_id: Option<String>,
     chat: Entity<ChatView>,
-    /// The pane's own focus, which a panel narrowing over it takes the
-    /// keyboard from.
     focus: FocusHandle,
-    /// Whether another pane is drawn over this one.
     covered: bool,
-    /// Where the pane's conversation was last painted, which the drawer
-    /// records as it paints it.
     conversation: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl Host {
-    /// The thread the drawer shows.
     fn subject(&self, cx: &App) -> Option<String> {
         self.session_id.as_ref()?;
         self.chat.read(cx).drawer_subject().map(str::to_owned)
@@ -264,16 +166,12 @@ impl ThreadPanel {
         }
     }
 
-    /// The Diff, Plan, Agents and Pull Requests tabs of the pane's drawer,
-    /// made now if they never showed: the compact layout's panel page shows
-    /// the same entity, as a page.
     pub(crate) fn drawer_tabs(&mut self, cx: &mut Context<Self>) -> Entity<DiffPanel> {
         let host = self.drawer_host();
         self.drawer
             .update(cx, |drawer, cx| drawer.tabs_for(&host, cx))
     }
 
-    /// The Preview tab of the pane's drawer, made now if it never showed.
     pub(crate) fn drawer_preview(
         &mut self,
         window: &mut Window,
@@ -284,7 +182,6 @@ impl ThreadPanel {
             .update(cx, |drawer, cx| drawer.preview_for(&host, window, cx))
     }
 
-    /// The compact layout's panel page shows the Preview tab, or no longer.
     pub(crate) fn select_compact_preview(
         &mut self,
         selected: bool,
@@ -299,7 +196,6 @@ impl ThreadPanel {
         });
     }
 
-    /// Let go of the page the pane's Preview tab shows, and of its chrome.
     pub(crate) fn release_preview(&mut self, cx: &mut Context<Self>) {
         let preview = self.preview.borrow().clone();
         if let Some(preview) = preview {
@@ -307,8 +203,6 @@ impl ThreadPanel {
         }
     }
 
-    /// Hide the pane's page before the layout it sits in goes: a native view
-    /// outlives its element.
     pub(crate) fn sync_preview(this: &Entity<Self>, cx: &mut App) {
         let preview = this.read(cx).preview.borrow().clone();
         if let Some(preview) = preview {
@@ -316,7 +210,6 @@ impl ThreadPanel {
         }
     }
 
-    /// Another pane is drawn over this one, or no longer.
     pub(super) fn set_preview_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
         let preview = self.preview.borrow().clone();
         if let Some(preview) = preview {
@@ -324,21 +217,15 @@ impl ThreadPanel {
         }
     }
 
-    /// Where the pane's conversation is drawn: the pane less the panel's room.
     pub(super) fn conversation_bounds(&self) -> Bounds<Pixels> {
         self.conversation.get()
     }
 
-    /// A drawer of the host of the chat that [replaced](Self::replace_chat)
-    /// the pane's own: a drawer shows one host's panels. The one it replaces
-    /// lets its page go as it is dropped.
     pub(crate) fn set_drawer(&mut self, drawer: Drawer, cx: &mut Context<Self>) {
         let drawer = cx.new(|_| drawer);
         self.seat(drawer, cx);
     }
 
-    /// `this` and `other` trade drawers, as they trade chats of different
-    /// hosts: each drawer goes with its host's thread, as it was.
     pub(crate) fn exchange_drawers(this: &Entity<Self>, other: &Entity<Self>, cx: &mut App) {
         let (ours, theirs) = (this.read(cx).drawer.clone(), other.read(cx).drawer.clone());
         this.update(cx, |pane, cx| pane.seat(theirs, cx));
@@ -360,8 +247,6 @@ impl ThreadPanel {
 }
 
 impl Drawer {
-    /// The Diff, Plan, Agents and Pull Requests tabs, made now if they never
-    /// showed.
     fn tabs_for(&mut self, host: &Host, cx: &mut Context<Self>) -> Entity<DiffPanel> {
         let subject = host.subject(cx);
         let lead = host
@@ -385,7 +270,6 @@ impl Drawer {
         tabs
     }
 
-    /// The Preview tab, made now if it never showed.
     fn preview_for(
         &mut self,
         host: &Host,
@@ -411,11 +295,6 @@ impl Drawer {
         PreviewPanel::set_covered(&preview, host.covered, cx);
         preview
     }
-    /// This frame of a pane `pane_width` wide: `conversation`, and the panel
-    /// while it is drawn. One group whether or not the panel is open, so the
-    /// conversation keeps its place in the tree as the panel comes and goes;
-    /// and the panel always in the group's last slot, whatever it is doing,
-    /// so what it holds keeps its place as it goes from docked to covering.
     fn render_split(
         &mut self,
         host: &Host,
@@ -426,8 +305,6 @@ impl Drawer {
     ) -> AnyElement {
         let new_scene = self.scene.show(host.session_id.as_deref());
         let subject = host.subject(cx);
-        // An open panel changing thread within the pane's own shows the new
-        // one at once, content at rest; a shut one slides in on it.
         if std::mem::replace(&mut self.subject, subject.clone()) != subject
             && self.open
             && !new_scene
@@ -458,28 +335,21 @@ impl Drawer {
         let slide = motion.transition(
             "right-panel-in",
             if panel_open { 1f32 } else { 0. },
-            GLIDE,
             window,
             cx,
         );
         let cover = motion.transition(
             "right-panel-cover",
             if covering { 1f32 } else { 0. },
-            GLIDE,
             window,
             cx,
         );
         let expand = motion.transition(
             "right-panel-expand",
             if expanded { 1f32 } else { 0. },
-            GLIDE,
             window,
             cx,
         );
-        // The room the conversation gives up, and the panel's own width: both
-        // start from the panel's docked width, so a pane crossing into cover
-        // moves neither at once. Expanded, the panel outgrows its room and
-        // the conversation stays as it is beneath.
         let docked = beside_width(chosen, pane_width);
         let room = docked * (1. - cover);
         let lift = cover.max(expand);
@@ -495,14 +365,6 @@ impl Drawer {
         let drawn = panel_open || glide.mounted(1) || (cover > 0. && slide > 0.);
         let leaving = !panel_open && drawn;
 
-        // The keyboard stays where it was as a docked panel opens. Over the
-        // pane the panel is what the reader sees, so it takes the keyboard,
-        // and either way closing it from inside gives the keyboard back.
-        // A pane narrowing into cover hands the panel the keyboard held in
-        // what it covers, so nothing is typed into what cannot be seen, and
-        // widening hands it back, unless the reader went on inside the panel.
-        // Another thread in the pane shows its own panel as that thread left
-        // it, keyboard and all.
         let was_open = std::mem::replace(&mut self.open, panel_open);
         let was_covering = std::mem::replace(&mut self.covering, covering);
         if new_scene {
@@ -533,9 +395,6 @@ impl Drawer {
         {
             previous.focus(window, cx);
         }
-        // Once the panel has gone, its content is taken down and what it
-        // built to draw is let go. Another thread in the pane keeps its own
-        // panel as it left it, page included.
         let was_drawn = std::mem::replace(&mut self.drawn, drawn);
         if !drawn && host.session_id != subject {
             host.chat.update(cx, |chat, _| chat.release_drawer_agent());
@@ -546,8 +405,6 @@ impl Drawer {
             }
             if !new_scene {
                 self.scene.restart();
-                // A frame in the new scene, so the panel's next opening
-                // glides from where this one left it.
                 window.request_animation_frame();
                 let preview = self.preview.borrow().clone();
                 if let Some(preview) = preview {
@@ -556,9 +413,6 @@ impl Drawer {
             }
         }
 
-        // The state keeps the panel's size for a drag to start from: a room
-        // that changes is held at that size this frame, and the state takes
-        // it once the frame has laid it out.
         let moved = drawn && self.laid_out.replace(room) != Some(room);
         if !drawn {
             self.laid_out = None;
@@ -571,9 +425,6 @@ impl Drawer {
         }
 
         let panel = drawn.then(|| {
-            // How far the panel is past the pane's right edge. Docked, its
-            // left edge is the seam, wherever the glide has it; over the
-            // pane it slides on its own.
             let open_docked = match glide.size(1) {
                 Some(size) => size / docked.max(px(1.)),
                 None if panel_open => 1.,
@@ -594,10 +445,6 @@ impl Drawer {
                 window,
                 cx,
             );
-            // Docked and still, the panel is its slot, so a drag of the seam
-            // lays it out at every step as it does the conversation: the
-            // width it is drawn at otherwise comes from the preference,
-            // which the drag writes only once it ends.
             let fills_slot = glide.size(1).is_none() && cover == 0. && expand == 0.;
             div()
                 .absolute()
@@ -616,19 +463,16 @@ impl Drawer {
                 let least = px(RIGHT_PANEL_MIN_WIDTH);
                 least..(pane_width - px(CONVERSATION_MIN_WIDTH)).max(least)
             };
-            // `fixed`: the panel keeps its width as the pane's changes, the
-            // conversation taking the difference.
-            resizable_panel()
-                .flex_none()
-                .fixed()
-                .size(room)
-                .size_range(glide.range(1, at_rest))
-                .child(glide.hold(1, div()))
-                .child(panel)
+            kids!(
+                resizable_panel()
+                    .flex_none()
+                    .fixed()
+                    .size(room)
+                    .size_range(glide.range(1, at_rest)),
+                glide.hold(1, div()),
+                panel
+            )
         });
-        // The panel's edge is its group's handle; expanded or covering, it
-        // has no room to be dragged in, and gpui-base has no API to disable
-        // one handle, so it is covered.
         let edge_cover = (drawn && (expanded || expand > 0. || cover > 0.)).then(|| {
             div()
                 .absolute()
@@ -640,14 +484,13 @@ impl Drawer {
         });
         let conversation_bounds = host.conversation.clone();
         let conversation = div()
-            .debug_selector(|| "pane-conversation".into())
+            .dbg("pane-conversation")
             .size_full()
             .on_prepaint(move |painted, _, _| conversation_bounds.set(painted))
             .child(conversation);
         let chat_min = (pane_width - room).min(px(CONVERSATION_MIN_WIDTH));
         let group = h_resizable("right-panel-split")
             .with_state(&self.split)
-            // The room follows the preference, and the state the room.
             .with_handle_appearance(crate::widgets::handle_reset::appearance(|_, _, cx| {
                 crate::device::DevicePreferences::set_right_panel_width(None, cx);
             }))
@@ -665,17 +508,10 @@ impl Drawer {
                     .size_range(glide.range(0, chat_min..Pixels::MAX))
                     .child(glide.hold(0, conversation)),
             )
-            // Not `children`: the group's replaces the panels added before.
             .when_some(slot, |group, slot| group.child(slot));
-        div()
-            .relative()
-            .size_full()
-            .child(group)
-            .children(edge_cover)
-            .into_any_element()
+        kids!(div().relative().size_full(), group, ..edge_cover).into_any_element()
     }
 
-    /// The panel itself.
     fn render_panel(
         &mut self,
         host: &Host,
@@ -683,17 +519,12 @@ impl Drawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Which entity fills the panel: the Preview tab shows the embedded
-        // browser; the other tabs share the DiffPanel container. Each keeps
-        // its own layer, so the one left fades out under the one chosen; a
-        // page leaving the Preview fades natively as it is let go.
         let fade = self
             .motion
             .layers(
                 "right-panel-body",
                 usize::from(frame.tab == RightTab::Preview),
                 2,
-                CHANGE,
                 window,
                 cx,
             )
@@ -705,21 +536,19 @@ impl Drawer {
         if fade.shows(1) {
             layers.push((1, self.preview_for(host, window, cx).into_any_element()));
         }
-        // Under the scene's id, so what the tabs key in element state starts
-        // over with it.
         let content = div()
             .id(self.scene.id("right-panel-scene"))
             .size_full()
             .child(fade.render(layers).size_full());
         let closing = self.store.downgrade();
         let subject = frame.subject;
-        crate::material::lifting_panel(
+        kids!(crate::material::lifting_panel(
             div().id("right-panel"),
             crate::material::Side::Right,
             frame.lift,
             cx,
         )
-        .debug_selector(|| "right-panel".into())
+        .dbg("right-panel")
         .size_full()
         .role(gpui::Role::Complementary)
         .tab_group()
@@ -730,9 +559,7 @@ impl Drawer {
                 store.close_right_panel_for(subject.as_deref(), cx)
             });
         })
-        .occlude()
-        .child(content)
-        .when(frame.leaving, |panel| panel.child(crate::motion::shield()))
+        .occlude(), content, if frame.leaving => crate::motion::shield())
         .into_any_element()
     }
 }

@@ -2,7 +2,6 @@ use gpui::{KeyDownEvent, Keystroke};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Android's Editable and GPUI use UTF-16 for selections and composing ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextInputState {
     pub text: String,
@@ -48,30 +47,23 @@ impl TextInputState {
     }
 }
 
+fn utf16_offset(text: &str, units: usize) -> usize {
+    let mut offset = 0;
+    text.char_indices()
+        .find_map(|(index, ch)| {
+            let found = (offset == units).then_some(index);
+            offset += ch.len_utf16();
+            found
+        })
+        .unwrap_or(text.len())
+}
+
 fn utf16_slice(text: &str, range: Range<usize>) -> &str {
-    let mut offset = 0;
-    let start = text
-        .char_indices()
-        .find_map(|(index, ch)| {
-            let found = (offset == range.start).then_some(index);
-            offset += ch.len_utf16();
-            found
-        })
-        .unwrap_or(text.len());
-    let length = range.end - range.start;
-    let mut offset = 0;
-    let end = text[start..]
-        .char_indices()
-        .find_map(|(index, ch)| {
-            let found = (offset == length).then_some(start + index);
-            offset += ch.len_utf16();
-            found
-        })
-        .unwrap_or(text.len());
+    let start = utf16_offset(text, range.start);
+    let end = start + utf16_offset(&text[start..], range.end - range.start);
     &text[start..end]
 }
 
-// Include the whole preedit so each composing update stays in its IME transaction.
 fn replacement_ranges(old: &TextInputState, new: &TextInputState) -> (Range<usize>, Range<usize>) {
     let old_length = old.text.encode_utf16().count();
     let new_length = new.text.encode_utf16().count();
@@ -82,19 +74,16 @@ fn replacement_ranges(old: &TextInputState, new: &TextInputState) -> (Range<usiz
         .take_while(|(a, b)| a == b)
         .map(|(ch, _)| ch.len_utf16())
         .sum::<usize>();
-    if let Some(marked) = &old.marked {
-        prefix = prefix.min(marked.start);
+    let mut suffix_limit = usize::MAX;
+    for (state, length) in [(old, old_length), (new, new_length)] {
+        if let Some(marked) = &state.marked {
+            prefix = prefix.min(marked.start);
+            suffix_limit = suffix_limit.min(length - marked.end);
+        }
     }
-    if let Some(marked) = &new.marked {
-        prefix = prefix.min(marked.start);
-    }
-    let mut suffix_limit = (old_length - prefix).min(new_length - prefix);
-    if let Some(marked) = &old.marked {
-        suffix_limit = suffix_limit.min(old_length - marked.end);
-    }
-    if let Some(marked) = &new.marked {
-        suffix_limit = suffix_limit.min(new_length - marked.end);
-    }
+    let suffix_limit = suffix_limit
+        .min(old_length - prefix)
+        .min(new_length - prefix);
     let mut suffix = 0;
     for (a, b) in old.text.chars().rev().zip(new.text.chars().rev()) {
         if a != b || suffix + a.len_utf16() > suffix_limit {
@@ -105,7 +94,6 @@ fn replacement_ranges(old: &TextInputState, new: &TextInputState) -> (Range<usiz
     (prefix..old_length - suffix, prefix..new_length - suffix)
 }
 
-/// A new revision invalidates queued IME edits after GPUI changes the draft or cursor.
 #[derive(Default)]
 pub(crate) struct InputSync {
     pub revision: u64,
@@ -144,7 +132,6 @@ fn delete_from_composition(text: &str, range: Range<usize>) -> (String, Range<us
     (String::from_utf16_lossy(&units), cursor..cursor)
 }
 
-// None distinguishes a key-oriented handler from an empty editable field.
 fn backward_delete_range(
     selection: Option<Range<usize>>,
     mut text_before: impl FnMut(usize) -> Option<String>,
@@ -178,7 +165,6 @@ pub(crate) fn delete_backward(handler: &mut gpui::PlatformInputHandler) -> bool 
         && range.end <= marked.end
         && let Some(text) = handler.text_for_range(marked.clone(), &mut None)
     {
-        // Keep both the remaining preedit and its cursor coherent with the IME.
         let (text, selection) =
             delete_from_composition(&text, range.start - marked.start..range.end - marked.start);
         handler.replace_and_mark_text_in_range(Some(marked), &text, Some(selection));
@@ -188,7 +174,6 @@ pub(crate) fn delete_backward(handler: &mut gpui::PlatformInputHandler) -> bool 
     true
 }
 
-/// Plain multiline Enter is text; other control keys must still reach bindings.
 pub(crate) fn ime_key_down(mut keystroke: Keystroke, multi_line: bool) -> KeyDownEvent {
     if multi_line && keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::default() {
         keystroke.key_char = Some("\n".into());
@@ -277,7 +262,6 @@ mod tests {
     fn ime_routes_text_control_keys_and_absent_editors() {
         assert_eq!(backward_delete_range(None, |_| None), None);
         assert_eq!(backward_delete_range(Some(0..0), |_| None), None);
-        // An empty editor consumes deletion; it must not receive a second key.
         assert_eq!(
             backward_delete_range(Some(0..0), |_| Some(String::new())),
             Some(0..0)

@@ -1,8 +1,3 @@
-//! A project and its threads moving to this machine from another of the
-//! group: staged as the parts arrive, invisible until `MoveCommit` makes the
-//! project and every thread at once. The transport has already checked that
-//! the caller is a member on this protocol and that this machine takes
-//! projects.
 use std::path::{Path, PathBuf};
 
 use tcode_protocol::{MachineRequest, MachineResponse, MoveState};
@@ -12,10 +7,7 @@ use super::MachinePeer;
 use crate::app::*;
 
 fn refusal(code: &str, message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 fn io_refusal(error: std::io::Error) -> ProtocolError {
@@ -23,7 +15,6 @@ fn io_refusal(error: std::io::Error) -> ProtocolError {
 }
 
 impl AppState {
-    /// One step of a move from `peer` to this machine.
     pub(super) fn machine_move(
         &mut self,
         peer: &MachinePeer,
@@ -36,9 +27,9 @@ impl AppState {
             MachineRequest::MoveBegin { .. } | MachineRequest::MoveCommit { .. }
         ) && let Some(error) = self.move_records_refusal(cx)
         {
-            return cx.spawn_background(async move { Err(error) });
+            return cx.ready(Err(error));
         }
-        let now = |result| cx.spawn_background(async move { result });
+        let now = |result| cx.ready(result);
         match request {
             MachineRequest::MovePreflight {
                 project_name,
@@ -157,7 +148,6 @@ impl AppState {
         }
     }
 
-    /// None of `ids` is a thread here.
     fn arriving_threads(&self, ids: &[String]) -> Result<(), ProtocolError> {
         if let Some(id) = ids.iter().find(|id| !disk::safe_name(id)) {
             return Err(refusal(
@@ -174,8 +164,6 @@ impl AppState {
         }
     }
 
-    /// `root` as a project root here: absolute once `~` is this machine's
-    /// home, absent or an empty directory, and inside no project.
     fn arrival_root(&self, root: &str) -> Result<PathBuf, ProtocolError> {
         let invalid = |message: String| refusal("invalid_move_root", message);
         let path = self
@@ -201,7 +189,6 @@ impl AppState {
         }
     }
 
-    /// Make the project staged by `move_id` and every thread it brings, once.
     fn commit_arrival(
         &mut self,
         peer: &MachinePeer,
@@ -260,8 +247,6 @@ impl AppState {
             let arrived = {
                 let (project, move_id) = (project.clone(), move_id.clone());
                 host.unblock(move || {
-                    // A thread keeps its profile where this machine has it for
-                    // the same harness, and else takes the harness's own.
                     let profile = |meta: &SessionMeta| {
                         meta.profile_id.clone().filter(|id| {
                             settings
@@ -318,8 +303,6 @@ impl AppState {
     }
 }
 
-/// `parent/name`, or `parent/name-2` and on when that is taken by a file or
-/// a project.
 fn unique_root(parent: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
     let name = Path::new(name)
         .file_name()

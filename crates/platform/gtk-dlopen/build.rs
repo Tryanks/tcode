@@ -1,23 +1,9 @@
-//! Turns the GTK stack's link-time dependencies into run-time ones.
-//!
-//! The `-sys` crates name their libraries in `#[link]` attributes, so every
-//! binary that reaches them would list `libwebkit2gtk-4.1.so.0`, `libgtk-3.so.0`
-//! and the rest as `DT_NEEDED`, and the dynamic loader would refuse to start it
-//! where they are missing. This script answers each of those `-l` flags with an
-//! empty static archive of the same name, found ahead of the system's shared
-//! library, and defines every function the system library exports as a
-//! trampoline that jumps through a slot `gtk_dlopen::load` fills from
-//! `dlsym`.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use object::{Object as _, ObjectSymbol as _, SymbolKind};
 
-/// The libraries the binary otherwise links, in the order they load: a library
-/// after the ones it needs. Each is the `-l` name, the pkg-config module whose
-/// `libdir` holds it, and the soname it is loaded by.
 const LIBRARIES: &[(&str, &str, &str)] = &[
     ("glib-2.0", "glib-2.0", "libglib-2.0.so.0"),
     ("gobject-2.0", "gobject-2.0", "libgobject-2.0.so.0"),
@@ -45,8 +31,6 @@ fn main() {
 
     let archives = out.join("link");
     fs::create_dir_all(&archives).expect("create the archive directory");
-    // Searched before the linker's own directories, so `-lgtk-3` resolves to
-    // this empty archive and leaves no DT_NEEDED behind.
     println!("cargo:rustc-link-search=native={}", archives.display());
 
     let mut names: Vec<String> = Vec::new();
@@ -100,7 +84,6 @@ fn main() {
     fs::write(out.join("trampolines.s"), asm).expect("write trampolines.s");
 }
 
-/// The shared library `lib<link_name>.so` in `module`'s pkg-config `libdir`.
 fn shared_library(module: &str, link_name: &str) -> PathBuf {
     let libdir = pkg_config::get_variable(module, "libdir")
         .unwrap_or_else(|error| panic!("pkg-config has no libdir for {module}: {error}"));
@@ -113,8 +96,6 @@ fn shared_library(module: &str, link_name: &str) -> PathBuf {
     path
 }
 
-/// The functions `path` exports by a C name. Names that begin with `_` are C++
-/// or toolchain symbols no binding calls.
 fn exported_functions(path: &Path) -> Vec<String> {
     let data = fs::read(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let file = object::File::parse(&*data)

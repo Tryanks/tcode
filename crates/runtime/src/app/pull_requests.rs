@@ -20,13 +20,9 @@ pub(super) struct PullRequestRuntime {
     sync_scheduled: bool,
     merge_commands: HashSet<String>,
     pub(super) workers: Vec<HostTask<()>>,
-    /// Stacks with a write submitted and not yet answered.
     pub(super) stack_writes: HashSet<super::pull_request_stacks::StackKey>,
-    /// Each running rebase's stop: dropping it stops the rebase.
     pub(super) rebase_stops:
         HashMap<super::pull_request_stacks::StackKey, smol::channel::Sender<()>>,
-    /// Counts the review submissions that have landed, so a conversation read clears an
-    /// unanswered one only when it began after it.
     submissions: u64,
 }
 impl PullRequestRuntime {
@@ -56,13 +52,8 @@ struct SyncGroup {
 }
 
 pub(super) fn failure(message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: "pull_request_failed".into(),
-        message: message.into(),
-    }
+    ProtocolError::new("pull_request_failed", message)
 }
-/// Codes a client localizes; the message is the transport's display, which carries no request
-/// values.
 fn read_error(error: ForgeError) -> ProtocolError {
     let code = match &error.kind {
         ForgeErrorKind::HostDisabled => "pull_request_host_disabled",
@@ -77,10 +68,7 @@ fn read_error(error: ForgeError) -> ProtocolError {
         ForgeErrorKind::Deadline => "pull_request_deadline",
         _ => "pull_request_failed",
     };
-    ProtocolError {
-        code: code.into(),
-        message: error.to_string(),
-    }
+    ProtocolError::new(code, error.to_string())
 }
 fn resolve_reference(
     forge: &dyn Forge,
@@ -92,7 +80,6 @@ fn resolve_reference(
     if let Some(target) = forge.pull_request_url(reference) {
         return Ok(target);
     }
-    // A URL on a host of no kind Tcode knows is read once the user says which kind it is.
     let reference_url = reference.trim();
     if let Some(host) = reference_url
         .strip_prefix("https://")
@@ -109,9 +96,11 @@ fn resolve_reference(
             ),
         });
     }
-    let invalid = || ProtocolError {
-        code: "pull_request_invalid_reference".into(),
-        message: "Enter a pull request URL or positive number.".into(),
+    let invalid = || {
+        ProtocolError::new(
+            "pull_request_invalid_reference",
+            "Enter a pull request URL or positive number.",
+        )
     };
     let number: u64 = reference
         .trim()
@@ -139,26 +128,24 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let Some(server) = server else { return };
-        self.mcp.pull_request_url = Some(server.url);
-        self.mcp.pull_request_tokens = Some(server.tokens);
+        self.mcp.pull_request.attach(server.url, server.tokens);
         self.mcp.pull_request_hosts = Some(server.hosts);
         self.name_pull_request_hosts();
-        let host = cx.clone();
-        cx.spawn_detached(async move {
-            while let Ok(request) = server.requests.recv().await {
-                host.enqueue(move |state, cx| state.handle_pull_request_request(request, cx));
-            }
-        });
+        crate::app::orchestrate::pump_channel(
+            Some(server.requests),
+            cx,
+            Self::handle_pull_request_request,
+        );
     }
     pub(super) fn pull_request_registration_for(
         &mut self,
         meta: &SessionMeta,
     ) -> Option<agent::McpRegistration> {
-        if let Some(existing) = self.mcp.pull_request_registrations.get(&meta.id) {
+        if let Some(existing) = self.mcp.pull_request.registrations.get(&meta.id) {
             return Some(existing.registration.clone());
         }
-        let url = self.mcp.pull_request_url.clone()?;
-        let bearer_token = self.mcp.pull_request_tokens.as_ref()?.register(&meta.id);
+        let url = self.mcp.pull_request.url.clone()?;
+        let bearer_token = self.mcp.pull_request.tokens.as_ref()?.register(&meta.id);
         let names = self
             .mcp
             .pull_request_hosts
@@ -171,7 +158,7 @@ impl AppState {
             bearer_token,
         };
         let instructions = pull_request::linking_instructions(&self.pull_request_hosts());
-        self.mcp.pull_request_registrations.insert(
+        self.mcp.pull_request.registrations.insert(
             meta.id.clone(),
             PullRequestRegistration {
                 registration: registration.clone(),
@@ -181,30 +168,25 @@ impl AppState {
         );
         Some(registration)
     }
-    /// Whether a provider of this kind receives the pull request tools when it starts.
     pub(super) fn pull_request_tools_offered(&self, provider: ProviderKind) -> bool {
-        provider.caps().mcp_servers && self.mcp.pull_request_url.is_some()
+        provider.caps().mcp_servers && self.mcp.pull_request.url.is_some()
     }
-    /// The linking instructions the thread's provider is given: its registration's, else the
-    /// ones a registration made now would have.
     pub(super) fn pull_request_instructions(&self, session_id: &str) -> String {
         self.mcp
-            .pull_request_registrations
+            .pull_request
+            .registrations
             .get(session_id)
             .map(|existing| existing.instructions.clone())
             .unwrap_or_else(|| pull_request::linking_instructions(&self.pull_request_hosts()))
     }
-    /// The host names the thread's pull request tools are described with: its registration's,
-    /// else the ones a registration made now would have.
     pub(super) fn pull_request_tool_hosts(&self, session_id: &str) -> String {
         self.mcp
-            .pull_request_registrations
+            .pull_request
+            .registrations
             .get(session_id)
             .map(|existing| existing.hosts.clone())
             .unwrap_or_else(|| pull_request::host_names(&self.pull_request_hosts()))
     }
-    /// The hosts whose terms Tcode's text to the model names: GitHub's, and every configured
-    /// host's kind.
     pub(super) fn pull_request_hosts(&self) -> Vec<&'static pull_request::HostTerms> {
         pull_request::hosts_in(
             self.settings
@@ -213,13 +195,6 @@ impl AppState {
                 .values()
                 .map(|choice| choice.kind),
         )
-    }
-    pub(super) fn revoke_pull_request_registration(&mut self, session_id: &str) {
-        if let Some(existing) = self.mcp.pull_request_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.pull_request_tokens
-        {
-            tokens.revoke(&existing.registration.bearer_token);
-        }
     }
     pub(super) fn handle_pull_request_request(
         &mut self,
@@ -240,7 +215,7 @@ impl AppState {
             ));
             return;
         }
-        if !self.mcp.pull_request_registrations.contains_key(&meta.id) {
+        if !self.mcp.pull_request.registrations.contains_key(&meta.id) {
             let _ = request.reply.try_send(Err(
                 "Pull request tools are unavailable for this thread.".into(),
             ));
@@ -298,7 +273,6 @@ impl AppState {
                 .try_send(Ok(serde_json::json!({"pullRequests":rows,"chains":chains})));
             return;
         }
-        // `Some(linking)` links or unlinks; `None(watching)` starts or stops a watch.
         let (target, linking, watching) = match request.operation {
             Operation::Link(target) => (target, Some(true), false),
             Operation::Unlink(target) => (target, Some(false), false),
@@ -380,9 +354,6 @@ impl AppState {
             });
         });
     }
-    /// Reads answer only for a pull request the thread shows, linked or a layer of a linked
-    /// stack, so a client reads nothing through a thread it can see that the thread does not
-    /// show.
     fn linked_pull_request(
         &self,
         session_id: &str,
@@ -391,9 +362,11 @@ impl AppState {
         self.find_meta(session_id)
             .filter(|meta| pull_request::shown(&meta.pull_requests, key))
             .map(|_| ())
-            .ok_or_else(|| ProtocolError {
-                code: "pull_request_not_linked".into(),
-                message: "The pull request is not linked to this thread.".into(),
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    "pull_request_not_linked",
+                    "The pull request is not linked to this thread.",
+                )
             })
     }
     pub(crate) fn read_pull_request(
@@ -444,7 +417,6 @@ impl AppState {
                 })
         })
     }
-    /// A manual refresh: the host's answers about the pull request go, and the sync reads it.
     pub fn refresh_pull_request(
         &mut self,
         session_id: &str,
@@ -456,8 +428,6 @@ impl AppState {
         self.request_pull_request_sync(key, cx);
         Ok(())
     }
-    /// A conversation read that began after every submission landed shows what the host made of
-    /// them, which is what an unanswered one waits for.
     fn read_after_submission(
         &mut self,
         session_id: &str,
@@ -498,9 +468,6 @@ impl AppState {
                 .map_err(read_error)
         })
     }
-    /// A write to the pull request. Whenever the host may have applied it, the sync reads the pull
-    /// request again. A review takes the account's draft and leaves it only once the host took it;
-    /// a revert's new pull request is linked to the thread.
     pub fn run_pull_request_action(
         &mut self,
         session_id: &str,
@@ -517,9 +484,6 @@ impl AppState {
         ) {
             return self.run_stack_action(session_id, key, action, cx);
         }
-        // A native stack merges a layer with the layers below it only through its own route, so
-        // nothing of one pull request's merge is sent for a layer, nor for a pull request whose
-        // stack is not known yet.
         if matches!(
             action,
             PullRequestAction::Merge { .. } | PullRequestAction::UpdateBranch { .. }
@@ -565,7 +529,6 @@ impl AppState {
                         ),
                         None => ("", String::new(), &[][..]),
                     };
-                // Comments are anchored at the draft's head, which is what the host must still be at.
                 let head = if comments.is_empty() { head } else { anchor };
                 let outcome = forge.submit_review(&writing, *verdict, head, &body, comments);
                 let sent = match &outcome {
@@ -664,8 +627,6 @@ impl AppState {
             .map(|meta| meta.pull_request_reviews)
             .unwrap_or_default()
     }
-    /// A new comment is taken only on lines the host would accept at the draft's head, and moving
-    /// the draft reads where each comment's lines are now; both read the diff first.
     pub fn edit_pull_request_review_draft(
         &mut self,
         session_id: &str,
@@ -683,13 +644,12 @@ impl AppState {
         let id = session_id.to_owned();
         let host = cx.clone();
         cx.spawn_background(async move {
-            let anchor_error = |code: &str, message: &str| ProtocolError {
-                code: code.into(),
-                message: message.into(),
-            };
-            let head_changed = || ProtocolError {
-                code: "pull_request_head_changed".into(),
-                message: "The pull request's head changed.".into(),
+            let anchor_error = |code: &str, message: &str| ProtocolError::new(code, message);
+            let head_changed = || {
+                ProtocolError::new(
+                    "pull_request_head_changed",
+                    "The pull request's head changed.",
+                )
             };
             let account = {
                 let (forge, key) = (forge.clone(), key.clone());
@@ -749,8 +709,6 @@ impl AppState {
                 let Some(mut meta) = state.find_meta(&id) else {
                     return Ok(());
                 };
-                // A comment read at another head than the draft's would be sent where its lines
-                // may read differently; the draft moves to the new head first.
                 if let Edit::AddComment { head, .. } = &edit
                     && pull_request::review_draft(&meta.pull_request_reviews, &key, &account)
                         .is_some_and(|draft| !draft.comments.is_empty() && draft.head != *head)
@@ -890,7 +848,6 @@ impl AppState {
             self.save_pull_request_meta(meta, cx);
         }
     }
-    /// Requests a read of the thread's open links, as after an agent merged or closed one.
     fn refresh_open_pull_requests(&mut self, id: &str, cx: &mut HostCx) {
         if let Some(meta) = self.find_meta(id) {
             for link in meta.pull_requests.into_iter().filter(|link| {
@@ -912,7 +869,6 @@ impl AppState {
         if self.pull_requests.syncing || self.pull_requests.sync_scheduled {
             return;
         }
-        // Every request the current step makes is read by the one sweep.
         self.pull_requests.sync_scheduled = true;
         cx.enqueue(|state, cx| {
             state.pull_requests.sync_scheduled = false;
@@ -921,7 +877,6 @@ impl AppState {
     }
     pub(super) fn stop_pull_request_workers(&mut self) {
         self.pull_requests.workers.clear();
-        // A rebase's Git runs on a thread of its own, which dropping its worker leaves running.
         self.pull_requests.rebase_stops.clear();
         self.stop_pull_request_watch_worker();
     }
@@ -979,8 +934,6 @@ impl AppState {
                 if !group.projects.contains(&meta.project_id) {
                     group.projects.push(meta.project_id.clone());
                 }
-                // Settled threads share updates without independently scheduling reads, except
-                // for a link never read, which nothing else would read after a restart.
                 if !meta.is_settled() || snapshot.is_none() {
                     group.observations.push((snapshot.clone(), stack));
                 }

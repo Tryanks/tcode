@@ -1,46 +1,17 @@
-//! Pinning and arranging threads. Rows of the desktop threads view drag
-//! between the Pinned, Active and Settled sections and within Pinned, the one
-//! section arranged by hand: a thread dropped on Active takes the place its
-//! rank gives it ([`tcode_core::thread_sort::ThreadRank`]). The phone's
-//! Arrange threads page drags by handle; Move up / Move down write the pinned
-//! keys without a drag. Rows of the project view, and every row in member
-//! scope, are not arranged; on the desktop they still drag, onto the chat
-//! column's panes.
-//!
-//! gpui-base has no sortable-list primitive (its dock drag is specific to tab
-//! groups), so the drag composes GPUI's `on_drag`, `on_drag_move` and
-//! `on_drop`, and GPUI does not cancel a drag on Escape by itself. The payload
-//! is the dock's host-owned `AnyDrag`, the only kind its panes accept; the row
-//! it carries is a [`drag_ghost`].
-
 use super::*;
 use crate::motion::drag_ghost;
-use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, WeakEntity, deferred};
+use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, WeakEntity, deferred};
 use gpui_base::dock::AnyDrag;
 use tcode_core::thread_sort::{active_rank, order_key_between, plan_reorder, thread_section};
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// A `semantic_chip`'s height: one `xs` line and its 1pt insets.
 const BOUNDARY_LABEL_HEIGHT: f32 = 18.;
 const EMPTY_TARGET_HEIGHT: f32 = 36.;
 const ARRANGE_HANDLE_SIZE: f32 = 44.;
 
-/// The drag payload, carried as an `AnyDrag`; the sidebar keeps the drag's
-/// state in [`ThreadDrag`].
 #[derive(Clone)]
 pub(super) struct DraggedThread {
     thread: ThreadKey,
-    /// The thread's name in element ids ([`named`]).
     name: String,
-    /// Whether the drag can move the row within the list.
     arranges: bool,
     from: ThreadSection,
     scope: Option<ProjectKey>,
@@ -49,7 +20,6 @@ pub(super) struct DraggedThread {
     compact: bool,
 }
 
-/// The thread `item` carries, when a threads list row started it.
 pub(crate) fn thread_carried(item: &AnyDrag) -> Option<&ThreadKey> {
     item.value()
         .downcast_ref::<DraggedThread>()
@@ -60,36 +30,22 @@ pub(super) struct ThreadDrag {
     pub(super) thread: ThreadKey,
     arranges: bool,
     from: ThreadSection,
-    /// The project the drag stays inside; `None` is every project.
     scope: Option<ProjectKey>,
-    /// Where the thread lands in Pinned or Active, as an index among that
-    /// section's other rows; `None` leaves it where it was.
     gap: Option<(ThreadSection, usize)>,
-    /// The thread's place among Active's other rows, which its rank alone
-    /// decides.
     active_slot: usize,
-    /// The other rows of each section inside `scope` on the thread's host
-    /// as the drag began, which gap indexes count.
     others: ThreadSections<String>,
     over: Option<ThreadSection>,
-    /// Where the drag began, which it returns to once it leaves the list.
     home: (Option<(ThreadSection, usize)>, Option<ThreadSection>),
     can_settle: bool,
     auto_scroll: gpui_base::AutoScroll,
     _escape: Subscription,
 }
 
-/// Where a drop put a thread, which the list shows until the store lists it
-/// there: the host takes the move a round trip after the drop, and the
-/// store lists the thread where it was until then, which would send its
-/// row back there and on again.
 pub(super) struct Landing {
     pub(super) thread: ThreadKey,
     from: ThreadSection,
     scope: Option<ProjectKey>,
     gap: (ThreadSection, usize),
-    /// The store's thread list revision when the host took the move; the
-    /// first list after it is the host's word on where the thread is.
     taken: Option<u64>,
 }
 
@@ -113,29 +69,25 @@ impl DragAction {
 
     pub(super) fn label(self) -> Cow<'static, str> {
         match self {
-            Self::Pin => crate::tr!("sidebar.pin"),
-            Self::Unpin => crate::tr!("sidebar.unpin"),
-            Self::Settle => crate::tr!("sidebar.settle"),
-            Self::Unsettle => crate::tr!("sidebar.unsettle"),
+            Self::Pin => tr!("sidebar.pin"),
+            Self::Unpin => tr!("sidebar.unpin"),
+            Self::Settle => tr!("sidebar.settle"),
+            Self::Unsettle => tr!("sidebar.unsettle"),
         }
     }
 }
 
-/// What a row, a section boundary or the Settled shelf is to a drag over it.
 #[derive(Clone)]
 pub(super) enum DropZone {
     Row {
         thread: ThreadKey,
         section: ThreadSection,
     },
-    /// The start of Pinned or Active: its label, or its empty target.
     Start(ThreadSection),
     Settled,
 }
 
 impl ThreadDrag {
-    /// The gap a pointer at `index` among the other rows of `section` asks
-    /// for: that index in Pinned, the thread's own place in Active.
     fn gap_at(&self, section: ThreadSection, index: usize) -> (ThreadSection, usize) {
         match section {
             ThreadSection::Active => (section, self.active_slot),
@@ -155,8 +107,6 @@ impl ThreadDrag {
         }
     }
 
-    /// `host`'s sections as they would be after the drop, when the drag is
-    /// over a list showing `scope`.
     fn preview<'a>(
         &self,
         host: &HostKey,
@@ -172,7 +122,6 @@ impl ThreadDrag {
         }
     }
 
-    /// The section a list showing `scope` marks as the drop target.
     pub(super) fn target(&self, scope: Option<&ProjectKey>) -> Option<ThreadSection> {
         self.over.filter(|over| {
             self.scope.as_ref() == scope && (*over != ThreadSection::Settled || self.can_settle)
@@ -180,8 +129,6 @@ impl ThreadDrag {
     }
 }
 
-/// `sections` with thread `id` taken out of `from` and put at `index` among
-/// the other rows of `section`.
 fn moved<'a>(
     mut sections: ThreadSections<&'a SessionMeta>,
     id: &str,
@@ -198,14 +145,10 @@ fn moved<'a>(
     sections
 }
 
-/// The slot a thread's row lifts from and settles into, in whichever list
-/// shows it, by the thread's [`named`] name.
 pub(super) fn thread_slot(name: &str) -> SharedString {
     format!("thread-{name}").into()
 }
 
-/// The row a drag carries: its title, and what dropping it where it is would
-/// do.
 fn carried_thread(
     sidebar: &WeakEntity<SessionsSidebar>,
     title: &SharedString,
@@ -218,12 +161,9 @@ fn carried_thread(
         .upgrade()
         .and_then(|sidebar| sidebar.read(cx).drag.as_ref()?.action());
     if compact {
-        // The lifted `list_row` a finger carries: its height and inset,
-        // floated at the overlay radius.
         let badge = crate::motion::cross_fade_part(
             "thread-drag-action",
             action,
-            CHANGE,
             window,
             cx,
             |action, _, cx| {
@@ -246,7 +186,7 @@ fn carried_thread(
                 div()
                     .text_body(true, cx)
                     .line_clamp(2)
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .child(title.clone()),
             )
             .child(badge)
@@ -255,19 +195,16 @@ fn carried_thread(
     let badge = crate::motion::cross_fade_part(
         "thread-drag-action",
         action,
-        CHANGE,
         window,
         cx,
         |action, _, cx| {
             let Some(action) = *action else {
-                return div().into_any_element();
+                return crate::empty();
             };
             h_flex()
                 .id("thread-drag-badge")
                 .role(Role::Status)
                 .aria_label(action.label())
-                // A bordered status badge with a leading icon:
-                // `semantic_chip` takes neither.
                 .flex_none()
                 .h(px(20.))
                 .px(px(6.))
@@ -281,7 +218,7 @@ fn carried_thread(
                 .font_medium()
                 .text_color(cx.theme().primary)
                 .child(Icon::new(action.icon()))
-                .child(crate::widgets::fade_text(action.label()))
+                .child(fade_text(action.label()))
                 .into_any_element()
         },
     );
@@ -295,15 +232,11 @@ fn carried_thread(
 }
 
 impl SessionsSidebar {
-    /// Whether rows are listed by project, where they are neither dragged
-    /// nor moved: the project view orders them by activity alone.
     fn in_project_view(&self, cx: &App) -> bool {
         crate::device::DevicePreferences::sidebar_layout(cx) == SidebarLayout::Grouped
             && self.window_state.read(cx).destination() != Destination::ArrangeThreads
     }
 
-    /// The project a list shows a thread under: the filter in the desktop's
-    /// flat list, every project otherwise.
     pub(super) fn list_scope(&self, cx: &App) -> Option<ProjectKey> {
         if self.window_state.read(cx).destination() == Destination::ArrangeThreads {
             self.arrange_scope.clone()
@@ -314,8 +247,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// Every thread `host` lists, by section, in display order, and whether
-    /// each is inside `scope`.
     fn scoped_sections(
         &self,
         host: &HostKey,
@@ -331,7 +262,6 @@ impl SessionsSidebar {
             .unwrap_or_default();
         let mut sections = partition_threads(&sessions);
         let project = host_scope(scope, host);
-        // Settled holds what the list's shelf has read.
         let shelf = settled_scope(project.flatten(), &HashSet::new());
         sections.settled.retain(|meta| held.reached(&shelf, meta));
         let scoped = |rows: &Vec<&SessionMeta>| {
@@ -351,8 +281,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// The payload a row starts a drag with, or `None` while the row is
-    /// being renamed or its machine lets this device only view it.
     pub(super) fn dragged_thread(
         &self,
         meta: &SessionMeta,
@@ -373,7 +301,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// Make `element` start a drag of `dragged`.
     pub(super) fn drag_source<E: gpui::StatefulInteractiveElement>(
         element: E,
         dragged: DraggedThread,
@@ -385,8 +312,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// `host`'s `sections` of a list showing `scope` as a drag over it
-    /// would leave them, or as a drop the store has yet to list left them.
     pub(super) fn arranged<'a>(
         &self,
         host: &HostKey,
@@ -411,9 +336,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// `host` answered the lifecycle commands for `sessions`: a drop of
-    /// one of them it took is listed where it landed from the next thread
-    /// list on; one it refused goes back.
     pub(super) fn lifecycle_answered(
         &mut self,
         host: &HostKey,
@@ -436,7 +358,6 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    /// The thread a drag in progress carries.
     pub(crate) fn dragged_session(&self) -> Option<&ThreadKey> {
         self.drag.as_ref().map(|drag| &drag.thread)
     }
@@ -494,7 +415,6 @@ impl SessionsSidebar {
                 .map_or(0, |(store, (meta, _))| {
                     let store = store.read(cx);
                     let mut standing = store.standing(meta);
-                    // A reopened thread is the latest worked on.
                     if dragged.from == ThreadSection::Settled {
                         standing.last_activity_at = Some(u64::MAX);
                     }
@@ -540,7 +460,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// Escape: the row returns to its place.
     fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.drag.take().is_none() {
             return false;
@@ -550,9 +469,6 @@ impl SessionsSidebar {
         true
     }
 
-    /// A drag released outside every drop target ends without a drop; a
-    /// drop's landing ends once the store lists the thread where it landed,
-    /// or lists the threads again after the host took the move.
     pub(super) fn clear_finished_drag(&mut self, cx: &App) {
         if self.drag.is_some() && !cx.has_active_drag() {
             self.drag = None;
@@ -587,8 +503,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// Track the pointer over `element`, the unanimated slot of `zone`, so a
-    /// row sliding through the pointer never moves the gap back.
     pub(super) fn drop_zone(
         &self,
         element: gpui::Div,
@@ -621,8 +535,6 @@ impl SessionsSidebar {
         else {
             return;
         };
-        // A row of another host, which the list interleaves by time: the
-        // thread lands among its own host's rows, after those drawn above.
         let among_own = match zone {
             DropZone::Row { thread, section }
                 if thread.host != dragged.host && *section != ThreadSection::Settled =>
@@ -691,8 +603,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// A drag carried out of the list, toward the chat column's panes, puts
-    /// the row back where it began until it returns.
     pub(super) fn drag_left_list(
         &mut self,
         event: &DragMoveEvent<AnyDrag>,
@@ -709,7 +619,6 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    /// Scroll the list under a drag held near its top or bottom edge.
     pub(super) fn drag_auto_scroll(
         &mut self,
         event: &DragMoveEvent<AnyDrag>,
@@ -730,8 +639,6 @@ impl SessionsSidebar {
         });
     }
 
-    /// The list a drag in progress scrolls: the Arrange threads page's, or
-    /// else the threads view's.
     fn drag_list(&self, cx: &App) -> Option<ListState> {
         self.drag.as_ref()?;
         Some(
@@ -752,7 +659,6 @@ impl SessionsSidebar {
             (Some(ThreadSection::Settled), _) => {
                 (drag.action() == Some(DragAction::Settle)).then(|| {
                     self.settle_thread(&drag.thread, window, cx);
-                    // The shelf lists the newest settled first.
                     (ThreadSection::Settled, 0)
                 })
             }
@@ -777,11 +683,6 @@ impl SessionsSidebar {
         });
     }
 
-    /// Move a thread to `to`, pinning, unpinning or un-settling it on the
-    /// way: to `index` among the other rows of Pinned that `scope` shows, or
-    /// into Active, where its rank places it. Only the moved thread's key is
-    /// written unless its neighbours need fresh keys; rows outside `scope`
-    /// keep theirs. Returns whether it asked the host to move the thread.
     fn place_thread(
         &mut self,
         thread: &ThreadKey,
@@ -884,8 +785,6 @@ impl SessionsSidebar {
         store.read(cx).thread_meta(&thread.session_id).cloned()
     }
 
-    /// Whether a pinned thread can move up and down among the pinned ones,
-    /// or `None` for any other thread and in the project view.
     pub(super) fn move_bounds(&self, thread: &ThreadKey, cx: &App) -> Option<(bool, bool)> {
         let meta = self.thread_meta(thread, cx)?;
         let section = thread_section(&meta);
@@ -939,7 +838,6 @@ impl SessionsSidebar {
         self.place_thread(thread, section, index, scope.as_ref(), window, cx);
     }
 
-    /// A pin from the menu leads its host's pinned rows.
     pub(super) fn on_pin(
         &mut self,
         action: &ThreadPin,
@@ -1008,8 +906,6 @@ impl SessionsSidebar {
         );
     }
 
-    /// The Arrange threads page shows the opening thread's project in
-    /// Grouped and every thread in Flat.
     pub(super) fn on_arrange(
         &mut self,
         action: &ThreadArrange,
@@ -1030,9 +926,6 @@ impl SessionsSidebar {
             .update(cx, |state, cx| state.go(Destination::ArrangeThreads, cx));
     }
 
-    /// While a drag is in progress, the label at the start of Pinned or
-    /// Active, overlaying the rows so they never move, or the target that
-    /// stands in for an empty section. Nothing at rest.
     pub(super) fn render_drag_boundary(
         &self,
         section: ThreadSection,
@@ -1043,28 +936,23 @@ impl SessionsSidebar {
     ) -> gpui::AnyElement {
         let drag = self.drag.as_ref().filter(|drag| drag.scope == scope);
         let targeted = drag.map(|drag| drag.target(scope.as_ref()) == Some(section));
-        let id = SharedString::from(format!("drag-boundary-{section:?}"));
-        // The seam's label fades in as a drag starts and out as it ends, and
-        // lights up while the drag targets its section; an empty section's
-        // target folds open in its place instead.
-        let shown = crate::motion::shown(id.clone(), targeted.filter(|_| !empty), SHOW, window, cx);
+        let id = ss!("drag-boundary-{section:?}");
+        let shown = crate::motion::shown(id.clone(), targeted.filter(|_| !empty), window, cx);
         let target = crate::motion::shown(
-            SharedString::from(format!("drag-boundary-target-{section:?}")),
+            ss!("drag-boundary-target-{section:?}"),
             targeted.filter(|_| empty).map(|_| ()),
-            SHOW,
             window,
             cx,
         );
-        let lit = transition(
+        let lit = crate::motion::step(
             (id, "lit"),
             if targeted == Some(true) { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
         let seam = shown.map(|shown| self.render_seam_label(section, lit, shown, cx));
         let Some(target) = target else {
-            return seam.unwrap_or_else(|| div().into_any_element());
+            return seam.unwrap_or_else(crate::empty);
         };
         let color = gpui_base::animation::Lerp::lerp(
             &cx.theme().sidebar_foreground,
@@ -1072,8 +960,8 @@ impl SessionsSidebar {
             lit,
         );
         let label = match section {
-            ThreadSection::Pinned => crate::tr!("sidebar.pinned"),
-            _ => crate::tr!("sidebar.active"),
+            ThreadSection::Pinned => tr!("sidebar.pinned"),
+            _ => tr!("sidebar.active"),
         };
         let target_row = div().w_full().py_1().child(
             h_flex()
@@ -1086,7 +974,7 @@ impl SessionsSidebar {
                 .border_color(cx.theme().primary)
                 .text_caption(cx)
                 .text_color(color)
-                .child(crate::widgets::fade_text(label)),
+                .child(fade_text(label)),
         );
         div()
             .w_full()
@@ -1100,8 +988,6 @@ impl SessionsSidebar {
             .into_any_element()
     }
 
-    /// The label on the seam at the start of a non-empty section, lit as far
-    /// as `lit` toward the drag-target colour.
     fn render_seam_label(
         &self,
         section: ThreadSection,
@@ -1110,17 +996,13 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let label = match section {
-            ThreadSection::Pinned => crate::tr!("sidebar.pinned"),
-            _ => crate::tr!("sidebar.active"),
+            ThreadSection::Pinned => tr!("sidebar.pinned"),
+            _ => tr!("sidebar.active"),
         };
         let theme = cx.theme();
         let rule =
             gpui_base::animation::Lerp::lerp(&theme.border, &theme.primary.opacity(0.5), lit);
         let text = gpui_base::animation::Lerp::lerp(&theme.muted_foreground, &theme.primary, lit);
-        // Deferred so the label paints after the rows on both sides of the
-        // seam, centered on the seam rather than on a row's title line. The
-        // sidebar background is transparent, so the hairline stops at the pill
-        // instead of running under it.
         div()
             .relative()
             .w_full()
@@ -1178,8 +1060,6 @@ impl SessionsSidebar {
             active: tag(sections.active),
             settled: tag(sections.settled),
         };
-        // The empty-Pinned row stays in the list, folding in and out with
-        // the last pinned thread.
         let mut rows: Vec<ArrangeRow> = vec![
             ArrangeRow::Caption(ThreadSection::Pinned, sections.pinned.len()),
             ArrangeRow::PinnedEmpty(sections.pinned.is_empty()),
@@ -1201,10 +1081,9 @@ impl SessionsSidebar {
                 .map(|row| ArrangeRow::Thread(Box::new(row.clone()))),
         );
         let open = self.arrange_settled_expanded;
-        let settled_fold = transition(
+        let settled_fold = crate::motion::step(
             ("arrange-settled", "fold"),
             if open { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
@@ -1254,15 +1133,13 @@ impl SessionsSidebar {
             .size_full()
             .child(
                 div()
-                    .debug_selector(|| "arrange-title".into())
+                    .dbg("arrange-title")
                     .flex_none()
                     .px(px(COMPACT_PAGE_INSET))
                     .pt(cx.theme().tokens.spacing.sm)
                     .text_token(&cx.theme().tokens.typography.xl)
                     .font_semibold()
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "sidebar.arrange_title"
-                    ))),
+                    .child(fade_text(tr!("sidebar.arrange_title"))),
             )
             .child(
                 div()
@@ -1270,13 +1147,12 @@ impl SessionsSidebar {
                     .px(px(COMPACT_PAGE_INSET))
                     .py(cx.theme().tokens.spacing.sm)
                     .text_secondary(true, cx)
-                    .child(crate::tr!("sidebar.arrange_hint")),
+                    .child(tr!("sidebar.arrange_hint")),
             )
             .child(
                 div()
                     .id("arrange-thread-list")
-                    .flex_1()
-                    .min_h_0()
+                    .grow_min_h()
                     .on_drop(
                         cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)),
                     )
@@ -1288,10 +1164,9 @@ impl SessionsSidebar {
                             self.arrange_list_state.clone(),
                             cx.processor(move |this, index: usize, window, cx| {
                                 let factor = folds.get(index).copied().unwrap_or(1.);
-                                let key =
-                                    SharedString::from(format!("arrange-{}", rows[index].key()));
+                                let key = ss!("arrange-{}", rows[index].key());
                                 let folded = this.fold_row(
-                                    SharedString::from(format!("{key}-fold")),
+                                    ss!("{key}-fold"),
                                     factor,
                                     window,
                                     cx,
@@ -1320,19 +1195,14 @@ impl SessionsSidebar {
             .drag
             .as_ref()
             .and_then(|drag| drag.target(scope.as_ref()));
-        // A caption lights up as a drag takes its section as the target.
         let mut caption_color = |section: ThreadSection| {
-            transition(
-                (
-                    SharedString::from(format!("arrange-caption-{section:?}")),
-                    "color",
-                ),
+            crate::motion::step(
+                (ss!("arrange-caption-{section:?}"), "color"),
                 if target == Some(section) {
                     cx.theme().primary
                 } else {
                     cx.theme().muted_foreground
                 },
-                gpui_base::motion::Transition::new(GLIDE),
                 window,
                 cx,
             )
@@ -1340,8 +1210,8 @@ impl SessionsSidebar {
         match row {
             ArrangeRow::Caption(section, count) => {
                 let label = match section {
-                    ThreadSection::Pinned => crate::tr!("sidebar.pinned_count", count = count),
-                    _ => crate::tr!("sidebar.active_count", count = count),
+                    ThreadSection::Pinned => tr!("sidebar.pinned_count", count = count),
+                    _ => tr!("sidebar.active_count", count = count),
                 };
                 let color = caption_color(*section);
                 let caption = crate::material::list_caption(label.into_owned().into(), true, cx)
@@ -1350,17 +1220,12 @@ impl SessionsSidebar {
                     .into_any_element()
             }
             ArrangeRow::PinnedEmpty(empty) => {
-                let Some(shown) = crate::motion::shown(
-                    "arrange-pinned-empty",
-                    empty.then_some(()),
-                    SHOW,
-                    window,
-                    cx,
-                ) else {
-                    return div().into_any_element();
+                let Some(shown) =
+                    crate::motion::shown_if("arrange-pinned-empty", *empty, window, cx)
+                else {
+                    return crate::empty();
                 };
-                let row =
-                    crate::material::empty_row(crate::tr!("sidebar.arrange_pinned_empty"), cx);
+                let row = crate::material::empty_row(tr!("sidebar.arrange_pinned_empty"), cx);
                 self.drop_zone(
                     div().w_full().child(shown.fold(row)),
                     DropZone::Start(ThreadSection::Pinned),
@@ -1372,20 +1237,18 @@ impl SessionsSidebar {
             ArrangeRow::Settled(count) => {
                 let expanded = self.arrange_settled_expanded;
                 let color = caption_color(ThreadSection::Settled);
-                // The compact sidebar's settled disclosure, at a touch
-                // section bar's height and inset.
                 let header = crate::material::accessible_clickable(
                     h_flex(),
                     "arrange-settled",
                     Role::Button,
-                    crate::tr!("sidebar.settled"),
+                    tr!("sidebar.settled"),
                     cx,
                 )
                 .aria_expanded(expanded)
-                .debug_selector(|| "arrange-settled".into())
+                .dbg("arrange-settled")
                 .w_full()
                 .h(px(bar_height(Bar::Section, true)))
-                .gap(cx.theme().tokens.spacing.sm)
+                .gap_sm(cx)
                 .px(px(COMPACT_PAGE_INSET))
                 .items_center()
                 .text_caption(cx)
@@ -1396,10 +1259,7 @@ impl SessionsSidebar {
                     cx.notify();
                 }))
                 .child(collapse_chevron(self.arrange_settled_fold, cx).text_color(color))
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "sidebar.settled_count",
-                    count = count
-                )));
+                .child(fade_text(tr!("sidebar.settled_count", count = count)));
                 self.drop_zone(div().w_full().child(header), DropZone::Settled, scope, cx)
                     .into_any_element()
             }
@@ -1408,8 +1268,6 @@ impl SessionsSidebar {
                     thread: listed.key(),
                     section: thread_section(&listed.meta),
                 };
-                // While carried, the row keeps its place, hidden under its
-                // ghost.
                 let row = self.render_arrange_thread(listed, projects, cx);
                 let element = div().w_full().child(drag_ghost::slot(
                     thread_slot(&listed.name),
@@ -1429,7 +1287,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(store) = self.store_of(&listed.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let meta = &listed.meta;
         let name = listed.name.clone();
@@ -1458,28 +1316,18 @@ impl SessionsSidebar {
         );
         let handle = crate::material::accessible_clickable(
             div(),
-            SharedString::from(format!("arrange-handle-{name}")),
+            ss!("arrange-handle-{name}"),
             Role::Button,
-            crate::tr!("sidebar.arrange_handle", title = meta.title.clone()),
+            tr!("sidebar.arrange_handle", title = meta.title.clone()),
             cx,
         )
-        .debug_selector({
-            let name = name.clone();
-            move || format!("arrange-handle-{name}")
-        })
+        .dbg(format!("arrange-handle-{name}"))
         .flex_none()
         .size(px(ARRANGE_HANDLE_SIZE))
-        .flex()
-        .items_center()
-        .justify_center()
+        .center()
         .cursor_grab()
-        // The handle alone starts a drag, so a press must not reach the row.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            Icon::new(IconName::GripVertical)
-                .size(px(20.))
-                .text_color(cx.theme().muted_foreground),
-        );
+        .child(Icon::new(IconName::GripVertical).size(px(20.)).muted_fg(cx));
         let handle = match self
             .dragged_thread(meta, &state, cx)
             .filter(|dragged| dragged.arranges)
@@ -1487,47 +1335,39 @@ impl SessionsSidebar {
             Some(dragged) => Self::drag_source(handle, dragged, cx),
             None => handle,
         };
-        crate::material::list_row(
-            SharedString::from(format!("arrange-row-{name}")),
-            meta.title.clone().into(),
-            cx,
-        )
-        // The 44pt grip must reach the page edge; `list_row`'s trailing inset
-        // would push it in.
-        .pr(cx.theme().tokens.spacing.xs)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(cx.theme().tokens.spacing.xxs)
-                .child(
-                    div()
-                        .text_body(true, cx)
-                        .line_clamp(2)
-                        .text_color(if meta.is_settled() {
-                            cx.theme().muted_foreground
-                        } else {
-                            cx.theme().foreground
-                        })
-                        .child(meta.title.clone()),
-                )
-                .when_some(project, |column, project| {
-                    column.child(
+        crate::material::list_row(ss!("arrange-row-{name}"), meta.title.clone().into(), cx)
+            .pr(cx.theme().tokens.spacing.xs)
+            .child(
+                v_flex()
+                    .grow_min()
+                    .gap_xxs(cx)
+                    .child(
                         div()
-                            .text_secondary(true, cx)
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(project)),
+                            .text_body(true, cx)
+                            .line_clamp(2)
+                            .text_color(if meta.is_settled() {
+                                cx.theme().muted_foreground
+                            } else {
+                                cx.theme().foreground
+                            })
+                            .child(meta.title.clone()),
                     )
-                }),
-        )
-        .child(handle)
-        .into_any_element()
+                    .when_some(project, |column, project| {
+                        column.child(
+                            div()
+                                .text_secondary(true, cx)
+                                .overflow_hidden()
+                                .child(fade_text(project)),
+                        )
+                    }),
+            )
+            .child(handle)
+            .into_any_element()
     }
 }
 
 enum ArrangeRow {
     Caption(ThreadSection, usize),
-    /// Whether Pinned is empty: the row folds in and out with it.
     PinnedEmpty(bool),
     Thread(Box<ListedThread>),
     Settled(usize),

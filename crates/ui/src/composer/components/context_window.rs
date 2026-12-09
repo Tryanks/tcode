@@ -4,14 +4,8 @@ use crate::store::ComposerState;
 
 use agent::context_window;
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The context-window choice for the active model: its presets, each applied
-/// as it is chosen, and a custom size.
 pub(in super::super) struct ContextWindowDialog {
     store: Entity<WorkspaceStore>,
-    /// The thread whose model the dialog sizes.
     session_id: Option<String>,
     custom: Entity<InputState>,
     invalid: bool,
@@ -81,7 +75,7 @@ impl Render for ContextWindowDialog {
             .read(cx)
             .composer_state_for(self.session_id.as_deref(), cx);
         let Some((id, options, default_value)) = context_window_descriptor(&composer) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let states = OptionStates::of(&composer);
         let running = states.running(&id);
@@ -90,8 +84,6 @@ impl Render for ContextWindowDialog {
         let pending = requested.and_then(context_window::parse_tokens);
         let note = states.unconfirmed_note(&id);
         let tokens_of = |value: &str| context_window::parse_tokens(&serde_json::json!(value));
-        // A preset is named by its value, or by its size when it has one: a
-        // custom size equal to a preset is that preset.
         let names = |value: Option<&serde_json::Value>, option: &str| {
             value.is_some_and(|value| {
                 value.as_str() == Some(option)
@@ -107,35 +99,19 @@ impl Render for ContextWindowDialog {
             })
         };
         let custom_selected = is_custom(selected);
-        let pending_suffix = format!(" · {}", crate::tr!("permission.pending"));
+        let pending_suffix = format!(" · {}", tr!("permission.pending"));
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let invalid = crate::motion::shown(
-            "context-window-invalid",
-            self.invalid.then_some(()),
-            SHOW,
-            window,
-            cx,
-        );
+        let invalid = crate::motion::shown_if("context-window-invalid", self.invalid, window, cx);
         let primary = cx.theme().primary;
-        let default_suffix = crate::tr!("composer.option_default").into_owned();
+        let default_suffix = tr_s!("composer.option_default");
 
         let row = |id: gpui::SharedString, label: String, checked: bool, cx: &App| {
-            crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+            kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
                 .id(id)
                 .w_full()
                 .items_center()
                 .cursor_pointer()
-                .text_body(compact, cx)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(label)),
-                )
-                .when(checked, |row| {
-                    row.child(Icon::new(IconName::Check).text_color(primary))
-                })
+                .text_body(compact, cx), fade_flex(label), if checked => Icon::new(IconName::Check).text_color(primary))
         };
 
         let mut list = v_flex().w_full().gap_0p5();
@@ -171,7 +147,7 @@ impl Render for ContextWindowDialog {
                 ),
             );
         }
-        let mut custom_label = crate::tr!("composer.context_window_custom").into_owned();
+        let mut custom_label = tr_s!("composer.context_window_custom");
         if let Some(selected) = selected.filter(|_| custom_selected) {
             custom_label.push_str(&format!(" ({})", context_window::format(selected)));
         }
@@ -179,11 +155,12 @@ impl Render for ContextWindowDialog {
             custom_label.push_str(&format!(
                 " · {} {}",
                 context_window::format(pending),
-                crate::tr!("permission.pending")
+                tr!("permission.pending")
             ));
         }
         let custom = self.custom.clone();
-        list.child(
+        kids!(
+            list,
             row(
                 "context-window-custom".into(),
                 custom_label,
@@ -193,15 +170,10 @@ impl Render for ContextWindowDialog {
             .on_click(move |_, window, cx| {
                 custom.update(cx, |state, cx| state.focus(window, cx));
             }),
-        )
-        .child(
-            v_flex()
-                .px_2()
-                .pt_1()
-                .child(Input::new(&self.custom))
-                // The error folds in under the field on Apply and away as
-                // the field is edited.
-                .children(invalid.map(|shown| {
+            kids!(
+                v_flex().px_2().pt_1(),
+                Input::new(&self.custom),
+                ..invalid.map(|shown| {
                     shown.fold(
                         div()
                             .pt_1()
@@ -213,14 +185,13 @@ impl Render for ContextWindowDialog {
                                 range_text(true, min, max)
                             }),
                     )
-                })),
+                })
+            )
         )
         .into_any_element()
     }
 }
 
-/// The active model's context-window option: its id, presets and default,
-/// when it has one.
 pub(in super::super) fn context_window_descriptor(
     composer: &ComposerState,
 ) -> Option<(String, Vec<agent::SelectOption>, Option<String>)> {
@@ -235,10 +206,6 @@ pub(in super::super) fn context_window_descriptor(
     }
 }
 
-/// The sizes a custom window can take: at least the smallest the harness
-/// says it takes, and at most the active model's largest preset, the window
-/// it can launch with. An end the harness and the model leave open is open
-/// here too, and the harness holds the size to what the model takes.
 fn custom_range(
     store: &Entity<WorkspaceStore>,
     session_id: Option<&str>,
@@ -253,7 +220,6 @@ fn custom_range(
     (min, context_window::largest(descriptors))
 }
 
-/// The custom field's placeholder, or the error under it, for a range.
 fn range_text(invalid: bool, min: Option<u64>, max: Option<u64>) -> String {
     let (min, max) = (
         min.map(context_window::format),
@@ -261,33 +227,32 @@ fn range_text(invalid: bool, min: Option<u64>, max: Option<u64>) -> String {
     );
     match (invalid, min, max) {
         (false, Some(min), Some(max)) => {
-            crate::tr!(
+            tr!(
                 "composer.context_window_custom_placeholder",
                 min = min,
                 max = max
             )
         }
         (false, Some(min), None) => {
-            crate::tr!("composer.context_window_custom_placeholder_open", min = min)
+            tr!("composer.context_window_custom_placeholder_open", min = min)
         }
         (false, None, Some(max)) => {
-            crate::tr!(
+            tr!(
                 "composer.context_window_custom_placeholder_up_to",
                 max = max
             )
         }
-        (false, None, None) => crate::tr!("composer.context_window_custom_placeholder_any"),
+        (false, None, None) => tr!("composer.context_window_custom_placeholder_any"),
         (true, Some(min), Some(max)) => {
-            crate::tr!("composer.context_window_invalid", min = min, max = max)
+            tr!("composer.context_window_invalid", min = min, max = max)
         }
-        (true, Some(min), None) => crate::tr!("composer.context_window_invalid_open", min = min),
-        (true, None, Some(max)) => crate::tr!("composer.context_window_invalid_up_to", max = max),
-        (true, None, None) => crate::tr!("composer.context_window_invalid_any"),
+        (true, Some(min), None) => tr!("composer.context_window_invalid_open", min = min),
+        (true, None, Some(max)) => tr!("composer.context_window_invalid_up_to", max = max),
+        (true, None, None) => tr!("composer.context_window_invalid_any"),
     }
     .into_owned()
 }
 
-/// Open the context-window dialog for the model of `session_id`'s thread.
 pub(in super::super) fn open(
     store: Entity<WorkspaceStore>,
     session_id: Option<String>,
@@ -297,26 +262,17 @@ pub(in super::super) fn open(
     let dialog = cx.new(|cx| ContextWindowDialog::new(store, session_id, window, cx));
     window.open_dialog(cx, move |builder, _, _| {
         let content = dialog.clone();
-        let apply = dialog.clone();
         builder
             .sheet()
-            .title(crate::tr!("composer.context_window_title").into_owned())
+            .title(tr_s!("composer.context_window_title"))
             .content(move |content_el, _, _| content_el.child(content.clone()))
             .footer(
-                DialogActions::new()
-                    .child(
-                        Button::new("context-window-cancel")
-                            .label(crate::tr!("composer.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("context-window-apply")
+                kids!(DialogActions::new(), Button::new("context-window-cancel")
+                            .label(tr!("composer.cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)), Button::new("context-window-apply")
                             .primary()
-                            .label(crate::tr!("composer.context_window_apply"))
-                            .on_click(move |_, window, cx| {
-                                apply.update(cx, |dialog, cx| dialog.apply_custom(window, cx));
-                            }),
-                    ),
+                            .label(tr!("composer.context_window_apply"))
+                            .on_click(update_win_cb!(dialog => |dialog, window, cx| dialog.apply_custom(window, cx)))),
             )
     });
 }

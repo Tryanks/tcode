@@ -1,12 +1,7 @@
-//! A checkout's repository on a host, from its git remotes, for hosts whose remote URLs each
-//! kind reads in its own way.
-
 use super::Repository;
 use std::cell::OnceCell;
 use std::path::Path;
 
-/// One repository lookup, sharing the fetch remotes across host implementations.
-/// A new lookup reads again so remote edits and a later `git init` are visible.
 pub struct Checkout<'a> {
     cwd: &'a Path,
     remotes: OnceCell<Vec<(String, String)>>,
@@ -44,7 +39,6 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
     crate::github::repository::git_read(cwd, args)
 }
 
-/// The fetch remotes of the checkout that `remote` reads as a repository, by remote name.
 pub(crate) fn remotes<T>(
     checkout: &Checkout<'_>,
     remote: impl Fn(&str) -> Option<T>,
@@ -56,7 +50,6 @@ pub(crate) fn remotes<T>(
         .collect()
 }
 
-/// The checkout's repository: `upstream`, then `origin`, then the first remote `remote` reads.
 pub(crate) fn resolve(
     checkout: &Checkout<'_>,
     remote: impl Fn(&str) -> Option<Repository>,
@@ -67,4 +60,92 @@ pub(crate) fn resolve(
         .find_map(|name| remotes.iter().find(|(remote, _)| remote == name))
         .or_else(|| remotes.first())
         .map(|(_, repository)| repository.clone())
+}
+
+pub(crate) fn component(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+pub(crate) fn strip_http_scheme(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+}
+
+pub(crate) fn pr_number(value: &str) -> Option<u64> {
+    value.parse().ok().filter(|number| *number > 0)
+}
+
+pub(crate) fn web_url_parts(rest: &str) -> Option<(&str, Vec<&str>)> {
+    let mut parts = rest.split('/');
+    Some((parts.next()?, parts.collect()))
+}
+
+pub(crate) fn selector_parts(value: &str) -> Vec<&str> {
+    let value = value.trim().trim_end_matches('/');
+    let value = strip_http_scheme(value).unwrap_or(value);
+    value.split('/').collect()
+}
+
+pub(crate) fn web_url_rest(value: &str) -> Option<String> {
+    let value = value.trim().split(['?', '#']).next()?;
+    strip_http_scheme(value).map(str::to_ascii_lowercase)
+}
+
+pub(crate) enum RemoteLocation<'a> {
+    Http {
+        host_port: String,
+        path: Vec<&'a str>,
+    },
+    Ssh {
+        host: String,
+        path: Vec<&'a str>,
+    },
+}
+
+pub(crate) fn parse_remote(value: &str) -> Option<RemoteLocation<'_>> {
+    let value = value.trim();
+    if let Some(rest) = strip_http_scheme(value) {
+        let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
+        let mut parts = rest.split('/');
+        let host_port = parts.next()?.to_ascii_lowercase();
+        let path: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+        return Some(RemoteLocation::Http { host_port, path });
+    }
+    let rest = value.strip_prefix("ssh://").unwrap_or(value);
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
+    let (host, path) = if value.starts_with("ssh://") {
+        let (host_port, path) = rest.split_once('/')?;
+        (host_port.split(':').next()?, path)
+    } else {
+        rest.split_once(':')?
+    };
+    Some(RemoteLocation::Ssh {
+        host: host.to_ascii_lowercase(),
+        path: path.split('/').filter(|part| !part.is_empty()).collect(),
+    })
+}
+
+pub(crate) fn resolve_ssh_authority(
+    known: &[String],
+    host: &str,
+    allowed: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if !tcode_core::pull_request::dns_name(host) {
+        return None;
+    }
+    let named: Vec<_> = known
+        .iter()
+        .filter(|authority| tcode_core::pull_request::host_name(authority) == host)
+        .collect();
+    match named.as_slice() {
+        [authority] => Some((*authority).clone()),
+        [] => allowed(host).then(|| host.to_owned()),
+        _ => None,
+    }
 }

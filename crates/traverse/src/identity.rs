@@ -1,5 +1,3 @@
-//! Machine and device identities. Each is an iroh secret key; the public
-//! `EndpointId` is what pairing records and what the transport authenticates.
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -9,15 +7,12 @@ use std::{
 
 use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
-
 use tcode_protocol::GroupDeviceAccess;
 
 use crate::group::{Declined, GroupRecord, MachineAccepts, Membership};
 
-/// One device allowed to open `tcode/1` connections.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRecord {
-    /// The device's `EndpointId`.
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,7 +43,6 @@ pub struct SpaceRecord {
     pub hidden_from_threads: bool,
 }
 
-/// `traverse.json`: this machine's key, name, allow list and pairing switch.
 #[derive(Debug, Clone)]
 pub struct HostIdentity {
     pub host_name: String,
@@ -58,13 +52,8 @@ pub struct HostIdentity {
     pub policy_revision: u64,
     pub pairing_enabled: bool,
     pub group: Option<GroupRecord>,
-    /// Whether this machine takes the threads the group's other machines
-    /// start on it. Read only while in a group, as are the two below.
     pub accept_threads: bool,
-    /// Whether this machine takes the projects the group's other machines
-    /// move to it.
     pub accept_projects: bool,
-    /// What the group's full-access devices may do on this machine.
     pub device_access: GroupDeviceAccess,
     path: PathBuf,
 }
@@ -92,9 +81,6 @@ struct HostFile {
     device_access: GroupDeviceAccess,
 }
 
-/// The version this build writes. Releases wrote 2 (migrated on load), 3
-/// (before groups), 4 (before space policies) and 5 (before the machines of
-/// a group took threads and projects from each other), which are still read.
 const VERSION: u32 = 6;
 const READ_VERSIONS: [u32; 4] = [3, 4, 5, VERSION];
 
@@ -105,7 +91,6 @@ fn enabled() -> bool {
 pub const HOST_FILE: &str = "traverse.json";
 
 impl HostIdentity {
-    /// Load the machine identity, or create one.
     pub fn load_or_create(data_dir: &Path, host_name: &str) -> io::Result<Self> {
         fs::create_dir_all(data_dir)?;
         let path = data_dir.join(HOST_FILE);
@@ -203,7 +188,6 @@ impl HostIdentity {
         self.devices.iter().any(|device| device.id == id)
     }
 
-    /// Admit a device, keeping the original pairing time when it pairs again.
     pub fn admit(&mut self, id: &EndpointId, name: String, platform: Option<String>) {
         let id = id.to_string();
         match self.devices.iter_mut().find(|device| device.id == id) {
@@ -221,12 +205,6 @@ impl HostIdentity {
         }
     }
 
-    /// Bring the allow list in line with the group: admit its member
-    /// devices (or, while `accept_new` is off, record them as declined) and
-    /// remove its removed ones, however they were paired. A space member is
-    /// left as it is, and so is `local`, the device sharing this machine's
-    /// data directory, which reaches it without the network. Returns the
-    /// devices removed, whose connections the caller closes.
     pub fn apply_group(&mut self, accept_new: bool, local: Option<&str>) -> Vec<String> {
         let Some(group) = &mut self.group else {
             return Vec::new();
@@ -282,8 +260,6 @@ impl HostIdentity {
         removed
     }
 
-    /// What the group's full-access devices may do here: as this machine's
-    /// own window, unless the group's switch says otherwise.
     pub fn group_device_access(&self) -> GroupDeviceAccess {
         if self.group.is_some() {
             self.device_access
@@ -292,9 +268,6 @@ impl HostIdentity {
         }
     }
 
-    /// What this machine takes from the group's other machines now: its
-    /// switches, while the group's devices may operate it. Below that it
-    /// takes nothing, whatever the switches hold.
     pub fn accepts(&self) -> MachineAccepts {
         let operate = self.group_device_access() == GroupDeviceAccess::Operate;
         MachineAccepts {
@@ -303,7 +276,6 @@ impl HostIdentity {
         }
     }
 
-    /// Remove a device from the allow list. Returns whether it was listed.
     pub fn remove(&mut self, id: &str) -> bool {
         let before = self.devices.len();
         self.devices.retain(|device| device.id != id);
@@ -311,10 +283,6 @@ impl HostIdentity {
     }
 }
 
-/// `device.json`: this device's key and how it introduces itself. Cloning
-/// shares one identity; the client endpoint built on it is shared too, for
-/// as long as it is open. The endpoint's relays and lookups follow the
-/// machines in `hosts.json`; see [`DeviceIdentity::hosts_changed`].
 #[derive(Clone)]
 pub struct DeviceIdentity {
     inner: Arc<DeviceInner>,
@@ -392,7 +360,6 @@ impl DeviceIdentity {
         &self.inner.data_dir
     }
 
-    /// What this device tells machines about itself.
     pub fn claim(&self) -> crate::wire::DeviceClaim {
         let details = self.inner.details.lock().unwrap();
         crate::wire::DeviceClaim {
@@ -401,7 +368,6 @@ impl DeviceIdentity {
         }
     }
 
-    /// Update the name and platform sent with pairing and hello.
     pub fn set_details(&self, name: String, platform: Option<String>) {
         let mut details = self.inner.details.lock().unwrap();
         let next = Details {
@@ -425,8 +391,6 @@ impl DeviceIdentity {
         }
     }
 
-    /// How the LAN lookup observes the network; read when the endpoint
-    /// binds, so a platform sets it before connecting.
     pub fn set_lan_options(&self, options: crate::lan::LanOptions) {
         *self.inner.lan.lock().unwrap() = options;
     }
@@ -444,16 +408,12 @@ impl DeviceIdentity {
     }
 }
 
-/// The device of `device.json` in `data_dir`, if this data directory has
-/// one: on a desktop, the window's identity beside the machine's. A file
-/// that exists and cannot be read is an error, not no device.
 pub fn existing_device(
     data_dir: &Path,
 ) -> io::Result<Option<(EndpointId, crate::wire::DeviceClaim)>> {
-    let Some(bytes) = read_if_present(&data_dir.join(DEVICE_FILE))? else {
+    let Some(file) = read_json_if_present::<DeviceFile>(&data_dir.join(DEVICE_FILE))? else {
         return Ok(None);
     };
-    let file: DeviceFile = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let id = parse_secret_key(&file.secret_key)?.public();
     Ok(Some((
         id,
@@ -464,28 +424,20 @@ pub fn existing_device(
     )))
 }
 
-/// The machine id of `traverse.json` in `data_dir`, if this data directory
-/// hosts a machine. A file that exists and cannot be read is an error, not
-/// no machine.
 pub fn existing_machine_id(data_dir: &Path) -> io::Result<Option<EndpointId>> {
-    let Some(bytes) = read_if_present(&data_dir.join(HOST_FILE))? else {
+    let Some(value) = read_json_if_present::<serde_json::Value>(&data_dir.join(HOST_FILE))? else {
         return Ok(None);
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let secret_key = value["secret_key"]
         .as_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no secret key"))?;
     Ok(Some(parse_secret_key(secret_key)?.public()))
 }
 
-/// The machine group `(id, name)` of `traverse.json` in `data_dir`, if this
-/// data directory hosts a machine in a group. A file that exists and cannot
-/// be read is an error, not no group.
 pub fn existing_machine_group(data_dir: &Path) -> io::Result<Option<(String, String)>> {
-    let Some(bytes) = read_if_present(&data_dir.join(HOST_FILE))? else {
+    let Some(value) = read_json_if_present::<serde_json::Value>(&data_dir.join(HOST_FILE))? else {
         return Ok(None);
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let Some(group) = value.get("group").filter(|group| !group.is_null()) else {
         return Ok(None);
     };
@@ -499,12 +451,28 @@ pub fn existing_machine_group(data_dir: &Path) -> io::Result<Option<(String, Str
     Ok(Some((id.to_owned(), name.to_owned())))
 }
 
-fn read_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+pub(crate) fn read_json_if_present<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> io::Result<Option<T>> {
+    read_if_present(path)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
+        .transpose()
+}
+
+pub(crate) fn push_addrs(addrs: &mut Vec<String>, new: impl IntoIterator<Item = String>) {
+    for addr in new {
+        addrs.retain(|known| *known != addr);
+        addrs.insert(0, addr);
+    }
+    addrs.truncate(tcode_client::pairing::MAX_ADDRS);
 }
 
 pub(crate) fn now_unix() -> u64 {
@@ -515,27 +483,39 @@ pub(crate) fn now_unix() -> u64 {
 }
 
 fn parse_secret_key(hex: &str) -> io::Result<SecretKey> {
-    let bytes = decode_hex(hex)
+    let bytes: [u8; 32] = decode_hex_bytes(hex)
+        .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid secret key"))?;
     Ok(SecretKey::from_bytes(&bytes))
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
+pub(crate) fn encode_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn decode_hex(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
+pub(crate) fn decode_hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
         return None;
     }
-    let mut bytes = [0; 32];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(bytes)
+    let (pairs, _) = hex.as_bytes().as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect()
 }
 
-/// Write `bytes` to `path` atomically, readable by the owner only.
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
+}
+
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     let mut options = fs::OpenOptions::new();
@@ -556,9 +536,6 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// A `traverse.json` the previous release wrote, in a group: it loads
-    /// with the machine taking threads, refusing projects and letting the
-    /// group's devices operate it, and is written back as this version.
     #[test]
     fn a_version_5_file_loads_with_the_group_switches_at_their_defaults() {
         let dir = std::env::temp_dir().join(format!(

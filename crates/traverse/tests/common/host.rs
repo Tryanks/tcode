@@ -1,5 +1,3 @@
-//! The machine's own host, as the desktop and headless binaries compose it,
-//! on a store of its own under `root`.
 use std::{path::Path, sync::Arc};
 
 use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};

@@ -1,22 +1,5 @@
-//! Subagent discovery and transcript tailing for Google Antigravity CLI (`agy`).
-//!
-//! Over ACP `invoke_subagent` arrives as an ordinary `other` tool call whose
-//! immediate `completed` update only acknowledges the asynchronous spawn. The
-//! spawned child's state and trajectory live under Antigravity's state
-//! directory (agy 1.5.14):
-//!
-//! - `brain/<parent>/.system_generated/subagents/<child>.json` — descriptor
-//!   (`typeName`, `role`), `state` (`SUBAGENT_STATE_ALIVE` /
-//!   `SUBAGENT_STATE_KILLED`), and `spawnStepIndex`.
-//! - `brain/<child>/.system_generated/logs/transcript.jsonl` — step-by-step
-//!   JSONL with `model`, `thinking`, `tool_calls`, `GENERIC` tool outputs, and
-//!   the child's final `PLANNER_RESPONSE`.
-//! - `conversations/<child>.db` — reports when a child turn ends on an error
-//!   step ([`super::record`]).
-
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -29,11 +12,11 @@ use smol::future;
 
 use super::record;
 use crate::acp_session::{State, TurnEnd};
+use crate::process::JsonlTailer;
 use crate::{AgentEvent, Attachment, ItemContent, ItemStatus, ThreadItem, ToolFamily, TurnStatus};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Metadata extracted from a parent `invoke_subagent` ACP tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SpawnedSubagent {
     pub(super) tool_call_id: String,
@@ -43,59 +26,53 @@ pub(super) struct SpawnedSubagent {
     pub(super) model: Option<String>,
 }
 
-/// Concrete child identity returned in `invoke_subagent`'s completion update.
+impl SpawnedSubagent {
+    pub(super) fn item(self, status: ItemStatus, summary: Option<String>) -> ThreadItem {
+        ThreadItem::new(
+            self.tool_call_id,
+            ItemContent::Subagent {
+                agent_type: self.agent_type,
+                description: self.description,
+                status,
+                summary,
+                model: self.model,
+                effort: None,
+            },
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SpawnAck {
     pub(super) conversation_id: String,
     pub(super) workspace_dir: Option<PathBuf>,
 }
 
-/// Control messages sent from `Antigravity` callbacks to its background
-/// watcher task.
 pub(super) enum WatcherCommand {
-    /// A new `invoke_subagent` call was observed on the ACP wire.
     Spawned(SpawnedSubagent),
-    /// The `invoke_subagent` completion update reported the child's exact id
-    /// and workspace path.
-    SpawnBound { tool_call_id: String, ack: SpawnAck },
-    /// An `invoke_subagent` call failed before matching a child file.
+    SpawnBound {
+        tool_call_id: String,
+        ack: SpawnAck,
+    },
     SpawnFailed(String),
-    /// A parent `send_message` call targeted `recipient` (possibly a subagent).
     MessageSent {
         recipient: String,
         message: Option<String>,
     },
-    /// Sync `proactive.seen` to the latest SQLite step index (e.g. after an
-    /// interrupted proactive turn so any late step does not bleed into the
-    /// next turn).
     SyncSeen,
-    /// Wake the watcher immediately (e.g. `manage_subagents` killed a child or
-    /// a proactive `usage_update` arrived).
     Wake,
-    /// The session is closing: settle any still-running subagents as
-    /// interrupted, flush pending output, and stop.
     Close,
 }
 
-/// Shared proactive-turn coordination between `Antigravity` callbacks
-/// and the session's watcher. Acquire `State` before `ProactiveTracker`
-/// whenever both locks are taken.
 #[derive(Default)]
 pub(super) struct ProactiveTracker {
     pub(super) active: Option<ActiveProactive>,
     pub(super) seen: Option<i64>,
-    /// Whether a subagent of the session runs, as the watcher last found;
-    /// the parent says nothing while one works ([`super::watchdog`]).
     pub(super) subagents_running: bool,
-    /// Tool calls that stayed pending/in-progress after a completed turn
-    /// (e.g. `IsDaemon: true` commands or `schedule` timers).
     pub(super) backgrounded_tools: HashSet<String>,
 }
 
 impl ProactiveTracker {
-    /// Mark open tools of `turn_id` as backgrounded when a turn completes
-    /// without waiting for them, returning the canonical events to emit before
-    /// `TurnCompleted`.
     pub(super) fn background_open_tools(
         &mut self,
         state: &State,
@@ -128,7 +105,6 @@ impl ProactiveTracker {
         events
     }
 
-    /// Settle a previously backgrounded tool once its terminal update arrives.
     pub(super) fn settle_backgrounded_tool(&mut self, item_id: &str) -> Option<AgentEvent> {
         self.backgrounded_tools
             .remove(item_id)
@@ -141,13 +117,9 @@ impl ProactiveTracker {
 pub(super) struct ActiveProactive {
     pub(super) turn_id: String,
     pub(super) since: Option<i64>,
-    /// True once a `usage_update` arrived after the latest tool call, so the
-    /// watcher may check for the terminal transcript step on disk.
     pub(super) usage_seen: bool,
 }
 
-/// Parse an ACP `tool_call` notification as an Antigravity `invoke_subagent`
-/// spawn.
 pub(super) fn parse_spawn(call: &acp::ToolCall) -> Option<SpawnedSubagent> {
     if call.title != "Run invoke_subagent" {
         return None;
@@ -158,18 +130,15 @@ pub(super) fn parse_spawn(call: &acp::ToolCall) -> Option<SpawnedSubagent> {
 fn parse_spawn_input(tool_call_id: &str, raw_input: &Value) -> Option<SpawnedSubagent> {
     let input = raw_input.as_object()?;
     let agent_type = input
-        .get("TypeName")
-        .and_then(Value::as_str)
+        .str_at("TypeName")
         .filter(|value| !value.trim().is_empty())?
         .to_owned();
     let prompt = input
-        .get("Prompt")
-        .and_then(Value::as_str)
+        .str_at("Prompt")
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned);
     let role = input
-        .get("Role")
-        .and_then(Value::as_str)
+        .str_at("Role")
         .filter(|value| !value.trim().is_empty())
         .map(|value| value.trim().to_owned());
     let description = role
@@ -181,8 +150,7 @@ fn parse_spawn_input(tool_call_id: &str, raw_input: &Value) -> Option<SpawnedSub
         })
         .unwrap_or_else(|| agent_type.clone());
     let model = input
-        .get("Model")
-        .and_then(Value::as_str)
+        .str_at("Model")
         .filter(|value| !value.trim().is_empty() && *value != "inherit")
         .map(str::to_owned);
     Some(SpawnedSubagent {
@@ -202,8 +170,6 @@ struct SpawnAckPayload {
     workspace_uris: Vec<String>,
 }
 
-/// Extract the spawned child's `conversationId` and workspace path from an
-/// `invoke_subagent` completion update (ACP `content` / `raw_output`).
 pub(super) fn parse_spawn_ack(
     content: Option<&[acp::ToolCallContent]>,
     raw_output: Option<&Value>,
@@ -231,35 +197,31 @@ pub(super) fn parse_spawn_ack(
     None
 }
 
-fn parse_spawn_ack_value(value: &Value) -> Option<SpawnAck> {
-    let payload: SpawnAckPayload = serde_json::from_value(value.clone()).ok()?;
-    let conversation_id = payload.conversation_id.trim().to_owned();
-    if conversation_id.is_empty() {
-        return None;
+impl SpawnAckPayload {
+    fn into_ack(self) -> Option<SpawnAck> {
+        let conversation_id = self.conversation_id.trim().to_owned();
+        if conversation_id.is_empty() {
+            return None;
+        }
+        Some(SpawnAck {
+            conversation_id,
+            workspace_dir: first_workspace_dir(&self.workspace_uris),
+        })
     }
-    let workspace_dir = first_workspace_dir(&payload.workspace_uris);
-    Some(SpawnAck {
-        conversation_id,
-        workspace_dir,
-    })
+}
+
+fn parse_spawn_ack_value(value: &Value) -> Option<SpawnAck> {
+    serde_json::from_value::<SpawnAckPayload>(value.clone())
+        .ok()?
+        .into_ack()
 }
 
 fn parse_spawn_ack_text(text: &str) -> Option<SpawnAck> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    if end <= start {
-        return None;
-    }
-    let payload: SpawnAckPayload = serde_json::from_str(&text[start..=end]).ok()?;
-    let conversation_id = payload.conversation_id.trim().to_owned();
-    if conversation_id.is_empty() {
-        return None;
-    }
-    let workspace_dir = first_workspace_dir(&payload.workspace_uris);
-    Some(SpawnAck {
-        conversation_id,
-        workspace_dir,
-    })
+    let (start, end) = (text.find('{')?, text.rfind('}')?);
+    (end > start)
+        .then(|| serde_json::from_str::<SpawnAckPayload>(&text[start..=end]).ok())
+        .flatten()?
+        .into_ack()
 }
 
 fn first_workspace_dir(uris: &[String]) -> Option<PathBuf> {
@@ -270,7 +232,6 @@ fn first_workspace_dir(uris: &[String]) -> Option<PathBuf> {
     })
 }
 
-/// Extract `(recipient, message)` from a parent `send_message` ACP tool call.
 pub(super) fn parse_send_message(call: &acp::ToolCall) -> Option<(String, Option<String>)> {
     if call.title != "Run send_message" {
         return None;
@@ -281,25 +242,20 @@ pub(super) fn parse_send_message(call: &acp::ToolCall) -> Option<(String, Option
 pub(super) fn parse_send_message_input(raw_input: &Value) -> Option<(String, Option<String>)> {
     let input = raw_input.as_object()?;
     let recipient = input
-        .get("Recipient")
-        .and_then(Value::as_str)
+        .str_at("Recipient")
         .filter(|value| !value.trim().is_empty())?
         .to_owned();
     let message = input
-        .get("Message")
-        .and_then(Value::as_str)
+        .str_at("Message")
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned);
     Some((recipient, message))
 }
 
-/// Whether `call` is a parent `manage_subagents` call (e.g. kill).
 pub(super) fn is_manage_subagents(call: &acp::ToolCall) -> bool {
     call.title == "Run manage_subagents"
 }
 
-/// Initial canonical `Subagent` item emitted when `invoke_subagent` starts,
-/// plus the child's opening `UserMessage` item carrying the spawn prompt.
 pub(super) fn spawn_events(spawn: &SpawnedSubagent) -> Vec<AgentEvent> {
     spawn_events_with_owner(spawn, None)
 }
@@ -308,10 +264,10 @@ fn spawn_events_with_owner(
     spawn: &SpawnedSubagent,
     owner_item_id: Option<String>,
 ) -> Vec<AgentEvent> {
-    let mut events = vec![AgentEvent::ItemStarted(ThreadItem {
-        id: spawn.tool_call_id.clone(),
-        parent_item_id: owner_item_id,
-        content: ItemContent::Subagent {
+    let mut events = vec![AgentEvent::ItemStarted(ThreadItem::child(
+        spawn.tool_call_id.clone(),
+        owner_item_id,
+        ItemContent::Subagent {
             agent_type: spawn.agent_type.clone(),
             description: spawn.description.clone(),
             status: ItemStatus::InProgress,
@@ -319,16 +275,16 @@ fn spawn_events_with_owner(
             model: spawn.model.clone(),
             effort: None,
         },
-    })];
+    ))];
     if let Some(prompt) = &spawn.prompt {
-        events.push(AgentEvent::ItemCompleted(ThreadItem {
-            id: format!("{}:prompt", spawn.tool_call_id),
-            parent_item_id: Some(spawn.tool_call_id.clone()),
-            content: ItemContent::UserMessage {
+        events.push(AgentEvent::ItemCompleted(ThreadItem::child(
+            format!("{}:prompt", spawn.tool_call_id),
+            Some(spawn.tool_call_id.clone()),
+            ItemContent::UserMessage {
                 text: prompt.clone(),
                 attachments: Vec::new(),
             },
-        }));
+        )));
     }
     events
 }
@@ -404,9 +360,6 @@ struct PendingChildTool {
 
 struct BackgroundChildTool {
     tool: PendingChildTool,
-    /// Set once SQLite no longer reports this step as `RUNNING`; a second poll
-    /// without a transcript completion message settles it (e.g. killed via
-    /// `manage_task`).
     db_settled_once: bool,
 }
 
@@ -421,8 +374,7 @@ impl PendingChildTool {
             PendingChildToolKind::Tool { name, input } => {
                 if name == "run_command" {
                     let command = input
-                        .get("CommandLine")
-                        .and_then(Value::as_str)
+                        .str_at("CommandLine")
                         .unwrap_or("run_command")
                         .to_owned();
                     let exit_code = output.as_deref().and_then(parse_exit_code);
@@ -435,10 +387,10 @@ impl PendingChildTool {
                     };
                 }
                 let family = if name == "read_file" {
-                    input.get("Path").and_then(Value::as_str).map(|path| {
+                    input.str_at("Path").map(|path| {
                         Box::new(ToolFamily::Read {
                             path: path.to_owned(),
-                            first_line: input.get("StartLine").and_then(Value::as_u64),
+                            first_line: input.u64_at("StartLine"),
                             note: None,
                         })
                     })
@@ -500,8 +452,6 @@ struct ParsedSystemMessage {
     content: String,
 }
 
-/// Parse an Antigravity `<SYSTEM_MESSAGE>` step carrying a `[Message] ...
-/// sender=<id> ... content=<body>` envelope.
 fn parse_system_message(raw: &str) -> Option<ParsedSystemMessage> {
     let body = raw
         .split_once("<SYSTEM_MESSAGE>")
@@ -535,14 +485,13 @@ fn is_transient_retry_error(message: Option<&str>) -> bool {
         || message.starts_with("A response attempt was blocked")
 }
 
-/// Incremental JSONL tailer and canonical mapper for one Antigravity subagent.
+#[derive(Default)]
 pub(super) struct ChildTailer {
     parent_item_id: String,
     child_id: String,
-    transcript_path: PathBuf,
+    tail: JsonlTailer,
     db_path: PathBuf,
     mcp_servers: Arc<Mutex<Vec<String>>>,
-    offset: u64,
     pending_tools: VecDeque<PendingChildTool>,
     background_tasks: HashMap<i64, BackgroundChildTool>,
     pending_parent_messages: VecDeque<String>,
@@ -554,9 +503,6 @@ pub(super) struct ChildTailer {
     last_error_transient: bool,
     last_step_index: i64,
     last_error_step: Option<i64>,
-    /// True when the latest `PLANNER_RESPONSE` completed with no `tool_calls`
-    /// and no subsequent wakeup has arrived; combined with background-task and
-    /// SQLite checks by `WatcherState::poll` to decide completion.
     planner_yielded: bool,
     saw_activity: bool,
 }
@@ -571,24 +517,13 @@ impl ChildTailer {
     ) -> Self {
         Self {
             parent_item_id,
-            transcript_path: record::transcript_path(state_dir, &child_id),
+            tail: JsonlTailer::new(record::transcript_path(state_dir, &child_id)),
             db_path: record::path(state_dir, &child_id),
             child_id,
             mcp_servers,
-            offset: 0,
-            pending_tools: VecDeque::new(),
-            background_tasks: HashMap::new(),
-            pending_parent_messages: VecDeque::new(),
-            discovered_nested_spawns: Vec::new(),
             model: initial_model,
-            last_reported: None,
-            last_assistant: None,
-            last_error: None,
-            last_error_transient: false,
             last_step_index: -1,
-            last_error_step: None,
-            planner_yielded: false,
-            saw_activity: false,
+            ..Self::default()
         }
     }
 
@@ -608,39 +543,14 @@ impl ChildTailer {
         !self.background_tasks.is_empty()
     }
 
-    /// Read any newly appended complete lines from the child's `transcript.jsonl`.
     pub(super) fn poll(&mut self) -> Vec<AgentEvent> {
         self.saw_activity = false;
-        let Ok(mut file) = File::open(&self.transcript_path) else {
-            return Vec::new();
-        };
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            return Vec::new();
-        }
-        let mut reader = BufReader::new(file);
-        let mut events = Vec::new();
-        loop {
-            let mut line = String::new();
-            let Ok(read) = reader.read_line(&mut line) else {
-                break;
-            };
-            if read == 0 {
-                break;
-            }
-            if !line.ends_with('\n') {
-                // Partial trailing write; retry on the next poll once flushed.
-                break;
-            }
-            self.offset += read as u64;
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(step) = serde_json::from_str::<ChildStep>(trimmed) {
-                events.extend(self.apply_step(step));
-            }
-        }
-        events
+        let mut steps = Vec::new();
+        let _ = self.tail.read_json::<ChildStep>(|step| steps.push(step));
+        steps
+            .into_iter()
+            .flat_map(|step| self.apply_step(step))
+            .collect()
     }
 
     fn apply_step(&mut self, step: ChildStep) -> Vec<AgentEvent> {
@@ -683,18 +593,13 @@ impl ChildTailer {
                             continue;
                         }
                         if call.name == "send_message"
-                            && let Some(msg) = input
-                                .get("Message")
-                                .and_then(Value::as_str)
-                                .filter(|m| !m.trim().is_empty())
+                            && let Some(msg) =
+                                input.str_at("Message").filter(|m| !m.trim().is_empty())
                         {
                             self.last_reported = Some(msg.to_owned());
                         }
                         let name = {
-                            let servers = self
-                                .mcp_servers
-                                .lock()
-                                .unwrap_or_else(|held| held.into_inner());
+                            let servers = self.mcp_servers.lock_recover();
                             super::normalize_mcp_tool_name(&call.name, &servers)
                                 .unwrap_or(call.name)
                         };
@@ -742,9 +647,6 @@ impl ChildTailer {
                                 ack,
                             });
                         } else {
-                            // A spawn that failed, or whose child cannot be
-                            // named, has no transcript to follow; left open it
-                            // would hold its lead's process alive.
                             let status = if step.status == "ERROR" {
                                 ItemStatus::Failed
                             } else {
@@ -808,8 +710,6 @@ impl ChildTailer {
                         ));
                     }
                 } else if !parsed.content.trim().is_empty() {
-                    // A wakeup message from the parent or a peer subagent
-                    // begins a new turn of work.
                     self.saw_activity = true;
                     self.reset_for_new_turn();
                     let duplicate = self
@@ -842,9 +742,6 @@ impl ChildTailer {
         events
     }
 
-    /// Reconcile tracked background tasks with SQLite step status so tasks
-    /// stopped without a `finished with result:` message (e.g. via
-    /// `manage_task` kill) do not keep the child in progress indefinitely.
     fn reconcile_background_tasks(&mut self, db: Option<&record::RecordState>) -> Vec<AgentEvent> {
         let Some(state) = db else {
             return Vec::new();
@@ -861,8 +758,6 @@ impl ChildTailer {
                 if bg.db_settled_once {
                     settled_keys.push(step_idx);
                 } else {
-                    // Wait one poll cycle so a trailing `SYSTEM_MESSAGE` with
-                    // the task output can land before settling from SQLite.
                     bg.db_settled_once = true;
                 }
             } else {
@@ -901,11 +796,7 @@ impl ChildTailer {
     }
 
     fn child_item(&self, id: String, content: ItemContent) -> ThreadItem {
-        ThreadItem {
-            id,
-            parent_item_id: Some(self.parent_item_id.clone()),
-            content,
-        }
+        ThreadItem::child(id, Some(self.parent_item_id.clone()), content)
     }
 
     fn summary(&self) -> Option<String> {
@@ -934,11 +825,6 @@ impl ChildTailer {
     }
 }
 
-/// `agy` 1.5.14 serializes each tool argument in `transcript.jsonl` as a
-/// JSON-encoded string (e.g. `{"Path": "\"/repo/a.txt\""}`, `{"DurationSeconds": "10"}`).
-/// Unwrap JSON-encoded strings back into structured values for display,
-/// including strings truncated mid-value by `transcript.jsonl` with a trailing
-/// `\n<truncated N bytes>` marker.
 fn decode_transcript_args(raw: &Value) -> Value {
     match raw {
         Value::Object(map) => Value::Object(
@@ -1024,8 +910,6 @@ fn decode_truncated_json_string(text: &str) -> Option<String> {
 
 struct TrackedSubagent {
     tool_call_id: String,
-    /// `None` for direct children of the root session; `Some(parent_tool_call_id)`
-    /// for nested subagents spawned by another subagent.
     owner_item_id: Option<String>,
     owner_conversation_id: String,
     agent_type: String,
@@ -1041,10 +925,10 @@ struct TrackedSubagent {
 
 impl TrackedSubagent {
     fn snapshot(&self, status: ItemStatus, summary: Option<String>) -> ThreadItem {
-        ThreadItem {
-            id: self.tool_call_id.clone(),
-            parent_item_id: self.owner_item_id.clone(),
-            content: ItemContent::Subagent {
+        ThreadItem::child(
+            self.tool_call_id.clone(),
+            self.owner_item_id.clone(),
+            ItemContent::Subagent {
                 agent_type: self.agent_type.clone(),
                 description: self.description.clone(),
                 status,
@@ -1052,23 +936,22 @@ impl TrackedSubagent {
                 model: self.tailer.model.clone().or_else(|| self.model.clone()),
                 effort: None,
             },
-        }
+        )
+    }
+
+    fn finish(&mut self, status: ItemStatus, summary: Option<String>) -> AgentEvent {
+        self.status = status;
+        AgentEvent::ItemCompleted(self.snapshot(status, summary))
     }
 }
 
-/// Stateful coordinator driven by [`run_watcher`].
 pub(super) struct WatcherState {
     state_dir: PathBuf,
     parent_session_id: String,
     parent_cwd: PathBuf,
     mcp_servers: Arc<Mutex<Vec<String>>>,
-    /// Child conversation ids already present on disk when the session started,
-    /// so a resumed session does not pair historical subagents with new spawns.
     ignored_children: HashSet<String>,
-    /// Parent `invoke_subagent` calls waiting for their `<child>.json` or
-    /// completion ack to bind a child conversation id.
     unmatched_spawns: VecDeque<SpawnedSubagent>,
-    /// Active or completed tracked subagents keyed by child conversation id.
     children: HashMap<String, TrackedSubagent>,
 }
 
@@ -1112,8 +995,6 @@ impl WatcherState {
                 .any(|child| child.status == ItemStatus::InProgress)
     }
 
-    /// Whether any tracked subagent has not been killed on disk, so a parent
-    /// turn waiting on background/peer wakeups keeps polling for reactivations.
     pub(super) fn has_alive_subagents(&self) -> bool {
         self.children.values().any(|child| child.alive_on_disk)
     }
@@ -1122,8 +1003,6 @@ impl WatcherState {
         self.unmatched_spawns.push_back(spawn);
     }
 
-    /// Bind an `invoke_subagent` call to the exact `conversationId` returned in
-    /// its completion update, announcing any worktree move immediately.
     pub(super) fn on_spawn_bound(&mut self, tool_call_id: &str, ack: SpawnAck) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         if let Some(child) = self.children.get_mut(&ack.conversation_id) {
@@ -1211,33 +1090,19 @@ impl WatcherState {
         }]
     }
 
-    /// Close any still-running matched subagents and unmatched spawns as
-    /// interrupted when the session closes so their mirrors do not stay open.
     pub(super) fn finish_all_interrupted(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         for child in self.children.values_mut() {
             if child.status == ItemStatus::InProgress {
                 events.extend(child.tailer.finish_open_tools_interrupted());
-                child.status = ItemStatus::Interrupted;
                 let summary = child.tailer.summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Interrupted, summary),
-                ));
+                events.push(child.finish(ItemStatus::Interrupted, summary));
             }
         }
         for spawn in self.unmatched_spawns.drain(..) {
-            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                id: spawn.tool_call_id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    agent_type: spawn.agent_type,
-                    description: spawn.description,
-                    status: ItemStatus::Interrupted,
-                    summary: None,
-                    model: spawn.model,
-                    effort: None,
-                },
-            }));
+            events.push(AgentEvent::ItemCompleted(
+                spawn.item(ItemStatus::Interrupted, None),
+            ));
         }
         events
     }
@@ -1261,27 +1126,23 @@ impl WatcherState {
         if let Some(text) = message {
             child.tailer.note_parent_message(text.clone());
             child.followup_seq += 1;
-            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                id: format!("{}:followup-{}", child.tool_call_id, child.followup_seq),
-                parent_item_id: Some(child.tool_call_id.clone()),
-                content: ItemContent::UserMessage {
+            events.push(AgentEvent::ItemCompleted(ThreadItem::child(
+                format!("{}:followup-{}", child.tool_call_id, child.followup_seq),
+                Some(child.tool_call_id.clone()),
+                ItemContent::UserMessage {
                     text,
                     attachments: Vec::new(),
                 },
-            }));
+            )));
         }
         events
     }
 
-    /// Discover newly spawned child files, tail transcripts, and emit child
-    /// events followed by any parent `Subagent` status transitions.
     pub(super) fn poll(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         let mut states_by_id: HashMap<String, String> = HashMap::new();
         let mut workspaces_by_id: HashMap<String, PathBuf> = HashMap::new();
 
-        // Scan the root session's subagents directory plus any tracked child's
-        // subagents directory (for nested subagent state updates).
         let mut scan_parents = vec![self.parent_session_id.clone()];
         scan_parents.extend(self.children.keys().cloned());
 
@@ -1314,8 +1175,6 @@ impl WatcherState {
             }
         }
 
-        // First pass: poll transcripts, reconcile SQLite state, and collect any
-        // newly discovered nested subagent spawns.
         let mut nested_to_register = Vec::new();
         let mut db_states: HashMap<String, Option<record::RecordState>> = HashMap::new();
         let mut child_ids: Vec<String> = self.children.keys().cloned().collect();
@@ -1363,13 +1222,8 @@ impl WatcherState {
             if reactivated {
                 child.status = ItemStatus::InProgress;
                 if !child.tailer.saw_activity {
-                    // Reactivation from SQLite before the new transcript lines
-                    // flush must clear any stale completion marker from the
-                    // previous turn.
                     child.tailer.planner_yielded = false;
                 }
-                // Emit `ItemUpdated(InProgress)` before the new child events so
-                // the mirror reopens its turn before recording them.
                 events.push(AgentEvent::ItemUpdated(
                     child.snapshot(ItemStatus::InProgress, None),
                 ));
@@ -1401,8 +1255,6 @@ impl WatcherState {
             }
         }
 
-        // Compute which parent conversations still have an active nested child
-        // before deciding terminal transitions.
         let active_nested_owners: HashSet<String> = self
             .children
             .values()
@@ -1410,7 +1262,6 @@ impl WatcherState {
             .map(|child| child.owner_conversation_id.clone())
             .collect();
 
-        // Second pass: evaluate terminal transitions for `InProgress` children.
         for child_id in &child_ids {
             let has_active_nested = active_nested_owners.contains(child_id);
             let db_state = db_states.get(child_id).and_then(|s| s.as_ref());
@@ -1428,26 +1279,17 @@ impl WatcherState {
 
             if killed {
                 events.extend(child.tailer.finish_open_tools_interrupted());
-                child.status = ItemStatus::Interrupted;
                 let summary = child.tailer.summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Interrupted, summary),
-                ));
+                events.push(child.finish(ItemStatus::Interrupted, summary));
             } else if child.tailer.planner_yielded && !has_running_work {
-                child.status = ItemStatus::Completed;
                 let summary = child.tailer.summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Completed, summary),
-                ));
+                events.push(child.finish(ItemStatus::Completed, summary));
             } else if !has_running_work
                 && !child.tailer.last_error_transient
                 && child.tailer.failed_in_db(db_state)
             {
-                child.status = ItemStatus::Failed;
                 let summary = child.tailer.failure_summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Failed, summary),
-                ));
+                events.push(child.finish(ItemStatus::Failed, summary));
             }
         }
 
@@ -1493,7 +1335,6 @@ fn read_subagent_files(state_dir: &Path, parent_session_id: &str) -> Vec<Subagen
     files
 }
 
-/// Dependencies for one Antigravity session's background subagent/proactive watcher.
 pub(super) struct WatcherContext {
     pub(super) state_dir: PathBuf,
     pub(super) session_id: String,
@@ -1506,14 +1347,6 @@ pub(super) struct WatcherContext {
     pub(super) clock: crate::Clock,
 }
 
-/// The task that follows one Antigravity session's subagents and the turns
-/// the agent starts on its own: idle until told of one, then reading their
-/// records every [`POLL_INTERVAL`] of the host's clock while one runs.
-///
-/// It runs on the session's own connection, the thread its notifications are
-/// handled on, so what it reports never overtakes what the agent sent before
-/// it: the files are read off that thread, and the session's state is changed
-/// and the events sent back on it with nothing awaited in between.
 pub(super) async fn run_watcher(ctx: WatcherContext) {
     let WatcherContext {
         state_dir,
@@ -1539,8 +1372,8 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
     let mut closing = false;
     loop {
         let (parent_turn_open, proactive_active) = {
-            let state = acp_state.lock().unwrap_or_else(|held| held.into_inner());
-            let tracker = proactive.lock().unwrap_or_else(|held| held.into_inner());
+            let state = acp_state.lock_recover();
+            let tracker = proactive.lock_recover();
             (state.turn().is_some(), tracker.active.is_some())
         };
         let need_poll = watcher.has_active_subagents()
@@ -1584,8 +1417,8 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
         }
 
         let (context, proactive_check) = {
-            let state = acp_state.lock().unwrap_or_else(|held| held.into_inner());
-            let tracker = proactive.lock().unwrap_or_else(|held| held.into_inner());
+            let state = acp_state.lock_recover();
+            let tracker = proactive.lock_recover();
             (
                 state.usage(),
                 tracker
@@ -1621,13 +1454,11 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
         .await;
         watcher = polled_watcher;
 
-        // Back on the session's thread: nothing is awaited from here to the
-        // last event sent. Lock `acp_state` before `proactive` consistently.
         let mut out = immediate_events;
         out.extend(polled);
         {
-            let mut state = acp_state.lock().unwrap_or_else(|held| held.into_inner());
-            let mut tracker = proactive.lock().unwrap_or_else(|held| held.into_inner());
+            let mut state = acp_state.lock_recover();
+            let mut tracker = proactive.lock_recover();
             tracker.subagents_running = watcher.has_active_subagents();
             if let Some(step) = synced_step
                 && tracker.seen.is_none_or(|seen| step > seen)
@@ -1660,8 +1491,6 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
             out.extend(watcher.finish_all_interrupted());
         }
         for event in out {
-            // The session's event channel is unbounded: a send fails only
-            // once its reader is gone.
             if events.try_send(event).is_err() {
                 return;
             }
@@ -1676,16 +1505,19 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
+    use crate::{assert_any_ev, assert_ev};
     use serde_json::json;
 
-    struct Scratch(PathBuf);
+    struct Scratch(TempDir);
 
     impl Scratch {
         fn new() -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("tcode-agy-subagent-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
+            Self(TempDir::new("agy-subagent"))
+        }
+
+        fn root(&self) -> &Path {
+            self.0.path()
         }
 
         fn write_subagent(
@@ -1698,7 +1530,7 @@ mod tests {
             step: u64,
         ) {
             let dir = self
-                .0
+                .root()
                 .join("brain")
                 .join(parent)
                 .join(".system_generated")
@@ -1706,19 +1538,15 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(
                 dir.join(format!("{child}.json")),
-                json!({
-                    "conversationId": child,
-                    "subagentDescriptor": { "typeName": type_name, "role": role },
-                    "state": state,
-                    "spawnStepIndex": step,
-                })
-                .to_string(),
+                format!(
+                    r#"{{"conversationId":"{child}","subagentDescriptor":{{"typeName":"{type_name}","role":"{role}"}},"state":"{state}","spawnStepIndex":{step}}}"#
+                ),
             )
             .unwrap();
         }
 
-        fn append_transcript(&self, child: &str, line: &Value) {
-            let path = record::transcript_path(&self.0, child);
+        fn append_raw(&self, child: &str, lines: &[&str]) {
+            let path = record::transcript_path(self.root(), child);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             use std::io::Write as _;
             let mut file = std::fs::OpenOptions::new()
@@ -1726,63 +1554,46 @@ mod tests {
                 .append(true)
                 .open(path)
                 .unwrap();
-            writeln!(file, "{line}").unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
         }
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+    fn spawn_arg(tool_call_id: &str, agent_type: &str, description: &str) -> SpawnedSubagent {
+        SpawnedSubagent {
+            tool_call_id: tool_call_id.into(),
+            agent_type: agent_type.into(),
+            description: description.into(),
+            prompt: None,
+            model: None,
         }
     }
 
     #[test]
     fn parses_invoke_subagent_and_streams_child_transcript_to_completion() {
         let scratch = Scratch::new();
-        let call: acp::ToolCall = serde_json::from_value(json!({
-            "toolCallId": "call_sub_1",
-            "title": "Run invoke_subagent",
-            "kind": "other",
-            "status": "in_progress",
-            "rawInput": {
-                "TypeName": "research",
-                "Role": "Code Reader",
-                "Prompt": "Read hello.txt and report back.",
-                "Model": "inherit"
-            }
-        }))
+        let call: acp::ToolCall = serde_json::from_str(
+            r#"{"toolCallId":"call_sub_1","title":"Run invoke_subagent","kind":"other","status":"in_progress","rawInput":{"TypeName":"research","Role":"Code Reader","Prompt":"Read hello.txt and report back.","Model":"inherit"}}"#,
+        )
         .unwrap();
 
         let spawn = parse_spawn(&call).expect("invoke_subagent should parse");
-        assert_eq!(spawn.tool_call_id, "call_sub_1");
-        assert_eq!(spawn.agent_type, "research");
-        assert_eq!(spawn.description, "Code Reader");
-        assert_eq!(spawn.model, None);
+        assert_eq!(
+            (
+                &*spawn.tool_call_id,
+                &*spawn.agent_type,
+                &*spawn.description,
+                &spawn.model
+            ),
+            ("call_sub_1", "research", "Code Reader", &None)
+        );
 
         let initial = spawn_events(&spawn);
-        assert!(matches!(
-            &initial[0],
-            AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    agent_type,
-                    description,
-                    status: ItemStatus::InProgress,
-                    ..
-                }
-            }) if id == "call_sub_1" && agent_type == "research" && description == "Code Reader"
-        ));
-        assert!(matches!(
-            &initial[1],
-            AgentEvent::ItemCompleted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::UserMessage { text, .. },
-                ..
-            }) if parent == "call_sub_1" && text == "Read hello.txt and report back."
-        ));
+        assert_ev!(&initial[0], AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { agent_type, description, status: ItemStatus::InProgress, .. } }) if id == "call_sub_1" && agent_type == "research" && description == "Code Reader");
+        assert_ev!(&initial[1], AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::UserMessage { text, .. }, .. }) if parent == "call_sub_1" && text == "Read hello.txt and report back.");
 
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-1".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-1".into());
         watcher.on_spawn(spawn);
         scratch.write_subagent(
             "parent-1",
@@ -1792,151 +1603,34 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             3,
         );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 0,
-                "type": "SYSTEM_MESSAGE",
-                "status": "DONE",
-                "content": "internal preamble"
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "model": "gemini-3.5-flash-lite",
-                "thinking": "Inspecting the file",
-                "tool_calls": [{
-                    "name": "read_file",
-                    "args": { "Path": "\"/repo/hello.txt\"" }
-                }]
-            }),
-        );
+        scratch.append_raw("child-1", &[
+            r#"{"step_index":0,"type":"SYSTEM_MESSAGE","status":"DONE","content":"internal preamble"}"#,
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-flash-lite","thinking":"Inspecting the file","tool_calls":[{"name":"read_file","args":{"Path":"\"/repo/hello.txt\""}}]}"#,
+        ]);
 
         let first = watcher.poll();
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::Reasoning { text },
-                ..
-            }) if parent == "call_sub_1" && text == "Inspecting the file"
-        )));
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemStarted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::ToolCall {
-                    name,
-                    input,
-                    family: Some(family),
-                    ..
-                },
-                ..
-            }) if parent == "call_sub_1"
-                && name == "read_file"
-                && input == &json!({ "Path": "/repo/hello.txt" })
-                && matches!(family.as_ref(), ToolFamily::Read { path, .. } if path == "/repo/hello.txt")
-        )));
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemUpdated(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::InProgress,
-                    model: Some(model),
-                    ..
-                },
-            }) if id == "call_sub_1" && model == "gemini-3.5-flash-lite"
-        )));
+        assert_any_ev!(first, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::Reasoning { text }, .. }) if parent == "call_sub_1" && text == "Inspecting the file");
+        assert_any_ev!(first, AgentEvent::ItemStarted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::ToolCall { name, input, family: Some(family), .. }, .. }) if parent == "call_sub_1" && name == "read_file" && *input == json!({ "Path": "/repo/hello.txt" }) && matches!(family.as_ref(), ToolFamily::Read { path, .. } if path == "/repo/hello.txt"));
+        assert_any_ev!(first, AgentEvent::ItemUpdated(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::InProgress, model: Some(model), .. } }) if id == "call_sub_1" && model == "gemini-3.5-flash-lite");
 
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "hello world"
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 3,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "model": "gemini-3.5-flash-lite",
-                "tool_calls": [{
-                    "name": "send_message",
-                    "args": {
-                        "Recipient": "\"parent-1\"",
-                        "Message": "\"The file says hello world\""
-                    }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 4,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "Message sent"
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 5,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "model": "gemini-3.5-flash-lite",
-                "content": "Reported to parent."
-            }),
-        );
+        scratch.append_raw("child-1", &[
+            r#"{"step_index":2,"type":"GENERIC","status":"DONE","content":"hello world"}"#,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-flash-lite","tool_calls":[{"name":"send_message","args":{"Recipient":"\"parent-1\"","Message":"\"The file says hello world\""}}]}"#,
+            r#"{"step_index":4,"type":"GENERIC","status":"DONE","content":"Message sent"}"#,
+            r#"{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-flash-lite","content":"Reported to parent."}"#,
+        ]);
 
         let second = watcher.poll();
-        assert!(matches!(
-            second.last(),
-            Some(AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    model: Some(model),
-                    ..
-                },
-            })) if id == "call_sub_1"
-                && summary == "The file says hello world"
-                && model == "gemini-3.5-flash-lite"
-        ));
+        assert_ev!(second.last(), Some(AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), model: Some(model), .. } })) if id == "call_sub_1" && summary == "The file says hello world" && model == "gemini-3.5-flash-lite");
         assert!(!watcher.has_active_subagents());
     }
 
     #[test]
     fn killed_subagent_reports_interrupted_and_preserves_parallel_correlation() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-2".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_a".into(),
-            agent_type: "research".into(),
-            description: "Reader A".into(),
-            prompt: None,
-            model: None,
-        });
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_b".into(),
-            agent_type: "research".into(),
-            description: "Reader B".into(),
-            prompt: None,
-            model: None,
-        });
-
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-2".into());
+        watcher.on_spawn(spawn_arg("call_a", "research", "Reader A"));
+        watcher.on_spawn(spawn_arg("call_b", "research", "Reader B"));
         scratch.write_subagent(
             "parent-2",
             "child-b",
@@ -1955,48 +1649,19 @@ mod tests {
         );
 
         let events = watcher.poll();
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Interrupted,
-                    description,
-                    ..
-                },
-            }) if id == "call_b" && description == "Reader B"
-        )));
+        assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Interrupted, description, .. } }) if id == "call_b" && description == "Reader B");
         assert!(watcher.has_active_subagents());
 
-        // Closing interrupts still-running subagents and clears pending work.
         let closing = watcher.finish_all_interrupted();
-        assert!(matches!(
-            closing.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Interrupted,
-                    description,
-                    ..
-                },
-            })] if id == "call_a" && description == "Reader A"
-        ));
+        assert_ev!(closing.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Interrupted, description, .. } })] if id == "call_a" && description == "Reader A");
         assert!(!watcher.has_active_subagents());
     }
 
     #[test]
     fn failed_spawn_and_mismatched_type_do_not_cross_wire_or_wedge_watcher() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-3".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_explore".into(),
-            agent_type: "explore".into(),
-            description: "Task A".into(),
-            prompt: None,
-            model: None,
-        });
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-3".into());
+        watcher.on_spawn(spawn_arg("call_explore", "explore", "Task A"));
         scratch.write_subagent(
             "parent-3",
             "child-other",
@@ -2005,53 +1670,17 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             2,
         );
-        // A different typeName must not grab `call_explore`.
         assert!(watcher.poll().is_empty());
 
-        // A failed spawn is removed cleanly from `unmatched_spawns`.
         watcher.on_spawn_failed("call_explore");
         assert!(!watcher.has_active_subagents());
 
-        // Even if an earlier child tool call had no `GENERIC` step, the final
-        // `PLANNER_RESPONSE` drains it and settles the child.
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_res".into(),
-            agent_type: "research".into(),
-            description: "Task A".into(),
-            prompt: None,
-            model: None,
-        });
-        scratch.append_transcript(
-            "child-other",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{ "name": "read_file", "args": {} }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-other",
-            &json!({
-                "step_index": 2,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Finished"
-            }),
-        );
-        let events = watcher.poll();
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    ..
-                },
-            }) if id == "call_res" && summary == "Finished"
-        )));
+        watcher.on_spawn(spawn_arg("call_res", "research", "Task A"));
+        scratch.append_raw("child-other", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{}}]}"#,
+            r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","content":"Finished"}"#,
+        ]);
+        assert_any_ev!(watcher.poll(), AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), .. } }) if id == "call_res" && summary == "Finished");
     }
 
     #[test]
@@ -2060,7 +1689,7 @@ mod tests {
 
         const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg==";
         let scratch = Scratch::new();
-        let media_dir = scratch.0.join("media files");
+        let media_dir = scratch.root().join("media files");
         std::fs::create_dir_all(&media_dir).unwrap();
         let png_path = media_dir.join("step_1.png");
         let pdf_path = media_dir.join("step_1.pdf");
@@ -2084,14 +1713,8 @@ mod tests {
             }
         };
 
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-img".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_img_sub".into(),
-            agent_type: "research".into(),
-            description: "Inspect screenshot".into(),
-            prompt: None,
-            model: None,
-        });
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-img".into());
+        watcher.on_spawn(spawn_arg("call_img_sub", "research", "Inspect screenshot"));
         scratch.write_subagent(
             "parent-img",
             "child-img",
@@ -2100,66 +1723,19 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             1,
         );
-        scratch.append_transcript(
-            "child-img",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "read_file",
-                    "args": { "Path": serde_json::to_string(&png_path).unwrap() }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-img",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "Showing binary file of type image/png",
-                "media": [
-                    { "mime_type": "image/png", "uri": file_uri(&png_path) },
-                    { "mime_type": "application/pdf", "uri": file_uri(&pdf_path) }
-                ]
-            }),
-        );
+        let step1 = json!({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "read_file", "args": {"Path": serde_json::to_string(&png_path).unwrap()}}]}).to_string();
+        let step2 = json!({"step_index": 2, "type": "GENERIC", "status": "DONE", "content": "Showing binary file of type image/png", "media": [{"mime_type": "image/png", "uri": file_uri(&png_path)}, {"mime_type": "application/pdf", "uri": file_uri(&pdf_path)}]}).to_string();
+        scratch.append_raw("child-img", &[&step1, &step2]);
 
         let events = watcher.poll();
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::ToolCall {
-                    name,
-                    image_reads,
-                    ..
-                },
-                ..
-            }) if parent == "call_img_sub"
-                && name == "read_file"
-                && image_reads.len() == 1
-                && image_reads[0].media_type == "image/png"
-                && image_reads[0].data_base64 == PNG_B64
-        )));
+        assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::ToolCall { name, image_reads, .. }, .. }) if parent == "call_img_sub" && name == "read_file" && image_reads.len() == 1 && image_reads[0].media_type == "image/png" && image_reads[0].data_base64 == PNG_B64);
     }
 
-    /// A subagent that backgrounds a long command (`GENERIC` `status: "RUNNING"`)
-    /// and yields its planner turn stays `InProgress` until the background task
-    /// wakes it up and the child finishes its final turn; truncated `send_message`
-    /// arguments still decode cleanly into the summary.
     #[test]
     fn background_task_keeps_subagent_in_progress_until_wakeup_finishes() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-bg".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_bg_sub".into(),
-            agent_type: "worker".into(),
-            description: "Run test suite".into(),
-            prompt: None,
-            model: None,
-        });
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-bg".into());
+        watcher.on_spawn(spawn_arg("call_bg_sub", "worker", "Run test suite"));
         scratch.write_subagent(
             "parent-bg",
             "child-bg",
@@ -2168,304 +1744,78 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             1,
         );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "run_command",
-                    "args": { "CommandLine": "\"cargo test\"" }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "RUNNING",
-                "content": "Created At: 2026-12-05T20:57:59+08:00\nTool is running as a background task with task id: child-bg/task-2\nTask Description: cargo test"
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 3,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Waiting for cargo test to finish."
-            }),
-        );
+        scratch.append_raw("child-bg", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"cargo test\""}}]}"#,
+            r#"{"step_index":2,"type":"GENERIC","status":"RUNNING","content":"Created At: 2026-12-05T20:57:59+08:00\nTool is running as a background task with task id: child-bg/task-2\nTask Description: cargo test"}"#,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","content":"Waiting for cargo test to finish."}"#,
+        ]);
 
         let first = watcher.poll();
         assert!(watcher.has_active_subagents());
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemBackgrounded {
-                item_id,
-                parent_item_id: Some(parent),
-            } if item_id == "child-bg:s1:t0" && parent == "call_bg_sub"
-        )));
-        assert!(
-            !first.iter().any(|event| matches!(
-                event,
-                AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_bg_sub"
-            )),
-            "yielding while a background command runs must not complete the subagent"
-        );
+        assert_any_ev!(first, AgentEvent::ItemBackgrounded { item_id, parent_item_id: Some(parent) } if item_id == "child-bg:s1:t0" && parent == "call_bg_sub");
+        assert!(!first.iter().any(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_bg_sub")
+        ));
 
-        // Progress notice keeps both the background command and subagent open.
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 4,
-                "type": "SYSTEM_MESSAGE",
-                "status": "DONE",
-                "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:00:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 300s: cargo test\n</SYSTEM_MESSAGE>"
-            }),
-        );
+        scratch.append_raw("child-bg", &[
+            r#"{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:00:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 300s: cargo test\n</SYSTEM_MESSAGE>"}"#,
+        ]);
         let progress = watcher.poll();
         assert!(watcher.has_active_subagents());
-        assert!(!progress.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem { id, .. })
-                if id == "child-bg:s1:t0" || id == "call_bg_sub"
-        )));
+        assert!(!progress.iter().any(|e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "child-bg:s1:t0" || id == "call_bg_sub")));
 
-        // Task completion settles the command with its exit code, wakes the
-        // subagent, and the final planner response completes the subagent with
-        // the decoded (even if truncated) send_message summary.
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 5,
-                "type": "SYSTEM_MESSAGE",
-                "status": "DONE",
-                "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:01:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id \"child-bg/task-2\" finished with result:\nDuration: 61s\nCommand exited with code 0.\n\nCommand output:\nall tests passed\n</SYSTEM_MESSAGE>"
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 6,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "send_message",
-                    "args": {
-                        "Recipient": "\"parent-bg\"",
-                        "Message": "\"All tests passed.\\nDetails: ok\n<truncated 120 bytes>"
-                    }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 7,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "Message sent"
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 8,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Reported to parent."
-            }),
-        );
+        scratch.append_raw("child-bg", &[
+            r#"{"step_index":5,"type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:01:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id \"child-bg/task-2\" finished with result:\nDuration: 61s\nCommand exited with code 0.\n\nCommand output:\nall tests passed\n</SYSTEM_MESSAGE>"}"#,
+            r#"{"step_index":6,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"send_message","args":{"Recipient":"\"parent-bg\"","Message":"\"All tests passed.\\nDetails: ok\n<truncated 120 bytes>"}}]}"#,
+            r#"{"step_index":7,"type":"GENERIC","status":"DONE","content":"Message sent"}"#,
+            r#"{"step_index":8,"type":"PLANNER_RESPONSE","status":"DONE","content":"Reported to parent."}"#,
+        ]);
 
         let second = watcher.poll();
-        assert!(second.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::CommandExecution {
-                    exit_code: Some(0),
-                    status: ItemStatus::Completed,
-                    output,
-                    ..
-                },
-            }) if id == "child-bg:s1:t0" && parent == "call_bg_sub" && output.contains("all tests passed")
-        )));
-        assert!(matches!(
-            second.last(),
-            Some(AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    ..
-                },
-            })) if id == "call_bg_sub"
-                && summary == "All tests passed.\nDetails: ok\n<truncated 120 bytes>"
-        ));
+        assert_any_ev!(second, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::CommandExecution { exit_code: Some(0), status: ItemStatus::Completed, output, .. } }) if id == "child-bg:s1:t0" && parent == "call_bg_sub" && output.contains("all tests passed"));
+        assert_ev!(second.last(), Some(AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), .. } })) if id == "call_bg_sub" && summary == "All tests passed.\nDetails: ok\n<truncated 120 bytes>");
         assert!(!watcher.has_active_subagents());
     }
 
-    /// `invoke_subagent`'s completion ack binds identical-role parallel spawns
-    /// to their exact conversation ids, announces worktree `SessionMoved`, and
-    /// nested `invoke_subagent` calls inside a child keep the child active
-    /// until the grandchild completes.
     #[test]
     fn spawn_bound_binds_exact_child_id_announces_worktree_and_tracks_nested_subagent() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-nest".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_1".into(),
-            agent_type: "worker".into(),
-            description: "Same Role".into(),
-            prompt: None,
-            model: None,
-        });
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_2".into(),
-            agent_type: "worker".into(),
-            description: "Same Role".into(),
-            prompt: None,
-            model: None,
-        });
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-nest".into());
+        watcher.on_spawn(spawn_arg("call_1", "worker", "Same Role"));
+        watcher.on_spawn(spawn_arg("call_2", "worker", "Same Role"));
 
-        let worktree = scratch.0.join("wt-two");
-        let worktree_uri = url::Url::from_file_path(&worktree).unwrap().to_string();
-        let ack_text = format!(
-            "Created the following subagent:\n{}\nThe subagent will send you a message.",
-            json!({"conversationId": "child-two", "workspaceUris": [worktree_uri]})
-        );
-        let ack = parse_spawn_ack(None, Some(&Value::String(ack_text))).unwrap();
+        let worktree = scratch.root().join("wt-two");
+        let uri = url::Url::from_file_path(&worktree).unwrap().to_string();
+        let child_meta = format!(r#"{{"conversationId":"child-two","workspaceUris":["{uri}"]}}"#);
+        let ack = parse_spawn_ack(None, Some(&Value::String(format!("Created the following subagent:\n{child_meta}\nThe subagent will send you a message.")))).unwrap();
         let bound = watcher.on_spawn_bound("call_2", ack);
-        assert!(matches!(
-            bound.as_slice(),
-            [AgentEvent::SessionMoved {
-                from,
-                to,
-                parent_item_id: Some(parent),
-            }] if from == Path::new("/repo") && *to == worktree && parent == "call_2"
-        ));
+        assert_ev!(bound.as_slice(), [AgentEvent::SessionMoved { from, to, parent_item_id: Some(parent) }] if from == Path::new("/repo") && *to == worktree && parent == "call_2");
 
-        // Child spawns a grandchild and yields waiting for it.
-        scratch.append_transcript(
-            "child-two",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "invoke_subagent",
-                    "args": {
-                        "TypeName": "\"research\"",
-                        "Role": "\"Deep Check\"",
-                        "Prompt": "\"Inspect schema\""
-                    }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-two",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": format!(
-                    "Created the following subagent:\n{}",
-                    json!({"conversationId": "grandchild-1", "workspaceUris": [worktree_uri]})
-                )
-            }),
-        );
-        scratch.append_transcript(
-            "child-two",
-            &json!({
-                "step_index": 3,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Waiting on Deep Check."
-            }),
-        );
+        let step2 = json!({"step_index": 2, "type": "GENERIC", "status": "DONE", "content": format!("Created the following subagent:\n{}", json!({"conversationId": "grandchild-1", "workspaceUris": [uri]}))}).to_string();
+        scratch.append_raw("child-two", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"invoke_subagent","args":{"TypeName":"\"research\"","Role":"\"Deep Check\"","Prompt":"\"Inspect schema\""}}]}"#,
+            &step2,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","content":"Waiting on Deep Check."}"#,
+        ]);
 
         let first = watcher.poll();
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::Subagent {
-                    agent_type,
-                    description,
-                    status: ItemStatus::InProgress,
-                    ..
-                },
-            }) if id == "child-two:s1:t0"
-                && parent == "call_2"
-                && agent_type == "research"
-                && description == "Deep Check"
-        )));
-        assert!(
-            !first.iter().any(|event| matches!(
-                event,
-                AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_2"
-            )),
-            "child must stay InProgress while its grandchild runs"
-        );
+        assert_any_ev!(first, AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::Subagent { agent_type, description, status: ItemStatus::InProgress, .. } }) if id == "child-two:s1:t0" && parent == "call_2" && agent_type == "research" && description == "Deep Check");
+        assert!(!first.iter().any(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_2")
+        ));
 
-        // Once the grandchild finishes and wakes the child, both settle in order.
-        scratch.append_transcript(
-            "grandchild-1",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Schema looks good."
-            }),
-        );
+        scratch.append_raw("grandchild-1", &[r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"Schema looks good."}"#]);
         let second = watcher.poll();
-        assert!(second.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    ..
-                },
-            }) if id == "child-two:s1:t0" && parent == "call_2" && summary == "Schema looks good."
-        )));
+        assert_any_ev!(second, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), .. } }) if id == "child-two:s1:t0" && parent == "call_2" && summary == "Schema looks good.");
         let third = watcher.poll();
-        assert!(third.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    ..
-                },
-            }) if id == "call_2"
-        )));
+        assert_any_ev!(third, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, .. } }) if id == "call_2");
     }
 
-    /// Failed tool steps report `ItemStatus::Failed`, transient retry errors
-    /// do not fail the subagent, and a child that failed on an API error
-    /// reactivates cleanly (reopening its mirror before emitting new items)
-    /// once Antigravity retries and succeeds.
     #[test]
     fn tool_error_transient_retry_and_reactivation_update_subagent_state() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-err".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_err".into(),
-            agent_type: "worker".into(),
-            description: "Resilient Worker".into(),
-            prompt: None,
-            model: None,
-        });
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-err".into());
+        watcher.on_spawn(spawn_arg("call_err", "worker", "Resilient Worker"));
         scratch.write_subagent(
             "parent-err",
             "child-err",
@@ -2474,167 +1824,40 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             1,
         );
-        let write_db = |rows: &[(i64, i64, i64)]| {
-            let db = record::path(&scratch.0, "child-err");
-            std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-            let _ = std::fs::remove_file(&db);
-            smol::future::block_on(async {
-                let database = turso::Builder::new_local(&db.to_string_lossy())
-                    .build()
-                    .await
-                    .unwrap();
-                let conn = database.connect().unwrap();
-                conn.execute(
-                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
-                    (),
-                )
-                .await
-                .unwrap();
-                for &(idx, step_type, status) in rows {
-                    conn.execute(
-                        "INSERT INTO steps (idx, step_type, status) VALUES (?, ?, ?)",
-                        (idx, step_type, status),
-                    )
-                    .await
-                    .unwrap();
-                }
-            });
-        };
+        let db = record::path(scratch.root(), "child-err");
 
-        // Tool call fails (`GENERIC` `ERROR`) + transient malformed-call retry.
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{ "name": "read_file", "args": { "Path": "\"/missing\"" } }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "ERROR",
-                "content": "file does not exist"
-            }),
-        );
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 3,
-                "type": "ERROR_MESSAGE",
-                "status": "DONE",
-                "error": "A response attempt was discarded because it contained an improperly formatted function call"
-            }),
-        );
-        write_db(&[(1, 15, 3), (2, 132, 7), (3, 17, 3)]);
+        scratch.append_raw("child-err", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{"Path":"\"/missing\""}}]}"#,
+            r#"{"step_index":2,"type":"GENERIC","status":"ERROR","content":"file does not exist"}"#,
+            r#"{"step_index":3,"type":"ERROR_MESSAGE","status":"DONE","error":"A response attempt was discarded because it contained an improperly formatted function call"}"#,
+        ]);
+        record::write_steps_db(&db, &[(1, 15, 3), (2, 132, 7), (3, 17, 3)]);
 
         let first = watcher.poll();
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::ToolCall {
-                    status: ItemStatus::Failed,
-                    output: Some(output),
-                    ..
-                },
-            }) if id == "child-err:s1:t0" && parent == "call_err" && output == "file does not exist"
-        )));
-        assert!(
-            watcher.has_active_subagents(),
-            "transient discarded response error must not mark the subagent failed"
-        );
+        assert_any_ev!(first, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::ToolCall { status: ItemStatus::Failed, output: Some(output), .. } }) if id == "child-err:s1:t0" && parent == "call_err" && output == "file does not exist");
+        assert!(watcher.has_active_subagents());
 
-        // An API error step with no active generation marks the subagent Failed
-        // with the real error message.
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 4,
-                "type": "ERROR_MESSAGE",
-                "status": "DONE",
-                "error": "API error (attempt 1): TLS handshake timeout"
-            }),
-        );
-        write_db(&[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3)]);
-        let failed = watcher.poll();
-        assert!(failed.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Failed,
-                    summary: Some(summary),
-                    ..
-                },
-                ..
-            }) if id == "call_err" && summary.contains("TLS handshake timeout")
-        )));
+        scratch.append_raw("child-err", &[r#"{"step_index":4,"type":"ERROR_MESSAGE","status":"DONE","error":"API error (attempt 1): TLS handshake timeout"}"#]);
+        record::write_steps_db(&db, &[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3)]);
+        assert_any_ev!(watcher.poll(), AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::Failed, summary: Some(summary), .. }, .. }) if id == "call_err" && summary.contains("TLS handshake timeout"));
         assert!(!watcher.has_active_subagents());
 
-        // When the retry later succeeds, the subagent reopens (`ItemUpdated(InProgress)`)
-        // before emitting the recovered message and finally settles `Completed`.
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 5,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Recovered and finished."
-            }),
+        scratch.append_raw("child-err", &[r#"{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","content":"Recovered and finished."}"#]);
+        record::write_steps_db(
+            &db,
+            &[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3), (5, 15, 3)],
         );
-        write_db(&[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3), (5, 15, 3)]);
         let recovered = watcher.poll();
-        let reopen_pos = recovered
-            .iter()
-            .position(|event| {
-                matches!(
-                    event,
-                    AgentEvent::ItemUpdated(ThreadItem {
-                        id,
-                        content: ItemContent::Subagent {
-                            status: ItemStatus::InProgress,
-                            ..
-                        },
-                        ..
-                    }) if id == "call_err"
-                )
-            })
-            .expect("subagent should reopen on retry recovery");
-        let msg_pos = recovered
-            .iter()
-            .position(|event| {
-                matches!(
-                    event,
-                    AgentEvent::ItemCompleted(ThreadItem {
-                        parent_item_id: Some(parent),
-                        content: ItemContent::AssistantMessage { text, .. },
-                        ..
-                    }) if parent == "call_err" && text == "Recovered and finished."
-                )
-            })
-            .expect("recovered message should be emitted");
-        let done_pos = recovered
-            .iter()
-            .position(|event| {
-                matches!(
-                    event,
-                    AgentEvent::ItemCompleted(ThreadItem {
-                        id,
-                        content: ItemContent::Subagent {
-                            status: ItemStatus::Completed,
-                            summary: Some(summary),
-                            ..
-                        },
-                        ..
-                    }) if id == "call_err" && summary == "Recovered and finished."
-                )
-            })
-            .expect("subagent should settle completed after recovery");
+        let pos = |f: fn(&AgentEvent) -> bool| recovered.iter().position(f).unwrap();
+        let reopen_pos = pos(
+            |e| matches!(e, AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::InProgress, .. }, .. }) if id == "call_err"),
+        );
+        let msg_pos = pos(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::AssistantMessage { text, .. }, .. }) if parent == "call_err" && text == "Recovered and finished."),
+        );
+        let done_pos = pos(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(s), .. }, .. }) if id == "call_err" && s == "Recovered and finished."),
+        );
         assert!(reopen_pos < msg_pos && msg_pos < done_pos);
     }
 }

@@ -1,10 +1,11 @@
+use crate::ui_prelude::*;
 use agent::{
     FileChangeKind, ModelSpec, OptionDescriptor, ProviderCommand, ProviderCommandKind,
     UserInputQuestion,
 };
 use chrono::{DateTime, Local, LocalResult, NaiveTime, TimeZone as _};
 
-use crate::fuzzy::fuzzy_score;
+use tcode_core::fuzzy::fuzzy_score;
 
 pub(super) enum SlashIntent {
     Model,
@@ -12,28 +13,21 @@ pub(super) enum SlashIntent {
     Goal(GoalIntent),
 }
 
-/// What a `/goal` the composer runs itself asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum GoalIntent {
     Set(String),
     Clear,
     Pause,
     Resume,
-    /// Bare `/goal` or `/goal edit`: put the current objective up for editing.
     Edit,
 }
 
-/// The harness's goal control when `/goal` is Tcode's to run. A harness whose
-/// goal change is a turn of its own takes it only between turns; otherwise the
-/// text reaches the provider as typed.
 pub(super) fn goal_offered(state: &crate::store::ComposerState) -> Option<agent::GoalControl> {
     let control = state.goal_control?;
     (!state.conversation_read_only && (control.live || !state.turn_running && !state.stopping))
         .then_some(control)
 }
 
-/// `pause` and `resume` are subcommands only where the goal can be paused;
-/// elsewhere they are an objective like any other, as the harness reads them.
 pub(super) fn parse_goal(text: &str, control: agent::GoalControl) -> Option<GoalIntent> {
     let rest = text.trim().strip_prefix("/goal")?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
@@ -48,8 +42,6 @@ pub(super) fn parse_goal(text: &str, control: agent::GoalControl) -> Option<Goal
     })
 }
 
-/// Whether `/compact` is Tcode's to run: the provider compacts on request and
-/// no turn is running. Otherwise the text reaches the provider as typed.
 pub(super) fn compact_offered(state: &crate::store::ComposerState) -> bool {
     !state.conversation_read_only
         && !state.turn_running
@@ -58,23 +50,13 @@ pub(super) fn compact_offered(state: &crate::store::ComposerState) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// User-facing validation failures for a syntactically recognized `/later`.
 pub(super) enum LaterError {
     MissingTime,
     MissingMessage,
     InvalidTime,
-    /// The next time the local clock would read this hour and minute falls in
-    /// the hour a daylight-saving change skips.
-    SkippedTime {
-        hour: u32,
-        minute: u32,
-    },
+    SkippedTime { hour: u32, minute: u32 },
 }
 
-/// Parse a scheduled-message command into the seconds from `now` until it is
-/// due and the message. A non-command returns `None`, keeping provider
-/// commands and lookalikes on the ordinary submit path; recognized but
-/// malformed commands return an error.
 pub(super) fn parse_later(
     text: &str,
     now: DateTime<Local>,
@@ -124,9 +106,6 @@ pub(super) fn parse_wall_clock(spec: &str) -> Option<(u32, u32)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-/// The next moment after `now` the local clock reads `hour:minute`: today's
-/// if it is still ahead, else tomorrow's, and the first of the two a clock set
-/// back reads. One the clocks skip is not moved to another time.
 fn next_wall_clock(
     now: DateTime<Local>,
     hour: u32,
@@ -138,8 +117,6 @@ fn next_wall_clock(
         let wall_clock = date.and_time(time);
         match Local.from_local_datetime(&wall_clock) {
             LocalResult::Single(at) if at > now => return Ok(at),
-            // chrono 0.4.45's system time zone lists the smaller offset first,
-            // the later instant, though `Ambiguous` documents (earliest, latest).
             LocalResult::Ambiguous(first, second) => {
                 if let Some(at) = [first, second].into_iter().filter(|at| *at > now).min() {
                     return Ok(at);
@@ -188,57 +165,37 @@ pub(super) fn slash_command(
     }
 }
 
-/// Whose unsent text a composer holds: a thread's, or a draft's, of which a
-/// project may have several.
 pub(crate) type ComposerDestination = String;
 
 #[derive(Clone, Copy, PartialEq)]
-/// Which glyph a trigger-menu row shows.
 pub(super) enum MenuIcon {
     File,
     Folder,
     Command,
-    /// Skill rows (`$`), populated from the provider's skills feed.
     Skill,
     Thread,
 }
 
 #[derive(Clone, PartialEq)]
-/// What accepting a trigger-menu row does.
 pub(super) enum MenuAccept {
-    /// Insert the serialized `[basename](path)` mention for this relative path.
     InsertPath(String),
-    /// Insert the serialized `[@title](tcode-thread://id)` mention for this thread id.
     InsertThread(String),
-    /// Insert `$<name> ` for this provider skill.
     InsertSkill(String),
-    /// Insert `/<name> ` for this provider slash command.
     InsertCommand(String),
-    /// Insert the scheduled-message command prefix.
     InsertLater,
-    /// Insert the goal command prefix.
     InsertGoal,
-    /// Strip the `/model` command and open the model picker.
     OpenModelPicker,
 }
 
 #[derive(Clone, PartialEq)]
-/// One selectable row in a trigger (`@`/`/`/`$`) menu.
 pub(super) struct MenuRow {
-    /// Bold primary text (basename / command label).
     pub(super) primary: String,
-    /// Muted secondary text (parent path / description).
     pub(super) secondary: String,
     pub(super) icon: MenuIcon,
     pub(super) accept: MenuAccept,
-    /// Group heading emitted before this row when its group changes.
-    /// `None` leaves the file-mention menu ungrouped.
     pub(super) group: Option<&'static str>,
 }
 
-/// Select and rank one provider-command kind with the same fuzzy subsequence
-/// matcher as the command palette. Empty queries preserve provider order;
-/// non-empty queries put the strongest matches first and never truncate.
 pub(super) fn filter_provider_commands<'a>(
     commands: &'a [ProviderCommand],
     kind: ProviderCommandKind,
@@ -258,12 +215,6 @@ pub(super) fn filter_provider_commands<'a>(
     matched.into_iter().map(|(_, _, command)| command).collect()
 }
 
-/// The options as every control of the composer shows them. Each runs at the
-/// value the host gives, which while a harness runs is the one it reported:
-/// a menu checks that. The thread's choice where it is not that value is
-/// pending: a chip, and a control that holds one position, show it with the
-/// mark. An option the harness does not report runs at what was sent, and says
-/// so; until one it reports has, nothing is known of it.
 #[derive(Clone, Default)]
 pub(crate) struct OptionStates {
     running: Vec<agent::OptionSelection>,
@@ -294,22 +245,18 @@ impl OptionStates {
             .map(|selection| &selection.value)
     }
 
-    /// The value `id` runs at, `None` while nothing is known of it.
     pub(crate) fn running(&self, id: &str) -> Option<&serde_json::Value> {
         Self::find(&self.running, id)
     }
 
-    /// The thread's choice for `id` that it does not run yet.
     pub(crate) fn pending(&self, id: &str) -> Option<&serde_json::Value> {
         Self::find(&self.requested, id).filter(|value| Some(*value) != self.running(id))
     }
 
-    /// `id`'s running value is only what Tcode sent: the harness reports none.
     pub(crate) fn unconfirmed(&self, id: &str) -> bool {
         self.unconfirmed.iter().any(|option| option == id)
     }
 
-    /// What a chip or a one-position control shows of `id`.
     pub(crate) fn shown(&self, id: &str) -> Option<&serde_json::Value> {
         self.pending(id).or_else(|| self.running(id))
     }
@@ -318,7 +265,6 @@ impl OptionStates {
         self.shown(id).and_then(serde_json::Value::as_str)
     }
 
-    /// Each of `descriptors` at what [`Self::shown`] gives it.
     pub(crate) fn shown_selections(
         &self,
         descriptors: &[OptionDescriptor],
@@ -326,37 +272,29 @@ impl OptionStates {
         descriptors
             .iter()
             .filter_map(|descriptor| {
-                let (OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. }) =
-                    descriptor;
+                let id = descriptor.id();
                 Some(agent::OptionSelection {
-                    id: id.clone(),
+                    id: id.to_owned(),
                     value: self.shown(id)?.clone(),
                 })
             })
             .collect()
     }
 
-    /// Whether any of `descriptors` has a choice pending.
     pub(crate) fn any_pending(&self, descriptors: &[OptionDescriptor]) -> bool {
-        descriptors.iter().any(|descriptor| {
-            let (OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. }) =
-                descriptor;
-            self.pending(id).is_some()
-        })
+        descriptors
+            .iter()
+            .any(|descriptor| self.pending(descriptor.id()).is_some())
     }
 
-    /// The note a menu section carries for `id`, when the harness does not
-    /// report it: the value checked is what was sent, or nothing was.
     pub(crate) fn unconfirmed_note(&self, id: &str) -> Option<std::borrow::Cow<'static, str>> {
         self.unconfirmed(id).then(|| match self.running(id) {
-            Some(_) => crate::tr!("composer.option_sent", harness = self.harness),
-            None => crate::tr!("composer.option_unknown", harness = self.harness),
+            Some(_) => tr!("composer.option_sent", harness = self.harness),
+            None => tr!("composer.option_unknown", harness = self.harness),
         })
     }
 }
 
-/// How a select value is named: its option's label, or the value itself when
-/// no option carries it.
 pub(super) fn select_value_label(options: &[agent::SelectOption], value: &str) -> String {
     options
         .iter()
@@ -364,10 +302,6 @@ pub(super) fn select_value_label(options: &[agent::SelectOption], value: &str) -
         .map_or_else(|| value.to_owned(), |option| option.label.clone())
 }
 
-/// The traits chip label: every descriptor's [`OptionStates::shown`] value
-/// joined with " · " (e.g. "High", "High · Fast", "Thinking Off"), its own
-/// label where nothing is known of it. `None` when the model has no
-/// descriptors.
 pub(super) fn traits_chip_label(spec: &ModelSpec, states: &OptionStates) -> Option<String> {
     if spec.options.is_empty() {
         return None;
@@ -392,16 +326,13 @@ pub(super) fn traits_chip_label(spec: &ModelSpec, states: &OptionStates) -> Opti
                     continue;
                 };
                 if *role == agent::OptionRole::Speed {
-                    parts.push(
-                        crate::tr!(if on {
-                            "composer.trait_fast"
-                        } else {
-                            "composer.trait_normal"
-                        })
-                        .into_owned(),
-                    );
+                    parts.push(tr_s!(if on {
+                        "composer.trait_fast"
+                    } else {
+                        "composer.trait_normal"
+                    }));
                 } else {
-                    let state = crate::tr!(if on { "composer.on" } else { "composer.off" });
+                    let state = tr!(if on { "composer.on" } else { "composer.off" });
                     parts.push(format!("{label} {state}"));
                 }
             }
@@ -414,9 +345,6 @@ pub(super) fn traits_chip_label(spec: &ModelSpec, states: &OptionStates) -> Opti
     }
 }
 
-/// A question counts as answered once it carries at least one selection (or a
-/// recorded custom-text answer, which is stored the same way). An optional
-/// one counts once the user has passed it, even left empty.
 pub(crate) fn user_input_answered(
     question: &UserInputQuestion,
     selections: &std::collections::HashMap<String, Vec<String>>,
@@ -435,8 +363,6 @@ pub(crate) fn user_input_all_answered(
         .all(|question| user_input_answered(question, selections))
 }
 
-/// The next unanswered question after `from`, wrapping around to earlier ones
-/// (and back to `from` itself) so a skipped question is always revisited.
 pub(crate) fn next_unanswered_question(
     questions: &[UserInputQuestion],
     selections: &std::collections::HashMap<String, Vec<String>>,
@@ -451,8 +377,6 @@ pub(crate) fn next_unanswered_question(
         .find(|&i| !user_input_answered(&questions[i], selections))
 }
 
-/// Build the answers map for a user-input request: keyed by question id, with a
-/// string (single-select / free-text) or string-array (multi-select) value.
 pub(crate) fn assemble_user_input_answers(
     questions: &[UserInputQuestion],
     selections: &std::collections::HashMap<String, Vec<String>>,
@@ -475,8 +399,6 @@ pub(crate) fn assemble_user_input_answers(
     map
 }
 
-/// Choosing `label` for `question`: it replaces a single-select answer and
-/// toggles in a multi-select one.
 pub(crate) fn toggle_user_input_option(
     selections: &mut std::collections::HashMap<String, Vec<String>>,
     question: &UserInputQuestion,
@@ -494,9 +416,6 @@ pub(crate) fn toggle_user_input_option(
     }
 }
 
-/// Typed `text` as an answer to `question`, as a click records an option:
-/// one more answer to a multi-select question, the answer to a single-select
-/// one.
 pub(crate) fn record_typed_user_input(
     selections: &mut std::collections::HashMap<String, Vec<String>>,
     question: &UserInputQuestion,
@@ -510,9 +429,6 @@ pub(crate) fn record_typed_user_input(
     }
 }
 
-/// The typed answer sent for `question`: `text` as its answer, or with none
-/// typed an optional question passed over. False when nothing was typed and
-/// the question needs an answer.
 pub(crate) fn submit_typed_user_input(
     selections: &mut std::collections::HashMap<String, Vec<String>>,
     question: &UserInputQuestion,
@@ -529,16 +445,18 @@ pub(crate) fn submit_typed_user_input(
     true
 }
 
-/// Where leaving a question goes.
+pub(crate) fn question_prefill(questions: &[UserInputQuestion], index: usize) -> &str {
+    questions
+        .get(index)
+        .and_then(|question| question.prefill.as_deref())
+        .unwrap_or_default()
+}
+
 pub(crate) enum UserInputStep {
-    /// Every question is answered: these answers go.
     Send(serde_json::Map<String, serde_json::Value>),
-    /// The next question still unanswered.
     Question(usize),
 }
 
-/// Leaving question `at`: the answer set once it is complete, or the next
-/// question still unanswered.
 pub(crate) fn user_input_step(
     questions: &[UserInputQuestion],
     selections: &std::collections::HashMap<String, Vec<String>>,
@@ -560,19 +478,17 @@ pub(super) fn current_model_name(catalog: &[ModelSpec], model: Option<&str>) -> 
             .find(|m| m.id == id)
             .map(|m| m.display_name.clone())
             .unwrap_or_else(|| id.to_string()),
-        None => crate::tr!("composer.default_model").into_owned(),
+        None => tr_s!("composer.default_model"),
     }
 }
 
-/// The picker button's label: the resolved row's name (so a custom slug shows
-/// its own name), else the catalog's, else the raw id.
 pub(super) fn current_model_name_resolved(
     resolved: &[tcode_core::provider_models::ResolvedModel],
     catalog: &[ModelSpec],
     model: Option<&str>,
 ) -> String {
     let Some(id) = model else {
-        return crate::tr!("composer.default_model").into_owned();
+        return tr_s!("composer.default_model");
     };
     resolved
         .iter()
@@ -583,11 +499,11 @@ pub(super) fn current_model_name_resolved(
 
 pub(super) fn file_change_kind_label(kind: FileChangeKind) -> std::borrow::Cow<'static, str> {
     match kind {
-        FileChangeKind::Create => crate::tr!("diff.created"),
-        FileChangeKind::Modify => crate::tr!("diff.modified"),
-        FileChangeKind::Delete => crate::tr!("diff.deleted"),
-        FileChangeKind::Rename => crate::tr!("diff.renamed"),
-        FileChangeKind::Changed => crate::tr!("diff.changed"),
+        FileChangeKind::Create => tr!("diff.created"),
+        FileChangeKind::Modify => tr!("diff.modified"),
+        FileChangeKind::Delete => tr!("diff.deleted"),
+        FileChangeKind::Rename => tr!("diff.renamed"),
+        FileChangeKind::Changed => tr!("diff.changed"),
     }
 }
 
@@ -653,8 +569,6 @@ mod tests {
         assert_eq!(parse_later("/laters 5min x", now), None);
     }
 
-    /// Codex's `/goal` takes `pause` and `resume`; Claude Code's reads any
-    /// word as the condition, so there they are sent on as one.
     #[test]
     fn goal_subcommands_follow_what_the_harness_can_do() {
         let [claude, codex] = [agent::ProviderKind::ClaudeCode, agent::ProviderKind::Codex]
@@ -678,47 +592,25 @@ mod tests {
 
     #[test]
     fn user_input_answers_assemble_one_string_or_a_list_per_question() {
-        let questions = vec![
-            UserInputQuestion {
-                id: "q1".into(),
-                header: "H1".into(),
-                question: "Pick one".into(),
-                options: vec![
-                    agent::UserInputOption {
-                        label: "A".into(),
-                        description: String::new(),
-                    },
-                    agent::UserInputOption {
-                        label: "B".into(),
-                        description: String::new(),
-                    },
-                ],
-                multi_select: false,
-                prefill: None,
-                optional: false,
-            },
-            UserInputQuestion {
-                id: "q2".into(),
-                header: "H2".into(),
-                question: "Pick many".into(),
-                options: vec![
-                    agent::UserInputOption {
-                        label: "X".into(),
-                        description: String::new(),
-                    },
-                    agent::UserInputOption {
-                        label: "Y".into(),
-                        description: String::new(),
-                    },
-                ],
-                multi_select: true,
-                prefill: None,
-                optional: false,
-            },
-        ];
-        let mut selections = std::collections::HashMap::new();
-        selections.insert("q1".to_string(), vec!["A".to_string()]);
-        selections.insert("q2".to_string(), vec!["X".to_string(), "Y".to_string()]);
+        let q = |id: &str, multi_select| UserInputQuestion {
+            id: id.into(),
+            header: id.into(),
+            question: id.into(),
+            options: ["A", "B"]
+                .map(|l| agent::UserInputOption {
+                    label: l.into(),
+                    description: String::new(),
+                })
+                .to_vec(),
+            multi_select,
+            prefill: None,
+            optional: false,
+        };
+        let questions = vec![q("q1", false), q("q2", true)];
+        let selections = std::collections::HashMap::from([
+            ("q1".to_string(), vec!["A".to_string()]),
+            ("q2".to_string(), vec!["X".to_string(), "Y".to_string()]),
+        ]);
 
         let answers = assemble_user_input_answers(&questions, &selections);
         assert_eq!(answers["q1"], serde_json::json!("A"));

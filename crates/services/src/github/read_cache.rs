@@ -9,12 +9,10 @@ use tcode_core::pull_request::PullRequestKey;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct ReadKey {
     pub(super) pull_request: PullRequestKey,
-    /// The credential fingerprint: answers are the account's own and never cross to another.
     pub(super) account: String,
     pub(super) read: String,
 }
 
-/// An answer and when its reader should ask again.
 #[derive(Debug)]
 pub struct Fresh<V> {
     pub value: Arc<V>,
@@ -45,9 +43,6 @@ enum Slot<V> {
     Loading(Arc<Flight<V>>),
 }
 
-/// Answers shared until their TTL, with one read in flight per key; a failure is handed to the
-/// readers already waiting and kept for no one else. The byte budget bounds what is retained:
-/// an answer larger than a quarter of it is served but not kept.
 pub(super) struct ReadCache<V> {
     slots: Mutex<HashMap<ReadKey, Slot<V>>>,
     budget: usize,
@@ -84,7 +79,6 @@ impl<V> ReadCache<V> {
                 }
                 _ => {}
             }
-            // Another account's answers for this host go as soon as this one reads.
             slots.retain(|other, _| {
                 other.pull_request.host != key.pull_request.host || other.account == key.account
             });
@@ -95,7 +89,6 @@ impl<V> ReadCache<V> {
             slots.insert(key.clone(), Slot::Loading(flight.clone()));
             flight
         };
-        // A load that panics still releases its waiters, with a failure no one keeps.
         let mut landing = Landing {
             cache: self,
             key: Some(key),
@@ -119,7 +112,6 @@ impl<V> ReadCache<V> {
         }
     }
 
-    /// Answers already held, without reading.
     pub(super) fn held(&self, pull_request: &PullRequestKey) -> Vec<Arc<V>> {
         let now = Instant::now();
         self.slots
@@ -185,7 +177,6 @@ impl<V> Landing<'_, V> {
         };
         {
             let mut slots = self.cache.slots.lock().unwrap();
-            // An invalidation during the read removed this flight; its answer is not kept.
             if matches!(slots.get(&key), Some(Slot::Loading(current)) if Arc::ptr_eq(current, &self.flight))
             {
                 match keep {

@@ -1,24 +1,9 @@
-//! The queued messages above the field. Rows drag to change the order the
-//! queue sends in: by the row with a mouse, by its handle on touch, where a
-//! press on the row scrolls the strip.
-//!
-//! gpui-base has no sortable-list primitive, so the drag composes GPUI's
-//! `on_drag`, `on_drag_move` and `on_drop`, and GPUI does not cancel a drag on
-//! Escape by itself. The row it carries is a [`drag_ghost`].
-
 use super::super::*;
 use crate::motion::drag_ghost;
-use crate::scroll::ScrollableElement as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, SharedString, WeakEntity};
+use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, WeakEntity};
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The drag payload; the composer keeps the drag's state in [`QueueDrag`].
+crate::tr_scope!("composer.");
 pub(in super::super) struct DraggedQueued {
     id: u64,
     label: SharedString,
@@ -27,22 +12,17 @@ pub(in super::super) struct DraggedQueued {
 
 pub(in super::super) struct QueueDrag {
     id: u64,
-    /// The row the dragged one lands before; `None` is the end.
     before: Option<u64>,
-    /// `before` as the drag began, where a drop moves nothing.
     origin: Option<u64>,
     auto_scroll: gpui_base::AutoScroll,
     _escape: Subscription,
 }
 
-/// The slot a queued row's ghost lifts from and settles into.
 fn queued_slot(id: u64) -> SharedString {
     format!("queued-{id}").into()
 }
 
 impl Composer {
-    /// The queued messages the strip lists, in queue order: a message whose
-    /// send is still on its way to the host shows in the timeline instead.
     fn queued_rows(
         &self,
         cx: &App,
@@ -121,9 +101,9 @@ impl Composer {
                     .rounded(crate::material::radius_overlay(cx))
                     .bg(cx.theme().list_active)
                     .text_body(compact, cx)
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .overflow_hidden()
-                    .child(crate::widgets::fade_text(label.clone()))
+                    .child(fade_text(label.clone()))
                     .into_any_element()
             },
             window,
@@ -131,9 +111,6 @@ impl Composer {
         )
     }
 
-    /// The pointer is over row `over`, in its lower half when `lower`. The
-    /// gap counts the rows other than the dragged one, so a row sliding
-    /// through the pointer never moves the gap back.
     fn queue_drag_over(&mut self, over: u64, lower: bool, cx: &mut Context<Self>) {
         let Some(drag) = self.queue_drag.as_ref() else {
             return;
@@ -166,7 +143,6 @@ impl Composer {
         }
     }
 
-    /// Scroll the strip under a drag held near its top or bottom edge.
     fn queue_drag_auto_scroll(
         &mut self,
         event: &DragMoveEvent<DraggedQueued>,
@@ -202,17 +178,11 @@ impl Composer {
         }
     }
 
-    /// Queued messages with edit, send-now and removal actions. Scheduled
-    /// messages also show a live countdown. A row sent, dropped or steered
-    /// folds away and one queued folds in; rows a drag moves past glide to
-    /// their new places; the strip folds in with its first row and away with
-    /// its last.
     pub(in super::super) fn render_queue_strip(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // A drag released outside the strip ends without a drop.
         if self.queue_drag.is_some() && !cx.has_active_drag() {
             self.queue_drag = None;
         }
@@ -223,7 +193,6 @@ impl Composer {
         let shown = self.motion.shown(
             self.motion_key("queue-strip"),
             (!queued.is_empty()).then_some(()),
-            SHOW,
             window,
             cx,
         )?;
@@ -249,7 +218,6 @@ impl Composer {
             this.motion_key("queue-rows"),
             crate::motion::keyed::Fold::Down,
             rows.collect::<Vec<_>>(),
-            ROWS,
             window,
             cx,
             |_, (index, message), window, cx| {
@@ -262,18 +230,16 @@ impl Composer {
                 .w_full()
                 .px_2()
                 .pb_1()
-                .text_token(&cx.theme().tokens.typography.xs)
-                .text_color(cx.theme().muted_foreground)
-                .child(crate::tr!("rewind.queue_held").into_owned())
+                .text_xs_tok(cx)
+                .muted_fg(cx)
+                .child(tr!("rewind.queue_held"))
         });
-        let strip = v_flex().w_full().children(held).child(strip);
+        let strip = kids!(v_flex().w_full(), ..held, strip);
         Some(super::super::column_fold(
             &shown,
             div()
                 .id("queued-messages-scroll")
                 .w_full()
-                // A few queued rows before the strip scrolls, so the field
-                // under it stays in reach; no owner sizes a composer strip.
                 .max_h(px(180.))
                 .on_drop(cx.listener(|this, _: &DraggedQueued, _, cx| this.drop_queued_row(cx)))
                 .on_drag_move(
@@ -287,8 +253,6 @@ impl Composer {
         ))
     }
 
-    /// One queued message's row, the `index`th in the strip; the rows after
-    /// the first carry the gap and rule above them.
     #[allow(clippy::too_many_arguments)]
     fn render_queued_row(
         &self,
@@ -319,11 +283,11 @@ impl Composer {
             });
             let scheduled = message.fire_at_unix_secs.is_some();
             let steer_tooltip = if scheduled {
-                crate::tr!("composer.send_now").into_owned()
+                ts!("send_now")
             } else if can_steer {
-                crate::tr!("composer.steer_queued").into_owned()
+                ts!("steer_queued")
             } else {
-                crate::tr!("composer.steer_unsupported_tooltip", agent = agent).into_owned()
+                ts!("steer_unsupported_tooltip", agent = agent)
             };
             let countdown = message.fire_at_unix_secs.map(|fire_at| {
                 crate::widgets::clock::Clock::until(
@@ -334,7 +298,7 @@ impl Composer {
             });
             let row = h_flex()
                 .id(("queued-row", id as usize))
-                .debug_selector(move || format!("queued-row-{id}"))
+                .dbg(format!("queued-row-{id}"))
                 .flex_none()
                 .w_full()
                 .gap_1()
@@ -361,38 +325,26 @@ impl Composer {
                     Some(
                         div()
                             .id(("queue-grip", id as usize))
-                            .debug_selector(move || format!("queue-grip-{id}"))
+                            .dbg(format!("queue-grip-{id}"))
                             .role(Role::Button)
-                            .aria_label(crate::tr!("composer.reorder_queued"))
+                            .aria_label(t!("reorder_queued"))
                             .flex_none()
                             .size(px(crate::material::TOUCH_TARGET))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            // The handle alone starts a drag, so a press must
-                            // not reach the row.
+                            .center()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                Icon::new(IconName::GripVertical)
-                                    .text_color(cx.theme().muted_foreground),
-                            )
+                            .child(crate::muted_icon(IconName::GripVertical, cx))
                             .on_drag(dragged, begin),
                     ),
                 ),
                 Some(dragged) => (row.cursor_grab().on_drag(dragged, begin), None),
                 None => (row, None),
             };
-            let row = row
-                .children(grip)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
+            let row = kids!(kids!(row, ..grip, div()
+                        .grow_min()
                         .text_body(self.compact, cx)
-                        .text_color(cx.theme().foreground)
+                        .fg(cx)
                         .overflow_hidden()
-                        .child(crate::widgets::fade_text(label)),
-                )
+                        .child(fade_text(label)))
                 .when_some(countdown, |row, countdown| {
                     row.child(
                         div()
@@ -400,32 +352,17 @@ impl Composer {
                             .text_secondary(self.compact, cx)
                             .child(countdown),
                     )
-                })
-                .when(message.space_held, |row| {
-                    row.child(
-                        div()
-                            .debug_selector(move || format!("queued-held-{id}"))
+                }), if message.space_held => div()
+                            .dbg(format!("queued-held-{id}"))
                             .flex_none()
                             .text_secondary(self.compact, cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "space_policy.queued_held"
-                            ))),
-                    )
-                })
-                .child(
-                    Button::new(("queue-steer", id as usize))
+                            .child(fade_text(tr!("space_policy.queued_held"))), Button::new(("queue-steer", id as usize))
                         .motion(&self.button_motion())
-                        .debug_selector(move || format!("queue-steer-{id}"))
-                        .ghost()
-                        .xsmall()
+                        .dbg(format!("queue-steer-{id}"))
+                        .ghost_xs()
                         .touch(self.compact)
                         .icon(IconName::ArrowUp)
-                        // The row's grab cursor covers its children; a button
-                        // keeps Button's own, the default.
                         .cursor_default()
-                        // Scheduled rows always support send-now: the
-                        // runtime removes the deadline and uses the normal
-                        // send/queue path even when native steering is absent.
                         .disabled(!editable || !self.interactive(cx) || (!scheduled && !can_steer))
                         .tooltip(steer_tooltip)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -435,54 +372,46 @@ impl Composer {
                                     id,
                                 )
                             });
-                        })),
-                )
-                .child(
-                    Button::new(("queue-drop", id as usize))
+                        })), Button::new(("queue-drop", id as usize))
                         .motion(&self.button_motion())
-                        .debug_selector(move || format!("queue-drop-{id}"))
-                        .ghost()
-                        .xsmall()
+                        .dbg(format!("queue-drop-{id}"))
+                        .ghost_xs()
                         .touch(self.compact)
                         .icon(IconName::Undo)
                         .cursor_default()
                         .disabled(!editable || !self.interactive(cx))
-                        .tooltip(crate::tr!("composer.edit_queued"))
+                        .tooltip(t!("edit_queued"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.drop_queued_and_refill(id, text.clone(), window, cx);
-                        })),
-                )
+                        })))
                 .context_menu({
                     let text = message.text.clone();
                     let interactive = editable && self.interactive(cx);
                     move |menu, _, _| {
-                        menu.menu(
-                            crate::tr!("chat.copy_text").into_owned(),
-                            Box::new(CopyText(text.clone())),
-                        )
-                        .separator()
-                        .menu_with_enable(
-                            if scheduled {
-                                crate::tr!("composer.send_now").into_owned()
-                            } else {
-                                crate::tr!("composer.steer_queued").into_owned()
-                            },
-                            Box::new(ComposerMenu::QueueSteer(id)),
-                            interactive && (scheduled || can_steer),
-                        )
-                        .menu_with_enable(
-                            crate::tr!("composer.edit_queued").into_owned(),
-                            Box::new(ComposerMenu::QueueEdit {
-                                id,
-                                text: text.clone(),
-                            }),
-                            interactive,
-                        )
-                        .menu_with_enable(
-                            crate::tr!("composer.drop_queued").into_owned(),
-                            Box::new(ComposerMenu::QueueDrop(id)),
-                            interactive,
-                        )
+                        menu.menu(tr_s!("chat.copy_text"), CopyText(text.clone()))
+                            .separator()
+                            .menu_with_enable(
+                                if scheduled {
+                                    ts!("send_now")
+                                } else {
+                                    ts!("steer_queued")
+                                },
+                                ComposerMenu::QueueSteer(id),
+                                interactive && (scheduled || can_steer),
+                            )
+                            .menu_with_enable(
+                                ts!("edit_queued"),
+                                ComposerMenu::QueueEdit {
+                                    id,
+                                    text: text.clone(),
+                                },
+                                interactive,
+                            )
+                            .menu_with_enable(
+                                ts!("drop_queued"),
+                                ComposerMenu::QueueDrop(id),
+                                interactive,
+                            )
                     }
                 });
             let row = drag_ghost::slot(queued_slot(id), row, window, cx);

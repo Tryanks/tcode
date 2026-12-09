@@ -1,98 +1,36 @@
-//! Shared spaces: named sets of projects this machine shares with
-//! collaborators, each behind a reusable link.
-//!
-//! [`Spaces`] is the one owner of a machine's hosting state on this client —
-//! its spaces, its paired devices and its machine group: the window's own
-//! machine through [`RemoteController`] while it hosts, or a machine this
-//! window is attached to as a full device through the hosting topic and
-//! `Query::Hosting`. Every surface — Settings → Remote, the Machines page and
-//! the sidebar's share items — reads and changes that state through it, so a
-//! change made on one repaints the others.
-
-use crate::widgets::TooltipTrigger as _;
+use crate::motion::Instant;
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
 
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use gpui::{ClipboardItem, EntityId, Global, Subscription, Task, WeakEntity};
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    Action, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EntityId, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
-use serde::Deserialize;
+crate::tr_scope!("spaces.");
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use tcode_core::project::Project;
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use tcode_protocol::{GroupAction, HostedDevice};
 use tcode_protocol::{GroupInfo, HostingAction, HostingState, SpaceAction, SpaceInfo};
 
-use super::{Submit, report, submit_actions};
-use crate::icon::Icon;
-use crate::overlay::{DialogActions, Notification, OverlayExt as _};
+use super::{open_input_dialog, report};
+use crate::overlay::DialogActions;
 use crate::store::{HostKey, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use crate::widgets::input::{Input, InputState};
+use crate::widgets::input::InputState;
 use crate::widgets::menu::PopupMenu;
 
 #[cfg(feature = "remote-hosting")]
 use super::RemoteController;
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Add a project to a space, or take it out again.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct ToggleShare {
-    pub space_id: String,
-    pub project_id: String,
-}
-
-/// Create a space holding a host's project, then show its link.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct NewSpaceAndShare(pub HostKey, pub String);
+crate::actions!(tcode_spaces =>
+    pub(crate) struct ToggleShare { pub space_id: String, pub project_id: String }
+    pub(crate) struct NewSpaceAndShare(pub HostKey, pub String);
+    pub(crate) struct SetSpacePolicy { pub space_id: String, pub policy: tcode_protocol::SpacePolicy }
+    pub(crate) struct SetHiddenFromThreads { pub space_id: String, pub hidden: bool }
+);
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use crate::store::AgentChoice;
 
-/// Replace a space's policy.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct SetSpacePolicy {
-    pub space_id: String,
-    pub policy: tcode_protocol::SpacePolicy,
-}
-
-/// Set whether the machine's own screens list a space's projects in the
-/// threads view.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct SetHiddenFromThreads {
-    pub space_id: String,
-    pub hidden: bool,
-}
-
-/// Which machine a [`Spaces`] manages.
 enum SpacesHost {
     #[cfg(feature = "remote-hosting")]
     Local,
@@ -102,24 +40,15 @@ enum SpacesHost {
 pub(crate) struct Spaces {
     host: SpacesHost,
     state: Option<HostingState>,
-    /// When `state` was read: its invitation's lifetime counts down from then.
     read_at: Instant,
-    /// Bumped by every change made here, so a read that was in flight across
-    /// it cannot put back what the change replaced.
     generation: u64,
     refreshing: bool,
-    /// This machine's projects by the last local window that showed them: a
-    /// window attached elsewhere still names the projects of the spaces this
-    /// machine hosts.
     #[cfg(feature = "remote-hosting")]
     local_projects: Option<Vec<Project>>,
     #[cfg(feature = "remote-hosting")]
     projects_from: Option<(EntityId, Subscription)>,
-    /// The local window's store, for this machine's agents.
     #[cfg(feature = "remote-hosting")]
     local_store: Option<WeakEntity<WorkspaceStore>>,
-    /// Members come and go and other clients change spaces too: the machine
-    /// tells this client of every change while this is held.
     _follow: Option<Subscription>,
 }
 
@@ -133,15 +62,11 @@ impl Spaces {
                     .and_then(RemoteController::hosting_events)
                     .map(|events| {
                         let task = cx.spawn(async move |this, cx| {
-                            // An event says something changed, as of a read
-                            // made a moment ago: a change made here since
-                            // would be put back by its copy of the state.
                             while events.recv().await.is_ok() {
                                 if this.update(cx, |spaces, cx| spaces.refresh(cx)).is_err() {
                                     return;
                                 }
                             }
-                            // Hosting stopped: a later start is followed afresh.
                             let _ = this.update(cx, |spaces, cx| {
                                 spaces.set_state(None, cx);
                                 let this = cx.entity_id();
@@ -157,11 +82,8 @@ impl Spaces {
                         });
                         Subscription::new(move || drop(task))
                     });
-                // Read once following, so no change falls between the two.
                 (follow, local_hosting(HostingAction::State, cx).ok())
             }
-            // The subscription's reply is the state as it stands, and a
-            // reconnect subscribes again.
             SpacesHost::Remote(store) => (
                 store.upgrade().map(|store| {
                     store.read(cx).follow_hosting(true);
@@ -188,8 +110,6 @@ impl Spaces {
         }
     }
 
-    /// The name of the machine whose spaces these are, which members reach
-    /// and which this client may be another device than.
     pub(crate) fn machine_name(&self, cx: &App) -> String {
         let name = match &self.host {
             #[cfg(feature = "remote-hosting")]
@@ -199,7 +119,7 @@ impl Spaces {
                 .and_then(|store| store.read(cx).remote_host_name().map(str::to_owned)),
         };
         name.filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| crate::tr!("spaces.machine_unnamed").into_owned())
+            .unwrap_or_else(|| ts!("machine_unnamed"))
     }
 
     pub(crate) fn spaces(&self) -> &[SpaceInfo] {
@@ -213,12 +133,10 @@ impl Spaces {
         self.spaces().iter().find(|space| space.id == id)
     }
 
-    /// The machine's group, when it is in one.
     pub(crate) fn group(&self) -> Option<&GroupInfo> {
         self.state.as_ref()?.group.as_ref()
     }
 
-    /// The devices paired with the machine, as it last reported them.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn devices(&self) -> &[HostedDevice] {
         self.state
@@ -227,26 +145,19 @@ impl Spaces {
             .unwrap_or_default()
     }
 
-    /// Whether the machine accepts new devices at all; a space's link works
-    /// only while it does.
     pub(crate) fn accepting(&self) -> bool {
         self.state.as_ref().is_some_and(|state| state.enabled)
     }
 
-    /// The machine's name while it accepts no new devices, which leaves every
-    /// link of its spaces unusable.
     fn refusing(&self, cx: &App) -> Option<String> {
         (!self.accepting()).then(|| self.machine_name(cx))
     }
 
-    /// Whether the machine has answered at least once.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn loaded(&self) -> bool {
         self.state.is_some()
     }
 
-    /// The machine's invitation link and the seconds it has left, or `None`
-    /// once it has expired.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn invitation(&self, cx: &App) -> Option<(String, u64)> {
         let state = self.state.as_ref()?;
@@ -259,7 +170,6 @@ impl Spaces {
         (remaining > 0).then_some((link, remaining))
     }
 
-    /// The names of the spaces sharing `project_id`.
     pub(crate) fn sharing(&self, project_id: &str) -> Vec<String> {
         self.spaces()
             .iter()
@@ -268,7 +178,6 @@ impl Spaces {
             .collect()
     }
 
-    /// The projects a space hides from the threads view.
     pub(crate) fn hidden_from_threads(&self) -> HashSet<String> {
         self.spaces()
             .iter()
@@ -277,7 +186,6 @@ impl Spaces {
             .collect()
     }
 
-    /// The managed machine's projects, when this client knows them.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn projects(&self, cx: &App) -> Option<Vec<Project>> {
         match &self.host {
@@ -287,8 +195,6 @@ impl Spaces {
         }
     }
 
-    /// The managed machine's agents a space may allow: every enabled account
-    /// profile with its models, and its ACP agents.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn agent_choices(&self, cx: &App) -> Vec<AgentChoice> {
         let store = match &self.host {
@@ -345,27 +251,19 @@ impl Spaces {
                 };
                 self.refreshing = true;
                 let generation = self.generation;
-                cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |spaces, cx| {
-                        spaces.refreshing = false;
-                        // A failed read keeps what was last known: an offline
-                        // link is the connection banner's to report.
-                        if let Ok(state) = result
-                            && spaces.generation == generation
-                        {
-                            spaces.set_state(Some(state), cx);
-                        }
-                    });
-                })
-                .detach();
+                cx.spawn_then(task, move |spaces, result, cx| {
+                    spaces.refreshing = false;
+                    if let Ok(state) = result
+                        && spaces.generation == generation
+                    {
+                        spaces.set_state(Some(state), cx);
+                    }
+                });
             }
         }
     }
 
     fn set_state(&mut self, state: Option<HostingState>, cx: &mut Context<Self>) {
-        // The invitation's countdown changes every read and is kept from
-        // `read_at`; only what the views show is worth a repaint.
         let shown = |state: &Option<HostingState>| {
             state.as_ref().map(|state| {
                 (
@@ -385,8 +283,6 @@ impl Spaces {
         }
     }
 
-    /// Run `actions` in order, stopping at the first that fails, and answer
-    /// with the machine's state after the last.
     pub(crate) fn act(
         &mut self,
         actions: Vec<SpaceAction>,
@@ -395,7 +291,6 @@ impl Spaces {
         self.run(actions.into_iter().map(HostingAction::Spaces).collect(), cx)
     }
 
-    /// Change the machine's group.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn act_group(
         &mut self,
@@ -405,8 +300,6 @@ impl Spaces {
         self.act_hosting(HostingAction::Group(action), cx)
     }
 
-    /// Change how the machine admits devices: pairing, its invitation, a
-    /// device's access.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn act_hosting(
         &mut self,
@@ -426,13 +319,11 @@ impl Spaces {
         match &self.host {
             #[cfg(feature = "remote-hosting")]
             SpacesHost::Local if actions.iter().any(dials_out) => {
-                // Joining or leaving a group waits on other machines, so it
-                // runs off the UI thread.
                 let Some(handle) = cx
                     .try_global::<RemoteController>()
                     .and_then(RemoteController::hosting_handle)
                 else {
-                    return Task::ready(Err(crate::tr!("spaces.not_hosting").into_owned()));
+                    return Task::ready(Err(ts!("not_hosting")));
                 };
                 let run = cx.background_spawn(async move {
                     let mut result = Err(String::new());
@@ -467,7 +358,7 @@ impl Spaces {
                     .upgrade()
                     .is_some_and(|store| store.read(cx).can_manage_host())
                 {
-                    return Task::ready(Err(crate::tr!("spaces.detached").into_owned()));
+                    return Task::ready(Err(ts!("detached")));
                 }
                 let store = store.clone();
                 cx.spawn(async move |this, cx| {
@@ -475,7 +366,7 @@ impl Spaces {
                     for action in actions {
                         result = match store.update(cx, |store, cx| store.hosting(action, cx)) {
                             Ok(task) => task.await,
-                            Err(_) => Err(crate::tr!("spaces.detached").into_owned()),
+                            Err(_) => Err(ts!("detached")),
                         };
                         if result.is_err() {
                             break;
@@ -500,8 +391,6 @@ impl Spaces {
         }
     }
 
-    /// Create a space and, given a project, share it there. Answers with the
-    /// new space as the machine reports it.
     pub(crate) fn create(
         &mut self,
         name: String,
@@ -515,7 +404,7 @@ impl Spaces {
                 .spaces
                 .into_iter()
                 .find(|space| Some(&space.id) == state.created_space_id.as_ref())
-                .ok_or_else(|| crate::tr!("spaces.missing").into_owned())?;
+                .ok_or_else(|| ts!("missing"))?;
             let Some(project_id) = share else {
                 return Ok(space);
             };
@@ -529,13 +418,13 @@ impl Spaces {
                         cx,
                     )
                 })
-                .map_err(|_| crate::tr!("spaces.detached").into_owned())?;
+                .map_err(|_| ts!("detached"))?;
             shared
                 .await?
                 .spaces
                 .into_iter()
                 .find(|shared| shared.id == space.id)
-                .ok_or_else(|| crate::tr!("spaces.missing").into_owned())
+                .ok_or_else(|| ts!("missing"))
         })
     }
 
@@ -546,7 +435,7 @@ impl Spaces {
         cx: &mut Context<Self>,
     ) -> Task<Result<HostingState, String>> {
         let Some(space) = self.space(space_id) else {
-            return Task::ready(Err(crate::tr!("spaces.missing").into_owned()));
+            return Task::ready(Err(ts!("missing")));
         };
         let mut project_ids = space.project_ids.clone();
         if let Some(index) = project_ids.iter().position(|id| id == project_id) {
@@ -563,8 +452,6 @@ impl Spaces {
         )
     }
 
-    /// Remove a member, and with `regenerate` retire the link it joined by,
-    /// so it cannot simply join again.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn remove_member(
         &mut self,
@@ -582,7 +469,6 @@ impl Spaces {
     }
 }
 
-/// Whether an action waits on another machine.
 #[cfg(feature = "remote-hosting")]
 fn dials_out(action: &HostingAction) -> bool {
     matches!(
@@ -594,7 +480,7 @@ fn dials_out(action: &HostingAction) -> bool {
 #[cfg(feature = "remote-hosting")]
 fn local_hosting(action: HostingAction, cx: &App) -> Result<HostingState, String> {
     cx.try_global::<RemoteController>()
-        .ok_or_else(|| crate::tr!("spaces.not_hosting").into_owned())?
+        .ok_or_else(|| ts!("not_hosting"))?
         .hosting(action)
 }
 
@@ -602,13 +488,11 @@ fn local_hosting(action: HostingAction, cx: &App) -> Result<HostingState, String
 struct Registry {
     #[cfg(feature = "remote-hosting")]
     local: Option<Entity<Spaces>>,
-    /// Managers live only while their attachment has a known Full scope.
     remote: HashMap<EntityId, (Entity<Spaces>, Subscription)>,
 }
 
 impl Global for Registry {}
 
-/// This machine's spaces, while it hosts.
 #[cfg(feature = "remote-hosting")]
 pub(crate) fn local(cx: &mut App) -> Option<Entity<Spaces>> {
     if !cx
@@ -625,8 +509,6 @@ pub(crate) fn local(cx: &mut App) -> Option<Entity<Spaces>> {
     Some(spaces)
 }
 
-/// This machine's spaces, for its own hosting settings in any window: the
-/// window's store names the projects while it shows this machine.
 #[cfg(feature = "remote-hosting")]
 pub(crate) fn this_machine(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<Entity<Spaces>> {
     if store.read(cx).is_remote() {
@@ -636,9 +518,6 @@ pub(crate) fn this_machine(store: &Entity<WorkspaceStore>, cx: &mut App) -> Opti
     }
 }
 
-/// The spaces of the machine `store` shows, where this client may manage
-/// them: this machine while it hosts, or a machine attached as a full device.
-/// A device that joined through a space link manages nothing.
 pub(crate) fn for_store(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<Entity<Spaces>> {
     if !store.read(cx).is_remote() {
         #[cfg(feature = "remote-hosting")]
@@ -680,7 +559,6 @@ pub(crate) fn for_store(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<
     Some(spaces)
 }
 
-/// Repaint a view whenever the spaces it shows change.
 #[derive(Default)]
 pub(crate) struct SpacesObserver(Option<(Entity<Spaces>, Subscription)>);
 
@@ -699,17 +577,15 @@ impl SpacesObserver {
         }
     }
 
-    /// The spaces last watched.
     pub(crate) fn watched(&self) -> Option<&Entity<Spaces>> {
         self.0.as_ref().map(|(spaces, _)| spaces)
     }
 }
 
 fn quoted(key: &str, name: &str) -> String {
-    crate::tr!(key, name = name).into_owned()
+    tr_s!(key, name = name)
 }
 
-/// A project as the sidebar's share items name it.
 #[derive(Clone)]
 pub(crate) struct ShareTarget {
     pub spaces: Entity<Spaces>,
@@ -718,9 +594,6 @@ pub(crate) struct ShareTarget {
     pub project_name: String,
 }
 
-/// The share items ending a project's or thread's context menu: one check
-/// item per space, then a new space. A thread's items share its whole
-/// project, so they sit under a header naming it.
 pub(crate) fn share_items(
     menu: PopupMenu,
     target: &ShareTarget,
@@ -731,35 +604,33 @@ pub(crate) fn share_items(
     if thread {
         menu = menu.menu_with_enable(
             quoted("spaces.share.project", &target.project_name),
-            Box::new(gpui::NoAction),
+            gpui::NoAction,
             false,
         );
     }
-    // Before the machine's first answer its spaces are unknown, not none.
     if target.spaces.read(cx).state.is_none() {
-        menu = menu.menu_with_enable(
-            crate::tr!("spaces.share.loading").into_owned(),
-            Box::new(gpui::NoAction),
-            false,
-        );
+        menu = menu.menu_with_enable(ts!("share.loading"), gpui::NoAction, false);
     }
     for space in target.spaces.read(cx).spaces() {
         menu = menu.menu_with_check(
             quoted("spaces.share.to", &space.name),
             space.project_ids.contains(&target.project_id),
-            Box::new(ToggleShare {
+            ToggleShare {
                 space_id: space.id.clone(),
                 project_id: target.project_id.clone(),
-            }),
+            },
         );
     }
     menu.menu(
-        crate::tr!("spaces.share.new").into_owned(),
-        Box::new(NewSpaceAndShare(
-            target.host.clone(),
-            target.project_id.clone(),
-        )),
+        ts!("share.new"),
+        NewSpaceAndShare(target.host.clone(), target.project_id.clone()),
     )
+}
+
+#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+fn dispatch_space(spaces: &Entity<Spaces>, action: SpaceAction, window: &mut Window, cx: &mut App) {
+    let task = spaces.update(cx, |spaces, cx| spaces.act(vec![action], cx));
+    report("spaces.failed", task, window, cx);
 }
 
 pub(crate) fn toggle_share(
@@ -774,28 +645,19 @@ pub(crate) fn toggle_share(
     report("spaces.failed", task, window, cx);
 }
 
-/// The mark on a project shared in at least one space, naming them.
-pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> AnyElement {
-    let tooltip =
-        crate::tr!("spaces.share.badge", names = crate::i18n::join_list(names)).into_owned();
+pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> impl IntoElement {
+    let tooltip = ts!("share.badge", names = crate::i18n::join_list(names));
     let selector = format!("project-shared-{project_id}");
     div()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .dbg(selector)
         .flex_none()
-        .child(
-            Icon::empty()
-                .path("icons/users.svg")
-                .text_color(cx.theme().muted_foreground),
-        )
-        .with_tooltip(move |_, _| crate::widgets::Tooltip::new(tooltip.clone()))
-        .into_any_element()
+        .child(Icon::empty().path("icons/users.svg").muted_fg(cx))
+        .with_text_tooltip(tooltip)
 }
 
 type Created = Rc<dyn Fn(&SpaceInfo, &mut Window, &mut App)>;
 
-/// Name a new space. With `share`, the project is added once the space
-/// exists. The disclosure is part of the decision, so it is never optional.
 pub(crate) fn open_create(
     spaces: Entity<Spaces>,
     share: Option<String>,
@@ -803,24 +665,28 @@ pub(crate) fn open_create(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let name = cx
-        .new(|cx| InputState::new(window, cx).placeholder(crate::tr!("spaces.create.placeholder")));
-    let disclosure = crate::tr!(
-        "spaces.create.disclosure",
+    let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("create.placeholder")));
+    let disclosure = ts!(
+        "create.disclosure",
         machine = spaces.read(cx).machine_name(cx)
-    )
-    .into_owned();
+    );
     let on_created: Created = Rc::new(on_created);
     let title = if share.is_some() {
-        crate::tr!("spaces.create.share_title")
+        t!("create.share_title")
     } else {
-        crate::tr!("spaces.create.title")
+        t!("create.title")
     }
     .into_owned();
-    let submit: Submit = Rc::new({
-        let name = name.clone();
-        move |window, cx| {
-            let typed = name.read(cx).value().trim().to_owned();
+    open_input_dialog(
+        ("spaces-create", title, t!("create.action").into()),
+        name,
+        Some((
+            Some("spaces-create"),
+            Rc::new(move |compact, cx| {
+                crate::typography::secondary(disclosure.clone(), compact, cx).into_any_element()
+            }),
+        )),
+        move |typed, window, cx| {
             if typed.is_empty() {
                 return false;
             }
@@ -831,45 +697,17 @@ pub(crate) fn open_create(
                     let result = task.await;
                     let _ = cx.update(|window, cx| match result {
                         Ok(space) => on_created(&space, window, cx),
-                        Err(error) => window.push_notification(
-                            Notification::error(
-                                crate::tr!("spaces.failed", error = error).into_owned(),
-                            ),
-                            cx,
-                        ),
+                        Err(error) => window.notify_error(t!("failed", error = error), cx),
                     });
                 })
                 .detach();
             true
-        }
-    });
-    let field = name.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
-        let field = field.clone();
-        submit_actions(
-            dialog.title(title.clone()).content({
-                let disclosure = disclosure.clone();
-                move |content, window, cx| {
-                    let compact = crate::window_seam::window_is_compact(window, cx);
-                    content.child(
-                        v_flex()
-                            .gap_3()
-                            .debug_selector(|| "spaces-create".into())
-                            .child(Input::new(&field))
-                            .child(div().text_secondary(compact, cx).child(disclosure.clone())),
-                    )
-                }
-            }),
-            "spaces-create",
-            crate::tr!("spaces.create.action").into_owned().into(),
-            submit.clone(),
-        )
-    });
-    name.update(cx, |name, cx| name.focus(window, cx));
+        },
+        window,
+        cx,
+    );
 }
 
-/// From a project's or thread's menu: a new space holding the project, and
-/// then its link to send.
 pub(crate) fn new_space_and_share(
     spaces: Entity<Spaces>,
     project_id: String,
@@ -895,9 +733,6 @@ pub(crate) fn new_space_and_share(
     );
 }
 
-/// The link of a space just made for `project_name`, ready to send. It is
-/// read from the machine on every paint, so a link that only becomes
-/// reachable a moment later still arrives.
 fn open_shared(
     spaces: Entity<Spaces>,
     space_id: String,
@@ -912,13 +747,11 @@ fn open_shared(
             return dialog;
         };
         let refusing = model.refusing(cx);
-        let description =
-            crate::tr!("spaces.shared.description", project = project_name.clone()).into_owned();
+        let description = ts!("shared.description", project = project_name.clone());
         let title = quoted("spaces.shared.title", &space.name);
         dialog
             .title(title)
             .content(move |content, window, cx| {
-                // The dialog is drawn under the same parent at both widths.
                 let reflow = crate::motion::reflow("space-shared-link", window, cx);
                 content.child(link_block(
                     &space,
@@ -936,7 +769,7 @@ fn open_shared(
                 DialogActions::new().child(
                     Button::new("spaces-shared-done")
                         .primary()
-                        .label(crate::tr!("spaces.done"))
+                        .label(t!("done"))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
             )
@@ -945,40 +778,30 @@ fn open_shared(
 
 fn copy_link(link: String, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(link));
-    window.push_notification(
-        Notification::info(crate::tr!("spaces.link.copied").into_owned()),
-        cx,
-    );
+    window.notify_info(t!("link.copied"), cx);
 }
 
-/// Why a space has no link to show, or `None` when it has one.
 fn link_unavailable(space: &SpaceInfo, refusing: Option<&str>) -> Option<SharedString> {
     if space.link.is_some() {
         return None;
     }
     Some(
         if space.link_dead {
-            crate::tr!("spaces.link.dead")
+            t!("link.dead")
         } else if !space.link_enabled {
-            crate::tr!("spaces.link.paused")
+            t!("link.paused")
         } else if let Some(machine) = refusing {
-            crate::tr!("spaces.link.pairing_off", machine = machine)
+            t!("link.pairing_off", machine = machine)
         } else {
-            crate::tr!("spaces.link.unavailable")
+            t!("link.unavailable")
         }
         .into_owned()
         .into(),
     )
 }
 
-/// Retire a space's link for a new one.
 type Regenerate = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A space's link: its QR beside `description`, with Copy where `copy` and
-/// Regenerate where `regenerate` is given — or, without a link, why not,
-/// with Regenerate when that is what brings it back. Losing or regaining the
-/// link folds one into the other. `reflow` places the QR beside or under
-/// the text.
 #[allow(clippy::too_many_arguments)]
 fn link_block(
     space: &SpaceInfo,
@@ -992,31 +815,29 @@ fn link_block(
     cx: &mut App,
 ) -> AnyElement {
     let regenerate_button = |regenerate: Regenerate| {
-        Button::new(SharedString::from(format!("space-regenerate-{}", space.id)))
+        Button::new(ss!("space-regenerate-{}", space.id))
             .compact()
-            .label(crate::tr!("spaces.link.regenerate"))
+            .label(t!("link.regenerate"))
             .on_click(move |_, window, cx| regenerate(window, cx))
     };
-    let id = |part: &str| SharedString::from(format!("space-link-{part}-{}", space.id));
+    let id = |part: &str| ss!("space-link-{part}-{}", space.id);
     let reason = crate::motion::shown(
         id("reason"),
         space
             .link
             .is_none()
             .then(|| link_unavailable(space, refusing).unwrap_or_default()),
-        SHOW,
         window,
         cx,
     )
     .map(|shown| {
-        let color = gpui_base::motion::transition(
+        let color = crate::motion::step(
             id("reason-color"),
             if space.link_dead {
                 cx.theme().danger_foreground
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
@@ -1026,88 +847,55 @@ fn link_block(
                 .clone()
                 .filter(|_| space.link_dead && space.link.is_none())
                 .map(|_| ()),
-            SHOW,
             window,
             cx,
         )
         .zip(regenerate.clone())
         .map(|(fix, regenerate)| fix.fade(regenerate_button(regenerate).primary()));
-        shown.fold(
-            h_flex()
-                .w_full()
-                .gap_3()
-                .items_center()
-                .flex_wrap()
-                .child(
-                    div()
-                        .flex_1()
-                        // The narrowest the reason gets before the button
-                        // wraps under it: a layout breakpoint.
-                        .min_w(px(160.))
-                        .text_secondary(compact, cx)
-                        .text_color(color)
-                        .child(shown.value.clone()),
-                )
-                .children(fix),
-        )
+        shown.fold(kids!(
+            h_flex().w_full().gap_3().items_center().flex_wrap(),
+            div()
+                .flex_1()
+                .min_w(px(160.))
+                .text_secondary(compact, cx)
+                .text_color(color)
+                .child(shown.value.clone()),
+            ..fix
+        ))
     });
-    let qr = crate::motion::shown(id("qr"), space.link.clone(), SHOW, window, cx).map(|shown| {
+    let qr = crate::motion::shown(id("qr"), space.link.clone(), window, cx).map(|shown| {
         let link = shown.value.clone();
         let has_actions = copy || regenerate.is_some();
         let actions = h_flex()
             .gap_2()
             .flex_wrap()
-            .when(copy, |actions| {
-                actions.child(
-                    Button::new(SharedString::from(format!("space-copy-{}", space.id)))
-                        .ghost()
-                        .outline()
-                        .compact()
-                        .label(crate::tr!("spaces.link.copy"))
-                        .on_click({
-                            let link = link.clone();
-                            move |_, window, cx| copy_link(link.clone(), window, cx)
-                        }),
-                )
-            })
+            .child_if(copy, || Button::new(ss!("space-copy-{}", space.id))
+                        .ghost_outline_compact()
+                        .label(t!("link.copy"))
+                        .on_click(clone_move!(link => move |_, window, cx| copy_link(link.clone(), window, cx))),)
             .when_some(regenerate.clone(), |actions, regenerate| {
                 actions.child(regenerate_button(regenerate).ghost().outline())
             });
-        let text = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_3()
-            .child(div().text_secondary(compact, cx).child(description))
-            .when(has_actions, |text| text.child(actions));
+        let text = kids!(v_flex()
+            .grow_min()
+            .gap_3(), crate::typography::secondary(description, compact, cx), if has_actions => actions);
         shown.fold(
             super::qr::beside_qr(id("qr-code"), reflow, text, &link, compact, window, cx)
-                .debug_selector(|| "space-link".into()),
+                .dbg("space-link"),
         )
     });
-    v_flex()
-        .w_full()
-        .children(reason)
-        .children(qr)
-        .into_any_element()
+    kids!(v_flex().w_full(), ..reason, ..qr).into_any_element()
 }
 
-/// "2 projects · 3 members · 1 online".
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn summary(space: &SpaceInfo) -> String {
-    let counted = |one: &str, many: &str, count: usize| {
-        if count == 1 {
-            crate::tr!(one).into_owned()
-        } else {
-            crate::tr!(many, count = count).into_owned()
-        }
-    };
     let mut parts = vec![
-        counted(
+        crate::i18n::counted(
             "spaces.summary.project_one",
             "spaces.summary.projects",
             space.project_ids.len(),
         ),
-        counted(
+        crate::i18n::counted(
             "spaces.summary.member_one",
             "spaces.summary.members",
             space.members.len(),
@@ -1119,13 +907,11 @@ fn summary(space: &SpaceInfo) -> String {
         .filter(|member| member.path.is_some())
         .count();
     if online > 0 {
-        parts.push(crate::tr!("spaces.summary.online", count = online).into_owned());
+        parts.push(ts!("summary.online", count = online));
     }
     parts.join(" · ")
 }
 
-/// Which machine a hosting view manages, given the window's attachment:
-/// [`this_machine`] or [`for_store`].
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) type Resolve = fn(&Entity<WorkspaceStore>, &mut App) -> Option<Entity<Spaces>>;
 
@@ -1142,21 +928,33 @@ mod section {
     use crate::material::{group_caption, group_row};
     use crate::scroll::ScrollableElement as _;
     use crate::settings_rows::{ToggleRow, row_frame, settings_group};
-    use crate::sizing::Sizable as _;
     use crate::widgets::checkbox::Checkbox;
+
+    fn toggle_item(list: &mut Vec<String>, id: &str, chosen: bool) {
+        if chosen {
+            list.retain(|item| item != id);
+        } else {
+            list.push(id.to_owned());
+        }
+    }
+
+    fn checked_menu<A: gpui::Action + Clone>(
+        btn: Button,
+        items: Vec<(String, bool, A)>,
+    ) -> crate::widgets::menu::DropdownMenuPopover<Button> {
+        use crate::widgets::menu::DropdownMenu as _;
+        btn.dropdown_menu(move |mut menu, _, _| {
+            for (label, checked, action) in &items {
+                menu = menu.menu_with_check(label.clone(), *checked, action.clone());
+            }
+            menu
+        })
+    }
     use crate::widgets::menu::DropdownMenu as _;
     use gpui::StatefulInteractiveElement as _;
 
-    /// Move a member to another space.
-    #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-    #[action(namespace = tcode_spaces, no_json)]
-    struct MoveMember {
-        device_id: String,
-        space_id: String,
-    }
+    crate::actions!(tcode_spaces => struct MoveMember { device_id: String, space_id: String });
 
-    /// Settings → Shared spaces: one row per space, which opens the space's
-    /// dialog.
     pub(crate) struct SpacesSection {
         store: Entity<WorkspaceStore>,
         resolve: Resolve,
@@ -1164,8 +962,6 @@ mod section {
     }
 
     impl SpacesSection {
-        /// `resolve` names the machine: this one for the desktop's settings,
-        /// the attached one for the browser's.
         pub(crate) fn new(store: Entity<WorkspaceStore>, resolve: Resolve) -> Self {
             Self {
                 store,
@@ -1204,13 +1000,13 @@ mod section {
             let id = space.id.clone();
             let status = if space.link_dead {
                 Some((
-                    crate::tr!("spaces.status.dead"),
+                    t!("status.dead"),
                     cx.theme().danger.opacity(0.14),
                     cx.theme().danger_foreground,
                 ))
             } else if !space.link_enabled {
                 Some((
-                    crate::tr!("spaces.status.paused"),
+                    t!("status.paused"),
                     cx.theme().muted,
                     cx.theme().muted_foreground,
                 ))
@@ -1218,11 +1014,10 @@ mod section {
                 None
             };
             let status = crate::motion::shown(
-                SharedString::from(format!("space-status-{id}")),
+                ss!("space-status-{id}"),
                 status
                     .as_ref()
                     .map(|(label, _, _)| SharedString::from(label.to_string())),
-                SHOW,
                 window,
                 cx,
             )
@@ -1231,13 +1026,7 @@ mod section {
                     .map(|(_, bg, fg)| (bg, fg))
                     .unwrap_or((cx.theme().muted, cx.theme().muted_foreground));
                 let glide = |channel: &'static str, color, window: &mut Window, cx: &mut App| {
-                    gpui_base::motion::transition(
-                        (SharedString::from(format!("space-status-{id}")), channel),
-                        color,
-                        gpui_base::motion::Transition::new(GLIDE),
-                        window,
-                        cx,
-                    )
+                    crate::motion::step((ss!("space-status-{id}"), channel), color, window, cx)
                 };
                 let (bg, fg) = (glide("bg", bg, window, cx), glide("fg", fg, window, cx));
                 shown.fade(crate::material::semantic_chip(
@@ -1250,45 +1039,39 @@ mod section {
             let list_hover = cx.theme().list_hover;
             let (fill, on_hover) = crate::motion::hover_fill(
                 crate::motion::Clock::Element,
-                SharedString::from(format!("space-row-{id}")),
+                ss!("space-row-{id}"),
                 list_hover.opacity(0.),
                 list_hover,
                 &crate::material::HOVER.into(),
                 window,
                 cx,
             );
-            crate::material::accessible_clickable(
-                group_row(cx),
-                SharedString::from(format!("space-row-{id}")),
-                gpui::Role::Button,
-                space.name.clone(),
-                cx,
+            kids!(
+                crate::material::accessible_clickable(
+                    group_row(cx),
+                    ss!("space-row-{id}"),
+                    gpui::Role::Button,
+                    space.name.clone(),
+                    cx,
+                )
+                .debug_selector(clone_move!(id => move || format!("space-row-{id}")))
+                .cursor_pointer()
+                .bg(fill)
+                .on_hover(on_hover)
+                .on_click(cx.listener(move |section, _, window, cx| {
+                    section.open(id.clone(), window, cx);
+                })),
+                kids!(
+                    v_flex().grow_min().gap_0p5(),
+                    div()
+                        .text_body(compact, cx)
+                        .overflow_hidden()
+                        .child(fade_text(space.name.clone())),
+                    crate::typography::secondary(summary(space), compact, cx)
+                ),
+                ..status,
+                Icon::new(IconName::ChevronRight).muted_fg(cx)
             )
-            .debug_selector({
-                let id = id.clone();
-                move || format!("space-row-{id}")
-            })
-            .cursor_pointer()
-            .bg(fill)
-            .on_hover(on_hover)
-            .on_click(cx.listener(move |section, _, window, cx| {
-                section.open(id.clone(), window, cx);
-            }))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_body(compact, cx)
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(space.name.clone())),
-                    )
-                    .child(div().text_secondary(compact, cx).child(summary(space))),
-            )
-            .children(status)
-            .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
             .into_any_element()
         }
     }
@@ -1300,36 +1083,27 @@ mod section {
             self.observer.watch(spaces.as_ref(), cx);
             let Some(spaces) = spaces else {
                 return settings_group(
-                    crate::tr!("spaces.section"),
+                    t!("section"),
                     vec![
-                        crate::material::empty_row(crate::tr!("remote.hosting_off"), cx)
+                        crate::material::empty_row(tr!("remote.hosting_off"), cx)
                             .into_any_element(),
                     ],
                     cx,
                 )
-                .debug_selector(|| "spaces-section".into())
+                .dbg("spaces-section")
                 .into_any_element();
             };
             #[derive(Clone)]
             enum Row {
                 Space(SpaceInfo),
-                /// Before the machine's first answer its spaces are unknown,
-                /// not none.
                 Loading,
                 New,
             }
-            // A space made or deleted folds in or out where it is; the way to
-            // make one is the last row.
             let spaces = spaces.read(cx);
             let list = spaces
                 .spaces()
                 .iter()
-                .map(|space| {
-                    (
-                        SharedString::from(format!("space-{}", space.id)),
-                        Row::Space(space.clone()),
-                    )
-                })
+                .map(|space| (ss!("space-{}", space.id), Row::Space(space.clone())))
                 .chain(
                     (!spaces.loaded())
                         .then(|| (SharedString::from("spaces-loading"), Row::Loading)),
@@ -1345,16 +1119,14 @@ mod section {
                     |_, row, window, cx| match row {
                         Row::Space(space) => self.space_row(space, compact, window, cx),
                         Row::Loading => {
-                            crate::material::empty_row(crate::tr!("spaces.share.loading"), cx)
-                                .into_any_element()
+                            crate::material::empty_row(t!("share.loading"), cx).into_any_element()
                         }
                         Row::New => group_row(cx)
                             .child(
                                 Button::new("spaces-new")
-                                    .ghost()
-                                    .compact()
+                                    .ghost_compact()
                                     .icon(IconName::Plus)
-                                    .label(crate::tr!("spaces.new"))
+                                    .label(t!("new"))
                                     .on_click(cx.listener(|section, _, window, cx| {
                                         section.create(window, cx)
                                     })),
@@ -1362,23 +1134,16 @@ mod section {
                             .into_any_element(),
                     },
                 );
-            v_flex()
-                .w_full()
-                .debug_selector(|| "spaces-section".into())
-                .child(group_caption(crate::tr!("spaces.section"), cx))
-                .child(crate::material::group(cx).child(rows))
-                .child(super::super::footnote_with_docs(
-                    crate::tr!("spaces.intro"),
-                    "shared-spaces",
-                    compact,
-                    cx,
-                ))
-                .into_any_element()
+            kids!(
+                v_flex().w_full().dbg("spaces-section"),
+                group_caption(t!("section"), cx),
+                crate::material::group(cx).child(rows),
+                super::super::footnote_with_docs(t!("intro"), "shared-spaces", compact, cx,)
+            )
+            .into_any_element()
         }
     }
 
-    /// One space as its dialog shows it: the link, the projects and the
-    /// members. It follows the space, so a change made anywhere shows here.
     struct SpaceDialog {
         spaces: Entity<Spaces>,
         space_id: String,
@@ -1387,10 +1152,7 @@ mod section {
 
     impl SpaceDialog {
         fn act(&self, action: SpaceAction, window: &mut Window, cx: &mut App) {
-            let task = self
-                .spaces
-                .update(cx, |spaces, cx| spaces.act(vec![action], cx));
-            report("spaces.failed", task, window, cx);
+            dispatch_space(&self.spaces, action, window, cx);
         }
 
         fn on_toggle_share(
@@ -1434,9 +1196,6 @@ mod section {
             );
         }
 
-        /// What the space's members may do: which agents and models, how
-        /// approvals are settled, and what beyond threads they reach. A
-        /// change reconnects the members; a running turn finishes as it began.
         fn permissions_section(
             &self,
             space: &SpaceInfo,
@@ -1448,60 +1207,35 @@ mod section {
             use tcode_protocol::{AgentGrant, AgentScope, ModelGrant, SpaceApproval, SpacePolicy};
             let space_id = space.id.clone();
             let policy = space.policy.clone();
-            let set = {
-                let space_id = space_id.clone();
-                move |policy: SpacePolicy| SetSpacePolicy {
-                    space_id: space_id.clone(),
-                    policy,
-                }
-            };
+            let set = clone_move!(space_id => move |policy: SpacePolicy| SetSpacePolicy {
+                space_id: space_id.clone(),
+                policy,
+            });
             let mut agent_rows: Vec<AnyElement> = Vec::new();
             match &policy.agents {
                 AgentScope::Every => {
-                    // A space from before policies keeps every agent until
-                    // its owner chooses; choosing starts from all of today's.
                     let chosen = SpacePolicy {
                         agents: AgentScope::Only(
-                            agents
-                                .iter()
-                                .map(|choice| AgentGrant {
-                                    profile_id: choice.profile_id.clone(),
-                                    models: ModelGrant::Every,
-                                    acp_agents: choice
-                                        .acp_agents
-                                        .iter()
-                                        .map(|(id, _)| id.clone())
-                                        .collect(),
-                                })
-                                .collect(),
+                            agents.iter().map(AgentChoice::whole_grant).collect(),
                         ),
                         ..policy.clone()
                     };
                     let action = set(chosen);
                     agent_rows.push(
-                        row_frame(compact, cx)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_secondary(compact, cx)
-                                    .child(crate::tr!("space_policy.agents.every")),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!(
-                                    "space-agents-choose-{space_id}"
-                                )))
-                                .ghost()
-                                .outline()
-                                .compact()
-                                .label(crate::tr!("space_policy.agents.choose"))
-                                .on_click(
-                                    move |_, window, cx| {
-                                        window.dispatch_action(Box::new(action.clone()), cx)
-                                    },
-                                ),
-                            )
-                            .into_any_element(),
+                        kids!(
+                            row_frame(compact, cx),
+                            div()
+                                .grow_min()
+                                .text_secondary(compact, cx)
+                                .child(tr!("space_policy.agents.every")),
+                            Button::new(ss!("space-agents-choose-{space_id}"))
+                                .ghost_outline_compact()
+                                .label(tr!("space_policy.agents.choose"))
+                                .on_click(move |_, window, cx| {
+                                    window.dispatch_action(Box::new(action.clone()), cx)
+                                })
+                        )
+                        .into_any_element(),
                     );
                 }
                 AgentScope::Only(grants) => {
@@ -1509,10 +1243,7 @@ mod section {
                         agent_rows.push(
                             row_frame(compact, cx)
                                 .text_secondary(compact, cx)
-                                .child(crate::tr!(
-                                    "space_policy.agents.none_available",
-                                    machine = machine
-                                ))
+                                .child(tr!("space_policy.agents.none_available", machine = machine))
                                 .into_any_element(),
                         );
                     }
@@ -1533,35 +1264,25 @@ mod section {
                                 ..policy.clone()
                             }
                         };
-                        let on = with(Some(AgentGrant {
-                            profile_id: choice.profile_id.clone(),
-                            models: ModelGrant::Every,
-                            acp_agents: choice
-                                .acp_agents
-                                .iter()
-                                .map(|(id, _)| id.clone())
-                                .collect(),
-                        }));
+                        let on = with(Some(choice.whole_grant()));
                         let off = with(None);
                         let accessory = grant.as_ref().map(|grant| {
                             let (label, items): (String, Vec<(String, bool, SetSpacePolicy)>) =
                                 if choice.acp_agents.is_empty() {
                                     let label = match &grant.models {
                                         ModelGrant::Every => {
-                                            crate::tr!("space_policy.models.every").into_owned()
+                                            tr_s!("space_policy.models.every")
                                         }
-                                        ModelGrant::Only(models) => crate::tr!(
-                                            "space_policy.models.some",
-                                            count = models.len().to_string()
-                                        )
-                                        .into_owned(),
+                                        ModelGrant::Only(models) => {
+                                            tr_s!("space_policy.models.some", count = models.len())
+                                        }
                                     };
                                     let every = AgentGrant {
                                         models: ModelGrant::Every,
                                         ..grant.clone()
                                     };
                                     let mut items = vec![(
-                                        crate::tr!("space_policy.models.every").into_owned(),
+                                        tr_s!("space_policy.models.every"),
                                         grant.models == ModelGrant::Every,
                                         set(with(Some(every))),
                                     )];
@@ -1574,11 +1295,7 @@ mod section {
                                             ModelGrant::Every => Vec::new(),
                                             ModelGrant::Only(models) => models.clone(),
                                         };
-                                        if chosen {
-                                            models.retain(|model| model != id);
-                                        } else {
-                                            models.push(id.clone());
-                                        }
+                                        toggle_item(&mut models, id, chosen);
                                         items.push((
                                             name.clone(),
                                             chosen,
@@ -1590,22 +1307,17 @@ mod section {
                                     }
                                     (label, items)
                                 } else {
-                                    let label = crate::tr!(
+                                    let label = tr_s!(
                                         "space_policy.acp.some",
-                                        count = grant.acp_agents.len().to_string()
-                                    )
-                                    .into_owned();
+                                        count = grant.acp_agents.len()
+                                    );
                                     let items = choice
                                         .acp_agents
                                         .iter()
                                         .map(|(id, name)| {
                                             let chosen = grant.acp_agents.contains(id);
                                             let mut acp_agents = grant.acp_agents.clone();
-                                            if chosen {
-                                                acp_agents.retain(|agent| agent != id);
-                                            } else {
-                                                acp_agents.push(id.clone());
-                                            }
+                                            toggle_item(&mut acp_agents, id, chosen);
                                             (
                                                 name.clone(),
                                                 chosen,
@@ -1618,32 +1330,18 @@ mod section {
                                         .collect();
                                     (label, items)
                                 };
-                            Button::new(SharedString::from(format!(
-                                "space-models-{space_id}-{}",
-                                choice.profile_id
-                            )))
-                            .ghost()
-                            .xsmall()
-                            .label(label)
-                            .dropdown_menu(move |mut menu, _, _| {
-                                for (label, checked, action) in &items {
-                                    menu = menu.menu_with_check(
-                                        label.clone(),
-                                        *checked,
-                                        Box::new(action.clone()),
-                                    );
-                                }
-                                menu
-                            })
+                            checked_menu(
+                                Button::new(ss!("space-models-{space_id}-{}", choice.profile_id))
+                                    .ghost_xs()
+                                    .label(label),
+                                items,
+                            )
                             .into_any_element()
                         });
                         let (on, off) = (set(on), set(off));
                         agent_rows.push(
                             ToggleRow::new(
-                                SharedString::from(format!(
-                                    "space-agent-{space_id}-{}",
-                                    choice.profile_id
-                                )),
+                                ss!("space-agent-{space_id}-{}", choice.profile_id),
                                 choice.name.clone(),
                                 grant.is_some(),
                                 compact,
@@ -1654,7 +1352,7 @@ mod section {
                             )
                             .accessory(accessory)
                             .when(!policy.allows_provider(choice.provider), |row| {
-                                row.description(crate::tr!("space_policy.agents.blocked"))
+                                row.description(tr!("space_policy.agents.blocked"))
                             })
                             .into_any_element(),
                         );
@@ -1663,20 +1361,19 @@ mod section {
             }
 
             let approvals = [
-                SpaceApproval::Any,
-                SpaceApproval::NoUnrestricted,
-                SpaceApproval::ReviewedOnly,
+                (SpaceApproval::Any, "any"),
+                (SpaceApproval::NoUnrestricted, "no_unrestricted"),
+                (SpaceApproval::ReviewedOnly, "reviewed_only"),
             ];
-            let approval_key = |approval: SpaceApproval| match approval {
-                SpaceApproval::Any => "space_policy.approval.any",
-                SpaceApproval::NoUnrestricted => "space_policy.approval.no_unrestricted",
-                SpaceApproval::ReviewedOnly => "space_policy.approval.reviewed_only",
+            let approval_key = |a: SpaceApproval, suffix: &str| {
+                let name = approvals.iter().find(|(v, _)| *v == a).unwrap().1;
+                format!("space_policy.approval.{name}{suffix}")
             };
-            let items: Vec<(String, bool, SetSpacePolicy)> = approvals
+            let items = approvals
                 .into_iter()
-                .map(|approval| {
+                .map(|(approval, name)| {
                     (
-                        crate::tr!(approval_key(approval)).into_owned(),
+                        tr_s!(&format!("space_policy.approval.{name}")),
                         policy.approval == approval,
                         set(SpacePolicy {
                             approval,
@@ -1685,121 +1382,65 @@ mod section {
                     )
                 })
                 .collect();
-            let approval_row = row_frame(compact, cx)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().child(crate::widgets::fade_text(crate::tr!(
-                            "space_policy.approval.title"
-                        ))))
-                        .child(div().text_secondary(compact, cx).child(crate::tr!(
-                            match policy.approval {
-                                SpaceApproval::Any => "space_policy.approval.any_description",
-                                SpaceApproval::NoUnrestricted => {
-                                    "space_policy.approval.no_unrestricted_description"
-                                }
-                                SpaceApproval::ReviewedOnly => {
-                                    "space_policy.approval.reviewed_only_description"
-                                }
-                            }
-                        ))),
+            let approval_row = kids!(
+                row_frame(compact, cx),
+                kids!(
+                    v_flex().grow_min(),
+                    div().child(fade_text(tr!("space_policy.approval.title"))),
+                    crate::typography::secondary(
+                        tr!(&approval_key(policy.approval, "_description")),
+                        compact,
+                        cx,
+                    )
+                ),
+                checked_menu(
+                    Button::new(ss!("space-approval-{space_id}"))
+                        .ghost_outline_compact()
+                        .label(tr!(&approval_key(policy.approval, ""))),
+                    items,
                 )
-                .child(
-                    Button::new(SharedString::from(format!("space-approval-{space_id}")))
-                        .ghost()
-                        .outline()
-                        .compact()
-                        .label(crate::tr!(approval_key(policy.approval)))
-                        .dropdown_menu(move |mut menu, _, _| {
-                            for (label, checked, action) in &items {
-                                menu = menu.menu_with_check(
-                                    label.clone(),
-                                    *checked,
-                                    Box::new(action.clone()),
-                                );
-                            }
-                            menu
-                        }),
-                )
-                .into_any_element();
+            )
+            .into_any_element();
 
             type Field = fn(&mut SpacePolicy) -> &mut bool;
-            let switches: [(&str, &str, &str, Field); 5] = [
-                (
-                    "terminals",
-                    "space_policy.terminals.title",
-                    "space_policy.terminals.description",
-                    |policy| &mut policy.terminals,
-                ),
-                (
-                    "git-remote",
-                    "space_policy.git_remote.title",
-                    "space_policy.git_remote.description",
-                    |policy| &mut policy.git_remote,
-                ),
-                (
-                    "preview",
-                    "space_policy.preview.title",
-                    "space_policy.preview.description",
-                    |policy| &mut policy.preview,
-                ),
-                (
-                    "computer-use",
-                    "space_policy.computer_use.title",
-                    "space_policy.computer_use.description",
-                    |policy| &mut policy.computer_use,
-                ),
-                (
-                    "editor",
-                    "space_policy.editor.title",
-                    "space_policy.editor.description",
-                    |policy| &mut policy.editor,
-                ),
+            let switches: [(&str, &str, Field); 5] = [
+                ("terminals", "terminals", |p| &mut p.terminals),
+                ("git-remote", "git_remote", |p| &mut p.git_remote),
+                ("preview", "preview", |p| &mut p.preview),
+                ("computer-use", "computer_use", |p| &mut p.computer_use),
+                ("editor", "editor", |p| &mut p.editor),
             ];
             let switch_rows = switches
                 .into_iter()
-                .map(|(key, title, description, field)| {
-                    let mut current = policy.clone();
-                    let checked = *field(&mut current);
-                    let action = {
-                        let mut next = policy.clone();
-                        *field(&mut next) = !checked;
-                        set(next)
-                    };
+                .map(|(id, key, field)| {
+                    let mut next = policy.clone();
+                    let checked = *field(&mut next);
+                    *field(&mut next) = !checked;
+                    let action = set(next);
                     ToggleRow::new(
-                        SharedString::from(format!("space-{key}-{space_id}")),
-                        crate::tr!(title),
+                        ss!("space-{id}-{space_id}"),
+                        tr!(&format!("space_policy.{key}.title")),
                         checked,
                         compact,
                         move |_: &bool, window, cx| {
                             window.dispatch_action(Box::new(action.clone()), cx)
                         },
                     )
-                    .description(crate::tr!(description, machine = machine))
+                    .description(tr!(
+                        &format!("space_policy.{key}.description"),
+                        machine = machine
+                    ))
                     .into_any_element()
                 })
                 .collect();
 
-            v_flex()
-                .w_full()
-                .gap(crate::material::section_gap(cx))
-                .child(settings_group(
-                    crate::tr!("space_policy.agents.title"),
-                    agent_rows,
-                    cx,
-                ))
-                .child(settings_group(
-                    crate::tr!("space_policy.approval.section"),
-                    vec![approval_row],
-                    cx,
-                ))
-                .child(settings_group(
-                    crate::tr!("space_policy.reach.title"),
-                    switch_rows,
-                    cx,
-                ))
-                .into_any_element()
+            kids!(
+                v_flex().w_full().gap(crate::material::section_gap(cx)),
+                settings_group(tr!("space_policy.agents.title"), agent_rows, cx,),
+                settings_group(tr!("space_policy.approval.section"), vec![approval_row], cx,),
+                settings_group(tr!("space_policy.reach.title"), switch_rows, cx,)
+            )
+            .into_any_element()
         }
 
         fn on_move_member(
@@ -1830,13 +1471,14 @@ mod section {
             let regenerate: Regenerate = Rc::new({
                 let (spaces, id) = (self.spaces.clone(), id.clone());
                 move |window, cx| {
-                    let task = spaces.update(cx, |spaces, cx| {
-                        spaces.act(vec![SpaceAction::RegenerateLink { id: id.clone() }], cx)
-                    });
-                    report("spaces.failed", task, window, cx);
+                    dispatch_space(
+                        &spaces,
+                        SpaceAction::RegenerateLink { id: id.clone() },
+                        window,
+                        cx,
+                    );
                 }
             });
-            // The space's dialog is drawn under the same parent at both widths.
             let reflow = crate::motion::reflow("space-dialog-link", window, cx);
             let link = link_block(
                 space,
@@ -1849,11 +1491,12 @@ mod section {
                 window,
                 cx,
             );
-            crate::material::section(None, cx)
-                .child(link)
-                .child(crate::material::group(cx).child(ToggleRow::new(
-                    SharedString::from(format!("space-link-enabled-{id}")),
-                    crate::tr!("spaces.link.enabled"),
+            kids!(
+                crate::material::section(None, cx),
+                link,
+                crate::material::group(cx).child(ToggleRow::new(
+                    ss!("space-link-enabled-{id}"),
+                    t!("link.enabled"),
                     space.link_enabled,
                     compact,
                     cx.listener(move |dialog, enabled: &bool, window, cx| {
@@ -1866,8 +1509,9 @@ mod section {
                             cx,
                         );
                     }),
-                )))
-                .into_any_element()
+                ))
+            )
+            .into_any_element()
         }
 
         fn projects_section(
@@ -1887,15 +1531,10 @@ mod section {
                         .find(|project| &project.id == project_id)
                         .map(|project| project.name.clone())
                 });
-                // Without a project list there is nothing to tell a removed
-                // project from one this client has not seen.
                 let (label, removed) = match known {
                     Some(Some(name)) => (name, false),
-                    Some(None) => (crate::tr!("spaces.projects.removed").into_owned(), true),
-                    None => (
-                        crate::tr!("spaces.projects.unknown", machine = machine).into_owned(),
-                        false,
-                    ),
+                    Some(None) => (ts!("projects.removed"), true),
+                    None => (ts!("projects.unknown", machine = machine), false),
                 };
                 let action = ToggleShare {
                     space_id: space.id.clone(),
@@ -1906,7 +1545,6 @@ mod section {
                 } else {
                     cx.theme().foreground
                 };
-                // Each chip carries the gap before it, so the gap goes with it.
                 div()
                     .pr_2()
                     .pb_2()
@@ -1919,27 +1557,20 @@ mod section {
                         )
                         .flex()
                         .items_center()
-                        .gap(cx.theme().tokens.spacing.xs)
+                        .gap_xs(cx)
                         .when(removed, |chip| chip.italic())
                         .child(
-                            Button::new(SharedString::from(format!(
-                                "space-unshare-{space_id}-{project_id}"
-                            )))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .aria_label(crate::tr!("spaces.projects.remove", name = label))
-                            .on_click(cx.listener(
-                                move |dialog, _, window, cx| {
+                            Button::new(ss!("space-unshare-{space_id}-{project_id}"))
+                                .ghost_xs()
+                                .icon(IconName::Close)
+                                .aria_label(t!("projects.remove", name = label))
+                                .on_click(cx.listener(move |dialog, _, window, cx| {
                                     dialog.on_toggle_share(&action, window, cx);
-                                },
-                            )),
+                                })),
                         ),
                     )
                     .into_any_element()
             };
-            // The text saying there are none is one more row: it folds away
-            // as the first project is shared, the chips fold in, and back.
             let shared = if space.project_ids.is_empty() {
                 vec![(SharedString::from("space-projects-empty"), None)]
             } else {
@@ -1949,25 +1580,23 @@ mod section {
                 )]
             };
             let shared = crate::motion::keyed(
-                SharedString::from(format!("space-projects-{space_id}")),
+                ss!("space-projects-{space_id}"),
                 shared,
-                ROWS,
                 window,
                 cx,
                 |_, project_ids, window, cx| match project_ids {
                     None => div()
                         .pb_2()
                         .text_secondary(compact, cx)
-                        .child(crate::tr!("spaces.projects.empty"))
+                        .child(t!("projects.empty"))
                         .into_any_element(),
                     Some(project_ids) => {
                         let chips = project_ids.iter().map(|project_id| {
                             (SharedString::from(project_id.clone()), project_id.clone())
                         });
                         crate::motion::keyed_across(
-                            SharedString::from(format!("space-project-chips-{space_id}")),
+                            ss!("space-project-chips-{space_id}"),
                             chips,
-                            ROWS,
                             window,
                             cx,
                             |_, project_id, _, cx| chip(project_id, cx),
@@ -1976,66 +1605,51 @@ mod section {
                     }
                 },
             );
-            // Without projects to offer the button stays, disabled, so the
-            // empty text's "add one here" names a control that is there.
-            let options: Vec<(String, String, bool)> = projects
+            let options: Vec<(String, bool, ToggleShare)> = projects
                 .unwrap_or_default()
                 .iter()
                 .map(|project| {
                     (
-                        project.id.clone(),
                         project.name.clone(),
                         space.project_ids.contains(&project.id),
+                        ToggleShare {
+                            space_id: space_id.clone(),
+                            project_id: project.id.clone(),
+                        },
                     )
                 })
                 .collect();
-            let add = Button::new(SharedString::from(format!("space-add-project-{space_id}")))
-                .ghost()
-                .outline()
-                .compact()
-                .icon(IconName::Plus)
-                .label(crate::tr!("spaces.projects.add"))
-                .disabled(options.is_empty())
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (project_id, name, shared) in &options {
-                        menu = menu.menu_with_check(
-                            name.clone(),
-                            *shared,
-                            Box::new(ToggleShare {
-                                space_id: space_id.clone(),
-                                project_id: project_id.clone(),
-                            }),
-                        );
-                    }
-                    menu
-                });
-            crate::material::section(
-                Some(crate::tr!("spaces.projects.title").into_owned().into()),
-                cx,
+            let add = checked_menu(
+                Button::new(ss!("space-add-project-{space_id}"))
+                    .ghost_outline_compact()
+                    .icon(IconName::Plus)
+                    .label(t!("projects.add"))
+                    .disabled(options.is_empty()),
+                options,
+            );
+            kids!(
+                crate::material::section(Some(t!("projects.title").into()), cx),
+                shared.render(v_flex().w_full().mb(gpui::rems(-0.5))),
+                h_flex().child(add),
+                crate::material::group(cx).child(self.hidden_from_threads_row(space, compact))
             )
-            .child(shared.render(v_flex().w_full().mb(gpui::rems(-0.5))))
-            .child(h_flex().child(add))
-            .child(crate::material::group(cx).child(self.hidden_from_threads_row(space, compact)))
             .into_any_element()
         }
 
-        /// Whether this machine's own screens leave the space's projects out
-        /// of the threads view; the project view lists them either way.
-        fn hidden_from_threads_row(&self, space: &SpaceInfo, compact: bool) -> AnyElement {
+        fn hidden_from_threads_row(&self, space: &SpaceInfo, compact: bool) -> impl IntoElement {
             let hidden = space.hidden_from_threads;
             let action = SetHiddenFromThreads {
                 space_id: space.id.clone(),
                 hidden: !hidden,
             };
             ToggleRow::new(
-                SharedString::from(format!("space-hidden-from-threads-{}", space.id)),
-                crate::tr!("spaces.projects.hide_from_threads"),
+                ss!("space-hidden-from-threads-{}", space.id),
+                t!("projects.hide_from_threads"),
                 hidden,
                 compact,
                 move |_: &bool, window, cx| window.dispatch_action(Box::new(action.clone()), cx),
             )
-            .description(crate::tr!("spaces.projects.hide_from_threads_description"))
-            .into_any_element()
+            .description(t!("projects.hide_from_threads_description"))
         }
 
         fn members_section(
@@ -2046,80 +1660,62 @@ mod section {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) -> AnyElement {
-            // The empty row is one more row, which leaves as the first member
-            // joins and comes back once the last is removed.
             let members = if space.members.is_empty() {
                 vec![(SharedString::from("space-members-empty"), None)]
             } else {
                 space
                     .members
                     .iter()
-                    .map(|member| {
-                        (
-                            SharedString::from(format!("member-{}", member.id)),
-                            Some(member.clone()),
-                        )
-                    })
+                    .map(|member| (ss!("member-{}", member.id), Some(member.clone())))
                     .collect()
             };
-            // On a compact window a member's controls go under its name.
-            let reflow = crate::motion::reflow(
-                SharedString::from(format!("space-members-{}", space.id)),
-                window,
-                cx,
-            );
+            let reflow = crate::motion::reflow(ss!("space-members-{}", space.id), window, cx);
             let rows = crate::settings_rows::grouped_keyed(
-                SharedString::from(format!("space-members-{}", space.id)),
+                ss!("space-members-{}", space.id),
                 members,
                 window,
                 cx,
                 |_, member, window, cx| {
                     let Some(member) = member else {
-                        return crate::material::empty_row(crate::tr!("spaces.members.empty"), cx)
+                        return crate::material::empty_row(t!("members.empty"), cx)
                             .into_any_element();
                     };
-                    let status_color = gpui_base::motion::transition(
-                        (
-                            SharedString::from(format!("member-status-{}", member.id)),
-                            "color",
-                        ),
+                    let status_color = crate::motion::step(
+                        (ss!("member-status-{}", member.id), "color"),
                         match &member.path {
                             Some(_) => cx.theme().success,
                             None => cx.theme().muted_foreground,
                         },
-                        gpui_base::motion::Transition::new(GLIDE),
                         window,
                         cx,
                     );
                     let path = crate::motion::cross_fade(
-                        SharedString::from(format!("member-path-{}", member.id)),
+                        ss!("member-path-{}", member.id),
                         super::super::path_label(member.path.as_ref()),
-                        CHANGE,
                         window,
                         cx,
                         move |label, _, cx| {
                             div()
                                 .text_secondary(compact, cx)
                                 .text_color(status_color)
-                                .child(crate::widgets::fade_text(label.clone()))
+                                .child(fade_text(label.clone()))
                                 .into_any_element()
                         },
                     );
                     let move_to = (!others.is_empty()).then(|| {
                         let device_id = member.id.clone();
                         let others = others.to_vec();
-                        Button::new(SharedString::from(format!("member-move-{}", member.id)))
-                            .ghost()
-                            .compact()
-                            .label(crate::tr!("spaces.members.move"))
+                        Button::new(ss!("member-move-{}", member.id))
+                            .ghost_compact()
+                            .label(t!("members.move"))
                             .dropdown_menu(move |mut menu, _, _| {
                                 for (space_id, name) in &others {
                                     menu = menu.menu(
                                         name.clone(),
-                                        Box::new(MoveMember {
+                                        MoveMember {
                                             device_id: device_id.clone(),
                                             space_id: space_id.clone(),
-                                        }),
+                                        },
                                     );
                                 }
                                 menu
@@ -2127,59 +1723,51 @@ mod section {
                     });
                     let space_name = space.name.clone();
                     let (member_id, member_name) = (member.id.clone(), member.name.clone());
-                    let controls = h_flex()
-                        .gap_2()
-                        .items_center()
-                        .when(compact, |controls| controls.w_full())
-                        .child(
-                            div()
-                                .flex_none()
-                                .when(compact, |status| status.flex_1())
-                                .child(path),
-                        )
-                        .children(move_to)
-                        .child(
-                            Button::new(SharedString::from(format!("member-remove-{}", member.id)))
-                                .debug_selector({
-                                    let id = member.id.clone();
-                                    move || format!("member-remove-{id}")
-                                })
-                                .ghost()
-                                .compact()
-                                .danger()
-                                .label(crate::tr!("spaces.members.remove"))
-                                .on_click(cx.listener(move |dialog, _, window, cx| {
-                                    open_remove_member(
-                                        dialog.spaces.clone(),
-                                        space_name.clone(),
-                                        member_id.clone(),
-                                        member_name.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                })),
-                        );
+                    let controls = kids!(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .when(compact, |controls| controls.w_full()),
+                        div()
+                            .flex_none()
+                            .when(compact, |status| status.flex_1())
+                            .child(path),
+                        ..move_to,
+                        Button::new(ss!("member-remove-{}", member.id))
+                            .dbg(format!("member-remove-{}", member.id))
+                            .ghost_compact()
+                            .danger()
+                            .label(t!("members.remove"))
+                            .on_click(cx.listener(move |dialog, _, window, cx| {
+                                open_remove_member(
+                                    dialog.spaces.clone(),
+                                    space_name.clone(),
+                                    member_id.clone(),
+                                    member_name.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                    );
                     let name = div()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .text_body(compact, cx)
                         .overflow_hidden()
-                        .child(crate::widgets::fade_text(super::super::device_label(
+                        .child(fade_text(super::super::device_label(
                             &member.name,
                             member.platform.as_deref(),
                         )));
-                    row_frame(compact, cx)
-                        .child(name)
-                        .child(reflow.part(format!("controls-{}", member.id), controls))
-                        .into_any_element()
+                    kids!(
+                        row_frame(compact, cx),
+                        name,
+                        reflow.part(format!("controls-{}", member.id), controls)
+                    )
+                    .into_any_element()
                 },
             );
-            crate::material::section(
-                Some(crate::tr!("spaces.members.title").into_owned().into()),
-                cx,
-            )
-            .child(reflow.render(crate::material::group(cx).child(rows)))
-            .into_any_element()
+            crate::material::section(Some(t!("members.title").into()), cx)
+                .child(reflow.render(crate::material::group(cx).child(rows)))
+                .into_any_element()
         }
     }
 
@@ -2188,10 +1776,7 @@ mod section {
             let compact = crate::window_seam::window_is_compact(window, cx);
             let model = self.spaces.read(cx);
             let Some(space) = model.space(&self.space_id).cloned() else {
-                return div()
-                    .text_secondary(compact, cx)
-                    .child(crate::tr!("spaces.missing"))
-                    .into_any_element();
+                return crate::typography::secondary(t!("missing"), compact, cx).into_any_element();
             };
             let refusing = model.refusing(cx);
             let machine = model.machine_name(cx);
@@ -2203,37 +1788,25 @@ mod section {
                 .filter(|other| other.id != space.id)
                 .map(|other| (other.id.clone(), other.name.clone()))
                 .collect();
-            div()
-                .id("space-dialog-body")
-                .size_full()
-                .overflow_y_scroll_area()
-                .on_action(cx.listener(Self::on_toggle_share))
-                .on_action(cx.listener(Self::on_move_member))
-                .on_action(cx.listener(Self::on_set_policy))
-                .on_action(cx.listener(Self::on_set_hidden_from_threads))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap(crate::material::section_gap(cx))
-                        .debug_selector(|| "space-detail".into())
-                        .child(self.link_section(&space, refusing.as_deref(), compact, window, cx))
-                        .child(self.projects_section(
-                            &space,
-                            projects.as_deref(),
-                            &machine,
-                            compact,
-                            window,
-                            cx,
-                        ))
-                        .child(self.members_section(&space, &others, compact, window, cx))
-                        .child(self.permissions_section(&space, &agents, &machine, compact, cx)),
-                )
-                .into_any_element()
+            on_actions!(
+                div().id("space-dialog-body").size_full().overflow_y_scroll_area(), cx =>
+                Self::on_toggle_share, Self::on_move_member, Self::on_set_policy,
+                Self::on_set_hidden_from_threads
+            )
+            .child(kids!(
+                v_flex()
+                    .w_full()
+                    .gap(crate::material::section_gap(cx))
+                    .dbg("space-detail"),
+                self.link_section(&space, refusing.as_deref(), compact, window, cx),
+                self.projects_section(&space, projects.as_deref(), &machine, compact, window, cx,),
+                self.members_section(&space, &others, compact, window, cx),
+                self.permissions_section(&space, &agents, &machine, compact, cx)
+            ))
+            .into_any_element()
         }
     }
 
-    /// A space's dialog: its link, projects and members, with Rename and
-    /// Delete.
     pub(crate) fn open_space(
         spaces: Entity<Spaces>,
         space_id: String,
@@ -2245,23 +1818,22 @@ mod section {
             spaces: spaces.clone(),
             space_id: space_id.clone(),
         });
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let body = body.clone();
+        window.open_entity_dialog(cx, body, move |dialog, _, _, cx| {
             let space = spaces.read(cx).space(&space_id).cloned();
             let mut leading = Vec::new();
             if let Some(space) = &space {
                 leading.push(
-                    Button::new(SharedString::from(format!("space-delete-{}", space.id)))
+                    Button::new(ss!("space-delete-{}", space.id))
                         .danger()
-                        .label(crate::tr!("spaces.delete"))
+                        .label(t!("delete"))
                         .on_click({
                             let (spaces, space) = (spaces.clone(), space.clone());
                             move |_, window, cx| confirm_delete(spaces.clone(), &space, window, cx)
                         }),
                 );
                 leading.push(
-                    Button::new(SharedString::from(format!("space-rename-{}", space.id)))
-                        .label(crate::tr!("spaces.rename"))
+                    Button::new(ss!("space-rename-{}", space.id))
+                        .label(t!("rename"))
                         .on_click({
                             let (spaces, space) = (spaces.clone(), space.clone());
                             move |_, window, cx| open_rename(spaces.clone(), &space, window, cx)
@@ -2271,12 +1843,11 @@ mod section {
             dialog
                 .title(space.map(|space| space.name).unwrap_or_default())
                 .wide()
-                .content(move |content, _, _| content.child(body.clone()))
                 .footer(
                     DialogActions::new().w_full().leading(leading).child(
                         Button::new("space-done")
                             .primary()
-                            .label(crate::tr!("spaces.done"))
+                            .label(t!("done"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
                 )
@@ -2286,43 +1857,36 @@ mod section {
     fn open_rename(spaces: Entity<Spaces>, space: &SpaceInfo, window: &mut Window, cx: &mut App) {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(crate::tr!("spaces.create.placeholder"))
+                .placeholder(t!("create.placeholder"))
                 .default_value(space.name.clone())
         });
         let id = space.id.clone();
-        let submit: Submit = Rc::new({
-            let name = name.clone();
-            move |window, cx| {
-                let typed = name.read(cx).value().trim().to_owned();
+        open_input_dialog(
+            (
+                "spaces-rename",
+                ts!("rename_title"),
+                t!("rename_action").into(),
+            ),
+            name,
+            None,
+            move |typed, window, cx| {
                 if typed.is_empty() {
                     return false;
                 }
-                let task = spaces.update(cx, |spaces, cx| {
-                    spaces.act(
-                        vec![SpaceAction::Rename {
-                            id: id.clone(),
-                            name: typed,
-                        }],
-                        cx,
-                    )
-                });
-                report("spaces.failed", task, window, cx);
+                dispatch_space(
+                    &spaces,
+                    SpaceAction::Rename {
+                        id: id.clone(),
+                        name: typed,
+                    },
+                    window,
+                    cx,
+                );
                 true
-            }
-        });
-        let field = name.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let field = field.clone();
-            submit_actions(
-                dialog
-                    .title(crate::tr!("spaces.rename_title").into_owned())
-                    .content(move |content, _, _| content.child(Input::new(&field))),
-                "spaces-rename",
-                crate::tr!("spaces.rename_action").into_owned().into(),
-                submit.clone(),
-            )
-        });
-        name.update(cx, |name, cx| name.focus(window, cx));
+            },
+            window,
+            cx,
+        );
     }
 
     fn confirm_delete(
@@ -2334,23 +1898,19 @@ mod section {
         let id = space.id.clone();
         let name = space.name.clone();
         let description = if space.members.is_empty() {
-            crate::tr!("spaces.delete_description_empty")
+            t!("delete_description_empty")
         } else {
-            crate::tr!(
-                "spaces.delete_description",
+            t!(
+                "delete_description",
                 machine = spaces.read(cx).machine_name(cx)
             )
         };
         super::super::confirm_destructive(
             quoted("spaces.delete_title", &name),
             description.into_owned(),
-            crate::tr!("spaces.delete_action").into_owned(),
+            ts!("delete_action"),
             move |window, cx| {
-                let task = spaces.update(cx, |spaces, cx| {
-                    spaces.act(vec![SpaceAction::Delete { id: id.clone() }], cx)
-                });
-                report("spaces.failed", task, window, cx);
-                // The space's own dialog goes with it.
+                dispatch_space(&spaces, SpaceAction::Delete { id: id.clone() }, window, cx);
                 window.close_all_dialogs(cx);
             },
             window,
@@ -2358,8 +1918,6 @@ mod section {
         );
     }
 
-    /// Removing a member unpairs the device. The link it joined by still
-    /// works for anyone holding it, so retiring that link is the default.
     pub(crate) fn open_remove_member(
         spaces: Entity<Spaces>,
         space_name: String,
@@ -2369,11 +1927,10 @@ mod section {
         cx: &mut App,
     ) {
         let regenerate = Rc::new(std::cell::Cell::new(true));
-        let description = crate::tr!(
-            "spaces.members.remove_description",
+        let description = ts!(
+            "members.remove_description",
             machine = spaces.read(cx).machine_name(cx)
-        )
-        .into_owned();
+        );
         window.open_dialog(cx, move |dialog, _, _| {
             let checked = regenerate.get();
             let toggle = regenerate.clone();
@@ -2383,82 +1940,58 @@ mod section {
             let description = description.clone();
             dialog
                 .close_button(false)
-                .title(
-                    crate::tr!(
-                        "spaces.members.remove_title",
-                        name = device_name.clone(),
-                        space = space_name.clone()
-                    )
-                    .into_owned(),
-                )
+                .title(ts!(
+                    "members.remove_title",
+                    name = device_name.clone(),
+                    space = space_name.clone()
+                ))
                 .content(move |content, window, cx| {
                     let compact = crate::window_seam::window_is_compact(window, cx);
-                    content.child(
-                        v_flex()
-                            .gap_3()
-                            .debug_selector(|| "spaces-remove-member".into())
-                            .child(div().text_secondary(compact, cx).child(description.clone()))
-                            .child(
-                                Checkbox::new("spaces-remove-regenerate")
-                                    .label(crate::tr!("spaces.members.regenerate"))
-                                    .checked(checked)
-                                    .on_click({
-                                        let toggle = toggle.clone();
-                                        move |checked: &bool, window, _| {
-                                            toggle.set(*checked);
-                                            window.refresh();
-                                        }
-                                    }),
-                            ),
-                    )
+                    content.child(kids!(
+                        v_flex().gap_3().dbg("spaces-remove-member"),
+                        crate::typography::secondary(description.clone(), compact, cx,),
+                        Checkbox::new("spaces-remove-regenerate")
+                            .label(t!("members.regenerate"))
+                            .checked(checked)
+                            .on_click(clone_move!(toggle => move |checked: &bool, window, _| {
+                                toggle.set(*checked);
+                                window.refresh();
+                            }))
+                    ))
                 })
-                .footer(
-                    DialogActions::new()
-                        .child(
-                            Button::new("spaces-remove-cancel")
-                                .label(crate::tr!("spaces.cancel"))
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("spaces-remove-ok")
-                                .debug_selector(|| "spaces-remove-ok".into())
-                                .danger()
-                                .label(crate::tr!("spaces.members.remove"))
-                                .on_click(move |_, window, cx| {
-                                    let task = spaces.update(cx, |spaces, cx| {
-                                        spaces.remove_member(device_id.clone(), confirm.get(), cx)
-                                    });
-                                    report("spaces.failed", task, window, cx);
-                                    window.close_dialog(cx);
-                                }),
-                        ),
-                )
+                .footer(DialogActions::cancel_primary(
+                    "spaces-remove-cancel",
+                    t!("cancel"),
+                    Button::new_dbg("spaces-remove-ok")
+                        .danger()
+                        .label(t!("members.remove"))
+                        .on_click(move |_, window, cx| {
+                            let task = spaces.update(cx, |spaces, cx| {
+                                spaces.remove_member(device_id.clone(), confirm.get(), cx)
+                            });
+                            report("spaces.failed", task, window, cx);
+                            window.close_dialog(cx);
+                        }),
+                ))
         });
     }
 
-    /// A member's space, as the Connected devices list marks it.
     pub(crate) fn member_badge(name: &str, cx: &App) -> AnyElement {
-        // A `semantic_chip` with a leading icon, which that owner has no slot
-        // for; its fill, inset, radius and text are the owner's.
-        h_flex()
-            .flex_none()
-            // The longest a space name runs in a device row before it truncates.
-            .max_w(px(160.))
-            .gap(cx.theme().tokens.spacing.xs)
-            .px(cx.theme().tokens.spacing.sm)
-            .py(px(1.))
-            .items_center()
-            .rounded(crate::material::radius_chip(cx))
-            .bg(cx.theme().muted)
-            .text_caption(cx)
-            .child(Icon::empty().path("icons/users.svg"))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(name.to_owned())),
-            )
-            .into_any_element()
+        kids!(
+            h_flex()
+                .flex_none()
+                .max_w(px(160.))
+                .gap_xs(cx)
+                .px(cx.theme().tokens.spacing.sm)
+                .py(px(1.))
+                .items_center()
+                .rounded(crate::material::radius_chip(cx))
+                .bg(cx.theme().muted)
+                .text_caption(cx),
+            Icon::empty().path("icons/users.svg"),
+            fade_box(name.to_owned())
+        )
+        .into_any_element()
     }
 }
 
@@ -2467,11 +2000,6 @@ mod machines {
     use super::*;
     use crate::icon::IconName;
 
-    /// This machine's spaces on the Machines page, one group row each:
-    /// the link's state, its QR on demand and Copy. A paused or dead link
-    /// says so and offers the one action that brings it back.
-    /// `motion` is the page's, which the window draws under another parent
-    /// as it turns compact or wide.
     pub(in crate::remote) fn machine_links<V: 'static>(
         spaces: &Entity<Spaces>,
         motion: &crate::motion::owned::Owned,
@@ -2497,9 +2025,8 @@ mod machines {
                 Some(reason) => (reason, cx.theme().muted_foreground),
             };
             let status = crate::motion::cross_fade(
-                SharedString::from(format!("machine-space-status-{id}")),
+                ss!("machine-space-status-{id}"),
                 (status, color),
-                CHANGE,
                 window,
                 cx,
                 move |(status, color), _, cx| {
@@ -2510,9 +2037,6 @@ mod machines {
                         .into_any_element()
                 },
             );
-            // The link's QR and Copy and the Regenerate or Resume that brings
-            // it back trade places: one set narrows away as the other widens
-            // in.
             #[derive(Clone)]
             enum Control {
                 Qr,
@@ -2527,37 +2051,27 @@ mod machines {
                 items.push(("fix".into(), Control::Fix(space.link_dead)));
             }
             let controls = crate::motion::keyed_across(
-                SharedString::from(format!("machine-space-controls-{id}")),
+                ss!("machine-space-controls-{id}"),
                 items,
-                ROWS,
                 window,
                 cx,
                 |_, control, _, cx| {
                     let button = match control {
                         Control::Qr => {
                             let toggle_id = id.clone();
-                            Button::new(SharedString::from(format!("machine-space-qr-{id}")))
-                                .ghost()
-                                .outline()
-                                .compact()
-                                .label(if open {
-                                    crate::tr!("spaces.machines.hide_qr")
-                                } else {
-                                    crate::tr!("spaces.machines.show_qr")
-                                })
+                            Button::new(ss!("machine-space-qr-{id}"))
+                                .ghost_outline_compact()
+                                .label(t_if!(open, "machines.hide_qr", "machines.show_qr"))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     toggle_qr(view, toggle_id.clone(), cx)
                                 }))
                         }
                         Control::Copy(link) => {
                             let link = link.clone();
-                            Button::new(SharedString::from(format!("machine-space-copy-{id}")))
-                                .ghost()
-                                .outline()
-                                .compact()
+                            Button::new(ss!("machine-space-copy-{id}"))
+                                .ghost_outline_compact()
                                 .icon(IconName::Copy)
-                                .aria_label(crate::tr!("spaces.link.copy"))
-                                .tooltip(crate::tr!("spaces.link.copy").into_owned())
+                                .aria_tooltip(t!("link.copy"))
                                 .on_click(move |_, window, cx| copy_link(link.clone(), window, cx))
                         }
                         Control::Fix(dead) => {
@@ -2570,20 +2084,11 @@ mod machines {
                                 }
                             };
                             let spaces = spaces.clone();
-                            Button::new(SharedString::from(format!("machine-space-fix-{id}")))
-                                .ghost()
-                                .outline()
-                                .compact()
-                                .label(if *dead {
-                                    crate::tr!("spaces.link.regenerate")
-                                } else {
-                                    crate::tr!("spaces.machines.resume")
-                                })
+                            Button::new(ss!("machine-space-fix-{id}"))
+                                .ghost_outline_compact()
+                                .label(t_if!(*dead, "link.regenerate", "machines.resume"))
                                 .on_click(move |_, window, cx| {
-                                    let task = spaces.update(cx, |spaces, cx| {
-                                        spaces.act(vec![action.clone()], cx)
-                                    });
-                                    report("spaces.failed", task, window, cx);
+                                    dispatch_space(&spaces, action.clone(), window, cx);
                                 })
                         }
                     };
@@ -2591,66 +2096,48 @@ mod machines {
                 },
             )
             .render(h_flex().flex_none().items_center());
-            let line = crate::material::group_row(cx)
-                .debug_selector({
-                    let id = id.clone();
-                    move || format!("machine-space-{id}")
-                })
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(cx.theme().tokens.spacing.xxs)
-                        .child(
-                            div()
-                                .text_title(cx)
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(space.name.clone())),
-                        )
-                        .child(status),
-                )
-                .child(controls);
-            let qr = crate::motion::shown(
-                SharedString::from(format!("machine-space-qr-{id}")),
-                open.then_some(()),
-                SHOW,
-                window,
-                cx,
-            )
-            .map(|shown| {
-                shown.fold(
+            let line = kids!(
+                crate::material::group_row(cx).dbg(format!("machine-space-{id}")),
+                kids!(
+                    v_flex().grow_min().gap_xxs(cx),
                     div()
-                        .px(px(crate::material::CARD_INSET))
-                        .pb(px(crate::material::CARD_INSET))
-                        .child(link_block(
-                            &space,
-                            refusing.as_deref(),
-                            quoted("spaces.link.description", &space.name),
-                            false,
-                            None,
-                            motion.reflow_in(
-                                format!("machine-space-link-{id}"),
-                                u64::from(compact),
+                        .text_title(cx)
+                        .overflow_hidden()
+                        .child(fade_text(space.name.clone())),
+                    status
+                ),
+                controls
+            );
+            let qr = crate::motion::shown_if(ss!("machine-space-qr-{id}"), open, window, cx).map(
+                |shown| {
+                    shown.fold(
+                        div()
+                            .px(px(crate::material::CARD_INSET))
+                            .pb(px(crate::material::CARD_INSET))
+                            .child(link_block(
+                                &space,
+                                refusing.as_deref(),
+                                quoted("spaces.link.description", &space.name),
+                                false,
+                                None,
+                                motion.reflow_in(
+                                    format!("machine-space-link-{id}"),
+                                    u64::from(compact),
+                                    window,
+                                    cx,
+                                ),
+                                compact,
                                 window,
                                 cx,
-                            ),
-                            compact,
-                            window,
-                            cx,
-                        )),
-                )
-            });
-            rows.push(
-                v_flex()
-                    .w_full()
-                    .child(line)
-                    .children(qr)
-                    .into_any_element(),
+                            )),
+                    )
+                },
             );
+            rows.push(kids!(v_flex().w_full(), line, ..qr).into_any_element());
         }
         Some(
-            crate::settings_rows::settings_group(crate::tr!("spaces.machines.section"), rows, cx)
-                .debug_selector(|| "hosts-spaces".into())
+            crate::settings_rows::settings_group(t!("machines.section"), rows, cx)
+                .dbg("hosts-spaces")
                 .into_any_element(),
         )
     }
@@ -2660,14 +2147,7 @@ mod machines {
 mod tests {
     use super::*;
     use gpui::{BorrowAppContext as _, Render, TestAppContext, VisualTestContext, px};
-    use tcode_traverse::{DeviceIdentity, HostMux};
-
-    /// Hosting that publishes to no Traverse instance.
-    fn no_traverse() -> tcode_core::settings::TraverseSetting {
-        tcode_core::settings::TraverseSetting {
-            sources: Vec::new(),
-        }
-    }
+    use tcode_traverse::DeviceIdentity;
 
     struct Probe(Entity<SpacesSection>);
 
@@ -2678,53 +2158,25 @@ mod tests {
     }
 
     fn draw(cx: &mut VisualTestContext) {
-        for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                _ = window.draw(cx);
-            });
-        }
+        crate::test_frames::draw_ticks(cx, 2);
     }
 
     fn click(selector: String, cx: &mut VisualTestContext) {
-        // Debug selectors are looked up by `'static` name.
-        let selector: &'static str = selector.leak();
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is drawn"));
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        crate::test_frames::click_draw(cx, selector.leak());
         draw(cx);
     }
 
-    /// The machine's events carry a read taken a moment before they arrive.
-    /// One delivered after a change made since says only that something
-    /// changed: the change stands, instead of going back until the next event.
     #[gpui::test]
     fn a_late_hosting_event_leaves_a_change_made_since(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("spaces-late-event");
-        std::fs::create_dir_all(&root).unwrap();
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
-        let mux = HostMux::new(attachments, from_host.clone());
+        let (controller, _mux, _link, _rx, _tx) =
+            crate::test_client::remote_controller(&root, Some("Studio"));
         let spaces = cx.update(|cx| {
-            let mut controller = crate::remote::RemoteController::new(
-                mux,
-                root.clone(),
-                None,
-                tcode_client::HostLink::new(to_host, from_host),
-                Default::default(),
-            );
-            controller
-                .start_hosting(&no_traverse(), "Studio".into())
-                .unwrap();
             cx.set_global(controller);
             local(cx).expect("hosting")
         });
-        // Listening after the view, so an event reached here reached it.
         let events = cx.update(|cx| {
             cx.global::<crate::remote::RemoteController>()
                 .hosting_events()
@@ -2752,35 +2204,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Removing a member from Settings → Remote unpairs the device and, with
-    /// the dialog's checkbox left as it opens, retires the link it joined
-    /// by: the old link no longer names the space's secret.
     #[gpui::test]
     fn removing_a_member_regenerates_the_link_by_default(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
         cx.update(crate::test_client::init);
-        // The machine's host runs on its own threads and tells the window
-        // of hosting changes from there, as it does in the app.
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("spaces-remove");
         let member_dir = root.join("member");
         std::fs::create_dir_all(&member_dir).unwrap();
-        // Idle pipes: no client attaches through the mux here.
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
-        let mux = HostMux::new(attachments, from_host.clone());
-        let mut controller = crate::remote::RemoteController::new(
-            mux,
-            root.clone(),
-            None,
-            tcode_client::HostLink::new(to_host.clone(), from_host.clone()),
-            Default::default(),
-        );
-        controller
-            .start_hosting(&no_traverse(), "Studio".into())
-            .unwrap();
+        let (controller, _mux, link, _rx, _tx) =
+            crate::test_client::remote_controller(&root, Some("Studio"));
         let created = controller
             .hosting(HostingAction::Spaces(SpaceAction::Create {
                 name: "Design".into(),
@@ -2803,7 +2237,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|window, cx| {
             let store = cx.new(|cx| {
                 WorkspaceStore::new_attached(
-                    tcode_client::HostLink::new(to_host, from_host),
+                    link,
                     crate::store::WorkspaceAttachment::Local,
                     None,
                     None,

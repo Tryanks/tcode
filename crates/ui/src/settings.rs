@@ -1,5 +1,3 @@
-//! Persisted application settings presentation with core-owned semantics.
-
 pub use crate::{LANGUAGE_ENGLISH, LANGUAGE_JAPANESE, LANGUAGE_SIMPLIFIED_CHINESE, apply_locale};
 
 #[cfg(test)]
@@ -28,9 +26,6 @@ impl Drop for TestLocaleGuard {
     }
 }
 
-/// Switches the window to Simplified Chinese and then to English, each with
-/// the two calls the Settings language row makes, and checks that `shown`
-/// read `key` in each language. The caller holds a [`TestLocaleGuard`].
 #[cfg(test)]
 pub(crate) fn assert_follows_language_switch(
     cx: &mut gpui::VisualTestContext,
@@ -59,12 +54,10 @@ pub use tcode_core::settings::{
     BrowserSettings, ChildApprovalMode, EnvVar, ImageMode, ProjectSort, ProviderSettings, Settings,
     ThemeMode, provider_label,
 };
-/// The six accent presets offered by the provider card.
 pub const ACCENT_PRESETS: [&str; 6] = [
     "#2563eb", "#16a34a", "#ea580c", "#dc2626", "#7c3aed", "#0891b2",
 ];
 
-/// A localized human label for the sidebar sort button's tooltip.
 pub fn project_sort_label(sort: ProjectSort) -> String {
     match sort {
         ProjectSort::RecentActivity => crate::tr!("sidebar.sort_recent").into_owned(),

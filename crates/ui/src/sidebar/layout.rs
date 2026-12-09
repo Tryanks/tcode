@@ -1,7 +1,6 @@
 use super::*;
 
 impl SessionsSidebar {
-    /// The Grouped layout's header and list.
     pub(super) fn render_grouped_layout(
         &mut self,
         lead: &Entity<WorkspaceStore>,
@@ -12,9 +11,9 @@ impl SessionsSidebar {
         let mut rows = self.grouped_rows_folding(&lists, cx);
         if lists.iter().all(|lists| lists.groups.is_empty()) {
             let hint = if self.full_scope(cx) {
-                crate::tr!("sidebar.empty")
+                tr!("sidebar.empty")
             } else {
-                crate::tr!("member.empty_description")
+                tr!("member.empty_description")
             };
             rows.push((GroupedListRow::Hint(hint), 1.));
         }
@@ -52,21 +51,16 @@ impl SessionsSidebar {
             self.grouped_list_state.clone(),
             cx.processor(move |this, index: usize, window, cx| {
                 let Some(row) = frame.rows.get(index) else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
                 let name = row.key(&frame.lists);
-                let fold_id = SharedString::from(format!("grouped-fold-{}-{}", name.0, name.1));
+                let fold_id = ss!("grouped-fold-{}-{}", name.0, name.1);
                 let folded = this.fold_row(fold_id, factor, window, cx, |this, window, cx| {
                     this.render_grouped_row(index, row, &frame.lists, window, cx)
                 });
                 let key = presence::row_key(&name);
-                // The row's content glides to its new place; what folds away against it stays with its layout.
-                let folded = flip.row(
-                    index,
-                    SharedString::from(format!("grouped-{}-{}", name.0, name.1)),
-                    folded,
-                );
+                let folded = flip.row(index, ss!("grouped-{}-{}", name.0, name.1), folded);
                 this.grouped_presence.around(key, cx).draw(
                     "grouped-row",
                     key,
@@ -74,7 +68,7 @@ impl SessionsSidebar {
                     folded,
                     |(frame, index): &(Rc<GroupedFrame>, usize), window| {
                         let Some(row) = frame.rows.get(*index) else {
-                            return div().into_any_element();
+                            return crate::empty();
                         };
                         this.render_grouped_row(*index, row, &frame.lists, window, cx)
                     },
@@ -82,34 +76,27 @@ impl SessionsSidebar {
                 )
             }),
         )
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
         .pb_2();
-        let thread_list = v_flex()
-            .id("grouped-thread-list")
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .child(crate::scroll::page_viewport(
-                "grouped-thread-bounce",
+        let thread_list = kids!(v_flex()
+        .id("grouped-thread-list")
+        .grow_min_h()
+        .relative(), crate::scroll::page_viewport(
+            "grouped-thread-bounce",
+            &self.grouped_list_state,
+            thread_list,
+        ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
+                "grouped-thread-scrollbar",
                 &self.grouped_list_state,
-                thread_list,
+                crate::material::selectable_row_height(false),
             ))
-            .when(!window.is_inspector_picking(cx), |list| {
-                list.child(thread_list_scrollbar(
-                    "grouped-thread-scrollbar",
-                    &self.grouped_list_state,
-                    crate::material::selectable_row_height(false),
-                ))
-            })
-            .into_any_element();
+        .into_any_element();
         (
             self.render_projects_header(lead, cx).into_any_element(),
             thread_list,
         )
     }
 
-    /// The Flat layout's header and list.
     pub(super) fn render_flat_layout(
         &mut self,
         lists: ThreadLists,
@@ -143,9 +130,6 @@ impl SessionsSidebar {
             self.shelf_factors(&Shelf::Recent, &settled_visible, more.is_some());
         let mut folds = vec![1.; visible.len()];
         if pinned.is_empty() && active.is_empty() && settled_count == 0 {
-            // An active project filter, or spaces hiding every project with
-            // threads, can empty the list while threads exist; those states
-            // get their own hint, not the no-projects one.
             let no_threads = lists.iter().all(|lists| lists.flat.is_empty());
             let hint = if !self.full_scope(cx) && no_threads {
                 if self
@@ -153,16 +137,16 @@ impl SessionsSidebar {
                     .iter()
                     .all(|host| host.store.read(cx).projects().is_empty())
                 {
-                    crate::tr!("member.empty_description")
+                    tr!("member.empty_description")
                 } else {
-                    crate::tr!("member.threads_empty")
+                    tr!("member.threads_empty")
                 }
             } else if no_threads {
-                crate::tr!("sidebar.empty")
+                tr!("sidebar.empty")
             } else if scope.is_none() {
-                crate::tr!("sidebar.shared_threads_hidden")
+                tr!("sidebar.shared_threads_hidden")
             } else {
-                crate::tr!("sidebar.filter_empty")
+                tr!("sidebar.filter_empty")
             };
             visible.push(FlatListRow::Hint(hint));
             folds.push(1.);
@@ -265,17 +249,12 @@ impl SessionsSidebar {
             cx.processor(move |this, index: usize, window, cx| {
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
                 let name = frame.rows.get(index).map_or(("", ""), FlatListRow::key);
-                let fold_id = SharedString::from(format!("flat-fold-{}-{}", name.0, name.1));
+                let fold_id = ss!("flat-fold-{}-{}", name.0, name.1);
                 let folded = this.fold_row(fold_id, factor, window, cx, |this, window, cx| {
                     this.render_flat_row(&frame, index, window, cx)
                 });
                 let key = presence::row_key(name);
-                // The row's content glides to its new place; what folds away against it stays with its layout.
-                let folded = flip.row(
-                    index,
-                    SharedString::from(format!("flat-{}-{}", name.0, name.1)),
-                    folded,
-                );
+                let folded = flip.row(index, ss!("flat-{}-{}", name.0, name.1), folded);
                 this.flat_presence.around(key, cx).draw(
                     "flat-row",
                     key,
@@ -288,40 +267,33 @@ impl SessionsSidebar {
                 )
             }),
         )
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
         .into_any_element();
         (
             self.render_flat_header(window, cx).into_any_element(),
-            v_flex()
-                .id("flat-thread-list")
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .on_drop(cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)))
-                .on_drag_move(
-                    cx.listener(|this, event: &gpui::DragMoveEvent<AnyDrag>, _, cx| {
-                        this.drag_left_list(event, cx);
-                        this.drag_auto_scroll(event, cx)
-                    }),
-                )
-                .child(crate::scroll::page_viewport(
-                    "flat-thread-bounce",
+            kids!(v_flex()
+            .id("flat-thread-list")
+            .grow_min_h()
+            .relative()
+            .on_drop(cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)))
+            .on_drag_move(
+                cx.listener(|this, event: &gpui::DragMoveEvent<AnyDrag>, _, cx| {
+                    this.drag_left_list(event, cx);
+                    this.drag_auto_scroll(event, cx)
+                }),
+            ), crate::scroll::page_viewport(
+                "flat-thread-bounce",
+                &self.flat_list_state,
+                thread_list,
+            ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
+                    "flat-thread-scrollbar",
                     &self.flat_list_state,
-                    thread_list,
+                    FLAT_ROW_HEIGHT,
                 ))
-                .when(!window.is_inspector_picking(cx), |list| {
-                    list.child(thread_list_scrollbar(
-                        "flat-thread-scrollbar",
-                        &self.flat_list_state,
-                        FLAT_ROW_HEIGHT,
-                    ))
-                })
-                .into_any_element(),
+            .into_any_element(),
         )
     }
 
-    /// Row `index` of a frame of the Flat list.
     pub(super) fn render_flat_row(
         &mut self,
         frame: &FlatFrame,
@@ -330,7 +302,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(row) = frame.rows.get(index) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let scope = frame.scope.clone();
         let listed = match row {
@@ -375,7 +347,6 @@ impl SessionsSidebar {
                     .into_any_element();
             }
         };
-        // While carried, the row keeps its place, hidden under its ghost.
         let project_name = listed
             .meta
             .project_id
@@ -388,7 +359,7 @@ impl SessionsSidebar {
             })
             .cloned();
         let Some(of) = frame.lists.iter().find(|lists| lists.host == listed.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let host_name = self
             .store_of(&listed.host)

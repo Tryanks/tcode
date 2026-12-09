@@ -2,7 +2,6 @@ use gpui::{Hsla, Rgba};
 
 use super::css::{MAX_NESTING, number};
 
-/// Parsed CSS color that may still depend on the inherited `color` property.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum CssColor {
     Exact(Hsla),
@@ -18,7 +17,6 @@ impl CssColor {
     }
 }
 
-/// Format an `Hsla` color as CSS `rgb(...)` / `rgba(...)` for injecting into SVG.
 pub(crate) fn hsla_to_css(color: Hsla) -> String {
     let rgba: Rgba = color.into();
     let r = (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -32,12 +30,10 @@ pub(crate) fn hsla_to_css(color: Hsla) -> String {
     }
 }
 
-/// Parse a CSS color string into [`CssColor`] for the active light/dark appearance.
 pub(crate) fn parse_color_for_mode(raw: &str, dark: bool) -> Option<CssColor> {
     parse_nested_color(raw, dark, 0)
 }
 
-/// `light-dark()` and `color-mix()` take colours, which may be either again.
 fn parse_nested_color(raw: &str, dark: bool, depth: usize) -> Option<CssColor> {
     if depth > MAX_NESTING {
         return None;
@@ -225,7 +221,6 @@ fn parse_alpha(raw: &str) -> Option<f32> {
     }
 }
 
-/// Parse `color-mix(in srgb, <color1> <pct1>?, <color2> <pct2>?)`.
 fn parse_color_mix(inner: &str, dark: bool, depth: usize) -> Option<CssColor> {
     let parts = split_top_level_commas(inner);
     if parts.len() != 3 {
@@ -324,146 +319,43 @@ fn find_top_level_last_space(input: &str) -> Option<usize> {
 }
 
 fn named_color(name: &str) -> Option<u32> {
-    Some(match name {
-        "black" => 0x000000,
-        "white" => 0xffffff,
-        "red" => 0xff0000,
-        "green" => 0x008000,
-        "blue" => 0x0000ff,
-        "yellow" => 0xffff00,
-        "cyan" | "aqua" => 0x00ffff,
-        "magenta" | "fuchsia" => 0xff00ff,
-        "gray" | "grey" => 0x808080,
-        "darkgray" | "darkgrey" => 0xa9a9a9,
-        "lightgray" | "lightgrey" => 0xd3d3d3,
-        "dimgray" | "dimgrey" => 0x696969,
-        "silver" => 0xc0c0c0,
-        "gainsboro" => 0xdcdcdc,
-        "whitesmoke" => 0xf5f5f5,
-        "snow" => 0xfffafa,
-        "ivory" => 0xfffff0,
-        "ghostwhite" => 0xf8f8ff,
-        "aliceblue" => 0xf0f8ff,
-        "azure" => 0xf0ffff,
-        "mintcream" => 0xf5fffa,
-        "honeydew" => 0xf0fff0,
-        "linen" => 0xfaf0e6,
-        "beige" => 0xf5f5dc,
-        "cornsilk" => 0xfff8dc,
-        "floralwhite" => 0xfffaf0,
-        "seashell" => 0xfff5ee,
-        "oldlace" => 0xfdf5e6,
-        "lavenderblush" => 0xfff0f5,
-        "mistyrose" => 0xffe4e1,
-        "antiquewhite" => 0xfaebd7,
-        "blanchedalmond" => 0xffebcd,
-        "bisque" => 0xffe4c4,
-        "wheat" => 0xf5deb3,
-        "navajowhite" => 0xffdead,
-        "peachpuff" => 0xffdab9,
-        "papayawhip" => 0xffefd5,
-        "moccasin" => 0xffe4b5,
-        "lemonchiffon" => 0xfffacd,
-        "lightyellow" => 0xffffe0,
-        "lightgoldenrodyellow" => 0xfafad2,
-        "khaki" => 0xf0e68c,
-        "darkkhaki" => 0xbdb76b,
-        "palegoldenrod" => 0xeee8aa,
-        "gold" => 0xffd700,
-        "orange" => 0xffa500,
-        "darkorange" => 0xff8c00,
-        "coral" => 0xff7f50,
-        "tomato" => 0xff6347,
-        "orangered" => 0xff4500,
-        "salmon" => 0xfa8072,
-        "lightsalmon" => 0xffa07a,
-        "darksalmon" => 0xe9967a,
-        "lightcoral" => 0xf08080,
-        "indianred" => 0xcd5c5c,
-        "crimson" => 0xdc143c,
-        "firebrick" => 0xb22222,
-        "darkred" => 0x8b0000,
-        "maroon" => 0x800000,
-        "brown" => 0xa52a2a,
-        "sienna" => 0xa0522d,
-        "saddlebrown" => 0x8b4513,
-        "chocolate" => 0xd2691e,
-        "peru" => 0xcd853f,
-        "sandybrown" => 0xf4a460,
-        "burlywood" => 0xdeb887,
-        "tan" => 0xd2b48c,
-        "rosybrown" => 0xbc8f8f,
-        "goldenrod" => 0xdaa520,
-        "darkgoldenrod" => 0xb8860b,
-        "pink" => 0xffc0cb,
-        "lightpink" => 0xffb6c1,
-        "hotpink" => 0xff69b4,
-        "deeppink" => 0xff1493,
-        "palevioletred" => 0xdb7093,
-        "mediumvioletred" => 0xc71585,
-        "lavender" => 0xe6e6fa,
-        "thistle" => 0xd8bfd8,
-        "plum" => 0xdda0dd,
-        "violet" => 0xee82ee,
-        "orchid" => 0xda70d6,
-        "mediumorchid" => 0xba55d3,
-        "darkorchid" => 0x9932cc,
-        "darkviolet" => 0x9400d3,
-        "blueviolet" => 0x8a2be2,
-        "mediumpurple" => 0x9370db,
-        "rebeccapurple" => 0x663399,
-        "purple" => 0x800080,
-        "darkmagenta" => 0x8b008b,
-        "indigo" => 0x4b0082,
-        "slateblue" => 0x6a5acd,
-        "darkslateblue" => 0x483d8b,
-        "mediumslateblue" => 0x7b68ee,
-        "lime" => 0x00ff00,
-        "limegreen" => 0x32cd32,
-        "chartreuse" => 0x7fff00,
-        "lawngreen" => 0x7cfc00,
-        "greenyellow" => 0xadff2f,
-        "yellowgreen" => 0x9acd32,
-        "springgreen" => 0x00ff7f,
-        "mediumspringgreen" => 0x00fa9a,
-        "lightgreen" => 0x90ee90,
-        "palegreen" => 0x98fb98,
-        "darkseagreen" => 0x8fbc8f,
-        "mediumseagreen" => 0x3cb371,
-        "seagreen" => 0x2e8b57,
-        "forestgreen" => 0x228b22,
-        "darkgreen" => 0x006400,
-        "olive" => 0x808000,
-        "olivedrab" => 0x6b8e23,
-        "darkolivegreen" => 0x556b2f,
-        "aquamarine" => 0x7fffd4,
-        "mediumaquamarine" => 0x66cdaa,
-        "paleturquoise" => 0xafeeee,
-        "turquoise" => 0x40e0d0,
-        "mediumturquoise" => 0x48d1cc,
-        "darkturquoise" => 0x00ced1,
-        "lightseagreen" => 0x20b2aa,
-        "cadetblue" => 0x5f9ea0,
-        "darkcyan" => 0x008b8b,
-        "teal" => 0x008080,
-        "lightcyan" => 0xe0ffff,
-        "powderblue" => 0xb0e0e6,
-        "lightblue" => 0xadd8e6,
-        "lightskyblue" => 0x87cefa,
-        "skyblue" => 0x87ceeb,
-        "deepskyblue" => 0x00bfff,
-        "dodgerblue" => 0x1e90ff,
-        "cornflowerblue" => 0x6495ed,
-        "steelblue" => 0x4682b4,
-        "lightsteelblue" => 0xb0c4de,
-        "royalblue" => 0x4169e1,
-        "mediumblue" => 0x0000cd,
-        "darkblue" => 0x00008b,
-        "navy" => 0x000080,
-        "midnightblue" => 0x191970,
-        "slategray" | "slategrey" => 0x708090,
-        "lightslategray" | "lightslategrey" => 0x778899,
-        "darkslategray" | "darkslategrey" => 0x2f4f4f,
-        _ => return None,
+    const COLORS: &str = concat!(
+        "black:000000 white:ffffff red:ff0000 green:008000 blue:0000ff yellow:ffff00 cyan:00ffff ",
+        "aqua:00ffff magenta:ff00ff fuchsia:ff00ff gray:808080 grey:808080 darkgray:a9a9a9 ",
+        "darkgrey:a9a9a9 lightgray:d3d3d3 lightgrey:d3d3d3 dimgray:696969 dimgrey:696969 ",
+        "silver:c0c0c0 gainsboro:dcdcdc whitesmoke:f5f5f5 snow:fffafa ivory:fffff0 ",
+        "ghostwhite:f8f8ff aliceblue:f0f8ff azure:f0ffff mintcream:f5fffa honeydew:f0fff0 ",
+        "linen:faf0e6 beige:f5f5dc cornsilk:fff8dc floralwhite:fffaf0 seashell:fff5ee ",
+        "oldlace:fdf5e6 lavenderblush:fff0f5 mistyrose:ffe4e1 antiquewhite:faebd7 ",
+        "blanchedalmond:ffebcd bisque:ffe4c4 wheat:f5deb3 navajowhite:ffdead peachpuff:ffdab9 ",
+        "papayawhip:ffefd5 moccasin:ffe4b5 lemonchiffon:fffacd lightyellow:ffffe0 ",
+        "lightgoldenrodyellow:fafad2 khaki:f0e68c darkkhaki:bdb76b palegoldenrod:eee8aa ",
+        "gold:ffd700 orange:ffa500 darkorange:ff8c00 coral:ff7f50 tomato:ff6347 orangered:ff4500 ",
+        "salmon:fa8072 lightsalmon:ffa07a darksalmon:e9967a lightcoral:f08080 indianred:cd5c5c ",
+        "crimson:dc143c firebrick:b22222 darkred:8b0000 maroon:800000 brown:a52a2a sienna:a0522d ",
+        "saddlebrown:8b4513 chocolate:d2691e peru:cd853f sandybrown:f4a460 burlywood:deb887 ",
+        "tan:d2b48c rosybrown:bc8f8f goldenrod:daa520 darkgoldenrod:b8860b pink:ffc0cb ",
+        "lightpink:ffb6c1 hotpink:ff69b4 deeppink:ff1493 palevioletred:db7093 ",
+        "mediumvioletred:c71585 lavender:e6e6fa thistle:d8bfd8 plum:dda0dd violet:ee82ee ",
+        "orchid:da70d6 mediumorchid:ba55d3 darkorchid:9932cc darkviolet:9400d3 blueviolet:8a2be2 ",
+        "mediumpurple:9370db rebeccapurple:663399 purple:800080 darkmagenta:8b008b indigo:4b0082 ",
+        "slateblue:6a5acd darkslateblue:483d8b mediumslateblue:7b68ee lime:00ff00 limegreen:32cd32 ",
+        "chartreuse:7fff00 lawngreen:7cfc00 greenyellow:adff2f yellowgreen:9acd32 ",
+        "springgreen:00ff7f mediumspringgreen:00fa9a lightgreen:90ee90 palegreen:98fb98 ",
+        "darkseagreen:8fbc8f mediumseagreen:3cb371 seagreen:2e8b57 forestgreen:228b22 ",
+        "darkgreen:006400 olive:808000 olivedrab:6b8e23 darkolivegreen:556b2f aquamarine:7fffd4 ",
+        "mediumaquamarine:66cdaa paleturquoise:afeeee turquoise:40e0d0 mediumturquoise:48d1cc ",
+        "darkturquoise:00ced1 lightseagreen:20b2aa cadetblue:5f9ea0 darkcyan:008b8b teal:008080 ",
+        "lightcyan:e0ffff powderblue:b0e0e6 lightblue:add8e6 lightskyblue:87cefa skyblue:87ceeb ",
+        "deepskyblue:00bfff dodgerblue:1e90ff cornflowerblue:6495ed steelblue:4682b4 ",
+        "lightsteelblue:b0c4de royalblue:4169e1 mediumblue:0000cd darkblue:00008b navy:000080 ",
+        "midnightblue:191970 slategray:708090 slategrey:708090 lightslategray:778899 ",
+        "lightslategrey:778899 darkslategray:2f4f4f darkslategrey:2f4f4f",
+    );
+    COLORS.split(' ').find_map(|entry| {
+        let (key, hex) = entry.split_once(':')?;
+        (key == name)
+            .then(|| u32::from_str_radix(hex, 16).ok())
+            .flatten()
     })
 }

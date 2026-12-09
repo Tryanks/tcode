@@ -1,35 +1,8 @@
-//! The window's outer seam and the one layout rule derived from it.
-//!
-//! A window is not always the rectangle it reports: a status bar, a notch, a
-//! home indicator or a software keyboard can cover part of it. Those edges are
-//! a property of the *window*, not of the host the workspace is attached to,
-//! so they are deliberately not part of `ClientHost` — and they are owned by
-//! GPUI, not by this crate. [`Window::fully_visible_bounds`] is the viewport
-//! intersected with the platform's visual viewport and inset by
-//! `WindowInsets::effective()`, and GPUI refreshes the window whenever either
-//! changes. Everything here is a pure function over that window and the kind
-//! of build reading it, evaluated where it is consumed: nothing is cached or
-//! polled.
+use crate::ui_prelude::*;
+use gpui::{Edges, Global};
 
-use gpui::{App, Edges, Global, Pixels, Window, px};
-
-/// How long content takes to follow a change of the window's insets.
-const INSETS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The layout breakpoint for a mobile build: below this much usable content
-/// width the shell uses its compact layout, at or above it the wide split. A
-/// desktop build never consults it — see [`window_is_compact`].
 pub(crate) const COMPACT_BREAKPOINT: f32 = 900.;
 
-/// The one safe content rectangle shared by pages, palette, dialogs and
-/// sheets, as insets from the window's edges. Bottom avoidance is
-/// `max(safe.bottom, ime.bottom)`, never their sum: a keyboard that already
-/// covers the home indicator does not need it counted a second time — that is
-/// what `WindowInsets::effective()` computes for the window. Backgrounds still
-/// paint edge to edge; only interactive content is constrained, and only once.
-///
-/// Each value is where the system's edges end up; what lays content out
-/// against them moves there with [`content_insets_gliding`].
 pub(crate) fn content_insets(window: &Window) -> Edges<Pixels> {
     let viewport = window.viewport_size();
     let visible = window.fully_visible_bounds();
@@ -43,7 +16,7 @@ pub(crate) fn content_insets(window: &Window) -> Edges<Pixels> {
 
 /// [`content_insets`] as the surface `id` lays its content out against them:
 /// each edge glides to a new value (a software keyboard sliding up or down,
-/// a rotation) over [`INSETS`], and lands at once with motion reduced.
+/// a rotation) over [`STEP`], and lands at once with motion reduced.
 /// The glide is kept by `owner` for a surface drawn under a new parent as
 /// the window turns compact or wide, in element state otherwise.
 ///
@@ -63,10 +36,6 @@ pub(crate) fn content_insets_gliding(
     glide_insets(id, owner, target, window, cx)
 }
 
-/// [`content_insets_gliding`] for a surface that runs along the window's
-/// `sides`, and is inset from none of the others. A side it starts or stops
-/// running along, as a sidebar beside it collapses or comes back, glides in
-/// or out with the rest.
 pub(crate) fn insets_along(
     id: &'static str,
     sides: Edges<bool>,
@@ -84,11 +53,6 @@ pub(crate) fn insets_along(
     glide_insets(id, None, target, window, cx)
 }
 
-/// `surface`, which runs along the window's `sides`, with its content inset
-/// from the seam there: its own background still reaches the window's edges,
-/// under a status bar, a home indicator, a side cutout or a keyboard, so what
-/// the system covers shows the surface it covers, never a band of another
-/// colour.
 pub(crate) fn inset_from_seam<E: gpui::Styled>(
     surface: E,
     id: &'static str,
@@ -116,7 +80,7 @@ fn glide_insets(
         clock.transition(
             gpui::ElementId::NamedChild(std::sync::Arc::new(id.into()), name.into()),
             value,
-            &crate::motion::Curve::new(INSETS),
+            &crate::motion::Curve::STEP,
             window,
             cx,
         )
@@ -129,52 +93,26 @@ fn glide_insets(
     }
 }
 
-/// The width half of the rule: compact iff the width the window can actually
-/// lay content out in — the viewport minus whatever the system occludes on its
-/// left and right — is under [`COMPACT_BREAKPOINT`]. At exactly 900 the layout
-/// is wide.
 pub(crate) fn compact_for(content_width: Pixels) -> bool {
     content_width < px(COMPACT_BREAKPOINT)
 }
 
-/// The one layout rule. A desktop build (macOS, Windows, Linux, the browser)
-/// is always the wide layout, however narrow its window: tiled to half a
-/// screen it must still be the whole product, not a phone shell it cannot
-/// leave. A mobile build follows [`compact_for`] over the width of its fully
-/// visible bounds, so a phone is compact and a tablet in landscape is wide.
-/// Never persisted: a window width is not a setting.
 pub(crate) fn window_is_compact(window: &Window, cx: &App) -> bool {
     is_mobile(cx) && compact_for(window.fully_visible_bounds().size.width)
 }
 
-/// Whether a software keyboard covers the bottom of this window: the visual
-/// viewport — the part of the layout viewport the user can see — ends above
-/// the window's bottom edge. Safe areas do not move the visual viewport, so a
-/// home indicator alone never counts as a keyboard.
 pub(crate) fn keyboard_covers_window(window: &Window) -> bool {
     window.visual_viewport_bounds().bottom() < window.viewport_size().height
 }
 
-/// Whether this is a mobile build: text entry is a software keyboard and the
-/// layout rule has a compact half. This is a property of the build, not a
-/// width: a wide iPad still types on glass, and a desktop window dragged
-/// narrow still has a hardware Enter key. Forwards to [`gpui_base::is_mobile`]
-/// (compiled for iOS or Android) unless this app called
-/// [`force_mobile_layout`].
 pub(crate) fn is_mobile(cx: &App) -> bool {
     cx.has_global::<MobileOverride>() || gpui_base::is_mobile()
 }
 
-/// Set by [`force_mobile_layout`]: [`is_mobile`] answers yes.
 struct MobileOverride;
 
 impl Global for MobileOverride {}
 
-/// Preview-only: make this app behave as a mobile build, so a desktop window
-/// at phone geometry (`examples/phone.rs`) lays out compact and types on a
-/// software keyboard's terms. Bootstraps call it before opening the window;
-/// nothing in the product does, and [`gpui_base::is_mobile`] itself — what the
-/// platform layer actually compiled for — is never overridden.
 pub fn force_mobile_layout(cx: &mut App) {
     cx.set_global(MobileOverride);
 }

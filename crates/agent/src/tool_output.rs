@@ -1,9 +1,4 @@
-//! A tool result as the timeline keeps it: the text the tool returned in
-//! [`ItemContent::ToolCall::output`](crate::ItemContent::ToolCall), and its
-//! inline images in `image_reads`, whatever shape the provider wrapped them
-//! in. That is what the harness got back, not necessarily what it gave the
-//! model: an MCP result's `structuredContent` is in the text too.
-
+use crate::JsonValueExt as _;
 use base64::Engine as _;
 use serde_json::Value;
 
@@ -16,13 +11,6 @@ pub struct ToolOutput {
 }
 
 impl ToolOutput {
-    /// A result's content blocks — MCP `CallToolResult` (or its `content`),
-    /// Claude `tool_result.content`, Codex `contentItems` and rollout output
-    /// arrays, pi and ACP content, OpenCode tool content — as text and images. Text parts are joined
-    /// by newlines; a block that is neither text nor an inline image (a
-    /// resource, a tool reference) stays in the text as its JSON. An MCP
-    /// result's `structuredContent` follows as one line of JSON, unless the
-    /// text already holds it.
     pub fn from_content(content: &Value) -> Self {
         let mut output = Self::default();
         match content {
@@ -40,10 +28,6 @@ impl ToolOutput {
             }
             Value::Object(result) if result.get("content").is_some_and(Value::is_array) => {
                 output = Self::from_content(&result["content"]);
-                // A connector may put its whole payload in `structuredContent`
-                // with only an acknowledgement as text, and which of the two
-                // the model is given is the harness's choice; dropping either
-                // would hide part of what the tool returned.
                 if let Some(structured) = result
                     .get("structuredContent")
                     .filter(|value| !value.is_null())
@@ -71,7 +55,7 @@ enum Part {
 
 fn block_part(block: &Value) -> Part {
     let text = |key: &str| block.get(key).and_then(Value::as_str).map(str::to_owned);
-    let kind = block.get("type").and_then(Value::as_str);
+    let kind = block.str_at("type");
     let part = match kind {
         Some("text" | "input_text" | "inputText" | "output_text") => text("text").map(Part::Text),
         Some("input_image") => text("image_url")
@@ -80,7 +64,6 @@ fn block_part(block: &Value) -> Part {
         Some("inputImage") => text("imageUrl")
             .and_then(|url| data_url(&url))
             .map(Part::Image),
-        // OpenCode's file part; one that is not an image stays a block.
         Some("file") => text("uri").and_then(|uri| data_url(&uri)).map(Part::Image),
         Some("image") => {
             let source = block.get("source").unwrap_or(block);
@@ -89,8 +72,7 @@ fn block_part(block: &Value) -> Part {
                 .or_else(|| source.get("media_type"))
                 .and_then(Value::as_str);
             source
-                .get("data")
-                .and_then(Value::as_str)
+                .str_at("data")
                 .and_then(|data| image(declared, data))
                 .map(Part::Image)
         }
@@ -99,13 +81,54 @@ fn block_part(block: &Value) -> Part {
     part.unwrap_or_else(|| Part::Text(block.to_string()))
 }
 
+#[cfg(feature = "process")]
+pub(crate) fn plus_diff(content: &str) -> Option<String> {
+    (!content.is_empty()).then(|| {
+        content
+            .lines()
+            .map(|line| format!("+{line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+#[cfg(feature = "process")]
+pub(crate) fn parse_plan_steps(
+    todos: &Value,
+    default_empty_task: Option<&str>,
+) -> Option<Vec<crate::PlanStep>> {
+    let steps = todos
+        .as_array()?
+        .iter()
+        .filter(|todo| default_empty_task.is_none() || todo.is_object())
+        .filter_map(|todo| {
+            let step = match default_empty_task {
+                Some(fallback) => todo
+                    .str_at("content")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(fallback),
+                None => todo.str_at("content")?.trim(),
+            };
+            let status = match todo.str_at("status") {
+                Some("completed") => crate::PlanStepStatus::Completed,
+                Some("in_progress") => crate::PlanStepStatus::InProgress,
+                _ => crate::PlanStepStatus::Pending,
+            };
+            Some(crate::PlanStep {
+                step: step.to_owned(),
+                status,
+            })
+        })
+        .collect();
+    Some(steps)
+}
+
 pub(crate) fn data_url(url: &str) -> Option<Attachment> {
     let (mime, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
     image(Some(mime), data)
 }
 
-/// An inline image, typed by its bytes: providers mislabel them (Codex
-/// computer-use screenshots arrive as `image/png` holding JPEG bytes).
 pub(crate) fn image(declared: Option<&str>, data: &str) -> Option<Attachment> {
     let media_type = sniff(data).or_else(|| declared.filter(|mime| mime.starts_with("image/")))?;
     (!data.is_empty()).then(|| Attachment {
@@ -140,5 +163,64 @@ fn sniff(data: &str) -> Option<&'static str> {
             ..,
         ] => Some("image/webp"),
         _ => None,
+    }
+}
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn image_mime_for_extension(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/png",
+    }
+}
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn read_image_file(
+    path: &std::path::Path,
+    declared_mime: Option<&str>,
+    provider: &str,
+) -> Option<Attachment> {
+    match std::fs::read(path) {
+        Ok(bytes) => image(
+            declared_mime,
+            &base64::engine::general_purpose::STANDARD.encode(bytes),
+        ),
+        Err(error) => {
+            log::warn!(
+                "{provider}: could not preserve image read {}: {error}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn parse_user_input_options(question: &Value) -> Vec<crate::UserInputOption> {
+    question
+        .array_at("options")
+        .into_iter()
+        .flatten()
+        .filter_map(|option| {
+            Some(crate::UserInputOption {
+                label: option.str_at("label")?.to_owned(),
+                description: option.str_at("description").unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn value_strings(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::String(text)) => vec![text.clone()],
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
     }
 }

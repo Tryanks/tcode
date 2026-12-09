@@ -1,5 +1,3 @@
-//! GTK, started in this process on a nest and run from the host's own loop.
-
 use std::convert::Infallible;
 use std::ffi::{CString, c_char, c_int};
 use std::sync::OnceLock;
@@ -15,9 +13,6 @@ use gtk::prelude::*;
 use crate::Nest;
 
 impl Nest {
-    /// Starts GTK on this nest. GTK initializes once per process and reads
-    /// its display only then, so every GTK window of the process lives on
-    /// this nest.
     pub fn start_gtk(&self) -> Result<(), String> {
         if gtk::is_initialized() {
             return Err("GTK is already running on another display".into());
@@ -39,7 +34,6 @@ impl Nest {
                 "GTK could not connect to the nested compositor ({socket})"
             ));
         }
-        // Marks GTK initialized for gtk-rs; GTK itself is already up.
         gtk::init().map_err(|error| error.to_string())?;
         let display = gtk::gdk::Display::default().ok_or("GTK has no display")?;
         if display.type_().name() != "GdkWaylandDisplay" {
@@ -53,13 +47,6 @@ impl Nest {
     }
 }
 
-/// Runs GTK on the thread that started it, for the life of the process.
-///
-/// The thread's own loop keeps running: this future is ready to be polled
-/// again only when GTK has something to do. GLib splits one turn of its main
-/// loop into the steps used here so that another loop can do the waiting;
-/// the waiting itself happens on a thread of its own, which wakes this
-/// future when one of GLib's descriptors is ready or its next timer is due.
 pub async fn run_gtk() -> Infallible {
     let (requests, waits) = std::sync::mpsc::channel::<(Vec<libc::pollfd>, c_int)>();
     let (answers, woken) = async_channel::bounded::<Vec<libc::pollfd>>(1);
@@ -150,23 +137,8 @@ pub async fn run_gtk() -> Infallible {
     }
 }
 
-/// The `constructed` of `GtkIMMulticontext`'s class before
-/// [`use_text_input_v3`] replaced it.
 static CONSTRUCTED: OnceLock<Option<unsafe extern "C" fn(*mut GObject)>> = OnceLock::new();
 
-/// Gives GTK's input method contexts (WebKitGTK's among them) GTK's
-/// "wayland" module, the one that speaks the nest's text-input-v3.
-///
-/// GTK 3 picks a module for a `GtkIMMulticontext` from GTK_IM_MODULE first,
-/// the `gtk-im-module` setting after it, and the locale last, which never
-/// selects "wayland" (`_gtk_im_module_get_default_context_id`,
-/// gtk/gtkimmodule.c in GTK 3.24). So the setting covers a session that
-/// names no module. Users of fcitx or IBus name theirs in GTK_IM_MODULE,
-/// and that module would neither see the nest's text input nor leave the
-/// nest's keys alone; only a context's own id outranks the environment, and
-/// WebKitGTK keeps its context private, so then the class sets that id on
-/// every context as it is constructed. Changing the environment instead
-/// would race the threads already running.
 fn use_text_input_v3() {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_im_module(Some("wayland"));

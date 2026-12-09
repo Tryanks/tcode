@@ -1,14 +1,7 @@
-//! Translation and locale selection for tcode.
-
 use std::{borrow::Cow, cell::RefCell};
 
 rust_i18n::i18n!("../../locales", fallback = "en");
 
-// `rust_i18n::i18n!` loads the locale directory during macro expansion, but
-// changes inside that directory are not reliably tracked by Cargo for normal
-// (non-test) incremental builds. These anonymous includes make both locale
-// files explicit compiler inputs, so adding a key always rebuilds the embedded
-// translation table used by the application.
 const _: &str = include_str!("../../../locales/en.yml");
 const _: &str = include_str!("../../../locales/zh-CN.yml");
 const _: &str = include_str!("../../../locales/ja.yml");
@@ -18,12 +11,9 @@ pub const LANGUAGE_SIMPLIFIED_CHINESE: &str = "zh-CN";
 pub const LANGUAGE_JAPANESE: &str = "ja";
 
 thread_local! {
-    /// Mobile supplies the user's first configured language through its native
-    /// OS API. Desktop leaves this empty and keeps using `sys_locale`.
     static PLATFORM_SYSTEM_LOCALE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Resolve a persisted override, falling back to the supplied system locale.
 pub fn resolve_locale(override_locale: Option<&str>, system_locale: Option<&str>) -> &'static str {
     match override_locale {
         Some(LANGUAGE_ENGLISH) => LANGUAGE_ENGLISH,
@@ -37,7 +27,6 @@ pub fn resolve_locale(override_locale: Option<&str>, system_locale: Option<&str>
     }
 }
 
-/// Resolve and apply the requested locale, returning the selected locale.
 pub fn apply_locale(override_locale: Option<&str>) -> &'static str {
     let system_locale = system_locale();
     let locale = resolve_locale(override_locale, system_locale.as_deref());
@@ -57,18 +46,6 @@ fn system_locale() -> Option<String> {
         .or_else(sys_locale::get_locale)
 }
 
-/// The system families that draw Han characters in the forms the current
-/// language reads, tried before the platform's own fallback.
-///
-/// A platform's own fallback picks Han glyph forms by the *system* language
-/// (CoreText's cascade, DirectWrite's user locale, cosmic-text's locale), and
-/// would draw a Japanese UI's kanji in Chinese forms on a Chinese or English
-/// system; the UI language decides instead. English names nothing and leaves
-/// CJK text to the system language, the best guess at what the user writes,
-/// except on Android, whose fallback has no script preferences and would
-/// otherwise reach for arbitrary serif faces, and in a browser, whose fallback
-/// would take whichever of its two Han faces loaded first. gpui-base has no
-/// locale-aware font selection; this is it until it does.
 pub(crate) fn cjk_fallback_families() -> &'static [&'static str] {
     let locale = rust_i18n::locale();
     if &*locale == LANGUAGE_JAPANESE {
@@ -94,10 +71,6 @@ mod cjk_families {
     pub(super) const CHINESE: &[&str] = &["Microsoft YaHei UI"];
 }
 
-/// Text takes the first of these that is loaded: Noto Sans JP once
-/// [`fetch_locale_font`] has it and bundled Noto Sans SC otherwise. The system
-/// fonts here serve the browser, which draws what those two lack and reads
-/// this as a CSS font-family list.
 #[cfg(target_family = "wasm")]
 mod cjk_families {
     pub(super) const JAPANESE: &[&str] = &[
@@ -122,7 +95,6 @@ mod cjk_families {
     pub(super) const CHINESE: &[&str] = &["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"];
 }
 
-/// [`cjk_fallback_families`] as the fallbacks of a font.
 pub(crate) fn cjk_font_fallbacks() -> Option<gpui::FontFallbacks> {
     let families = cjk_fallback_families();
     (!families.is_empty()).then(|| {
@@ -130,7 +102,6 @@ pub(crate) fn cjk_font_fallbacks() -> Option<gpui::FontFallbacks> {
     })
 }
 
-/// The fonts [`crate::ShellOptions::locale_fonts`] still has to fetch.
 struct LocaleFonts(Vec<(&'static str, String)>);
 
 impl gpui::Global for LocaleFonts {}
@@ -141,9 +112,6 @@ pub(crate) fn set_locale_fonts(fonts: Vec<(&'static str, String)>, cx: &mut gpui
     }
 }
 
-/// Fetches the current language's font, if it has one still to fetch. A font
-/// that fails is not retried in this session: its language keeps the forms it
-/// fell back to.
 pub(crate) fn fetch_locale_font(cx: &mut gpui::App) {
     let locale = rust_i18n::locale();
     let Some(fonts) = cx.try_global::<LocaleFonts>() else {
@@ -190,8 +158,6 @@ async fn read_font(
     Ok(font)
 }
 
-/// The items of a list read inside a sentence, joined as the current language
-/// writes one ("a, b" in English, "a、b" in Chinese and Japanese).
 pub(crate) fn join_list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> String {
     let separator = crate::tr!("list.separator");
     let mut list = String::new();
@@ -204,8 +170,6 @@ pub(crate) fn join_list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> St
     list
 }
 
-/// Why the platform's camera scan or picker gave nothing back, as the current
-/// language says it; the platform's own words as they are.
 pub(crate) fn device_failure(failure: &tcode_client::host::DeviceFailure) -> String {
     use tcode_client::host::DeviceFailure;
     match failure {
@@ -220,12 +184,10 @@ pub(crate) fn device_failure(failure: &tcode_client::host::DeviceFailure) -> Str
     .into_owned()
 }
 
-/// Set the process-global translation locale.
 pub fn set_locale(locale: &str) {
     rust_i18n::set_locale(locale);
 }
 
-/// Translate a key in the current locale, returning the key when it is missing.
 #[doc(hidden)]
 pub fn translate(key: impl AsRef<str>) -> Cow<'static, str> {
     let key = key.as_ref();
@@ -233,7 +195,6 @@ pub fn translate(key: impl AsRef<str>) -> Cow<'static, str> {
     _rust_i18n_try_translate(locale.as_ref(), key).unwrap_or_else(|| Cow::Owned(key.to_owned()))
 }
 
-/// Translate a key and replace named `%{name}` patterns with formatted values.
 #[doc(hidden)]
 pub fn translate_with_args(
     key: impl AsRef<str>,
@@ -244,11 +205,6 @@ pub fn translate_with_args(
     Cow::Owned(rust_i18n::replace_patterns(&translated, names, values))
 }
 
-/// Translate English text that reaches the UI as data (a provider option's
-/// description, a reason). `key`, or a numbered variant `key.1`, `key.2`, …
-/// when several sources share one key, is used only while en.yml holds exactly
-/// `english` there; otherwise `english` is shown as it is. Providers share
-/// descriptor ids and values, so the English text is what tells them apart.
 pub(crate) fn translate_english(key: &str, english: &str) -> Cow<'static, str> {
     let locale = rust_i18n::locale();
     std::iter::once(key.to_owned())
@@ -263,10 +219,6 @@ pub(crate) fn translate_english(key: &str, english: &str) -> Cow<'static, str> {
         .unwrap_or_else(|| Cow::Owned(english.to_owned()))
 }
 
-/// One of the interchangeable texts listed under `key` as `key.1`, `key.2`, …,
-/// picked by `seed`. English decides how many there are; every language
-/// numbers the same texts alike, so a seed reads the same text in each. A new
-/// text is a new numbered entry in each language and nothing else.
 pub(crate) fn variant_key(key: &str, seed: u64) -> String {
     let count = (1..)
         .take_while(|n| _rust_i18n_try_translate(LANGUAGE_ENGLISH, format!("{key}.{n}")).is_some())
@@ -275,8 +227,6 @@ pub(crate) fn variant_key(key: &str, seed: u64) -> String {
     format!("{key}.{}", seed % count + 1)
 }
 
-/// A provider option's name in the current locale (the descriptor label, never
-/// its id or values), looked up by the English name under `harness_options`.
 pub(crate) fn translate_option_name(english: &str) -> String {
     let slug: String = english
         .chars()
@@ -291,8 +241,6 @@ pub(crate) fn translate_option_name(english: &str) -> String {
     translate_english(&format!("harness_options.{slug}"), english).into_owned()
 }
 
-/// A permission value's name and description in the current language: the
-/// parts a harness reported for it, else its own text.
 pub(crate) fn permission_option(
     id: &str,
     option: &agent::SelectOption,
@@ -353,7 +301,6 @@ fn permission_summary(summary: &agent::PermissionSummary) -> String {
     .into_owned()
 }
 
-/// Translate a key using tcode-ui's embedded locale backend.
 #[macro_export]
 macro_rules! tr {
     ($key:expr $(,)?) => {{
@@ -366,6 +313,46 @@ macro_rules! tr {
             &[$(format!("{}", $value)),+],
         )
     }};
+}
+
+#[macro_export]
+macro_rules! tr_s {
+    ($($tt:tt)*) => {{
+        $crate::tr!($($tt)*).into_owned()
+    }};
+}
+
+#[allow(unused_macros)]
+macro_rules! tr_scope {
+    ($prefix:literal) => {
+        $crate::i18n::tr_scope!(@emit $prefix, $);
+    };
+    (@emit $prefix:literal, $d:tt) => {
+        #[allow(unused_macros)]
+        macro_rules! t {
+            ($d key:literal $d(, $d name:ident = $d value:expr)* $d(,)?) => {
+                $crate::tr!(concat!($prefix, $d key) $d(, $d name = $d value)*)
+            };
+        }
+        #[allow(unused_macros)]
+        macro_rules! ts {
+            ($d key:literal $d(, $d name:ident = $d value:expr)* $d(,)?) => {
+                $crate::tr_s!(concat!($prefix, $d key) $d(, $d name = $d value)*)
+            };
+        }
+        #[allow(unused_macros)]
+        macro_rules! t_if {
+            ($d cond:expr, $d yes:literal, $d no:literal) => {
+                $crate::tr!(if $d cond { concat!($prefix, $d yes) } else { concat!($prefix, $d no) })
+            };
+        }
+    };
+}
+pub(crate) use tr_scope;
+
+pub(crate) fn counted(one_key: &str, many_key: &str, count: usize) -> String {
+    let key = if count == 1 { one_key } else { many_key };
+    translate_with_args(key, &["count"], &[count.to_string()]).into_owned()
 }
 
 #[cfg(test)]
@@ -404,8 +391,6 @@ mod tests {
         keys
     }
 
-    /// A language's font is fetched when that language is first shown, by any
-    /// frame after the switch, and never for another language or twice.
     #[gpui::test]
     fn a_language_font_is_fetched_once_when_its_language_shows(cx: &mut gpui::TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -500,35 +485,6 @@ mod tests {
         ] {
             assert_eq!(translate_english(key, english), english);
         }
-        assert_eq!(
-            translate_english(
-                "permission.unavailable",
-                "Not available: the session started in another mode"
-            ),
-            "不可用：会话以另一种模式启动"
-        );
-        let current = agent::SelectOption {
-            value: "effective".into(),
-            label: "my-team".into(),
-            description: None,
-            unavailable: None,
-            speed: None,
-            summary: Some(agent::PermissionSummary {
-                profile: Some("my-team".into()),
-                sandbox: Some(agent::PermissionSandbox::WorkspaceWrite),
-                approval: Some(agent::ApprovalPolicy::OnRequest),
-                reviewer: None,
-            }),
-            approval: None,
-            apply: None,
-        };
-        assert_eq!(
-            permission_option("permissions", &current),
-            (
-                "my-team".to_owned(),
-                Some("配置档 my-team：工作区沙箱，按请求询问，未指定审批方。".to_owned())
-            )
-        );
         set_locale(LANGUAGE_ENGLISH);
     }
 

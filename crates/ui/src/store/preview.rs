@@ -1,13 +1,6 @@
-//! This client's side of the host-held previews: the threads it renders, and
-//! each shown thread's preview as the host holds it.
-//!
-//! One client renders a thread's pages ([`tcode_protocol::PreviewSession`]).
-//! Showing a preview no client renders takes it; showing one rendered
-//! elsewhere shows where, until the user asks for it here.
-
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{App, Context, Entity};
 use tcode_protocol::{
     Command, DevServer, PreviewClient, PreviewSession, PreviewTab, ServerEvent, Subscription, Topic,
 };
@@ -15,58 +8,41 @@ use tcode_protocol::{
 use super::WorkspaceStore;
 use super::thread::Revision;
 
-/// The page of a thread is no longer this client's to render: the host
-/// handed it to another client, or this one lost its link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreviewReleased {
     pub session_id: String,
 }
 
-/// Where a shown thread's preview renders, from this client's side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreviewPlace {
-    /// Its pages are this client's.
     Here,
-    /// Another client renders them; this one can take them.
     Elsewhere(String),
-    /// Not known yet, or this client is asking to render it.
     Settling,
 }
 
 impl PreviewReplica {
-    /// How this client names itself to the host, for what is meant for it alone.
     pub(super) fn client_id(&self) -> &str {
         &self.client.id
     }
 }
 
 pub(super) struct PreviewReplica {
-    /// How this client names itself on its [`Topic::Preview`].
     client: PreviewClient,
-    /// This client subscribed to its [`Topic::Preview`]: it can render.
     pub(super) offered: bool,
     sessions: HashMap<String, HeldPreview>,
     rendering: HashSet<String>,
-    /// Threads this client asked to render, until the host answers: with
-    /// `true` it took them over and renders them meanwhile.
     asked: HashMap<String, bool>,
-    /// The host's dev servers of each thread whose picks something here
-    /// shows.
     dev_servers: HashMap<String, DevServersShown>,
 }
 
 struct DevServersShown {
-    /// How many surfaces here show them.
     shown: usize,
-    /// None until the host's first read answers.
     servers: Option<Vec<DevServer>>,
     revision: Entity<Revision>,
 }
 
 struct HeldPreview {
     session: PreviewSession,
-    /// Whether `session` is the host's, rather than only what this client
-    /// wrote before the host's arrived.
     replicated: bool,
     revision: Entity<Revision>,
 }
@@ -114,19 +90,13 @@ fn dev_servers_topic(session_id: &str) -> Topic {
 }
 
 impl WorkspaceStore {
-    /// Offer this client's pages to the host's agents.
     pub(super) fn offer_preview(&mut self) {
         self.preview.offered = true;
-        let _ = self.host.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Preview {
-                client: self.preview.client.clone(),
-            },
-            after: None,
-        });
+        let _ = self.host.subscribe(Subscription::new(Topic::Preview {
+            client: self.preview.client.clone(),
+        }));
     }
 
-    /// Name this client anew on its preview channel; it keeps rendering.
     pub(super) fn rename_preview_client(&mut self, name: String) {
         if !self.preview.offered || self.preview.client.name == name {
             self.preview.client.name = name;
@@ -139,43 +109,29 @@ impl WorkspaceStore {
             PreviewClient { id, name, on_host },
         );
         self.offer_preview();
-        let _ = self.host.unsubscribe(Subscription {
-            known_index: None,
-            topic: Topic::Preview { client: old },
-            after: None,
-        });
+        let _ = self
+            .host
+            .unsubscribe(Subscription::new(Topic::Preview { client: old }));
     }
 
-    /// Follow the host's preview of a thread a surface shows. Its replica
-    /// is held from now on, so what reads it is told when it arrives.
     pub(super) fn follow_preview(&mut self, session_id: &str, cx: &mut App) {
         if self.offers_preview() {
             self.preview.held(session_id, cx);
-            let _ = self.host.subscribe(Subscription {
-                known_index: None,
-                topic: topic(session_id),
-                after: None,
-            });
+            let _ = self.host.subscribe(Subscription::new(topic(session_id)));
         }
     }
 
     pub(super) fn unfollow_preview(&mut self, session_id: &str) {
         if self.offers_preview() {
-            // Unfollowed, what is held of it goes stale.
             if !self.preview.rendering.contains(session_id)
                 && let Some(held) = self.preview.sessions.get_mut(session_id)
             {
                 held.replicated = false;
             }
-            let _ = self.host.unsubscribe(Subscription {
-                known_index: None,
-                topic: topic(session_id),
-                after: None,
-            });
+            let _ = self.host.unsubscribe(Subscription::new(topic(session_id)));
         }
     }
 
-    /// Apply a preview event: the threads whose replica changed.
     pub(super) fn apply_preview_event(
         &mut self,
         topic: &Topic,
@@ -192,8 +148,6 @@ impl WorkspaceStore {
                 }
                 let rendering = self.preview.rendering.contains(session_id);
                 let held = self.preview.held(session_id, cx);
-                // The rendering client's own pages are newer than the host's
-                // echo of them.
                 let tabs = if rendering {
                     std::mem::take(&mut held.session.tabs)
                 } else {
@@ -213,7 +167,6 @@ impl WorkspaceStore {
                     self.preview.asked.remove(id);
                     let adopt = self.preview.rendering.insert(id.clone());
                     let held = self.preview.held(id, cx);
-                    // Taken over here, its pages already are this client's.
                     if adopt {
                         held.session = session.clone();
                         held.replicated = true;
@@ -246,16 +199,12 @@ impl WorkspaceStore {
                     shown.servers = Some(servers.clone());
                     Revision::bump(&shown.revision, cx);
                 }
-                // Their readers watch the list's own revision.
                 Some(Vec::new())
             }
             _ => None,
         }
     }
 
-    /// Show the host's dev servers for `session_id` on a surface here,
-    /// until [`Self::hide_dev_servers`]. The host reads its listeners only
-    /// while some client shows them.
     pub(crate) fn show_dev_servers(&mut self, session_id: &str, cx: &mut App) {
         if !self.scope.is_full() {
             return;
@@ -271,11 +220,9 @@ impl WorkspaceStore {
             });
         shown.shown += 1;
         if shown.shown == 1 {
-            let _ = self.host.subscribe(Subscription {
-                known_index: None,
-                topic: dev_servers_topic(session_id),
-                after: None,
-            });
+            let _ = self
+                .host
+                .subscribe(Subscription::new(dev_servers_topic(session_id)));
         }
     }
 
@@ -286,16 +233,12 @@ impl WorkspaceStore {
         shown.shown -= 1;
         if shown.shown == 0 {
             self.preview.dev_servers.remove(session_id);
-            let _ = self.host.unsubscribe(Subscription {
-                known_index: None,
-                topic: dev_servers_topic(session_id),
-                after: None,
-            });
+            let _ = self
+                .host
+                .unsubscribe(Subscription::new(dev_servers_topic(session_id)));
         }
     }
 
-    /// The host's dev servers for `session_id`, most relevant first, once
-    /// the host answered, read as a view depending on them.
     #[cfg(preview_backend)]
     pub(crate) fn dev_servers(&self, session_id: &str, cx: &App) -> Option<Vec<DevServer>> {
         let shown = self.preview.dev_servers.get(session_id)?;
@@ -309,13 +252,11 @@ impl WorkspaceStore {
         }
     }
 
-    /// Whether this client renders `session_id`'s pages.
     #[cfg(preview_backend)]
     pub(crate) fn renders_preview(&self, session_id: &str) -> bool {
         self.preview.rendering.contains(session_id)
     }
 
-    /// Where `session_id`'s preview renders, read as a view depending on it.
     pub(crate) fn preview_place(&self, session_id: &str, cx: &App) -> PreviewPlace {
         let held = self.preview.sessions.get(session_id);
         if let Some(held) = held {
@@ -335,8 +276,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// The thread's preview is shown here: render it, unless another client
-    /// does.
     pub(crate) fn claim_preview(&mut self, session_id: &str) {
         if !self.preview.offered
             || self.preview.rendering.contains(session_id)
@@ -357,8 +296,6 @@ impl WorkspaceStore {
         });
     }
 
-    /// Render the thread's preview here, taking it from any client that
-    /// does.
     pub(crate) fn show_preview_here(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !self.preview.offered || self.preview.rendering.contains(session_id) {
             return;
@@ -375,8 +312,6 @@ impl WorkspaceStore {
         cx.notify();
     }
 
-    /// The user acted on the page this client renders for `session_id`,
-    /// which the agent's next status reports.
     pub(crate) fn report_preview_input(&mut self, session_id: &str) {
         if self.preview.rendering.contains(session_id) {
             self.dispatch(Command::ReportPreviewInput {
@@ -386,15 +321,12 @@ impl WorkspaceStore {
         }
     }
 
-    /// The user acted inside the page `key` names.
     #[cfg(preview_backend)]
     pub(crate) fn report_page_input(&mut self, key: &str) {
         let session_id = self.preview_session_of(key);
         self.report_preview_input(&session_id);
     }
 
-    /// The thread whose preview `key` names: a project draft's is its
-    /// open draft thread's.
     fn preview_session_of(&self, key: &str) -> String {
         self.threads
             .iter()
@@ -417,9 +349,6 @@ impl WorkspaceStore {
             .first()
     }
 
-    /// Change the page of the preview `key` names, which another client's
-    /// rendering leaves alone; the host learns of it from the rendering
-    /// client.
     fn edit_preview_tabs(
         &mut self,
         key: &str,

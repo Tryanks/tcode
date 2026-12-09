@@ -1,30 +1,18 @@
-//! Child-process constructors that never flash a console window on Windows,
-//! and never hand a child this process's own standard handles.
-//!
-//! Provider CLIs are spawned from a GUI app; a plain `Command` on Windows
-//! allocates a console for the child, which pops a black box on screen.
-//! `CREATE_NO_WINDOW` suppresses it. No-ops elsewhere.
-
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use smol::channel::Receiver;
 
-use crate::AgentError;
+use crate::{AgentError, MutexExt as _};
 
 const STDERR_TAIL_LINES: usize = 20;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Keep this process's own standard handles out of every child it starts.
-///
-/// Windows gives a child each inheritable handle of its parent, not only the
-/// stdio its `Command` names, so a child that outlives the parent keeps open
-/// the pipes whoever runs the parent reads from. A child spawned with
-/// `Stdio::inherit` still gets them: std hands it an inheritable duplicate.
-/// No-op elsewhere.
 fn keep_own_stdio_from_children() {
     #[cfg(windows)]
     {
@@ -50,10 +38,6 @@ fn keep_own_stdio_from_children() {
     }
 }
 
-/// A blocking `std::process::Command` with the console suppressed.
-///
-/// On Windows a package manager's `.cmd` shim is started as what it runs
-/// (see `cmd_shim`), so its arguments never pass through `cmd.exe`.
 pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     keep_own_stdio_from_children();
     let program = program.as_ref();
@@ -62,7 +46,6 @@ pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     } else {
         None
     };
-    // Approved constructor: this is the helper every other site must use.
     #[allow(clippy::disallowed_methods)]
     let mut cmd = std::process::Command::new(
         shim.as_ref()
@@ -82,8 +65,6 @@ pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     cmd
 }
 
-/// [`command`] for a harness CLI: on Unix the child leads a process group of
-/// its own, which [`ProcessTree::kill`] stops with it.
 pub(crate) fn harness_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut cmd = command(program);
@@ -95,14 +76,12 @@ pub(crate) fn harness_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::pro
     cmd
 }
 
-/// [`harness_command`] as a `smol` command.
 pub(crate) fn async_harness_command<S: AsRef<std::ffi::OsStr>>(
     program: S,
 ) -> smol::process::Command {
     smol::process::Command::from(harness_command(program))
 }
 
-/// A child whose process tree [`ProcessTree`] owns.
 pub(crate) trait Leader {
     fn id(&self) -> u32;
     fn kill(&mut self) -> std::io::Result<()>;
@@ -126,15 +105,6 @@ impl Leader for smol::process::Child {
     }
 }
 
-/// A harness child and every process it starts, stopped together.
-///
-/// A harness starts its own background work as further processes, and Claude
-/// Code 2.1.318 starts each shell detached, in a session of its own, so
-/// killing the harness alone leaves that work running with nobody to answer
-/// to. [`kill`](Self::kill), dropping the tree, and [`stop_every_tree`] stop
-/// all of it. On Windows the tree is a job object closed with the process; on
-/// Unix it is read from the parent links before anything is killed, since an
-/// orphan's parent link is lost.
 pub(crate) struct ProcessTree<C: Leader> {
     leader: C,
     entry: u64,
@@ -157,9 +127,7 @@ type TreeHandle = ();
 unsafe impl Send for TreeHandle {}
 
 fn live_trees() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64, TreeHandle>> {
-    LIVE_TREES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    LIVE_TREES.lock_recover()
 }
 
 impl<C: Leader> ProcessTree<C> {
@@ -171,7 +139,6 @@ impl<C: Leader> ProcessTree<C> {
         Self { leader, entry }
     }
 
-    /// Stop the harness and everything it started.
     pub(crate) fn kill(&mut self) -> std::io::Result<()> {
         if let Some(handle) = live_trees().get(&self.entry) {
             stop_tree(handle);
@@ -202,12 +169,6 @@ impl<C: Leader> Drop for ProcessTree<C> {
     }
 }
 
-/// The harness processes one session starts, which whoever started the
-/// session stops without going through its actor: an actor waiting on its
-/// harness reads no command until the harness answers, a session still
-/// starting has no actor to ask, and the harness's answer is what the user
-/// stopped waiting for. A tree held after [`stop`](Self::stop) is stopped as
-/// it is held.
 #[derive(Clone, Default, Debug)]
 pub struct SessionProcesses(Arc<Mutex<HeldTrees>>);
 
@@ -219,12 +180,9 @@ struct HeldTrees {
 
 impl SessionProcesses {
     fn held(&self) -> std::sync::MutexGuard<'_, HeldTrees> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.lock_recover()
     }
 
-    /// Hold `tree` as one of this session's.
     pub(crate) fn hold<C: Leader>(&self, mut tree: ProcessTree<C>) -> ProcessTree<C> {
         let stopped = {
             let mut held = self.held();
@@ -239,7 +197,6 @@ impl SessionProcesses {
         tree
     }
 
-    /// Stop every tree this session holds, and each it holds from now on.
     pub fn stop(&self) {
         let entries = {
             let mut held = self.held();
@@ -255,9 +212,6 @@ impl SessionProcesses {
     }
 }
 
-/// Stop every harness tree this process started, for a host that is going
-/// away: the actors its shutdown asked to stop may not run again before the
-/// process exits.
 pub fn stop_every_tree() {
     for handle in live_trees().values() {
         stop_tree(handle);
@@ -328,15 +282,11 @@ fn release_tree(_handle: TreeHandle) {}
 #[cfg(not(any(unix, windows)))]
 fn stop_tree(_handle: &TreeHandle) {}
 
-/// Stop `leader` and its descendants: each is stopped as it is found, so none
-/// starts another while the tree is read, and then all are killed, with every
-/// process group one of them leads, which holds what they orphaned.
 #[cfg(unix)]
 fn stop_tree(leader: &TreeHandle) {
     let Ok(leader) = libc::pid_t::try_from(*leader) else {
         return;
     };
-    // Once reaped, the id may name an unrelated process.
     if !unreaped_child(leader) {
         return;
     }
@@ -373,8 +323,6 @@ fn stop_tree(leader: &TreeHandle) {
     }
 }
 
-/// Whether `pid` is a child of this process that has not been reaped yet,
-/// leaving it unreaped.
 #[cfg(unix)]
 fn unreaped_child(pid: libc::pid_t) -> bool {
     // SAFETY: `info` is a valid, writable siginfo; WNOWAIT leaves any exit
@@ -427,8 +375,6 @@ fn descendants(root: libc::pid_t) -> Vec<libc::pid_t> {
         else {
             continue;
         };
-        // The parent is the second field after the name, which closes with
-        // the line's last `)`.
         let Some(parent) = std::fs::read_to_string(entry.path().join("stat"))
             .ok()
             .and_then(|stat| {
@@ -465,18 +411,12 @@ fn descendants(_root: libc::pid_t) -> Vec<libc::pid_t> {
     Vec::new()
 }
 
-/// A file Tcode hands a harness by path, removed when dropped. Text that spans lines cannot be an
-/// argument to a Windows batch file, which the harness's launcher may be.
 pub(crate) struct LaunchFile(std::path::PathBuf);
 
 impl LaunchFile {
-    /// Writes `text` to a new file `<prefix>-<uuid>.<extension>` in the temporary directory, which
-    /// only its owner may read: what it holds may be a credential.
     pub(crate) fn write(prefix: &str, extension: &str, text: &str) -> std::io::Result<Self> {
         let path =
             std::env::temp_dir().join(format!("{prefix}-{}.{extension}", uuid::Uuid::new_v4()));
-        // A new file: in a shared temporary directory, a name someone else
-        // created first must not be written through.
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -498,9 +438,6 @@ impl Drop for LaunchFile {
     }
 }
 
-/// Refuses an argument holding a line break for a Windows batch file, which
-/// `cmd.exe` would cut short there; std refuses it too, in words that name
-/// neither the program nor a way out.
 pub(crate) fn refuse_batch_line_breaks<'a>(
     program: &std::ffi::OsStr,
     mut args: impl Iterator<Item = &'a std::ffi::OsStr>,
@@ -527,16 +464,10 @@ pub(crate) fn refuse_batch_line_breaks<'a>(
     Ok(())
 }
 
-/// Run a command to its end and collect what it wrote. Its stdin is null, so
-/// a prompt can never wait on input; dropping the future stops the command
-/// and everything it started, as a cancelled plugin change or harness update
-/// does.
 pub async fn tree_output(command: std::process::Command) -> std::io::Result<std::process::Output> {
     held_output(command, &SessionProcesses::default()).await
 }
 
-/// [`tree_output`] for a command a session runs before its harness: the
-/// session's stop kills it as it kills the harness.
 pub(crate) async fn held_output(
     command: std::process::Command,
     processes: &SessionProcesses,
@@ -549,9 +480,6 @@ pub(crate) async fn held_output(
         command.process_group(0);
         command
     };
-    // Set on the `smol` command: spawning it gives the child this process's own
-    // stdio wherever its own setters were not called, whatever the `std`
-    // command it came from says.
     let mut command = smol::process::Command::from(command);
     command
         .stdin(std::process::Stdio::null())
@@ -575,8 +503,6 @@ pub(crate) async fn held_output(
     })
 }
 
-/// Runs blocking work on `smol`'s blocking pool. The one approved
-/// `smol::unblock` site in this crate, so callers are easy to audit.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn unblock<T, F>(f: F) -> smol::Task<T>
 where
@@ -663,7 +589,6 @@ pub(crate) fn send_json(
     Ok(())
 }
 
-/// A rolling tail of process output used to enrich startup and exit errors.
 #[derive(Clone, Default)]
 pub(crate) struct StderrTail {
     lines: Arc<Mutex<Vec<String>>>,
@@ -690,6 +615,32 @@ impl StderrTail {
         Ok(())
     }
 
+    pub(crate) async fn drain_async<R: smol::io::AsyncRead + Unpin>(
+        tail: Option<Self>,
+        reader: R,
+        prefix: &str,
+        warn: bool,
+    ) {
+        use smol::{
+            io::{AsyncBufReadExt as _, BufReader as AsyncBufReader},
+            stream::StreamExt as _,
+        };
+        let mut lines = AsyncBufReader::new(reader).lines();
+        while let Some(Ok(line)) = lines.next().await {
+            if let Some(tail) = &tail {
+                if warn && line.trim().is_empty() {
+                    continue;
+                }
+                if warn {
+                    log::warn!("{prefix}: {line}");
+                } else {
+                    log::debug!("{prefix}: {line}");
+                }
+                tail.push(line);
+            }
+        }
+    }
+
     pub(crate) fn push(&self, line: String) {
         let mut lines = self.lines.lock().unwrap();
         if lines.len() == STDERR_TAIL_LINES {
@@ -698,7 +649,6 @@ impl StderrTail {
         lines.push(line);
     }
 
-    /// Joins spawned readers; stop or reap their child before collecting diagnostics.
     pub(crate) fn append_to(&self, mut message: String, separator: &str) -> String {
         let tail = self.text();
         if !tail.trim().is_empty() {
@@ -717,12 +667,130 @@ impl StderrTail {
     }
 }
 
+pub(crate) struct PipedChild<C: Leader, I, O, E> {
+    pub child: ProcessTree<C>,
+    pub stdin: I,
+    pub stdout: O,
+    pub stderr: E,
+}
+
+pub(crate) type AsyncPipes = PipedChild<
+    smol::process::Child,
+    smol::process::ChildStdin,
+    smol::process::ChildStdout,
+    smol::process::ChildStderr,
+>;
+
+fn missing_pipe<T>(pipe: Option<T>, label: &str, stream: &str) -> Result<T, AgentError> {
+    pipe.ok_or_else(|| AgentError::Spawn(format!("{label} child {stream} missing")))
+}
+
+macro_rules! define_spawn_piped {
+    ($fn_name:ident, $cmd:ty, $child:ty, $stdin:ty, $stdout:ty, $stderr:ty) => {
+        pub(crate) fn $fn_name(
+            cmd: &mut $cmd,
+            provider: crate::ProviderKind,
+            launch_env: &crate::LaunchEnv,
+            binary: &Path,
+            label: &str,
+            processes: Option<&SessionProcesses>,
+        ) -> Result<PipedChild<$child, $stdin, $stdout, $stderr>, AgentError> {
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            for (key, value) in launch_env.pairs(provider) {
+                cmd.env(key, value);
+            }
+            refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
+            let tree = ProcessTree::new(cmd.spawn().map_err(|err| {
+                AgentError::Spawn(format!("spawning `{}`: {err}", binary.display()))
+            })?);
+            let mut child = match processes {
+                Some(processes) => processes.hold(tree),
+                None => tree,
+            };
+            Ok(PipedChild {
+                stdin: missing_pipe(child.stdin.take(), label, "stdin")?,
+                stdout: missing_pipe(child.stdout.take(), label, "stdout")?,
+                stderr: missing_pipe(child.stderr.take(), label, "stderr")?,
+                child,
+            })
+        }
+    };
+}
+
+define_spawn_piped!(
+    spawn_piped_sync,
+    std::process::Command,
+    std::process::Child,
+    std::process::ChildStdin,
+    std::process::ChildStdout,
+    std::process::ChildStderr
+);
+
+define_spawn_piped!(
+    spawn_piped_async,
+    smol::process::Command,
+    smol::process::Child,
+    smol::process::ChildStdin,
+    smol::process::ChildStdout,
+    smol::process::ChildStderr
+);
+
+#[derive(Default)]
+pub(crate) struct JsonlTailer {
+    pub path: PathBuf,
+    pub offset: u64,
+}
+
+impl JsonlTailer {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path, offset: 0 }
+    }
+
+    pub(crate) fn read_lines(&mut self, mut on_line: impl FnMut(&str)) -> std::io::Result<()> {
+        let mut file = std::fs::File::open(&self.path)?;
+        let len = file.metadata()?.len();
+        if len < self.offset {
+            self.offset = 0;
+        }
+        if len <= self.offset {
+            return Ok(());
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let bytes = reader.read_line(&mut line)?;
+            if bytes == 0 || !line.ends_with('\n') {
+                return Ok(());
+            }
+            self.offset += bytes as u64;
+            on_line(&line);
+        }
+    }
+
+    pub(crate) fn read_json<T: serde::de::DeserializeOwned>(
+        &mut self,
+        mut on_item: impl FnMut(T),
+    ) -> std::io::Result<()> {
+        self.read_lines(|line| {
+            let trimmed = line.trim();
+            if !trimmed.is_empty()
+                && let Ok(item) = serde_json::from_str::<T>(trimmed)
+            {
+                on_item(item);
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 pub(crate) const TEST_ECHO_READY: &str = "TCODE_TEST_ECHO_READY";
 
 #[cfg(test)]
 pub(crate) fn test_echo_command() -> std::process::Command {
-    // Reuse the test executable so actor fixtures need no shell or PATH tools.
     let mut child = command(std::env::current_exe().unwrap());
     child
         .args([
@@ -739,11 +807,6 @@ pub(crate) fn test_echo_command() -> std::process::Command {
 mod tests {
     use super::*;
 
-    /// Claude Code starts a background shell in a session of its own, out of
-    /// its process group; stopping the harness stops that shell too. The
-    /// harness and its work each hold the test's pipe until they exit, and
-    /// each waits on stdin, which the test holds open, so neither ends on its
-    /// own while the test runs.
     #[cfg(unix)]
     #[test]
     fn stopping_a_harness_stops_the_work_it_started_out_of_its_group() {
@@ -802,16 +865,11 @@ mod tests {
             output.for_each(drop);
             let _ = closed.send(());
         });
-        // Work that outlives the harness holds its stdout open, and the test
-        // runner ends the wait.
         everyone_gone
             .recv()
             .unwrap_or_else(|_| panic!("the harness's background work {work} outlived it"));
     }
 
-    /// A session's harness that waits on its stdin, which the test holds open,
-    /// ends only when the session is stopped; one started after the stop does
-    /// not outlive its start.
     #[test]
     fn stopping_a_session_kills_its_harness_whatever_it_waits_on() {
         const ROLE: &str = "TCODE_TEST_SESSION_HARNESS";
@@ -843,9 +901,6 @@ mod tests {
         assert!(!late.wait().unwrap().success());
     }
 
-    /// A plugin change the user cancels drops its command's future, which
-    /// stops the command. The command here holds a pipe the test reads, which
-    /// ends only when it exits.
     #[cfg(unix)]
     #[test]
     fn dropping_a_management_command_stops_it() {
@@ -880,8 +935,6 @@ mod tests {
         std::fs::remove_file(&fifo).unwrap();
     }
 
-    /// Not a test: the echo child [`test_echo_command`] starts, which writes
-    /// back each line it reads. Run by the test runner, it does nothing.
     #[test]
     fn echo_child() {
         if std::env::var_os("TCODE_TEST_ECHO_CHILD").is_none() {

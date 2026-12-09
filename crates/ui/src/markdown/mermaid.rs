@@ -1,27 +1,5 @@
-//! Mermaid fences render as diagrams.
-//!
-//! A pure-Rust engine lays a fence's source out to SVG, and the picture is
-//! rasterized, both on the background executor: a diagram is never laid out
-//! on the main thread, and never shown before its pixels and its size exist.
-//! A document opened with a whole fence shows its code until the picture is
-//! drawn, at the diagram's height when that is known, then the picture at
-//! once; the chat holds a thread unseen until its first pictures are drawn.
-//!
-//! A streaming fence's source flips between parsing and not on almost every
-//! token, so each fence has a [`Slot`] that keeps what is shown moving one way.
-//! Only whole statements are tried, one render at a time, the newest winning.
-//! A source that does not parse while it streams changes nothing on screen.
-//! A newer picture replaces the shown one at most once per [`swap_interval`],
-//! fading across while the block's height glides to the new one. The whole
-//! source is tried as soon as the fence closes or the message ends, and a
-//! final source that does not parse ends as its code with the engine's message.
-//!
-//! gpui-base draws no diagrams and the engine has no streaming or incremental
-//! mode. GPUI's `img` draws an `Image` only once its asynchronous decode has
-//! finished, knows no size until then, and keeps every image it decoded for
-//! good; so the picture is rasterized here and handed to `img` decoded, and a
-//! picture no longer shown leaves the sprite atlas.
-
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -29,19 +7,12 @@ use std::{
     time::Duration,
 };
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, RenderImage, Role, SharedString, StatefulInteractiveElement as _,
-    Style, Styled, StyledImage as _, SvgRenderer, Task, Window, div, img,
-    prelude::FluentBuilder as _, px, relative, size,
+    AvailableSpace, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
+    ObjectFit, RenderImage, Role, Style, StyledImage as _, SvgRenderer, Task, img, relative, size,
 };
-use gpui_base::h_flex;
 use mermaid_rs_renderer::{
     LayoutConfig, Theme, compute_layout, measure_svg_dimensions, parse_mermaid_strict, render_svg,
 };
@@ -52,52 +23,28 @@ use super::{
     state::{MarkdownState, PendingContextTarget},
 };
 use crate::{
-    html::raster::{self, Picture},
-    icon::IconName,
-    motion::{CrossFade, GlideState, SizeGlide},
-    recent_cache::RecentCache,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::copy::{action_button, copy_button},
+    html::raster, html::raster::Picture, motion::CrossFade, motion::GlideState, motion::SizeGlide,
+    recent_cache::RecentCache, widgets::copy::action_button, widgets::copy::copy_button,
 };
 
-/// Never in a browser, where the fence shows its code: mermaid-rs-renderer
-/// 0.3.1 times every layout by `std::time::Instant`, which panics on wasm and
-/// takes the page with it.
 pub(super) fn is_mermaid(lang: Option<&str>) -> bool {
     !cfg!(target_family = "wasm") && lang.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
 }
 
-/// How long a new picture rests before the next may replace it. A growing
-/// diagram that fades from one layout straight into the next reads as
-/// flicker; one fade at a time, each followed by a beat at rest, reads as
-/// the diagram growing.
 const REST: Duration = Duration::from_millis(150);
 
-/// How long one picture takes to fade into the next.
-const SWAP: Duration = Duration::from_millis(200);
-
-/// The least time between two pictures replacing each other while a fence
-/// streams in: one fade, then [`REST`].
 fn swap_interval() -> Duration {
-    SWAP + REST
+    STEP + REST
 }
 
-/// What the engine made of a source, off the main thread.
 enum Raster {
     Drawn(Arc<RenderImage>, gpui::Size<Pixels>),
-    /// The source parses, but has nothing to draw yet: a header without a
-    /// node or an edge.
     Empty,
-    /// The source does not parse, or its picture does not rasterize: the
-    /// engine's or the rasterizer's message.
     Failed(String),
 }
 
 fn draw(source: &str, dark: bool, whole: bool, renderer: &SvgRenderer) -> Raster {
     let mut theme = if dark { Theme::dark() } else { Theme::modern() };
-    // The fence paints the surface; the engine's own page color would sit as a
-    // slab of another shade inside it.
     theme.background = "transparent".to_string();
     let config = LayoutConfig::default();
     let parsed = match parse_mermaid_strict(source) {
@@ -105,14 +52,11 @@ fn draw(source: &str, dark: bool, whole: bool, renderer: &SvgRenderer) -> Raster
         Err(error) => return Raster::Failed(error.to_string()),
     };
     let layout = compute_layout(&parsed.graph, &theme, &config);
-    // A pie or a gantt chart keeps its data outside nodes and edges, so one
-    // shows only once its fence is whole.
     if !whole && layout.nodes.is_empty() && layout.edges.is_empty() {
         return Raster::Empty;
     }
     let dimensions = measure_svg_dimensions(&layout, &config, None);
     let svg = render_svg(&layout, &theme, &config);
-    // A diagram is shown at its own size, and never taller than `MAX_HEIGHT`.
     let shown = (MAX_HEIGHT.as_f32() / dimensions.height).min(1.);
     let scale = raster::scale(gpui::size(dimensions.width, dimensions.height), shown);
     match raster::rasterize(svg.as_bytes(), scale, renderer) {
@@ -142,8 +86,6 @@ impl Outcome {
     }
 }
 
-/// The most recent whole fences drawn, and the sizes of many more, which a
-/// fence drawn again holds while its picture is on its way.
 struct Finals {
     entries: raster::Recent<(SharedString, bool), Outcome>,
     sizes: RecentCache<(SharedString, bool), gpui::Size<Pixels>>,
@@ -177,18 +119,15 @@ impl Finals {
     }
 }
 
-/// Which of a fence's two faces is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
     Source,
     Diagram,
 }
 
-/// A picture replacing what the block showed, under way since `at`.
 #[derive(Clone, Copy)]
 struct Swap {
     at: Instant,
-    /// The block's height where it was painted when the swap began.
     from: Option<gpui::Size<Pixels>>,
     from_layer: Layer,
 }
@@ -197,7 +136,6 @@ struct Swap {
 struct Attempt {
     source: SharedString,
     dark: bool,
-    /// The fence's whole source, which is shown whatever it holds.
     whole: bool,
 }
 
@@ -207,39 +145,26 @@ struct Shown {
     dark: bool,
 }
 
-/// A result waiting to be shown.
 struct Ready {
     attempt: Attempt,
-    /// The picture, or for a whole source, the engine's message.
     drawn: Result<Picture, SharedString>,
-    /// It came of text that appears at once, or as one document.
     snap: bool,
 }
 
-/// One Mermaid fence: what it shows, and the renders on their way.
 #[derive(Default)]
 pub(super) struct Slot {
     shown: Option<Shown>,
-    /// The picture the shown one replaced, while it fades out.
     leaving: Option<Picture>,
-    /// The whole source's message, when it does not draw.
     failed: Option<SharedString>,
     generation: u64,
     swap: Option<Swap>,
     last_swap: Option<Instant>,
     ready: Option<Ready>,
-    /// The newest source tried, in flight or done.
     tried: Option<Attempt>,
     in_flight: Option<Task<()>>,
-    /// When the next picture may be shown, and the task that wakes the
-    /// document then.
     timer: Option<(Instant, Task<()>)>,
-    /// The fence has been laid out before.
     built: bool,
-    /// The first render of the whole fence, which appears at once, is on
-    /// its way.
     opening: bool,
-    /// The size of the diagram on its way, when it was drawn before.
     reserve: Option<gpui::Size<Pixels>>,
     glide: GlideState,
 }
@@ -253,7 +178,6 @@ impl Slot {
         }
     }
 
-    /// End the swap under way: what it replaced is gone.
     fn finish_swap(&mut self) {
         self.swap = None;
         self.leaving = None;
@@ -275,8 +199,6 @@ impl Slot {
                 Ok(picture)
             }
             Outcome::Failed(message) if attempt.whole => Err(message),
-            // While the fence streams, a statement that does not parse yet,
-            // or a header with nothing under it, leaves what is shown as it is.
             Outcome::Empty | Outcome::Failed(_) => return,
         };
         self.ready = Some(Ready {
@@ -297,9 +219,6 @@ impl Slot {
     ) {
         let source = code.prepared().text.clone();
         let showing_source = env.sources.contains(path);
-        // An edit that is not an append starts the fence over. A source tried
-        // whole may end with the newline the parser gives a line still being
-        // written.
         if self.tried.as_ref().is_some_and(|tried| {
             !source.starts_with(tried.source.strip_suffix('\n').unwrap_or(&tried.source))
         }) {
@@ -313,7 +232,7 @@ impl Slot {
 
         if let Some(swap) = self.swap {
             frame.remeasure.push(path.to_string());
-            if env.now.saturating_duration_since(swap.at) >= SWAP {
+            if env.now.saturating_duration_since(swap.at) >= STEP {
                 self.finish_swap();
             } else {
                 frame.moving = true;
@@ -336,7 +255,6 @@ impl Slot {
             };
             if self.tried.as_ref() != Some(&attempt) {
                 let key = (attempt.source.clone(), attempt.dark);
-                // A whole fence drawn before is shown at once.
                 let at_once = whole
                     .then(|| FINALS.with(|finals| finals.borrow_mut().get(&key)))
                     .flatten();
@@ -347,9 +265,6 @@ impl Slot {
                         self.accept(attempt, outcome, env.burst);
                     }
                     None if self.in_flight.is_none() => {
-                        // A fence whole when the document opens, as from
-                        // history, was not watched arriving: its picture
-                        // appears without motion once it is drawn.
                         let opening = whole && !self.built;
                         if opening {
                             self.opening = true;
@@ -359,8 +274,6 @@ impl Slot {
                         self.tried = Some(attempt.clone());
                         self.in_flight = Some(spawn(path, attempt, env.burst || opening, cx));
                     }
-                    // The render in flight hands over to the newest source
-                    // when it is done.
                     None => {}
                 }
             }
@@ -368,7 +281,7 @@ impl Slot {
 
         if let Some(ready) = &self.ready {
             let wait = if ready.attempt.whole {
-                SWAP
+                STEP
             } else {
                 swap_interval()
             };
@@ -396,9 +309,6 @@ impl Slot {
             self.finish_swap();
         }
         let from_layer = self.layer(showing_source);
-        // A diagram drawn for the other theme cross-fades into this one's as
-        // the palette around it glides (`theme::glide_mode`): a picture's
-        // colours cannot be mixed as a token's are.
         let retheme = self
             .shown
             .as_ref()
@@ -435,8 +345,6 @@ impl Slot {
     }
 }
 
-/// Render `attempt` on the background executor, and hand the result to the
-/// fence's slot.
 fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut Context<MarkdownState>) -> Task<()> {
     let renderer = cx.svg_renderer();
     let raster = cx.background_executor().spawn({
@@ -452,18 +360,10 @@ fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut Context<MarkdownStat
     })
 }
 
-/// Wake the document after `delay`, when a waiting picture may be shown.
 fn wake(delay: Duration, cx: &mut Context<MarkdownState>) -> Task<()> {
-    cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(delay).await;
-        let _ = this.update(cx, |_, cx| cx.notify());
-    })
+    cx.spawn_after(delay, |_, cx| cx.notify())
 }
 
-/// The part of a streaming fence's `source`, which stops inside a line, made
-/// of whole statements: up to its last line end, or in a flowchart, which
-/// separates statements with `;` too, its last `;`. The line still being
-/// written would draw a node from half its label, or fail to parse at all.
 fn complete_statements(source: &str) -> Option<&str> {
     let header = source
         .trim_start()
@@ -479,38 +379,27 @@ fn complete_statements(source: &str) -> Option<&str> {
     Some(&source[..=end])
 }
 
-/// What a frame of the document needs from its fences.
 pub(super) struct Env<'a> {
     pub(super) streaming: bool,
     pub(super) dark: bool,
     pub(super) now: Instant,
-    /// Swaps snap: motion is reduced, or the document draws for the first
-    /// time.
     pub(super) still: bool,
-    /// The latest append was not watched arriving word by word: what it
-    /// completes appears at once.
     pub(super) burst: bool,
-    /// The fences a reader switched to their source.
     pub(super) sources: &'a HashSet<String>,
 }
 
 #[derive(Default)]
 pub(super) struct Frame {
-    /// The fences whose height changes this frame.
     pub(super) remeasure: Vec<String>,
-    /// A swap is under way, so another frame must follow.
     pub(super) moving: bool,
 }
 
-/// Every Mermaid fence of a document, by render path.
 #[derive(Default)]
 pub(super) struct Diagrams {
     slots: HashMap<String, Slot>,
 }
 
 impl Diagrams {
-    /// Bring every fence of `root` up to date for this frame: start the
-    /// renders its source calls for, and show what is ready and due.
     pub(super) fn sync(
         &mut self,
         root: &BlockNode,
@@ -559,15 +448,12 @@ impl Diagrams {
         cx.notify();
     }
 
-    /// Whether a fence's first picture is still being drawn.
     pub(super) fn opening(&self) -> bool {
         self.slots
             .values()
             .any(|slot| slot.opening && slot.in_flight.is_some())
     }
 
-    /// The reader switches fence `path` between its diagram and its source,
-    /// which cross-fade unless `still`.
     pub(super) fn toggle(&mut self, path: &str, showing_source: bool, now: Instant, still: bool) {
         let Some(slot) = self.slots.get_mut(path) else {
             return;
@@ -584,10 +470,6 @@ impl Diagrams {
     }
 }
 
-/// A Mermaid fence: its diagram once one is drawn, its code until then and
-/// whenever the reader asks for it, both in one element tree so a swap
-/// between them, or between two pictures, cross-fades while the block's
-/// height glides.
 pub(super) fn block(
     code: &CodeBlock,
     path: &str,
@@ -616,7 +498,7 @@ pub(super) fn block(
         .filter(|_| layer == Layer::Source && shown.is_none() && failed.is_none());
     let now = cx.background_executor().now();
     let progress = swap.map_or(1., |swap| {
-        crate::motion::Curve::new(SWAP).progress(now.saturating_duration_since(swap.at))
+        crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(swap.at))
     });
 
     let layer_fade = swap
@@ -626,33 +508,30 @@ pub(super) fn block(
     let mut layers = Vec::new();
     if shows(Layer::Source) {
         let failure = failed.as_ref().map(|message| {
-            let text = crate::tr!("markdown.mermaid_error_detail", message = message).into_owned();
+            let text = tr_s!("markdown.mermaid_error_detail", message = message);
             let path = path.to_string();
             div()
                 .pt_2()
                 .text_secondary(false, cx)
                 .child(text)
-                .debug_selector(move || format!("markdown-mermaid-error-{path}"))
+                .dbg(format!("markdown-mermaid-error-{path}"))
         });
-        let code = div()
-            .w_full()
-            .p(px(super::render::CODE_BLOCK_PADDING))
-            .child(lines(cx))
-            .children(failure);
-        // Until its picture is drawn, the code holds the height the diagram
-        // will have, so nothing below moves when it appears.
+        let code = kids!(
+            div().w_full().p(px(super::render::CODE_BLOCK_PADDING)),
+            lines(cx),
+            ..failure
+        );
         let code = match reserve {
-            Some(size) => div()
-                .relative()
-                .w_full()
-                .overflow_hidden()
-                .child(div().w_full().p_3().child(Fitted::<gpui::Img> {
+            Some(size) => kids!(
+                div().relative().w_full().overflow_hidden(),
+                div().w_full().p_3().child(Fitted::<gpui::Img> {
                     intrinsic: size,
                     blend: None,
                     image: None,
-                }))
-                .child(code.absolute().top_0().left_0())
-                .into_any_element(),
+                }),
+                code.absolute().top_0().left_0()
+            )
+            .into_any_element(),
             None => code.into_any_element(),
         };
         layers.push((0, code));
@@ -680,7 +559,7 @@ pub(super) fn block(
         }
         let diagram = div().w_full().p_3().child(
             CrossFade::sampled(
-                SharedString::from(format!("markdown-mermaid-pictures-{path}")),
+                ss!("markdown-mermaid-pictures-{path}"),
                 place(generation),
                 opacity,
             )
@@ -689,7 +568,7 @@ pub(super) fn block(
         );
         let diagram = {
             let path = path.to_string();
-            diagram.debug_selector(move || format!("markdown-mermaid-{path}"))
+            diagram.dbg(format!("markdown-mermaid-{path}"))
         };
         layers.push((1, diagram.into_any_element()));
     }
@@ -700,7 +579,7 @@ pub(super) fn block(
         (Layer::Diagram, None) => vec![0., 1.],
     };
     let faces = CrossFade::sampled(
-        SharedString::from(format!("markdown-mermaid-layers-{path}")),
+        ss!("markdown-mermaid-layers-{path}"),
         match layer {
             Layer::Source => 0,
             Layer::Diagram => 1,
@@ -713,27 +592,22 @@ pub(super) fn block(
     let compact = crate::window_seam::window_is_compact(window, cx);
     let hover = view.read(cx).hover.clone();
     let buttons = view.read(cx).motion();
-    let hover_key = SharedString::from(format!("markdown-mermaid-group-{path}"));
+    let hover_key = ss!("markdown-mermaid-group-{path}");
     let reveal = hover.reveal(&hover_key, window, cx);
     let drawing = (layer == Layer::Source && shown.is_none() && failed.is_none() && streaming)
         .then(|| {
             let label = div()
                 .px_2()
                 .text_secondary(false, cx)
-                .child(crate::widgets::fade_text(
-                    crate::tr!("markdown.mermaid_drawing").into_owned(),
-                ));
+                .child(fade_text(tr!("markdown.mermaid_drawing")));
             let path = path.to_string();
-            label.debug_selector(move || format!("markdown-mermaid-drawing-{path}"))
+            label.dbg(format!("markdown-mermaid-drawing-{path}"))
         });
     let toggle = (shown.is_some() && failed.is_none()).then(|| {
         let (icon, label) = if showing_source {
-            (
-                IconName::Network,
-                crate::tr!("markdown.mermaid_show_diagram"),
-            )
+            (IconName::Network, tr!("markdown.mermaid_show_diagram"))
         } else {
-            (IconName::Code, crate::tr!("markdown.mermaid_show_source"))
+            (IconName::Code, tr!("markdown.mermaid_show_source"))
         };
         let (view, path) = (view.clone(), path.to_string());
         let selector = format!("markdown-mermaid-toggle-{path}");
@@ -751,7 +625,7 @@ pub(super) fn block(
                 state.set_diagram_source(&path, !showing_source, cx)
             });
         });
-        button.debug_selector(move || selector)
+        button.dbg(selector)
     });
     let copy = {
         let (view, path, code) = (view.clone(), path.to_string(), whole_code.clone());
@@ -769,57 +643,53 @@ pub(super) fn block(
         )
         .motion(&buttons)
     };
-    // Revealed on hover over a diagram, as a formula's actions are, and pinned
-    // over code, where there is no hover, and while the diagram is building.
-    // Over the card in either width class; the pin fades as the window
-    // turns compact or wide.
     let pinned = super::math::actions_pinned(view, path, compact, window, cx);
-    let actions = h_flex()
-        .id(SharedString::from(format!(
-            "markdown-mermaid-actions-{path}"
-        )))
-        .on_hover(hover.on_hover(hover_key.clone()))
-        .absolute()
-        .top_1()
-        .right_1()
-        .items_center()
-        .block_mouse_except_scroll()
-        .rounded(crate::material::radius_card(cx))
-        .bg(cx.theme().tokens.colors.muted)
-        .children(drawing)
-        .children(toggle)
-        .child(copy)
-        .when(layer == Layer::Diagram, |actions| {
-            actions.opacity(reveal + (1. - reveal) * pinned)
-        });
-    // The surface takes the glided height, so what a swap clips is clipped
-    // at its edge rather than painted past it.
-    let card = div()
-        .w_full()
-        .relative()
-        .rounded(px(super::render::CODE_BLOCK_RADIUS))
-        .bg(cx.theme().tokens.colors.muted)
-        .child(SizeGlide::new(&glide, faces).gliding(swap.and_then(|swap| swap.from), progress))
-        .child(actions);
+    let actions = kids!(
+        h_flex()
+            .id(ss!("markdown-mermaid-actions-{path}"))
+            .on_hover(hover.on_hover(hover_key.clone()))
+            .absolute()
+            .top_1()
+            .right_1()
+            .items_center()
+            .block_mouse_except_scroll()
+            .rounded(crate::material::radius_card(cx))
+            .bg(cx.theme().tokens.colors.muted),
+        ..drawing,
+        ..toggle,
+        copy
+    )
+    .when(layer == Layer::Diagram, |actions| {
+        actions.opacity(reveal + (1. - reveal) * pinned)
+    });
+    let card = kids!(
+        div()
+            .w_full()
+            .relative()
+            .rounded(px(super::render::CODE_BLOCK_RADIUS))
+            .bg(cx.theme().tokens.colors.muted),
+        SizeGlide::new(&glide, faces).gliding(swap.and_then(|swap| swap.from), progress),
+        actions
+    );
     let context_view = view.clone();
     let block = div()
         .id(SharedString::from(path.to_string()))
         .on_hover(hover.on_hover(hover_key))
         .w_full()
         .when(!is_last, |block| block.pb(super::render::BLOCK_GAP))
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            context_view.update(cx, |state, cx| {
+        .on_mouse_down(
+            MouseButton::Right,
+            update_cb!(context_view => |state, cx| {
                 state.set_pending_context(
                     Some(PendingContextTarget::CodeBlock(whole_code.clone())),
                     cx,
                 )
-            });
-        })
+            }),
+        )
         .child(card);
     block.into_any_element()
 }
 
-/// A picture that opens in the viewer, at the block's width.
 fn picture(
     picture: &Picture,
     blend: Option<(gpui::Size<Pixels>, gpui::Size<Pixels>, f32)>,
@@ -827,13 +697,13 @@ fn picture(
     place: usize,
     cx: &mut App,
 ) -> AnyElement {
-    let label: SharedString = crate::tr!("markdown.mermaid_diagram").into_owned().into();
+    let label: SharedString = tr!("markdown.mermaid_diagram").into();
     let source = picture.source();
     let viewer = source.clone();
     let viewer_label = label.clone();
     let image = crate::material::accessible_clickable(
         img(source),
-        SharedString::from(format!("markdown-mermaid-picture-{path}-{place}")),
+        ss!("markdown-mermaid-picture-{path}-{place}"),
         Role::Button,
         label,
         cx,
@@ -852,16 +722,8 @@ fn picture(
     .into_any_element()
 }
 
-/// A picture of known size, fitted to the width it is given. While one
-/// picture replaces another, both are drawn at one scale gliding from the
-/// old picture's fitted scale to the new one's, so the diagram's text keeps
-/// its size and a picture that must shrink to fit shrinks smoothly; neither
-/// is ever drawn larger than it fits, so a wider picture comes in at its own
-/// fitted scale, whole, while the one it replaces shrinks to meet it.
 struct Fitted<E> {
     intrinsic: gpui::Size<Pixels>,
-    /// The intrinsic sizes of the picture replaced and the new one, and how
-    /// far the swap has come.
     blend: Option<(gpui::Size<Pixels>, gpui::Size<Pixels>, f32)>,
     image: Option<E>,
 }
@@ -886,16 +748,7 @@ impl<E> Fitted<E> {
 }
 
 impl<E: IntoElement + Styled + 'static> Element for Fitted<E> {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<AnyElement>);
 
     fn request_layout(
         &mut self,
@@ -1002,8 +855,6 @@ mod tests {
         }
     }
 
-    /// A message window whose text starts as `text`, still arriving when
-    /// `streaming`, as the chat shows a reply.
     fn open<'a>(
         text: &str,
         streaming: bool,
@@ -1029,7 +880,6 @@ mod tests {
         markdown.update(cx, |state, cx| state.push_str(text, cx));
     }
 
-    /// One display frame later.
     fn frame(cx: &mut VisualTestContext) {
         cx.executor().advance_clock(FRAME);
         draw(cx);
@@ -1072,7 +922,6 @@ mod tests {
         );
         frames(30, cx);
         assert!(diagram_shown(cx) && !code_shown(cx), "the diagram is drawn");
-        // A block statement parses only once its `end` arrives.
         push(
             &markdown,
             "    loop Streaming\n        C-->>U: Text delta\n        U-->>C: Timeline update\n",
@@ -1118,7 +967,6 @@ mod tests {
             "no longer building"
         );
 
-        // A reply that ends inside its fence ends with its whole source too.
         markdown.update(cx, |state, cx| {
             state.set_text("", cx);
             state.push_str(&format!("```mermaid\n{statements}{partial}"), cx);
@@ -1163,7 +1011,6 @@ mod tests {
         push(&markdown, "```mermaid\nflowchart TD\n    A --> B\n", cx);
         frames(30, cx);
         assert!(diagram_shown(cx));
-        // A subgraph that never ends: the whole source does not parse.
         push(&markdown, "    subgraph Late\n    B --> C\n```\n", cx);
         frames(30, cx);
         assert!(code_shown(cx) && !diagram_shown(cx));

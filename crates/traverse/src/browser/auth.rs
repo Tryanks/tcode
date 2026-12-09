@@ -1,9 +1,6 @@
-//! `remote.json`: the browser listener's password and the tokens it issued.
-//! Native devices live in `traverse.json`; nothing here is shared with them.
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -13,8 +10,6 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AuthStore {
-    /// What a browser records this machine under; unrelated to the
-    /// Traverse `EndpointId`, which no browser ever dials.
     pub host_id: Uuid,
     pub host_name: String,
     #[serde(default)]
@@ -42,17 +37,12 @@ pub(crate) struct Device {
     pub name: String,
     pub token_sha256_hex: String,
     pub created_unix: u64,
-    /// The client's own persistent id; pairing again with it rotates this
-    /// record's token instead of adding a second one. Absent for records made
-    /// by clients that predate device ids.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
-    /// Operating system name and version as last reported by the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
 }
 
-/// What a client reports about itself while pairing, logging in or saying hello.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeviceDetails {
     pub name: String,
@@ -63,48 +53,44 @@ impl AuthStore {
     pub fn open(data_dir: &Path, host_name: &str) -> io::Result<Self> {
         fs::create_dir_all(data_dir)?;
         let path = data_dir.join("remote.json");
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let mut store: Self = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-                store.path = path;
-                if store.host_name != host_name {
-                    store.host_name = host_name.to_owned();
-                    store.save()?;
-                }
-                Ok(store)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let store = Self {
-                    host_id: Uuid::new_v4(),
-                    host_name: host_name.to_owned(),
-                    devices: Vec::new(),
-                    password: None,
-                    failures: 0,
-                    locked_until: None,
-                    path,
-                };
+        if let Some(mut store) = crate::identity::read_json_if_present::<Self>(&path)? {
+            store.path = path;
+            if store.host_name != host_name {
+                store.host_name = host_name.to_owned();
                 store.save()?;
-                Ok(store)
             }
-            Err(error) => Err(error),
+            return Ok(store);
         }
+        let store = Self {
+            host_id: Uuid::new_v4(),
+            host_name: host_name.to_owned(),
+            devices: Vec::new(),
+            password: None,
+            failures: 0,
+            locked_until: None,
+            path,
+        };
+        store.save()?;
+        Ok(store)
     }
 
     pub fn password_configured(&self) -> bool {
         self.password.is_some()
     }
 
-    /// Whether a password is set in `data_dir`, without creating a store
-    /// there.
     pub fn password_configured_at(data_dir: &Path) -> io::Result<bool> {
-        match fs::read(data_dir.join("remote.json")) {
-            Ok(bytes) => {
-                let store: Self = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-                Ok(store.password_configured())
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
+        Ok(
+            crate::identity::read_json_if_present::<Self>(&data_dir.join("remote.json"))?
+                .is_some_and(|store| store.password_configured()),
+        )
+    }
+
+    fn mutate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> io::Result<R> {
+        let mut updated = self.clone();
+        let out = f(&mut updated);
+        updated.save()?;
+        *self = updated;
+        Ok(out)
     }
 
     pub fn set_password(&mut self, password: &str, revoke_tokens: bool) -> io::Result<()> {
@@ -118,21 +104,18 @@ impl AuthStore {
         getrandom::fill(&mut salt).map_err(io::Error::other)?;
         let mut hash = [0; 32];
         pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, 600_000, &mut hash);
-        // Persist before committing the in-memory change.
-        let mut updated = self.clone();
-        updated.password = Some(PasswordHash {
-            salt,
-            hash,
-            iterations: 600_000,
-        });
-        updated.failures = 0;
-        updated.locked_until = None;
-        if revoke_tokens {
-            updated.devices.clear();
-        }
-        updated.save()?;
-        *self = updated;
-        Ok(())
+        self.mutate(|updated| {
+            updated.password = Some(PasswordHash {
+                salt,
+                hash,
+                iterations: 600_000,
+            });
+            updated.failures = 0;
+            updated.locked_until = None;
+            if revoke_tokens {
+                updated.devices.clear();
+            }
+        })
     }
 
     pub fn verify_password(&mut self, password: &str) -> bool {
@@ -167,42 +150,35 @@ impl AuthStore {
         false
     }
 
-    /// Issue a fresh token. A client that presents the `client_id` of an
-    /// existing record keeps that record — its id and first-connection time —
-    /// with the token rotated and its details refreshed, so the previous token
-    /// stops validating; any other client gets a new record.
     pub fn issue_token(&mut self, client_id: String, details: DeviceDetails) -> io::Result<String> {
         let mut bytes = [0_u8; 32];
         getrandom::fill(&mut bytes).map_err(io::Error::other)?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
         let token_sha256_hex = hex_hash(token.as_bytes());
-        let mut updated = self.clone();
-        let existing = updated
-            .devices
-            .iter_mut()
-            .find(|device| device.client_id.as_ref() == Some(&client_id));
-        match existing {
-            Some(device) => {
-                device.token_sha256_hex = token_sha256_hex;
-                device.name = details.name;
-                device.platform = details.platform;
+        self.mutate(|updated| {
+            let existing = updated
+                .devices
+                .iter_mut()
+                .find(|device| device.client_id.as_ref() == Some(&client_id));
+            match existing {
+                Some(device) => {
+                    device.token_sha256_hex = token_sha256_hex;
+                    device.name = details.name;
+                    device.platform = details.platform;
+                }
+                None => updated.devices.push(Device {
+                    id: Uuid::new_v4(),
+                    name: details.name,
+                    token_sha256_hex,
+                    created_unix: crate::identity::now_unix(),
+                    client_id: Some(client_id),
+                    platform: details.platform,
+                }),
             }
-            None => updated.devices.push(Device {
-                id: Uuid::new_v4(),
-                name: details.name,
-                token_sha256_hex,
-                created_unix: unix_now(),
-                client_id: Some(client_id),
-                platform: details.platform,
-            }),
-        }
-        updated.save()?;
-        *self = updated;
+        })?;
         Ok(token)
     }
 
-    /// Reflect what a connected device now calls itself, so a rename or an OS
-    /// upgrade shows on the host without pairing again. Writes only on change.
     pub fn refresh_device(&mut self, token: &str, details: DeviceDetails) -> io::Result<()> {
         let Some(index) = self.device_for_token(token) else {
             return Ok(());
@@ -211,35 +187,27 @@ impl AuthStore {
         if device.name == details.name && device.platform == details.platform {
             return Ok(());
         }
-        let mut updated = self.clone();
-        let device = &mut updated.devices[index];
-        device.name = details.name;
-        device.platform = details.platform;
-        updated.save()?;
-        *self = updated;
-        Ok(())
+        self.mutate(|updated| {
+            let device = &mut updated.devices[index];
+            device.name = details.name;
+            device.platform = details.platform;
+        })
     }
 
     pub fn token_is_valid(&self, token: &str) -> bool {
         self.device_for_token(token).is_some()
     }
 
-    /// The record `token` authenticates as, if any.
     pub fn device_id_for_token(&self, token: &str) -> Option<Uuid> {
         self.device_for_token(token)
             .map(|index| self.devices[index].id)
     }
 
-    /// Forget a device; its token stops validating. Returns whether it was
-    /// listed.
     pub fn revoke(&mut self, id: Uuid) -> io::Result<bool> {
         if !self.devices.iter().any(|device| device.id == id) {
             return Ok(false);
         }
-        let mut updated = self.clone();
-        updated.devices.retain(|device| device.id != id);
-        updated.save()?;
-        *self = updated;
+        self.mutate(|updated| updated.devices.retain(|device| device.id != id))?;
         Ok(true)
     }
 
@@ -262,45 +230,11 @@ impl AuthStore {
     }
 }
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 pub(crate) fn hex_hash(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::identity::encode_hex(&Sha256::digest(bytes))
 }
 
-fn decode_hex(value: &str) -> Option<Vec<u8>> {
-    if !value.len().is_multiple_of(2) {
-        return None;
-    }
-    let (pairs, _) = value.as_bytes().as_chunks::<2>();
-    pairs
-        .iter()
-        .map(|pair| {
-            let pair = std::str::from_utf8(pair).ok()?;
-            u8::from_str_radix(pair, 16).ok()
-        })
-        .collect()
-}
-
-pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    left.iter()
-        .zip(right)
-        .fold(0_u8, |difference, (left, right)| {
-            difference | (left ^ right)
-        })
-        == 0
-}
+pub(crate) use crate::identity::{constant_time_eq, decode_hex_bytes as decode_hex};
 
 #[cfg(test)]
 mod tests {
@@ -348,7 +282,6 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tcode-refresh-{}", Uuid::new_v4()));
         let mut auth = AuthStore::open(&root, "host").unwrap();
         let token = auth.issue_token("phone-id".into(), phone("Phone")).unwrap();
-        // Removing the file makes any write observable.
         fs::remove_file(root.join("remote.json")).unwrap();
         auth.refresh_device(&token, phone("Phone")).unwrap();
         auth.refresh_device("not-a-token", phone("Intruder"))
@@ -374,8 +307,6 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tcode-auth-write-{}", Uuid::new_v4()));
         let mut auth = AuthStore::open(&root, "host").unwrap();
         let token = auth.issue_token("phone-id".into(), phone("Phone")).unwrap();
-        // A directory in place of the temporary file deterministically fails
-        // save on every platform, without relying on writable-user permissions.
         fs::create_dir(root.join("remote.tmp")).unwrap();
         assert!(
             auth.issue_token("phone-id".into(), phone("Renamed"))
@@ -419,7 +350,6 @@ mod tests {
         assert_eq!(auth.devices[0].name, "old phone");
         assert_eq!(auth.devices[0].client_id, None);
         assert_eq!(auth.devices[0].platform, None);
-        // A client id never matches a record that has none.
         auth.issue_token("new-id".into(), phone("new phone"))
             .unwrap();
         assert_eq!(auth.devices.len(), 2);
@@ -444,9 +374,6 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// A store whose hash was written with a single iteration: verification
-    /// uses the count stored with the hash, so the lockout below costs no
-    /// production-strength hashing.
     fn store_with_password(root: &Path, password: &str) -> AuthStore {
         let salt = [7; 16];
         let mut hash = [0; 32];

@@ -1,27 +1,22 @@
-//! The reads a pull request watch makes: a batched fingerprint, the detail and the activity.
-
 use super::{
     GitHubApi, GitHubError, RequestOptions,
     api::{Authentication, RestRequest},
-    graphql::{self, AliasItem, Document, Variables},
-    pull_request_reads::percent_encode,
+    graphql::{self, Document, next_cursor, nodes},
     repository::Repository,
 };
-use crate::forge::{Fingerprint, Tail, Tails};
+use crate::forge::{Fingerprint, Tail, Tails, percent_encode};
+use agent::JsonValueExt as _;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tcode_core::{
-    pull_request::{Mergeability, PullRequestKey, PullRequestState},
+    pull_request::{PullRequestKey, PullRequestState},
     pull_request_watch::{
         self as watch, CheckStatus, PullRequestCheck, PullRequestRemark, PullRequestWatchRead,
     },
 };
 
-/// Past this many requests a list is reported incomplete rather than read on.
 const MAX_PAGES: usize = 10;
 const FINGERPRINT_BATCH: usize = 25;
-
-/// What a watch must notice, priced by GitHub at one point for twenty-five pull requests.
 const FINGERPRINT_SELECTION: &str = "state mergeable headRefOid comments(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { totalCount nodes { lastEditedAt } } reviews(last: 100) { totalCount nodes { lastEditedAt } } reviewThreads { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }";
 const REMARK: &str = "id body createdAt lastEditedAt url author { login }";
 
@@ -57,8 +52,6 @@ fn repository_variables(key: &PullRequestKey) -> Result<BTreeMap<String, Value>,
     ]))
 }
 
-/// One fingerprint per key, read in batches of twenty-five per host. `Ok(None)` is a pull
-/// request the host gave no fingerprint for; it takes the reads gated by its sync snapshot.
 pub fn fingerprints(
     api: &GitHubApi,
     keys: &[PullRequestKey],
@@ -89,48 +82,20 @@ pub fn fingerprints(
     results
 }
 
-/// One answer per key: a pull request the batch could not read fails alone.
 fn read_fingerprints<'a>(
     api: &GitHubApi,
     host: &str,
     keys: impl Iterator<Item = &'a PullRequestKey>,
 ) -> Result<Vec<Result<Option<Fingerprint>, GitHubError>>, GitHubError> {
-    let items: Option<Vec<_>> = keys
-        .enumerate()
-        .map(|(index, key)| {
-            let repository = Repository::from_key(key)?;
-            Some(AliasItem {
-                key: index,
-                variables: Variables::from([
-                    ("owner".into(), ("String!".into(), json!(repository.owner))),
-                    ("name".into(), ("String!".into(), json!(repository.name))),
-                    ("number".into(), ("Int!".into(), json!(key.number))),
-                ]),
-            })
-        })
-        .collect();
-    let items = items.ok_or(GitHubError::InvalidInput)?;
-    let selection = if items.len() > 1 {
-        "...WatchFingerprint"
-    } else {
-        FINGERPRINT_SELECTION
-    };
-    let mut document = graphql::aliases(
-        "query",
-        "PullRequestWatchFingerprints",
-        "w",
-        &items,
-        &Variables::new(),
-        |v| {
-            format!(
-                "repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ {selection} }} }}",
-                v["owner"], v["name"], v["number"]
-            )
-        },
-        |fields| fields,
-    )
-    .ok_or(GitHubError::InvalidInput)?;
-    if items.len() > 1 {
+    let (mut document, count) =
+        graphql::pr_aliases("PullRequestWatchFingerprints", "w", keys, |count| {
+            if count > 1 {
+                "...WatchFingerprint".into()
+            } else {
+                FINGERPRINT_SELECTION.into()
+            }
+        })?;
+    if count > 1 {
         document.query.push_str(&format!(
             "\nfragment WatchFingerprint on PullRequest {{ {FINGERPRINT_SELECTION} }}"
         ));
@@ -142,7 +107,7 @@ fn read_fingerprints<'a>(
             &options(api, host, "PullRequestWatchFingerprints")?,
         )?
         .json()?;
-    Ok(decode_fingerprints(&response, items.len()))
+    Ok(decode_fingerprints(&response, count))
 }
 
 fn decode_fingerprints(
@@ -156,13 +121,12 @@ fn decode_fingerprints(
 }
 
 fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
-    // An edit only ever moves `lastEditedAt` forward, so the newest one stands for them all.
     let newest_edit = |connection: &Value| -> Option<String> {
         Some(
-            connection["nodes"]
-                .as_array()?
+            connection
+                .array_at("nodes")?
                 .iter()
-                .filter_map(|node| node["lastEditedAt"].as_str())
+                .filter_map(|node| node.str_at("lastEditedAt"))
                 .max()
                 .unwrap_or_default()
                 .to_owned(),
@@ -173,7 +137,7 @@ fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|row| Some((row["state"].as_str()?, row["count"].as_i64()?)))
+            .filter_map(|row| Some((row.str_at("state")?, row.i64_at("count")?)))
             .filter(|(_, count)| *count > 0)
             .map(|(state, count)| format!("{state}:{count}"))
             .collect();
@@ -181,12 +145,12 @@ fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
         parts.join(",")
     };
     let contexts = &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
-    let count = |connection: &Value| connection["totalCount"].as_i64();
+    let count = |connection: &Value| connection.i64_at("totalCount");
     Some(Fingerprint {
         status: [
-            pr["state"].as_str()?.to_owned(),
-            pr["mergeable"].as_str().unwrap_or_default().to_owned(),
-            pr["headRefOid"].as_str()?.to_owned(),
+            pr.str_owned("state")?,
+            pr.str_owned("mergeable").unwrap_or_default(),
+            pr.str_owned("headRefOid")?,
             state_counts(&contexts["checkRunCountsByState"]),
             state_counts(&contexts["statusContextCountsByState"]),
         ]
@@ -202,11 +166,8 @@ fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
     })
 }
 
-/// State, head, checks, mergeability and the authenticated account, in one point.
 pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchRead, GitHubError> {
     let options = options(api, &key.host, "PullRequestWatchDetail")?;
-    // GitHub Enterprise Server has no per-pull-request required flag, so nothing there is known
-    // to be required.
     let github_com = key.host == "github.com";
     let (required, rules) = if github_com {
         (
@@ -229,7 +190,6 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
         if pr.is_null() {
             return Err(GitHubError::NotFound);
         }
-        // A page of a newer head would mix two commits' checks.
         if let Some(first) = &first
             && first["repository"]["pullRequest"]["headRefOid"] != pr["headRefOid"]
         {
@@ -250,19 +210,8 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
     }
     let data = first.ok_or(GitHubError::InvalidResponse)?;
     let pr = &data["repository"]["pullRequest"];
-    let state = if pr["mergedAt"].is_string() {
-        PullRequestState::Merged
-    } else {
-        match pr["state"].as_str() {
-            Some("OPEN") => PullRequestState::Open,
-            Some("CLOSED") => PullRequestState::Closed,
-            Some("MERGED") => PullRequestState::Merged,
-            _ => return Err(GitHubError::InvalidResponse),
-        }
-    };
-    let base_branch = pr["baseRefName"].as_str().unwrap_or_default().to_owned();
-    // A list cut short could hide a pending check behind a passing gate; an empty one keeps
-    // what the agent was told.
+    let state = super::pull_requests::state(pr).ok_or(GitHubError::InvalidResponse)?;
+    let base_branch = pr.str_owned("baseRefName").unwrap_or_default();
     let mut checks = if complete {
         checks(&contexts)
     } else {
@@ -277,28 +226,17 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
             &contexts,
         )?);
     }
-    let login = |value: &Value| value["login"].as_str().map(str::to_owned);
     Ok(PullRequestWatchRead {
         state,
-        head_sha: pr["headRefOid"].as_str().map(str::to_owned),
+        head_sha: pr.str_owned("headRefOid"),
         base_branch,
         checks,
-        mergeability: match pr["mergeable"].as_str() {
-            Some("MERGEABLE") => Mergeability::Clean,
-            Some("CONFLICTING") => Mergeability::Conflicting,
-            // GitHub's word for a computation it has not finished.
-            Some("UNKNOWN") => Mergeability::Pending,
-            _ => Mergeability::Unknown,
-        },
-        viewer: login(&data["viewer"]),
-        author: login(&pr["author"]),
+        mergeability: super::pull_requests::mergeability(pr.str_at("mergeable")),
+        viewer: data["viewer"].str_owned("login"),
+        author: pr["author"].str_owned("login"),
     })
 }
 
-/// The checks the base branch requires that have not reported on the head yet, as pending.
-/// GitHub creates a job that waits on others only once they finish, so until then the checks
-/// read do not show it. Rulesets come with the detail; branch protection is readable through
-/// REST alone, and a token that may not read it leaves those checks unknown.
 fn unreported_required(
     api: &GitHubApi,
     key: &PullRequestKey,
@@ -373,8 +311,6 @@ fn trimmed(value: &Value) -> Option<String> {
 }
 
 fn check_status(raw: &Value) -> CheckStatus {
-    // Commit statuses report one `state`; check runs report `status` plus a `conclusion`
-    // that only exists once the run has completed.
     if raw["status"]
         .as_str()
         .map(|status| status.trim().to_ascii_uppercase())
@@ -382,9 +318,8 @@ fn check_status(raw: &Value) -> CheckStatus {
     {
         return CheckStatus::Pending;
     }
-    let verdict = raw["conclusion"]
-        .as_str()
-        .or_else(|| raw["state"].as_str())
+    let verdict = raw
+        .first_str(&["conclusion", "state"])
         .map(|value| value.trim().to_ascii_uppercase());
     match verdict.as_deref() {
         Some("SUCCESS") => CheckStatus::Success,
@@ -397,16 +332,12 @@ fn check_status(raw: &Value) -> CheckStatus {
     }
 }
 
-/// The contexts that speak for the head now. A check run from a workflow run that a newer run of
-/// the same workflow on the head superseded is dropped: the newer run's jobs that wait on others
-/// do not exist yet, and the older run's verdict on them (skipped on a draft, say) is not the
-/// workflow's current one.
 fn current(contexts: &[Value]) -> impl Iterator<Item = &Value> {
     let run = |raw: &Value| {
         let run = &raw["checkSuite"]["workflowRun"];
         Some((
-            run["workflow"]["databaseId"].as_i64()?,
-            run["runNumber"].as_i64()?,
+            run.ptr_at("/workflow/databaseId")?.as_i64()?,
+            run.i64_at("runNumber")?,
         ))
     };
     let mut newest: HashMap<i64, i64> = HashMap::new();
@@ -419,8 +350,6 @@ fn current(contexts: &[Value]) -> impl Iterator<Item = &Value> {
         .filter(move |raw| run(raw).is_none_or(|(workflow, number)| newest[&workflow] == number))
 }
 
-/// One check per name and workflow, keeping its newest run: a rerun replaces the run before it
-/// where it stood. Survivors sharing a name across workflows are written `workflow / name`.
 pub(super) fn checks(contexts: &[Value]) -> Vec<PullRequestCheck> {
     let at = |raw: &Value, field: &str| {
         trimmed(&raw[field]).filter(|value| value != "0001-01-01T00:00:00Z")
@@ -437,7 +366,7 @@ pub(super) fn checks(contexts: &[Value]) -> Vec<PullRequestCheck> {
             name: name.clone(),
             status: check_status(raw),
             url: trimmed(&raw["detailsUrl"]).or_else(|| trimmed(&raw["targetUrl"])),
-            required: raw["isRequired"].as_bool(),
+            required: raw.bool_at("isRequired"),
         };
         let key = format!("{} {name}", workflow.clone().unwrap_or_default());
         match positions.get(&key) {
@@ -475,19 +404,17 @@ pub(super) fn checks(contexts: &[Value]) -> Vec<PullRequestCheck> {
 
 fn remark(raw: &Value, path: Option<&str>) -> Option<PullRequestRemark> {
     Some(PullRequestRemark {
-        id: raw["id"].as_str()?.to_owned(),
-        author: raw["author"]["login"].as_str().map(str::to_owned),
-        body: raw["body"].as_str().unwrap_or_default().to_owned(),
-        created_at: raw["createdAt"].as_str()?.to_owned(),
-        edited_at: raw["lastEditedAt"].as_str().map(str::to_owned),
+        id: raw.str_owned("id")?,
+        author: raw["author"].str_owned("login"),
+        body: raw.str_owned("body").unwrap_or_default(),
+        created_at: raw.str_owned("createdAt")?,
+        edited_at: raw.str_owned("lastEditedAt"),
         url: trimmed(&raw["url"]),
         path: path.map(str::to_owned),
         review_state: None,
     })
 }
 
-/// A review with no body is kept only when its state is the event itself. GitHub also opens a
-/// bodiless `COMMENTED` review around line comments, which are read from the review threads.
 fn review(raw: &Value) -> Option<PullRequestRemark> {
     let state = trimmed(&raw["state"]);
     let verdict = state.as_deref().is_some_and(|state| {
@@ -496,31 +423,21 @@ fn review(raw: &Value) -> Option<PullRequestRemark> {
             "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"
         )
     });
-    if raw["body"].as_str().unwrap_or_default().trim().is_empty() && !verdict {
+    if raw.str_at("body").unwrap_or_default().trim().is_empty() && !verdict {
         return None;
     }
     Some(PullRequestRemark {
-        id: raw["id"].as_str()?.to_owned(),
-        author: raw["author"]["login"].as_str().map(str::to_owned),
-        body: raw["body"].as_str().unwrap_or_default().to_owned(),
+        id: raw.str_owned("id")?,
+        author: raw["author"].str_owned("login"),
+        body: raw.str_owned("body").unwrap_or_default(),
         created_at: trimmed(&raw["submittedAt"])?,
-        edited_at: raw["lastEditedAt"].as_str().map(str::to_owned),
+        edited_at: raw.str_owned("lastEditedAt"),
         url: trimmed(&raw["url"]),
         path: None,
         review_state: state,
     })
 }
 
-fn next_cursor(connection: &Value) -> Option<String> {
-    connection["pageInfo"]["endCursor"]
-        .as_str()
-        .filter(|_| connection["pageInfo"]["hasNextPage"].as_bool() == Some(true))
-        .map(str::to_owned)
-}
-
-/// Every remark on the pull request, or `Ok(None)` when one could be missing: a list longer
-/// than ten pages, or a review thread whose replies fall short of its count. Such a read never
-/// advances the watermark.
 pub fn activity(
     api: &GitHubApi,
     key: &PullRequestKey,
@@ -555,24 +472,12 @@ pub fn activity(
             return Err(GitHubError::NotFound);
         }
         if comments {
-            remarks.extend(
-                pr["comments"]["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|raw| remark(raw, None)),
-            );
+            remarks.extend(nodes(&pr["comments"]).filter_map(|raw| remark(raw, None)));
             comments_after = next_cursor(&pr["comments"]).map_or(Value::Null, Value::String);
             comments = !comments_after.is_null();
         }
         if reviews {
-            remarks.extend(
-                pr["reviews"]["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(review),
-            );
+            remarks.extend(nodes(&pr["reviews"]).filter_map(review));
             reviews_after = next_cursor(&pr["reviews"]).map_or(Value::Null, Value::String);
             reviews = !reviews_after.is_null();
         }
@@ -582,49 +487,37 @@ pub fn activity(
     }
     complete &= !comments && !reviews;
 
-    let mut threads = Vec::new();
-    let mut cursor = Value::Null;
-    let mut pages = 0;
-    loop {
-        let mut variables = base.clone();
-        variables.insert("cursor".into(), cursor.clone());
-        let response = query(
-            api,
-            key,
-            &options,
-            format!(
-                "query PullRequestWatchThreads($owner: String!, $name: String!, $number: Int!, $cursor: String) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ reviewThreads(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id path comments(first: 10) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }} }} }}"
-            ),
-            variables,
-        )?;
-        let connection = &response["data"]["repository"]["pullRequest"]["reviewThreads"];
-        threads.extend(
-            connection["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
-        pages += 1;
-        match next_cursor(connection) {
-            Some(next) if pages < MAX_PAGES => cursor = Value::String(next),
-            Some(_) => {
-                complete = false;
-                break;
-            }
-            None => break,
-        }
-    }
+    let thread_pages = graphql::pages(
+        MAX_PAGES,
+        |after| {
+            let mut variables = base.clone();
+            variables.insert("cursor".into(), json!(after));
+            query(
+                api,
+                key,
+                &options,
+                format!(
+                    "query PullRequestWatchThreads($owner: String!, $name: String!, $number: Int!, $cursor: String) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ reviewThreads(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id path comments(first: 10) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }} }} }}"
+                ),
+                variables,
+            )
+            .map(|r| r["data"]["repository"]["pullRequest"]["reviewThreads"].clone())
+        },
+        next_cursor,
+    )?;
+    complete &= !thread_pages.truncated;
+    let threads: Vec<_> = thread_pages
+        .pages
+        .iter()
+        .flat_map(|page| nodes(page).cloned())
+        .collect();
 
     let mut live = HashSet::new();
     for thread in &threads {
         let (Some(id), path) = (thread["id"].as_str(), thread["path"].as_str()) else {
             continue;
         };
-        let first_page: Vec<_> = thread["comments"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let first_page: Vec<_> = nodes(&thread["comments"])
             .filter_map(|raw| remark(raw, path))
             .collect();
         remarks.extend(first_page.iter().cloned());
@@ -663,7 +556,6 @@ pub fn activity(
     Ok(complete.then_some(remarks))
 }
 
-/// A thread's replies after its first page; `None` past the page bound.
 fn read_tail(
     api: &GitHubApi,
     key: &PullRequestKey,
@@ -672,47 +564,43 @@ fn read_tail(
     cursor: String,
     path: Option<&str>,
 ) -> Result<Option<Vec<PullRequestRemark>>, GitHubError> {
-    let mut comments: Vec<PullRequestRemark> = Vec::new();
-    let mut cursor = Some(cursor);
-    let mut pages = 0;
-    while let Some(after) = cursor.take() {
-        pages += 1;
-        if pages > MAX_PAGES {
-            return Ok(None);
-        }
-        let response = query(
-            api,
-            key,
-            options,
-            format!(
-                "query PullRequestWatchThreadComments($thread: ID!, $cursor: String) {{ node(id: $thread) {{ ... on PullRequestReviewThread {{ comments(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }}"
-            ),
-            BTreeMap::from([
-                ("thread".into(), json!(thread)),
-                ("cursor".into(), json!(after)),
-            ]),
-        )?;
-        let page = &response["data"]["node"]["comments"];
-        comments.extend(
-            page["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|comment| remark(comment, path)),
-        );
-        cursor = next_cursor(page);
+    let mut first = Some(cursor);
+    let pages = graphql::pages(
+        MAX_PAGES,
+        |after| {
+            let cursor = first.take().or_else(|| after.map(str::to_owned));
+            query(
+                api,
+                key,
+                options,
+                format!(
+                    "query PullRequestWatchThreadComments($thread: ID!, $cursor: String) {{ node(id: $thread) {{ ... on PullRequestReviewThread {{ comments(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }}"
+                ),
+                BTreeMap::from([
+                    ("thread".into(), json!(thread)),
+                    ("cursor".into(), json!(cursor)),
+                ]),
+            )
+            .map(|r| r["data"]["node"]["comments"].clone())
+        },
+        next_cursor,
+    )?;
+    if pages.truncated {
+        return Ok(None);
     }
-    Ok(Some(comments))
+    Ok(Some(
+        pages
+            .pages
+            .iter()
+            .flat_map(|page| nodes(page).filter_map(|comment| remark(comment, path)))
+            .collect(),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Status check rollup contexts as GitHub's GraphQL API returns them for the detail
-    /// selection. Shape: the `CheckRun` and `StatusContext` objects and the `CheckStatusState`,
-    /// `CheckConclusionState` and `StatusState` enums of docs.github.com/en/graphql/reference
-    /// (/checks and /commits). Content is invented.
     fn run(name: &str, run_number: i64, status: &str, conclusion: Option<&str>) -> Value {
         json!({
             "__typename": "CheckRun",
@@ -733,7 +621,6 @@ mod tests {
     #[test]
     fn checks_read_each_runs_status_and_a_rerun_speaks_for_its_workflow() {
         let contexts = [
-            // The first run of the workflow, superseded by the second.
             run("test", 1, "COMPLETED", Some("FAILURE")),
             run("lint", 1, "COMPLETED", Some("SUCCESS")),
             run("test", 2, "IN_PROGRESS", None),

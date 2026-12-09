@@ -1,15 +1,3 @@
-//! The host-held preview of each thread, and the one client rendering it.
-//!
-//! A client that can render pages subscribes to its own [`Topic::Preview`],
-//! naming itself. Each thread's preview is rendered by at most one of those
-//! clients: the one that last showed it here, or, when an agent asks and no
-//! client renders the thread, a client in the host's own process, which
-//! reaches what the agent serves on that machine and is never suspended in
-//! the background, else the client that most recently subscribed or showed
-//! a preview. Only that client receives the thread's requests. A
-//! client whose subscription ends — it disconnected, or a phone closed its
-//! link in the background — renders nothing any more.
-
 use super::*;
 use tcode_protocol::{PreviewClient, PreviewRequest, PreviewSession, PreviewTab};
 
@@ -17,11 +5,7 @@ type PreviewReplyTx = async_channel::Sender<Result<preview_mcp::PreviewReply, St
 
 #[derive(Default)]
 pub(super) struct Previews {
-    /// Every thread whose preview a client has shown or rendered, in memory
-    /// only.
     sessions: HashMap<String, PreviewSession>,
-    /// The clients subscribed to their [`Topic::Preview`], each with when it
-    /// last subscribed or showed a preview.
     clients: HashMap<String, (PreviewClient, u64)>,
     clock: u64,
     pending: HashMap<u64, PendingRequest>,
@@ -35,7 +19,6 @@ struct PendingRequest {
     kind: RequestKind,
 }
 
-/// What the host adds to, or learns from, a request's reply.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestKind {
     Status,
@@ -53,7 +36,6 @@ impl Previews {
         self.sessions.get(session_id)?.renderer.as_ref()
     }
 
-    /// The client that renders a thread nobody renders when its agent asks.
     fn agent_client(&self) -> Option<PreviewClient> {
         self.clients
             .values()
@@ -68,21 +50,11 @@ impl AppState {
         requests: Option<async_channel::Receiver<preview_mcp::BrokerRequest>>,
         cx: &mut HostCx,
     ) {
-        let Some(requests) = requests else {
-            return;
-        };
-        let host = cx.clone();
-        cx.spawn_detached(async move {
-            while let Ok(request) = requests.recv().await {
-                host.enqueue(move |state, cx| state.route_preview(request, cx));
-            }
-        });
+        crate::app::orchestrate::pump_channel(requests, cx, Self::route_preview);
     }
 
     pub(crate) fn route_preview(&mut self, broker: preview_mcp::BrokerRequest, cx: &mut HostCx) {
         let session_id = broker.session_id;
-        // The agent's thread need not be on anyone's screen. Without a
-        // client that can render it, nothing would answer.
         let renderer = match self.previews.renderer_of(&session_id).cloned() {
             Some(renderer) => renderer,
             None => match self.previews.agent_client() {
@@ -115,18 +87,14 @@ impl AppState {
                 kind,
             },
         );
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Preview { client: renderer },
-            event: ServerEvent::PreviewRequest {
+        cx.emit_domain(
+            Topic::Preview { client: renderer },
+            ServerEvent::PreviewRequest {
                 request_id,
                 session_id,
                 request: broker.op,
             },
-        }));
-        // The call that asked may end before the client answers, or its turn
-        // be interrupted ([`Self::cancel_previews_of`]); its request goes with
-        // it, and the client stops waiting on the page for it.
+        );
         let host = cx.clone();
         cx.spawn_detached(async move {
             caller.closed().await;
@@ -141,17 +109,14 @@ impl AppState {
         let Some((client, _)) = self.previews.clients.get(&pending.client_id) else {
             return;
         };
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Preview {
+        cx.emit_domain(
+            Topic::Preview {
                 client: client.clone(),
             },
-            event: ServerEvent::PreviewRequestCancelled { request_id },
-        }));
+            ServerEvent::PreviewRequestCancelled { request_id },
+        );
     }
 
-    /// The thread's turn was interrupted: the preview calls it made are
-    /// answered no more, which closes them for the harness and the client.
     pub(crate) fn cancel_previews_of(&mut self, session_id: &str) {
         for pending in self.previews.pending.values() {
             if pending.session_id == session_id {
@@ -198,7 +163,6 @@ impl AppState {
         let _ = pending.reply.try_send(response);
     }
 
-    /// A client began to offer rendering, or renamed itself.
     pub(super) fn preview_client_subscribed(&mut self, client: &PreviewClient, cx: &mut HostCx) {
         let seen = self.previews.tick();
         let renamed = self
@@ -229,10 +193,7 @@ impl AppState {
         }
     }
 
-    /// A client's preview channel closed: it renders nothing any more, and
-    /// requests waiting on it fail now.
     pub(super) fn preview_client_unsubscribed(&mut self, client: &PreviewClient, cx: &mut HostCx) {
-        // A renamed client subscribed under its new name first.
         if self
             .previews
             .clients
@@ -289,10 +250,10 @@ impl AppState {
     ) -> Result<(), ProtocolError> {
         let seen = self.previews.tick();
         let Some((client, last_seen)) = self.previews.clients.get_mut(client_id) else {
-            return Err(ProtocolError {
-                code: "preview_unavailable".into(),
-                message: "this client does not offer a preview browser".into(),
-            });
+            return Err(ProtocolError::new(
+                "preview_unavailable",
+                "this client does not offer a preview browser",
+            ));
         };
         *last_seen = seen;
         let client = client.clone();
@@ -342,8 +303,6 @@ impl AppState {
             })
     }
 
-    /// Hand `session_id`'s rendering to `client`; the client rendering it
-    /// before lets its page go.
     fn render_preview_on(&mut self, session_id: &str, client: PreviewClient, cx: &mut HostCx) {
         let session = self
             .previews
@@ -392,13 +351,12 @@ impl AppState {
     }
 
     fn publish_preview_rendering(&self, client: &PreviewClient, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Preview {
+        cx.emit_domain(
+            Topic::Preview {
                 client: client.clone(),
             },
-            event: ServerEvent::PreviewRenderingReplaced(self.preview_rendering_snapshot(client)),
-        }));
+            ServerEvent::PreviewRenderingReplaced(self.preview_rendering_snapshot(client)),
+        );
     }
 
     fn publish_preview_session(&self, session_id: &str, cx: &mut HostCx) {
@@ -406,13 +364,10 @@ impl AppState {
             session_id: session_id.to_owned(),
         };
         if self.subscriptions.contains(&topic) {
-            cx.emit(HostEvent::Domain(EventEnvelope {
-                request_id: None,
+            cx.emit_domain(
                 topic,
-                event: ServerEvent::PreviewSessionReplaced(
-                    self.preview_session_snapshot(session_id),
-                ),
-            }));
+                ServerEvent::PreviewSessionReplaced(self.preview_session_snapshot(session_id)),
+            );
         }
     }
 }

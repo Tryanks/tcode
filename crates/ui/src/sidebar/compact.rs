@@ -1,18 +1,11 @@
 use super::*;
 
 impl SessionsSidebar {
-    /// Store changes and local disclosures invalidate the model. Scroll and
-    /// navigation-animation frames only clone the shared snapshot; ListState
-    /// measures the visible rows, including project captions of different height.
-    /// With the `window` the list is drawn in, rows that move glide there
-    /// from where they were.
     pub(super) fn compact_model(
         &mut self,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> Rc<CompactListModel> {
-        // The list is drawn again as this client's minute turns; each row
-        // tells its time by its own host's clock.
         let now = now_secs(cx);
         let host_nows: Vec<(HostKey, u64)> = self
             .hosts
@@ -40,7 +33,6 @@ impl SessionsSidebar {
                     .iter()
                     .any(|thread| thread.host == *host && thread.session_id == meta.id)
             };
-            // Each host's threads and groups, less those swiped off.
             let hosts: Vec<(HostKey, Vec<SessionMeta>, Vec<ProjectGroup>)> = lists
                 .iter()
                 .map(|lists| {
@@ -83,18 +75,18 @@ impl SessionsSidebar {
 
             let mut rows = Vec::new();
             let mut folds: Vec<f32> = Vec::new();
-            let thread_rows = |visible: Vec<Listed>, recent: bool| {
+            let thread_rows = |this: &Self, visible: Vec<Listed>, recent: bool| {
                 let mut rows = Vec::new();
                 let last = visible.len().saturating_sub(1);
                 for (index, (host, meta)) in visible.into_iter().enumerate() {
                     let (Some(store), Some(of)) = (
-                        self.store_of(host),
+                        this.store_of(host),
                         lists.iter().find(|lists| lists.host == *host),
                     ) else {
                         continue;
                     };
-                    let listed = self.listed((host, meta));
-                    let state = self.thread_row_state(
+                    let listed = this.listed((host, meta));
+                    let state = this.thread_row_state(
                         store.read(cx),
                         &listed,
                         &of.flags,
@@ -182,49 +174,39 @@ impl SessionsSidebar {
                     .sum::<usize>()
                     .max(settled.len());
                 let pinned_and_active_empty = pinned.is_empty() && active.is_empty();
-                // A phone has no hover to reveal section labels, so they stay.
                 if !pinned.is_empty() {
                     rows.push(CompactListRow::Caption {
                         key: format!("{key}-pinned"),
-                        label: crate::tr!("sidebar.pinned_caption").into_owned().into(),
+                        label: tr!("sidebar.pinned_caption").into(),
                     });
-                    rows.extend(thread_rows(pinned, true));
+                    rows.extend(thread_rows(self, pinned, true));
                     if !active.is_empty() {
                         rows.push(CompactListRow::Caption {
                             key: format!("{key}-active"),
-                            label: crate::tr!("sidebar.active_caption").into_owned().into(),
+                            label: tr!("sidebar.active_caption").into(),
                         });
                     }
                 }
-                rows.extend(thread_rows(active, true));
+                rows.extend(thread_rows(self, active, true));
                 if pinned_and_active_empty && count > 0 {
                     rows.push(CompactListRow::Empty {
                         key: format!("{key}-empty"),
                     });
                 }
                 if count > 0 {
-                    rows.push(CompactListRow::Settled {
-                        key: key.into(),
-                        shelf: shelf.clone(),
-                        count,
-                    });
-                    let mut visible = settled;
-                    self.limit_settled_rows(&shelf, &mut visible);
-                    let hidden = count - visible.len();
-                    let more = self.settled_more_count(&shelf, hidden);
-                    let (shelf_folds, more_factor) =
-                        self.shelf_factors(&shelf, &visible, more.is_some());
-                    folds.resize(rows.len(), 1.);
-                    rows.extend(thread_rows(visible, true));
-                    folds.extend(shelf_folds);
-                    if let Some(count) = more {
-                        rows.push(CompactListRow::More {
-                            key: format!("{key}-more"),
-                            shelf,
-                            count,
-                        });
-                        folds.push(more_factor);
-                    }
+                    let (settled, shelf_folds, more, more_factor) = self.prepare_compact_settled(
+                        &mut rows, &mut folds, key, &shelf, count, settled,
+                    );
+                    rows.extend(thread_rows(self, settled, true));
+                    push_compact_settled_tail(
+                        &mut rows,
+                        &mut folds,
+                        key,
+                        shelf,
+                        shelf_folds,
+                        more,
+                        more_factor,
+                    );
                 }
             } else {
                 for ((host, _, groups), of) in hosts.iter().zip(lists.iter()) {
@@ -262,38 +244,28 @@ impl SessionsSidebar {
                             let (active, settled, count) =
                                 project_group_threads(group, &of.settled, self.selected_on(host));
                             let count = count.max(settled.len());
-                            rows.extend(thread_rows(tagged(host, active).collect(), false));
+                            rows.extend(thread_rows(self, tagged(host, active).collect(), false));
                             if count > 0 {
                                 let shelf = Shelf::Project(project.clone());
-                                rows.push(CompactListRow::Settled {
-                                    key: key.into(),
-                                    shelf: shelf.clone(),
-                                    count,
-                                });
-                                let mut settled: Vec<Listed> = tagged(host, settled).collect();
-                                self.limit_settled_rows(&shelf, &mut settled);
-                                let hidden = count - settled.len();
-                                let more = self.settled_more_count(&shelf, hidden);
-                                let (shelf_folds, more_factor) =
-                                    self.shelf_factors(&shelf, &settled, more.is_some());
-                                folds.resize(rows.len(), 1.);
-                                rows.extend(thread_rows(settled, false));
-                                folds.extend(shelf_folds);
-                                if let Some(count) = more {
-                                    rows.push(CompactListRow::More {
-                                        key: format!("{key}-more"),
-                                        shelf,
-                                        count,
-                                    });
-                                    folds.push(more_factor);
-                                }
+                                let settled: Vec<Listed> = tagged(host, settled).collect();
+                                let (settled, shelf_folds, more, more_factor) = self
+                                    .prepare_compact_settled(
+                                        &mut rows, &mut folds, key, &shelf, count, settled,
+                                    );
+                                rows.extend(thread_rows(self, settled, false));
+                                push_compact_settled_tail(
+                                    &mut rows,
+                                    &mut folds,
+                                    key,
+                                    shelf,
+                                    shelf_folds,
+                                    more,
+                                    more_factor,
+                                );
                             }
                             folds.resize(rows.len(), 1.);
                             let progress = self.fold_progress(&project_key, !collapsed);
-                            let count = rows.len() - start;
-                            for (index, factor) in folds[start..].iter_mut().enumerate() {
-                                *factor = nested_fold(fold_factor(progress, index, count), *factor);
-                            }
+                            apply_fold_range(&mut folds[start..], |factor| factor, progress);
                         }
                         if has_header {
                             folds.resize(start.max(folds.len()), 1.);
@@ -306,13 +278,9 @@ impl SessionsSidebar {
                                     project,
                                     name: crate::project_icon::group_label(&group.project).into(),
                                     label: if group.project.quick_chat {
-                                        crate::tr!("sidebar.quick_chats").into_owned()
+                                        tr_s!("sidebar.quick_chats")
                                     } else {
-                                        crate::tr!(
-                                            "sidebar.project",
-                                            name = group.project.name.clone()
-                                        )
-                                        .into_owned()
+                                        tr_s!("sidebar.project", name = group.project.name.clone())
                                     }
                                     .into(),
                                     count: count.to_string().into(),
@@ -324,10 +292,7 @@ impl SessionsSidebar {
                     if sectioned {
                         folds.resize(rows.len(), 1.);
                         let progress = self.fold_progress(&host_key, !host_collapsed);
-                        let count = rows.len() - host_start;
-                        for (index, factor) in folds[host_start..].iter_mut().enumerate() {
-                            *factor = nested_fold(fold_factor(progress, index, count), *factor);
-                        }
+                        apply_fold_range(&mut folds[host_start..], |factor| factor, progress);
                     }
                 }
             }
@@ -375,8 +340,6 @@ impl SessionsSidebar {
                     self.compact_model
                         .as_ref()
                         .and_then(|model| model.rows.get(index))
-                        // The loading/empty model contains only padding. Anchoring to
-                        // it would open the first Index snapshot at the list's bottom.
                         .filter(|row| !matches!(row, CompactListRow::BottomInset))
                         .map(CompactListRow::key)
                 },
@@ -395,7 +358,6 @@ impl SessionsSidebar {
                         _ => None,
                     })
                     .map(|(index, pinned)| {
-                        // The PINNED caption above the row comes into view with it.
                         let caption =
                             index > 0 && matches!(rows[index - 1], CompactListRow::Caption { .. });
                         (index - usize::from(caption), pinned)
@@ -435,10 +397,6 @@ impl SessionsSidebar {
         model.clone()
     }
 
-    /// Compact thread list with shared layout preference. Navigation replaces
-    /// persistent row selection; desktop-only controls stay in the desktop list.
-    /// The threads waiting for a connection, each folding in as it is
-    /// asked for and away once the host has it.
     pub(super) fn pending_thread_rows(
         &self,
         window: &mut Window,
@@ -467,32 +425,24 @@ impl SessionsSidebar {
         crate::motion::keyed(
             "pending-thread-rows",
             pending,
-            ROWS,
             window,
             cx,
             |name, (thread, preview), _, cx| {
                 let thread = thread.clone();
                 crate::material::list_row(
-                    SharedString::from(format!("pending-thread-{name}")),
-                    format!("{}, {preview}", crate::tr!("chat.waiting_connection")).into(),
+                    ss!("pending-thread-{name}"),
+                    format!("{}, {preview}", tr!("chat.waiting_connection")).into(),
                     cx,
                 )
-                .debug_selector(|| "pending-thread-row".into())
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(cx.theme().tokens.spacing.xs)
-                        .child(div().text_body(true, cx).child(crate::widgets::fade_text(
-                            crate::tr!("chat.waiting_connection"),
-                        )))
-                        .child(
-                            div()
-                                .text_secondary(true, cx)
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(preview.clone())),
-                        ),
-                )
+                .dbg("pending-thread-row")
+                .child(kids!(
+                    v_flex().grow_min().gap_xs(cx),
+                    crate::typography::body(fade_text(tr!("chat.waiting_connection")), true, cx,),
+                    div()
+                        .text_secondary(true, cx)
+                        .overflow_hidden()
+                        .child(fade_text(preview.clone()))
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(store) = this.store_of(&thread.host) {
                         store.update(cx, |store, cx| {
@@ -541,12 +491,8 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        v_flex()
-            .w_full()
-            .child(self.render_compact_thread(row, window, cx))
-            .when(row.separator, |list| {
-                list.child(crate::material::row_hairline(px(row::PHONE_ROW_INSET), cx))
-            })
+        kids!(v_flex()
+            .w_full(), self.render_compact_thread(row, window, cx), if row.separator => crate::material::row_hairline(px(row::PHONE_ROW_INSET), cx))
             .into_any_element()
     }
 
@@ -561,31 +507,24 @@ impl SessionsSidebar {
         let layout = DevicePreferences::sidebar_layout(cx);
         let body = self.loading_body(
             move |this, window, cx| {
-                // The empty page fades in where the last project's list was.
-                let empty = crate::motion::shown(
-                    "threads-empty",
-                    (!model.has_rows).then_some(()),
-                    SHOW,
-                    window,
-                    cx,
-                );
+                let empty = crate::motion::shown_if("threads-empty", !model.has_rows, window, cx);
                 if let Some(empty) = empty.filter(|_| !model.has_rows) {
                     div()
                         .id("threads-empty")
                         .opacity(empty.progress())
-                        .debug_selector(|| "threads-empty".into())
+                        .dbg("threads-empty")
                         .size_full()
                         .child(crate::material::empty_state(
                             Icon::new(IconName::Folder),
                             if full_scope {
-                                crate::tr!("mobile.projects_empty")
+                                tr!("mobile.projects_empty")
                             } else {
-                                crate::tr!("member.empty_title")
+                                tr!("member.empty_title")
                             },
                             if full_scope {
-                                crate::tr!("mobile.projects_help")
+                                tr!("mobile.projects_help")
                             } else {
-                                crate::tr!("member.empty_description")
+                                tr!("member.empty_description")
                             },
                             cx,
                         ))
@@ -603,21 +542,15 @@ impl SessionsSidebar {
                     this.compact_scroll.step(&this.compact_list_state, window, cx);
                     this.compact_presence
                         .settle(&this.compact_list_state, window, cx);
-                    div()
-                        .id("compact-thread-list")
-                        .debug_selector(|| "compact-thread-list".into())
-                        .flex_1()
-                        .min_h_0()
+                    kids!(div()
+                        .id_dbg("compact-thread-list")
+                        .grow_min_h()
                         .relative()
                         .when_some(reveal, |list, index| {
                             list.child(
                                 gpui::canvas(
                                     cx.processor(
                                         move |this, bounds: gpui::Bounds<gpui::Pixels>, window, cx| {
-                                            // The list lays out only the rows in view, so an off-screen
-                                            // row cannot ask to be revealed, and `ListOffset` has no
-                                            // lead above its item. Measure the rows that make a third
-                                            // of this frame's height before the list prepaints.
                                             let mut remaining = bounds.size.height / 3.;
                                             let mut first = index;
                                             while first > 0 && remaining > px(0.) {
@@ -651,8 +584,7 @@ impl SessionsSidebar {
                                 .absolute()
                                 .size_full(),
                             )
-                        })
-                        .child(crate::scroll::page_viewport(
+                        }), crate::scroll::page_viewport(
                             "compact-thread-bounce",
                             &this.compact_list_state,
                             list(
@@ -660,14 +592,13 @@ impl SessionsSidebar {
                                 cx.processor(move |this, index: usize, window, cx| {
                                     let factor = model.folds.get(index).copied().unwrap_or(1.);
                                     let name = model.rows[index].key();
-                                    let folded = this.fold_row(SharedString::from(format!("compact-fold-{name}")), factor, window, cx, |this, window, cx| {
+                                    let folded = this.fold_row(ss!("compact-fold-{name}"), factor, window, cx, |this, window, cx| {
                                         this.render_compact_row(&model.rows[index], window, cx)
                                     });
                                     let key = presence::row_key(name);
-                                    // The row's content glides to its new place; what folds away against it stays with its layout.
                                     let folded = this.compact_flip.row(
                                         index,
-                                        SharedString::from(format!("compact-{name}")),
+                                        ss!("compact-{name}"),
                                         folded,
                                     );
                                     this.compact_presence.around(key, cx).draw(
@@ -683,14 +614,11 @@ impl SessionsSidebar {
                                 }),
                             )
                             .size_full(),
-                        ))
-                        .when(!window.is_inspector_picking(cx), |list| {
-                            list.child(thread_list_scrollbar(
+                        ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
                                 "compact-thread-scrollbar",
                                 &this.compact_list_state,
                                 COMPACT_THREAD_ROW_HEIGHT,
                             ))
-                        })
                         .into_any_element()
                 }
             },
@@ -698,63 +626,25 @@ impl SessionsSidebar {
             cx,
         );
 
-        v_flex()
-            .size_full()
-            .bg(crate::material::content_surface(cx))
-            .text_color(cx.theme().foreground)
-            .on_action(cx.listener(Self::on_link_pull_request))
-            .on_action(cx.listener(Self::on_rename))
-            .on_action(cx.listener(Self::on_regenerate_title))
-            .on_action(cx.listener(Self::on_stop_title))
-            .on_action(cx.listener(Self::on_fork))
-            .on_action(cx.listener(Self::on_merge_worktree))
-            .on_action(cx.listener(Self::on_move_to_project))
-            .on_action(cx.listener(Self::on_mark_unread))
-            .on_action(cx.listener(Self::on_copy_path))
-            .on_action(cx.listener(Self::on_copy_id))
-            .on_action(cx.listener(Self::on_export_jsonl))
-            .on_action(cx.listener(Self::on_export_markdown))
-            .on_action(cx.listener(Self::on_settle))
-            .on_action(cx.listener(Self::on_auto_settle))
-            .on_action(cx.listener(Self::on_follow_up))
-            .on_action(cx.listener(Self::on_park))
-            .on_action(cx.listener(Self::on_stop_watches))
-            .on_action(cx.listener(Self::on_make_active))
-            .on_action(cx.listener(Self::on_pin))
-            .on_action(cx.listener(Self::on_unpin))
-            .on_action(cx.listener(Self::on_move))
-            .on_action(cx.listener(Self::on_arrange))
-            .on_action(cx.listener(Self::on_archive))
-            .on_action(cx.listener(Self::on_delete))
-            .on_action(cx.listener(Self::on_add_project))
-            .on_action(cx.listener(Self::on_sort_projects))
-            .on_action(cx.listener(Self::on_manage_hosts))
-            .on_action(cx.listener(Self::on_host_settings))
-            .on_action(cx.listener(Self::on_leave_host))
-            .child(self.render_compact_search(cx))
-            .child(
-                bar("compact-layout-bar", Bar::Section, true, cx)
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_secondary(true, cx)
-                            .child(crate::widgets::fade_text(match layout {
-                                SidebarLayout::Flat => crate::tr!("sidebar.recent"),
-                                SidebarLayout::Grouped => crate::tr!("sidebar.by_project"),
-                            })),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "compact-layout-toggle".into())
-                            .child(self.render_layout_toggle(layout, cx)),
-                    ),
-            )
-            .when(!self.threads_loading(cx), |list| {
-                list.child(self.pending_thread_rows(window, cx))
-            })
-            .child(body)
-            .into_any_element()
+        kids!(Self::attach_thread_actions(
+            v_flex()
+                .size_full()
+                .bg(crate::material::content_surface(cx))
+                .fg(cx),
+            cx,
+        ), self.render_compact_search(cx), kids!(bar("compact-layout-bar", Bar::Section, true, cx)
+                .items_center()
+                .justify_between(), crate::typography::secondary(
+                    fade_text(match layout {
+                        SidebarLayout::Flat => tr!("sidebar.recent"),
+                        SidebarLayout::Grouped => tr!("sidebar.by_project"),
+                    }),
+                    true,
+                    cx,
+                ), div()
+                        .dbg("compact-layout-toggle")
+                        .child(self.render_layout_toggle(layout, cx))), if !self.threads_loading(cx) => self.pending_thread_rows(window, cx), body)
+        .into_any_element()
     }
 
     pub(super) fn render_compact_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -767,14 +657,12 @@ impl SessionsSidebar {
             .pb(bottom)
             .child(self.search_field(
                 "compact-search",
-                crate::tr!("mobile.search_threads").into(),
+                tr!("mobile.search_threads").into(),
                 true,
                 cx,
             ))
     }
 
-    /// A host's heading in the phone's list over several hosts: a section's
-    /// caption, at body size since projects are captions under it.
     pub(super) fn render_compact_host_heading(
         &self,
         row: &CompactHostRow,
@@ -782,38 +670,31 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(parts) = self.host_heading_parts(&row.host, true, window, cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let id = row.host.name().to_owned();
         let toggle = row.host.clone();
         let spacing = &cx.theme().tokens.spacing;
-        let heading = crate::material::accessible_clickable(
-            h_flex(),
-            row.row_id.clone(),
-            Role::Button,
-            crate::tr!("sidebar.host", name = parts.title.clone()),
-            cx,
+        let heading = kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                row.row_id.clone(),
+                Role::Button,
+                tr!("sidebar.host", name = parts.title.clone()),
+                cx,
+            )
+            .dbg(format!("compact-host-{id}"))
+            .w_full()
+            .items_center()
+            .gap(spacing.sm)
+            .text_body(true, cx)
+            .font_semibold(),
+            crate::material::status_dot(parts.dot),
+            fade_flex(parts.title),
+            ..parts.mark,
+            ..parts.pair,
+            parts.menu
         )
-        .debug_selector({
-            let id = id.clone();
-            move || format!("compact-host-{id}")
-        })
-        .w_full()
-        .items_center()
-        .gap(spacing.sm)
-        .text_body(true, cx)
-        .font_semibold()
-        .child(crate::material::status_dot(parts.dot))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(parts.title)),
-        )
-        .children(parts.mark)
-        .children(parts.pair)
-        .child(parts.menu)
         .when_some(row.collapsed, |heading, collapsed| {
             heading
                 .aria_expanded(!collapsed)
@@ -824,17 +705,19 @@ impl SessionsSidebar {
                         self.fold_progress(&fold_key(Fold::Host, &id), !collapsed),
                         cx,
                     )
-                    .text_color(cx.theme().foreground),
+                    .fg(cx),
                 )
         });
-        v_flex()
-            .w_full()
-            .px(px(COMPACT_PAGE_INSET))
-            .pt(spacing.lg)
-            .pb(spacing.xs)
-            .child(heading)
-            .children(parts.status)
-            .into_any_element()
+        kids!(
+            v_flex()
+                .w_full()
+                .px(px(COMPACT_PAGE_INSET))
+                .pt(spacing.lg)
+                .pb(spacing.xs),
+            heading,
+            ..parts.status
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_compact_group_header(
@@ -853,65 +736,55 @@ impl SessionsSidebar {
             Some(self.render_project_move(&store, &row.project, &row.id, &status, cx))
         });
         let spacing = &cx.theme().tokens.spacing;
-        let header = crate::material::accessible_clickable(
-            h_flex(),
-            row.row_id.clone(),
-            Role::Button,
-            row.label.clone(),
-            cx,
-        )
-        .aria_expanded(!collapsed)
-        .debug_selector(|| "compact-group-header".into())
-        // A project is a section of the thread list, so its header is a list
-        // caption that also carries the collapse affordance; a clickable row
-        // rather than a `Button`, which centres its content.
-        .w_full()
-        .px(px(COMPACT_PAGE_INSET))
-        .pt(spacing.lg)
-        .pb(spacing.xs)
-        .items_center()
-        .gap(spacing.sm)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_project(&project, cx);
-        }))
-        .text_caption(cx)
-        .when_some(
-            self.store_of(&row.project.host).and_then(|store| {
-                let store = store.read(cx);
-                let project = store.project(&row.project.project_id)?;
-                Some(crate::project_icon::artwork(
-                    store.image_host(),
-                    project,
-                    14.,
-                ))
-            }),
-            |el, artwork| el.child(artwork),
-        )
-        .child(
+        let header = kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                row.row_id.clone(),
+                Role::Button,
+                row.label.clone(),
+                cx,
+            )
+            .aria_expanded(!collapsed)
+            .dbg("compact-group-header")
+            .w_full()
+            .px(px(COMPACT_PAGE_INSET))
+            .pt(spacing.lg)
+            .pb(spacing.xs)
+            .items_center()
+            .gap(spacing.sm)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_project(&project, cx);
+            }))
+            .text_caption(cx)
+            .child_opt(
+                self.store_of(&row.project.host).and_then(|store| {
+                    let store = store.read(cx);
+                    let project = store.project(&row.project.project_id)?;
+                    Some(crate::project_icon::artwork(
+                        store.image_host(),
+                        project,
+                        14.,
+                    ))
+                }),
+                |artwork| artwork,
+            ),
             div()
-                .flex_1()
-                .min_w_0()
-                .debug_selector({
-                    let name = row.name.clone();
-                    move || format!("compact-group-{name}")
-                })
+                .grow_min()
+                .dbg(format!("compact-group-{}", row.name))
                 .overflow_hidden()
-                .child(crate::widgets::fade_text(row.name.clone())),
-        )
-        .children(self.shared_badge(&row.project, window, cx))
-        .child(div().flex_none().child(row.count.clone()))
-        .child(
+                .child(fade_text(row.name.clone())),
+            ..self.shared_badge(&row.project, window, cx),
+            div().flex_none().child(row.count.clone()),
             collapse_chevron(
                 self.fold_progress(&fold_key(Fold::Project, &row.id), !collapsed),
                 cx,
             )
-            .text_color(cx.theme().foreground),
+            .fg(cx)
         );
-        v_flex().w_full().child(header).children(move_line)
+        kids!(v_flex().w_full(), header, ..move_line)
     }
 
-    /// One thread row. Long press opens the shared thread context menu.
     pub(super) fn render_compact_thread(
         &self,
         cached: &CompactThreadRow,
@@ -919,7 +792,6 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let meta = &cached.meta;
-        // A rename does not rebuild the list's model: the row reads it live.
         let state = &ThreadRowState {
             renaming: self
                 .renaming
@@ -929,7 +801,7 @@ impl SessionsSidebar {
             ..cached.state.clone()
         };
         let Some(store) = self.store_of(&state.thread.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let working = cached.working;
         let name = state.name.clone();
@@ -942,30 +814,25 @@ impl SessionsSidebar {
             cached.project_name.clone(),
             cached.host_name.clone(),
         );
-        let fill = transition(
+        let fill = crate::motion::step(
             (cached.row_id.clone(), "fill"),
             row::row_fill(RowLight::None, shows.pinned, cx),
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
-        // The row is the touch target, so it speaks for its badge too.
         let label = crate::i18n::join_list(
-            std::iter::once(crate::tr!("sidebar.thread", title = meta.title.clone()).into_owned())
+            std::iter::once(tr_s!("sidebar.thread", title = meta.title.clone()))
                 .chain(shows.details())
                 .chain(crate::pull_requests::badge_label(&meta.pull_requests, cx)),
         );
         let time = div()
             .flex_none()
             .whitespace_nowrap()
-            .child(crate::widgets::fade_text(cached.relative_time.clone()))
+            .child(fade_text(cached.relative_time.clone()))
             .into_any_element();
         let lines = self.row_lines(&store, meta, state, &shows, time, true, window, cx);
         let row = crate::material::list_row(cached.row_id.clone(), label.into(), cx)
-            .debug_selector({
-                let name = name.clone();
-                move || format!("compact-row-{name}")
-            })
+            .dbg(format!("compact-row-{name}"))
             .h(px(row::PHONE_ROW_HEIGHT))
             .px(px(row::PHONE_ROW_INSET))
             .py_0()
@@ -991,5 +858,46 @@ impl SessionsSidebar {
             }))
             .child(lines.flex_1());
         self.thread_context_menu(row, meta, state, working, true, cx)
+    }
+
+    fn prepare_compact_settled<'a>(
+        &mut self,
+        rows: &mut Vec<CompactListRow>,
+        folds: &mut Vec<f32>,
+        key: &str,
+        shelf: &Shelf,
+        count: usize,
+        mut settled: Vec<Listed<'a>>,
+    ) -> (Vec<Listed<'a>>, Vec<f32>, Option<usize>, f32) {
+        rows.push(CompactListRow::Settled {
+            key: key.into(),
+            shelf: shelf.clone(),
+            count,
+        });
+        self.limit_settled_rows(shelf, &mut settled);
+        let more = self.settled_more_count(shelf, count - settled.len());
+        let (shelf_folds, more_factor) = self.shelf_factors(shelf, &settled, more.is_some());
+        folds.resize(rows.len(), 1.);
+        (settled, shelf_folds, more, more_factor)
+    }
+}
+
+fn push_compact_settled_tail(
+    rows: &mut Vec<CompactListRow>,
+    folds: &mut Vec<f32>,
+    key: &str,
+    shelf: Shelf,
+    shelf_folds: Vec<f32>,
+    more: Option<usize>,
+    more_factor: f32,
+) {
+    folds.extend(shelf_folds);
+    if let Some(count) = more {
+        rows.push(CompactListRow::More {
+            key: format!("{key}-more"),
+            shelf,
+            count,
+        });
+        folds.push(more_factor);
     }
 }

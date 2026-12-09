@@ -1,7 +1,9 @@
-//! What Tcode reads of a Forgejo or Gitea pull request, in Tcode's terms.
-
 use super::api::{Api, Request, Server};
-use crate::forge::ForgeError;
+use crate::forge::{
+    ForgeError,
+    rest::{positive_u32, trim_diff_hunk},
+};
+use agent::JsonValueExt as _;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use tcode_core::{
@@ -13,42 +15,30 @@ use tcode_core::{
     session::ReviewSide,
 };
 use tcode_protocol::{
-    PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestFile,
-    PullRequestLabel, PullRequestReaction, PullRequestReactionContent, PullRequestReviewAnchor,
+    PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestLabel,
+    PullRequestReaction, PullRequestReactionContent, PullRequestReviewAnchor,
     PullRequestReviewState, PullRequestReviewThread, PullRequestReviewer, PullRequestReviewerKind,
     PullRequestReviewerState,
 };
 
-/// Past this many pages a list is reported incomplete rather than read on.
 pub(super) const MAX_PAGES: usize = 10;
-/// The pull request itself, as reactions and edits name it.
 pub(super) const PULL_REQUEST: &str = "pr";
 const REVIEW: &str = "review-";
 
 pub(super) fn capabilities(server: Server) -> PullRequestCapabilities {
     PullRequestCapabilities {
-        // Gitea's API replies to and resolves a review comment; Forgejo 17's has neither.
         reply: server.gitea,
         resolve: server.gitea,
         reactions: true,
         labels: true,
         request_changes: true,
-        // Draft is a title prefix on these servers; no API field marks it.
-        draft: false,
         reopen: true,
-        // A merge can be scheduled for when checks pass, but nothing reads whether one is, so it
-        // could never be shown or cancelled.
-        auto_merge: false,
         update_branch: true,
         update_merge: true,
-        revert: false,
-        host_viewed_marks: false,
-        // No read of the server's default merge message exists to send back cleaned.
-        merge_message: false,
+        ..PullRequestCapabilities::NONE
     }
 }
 
-/// A pull request's place on its server and the requests that read it.
 pub(super) struct Pull<'a> {
     pub(super) api: &'a Api,
     pub(super) key: &'a PullRequestKey,
@@ -72,7 +62,6 @@ impl Pull<'_> {
     pub(super) fn repository(&self) -> Result<Value, ForgeError> {
         self.get("", "Repository")
     }
-    /// The signed-in account, or `None` when reading anonymously.
     pub(super) fn viewer(&self) -> Result<Option<String>, ForgeError> {
         if self.api.credential(self.authority())?.is_none() {
             return Ok(None);
@@ -83,15 +72,12 @@ impl Pull<'_> {
             .json()?;
         Ok(user["login"].as_str().map(str::to_owned))
     }
-    /// The newest status of each context on `sha`, as the server combines them. The servers
-    /// ignore a sort on the plain list, which answers oldest first.
     pub(super) fn checks(&self, sha: &str) -> Result<Vec<PullRequestCheck>, ForgeError> {
         Ok(checks(&self.get(
             &format!("commits/{sha}/status?limit=50"),
             "CommitStatus",
         )?))
     }
-    /// Every issue comment: the servers answer the whole list whatever page is asked for.
     pub(super) fn issue_comments(&self) -> Result<Vec<Value>, ForgeError> {
         Ok(self
             .get(
@@ -104,8 +90,6 @@ impl Pull<'_> {
     }
 }
 
-/// The head branch: a merged pull request whose branch is gone names its pull ref instead, and
-/// keeps the branch in its label.
 pub(super) fn head_branch(pr: &Value) -> Option<String> {
     let head = &pr["head"];
     match text(head, "ref") {
@@ -120,29 +104,23 @@ pub(super) fn head_branch(pr: &Value) -> Option<String> {
     }
 }
 
-pub(super) fn text(raw: &Value, field: &str) -> Option<String> {
-    raw[field].as_str().map(str::to_owned)
-}
+pub(super) use crate::forge::rest::text;
 
-/// A combined status's `statuses`, one check each.
 pub(super) fn checks(combined: &Value) -> Vec<PullRequestCheck> {
-    combined["statuses"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    combined
+        .arr_slice("statuses")
+        .iter()
         .filter_map(|status| {
             Some(PullRequestCheck {
                 name: text(status, "context")?,
-                status: check_status(status["status"].as_str().unwrap_or_default()),
-                url: text(status, "target_url").filter(|url| !url.is_empty()),
+                status: check_status(status.str_at("status").unwrap_or_default()),
+                url: status.non_empty_owned("target_url"),
                 required: None,
             })
         })
         .collect()
 }
 
-/// A `warning` is a finished status asking for attention, so it fails rather than waits, as
-/// Gitea's own combined state counts it.
 fn check_status(state: &str) -> CheckStatus {
     match state {
         "success" => CheckStatus::Success,
@@ -153,37 +131,19 @@ fn check_status(state: &str) -> CheckStatus {
     }
 }
 
-pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
-    if checks.is_empty() {
-        None
-    } else if checks.iter().any(|check| check.status.failed()) {
-        Some(ChecksState::Failing)
-    } else if checks
-        .iter()
-        .any(|check| check.status == CheckStatus::Pending)
-    {
-        Some(ChecksState::Pending)
-    } else {
-        Some(ChecksState::Passing)
-    }
-}
-
 pub(super) fn state(pr: &Value) -> Option<PullRequestState> {
-    if pr["merged"].as_bool() == Some(true) {
+    if pr.flag("merged") {
         return Some(PullRequestState::Merged);
     }
-    match pr["state"].as_str()? {
+    match pr.str_at("state")? {
         "open" => Some(PullRequestState::Open),
         "closed" => Some(PullRequestState::Closed),
         _ => None,
     }
 }
 
-/// What `mergeable` says: true is clean, and false is as much a conflict check still running or
-/// failed, or a draft, as a conflict, and the API states nothing that tells them apart, so it
-/// is unknown.
 pub(super) fn mergeability(pr: &Value) -> Mergeability {
-    if pr["mergeable"].as_bool() == Some(true) {
+    if pr.flag("mergeable") {
         Mergeability::Clean
     } else {
         Mergeability::Unknown
@@ -201,7 +161,7 @@ pub(super) fn snapshot(
         title: text(pr, "title")?,
         head_branch: head_branch(pr)?,
         base_branch: text(&pr["base"], "ref")?,
-        is_draft: pr["draft"].as_bool().unwrap_or(false),
+        is_draft: pr.flag("draft"),
         updated_at: Some(text(pr, "updated_at")?),
         synced_at,
         closed_at: text(pr, "closed_at"),
@@ -210,9 +170,9 @@ pub(super) fn snapshot(
             login,
             avatar_url: text(&pr["user"], "avatar_url"),
         }),
-        additions: pr["additions"].as_u64(),
-        deletions: pr["deletions"].as_u64(),
-        changed_files: pr["changed_files"].as_u64(),
+        additions: pr.u64_at("additions"),
+        deletions: pr.u64_at("deletions"),
+        changed_files: pr.u64_at("changed_files"),
         review_decision: None,
         checks_state: checks,
         mergeability,
@@ -226,12 +186,10 @@ pub(super) fn actor(raw: &Value) -> Option<PullRequestActor> {
     })
 }
 
-/// When the text changed after it was written; the servers stamp `updated_at` on every save.
 pub(super) fn edited_at(raw: &Value) -> Option<String> {
     let updated = text(raw, "updated_at")?;
-    (Some(&updated) != raw["created_at"].as_str().map(str::to_owned).as_ref()
-        && Some(&updated) != raw["submitted_at"].as_str().map(str::to_owned).as_ref())
-    .then_some(updated)
+    (raw.str_at("created_at") != Some(&updated) && raw.str_at("submitted_at") != Some(&updated))
+        .then_some(updated)
 }
 
 pub(super) fn reaction_name(content: PullRequestReactionContent) -> &'static str {
@@ -248,31 +206,16 @@ pub(super) fn reaction_name(content: PullRequestReactionContent) -> &'static str
 }
 
 pub(super) fn reactions(rows: &[Value], viewer: Option<&str>) -> Vec<PullRequestReaction> {
-    PullRequestReactionContent::ALL
-        .into_iter()
-        .filter_map(|content| {
-            let given: Vec<_> = rows
-                .iter()
-                .filter(|row| row["content"].as_str() == Some(reaction_name(content)))
-                .collect();
-            (!given.is_empty()).then(|| PullRequestReaction {
-                content,
-                count: given.len() as u64,
-                viewer_reacted: viewer.is_some_and(|viewer| {
-                    given
-                        .iter()
-                        .any(|row| row["user"]["login"].as_str() == Some(viewer))
-                }),
-            })
-        })
-        .collect()
+    crate::forge::rest::aggregate_reactions(rows.iter(), reaction_name, "content", |row| {
+        viewer.is_some() && row["user"].str_at("login") == viewer
+    })
 }
 
 pub(super) fn review_state(raw: &Value) -> Option<PullRequestReviewState> {
-    if raw["dismissed"].as_bool() == Some(true) {
+    if raw.flag("dismissed") {
         return Some(PullRequestReviewState::Dismissed);
     }
-    match raw["state"].as_str()? {
+    match raw.str_at("state")? {
         "APPROVED" => Some(PullRequestReviewState::Approved),
         "REQUEST_CHANGES" => Some(PullRequestReviewState::ChangesRequested),
         "COMMENT" => Some(PullRequestReviewState::Commented),
@@ -281,8 +224,6 @@ pub(super) fn review_state(raw: &Value) -> Option<PullRequestReviewState> {
     }
 }
 
-/// A review's own body, under an id of its own: a review is not a comment that takes edits or
-/// reactions here. A bodiless comment review only wraps line comments, which threads carry.
 pub(super) fn review_comment(raw: &Value) -> Option<PullRequestComment> {
     let state = review_state(raw)?;
     let body = text(raw, "body").unwrap_or_default();
@@ -295,12 +236,12 @@ pub(super) fn review_comment(raw: &Value) -> Option<PullRequestComment> {
         return None;
     }
     Some(PullRequestComment {
-        id: format!("{REVIEW}{}", raw["id"].as_u64()?),
+        id: format!("{REVIEW}{}", raw.u64_at("id")?),
         author: actor(&raw["user"]),
         body,
         created_at: text(raw, "submitted_at")?,
         edited_at: None,
-        url: text(raw, "html_url").filter(|url| !url.is_empty()),
+        url: raw.non_empty_owned("html_url"),
         review_state: Some(state),
         reactions: Vec::new(),
         viewer_can_update: false,
@@ -308,22 +249,12 @@ pub(super) fn review_comment(raw: &Value) -> Option<PullRequestComment> {
     })
 }
 
-/// The side and line a review comment sits on: `position` on the new side, else
-/// `original_position` on the old one.
 fn placement(raw: &Value) -> Option<(ReviewSide, u32)> {
-    let line = |field: &str| {
-        raw[field]
-            .as_u64()
-            .filter(|line| *line > 0)
-            .and_then(|line| u32::try_from(line).ok())
-    };
-    line("position")
+    positive_u32(raw, "position")
         .map(|line| (ReviewSide::New, line))
-        .or_else(|| line("original_position").map(|line| (ReviewSide::Old, line)))
+        .or_else(|| positive_u32(raw, "original_position").map(|line| (ReviewSide::Old, line)))
 }
 
-/// Line comments gathered into one thread per file, side and line, as the servers' own pages
-/// show them; a thread is named by its first comment, which replies and resolution address.
 pub(super) fn threads(
     comments: &[Value],
     comment: impl Fn(&Value) -> Option<PullRequestComment>,
@@ -345,7 +276,7 @@ pub(super) fn threads(
     groups
         .into_iter()
         .filter_map(|((path, place), mut group)| {
-            group.sort_by_key(|raw| raw["id"].as_u64().unwrap_or(0));
+            group.sort_by_key(|raw| raw.u64_at("id").unwrap_or(0));
             let first = group.first()?;
             let anchor = place.and_then(|(side, line)| {
                 let revision = match side {
@@ -353,7 +284,7 @@ pub(super) fn threads(
                     ReviewSide::Old => "original_commit_id",
                 };
                 Some(PullRequestReviewAnchor {
-                    revision: text(first, revision).filter(|sha| !sha.is_empty())?,
+                    revision: first.non_empty_owned(revision)?,
                     path: path.clone(),
                     side,
                     start_line: line,
@@ -362,18 +293,12 @@ pub(super) fn threads(
             });
             let comments: Vec<_> = group.iter().filter_map(|raw| comment(raw)).collect();
             Some(PullRequestReviewThread {
-                id: first["id"].as_u64()?.to_string(),
+                id: first.u64_at("id")?.to_string(),
                 path,
                 resolved: !first["resolver"].is_null(),
                 outdated: false,
                 anchor,
-                diff_hunk: text(first, "diff_hunk").map(|hunk| {
-                    let lines: Vec<_> = hunk
-                        .lines()
-                        .filter(|line| !line.starts_with("@@"))
-                        .collect();
-                    lines[lines.len().saturating_sub(4)..].join("\n")
-                }),
+                diff_hunk: text(first, "diff_hunk").map(|hunk| trim_diff_hunk(&hunk)),
                 total_comments: comments.len() as u64,
                 comments,
                 replies_after: None,
@@ -385,16 +310,14 @@ pub(super) fn threads(
 }
 
 pub(super) fn labels(pr: &Value) -> Vec<PullRequestLabel> {
-    pr["labels"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    pr.arr_slice("labels")
+        .iter()
         .filter_map(|label| {
             Some(PullRequestLabel {
-                id: label["id"].as_u64()?.to_string(),
+                id: label.u64_at("id")?.to_string(),
                 name: text(label, "name")?,
                 color: text(label, "color").map(|color| color.trim_start_matches('#').to_owned()),
-                description: text(label, "description").filter(|text| !text.is_empty()),
+                description: label.non_empty_owned("description"),
             })
         })
         .collect()
@@ -408,12 +331,10 @@ pub(super) fn user_reviewer(login: String) -> PullRequestReviewer {
     }
 }
 
-/// Requests first, then each reviewer's latest verdict when not asked again.
 pub(super) fn reviewer_states(pr: &Value, reviews: &[Value]) -> Vec<PullRequestReviewerState> {
-    let mut states: Vec<PullRequestReviewerState> = pr["requested_reviewers"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut states: Vec<PullRequestReviewerState> = pr
+        .arr_slice("requested_reviewers")
+        .iter()
         .filter_map(|user| {
             Some(PullRequestReviewerState {
                 reviewer: user_reviewer(text(user, "login")?),
@@ -450,25 +371,19 @@ pub(super) fn reviewer_states(pr: &Value, reviews: &[Value]) -> Vec<PullRequestR
     states
 }
 
-pub(super) fn files(diff: &str) -> Option<Vec<PullRequestFile>> {
-    crate::github::pull_request_reads::diff_files(diff)
-}
-
 pub(super) fn remark(raw: &Value, path: Option<&str>) -> Option<PullRequestRemark> {
     Some(PullRequestRemark {
-        id: raw["id"].as_u64()?.to_string(),
+        id: raw.u64_at("id")?.to_string(),
         author: text(&raw["user"], "login"),
         body: text(raw, "body").unwrap_or_default(),
         created_at: text(raw, "created_at")?,
         edited_at: edited_at(raw),
-        url: text(raw, "html_url").filter(|url| !url.is_empty()),
+        url: raw.non_empty_owned("html_url"),
         path: path.map(str::to_owned),
         review_state: None,
     })
 }
 
-/// A review is news when it says something or gives a verdict; a bodiless comment review only
-/// wraps line comments, read on their own.
 pub(super) fn review_remark(raw: &Value) -> Option<PullRequestRemark> {
     let state = review_state(raw)?;
     let body = text(raw, "body").unwrap_or_default();
@@ -482,12 +397,12 @@ pub(super) fn review_remark(raw: &Value) -> Option<PullRequestRemark> {
         return None;
     }
     Some(PullRequestRemark {
-        id: format!("{REVIEW}{}", raw["id"].as_u64()?),
+        id: format!("{REVIEW}{}", raw.u64_at("id")?),
         author: text(&raw["user"], "login"),
         body,
         created_at: text(raw, "submitted_at")?,
         edited_at: None,
-        url: text(raw, "html_url").filter(|url| !url.is_empty()),
+        url: raw.non_empty_owned("html_url"),
         path: None,
         review_state: text(raw, "state"),
     })
@@ -498,15 +413,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A `warning` status fails the head's checks (#643: Forgejo and Gitea finish a status as
-    /// `warning`, which Gitea's own combined state counts as a failure), and `mergeable: false`
-    /// is unknown, never a conflict: the servers also answer it for a conflict check still
-    /// running or failed and for a draft (#729, where it woke a watch for a false conflict).
-    ///
-    /// Shapes: `CombinedStatus` and `CommitStatus` in modules/structs/status.go and the states
-    /// in modules/structs/commit_status.go (Forgejo v17.0; Gitea v28 has the same fields);
-    /// `PullRequest.mergeable` in modules/structs/pull.go and `PullRequest.Mergeable` in
-    /// models/issues/pull.go (Forgejo v17.0). Content is invented.
     #[test]
     fn a_warning_status_fails_and_mergeable_false_is_not_a_conflict() {
         let status = |id: u64, context: &str, state: &str, target_url: &str| {
@@ -555,7 +461,10 @@ mod tests {
                 ("docs/preview", CheckStatus::Pending, None),
             ]
         );
-        assert_eq!(checks_state(&checks), Some(ChecksState::Failing));
+        assert_eq!(
+            crate::forge::rest::checks_state(&checks, false),
+            Some(ChecksState::Failing)
+        );
 
         let pull = |mergeable: bool, draft: bool| {
             json!({"number": 7, "state": "open", "draft": draft, "merged": false,

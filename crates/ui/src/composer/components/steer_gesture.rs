@@ -1,18 +1,6 @@
-//! Holding Queue opens the touch chooser; sliding up reveals it early.
-//! Only the finger's height decides the release: above the gap under the
-//! Steer target steers, level with Queue queues, and below Queue cancels,
-//! wherever the finger is horizontally. A tap queues without showing the
-//! chooser.
-
 use super::super::*;
-use gpui::{Bounds, Pixels, Point, TouchDragEvent, TouchPhase, canvas, deferred};
+use gpui::{Bounds, Point, TouchDragEvent, TouchPhase, canvas, deferred};
 use gpui_base::Positioner;
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHOICE_GAP: Pixels = px(8.);
 
@@ -34,11 +22,6 @@ impl SteerGesture {
 }
 
 impl Composer {
-    /// The touch handlers painted over the compact Queue button. The drag is
-    /// claimed on the first touch, before it could become a tap, a long
-    /// press or a scroll of the thread behind it. That claim ends the
-    /// window's own long-press recognition for this touch, so the hold is
-    /// timed here with gpui's long-press duration.
     pub(in super::super) fn render_steer_gesture(&self, cx: &mut Context<Self>) -> AnyElement {
         let composer = cx.entity();
         let touch = canvas(
@@ -71,26 +54,21 @@ impl Composer {
                 });
             },
         )
-        .absolute()
-        .inset_0()
+        .fill_abs()
         .into_any_element();
-        // The choices rise in as they are revealed; the release that ends
-        // the gesture acts on the one chosen, and they go with it.
         let choices = self.steer_gesture.as_ref().map(|gesture| Choices {
             bounds: gesture.bounds,
             armed: gesture.armed(),
             queues: gesture.queues(),
             revealed: gesture.revealed,
         });
-        div()
-            .absolute()
-            .inset_0()
-            .child(touch)
-            .child(crate::motion::Sampled::new(move |window, cx| {
+        kids!(
+            div().fill_abs(),
+            touch,
+            crate::motion::Sampled::new(move |window, cx| {
                 let revealed = crate::motion::shown(
                     "steer-choices",
                     choices.filter(|choices| choices.revealed).map(|_| ()),
-                    SHOW,
                     window,
                     cx,
                 );
@@ -100,8 +78,9 @@ impl Composer {
                     }
                     _ => gpui::Empty.into_any_element(),
                 }
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     }
 
     fn begin_steer_gesture(
@@ -133,7 +112,6 @@ impl Composer {
         });
     }
 
-    /// The haptic plays the moment a steer is armed: the finger can lift.
     fn update_steer_gesture(
         &mut self,
         cx: &mut Context<Self>,
@@ -174,7 +152,6 @@ impl Composer {
     }
 }
 
-/// What the chooser shows of a gesture.
 #[derive(Clone, Copy)]
 struct Choices {
     bounds: Bounds<Pixels>,
@@ -183,9 +160,6 @@ struct Choices {
     revealed: bool,
 }
 
-/// The two choices over the button, `progress` of the way in: Steer rises
-/// into its place above Queue as both fade in, and the one the finger is on
-/// fills as it crosses into it.
 fn render_steer_choices(
     gesture: Choices,
     progress: f32,
@@ -201,25 +175,19 @@ fn render_steer_choices(
                 "steer-gesture-queue"
             };
             let selected = if steer { gesture.armed } else { gesture.queues };
-            let label = crate::tr!(if steer {
+            let label = tr!(if steer {
                 "mobile.steer"
             } else {
                 "mobile.queue"
             });
-            let hint = crate::tr!(match (steer, selected) {
+            let hint = tr!(match (steer, selected) {
                 (true, true) => "mobile.release_to_steer",
                 (false, true) => "mobile.release_to_queue",
                 (true, false) => "mobile.steer",
                 (false, false) => "mobile.queue",
             });
             let glide = |part: &'static str, color: Hsla, window: &mut Window, cx: &mut App| {
-                gpui_base::motion::transition(
-                    (id, part),
-                    color,
-                    gpui_base::motion::Transition::new(GLIDE),
-                    window,
-                    cx,
-                )
+                crate::motion::step((id, part), color, window, cx)
             };
             let theme = cx.theme().clone();
             let pick = |on: Hsla, off: Hsla| if selected { on } else { off };
@@ -232,40 +200,30 @@ fn render_steer_choices(
                 cx,
             );
             let hint_color = glide("hint", pick(theme.primary, theme.foreground), window, cx);
-            let content = div()
-                .relative()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .size(px(40.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(border)
-                        .bg(fill)
-                        .text_color(glyph)
-                        .shadow_lg()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(IconName::ArrowUp).size(px(18.))),
-                )
-                .child(
-                    crate::material::overlay_contour(div(), cx)
-                        .absolute()
-                        .right(px(52.))
-                        .px(cx.theme().tokens.spacing.sm)
-                        .py(cx.theme().tokens.spacing.xs)
-                        .rounded(crate::material::radius_chip(cx))
-                        .whitespace_nowrap()
-                        .text_token(&cx.theme().tokens.typography.xs)
-                        .text_color(hint_color)
-                        .child(crate::widgets::fade_text(hint)),
-                )
-                .into_any_element();
-            // Steer rises from over the button into its place; both fade in.
+            let content = kids!(
+                div().relative().size_full().center(),
+                div()
+                    .size(px(40.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(border)
+                    .bg(fill)
+                    .text_color(glyph)
+                    .shadow_lg()
+                    .center()
+                    .child(Icon::new(IconName::ArrowUp).size(px(18.))),
+                crate::material::overlay_contour(div(), cx)
+                    .absolute()
+                    .right(px(52.))
+                    .px(cx.theme().tokens.spacing.sm)
+                    .py(cx.theme().tokens.spacing.xs)
+                    .rounded(crate::material::radius_chip(cx))
+                    .whitespace_nowrap()
+                    .text_xs_tok(cx)
+                    .text_color(hint_color)
+                    .child(fade_text(hint))
+            )
+            .into_any_element();
             let content = div()
                 .relative()
                 .size_full()
@@ -274,7 +232,7 @@ fn render_steer_choices(
                 .child(content)
                 .into_any_element();
             crate::material::accessible_clickable(div(), id, Role::Button, label, cx)
-                .debug_selector(move || id.into())
+                .dbg(id)
                 .relative()
                 .w(gesture.bounds.size.width)
                 .h(gesture.bounds.size.height)

@@ -1,6 +1,3 @@
-//! The HTTP/1.1 request head, as the browser listener and the Preview
-//! proxy read it. Bounded on every dimension; nothing past the head (or the
-//! declared body, where one is read) is consumed from the stream.
 use std::collections::HashMap;
 use std::io;
 
@@ -17,8 +14,6 @@ pub(crate) struct Request {
     #[cfg_attr(not(feature = "browser"), allow(dead_code))]
     pub target: String,
     pub headers: HashMap<String, String>,
-    /// Empty for proxy requests, whose bodies stay in the stream; only the
-    /// browser listener reads one.
     #[cfg_attr(not(feature = "browser"), allow(dead_code))]
     pub body: Vec<u8>,
 }
@@ -39,7 +34,6 @@ where
         let scanned = bytes.len();
         let take = available.len().min(MAX_HEAD_BYTES - scanned);
         bytes.extend_from_slice(&available[..take]);
-        // The terminator may straddle two reads.
         let from = scanned.saturating_sub(3);
         if let Some(position) = bytes[from..]
             .windows(4)
@@ -151,7 +145,6 @@ where
     response_with_body_mode(stream, status, content_type, body, false).await
 }
 
-/// HEAD has the same representation headers as GET, without a body.
 pub(crate) async fn response_with_body_mode<S>(
     stream: &mut S,
     status: &str,
@@ -192,8 +185,6 @@ pub(crate) fn content_type(path: &str) -> &'static str {
 mod tests {
     use super::*;
 
-    /// The head is taken from the stream and nothing after it, however the
-    /// bytes arrive.
     #[tokio::test]
     async fn head_ends_at_the_first_blank_line_and_leaves_the_rest_in_the_stream() {
         for chunk in [1, 3, 4, 7, 1024] {

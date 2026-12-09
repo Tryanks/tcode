@@ -1,14 +1,6 @@
-//! Writing to the pull request: the one editor every body is written in, the write each sends,
-//! and what its answer looks like. The host makes every write once; nothing here retries one.
-
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{Subscription, Task};
 use tcode_core::pull_request::{PullRequestReviewDraft, PullRequestReviewDraftEdit};
 use tcode_protocol::{
     Command, CommandResponse, ProtocolError, PullRequestAction, PullRequestActionResult,
@@ -16,35 +8,23 @@ use tcode_protocol::{
 };
 
 use super::detail::PullRequestView;
+use crate::ui_prelude::*;
 use crate::{
-    material,
-    overlay::{Notification, OverlayExt as _},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{
-        button::{Button, ButtonVariants as _},
-        input::{InputEvent, InputState, Textarea, TextareaState},
-    },
+    material, overlay::Notification, widgets::input::InputEvent, widgets::input::InputState,
+    widgets::input::Textarea, widgets::input::TextareaState,
 };
+crate::tr_scope!("pull_requests.");
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Where an editor is open. Its unsent text stays with the pull request until it is sent or
-/// cancelled, across tab switches and closing the panel.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Slot {
     Composer,
     Reply(String),
     Edit(String),
     Description,
-    /// A new pending comment on the selected lines.
     Line,
     Pending(u64),
 }
 
-/// The lines a new pending comment is on, as the Files selection named them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LineAnchor {
     pub(super) head: String,
@@ -59,17 +39,14 @@ pub(super) struct Editor {
     pub(super) input: Entity<TextareaState>,
     initial: String,
     pub(super) submitting: bool,
-    /// The comment's body when the edit began, to notice GitHub's copy changing meanwhile.
     pub(super) base: Option<String>,
     pub(super) notice: Option<String>,
     pub(super) anchor: Option<LineAnchor>,
     _subscription: Subscription,
 }
 
-/// A surface opened over the view; one at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Sheet {
-    /// A phone editor sheet.
     Editor(Slot),
     Review,
     Reactions(String),
@@ -78,16 +55,11 @@ pub(super) enum Sheet {
     Title,
 }
 
-/// What this client is doing to the pull request.
 #[derive(Default)]
 pub(super) struct Writes {
     pub(super) editors: HashMap<Slot, Editor>,
-    /// Writes in flight from this client, by what sent them.
     pub(super) busy: HashSet<String>,
-    /// Reactions shown before the host's next read: the account's own state by subject and
-    /// content.
     pub(super) reactions: HashMap<(String, PullRequestReactionContent), bool>,
-    /// A write got no answer, so its controls wait for the pull request to be read again.
     pub(super) waiting: bool,
     pub(super) sheet: Option<Sheet>,
     pub(super) title: Option<(Entity<InputState>, Subscription)>,
@@ -95,7 +67,6 @@ pub(super) struct Writes {
     pub(super) picker: Option<super::meta::Picker>,
 }
 
-/// What a write was, for the words of its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Write {
     Comment,
@@ -107,81 +78,76 @@ pub(super) enum Write {
     Reviewers,
 }
 
-/// One toast slot per pull request: a newer answer replaces the older one.
 pub(super) struct PullRequestWrite;
 
-/// The host's reason a write was not done, in words.
 pub(super) fn rejection_reason(rejection: &PullRequestRejection, host_name: &str) -> String {
     match rejection {
-        PullRequestRejection::StaleHead { .. } => crate::tr!("pull_requests.result.reason_stale"),
-        PullRequestRejection::ForeignSubject => crate::tr!("pull_requests.result.reason_foreign"),
-        PullRequestRejection::Invalid => {
-            crate::tr!("pull_requests.result.reason_invalid", host_name = host_name)
-        }
-        PullRequestRejection::Unsupported => {
-            crate::tr!(
-                "pull_requests.result.reason_unsupported",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::NoCredential => {
-            crate::tr!(
-                "pull_requests.result.reason_no_credential",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::HostDisabled => {
-            crate::tr!("pull_requests.result.reason_host_disabled")
-        }
-        PullRequestRejection::RateLimited { .. } => {
-            crate::tr!(
-                "pull_requests.result.reason_rate_limited",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::NotFound => {
-            crate::tr!(
-                "pull_requests.result.reason_not_found",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::Refused { messages } if !messages.is_empty() => {
-            return messages.join(" ");
-        }
-        PullRequestRejection::Refused { .. } => {
-            crate::tr!("pull_requests.result.reason_invalid", host_name = host_name)
-        }
-        PullRequestRejection::Failed => {
-            crate::tr!("pull_requests.result.reason_failed", host_name = host_name)
-        }
+        PullRequestRejection::StaleHead { .. } => t!("result.reason_stale"),
+        PullRequestRejection::ForeignSubject => t!("result.reason_foreign"),
+        PullRequestRejection::HostDisabled => t!("result.reason_host_disabled"),
         PullRequestRejection::StackUnknown => {
-            crate::tr!("pull_requests.result.reason_stack_unknown")
+            t!("result.reason_stack_unknown")
         }
-        PullRequestRejection::StackChanged => crate::tr!("pull_requests.stack.changed_layers"),
-        PullRequestRejection::LayerChanged { number, actual, .. } => crate::tr!(
-            "pull_requests.stack.changed_head",
+        PullRequestRejection::StackChanged => t!("stack.changed_layers"),
+        PullRequestRejection::OperationRunning => t!("stack.waiting_state"),
+        PullRequestRejection::MergeRunning => {
+            t!("stack.result_409_no_id_body")
+        }
+        PullRequestRejection::NoGitIdentity => t!("stack.result_no_identity"),
+        PullRequestRejection::NotLinked => t!("stack.result_not_linked"),
+        PullRequestRejection::LayerChanged { number, actual, .. } => t!(
+            "stack.changed_head",
             number = number,
-            new = actual.chars().take(7).collect::<String>()
+            new = super::short(actual)
         ),
         PullRequestRejection::LayerNotOpen { number, .. }
         | PullRequestRejection::LayerDraft { number } => {
-            crate::tr!("pull_requests.stack.changed_state", number = number)
+            t!("stack.changed_state", number = number)
         }
-        PullRequestRejection::NoPushAccess { numbers } => crate::tr!(
-            "pull_requests.stack.result_no_push",
+        PullRequestRejection::NoPushAccess { numbers } => t!(
+            "stack.result_no_push",
             list = crate::i18n::join_list(numbers.iter().map(|number| format!("#{number}")))
         ),
-        PullRequestRejection::OperationRunning => crate::tr!("pull_requests.stack.waiting_state"),
-        PullRequestRejection::MergeRunning => {
-            crate::tr!("pull_requests.stack.result_409_no_id_body")
+        PullRequestRejection::Refused { messages } if !messages.is_empty() => {
+            return messages.join(" ");
         }
-        PullRequestRejection::NoGitIdentity => crate::tr!("pull_requests.stack.result_no_identity"),
-        PullRequestRejection::NotLinked => crate::tr!("pull_requests.stack.result_not_linked"),
+        other => {
+            let key = match other {
+                PullRequestRejection::Unsupported => "pull_requests.result.reason_unsupported",
+                PullRequestRejection::NoCredential => "pull_requests.result.reason_no_credential",
+                PullRequestRejection::RateLimited { .. } => {
+                    "pull_requests.result.reason_rate_limited"
+                }
+                PullRequestRejection::NotFound => "pull_requests.result.reason_not_found",
+                PullRequestRejection::Failed => "pull_requests.result.reason_failed",
+                _ => "pull_requests.result.reason_invalid",
+            };
+            tr!(key, host_name = host_name)
+        }
     }
     .into_owned()
 }
 
-/// The toast an answer gets, or none where its effect shows in place.
+pub(super) fn uncertain_body(host_name: &str) -> String {
+    ts!(
+        "result.uncertain_body",
+        message = t!("result.connection_lost").into_owned(),
+        host_name = host_name
+    )
+}
+
+pub(super) fn uncertain_toast(
+    action_key: &'static str,
+    number: impl std::fmt::Display,
+    host_name: &str,
+) -> Notification {
+    Notification::warning(uncertain_body(host_name)).title(ts!(
+        "result.uncertain",
+        action = tr!(action_key).into_owned(),
+        number = number
+    ))
+}
+
 fn toast(
     write: Write,
     result: &PullRequestActionResult,
@@ -194,13 +160,13 @@ fn toast(
             Write::Review(verdict) => Notification::success(
                 match verdict {
                     PullRequestReviewVerdict::Comment => {
-                        crate::tr!("pull_requests.result.review_submitted")
+                        t!("result.review_submitted")
                     }
                     PullRequestReviewVerdict::Approve => {
-                        crate::tr!("pull_requests.result.review_approved", number = number)
+                        t!("result.review_approved", number = number)
                     }
                     PullRequestReviewVerdict::RequestChanges => {
-                        crate::tr!("pull_requests.result.review_changes", number = number)
+                        t!("result.review_changes", number = number)
                     }
                 }
                 .into_owned(),
@@ -209,32 +175,25 @@ fn toast(
         },
         PullRequestActionResult::Rejected(rejection) => {
             let reason = rejection_reason(rejection, host_name);
-            let message = match write {
-                Write::Comment => {
-                    crate::tr!("pull_requests.result.comment_failed", reason = reason)
-                }
-                Write::Edit => crate::tr!("pull_requests.result.edit_failed", reason = reason),
-                Write::Review(_) => match rejection {
-                    PullRequestRejection::StaleHead { .. } => {
-                        crate::tr!("pull_requests.result.review_stale", number = number)
-                    }
-                    _ => crate::tr!("pull_requests.result.review_failed", reason = reason),
-                },
-                Write::Resolve(true) => {
-                    crate::tr!("pull_requests.result.resolve_failed", reason = reason)
-                }
-                Write::Resolve(false) => {
-                    crate::tr!("pull_requests.result.unresolve_failed", reason = reason)
-                }
-                Write::Reaction => {
-                    crate::tr!("pull_requests.result.reaction_failed", reason = reason)
-                }
-                Write::Labels => crate::tr!("pull_requests.result.labels_failed", reason = reason),
-                Write::Reviewers => {
-                    crate::tr!("pull_requests.result.reviewers_failed", reason = reason)
-                }
+            if matches!(
+                (write, rejection),
+                (Write::Review(_), PullRequestRejection::StaleHead { .. })
+            ) {
+                return Some(
+                    Notification::error(t!("result.review_stale", number = number)).autohide(false),
+                );
+            }
+            let key = match write {
+                Write::Comment => "pull_requests.result.comment_failed",
+                Write::Edit => "pull_requests.result.edit_failed",
+                Write::Review(_) => "pull_requests.result.review_failed",
+                Write::Resolve(true) => "pull_requests.result.resolve_failed",
+                Write::Resolve(false) => "pull_requests.result.unresolve_failed",
+                Write::Reaction => "pull_requests.result.reaction_failed",
+                Write::Labels => "pull_requests.result.labels_failed",
+                Write::Reviewers => "pull_requests.result.reviewers_failed",
             };
-            Notification::error(message.into_owned())
+            Notification::error(tr!(key, reason = reason))
         }
         PullRequestActionResult::Partial {
             applied,
@@ -245,47 +204,33 @@ fn toast(
                 PullRequestActionResult::Rejected(rejection) => {
                     rejection_reason(rejection, host_name)
                 }
-                _ => crate::tr!("pull_requests.result.connection_lost").into_owned(),
+                _ => ts!("result.connection_lost"),
             };
-            // A host that sends a review as several requests stopped part way through it.
             if let Write::Review(_) = write {
                 return Some(
-                    Notification::error(
-                        crate::tr!(
-                            "pull_requests.result.review_partial_body",
-                            posted = crate::i18n::join_list(applied),
-                            not_posted = crate::i18n::join_list(unapplied),
-                            reason = reason
-                        )
-                        .into_owned(),
-                    )
-                    .title(
-                        crate::tr!("pull_requests.result.review_partial", number = number)
-                            .into_owned(),
-                    ),
+                    Notification::error(t!(
+                        "result.review_partial_body",
+                        posted = crate::i18n::join_list(applied),
+                        not_posted = crate::i18n::join_list(unapplied),
+                        reason = reason
+                    ))
+                    .title(ts!("result.review_partial", number = number)),
                 );
             }
-            Notification::warning(
-                crate::tr!(
-                    "pull_requests.result.partial_body",
-                    names = crate::i18n::join_list(unapplied),
-                    reason = reason
-                )
-                .into_owned(),
-            )
-            .title(
-                crate::tr!(
-                    if write == Write::Reviewers {
-                        "pull_requests.result.reviewers_partial"
-                    } else {
-                        "pull_requests.result.labels_partial"
-                    },
-                    number = number
-                )
-                .into_owned(),
-            )
+            Notification::warning(t!(
+                "result.partial_body",
+                names = crate::i18n::join_list(unapplied),
+                reason = reason
+            ))
+            .title(tr_s!(
+                if write == Write::Reviewers {
+                    "pull_requests.result.reviewers_partial"
+                } else {
+                    "pull_requests.result.labels_partial"
+                },
+                number = number
+            ))
         }
-        // Lifecycle answers, which no conversation write gets.
         PullRequestActionResult::UpToDate
         | PullRequestActionResult::Queued { .. }
         | PullRequestActionResult::AutoMergeEnabled { .. }
@@ -296,42 +241,22 @@ fn toast(
         | PullRequestActionResult::Rebased { .. }
         | PullRequestActionResult::RebaseStopped { .. } => return None,
         PullRequestActionResult::Uncertain => match write {
-            Write::Comment | Write::Edit => Notification::warning(
-                crate::tr!("pull_requests.result.uncertain_comment").into_owned(),
-            ),
-            Write::Review(_) => Notification::warning(
-                crate::tr!("pull_requests.result.uncertain_review").into_owned(),
-            ),
-            // The next read shows whichever it was.
+            Write::Comment | Write::Edit => Notification::warning(t!("result.uncertain_comment")),
+            Write::Review(_) => Notification::warning(t!("result.uncertain_review")),
             Write::Reaction => return None,
-            Write::Resolve(_) | Write::Labels | Write::Reviewers => Notification::warning(
-                crate::tr!(
-                    "pull_requests.result.uncertain_body",
-                    message = crate::tr!("pull_requests.result.connection_lost").into_owned(),
-                    host_name = host_name
-                )
-                .into_owned(),
-            )
-            .title(
-                crate::tr!(
-                    "pull_requests.result.uncertain",
-                    action = crate::tr!(match write {
-                        Write::Labels => "pull_requests.result.action_labels",
-                        Write::Reviewers => "pull_requests.result.action_reviewers",
-                        _ => "pull_requests.result.action_resolve",
-                    })
-                    .into_owned(),
-                    number = number
-                )
-                .into_owned(),
-            ),
+            Write::Resolve(_) | Write::Labels | Write::Reviewers => {
+                let action = match write {
+                    Write::Labels => "pull_requests.result.action_labels",
+                    Write::Reviewers => "pull_requests.result.action_reviewers",
+                    _ => "pull_requests.result.action_resolve",
+                };
+                uncertain_toast(action, &number, host_name)
+            }
         },
     };
-    // Only a success goes by itself; a refusal or a doubt stays until it is read.
     Some(note.autohide(*result == PullRequestActionResult::Applied))
 }
 
-/// A command that never reached an answer may still have reached GitHub.
 pub(super) fn answer_of(
     result: Result<CommandResponse, ProtocolError>,
 ) -> Result<PullRequestActionResult, ProtocolError> {
@@ -359,13 +284,18 @@ impl PullRequestView {
         self.page_mut().map(|page| &mut page.writes)
     }
 
+    pub(super) fn edit_writes(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Writes)) {
+        if let Some(writes) = self.writes_mut() {
+            edit(writes);
+        }
+        cx.notify();
+    }
+
     pub(super) fn busy(&self, what: &str) -> bool {
         self.writes()
             .is_some_and(|writes| writes.waiting || writes.busy.contains(what))
     }
 
-    /// The thread's review draft of this pull request, as the host keeps it, when the account
-    /// the conversation was read as wrote it.
     pub(super) fn draft(&self, cx: &App) -> Option<PullRequestReviewDraft> {
         let (session, key) = self.current.as_ref()?;
         let account = &self.page()?.conversation.data.as_ref()?.account;
@@ -382,10 +312,7 @@ impl PullRequestView {
     }
 
     pub(super) fn open_sheet(&mut self, sheet: Option<Sheet>, cx: &mut Context<Self>) {
-        if let Some(writes) = self.writes_mut() {
-            writes.sheet = sheet;
-        }
-        cx.notify();
+        self.edit_writes(cx, |writes| writes.sheet = sheet);
     }
 
     pub(super) fn sheet_open(&self, sheet: &Sheet) -> bool {
@@ -393,8 +320,6 @@ impl PullRequestView {
             .is_some_and(|writes| writes.sheet.as_ref() == Some(sheet))
     }
 
-    /// Sends one write to the host. Whatever the answer, it is told as §7 of the design says
-    /// and handed to `then`; anything GitHub may have changed is read again.
     pub(super) fn send_write(
         &mut self,
         action: PullRequestAction,
@@ -408,28 +333,22 @@ impl PullRequestView {
         let Some(current) = self.current.clone() else {
             return;
         };
-        if let Some(writes) = self.writes_mut() {
+        self.edit_writes(cx, |writes| {
             writes.busy.insert(busy.clone());
-        }
-        cx.notify();
+        });
         let task = self.command_write(action, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Some(page) = this.pages.get_mut(&current) {
-                    page.writes.busy.remove(&busy);
-                }
-                this.written(&current, write, &result, window, cx);
-                if this.current.as_ref() == Some(&current) {
-                    then(this, &result, window, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            if let Some(page) = this.pages.get_mut(&current) {
+                page.writes.busy.remove(&busy);
+            }
+            this.written(&current, write, &result, window, cx);
+            if this.current.as_ref() == Some(&current) {
+                then(this, &result, window, cx);
+            }
+            cx.notify();
+        });
     }
 
-    /// One write to the pull request on view, answered in the domain's terms.
     pub(super) fn command_write(
         &mut self,
         action: PullRequestAction,
@@ -458,7 +377,6 @@ impl PullRequestView {
         })
     }
 
-    /// After an answer: what GitHub may have changed is read again, and the answer is told.
     pub(super) fn written(
         &mut self,
         current: &(String, tcode_core::pull_request::PullRequestKey),
@@ -479,16 +397,12 @@ impl PullRequestView {
         let host_name = super::host_name(self.store.read(cx), &key.host);
         if let Some(note) = toast(write, result, key.number, &host_name) {
             window.push_notification(
-                note.id1::<PullRequestWrite>(SharedString::from(format!(
-                    "{}/{}#{}",
-                    key.host, key.repository, key.number
-                ))),
+                note.id1::<PullRequestWrite>(ss!("{}/{}#{}", key.host, key.repository, key.number)),
                 cx,
             );
         }
     }
 
-    /// An edit of the host's review draft; a refusal other than the anchor checks toasts.
     pub(super) fn edit_draft(
         &mut self,
         edit: PullRequestReviewDraftEdit,
@@ -519,14 +433,8 @@ impl PullRequestView {
                         "pull_request_not_in_diff" | "pull_request_head_changed"
                     )
                 {
-                    window.push_notification(
-                        Notification::error(
-                            crate::tr!(
-                                "pull_requests.result.draft_failed",
-                                reason = super::detail::reason(error)
-                            )
-                            .into_owned(),
-                        ),
+                    window.notify_error(
+                        t!("result.draft_failed", reason = super::detail::reason(error)),
                         cx,
                     );
                 }
@@ -537,7 +445,6 @@ impl PullRequestView {
         .detach();
     }
 
-    /// Opens the editor at `slot`, or focuses it if it is open already.
     pub(super) fn open_editor(
         &mut self,
         slot: Slot,
@@ -573,7 +480,7 @@ impl PullRequestView {
             },
         );
         input.update(cx, |input, cx| input.focus(window, cx));
-        if let Some(writes) = self.writes_mut() {
+        self.edit_writes(cx, |writes| {
             writes.editors.insert(
                 slot,
                 Editor {
@@ -586,8 +493,7 @@ impl PullRequestView {
                     _subscription: subscription,
                 },
             );
-        }
-        cx.notify();
+        });
     }
 
     pub(super) fn close_editor(&mut self, slot: &Slot, cx: &mut Context<Self>) {
@@ -627,7 +533,6 @@ impl PullRequestView {
         }
     }
 
-    /// Sends what the editor at `slot` holds, to wherever that editor writes.
     pub(super) fn submit_editor(
         &mut self,
         slot: Slot,
@@ -647,44 +552,39 @@ impl PullRequestView {
         }
         self.set_submitting(&slot, true);
         cx.notify();
-        let done = {
-            let slot = slot.clone();
-            move |this: &mut Self,
-                  result: &PullRequestActionResult,
-                  window: &mut Window,
-                  cx: &mut Context<Self>| {
-                this.set_submitting(&slot, false);
-                if *result != PullRequestActionResult::Applied {
-                    return;
-                }
-                match &slot {
-                    // The composer stays where it is, emptied, with the focus kept.
-                    Slot::Composer => {
-                        if let Some(input) = this
-                            .writes()
-                            .and_then(|writes| writes.editors.get(&slot))
-                            .map(|editor| editor.input.clone())
-                        {
-                            input.update(cx, |input, cx| input.set_value("", window, cx));
-                        }
-                        if let Some(writes) = this.writes_mut()
-                            && writes.sheet == Some(Sheet::Editor(Slot::Composer))
-                        {
-                            writes.sheet = None;
-                        }
-                        this.scroll_conversation_to_end(cx);
-                    }
-                    Slot::Reply(thread) => {
-                        // The reply is read with the thread again, past the pages read so far.
-                        if let Some(page) = this.page_mut() {
-                            page.conversation_view.replies.remove(thread);
-                        }
-                        this.close_editor(&slot, cx);
-                    }
-                    _ => this.close_editor(&slot, cx),
-                }
+        let done = clone_move!(slot => move |this: &mut Self,
+              result: &PullRequestActionResult,
+              window: &mut Window,
+              cx: &mut Context<Self>| {
+            this.set_submitting(&slot, false);
+            if *result != PullRequestActionResult::Applied {
+                return;
             }
-        };
+            match &slot {
+                Slot::Composer => {
+                    if let Some(input) = this
+                        .writes()
+                        .and_then(|writes| writes.editors.get(&slot))
+                        .map(|editor| editor.input.clone())
+                    {
+                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                    if let Some(writes) = this.writes_mut()
+                        && writes.sheet == Some(Sheet::Editor(Slot::Composer))
+                    {
+                        writes.sheet = None;
+                    }
+                    this.scroll_conversation_to_end(cx);
+                }
+                Slot::Reply(thread) => {
+                    if let Some(page) = this.page_mut() {
+                        page.conversation_view.replies.remove(thread);
+                    }
+                    this.close_editor(&slot, cx);
+                }
+                _ => this.close_editor(&slot, cx),
+            }
+        });
         match slot.clone() {
             Slot::Composer => self.send_write(
                 PullRequestAction::Comment { body: text },
@@ -777,18 +677,14 @@ impl PullRequestView {
             }
             Err(error) => {
                 let notice = match error.code.as_str() {
-                    "pull_request_not_in_diff" => Some(
-                        crate::tr!(
-                            "pull_requests.review.not_in_diff",
-                            host_name = self.host_name(cx)
-                        )
-                        .into_owned(),
-                    ),
+                    "pull_request_not_in_diff" => {
+                        Some(ts!("review.not_in_diff", host_name = self.host_name(cx)))
+                    }
                     "pull_request_head_changed" => Some(
-                        crate::tr!("pull_requests.review.head_changed").into_owned()
+                        ts!("review.head_changed")
                             + " · "
-                            + &crate::tr!(
-                                "pull_requests.review.stale_title",
+                            + &t!(
+                                "review.stale_title",
                                 number = self
                                     .current
                                     .as_ref()
@@ -813,8 +709,6 @@ impl PullRequestView {
         self.page_mut()?.files_view.list.as_mut()
     }
 
-    /// The editor at `slot` with its buttons, or nothing while it is closed. It renders the same
-    /// inline and inside a phone sheet.
     pub(super) fn editor_element(
         &self,
         view: &Entity<Self>,
@@ -829,105 +723,75 @@ impl PullRequestView {
         let blank = text.trim().is_empty();
         let submitting = editor.submitting;
         let waiting = this.writes().is_some_and(|writes| writes.waiting);
-        let conflict = editor.base.as_ref().is_some_and(|base| {
-            // GitHub keeps no version of a comment, so a change is only seen by reading again.
-            match slot {
-                Slot::Edit(id) => this
-                    .comment_body(id)
-                    .is_some_and(|current| current != *base),
-                Slot::Description => this
-                    .page()
-                    .and_then(|page| page.conversation.data.as_ref())
-                    .is_some_and(|conversation| conversation.description.body != *base),
-                _ => false,
-            }
+        let conflict = editor.base.as_ref().is_some_and(|base| match slot {
+            Slot::Edit(id) => this
+                .comment_body(id)
+                .is_some_and(|current| current != *base),
+            Slot::Description => this
+                .page()
+                .and_then(|page| page.conversation.data.as_ref())
+                .is_some_and(|conversation| conversation.description.body != *base),
+            _ => false,
         });
         let input = editor.input.clone();
         let notice = editor.notice.clone();
-        let (cancel_view, cancel_slot) = (view.clone(), slot.clone());
-        let (submit_view, submit_slot) = (view.clone(), slot.clone());
         let (escape_view, escape_slot) = (view.clone(), slot.clone());
         let cancellable = spec.cancel;
         let compact = this.compact(cx);
         Some(
-            v_flex()
-                .w_full()
-                .gap_2()
-                .text_token(&cx.theme().tokens.typography.xs)
-                .font_family(cx.theme().font_family.clone())
-                .on_action(move |_: &gpui_base::actions::Cancel, _, cx| {
-                    // Escape cancels only an editor with nothing new in it.
-                    if cancellable && !changed {
-                        escape_view.update(cx, |view, cx| view.close_editor(&escape_slot, cx));
-                    }
-                })
-                .children(spec.context.map(|context| {
+            kids!(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .text_xs_tok(cx)
+                    .font_family(cx.theme().font_family.clone())
+                    .on_action(move |_: &gpui_base::actions::Cancel, _, cx| {
+                        if cancellable && !changed {
+                            escape_view.update(cx, |view, cx| view.close_editor(&escape_slot, cx));
+                        }
+                    }),
+                ..spec.context.map(|context| {
                     div()
                         .text_secondary(compact, cx)
                         .overflow_hidden()
-                        .child(crate::widgets::fade_text(context))
-                }))
-                .child(
-                    Textarea::new(&input)
-                        .disabled(submitting)
-                        .aria_label(spec.aria),
-                )
-                .child(warning(
+                        .child(fade_text(context))
+                }),
+                Textarea::new(&input)
+                    .disabled(submitting)
+                    .aria_label(spec.aria),
+                warning(
                     format!("pr-editor-conflict-{slot:?}"),
-                    conflict.then(|| {
-                        crate::tr!(
-                            "pull_requests.compose.edit_conflict",
-                            host_name = this.host_name(cx)
-                        )
-                        .into_owned()
-                    }),
+                    conflict.then(|| ts!("compose.edit_conflict", host_name = this.host_name(cx))),
                     compact,
                     cx,
-                ))
-                .child(warning(
+                ),
+                warning(
                     format!("pr-editor-notice-{slot:?}"),
                     notice.map(|notice| notice.to_string()),
                     compact,
                     cx,
-                ))
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .when(spec.cancel, |row| {
-                            row.child(
-                                Button::new(SharedString::from(format!(
-                                    "pr-editor-cancel-{slot:?}"
-                                )))
-                                .ghost()
-                                .small()
-                                .disabled(submitting)
-                                .label(crate::tr!("pull_requests.compose.cancel"))
-                                .on_click(move |_, _, cx| {
-                                    cancel_view
-                                        .update(cx, |view, cx| view.close_editor(&cancel_slot, cx))
-                                }),
-                            )
-                        })
-                        .child(
-                            Button::new(SharedString::from(format!("pr-editor-submit-{slot:?}")))
-                                .primary()
-                                .small()
-                                .loading(submitting)
-                                .disabled(blank || waiting)
-                                .label(spec.submit)
-                                .on_click(move |_, window, cx| {
-                                    submit_view.update(cx, |view, cx| {
-                                        view.submit_editor(submit_slot.clone(), window, cx)
-                                    })
-                                }),
-                        ),
-                )
-                .into_any_element(),
+                ),
+                kids!(h_flex()
+                .justify_end()
+                .gap_2(), if spec.cancel => Button::new(ss!("pr-editor-cancel-{slot:?}"))
+                            .ghost_sm()
+                            .disabled(submitting)
+                            .label(t!("compose.cancel"))
+                            .on_click(update_cb!(view, slot => |view, cx| {
+                                view.close_editor(&slot, cx)
+                            })), Button::new(ss!("pr-editor-submit-{slot:?}"))
+                        .primary_sm()
+                        .loading(submitting)
+                        .disabled(blank || waiting)
+                        .label(spec.submit)
+                        .on_click(update_win_cb!(view, slot => |view, window, cx| {
+                            view.submit_editor(slot.clone(), window, cx)
+                        })))
+            )
+            .into_any_element(),
         )
     }
 
-    /// The current body of a comment, wherever the conversation holds it.
     pub(super) fn comment_body(&self, id: &str) -> Option<String> {
         let page = self.page()?;
         let conversation = page.conversation.data.as_ref()?;
@@ -949,7 +813,6 @@ impl PullRequestView {
             .map(|comment| comment.body.clone())
     }
 
-    /// A 44pt row standing where an editor would be on a phone; a tap opens it in a sheet.
     pub(super) fn editor_sheet(
         &self,
         slot: Slot,
@@ -965,7 +828,7 @@ impl PullRequestView {
         let read_only = self.read_only(cx);
         let close_view = view.clone();
         let open_slot = slot.clone();
-        crate::widgets::Popover::new(SharedString::from(format!("pr-editor-sheet-{slot:?}")))
+        crate::widgets::Popover::new(ss!("pr-editor-sheet-{slot:?}"))
             .bottom_sheet(sheet_title)
             .open(open)
             .on_open_change(move |open, _, cx| {
@@ -974,20 +837,19 @@ impl PullRequestView {
                 }
             })
             .trigger(
-                Button::new(SharedString::from(format!("pr-editor-row-{slot:?}")))
+                Button::new(ss!("pr-editor-row-{slot:?}"))
                     .outline()
                     .w_full()
                     .with_size(px(material::TOUCH_TARGET))
                     .disabled(read_only)
                     .label(if read_only {
-                        crate::tr!("pull_requests.compose.read_only").into_owned()
+                        ts!("compose.read_only")
                     } else {
                         row_label.to_string()
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         open_editor(this, window, cx);
                         this.open_sheet(Some(Sheet::Editor(open_slot.clone())), cx);
-                        // The sheet takes the focus as it opens; the editor takes it back after.
                         let slot = open_slot.clone();
                         cx.defer_in(window, move |this, window, cx| {
                             if let Some(input) = this
@@ -1010,7 +872,6 @@ impl PullRequestView {
     }
 }
 
-/// How an editor reads at one place.
 #[derive(Clone)]
 pub(super) struct EditorSpec {
     pub(super) context: Option<String>,
@@ -1019,15 +880,13 @@ pub(super) struct EditorSpec {
     pub(super) cancel: bool,
 }
 
-/// A warning under an editor, fading in when it arises and out when it clears.
 fn warning(id: String, text: Option<String>, compact: bool, cx: &App) -> AnyElement {
     let line = div()
         .text_secondary(compact, cx)
         .text_color(cx.theme().warning);
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(SharedString::from(id), text, SHOW, window, cx) {
+        match crate::motion::shown(SharedString::from(id), text, window, cx) {
             Some(kept) => kept.fold(line.child(kept.value.clone())),
-            // Out of flow, so an absent warning takes no gap in the editor.
             None => div().absolute().into_any_element(),
         }
     })

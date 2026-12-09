@@ -1,17 +1,14 @@
-//! The pull request host boundary: everything the runtime asks of a host that keeps pull
-//! requests. A host's ids, cursors, query language, credentials and error shapes stay behind
-//! it; what crosses is Tcode's own model. Each host of a kind is served by that kind's
-//! implementation. Call blocking entries via HostCx::unblock.
-
 pub(crate) mod account;
 pub(crate) mod anchors;
 pub(crate) mod checkout;
 pub use checkout::Checkout;
 pub(crate) mod http;
-mod rate_limit;
+pub(crate) mod rate_limit;
+pub(crate) mod rest;
 mod viewed;
 
 use crate::settings::SettingsStore;
+use agent::FileChangeKind;
 pub(crate) use http::{CliFailure, Step, answered, in_order, media, run_cli, same_origin};
 pub(crate) use rate_limit::RateLimits;
 use std::{
@@ -31,13 +28,11 @@ use tcode_core::{
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestCapabilities,
-    PullRequestRead, PullRequestReadResponse, PullRequestRejection as Rejection,
-    PullRequestReviewVerdict, PullRequestStackHead,
+    PullRequestFile, PullRequestPatch, PullRequestRead, PullRequestReadResponse,
+    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestStackHead,
 };
 pub(crate) use viewed::{ViewedMarks, revisions};
 
-/// The hosts Tcode reads pull requests from, with credentials from `store` and the launch
-/// environment.
 pub fn connect(
     store: SettingsStore,
     environment: impl IntoIterator<Item = (String, String)>,
@@ -46,7 +41,6 @@ pub fn connect(
     let github = crate::github::GitHub::new(crate::github::GitHubApi::host(
         crate::github::Credentials::new(store.clone(), environment.clone()),
     ));
-    // One file, so a host's marks never overwrite another's.
     let viewed = Arc::new(ViewedMarks::new(store.data_file("viewed-marks.json")));
     let forgejo = crate::forgejo::Forgejo::new(store.clone(), environment.clone(), viewed.clone());
     let gitlab = crate::gitlab::GitLab::new(store.clone(), environment.clone(), viewed.clone());
@@ -56,49 +50,46 @@ pub fn connect(
     Hosts::new(store, github, forgejo, gitlab, bitbucket, azure)
 }
 
-/// A pull request host. Each entry answers for the host the key names.
 pub trait Forge: Send + Sync {
-    /// What Tcode's text says about the host of the pull request.
     fn terms(&self, key: &PullRequestKey) -> &'static HostTerms;
-    /// What the host offers on the pull request at all, whoever reads it.
     fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities;
 
-    /// Every host Tcode reads, with each kind's own read of the ones it serves.
-    fn configure(&self, hosts: BTreeMap<String, HostSettings>);
-    /// Where each host's credential comes from, read now: configured hosts, those a CLI login
-    /// or the environment names, and the public host.
-    fn credential_status(&self) -> BTreeMap<String, HostStatus>;
-    /// Drops what is held of the host's credential, so the next request resolves it again.
-    fn forget_credential(&self, host: &str);
-    /// Asks the host whose `token` is (sent with `email` where the kind takes one) without
-    /// saving it.
-    fn check_token(&self, host: &str, token: &str, email: Option<&str>) -> TokenCheck;
-    /// Learns whose the saved or environment token the host uses is, when that is not yet
-    /// known, for [`credential_status`](Self::credential_status) to report.
-    fn identify(&self, host: &str);
+    fn configure(&self, _hosts: BTreeMap<String, HostSettings>) {}
+    fn credential_status(&self) -> BTreeMap<String, HostStatus> {
+        BTreeMap::new()
+    }
+    fn forget_credential(&self, _host: &str) {}
+    fn check_token(&self, _host: &str, _token: &str, _email: Option<&str>) -> TokenCheck {
+        TokenCheck::Unreachable { status: None }
+    }
+    fn identify(&self, _host: &str) {}
 
-    /// The key and canonical URL of a pull request's web URL, or `None` for any other URL.
-    fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)>;
-    /// The repository a checkout's remote names on the host.
-    fn checkout_repository(&self, checkout: &Checkout<'_>) -> Option<Repository>;
-    /// A repository named as the host writes it, on `host`.
-    fn repository(&self, name: &str, host: &str) -> Option<Repository>;
-    /// The web URL of a pull request.
-    fn url(&self, key: &PullRequestKey) -> Option<String>;
-    /// The web page of a file of the pull request's repository at `revision`.
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String>;
+    fn pull_request_url(&self, _url: &str) -> Option<(PullRequestKey, String)> {
+        None
+    }
+    fn checkout_repository(&self, _checkout: &Checkout<'_>) -> Option<Repository> {
+        None
+    }
+    fn repository(&self, _name: &str, _host: &str) -> Option<Repository> {
+        None
+    }
+    fn url(&self, _key: &PullRequestKey) -> Option<String> {
+        None
+    }
+    fn file_url(&self, _key: &PullRequestKey, _revision: &str, _path: &str) -> Option<String> {
+        None
+    }
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError>;
-    fn stack(&self, key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError>;
+    fn stack(&self, _key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
+        Ok(PullRequestStackState::None)
+    }
 
-    /// One read of the pull request and when it should be read again.
     fn read(
         &self,
         key: &PullRequestKey,
         read: PullRequestRead,
     ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError>;
-    /// Drops every read held of the pull request.
-    fn invalidate(&self, key: &PullRequestKey);
-    /// Opaque, and different for each account the host reads as.
+    fn invalidate(&self, _key: &PullRequestKey) {}
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError>;
     fn set_viewed(
         &self,
@@ -108,7 +99,6 @@ pub trait Forge: Send + Sync {
     ) -> Result<(), ForgeError>;
 
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome;
-    /// Sends a review in one submission, refused when the head is no longer `head`.
     fn submit_review(
         &self,
         key: &PullRequestKey,
@@ -117,7 +107,6 @@ pub trait Forge: Send + Sync {
         body: &str,
         comments: &[PullRequestReviewDraftComment],
     ) -> Outcome;
-    /// Whether the host would take a review comment on those lines at `head`.
     fn commentable(
         &self,
         key: &PullRequestKey,
@@ -126,15 +115,12 @@ pub trait Forge: Send + Sync {
         side: ReviewSide,
         lines: (u32, u32),
     ) -> Result<Anchoring, ForgeError>;
-    /// The current head, and the revision each pending comment's lines read at there.
     fn reanchor(
         &self,
         key: &PullRequestKey,
         comments: &[PullRequestReviewDraftComment],
     ) -> Result<(String, Vec<Moved>), ForgeError>;
 
-    /// Submits the host's asynchronous merge of native stack `stack` up to this layer. A host
-    /// without native stacks has none to merge.
     fn merge_stack(
         &self,
         _key: &PullRequestKey,
@@ -144,7 +130,6 @@ pub trait Forge: Send + Sync {
     ) -> MergeSubmission {
         MergeSubmission::Done(Outcome::Rejected(Rejection::Invalid))
     }
-    /// What became of stack merge `id`: `None` while it is still pending.
     fn merge_status(
         &self,
         _key: &PullRequestKey,
@@ -164,19 +149,13 @@ pub trait Forge: Send + Sync {
         Err(Rejection::Invalid)
     }
 
-    /// One fingerprint per key, in order. `Ok(None)` is a pull request the host gave none for,
-    /// as every one is on a host without fingerprints; it takes the reads gated by its sync
-    /// snapshot.
     fn fingerprints(
         &self,
         keys: &[PullRequestKey],
     ) -> Vec<Result<Option<Fingerprint>, ForgeError>> {
         keys.iter().map(|_| Ok(None)).collect()
     }
-    /// What a watch evaluates of the pull request now.
     fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError>;
-    /// Every remark on the pull request, or `Ok(None)` when one could be missing. `tails` holds
-    /// review-thread replies past a thread's first page between reads.
     fn activity(
         &self,
         key: &PullRequestKey,
@@ -184,51 +163,29 @@ pub trait Forge: Send + Sync {
     ) -> Result<Option<Vec<PullRequestRemark>>, ForgeError>;
 }
 
-/// Why a host could not answer, in Tcode's terms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForgeError {
     pub kind: ForgeErrorKind,
-    /// The host's own description, which carries no request values.
     pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForgeErrorKind {
-    /// Turned off for this host in settings.
     HostDisabled,
-    /// No usable credential for the host: none saved or in the environment, and the host's CLI
-    /// that would supply one is missing or signed out.
     NoCredential,
-    /// The host refused the credential.
     Unauthorized,
-    /// Refused before any request while an earlier rate limit lasts.
-    Paused {
-        retry_at: SystemTime,
-    },
-    RateLimited {
-        retry_at: SystemTime,
-    },
+    Paused { retry_at: SystemTime },
+    RateLimited { retry_at: SystemTime },
     NotFound,
-    /// The host refused, in its own words.
-    Refused {
-        messages: Vec<String>,
-    },
-    /// No answer arrived, or none that could be read: a write may have been applied.
+    Refused { messages: Vec<String> },
     Uncertain,
     Deadline,
     TooLarge,
-    /// The host is of no kind Tcode knows, so nothing was asked of it.
     UnknownKind,
-    /// A read Tcode refuses before any request: an invalid revision, path or media URL.
     InvalidInput,
-    /// Media whose type is not an image, video or audio, or an image that does not decode.
     UnsupportedMedia,
-    /// The credentials Tcode saved could not be read, so nothing was sent.
     CredentialsUnreadable,
-    /// The host's CLI failed when asked for its login; the description is its own words.
-    CliFailed {
-        tool: String,
-    },
+    CliFailed { tool: String },
 }
 
 impl std::fmt::Display for ForgeError {
@@ -239,7 +196,6 @@ impl std::fmt::Display for ForgeError {
 impl std::error::Error for ForgeError {}
 
 impl ForgeError {
-    /// The problem a host's status names when its CLI failed to give a login.
     pub(crate) fn cli_problem(&self) -> Option<HostProblem> {
         match &self.kind {
             ForgeErrorKind::CliFailed { tool } => Some(HostProblem::CliFailed {
@@ -257,7 +213,6 @@ impl ForgeError {
         }
     }
 
-    /// When a rate limit or the pause after one ends.
     pub fn retry_at(&self) -> Option<SystemTime> {
         match self.kind {
             ForgeErrorKind::Paused { retry_at } | ForgeErrorKind::RateLimited { retry_at } => {
@@ -267,7 +222,6 @@ impl ForgeError {
         }
     }
 
-    /// Why a write was not sent, or why the host refused it.
     pub fn rejection(self) -> Rejection {
         match self.kind {
             ForgeErrorKind::HostDisabled => Rejection::HostDisabled,
@@ -288,9 +242,6 @@ impl ForgeError {
     }
 }
 
-/// A refusal whose body is not the JSON the host's API answers in, such as a proxy's error
-/// page, in the host's words: its text, cut after a thousand characters with an ellipsis so a
-/// page does not fill the notice. Nothing for an empty body.
 pub(crate) fn unparsed(body: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(body);
     let text = text.trim();
@@ -303,11 +254,8 @@ pub(crate) fn unparsed(body: &[u8]) -> Vec<String> {
     }]
 }
 
-/// Answers a host gave, each with when it was read.
 pub(crate) type Held<K, T> = Mutex<HashMap<K, (Instant, T)>>;
 
-/// `slot`'s answer while it is younger than `ttl`, else `read`'s, which is kept; with when
-/// the slot is next read afresh. Keeping one drops every answer older than `keep`.
 pub(crate) fn held<K: Eq + Hash, T: Clone>(
     held: &Held<K, T>,
     slot: K,
@@ -327,15 +275,77 @@ pub(crate) fn held<K: Eq + Hash, T: Clone>(
     Ok((answer, SystemTime::now() + ttl))
 }
 
-/// A repository-relative path as a URL's path: each segment percent-encoded.
+pub(crate) fn percent_encode(segment: &str) -> String {
+    segment
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn url_path(path: &str) -> String {
     path.split('/')
-        .map(crate::github::pull_request_reads::percent_encode)
+        .map(percent_encode)
         .collect::<Vec<_>>()
         .join("/")
 }
 
-/// A repository on a host, as pull request keys locate it.
+pub(crate) fn diff_files(diff: &str) -> Option<Vec<PullRequestFile>> {
+    let read = agent::file_changes_from_unified_diff(diff);
+    if !read.unread.is_empty() {
+        return None;
+    }
+    read.changes
+        .into_iter()
+        .map(|change| {
+            let section = change.diff.unwrap_or_default();
+            let mut previous_path = None;
+            let mut binary = false;
+            let mut hunks_at = None;
+            let mut offset = 0;
+            for raw in section.split_inclusive('\n') {
+                if raw.starts_with("@@") {
+                    hunks_at = Some(offset);
+                    break;
+                }
+                offset += raw.len();
+                let line = raw.trim_end_matches('\n');
+                if let Some(path) = line.strip_prefix("rename from ") {
+                    previous_path = Some(path.to_owned());
+                }
+                binary |= line.starts_with("Binary files ") || line == "GIT binary patch";
+            }
+            let hunks = hunks_at.map_or("", |at| &section[at..]);
+            let count = |sign: char| {
+                (!binary).then(|| {
+                    hunks
+                        .lines()
+                        .filter(|line| line.starts_with(sign) && !line.starts_with("@@"))
+                        .count() as u64
+                })
+            };
+            Some(PullRequestFile {
+                previous_path: previous_path.filter(|_| change.kind == FileChangeKind::Rename),
+                path: change.path,
+                kind: change.kind,
+                additions: count('+'),
+                deletions: count('-'),
+                patch: if binary {
+                    PullRequestPatch::Binary
+                } else {
+                    PullRequestPatch::Hunks(hunks.to_owned())
+                },
+                url: None,
+            })
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
     pub host: String,
@@ -350,27 +360,21 @@ impl Repository {
 #[derive(Debug, Clone)]
 pub struct Summary {
     pub snapshot: PullRequestSnapshot,
-    /// Absent on hosts where native membership cannot be read.
     pub stack_number: Option<Option<u64>>,
 }
 
-/// A pending comment's id and the revision its lines now read at, if they still do.
 pub type Moved = (u64, Option<String>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Anchoring {
     InDiff,
     OutsideDiff,
-    /// The pull request is at another head now.
     Moved,
 }
 
-/// What became of a stack merge's submission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeSubmission {
-    /// Answered at once, or refused before anything was sent.
     Done(Outcome),
-    /// The host works on operation `id`; `adopted` when it was already running.
     Following {
         id: String,
         adopted: bool,
@@ -378,14 +382,10 @@ pub enum MergeSubmission {
     },
 }
 
-/// A rebase of a native stack the host may start: its unmerged layers, bottom first, by number
-/// and branch, and the run that rebases and pushes them.
 pub struct StackRebase {
     pub layers: Vec<(u64, String)>,
     run: Run,
 }
-/// Rebases and pushes the layers until they end or the stop stops them, telling its argument
-/// each layer's step as it happens.
 type Run = Box<dyn FnOnce(&RebaseStop, &mut dyn FnMut(usize, StackRebaseStep)) -> Outcome + Send>;
 pub use crate::github::stack_rebase::Stop as RebaseStop;
 impl StackRebase {
@@ -401,8 +401,6 @@ impl StackRebase {
         }
     }
 
-    /// Runs the rebase until it ends or `stop` stops it, telling `progress` each layer's step,
-    /// and answers how it ended.
     pub fn run(
         self,
         stop: &RebaseStop,
@@ -412,15 +410,12 @@ impl StackRebase {
     }
 }
 
-/// Two parts, so a watch reads only what moved: `status` needs the detail read, `remarks` the
-/// far costlier activity read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fingerprint {
     pub status: String,
     pub remarks: String,
 }
 
-/// Replies past one review thread's first page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tail {
     pub(crate) count: u64,
@@ -428,8 +423,6 @@ pub struct Tail {
 }
 pub type Tails = HashMap<String, Tail>;
 
-/// Whether the host offers what `action` asks for. One the host lacks is refused before any
-/// request, so a stale client never reaches the host with it.
 fn offered(capabilities: &PullRequestCapabilities, action: &PullRequestAction) -> bool {
     match action {
         PullRequestAction::ReplyToThread { .. } => capabilities.reply,
@@ -449,8 +442,6 @@ fn offered(capabilities: &PullRequestCapabilities, action: &PullRequestAction) -
     }
 }
 
-/// A host of no kind Tcode knows: nothing is asked of it, and each read or write says that
-/// its kind is to be chosen in settings.
 struct Unknown;
 
 impl Unknown {
@@ -469,45 +460,7 @@ impl Forge for Unknown {
         &tcode_core::pull_request::UNKNOWN
     }
     fn capabilities(&self, _: &PullRequestKey) -> PullRequestCapabilities {
-        PullRequestCapabilities {
-            reply: false,
-            resolve: false,
-            reactions: false,
-            labels: false,
-            request_changes: false,
-            draft: false,
-            reopen: false,
-            auto_merge: false,
-            update_branch: false,
-            update_merge: false,
-            revert: false,
-            host_viewed_marks: false,
-            merge_message: false,
-        }
-    }
-    fn configure(&self, _: BTreeMap<String, HostSettings>) {}
-    fn credential_status(&self) -> BTreeMap<String, HostStatus> {
-        BTreeMap::new()
-    }
-    fn forget_credential(&self, _: &str) {}
-    fn check_token(&self, _: &str, _: &str, _: Option<&str>) -> TokenCheck {
-        TokenCheck::Unreachable { status: None }
-    }
-    fn identify(&self, _: &str) {}
-    fn pull_request_url(&self, _: &str) -> Option<(PullRequestKey, String)> {
-        None
-    }
-    fn checkout_repository(&self, _: &Checkout<'_>) -> Option<Repository> {
-        None
-    }
-    fn repository(&self, _: &str, _: &str) -> Option<Repository> {
-        None
-    }
-    fn url(&self, _: &PullRequestKey) -> Option<String> {
-        None
-    }
-    fn file_url(&self, _: &PullRequestKey, _: &str, _: &str) -> Option<String> {
-        None
+        PullRequestCapabilities::NONE
     }
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
         Err(Self::error(&key.host))
@@ -522,7 +475,6 @@ impl Forge for Unknown {
     ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
         Err(Self::error(&key.host))
     }
-    fn invalidate(&self, _: &PullRequestKey) {}
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
         Err(Self::error(&key.host))
     }
@@ -571,8 +523,16 @@ impl Forge for Unknown {
     }
 }
 
-/// Routes each key and host to the implementation of its kind: the kind settings give it, else
-/// the one its name says. A host of neither goes to [`Unknown`].
+macro_rules! delegate_by_key {
+    ($(fn $name:ident(&self, $key:ident: &PullRequestKey $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
+        $(
+            fn $name(&self, $key: &PullRequestKey $(, $arg: $ty)*) -> $ret {
+                self.host(&$key.host).$name($key $(, $arg)*)
+            }
+        )*
+    };
+}
+
 struct Hosts {
     store: SettingsStore,
     github: Arc<dyn Forge>,
@@ -603,7 +563,6 @@ impl Hosts {
         })
     }
 
-    /// Every kind's implementation, the one a host falls back to first.
     fn all(&self) -> [&dyn Forge; 5] {
         [
             self.github.as_ref(),
@@ -635,7 +594,6 @@ impl Hosts {
         }
     }
 
-    /// Whether `host`'s kind is served by `forge`.
     fn serves(&self, forge: &dyn Forge, host: &str) -> bool {
         self.kind(host)
             .is_some_and(|kind| std::ptr::addr_eq(self.of(kind), forge))
@@ -643,12 +601,23 @@ impl Hosts {
 }
 
 impl Forge for Hosts {
-    fn terms(&self, key: &PullRequestKey) -> &'static HostTerms {
-        self.host(&key.host).terms(key)
-    }
-
-    fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities {
-        self.host(&key.host).capabilities(key)
+    delegate_by_key! {
+        fn terms(&self, key: &PullRequestKey) -> &'static HostTerms;
+        fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities;
+        fn url(&self, key: &PullRequestKey) -> Option<String>;
+        fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String>;
+        fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError>;
+        fn stack(&self, key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError>;
+        fn invalidate(&self, key: &PullRequestKey) -> ();
+        fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError>;
+        fn set_viewed(&self, key: &PullRequestKey, paths: &[String], viewed: bool) -> Result<(), ForgeError>;
+        fn commentable(&self, key: &PullRequestKey, head: &str, path: &str, side: ReviewSide, lines: (u32, u32)) -> Result<Anchoring, ForgeError>;
+        fn reanchor(&self, key: &PullRequestKey, comments: &[PullRequestReviewDraftComment]) -> Result<(String, Vec<Moved>), ForgeError>;
+        fn merge_stack(&self, key: &PullRequestKey, stack: u64, heads: &[PullRequestStackHead], method: PullRequestMergeMethod) -> MergeSubmission;
+        fn merge_status(&self, key: &PullRequestKey, id: &str) -> Result<Option<Outcome>, ForgeError>;
+        fn plan_stack_rebase(&self, key: &PullRequestKey, stack: u64, heads: &[PullRequestStackHead]) -> Result<StackRebase, Rejection>;
+        fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError>;
+        fn activity(&self, key: &PullRequestKey, tails: &mut Tails) -> Result<Option<Vec<PullRequestRemark>>, ForgeError>;
     }
 
     fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
@@ -670,30 +639,22 @@ impl Forge for Hosts {
 
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
         let mut status = self.forgejo.credential_status();
-        // A host two kinds list, such as one a gh login and a glab login both name, stays the
-        // kind settings say.
-        for (host, gitlab) in self.gitlab.credential_status() {
-            if !status.contains_key(&host) || self.kind(&host) == Some(HostKind::Gitlab) {
-                status.insert(host, gitlab);
-            }
-        }
-        for (host, bitbucket) in self.bitbucket.credential_status() {
-            if !status.contains_key(&host) || self.kind(&host) == Some(HostKind::Bitbucket) {
-                status.insert(host, bitbucket);
-            }
-        }
-        for (host, azure) in self.azure.credential_status() {
-            if !status.contains_key(&host) || self.kind(&host) == Some(HostKind::Azure) {
-                status.insert(host, azure);
+        for (forge, kind) in [
+            (&self.gitlab, HostKind::Gitlab),
+            (&self.bitbucket, HostKind::Bitbucket),
+            (&self.azure, HostKind::Azure),
+        ] {
+            for (host, entry) in forge.credential_status() {
+                if !status.contains_key(&host) || self.kind(&host) == Some(kind) {
+                    status.insert(host, entry);
+                }
             }
         }
         for (host, github) in self.github.credential_status() {
-            // gh names only GitHub hosts, whatever their names say.
             if matches!(self.kind(&host), None | Some(HostKind::Github)) {
                 status.insert(host, github);
             }
         }
-        // Every kind reads its saved token from the one file.
         if let Some(error) = self.store.secrets_unreadable() {
             for found in status.values_mut() {
                 found.problem = Some(HostProblem::CredentialsUnreadable {
@@ -740,22 +701,6 @@ impl Forge for Hosts {
         self.host(host.trim()).repository(name, host)
     }
 
-    fn url(&self, key: &PullRequestKey) -> Option<String> {
-        self.host(&key.host).url(key)
-    }
-
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String> {
-        self.host(&key.host).file_url(key, revision, path)
-    }
-
-    fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
-        self.host(&key.host).summary(key)
-    }
-
-    fn stack(&self, key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
-        self.host(&key.host).stack(key)
-    }
-
     fn read(
         &self,
         key: &PullRequestKey,
@@ -774,23 +719,6 @@ impl Forge for Hosts {
             }
         }
         Ok((response, expires_at))
-    }
-
-    fn invalidate(&self, key: &PullRequestKey) {
-        self.host(&key.host).invalidate(key);
-    }
-
-    fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
-        self.host(&key.host).account(key)
-    }
-
-    fn set_viewed(
-        &self,
-        key: &PullRequestKey,
-        paths: &[String],
-        viewed: bool,
-    ) -> Result<(), ForgeError> {
-        self.host(&key.host).set_viewed(key, paths, viewed)
     }
 
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
@@ -818,49 +746,6 @@ impl Forge for Hosts {
         host.submit_review(key, verdict, head, body, comments)
     }
 
-    fn commentable(
-        &self,
-        key: &PullRequestKey,
-        head: &str,
-        path: &str,
-        side: ReviewSide,
-        lines: (u32, u32),
-    ) -> Result<Anchoring, ForgeError> {
-        self.host(&key.host)
-            .commentable(key, head, path, side, lines)
-    }
-
-    fn reanchor(
-        &self,
-        key: &PullRequestKey,
-        comments: &[PullRequestReviewDraftComment],
-    ) -> Result<(String, Vec<Moved>), ForgeError> {
-        self.host(&key.host).reanchor(key, comments)
-    }
-
-    fn merge_stack(
-        &self,
-        key: &PullRequestKey,
-        stack: u64,
-        heads: &[PullRequestStackHead],
-        method: PullRequestMergeMethod,
-    ) -> MergeSubmission {
-        self.host(&key.host).merge_stack(key, stack, heads, method)
-    }
-
-    fn merge_status(&self, key: &PullRequestKey, id: &str) -> Result<Option<Outcome>, ForgeError> {
-        self.host(&key.host).merge_status(key, id)
-    }
-
-    fn plan_stack_rebase(
-        &self,
-        key: &PullRequestKey,
-        stack: u64,
-        heads: &[PullRequestStackHead],
-    ) -> Result<StackRebase, Rejection> {
-        self.host(&key.host).plan_stack_rebase(key, stack, heads)
-    }
-
     fn fingerprints(
         &self,
         keys: &[PullRequestKey],
@@ -881,18 +766,6 @@ impl Forge for Hosts {
             }
         }
         answers
-    }
-
-    fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError> {
-        self.host(&key.host).watch_detail(key)
-    }
-
-    fn activity(
-        &self,
-        key: &PullRequestKey,
-        tails: &mut Tails,
-    ) -> Result<Option<Vec<PullRequestRemark>>, ForgeError> {
-        self.host(&key.host).activity(key, tails)
     }
 }
 
@@ -943,8 +816,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A host is served by the kind settings give it; otherwise its name decides, and a host
-    /// whose name says nothing is of no kind, which goes by its own name.
     #[test]
     fn each_host_goes_to_its_kinds_implementation() {
         let root = std::env::temp_dir().join(format!("tcode-hosts-{}", uuid::Uuid::new_v4()));
@@ -974,10 +845,7 @@ mod tests {
         assert_eq!(name("gitlab.acme.test"), "Forgejo");
         assert_eq!(name("code.acme.test:8443"), "GitLab");
         assert_eq!(name("bitbucket.org"), "Bitbucket");
-        // Bitbucket Data Center is not read as Bitbucket.
         assert_eq!(name("bitbucket.acme.test"), "");
-        // Each Azure DevOps organization is a host of its own, and an older visualstudio.com
-        // URL reads as the same one.
         assert_eq!(name("dev.azure.com/fabrikam"), "Azure DevOps");
         for url in [
             "https://dev.azure.com/Fabrikam/Web/_git/Web/pullrequest/7",
@@ -1015,7 +883,6 @@ mod tests {
                 .map(|(key, _)| key),
             Some(PullRequestKey::new("codeberg.org", "a/b", 2))
         );
-        // Nothing reads a URL on a host of no kind, whatever its path looks like.
         for url in [
             "https://git.example.com/a/b/pull/3",
             "https://git.example.com/a/b/pulls/3",

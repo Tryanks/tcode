@@ -1,12 +1,3 @@
-//! Whether the Wayland compositor blurs behind a `Blurred` window.
-//!
-//! gpui-fast-linux 0.1.13 makes a `Blurred` window transparent and asks for
-//! blur without saying whether the compositor applies it: through
-//! ext-background-effect whenever that global is advertised, whatever blur
-//! capability it reports, and through org_kde_kwin_blur only when it is not.
-//! This asks the compositor the same way. Remove it once GPUI reports whether
-//! blur took effect.
-
 use std::sync::OnceLock;
 
 use wayland_client::{
@@ -19,7 +10,6 @@ use wayland_protocols::ext::background_effect::v1::client::ext_background_effect
 };
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur_manager::OrgKdeKwinBlurManager;
 
-/// Decided once: the theme and every window must agree on it.
 pub(crate) fn available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(probe)

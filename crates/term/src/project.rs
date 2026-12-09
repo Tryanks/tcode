@@ -1,9 +1,3 @@
-//! Project a host [`TermSnapshot`] into the replicated wire types.
-//!
-//! This is the only place rio's grid representation is translated, so the
-//! runtime's live projection and the chat command panel's local rendering
-//! stay one implementation.
-
 use std::collections::HashMap;
 
 use rio_vt::{
@@ -22,7 +16,6 @@ use tcode_protocol::terminal::{
 
 use crate::TermSnapshot;
 
-/// Interns cell styles into one table per wire message.
 #[derive(Debug)]
 pub struct Projector {
     styles: Vec<TerminalStyle>,
@@ -40,7 +33,6 @@ impl Default for Projector {
 }
 
 impl Projector {
-    /// Project one visible row.
     pub fn visible_row(&mut self, snapshot: &TermSnapshot, row: usize) -> TerminalRow {
         match snapshot.visible_rows.get(row) {
             Some(row) => self.row(snapshot, row),
@@ -48,7 +40,6 @@ impl Projector {
         }
     }
 
-    /// Project one retained scrollback row (oldest first).
     pub fn history_row(&mut self, snapshot: &TermSnapshot, row: usize) -> TerminalRow {
         match snapshot.history_rows.get(row) {
             Some(row) => self.row(snapshot, row),
@@ -56,7 +47,6 @@ impl Projector {
         }
     }
 
-    /// Project every retained scrollback row carried by `snapshot`.
     pub fn history(&mut self, snapshot: &TermSnapshot) -> Vec<TerminalRow> {
         (0..snapshot.history_rows.len())
             .map(|row| self.history_row(snapshot, row))
@@ -80,7 +70,6 @@ impl Projector {
         for square in row.inner.iter().take(snapshot.cols) {
             cells.push(self.cell(snapshot, square));
         }
-        // Trailing defaults are implied; a reader pads back to `cols`.
         while cells
             .last()
             .is_some_and(|cell| *cell == TerminalCell::default())
@@ -97,8 +86,6 @@ impl Projector {
             width: match square.wide() {
                 Wide::Wide => CellWidth::Wide,
                 Wide::Spacer => CellWidth::Spacer,
-                // A leading spacer is end-of-line padding, not half of a wide
-                // character: it paints and hit-tests as an ordinary blank.
                 Wide::Narrow | Wide::LeadingSpacer => CellWidth::Narrow,
             },
             style,
@@ -110,8 +97,6 @@ impl Projector {
         if let Some(index) = self.index.get(&style) {
             return *index;
         }
-        // rio's own style table is u16-indexed, so this cannot realistically
-        // overflow; a saturating fallback would silently mis-style instead.
         let index = u16::try_from(self.styles.len()).unwrap_or(u16::MAX);
         self.styles.push(style);
         self.index.insert(style, index);
@@ -119,7 +104,6 @@ impl Projector {
     }
 }
 
-/// The cursor position within the host's visible screen.
 pub fn cursor(snapshot: &TermSnapshot) -> Option<TerminalCursor> {
     let (row, col) = snapshot.cursor?;
     Some(TerminalCursor {
@@ -207,7 +191,6 @@ fn cell_text(square: &Square, zero_width: &HashMap<u16, Vec<char>>) -> String {
         .and_then(|id| zero_width.get(&id))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    // A blank cell carries no text; the renderer paints its background only.
     if extras.is_empty() && matches!(base, '\0' | ' ') {
         return String::new();
     }
@@ -238,8 +221,6 @@ mod tests {
     use rio_vt::{ansi::KeyboardModes, crosswords::Mode, crosswords::style::StyleFlags};
     use tcode_protocol::terminal::{CellFlags, KeyboardModes as WireKeyboard, TerminalMode};
 
-    /// The wire carries rio's raw bits, so the two definitions must not drift.
-    /// Every flag a client acts on is listed by name here, not derived.
     #[test]
     fn projected_mode_keyboard_and_style_bits_match_the_wire() {
         for (rio, wire) in [
@@ -353,8 +334,6 @@ mod tests {
             row.cells[3].link.as_ref().map(|link| link.uri.as_str()),
             Some("https://example.com/target")
         );
-        // Trailing blanks are implied rather than transmitted, so the row ends
-        // at the last written cell.
         assert_eq!(row.cells.len(), 7);
         assert_eq!(row.cells[6].text, "k");
     }

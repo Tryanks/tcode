@@ -1,26 +1,17 @@
-//! Agent Client Protocol provider: any agent from the ACP registry.
-//!
-//! Registry-managed agents share this adapter; native providers retain their
-//! richer protocol-specific clients. The protocol machinery lives in
-//! [`crate::acp_session`]; this module is the registry's dialect: launching a
-//! registry recipe and the generic policies for agents tcode knows nothing
-//! more about.
-
 use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::acp_session::{
-    self, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe, is_auth_required,
-    prompt_status,
+    self, ConnectionExt as _, Dialect, Established, Launch, Setup, State, TurnEnd, describe,
+    is_auth_required, prompt_status,
 };
 use crate::{
-    AcpAgent, AcpCatalog, AcpLaunch, AgentError, AgentEvent, Attachment, LaunchEnv, ProviderKind,
-    ResumeCursor, SessionHandle, SessionOptions, SessionProcesses, TokenUsage,
+    AcpAgent, AcpCatalog, AcpLaunch, AgentError, AgentEvent, LaunchEnv, ProviderKind,
+    SessionHandle, SessionOptions, SessionProcesses,
 };
 
-/// Start (or resume) a session with an ACP agent.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     if opts.fork.is_some() {
         return Err(AgentError::Protocol(
@@ -35,54 +26,30 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     acp_session::start(ProviderKind::Acp, Registry { agent }, opts).await
 }
 
-/// What `agent` offers a new session, which it says only in `session/new`:
-/// `initialize`, then `session/new` with no MCP servers, then `session/close`
-/// when the agent can close sessions. The agent runs in a directory made for
-/// the probe and removed after it, so no project's own configuration (its
-/// hooks, its MCP servers) is loaded. An agent that needs signing in is not
-/// asked to: its interactive sign-in belongs to a thread the user starts.
-/// The processes it starts are held in `processes`, which stops them.
 pub async fn probe_catalog(
     agent: AcpAgent,
     extra_args: Vec<String>,
     launch_env: LaunchEnv,
     processes: &SessionProcesses,
 ) -> Result<AcpCatalog, AgentError> {
-    let cwd = std::env::temp_dir().join(format!("tcode-acp-probe-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cwd).map_err(|err| {
-        AgentError::Spawn(format!(
-            "could not make a directory to ask `{}` for its models: {err}",
-            agent.name
-        ))
-    })?;
-    let opts = SessionOptions {
-        cwd: cwd.clone(),
-        model: None,
-        resume: None,
-        fork: None,
-        binary_path: None,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
-        launch_env,
-        extra_args,
-        acp: Some(agent.clone()),
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
-    let session_cwd = cwd.clone();
-    let probed = acp_session::query(
+    let mut opts = SessionOptions::for_query(PathBuf::new(), None, launch_env, processes.clone());
+    opts.extra_args = extra_args;
+    opts.acp = Some(agent.clone());
+    let error = format!(
+        "could not make a directory to ask `{}` for its models",
+        agent.name
+    );
+    acp_session::probe_in_temp_dir(
+        "tcode-acp-probe",
+        &error,
         ProviderKind::Acp,
         Registry {
             agent: agent.clone(),
         },
         opts,
-        async move |connection, init| {
+        async move |connection, init, cwd| {
             let new = connection
-                .send_request(acp::NewSessionRequest::new(session_cwd))
-                .block_task()
+                .call(acp::NewSessionRequest::new(cwd.to_path_buf()))
                 .await
                 .map_err(|err| {
                     if is_auth_required(&err) {
@@ -95,18 +62,13 @@ pub async fn probe_catalog(
                         ))
                     }
                 })?;
-            if init.agent_capabilities.session_capabilities.close.is_some()
-                && let Err(err) = connection
-                    .send_request(acp::CloseSessionRequest::new(new.session_id.clone()))
-                    .block_task()
-                    .await
-            {
-                log::debug!(
-                    "acp[{}]: session/close after the probe failed: {}",
-                    agent.id,
-                    describe(&err)
-                );
-            }
+            acp_session::close_if_supported(
+                connection,
+                init,
+                &new.session_id,
+                &format!("acp[{}]", agent.id),
+            )
+            .await;
             Ok(acp_session::catalog(
                 ProviderKind::Acp,
                 new.modes.as_ref(),
@@ -114,16 +76,9 @@ pub async fn probe_catalog(
             ))
         },
     )
-    .await;
-    // The agent is gone by now: `query` waits for it, or stopped it.
-    if let Err(err) = crate::process::unblock(move || std::fs::remove_dir_all(&cwd)).await {
-        log::warn!("could not remove the ACP probe's directory: {err}");
-    }
-    probed
+    .await
 }
 
-/// An agent from the registry (or a custom command), driven by the generic
-/// ACP policies.
 struct Registry {
     agent: AcpAgent,
 }
@@ -151,41 +106,22 @@ impl Dialect for Registry {
 
     async fn establish(&self, setup: &Setup<'_>) -> Result<Established, AgentError> {
         let agent = &self.agent;
-        let opts = setup.opts;
         let mcp_servers = setup.mcp_servers().await;
-        let resumed = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.0.get("acp_session_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-
-        let mut loaded_session = None;
-        if let Some(session_id) = resumed {
-            // Tcode's own log is the history and the UI has already folded
-            // it, so the session is only made live again: what a
-            // `session/load` replays is swallowed (see `session_update`).
-            let session_id = acp::SessionId::new(session_id);
-            match setup.reattach(&session_id, &mcp_servers, None).await {
-                Some(Ok((modes, config_options))) => {
-                    loaded_session = Some((session_id, modes, config_options));
-                }
-                Some(Err(err)) => {
-                    log::warn!(
-                        "acp[{}]: the session could not be resumed ({}); starting a fresh session",
-                        agent.id,
-                        describe(&err)
-                    );
-                    setup
-                        .warn(format!(
-                            "{} could not resume the previous conversation; starting a new one",
-                            agent.name
-                        ))
-                        .await;
-                }
-                None => {}
-            }
-        }
+        let loaded_session = if let Some(session_id) = setup.resume_id(&["acp_session_id"]) {
+            let sid = acp::SessionId::new(session_id);
+            let reattached = setup.reattach(&sid, &mcp_servers, None).await;
+            setup
+                .finish_reattach(sid, reattached, &format!("acp[{}]", agent.id), || {
+                    format!(
+                        "{} could not resume the previous conversation; starting a new one",
+                        agent.name
+                    )
+                })
+                .await
+                .0
+        } else {
+            None
+        };
         let (session_id, modes, config_options) = match loaded_session {
             Some(session) => session,
             None => {
@@ -193,27 +129,18 @@ impl Dialect for Registry {
                 (new.session_id, new.modes, new.config_options)
             }
         };
-        setup.adopt(modes.as_ref(), config_options.as_deref());
-        let mut config_options = config_options.unwrap_or_default();
-        if let Some(model) = &opts.model
-            && let Some(selected) = setup
-                .select_model(&session_id, model, &config_options)
-                .await
-        {
-            config_options = selected;
-        }
-        setup
-            .restore_options(&session_id, modes.as_ref(), &config_options)
-            .await;
-
-        Ok(Established {
-            resume: ResumeCursor(json!({
-                "acp_session_id": session_id.0.to_string(),
-                "acp_agent_id": agent.id,
-            })),
-            session_id,
-            anew: false,
-        })
+        Ok(setup
+            .finish_establish(
+                session_id.clone(),
+                modes,
+                config_options,
+                json!({
+                    "acp_session_id": session_id.0.to_string(),
+                    "acp_agent_id": agent.id,
+                }),
+                false,
+            )
+            .await)
     }
 
     fn session_update(
@@ -221,9 +148,6 @@ impl Dialect for Registry {
         state: &mut State,
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent> {
-        // While `session/load` replays the conversation we already have on disk,
-        // swallow everything: our JSONL log is the source of truth and the
-        // timeline was folded from it before the process even started.
         if state.loading() {
             return Vec::new();
         }
@@ -236,52 +160,18 @@ impl Dialect for Registry {
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
     ) -> TurnEnd {
         let (status, message) = prompt_status(&result);
-        // The prompt result counts the session's tokens; how much of the
-        // window is in use is only ever what the last `usage_update` said.
-        let context = state.usage();
-        let usage = result
-            .ok()
-            .and_then(|response| response.usage)
-            .map(|usage| TokenUsage {
-                freshness: crate::ContextFreshness::Current,
-                total_processed_tokens: Some(usage.total_tokens),
-                input_tokens: Some(usage.input_tokens),
-                cached_input_tokens: usage.cached_read_tokens,
-                output_tokens: Some(usage.output_tokens),
-                used_tokens: context.and_then(|context| context.used_tokens),
-                context_window: context.and_then(|context| context.context_window),
-                cost_usd: context.and_then(|context| context.cost_usd),
-                ..TokenUsage::default()
-            })
-            .or(context);
         TurnEnd {
             status,
             message,
-            usage,
+            usage: acp_session::merge_prompt_usage(state, result.as_ref().ok(), true),
         }
     }
 
-    async fn steer(
-        &self,
-        _session: &Session,
-        _session_id: &acp::SessionId,
-        _request_id: String,
-        _text: String,
-        _attachments: Vec<Attachment>,
-    ) {
-    }
-
-    /// The model picker lists the agent's models ([`probe_catalog`]), so its
-    /// model option is the thread's model rather than one of its options.
     fn owned_config_options(&self) -> &'static [&'static str] {
         &[acp_session::MODEL_OPTION_ID]
     }
 }
 
-/// The resolved command line for a launch recipe.
-///
-/// `Npx` becomes `npm exec --yes -- <package> <args…>` (the registry's own
-/// contract); `Binary` / `Custom` run as given.
 fn launch_command(launch: &AcpLaunch) -> Result<(PathBuf, Vec<String>), AgentError> {
     match launch {
         AcpLaunch::Npx { package, args, .. } => {
@@ -311,13 +201,9 @@ async fn new_session(
     let (connection, opts, init) = (setup.connection, setup.opts, setup.init);
     let request =
         || acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers.to_vec());
-    match connection.send_request(request()).block_task().await {
+    match connection.call(request()).await {
         Ok(response) => Ok(response),
         Err(err) if is_auth_required(&err) => {
-            // The agent wants credentials. Try its own `authenticate` once:
-            // Gemini's is a browser sign-in, which runs for as long as the
-            // user takes, or until they stop the thread's start. On failure we
-            // surface a clear error naming the methods the agent offers.
             let Some(method) = preferred_auth_method(&init.auth_methods) else {
                 return Err(AgentError::Provider(auth_hint(agent, init)));
             };
@@ -330,8 +216,7 @@ async fn new_session(
                 method_id.0
             );
             if let Err(err) = connection
-                .send_request(acp::AuthenticateRequest::new(method_id.clone()))
-                .block_task()
+                .call(acp::AuthenticateRequest::new(method_id.clone()))
                 .await
             {
                 return Err(AgentError::Provider(format!(
@@ -341,21 +226,17 @@ async fn new_session(
                     describe(&err)
                 )));
             }
-            connection
-                .send_request(request())
-                .block_task()
-                .await
-                .map_err(|err| {
-                    if is_auth_required(&err) {
-                        AgentError::Provider(auth_hint(agent, init))
-                    } else {
-                        AgentError::Protocol(format!(
-                            "`{}` could not start a session: {}",
-                            agent.name,
-                            describe(&err)
-                        ))
-                    }
-                })
+            connection.call(request()).await.map_err(|err| {
+                if is_auth_required(&err) {
+                    AgentError::Provider(auth_hint(agent, init))
+                } else {
+                    AgentError::Protocol(format!(
+                        "`{}` could not start a session: {}",
+                        agent.name,
+                        describe(&err)
+                    ))
+                }
+            })
         }
         Err(err) => Err(AgentError::Protocol(format!(
             "`{}` could not start a session: {}",
@@ -365,9 +246,6 @@ async fn new_session(
     }
 }
 
-/// Which auth method to drive over the protocol: the first the agent
-/// handles itself. A `terminal` method is the agent's own interactive program
-/// and is never passed to `authenticate`.
 fn preferred_auth_method(methods: &[acp::AuthMethod]) -> Option<acp::AuthMethod> {
     methods
         .iter()
@@ -382,7 +260,6 @@ fn auth_method_id(method: &acp::AuthMethod) -> Option<acp::AuthMethodId> {
     }
 }
 
-/// The message shown when an agent demands credentials we cannot supply.
 fn auth_hint(agent: &AcpAgent, init: &acp::InitializeResponse) -> String {
     let methods: Vec<String> = init
         .auth_methods
@@ -404,11 +281,6 @@ fn auth_hint(agent: &AcpAgent, init: &acp::InitializeResponse) -> String {
 mod tests {
     use super::*;
 
-    /// ACP's `session/prompt` result counts tokens (`PromptResponse.usage`,
-    /// unstable `end_turn_token_usage`); how much of the window is in use is
-    /// `usage_update`'s `used` and `size` (agent-client-protocol-schema 1.18.0,
-    /// `v1/agent.rs` `Usage`, `v1/client.rs` `UsageUpdate`). The turn's usage
-    /// replaces the session's, so it carries the window on.
     #[test]
     fn a_turn_end_keeps_the_window_the_last_usage_update_reported() {
         let registry = Registry {

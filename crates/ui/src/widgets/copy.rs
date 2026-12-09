@@ -1,17 +1,7 @@
-//! The copy affordance every surface shares: a ghost icon button that shows a
-//! check for two seconds after it fired, and the per-entity record of which
-//! button that was.
-
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{App, ClickEvent, Context, SharedString, Styled as _, Task, Window};
-
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    widgets::button::{Button, ButtonVariants as _},
-};
+use gpui::{ClickEvent, Task};
 
 pub(crate) fn action_button(
     id: impl Into<SharedString>,
@@ -20,9 +10,8 @@ pub(crate) fn action_button(
     cx: &App,
 ) -> Button {
     Button::new(id.into())
-        .ghost()
-        .small()
-        .icon(Icon::new(icon).text_color(cx.theme().muted_foreground))
+        .ghost_sm()
+        .icon(Icon::new(icon).muted_fg(cx))
         .tooltip(label.into())
 }
 
@@ -34,16 +23,16 @@ pub(crate) fn copy_button(
     cx: &App,
 ) -> Button {
     action_button(
-        SharedString::from(format!("copy-{key}")),
+        ss!("copy-{key}"),
         if copied {
             IconName::Check
         } else {
             IconName::Copy
         },
         if copied {
-            crate::tr!("chat.copied").into_owned()
+            tr_s!("chat.copied")
         } else {
-            crate::tr!("chat.copy").into_owned()
+            tr_s!("chat.copy")
         },
         cx,
     )
@@ -51,8 +40,6 @@ pub(crate) fn copy_button(
     .on_click(on_copy)
 }
 
-/// Which copy button of an entity is showing its confirmation, by the key the
-/// button was built with; it clears itself two seconds after the copy.
 #[derive(Default)]
 pub(crate) struct CopiedMark {
     key: Option<String>,
@@ -64,7 +51,6 @@ impl CopiedMark {
         self.key.as_deref() == Some(key)
     }
 
-    /// `slot` reaches this mark inside `T` again when the reset fires.
     pub(crate) fn mark<T: 'static>(
         &mut self,
         key: String,
@@ -72,15 +58,12 @@ impl CopiedMark {
         cx: &mut Context<T>,
     ) {
         self.key = Some(key.clone());
-        self._reset = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
-            let _ = this.update(cx, |this, cx| {
-                let mark = slot(this);
-                if mark.key.as_deref() == Some(key.as_str()) {
-                    mark.key = None;
-                    cx.notify();
-                }
-            });
+        self._reset = Some(cx.spawn_after(Duration::from_secs(2), move |this, cx| {
+            let mark = slot(this);
+            if mark.key.as_deref() == Some(key.as_str()) {
+                mark.key = None;
+                cx.notify();
+            }
         }));
         cx.notify();
     }

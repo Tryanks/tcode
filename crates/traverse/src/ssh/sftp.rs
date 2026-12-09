@@ -1,6 +1,3 @@
-//! The `sftp` subsystem: the machine user's files as OpenSSH's sftp-server
-//! serves them, relative paths starting from the home directory. On Windows
-//! a path reads `/C:/Users/...`, as Win32-OpenSSH writes it.
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -23,13 +20,10 @@ pub(super) struct Sftp {
     next_handle: u64,
 }
 
-/// Directory entries one `readdir` answer holds at most, as OpenSSH's
-/// sftp-server sends them, so an answer stays within any client's packet.
 const ENTRIES_PER_READ: usize = 100;
 
 enum Open {
     File(tokio::fs::File),
-    /// `entries` is `None` until the first `readdir` reads the directory.
     Dir {
         path: PathBuf,
         entries: Option<std::collections::VecDeque<File>>,
@@ -72,7 +66,6 @@ impl Sftp {
     }
 }
 
-/// `path` without `.` and `..`, which never climbs above its root.
 fn normalize(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for component in path.components() {
@@ -89,7 +82,6 @@ fn normalize(path: &Path) -> PathBuf {
     normal
 }
 
-/// A name as the machine has it: its bytes on Unix, where it need not be UTF-8.
 fn name(name: OsString) -> SftpString {
     #[cfg(unix)]
     {
@@ -130,8 +122,16 @@ fn ok(id: u32) -> Status {
     }
 }
 
-/// Apply what `attrs` sets to `path`. Owners are left alone, as a user's
-/// sftp-server cannot change them either.
+fn file_times(attrs: &FileAttributes) -> Option<std::fs::FileTimes> {
+    let (atime, mtime) = (attrs.atime?, attrs.mtime?);
+    let at = |s: u32| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s.into());
+    Some(
+        std::fs::FileTimes::new()
+            .set_accessed(at(atime))
+            .set_modified(at(mtime)),
+    )
+}
+
 async fn apply(path: &Path, attrs: &FileAttributes) -> io::Result<()> {
     if let Some(size) = attrs.size {
         tokio::fs::OpenOptions::new()
@@ -146,13 +146,8 @@ async fn apply(path: &Path, attrs: &FileAttributes) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt as _;
         tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777)).await?;
     }
-    if let (Some(atime), Some(mtime)) = (attrs.atime, attrs.mtime) {
+    if let Some(times) = file_times(attrs) {
         let path = path.to_path_buf();
-        let at =
-            |seconds: u32| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds.into());
-        let times = std::fs::FileTimes::new()
-            .set_accessed(at(atime))
-            .set_modified(at(mtime));
         tokio::task::spawn_blocking(move || {
             std::fs::OpenOptions::new()
                 .write(true)
@@ -261,23 +256,11 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
-        let metadata = tokio::fs::symlink_metadata(self.local(&path))
-            .await
-            .map_err(failure)?;
-        Ok(Attrs {
-            id,
-            attrs: FileAttributes::from(&metadata),
-        })
+        attrs_reply(id, tokio::fs::symlink_metadata(self.local(&path)).await)
     }
 
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
-        let metadata = tokio::fs::metadata(self.local(&path))
-            .await
-            .map_err(failure)?;
-        Ok(Attrs {
-            id,
-            attrs: FileAttributes::from(&metadata),
-        })
+        attrs_reply(id, tokio::fs::metadata(self.local(&path)).await)
     }
 
     async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
@@ -285,12 +268,8 @@ impl russh_sftp::server::Handler for Sftp {
             Some(Open::File(file)) => file.metadata().await,
             Some(Open::Dir { path, .. }) => tokio::fs::metadata(path).await,
             None => return Err(StatusCode::Failure.with_message("no such handle")),
-        }
-        .map_err(failure)?;
-        Ok(Attrs {
-            id,
-            attrs: FileAttributes::from(&metadata),
-        })
+        };
+        attrs_reply(id, metadata)
     }
 
     async fn setstat(
@@ -320,13 +299,7 @@ impl russh_sftp::server::Handler for Sftp {
                 .await
                 .map_err(failure)?;
         }
-        if let (Some(atime), Some(mtime)) = (attrs.atime, attrs.mtime) {
-            let at = |seconds: u32| {
-                std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds.into())
-            };
-            let times = std::fs::FileTimes::new()
-                .set_accessed(at(atime))
-                .set_modified(at(mtime));
+        if let Some(times) = file_times(&attrs) {
             let std_file = file.try_clone().await.map_err(failure)?.into_std().await;
             tokio::task::spawn_blocking(move || std_file.set_times(times))
                 .await
@@ -442,4 +415,12 @@ impl russh_sftp::server::Handler for Sftp {
             files: vec![File::dummy(name(target.into_os_string()))],
         })
     }
+}
+
+fn attrs_reply(id: u32, res: io::Result<std::fs::Metadata>) -> Result<Attrs, StatusReply> {
+    res.map(|metadata| Attrs {
+        id,
+        attrs: FileAttributes::from(&metadata),
+    })
+    .map_err(failure)
 }

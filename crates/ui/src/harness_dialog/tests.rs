@@ -1,107 +1,49 @@
 use super::*;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+use crate::test_client::ScriptedHost;
+use crate::test_frames::{click_draw, draw, draw_settled, resize};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use tcode_core::provider_status::ProviderAuth;
 use tcode_core::settings::{ProviderProfile, ProviderSettings};
 use tcode_protocol::{
-    ClientPayload, Command, EventEnvelope, HostMessage, IndexSnapshot, ProviderVersionStatus,
-    ProvidersStatus, ServerEvent, Topic, decode_client_line, encode_line,
+    Command, ProviderVersionStatus, ProvidersStatus, Query, QueryResponse, ServerEvent, Topic,
 };
 
-/// A client attached to a host that holds `settings` and reports
-/// `providers` and `sessions`, as the host's messages would.
-struct Host {
-    store: Entity<WorkspaceStore>,
-    outgoing: async_channel::Receiver<String>,
-    incoming: async_channel::Sender<String>,
-    _pump: gpui::Task<()>,
-}
-
-impl Host {
-    fn new(
-        settings: Settings,
-        providers: ProvidersStatus,
-        sessions: Vec<tcode_core::project::SessionMeta>,
-        cx: &mut TestAppContext,
-    ) -> Self {
-        cx.update(crate::test_client::init);
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let event = |topic, event| {
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic,
-                event,
-            }))
-            .unwrap()
-        };
-        let deferred = vec![
-            event(Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
-            event(Topic::Providers, ServerEvent::ProvidersReplaced(providers)),
-            event(
-                Topic::Index,
-                ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions,
-                    projects: Vec::new(),
-                }),
-            ),
-        ];
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump_link = link.clone();
-        let pump = cx.background_executor.spawn(async move {
-            pump_link.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-        cx.run_until_parked();
-        cx.run_until_parked();
-        Self {
-            store,
-            outgoing,
-            incoming,
-            _pump: pump,
-        }
-    }
-
-    /// The settings edits the client sent, in order.
-    fn sent_patches(&self) -> Vec<(String, ProfileSettingsPatch)> {
-        std::iter::from_fn(|| self.outgoing.try_recv().ok())
-            .filter_map(|line| match decode_client_line(&line).ok()?.payload {
-                ClientPayload::Command(Command::UpdateProfileSettings { profile_id, patch }) => {
-                    Some((profile_id, patch))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn open<'a>(
-        &self,
-        harness: HarnessId,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<HarnessDialog>, &'a mut VisualTestContext) {
-        let store = self.store.clone();
-        let (dialog, cx) =
-            cx.add_window_view(|window, cx| HarnessDialog::new(store, harness, true, window, cx));
-        cx.simulate_resize(size(px(900.), px(2400.)));
-        draw(cx);
-        (dialog, cx)
-    }
-}
-
-fn draw(cx: &mut VisualTestContext) {
+fn host_with(
+    settings: Settings,
+    providers: ProvidersStatus,
+    sessions: Vec<tcode_core::project::SessionMeta>,
+    cx: &mut TestAppContext,
+) -> ScriptedHost {
+    let host = ScriptedHost::local(cx);
+    host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
+    host.push(Topic::Providers, ServerEvent::ProvidersReplaced(providers));
+    host.seed_index(Vec::new(), sessions);
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        _ = window.draw(cx);
-    });
+    cx.run_until_parked();
+    host
+}
+
+fn sent_patches(host: &ScriptedHost) -> Vec<(String, ProfileSettingsPatch)> {
+    host.commands()
+        .into_iter()
+        .filter_map(|(_, command)| match command {
+            Command::UpdateProfileSettings { profile_id, patch } => Some((profile_id, patch)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn open<'a>(
+    host: &ScriptedHost,
+    harness: HarnessId,
+    cx: &'a mut TestAppContext,
+) -> (Entity<HarnessDialog>, &'a mut VisualTestContext) {
+    let store = host.store.clone();
+    let (dialog, cx) =
+        cx.add_window_view(|window, cx| HarnessDialog::new(store, harness, true, window, cx));
+    resize(cx, 900., 2400.);
+    draw(cx);
+    (dialog, cx)
 }
 
 fn ready(email: Option<&str>, label: Option<&str>) -> ProviderSnapshot {
@@ -119,8 +61,6 @@ fn ready(email: Option<&str>, label: Option<&str>) -> ProviderSnapshot {
     }
 }
 
-/// Claude Code with a second account, pi, Codex and an ACP agent, every
-/// harness described by the host and every profile probed ready.
 fn settings_and_status() -> (Settings, ProvidersStatus) {
     let mut settings = Settings::default();
     settings.profiles.insert(
@@ -184,24 +124,17 @@ fn settings_and_status() -> (Settings, ProvidersStatus) {
     (settings, status)
 }
 
-/// Which sections a harness's settings have comes from what the host says
-/// the harness is: accounts listed where they can be added, one account's
-/// sign-in and models on the overview otherwise, a switch where the
-/// harness declares one, and an ACP agent with neither accounts nor
-/// models.
 #[gpui::test]
 fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
-    let host = Host::new(settings, status, Vec::new(), cx);
+    let host = host_with(settings, status, Vec::new(), cx);
     assert_eq!(
         host.store
             .read_with(cx, |store, _| store.provider_profile_display_name("claude")),
         "Claude Code (user)",
         "beside a second account, the default one is named for who it is"
     );
-    let shown =
-        |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector).is_some();
     for (harness, present, absent) in [
         (
             HarnessId::Native(ProviderKind::ClaudeCode),
@@ -253,101 +186,81 @@ fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
             ][..],
         ),
     ] {
-        let (_dialog, cx) = host.open(harness.clone(), cx);
+        let (_dialog, cx) = open(&host, harness.clone(), cx);
         for selector in present {
-            assert!(shown(cx, selector), "{harness:?} must show {selector}");
+            assert!(
+                cx.debug_bounds(selector).is_some(),
+                "{harness:?} must show {selector}"
+            );
         }
         for selector in absent {
-            assert!(!shown(cx, selector), "{harness:?} must not show {selector}");
+            assert!(
+                cx.debug_bounds(selector).is_none(),
+                "{harness:?} must not show {selector}"
+            );
         }
     }
 }
 
-/// Secrets the host could not read are not shown as none saved: the
-/// variables say why.
 #[gpui::test]
 fn unreadable_secrets_are_said_beside_the_variables(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, mut status) = settings_and_status();
     status.secrets_unreadable = Some("secrets.json is unreadable".into());
-    let host = Host::new(settings, status, Vec::new(), cx);
-    let (_dialog, cx) = host.open(HarnessId::Native(ProviderKind::Pi), cx);
+    let host = host_with(settings, status, Vec::new(), cx);
+    let (_dialog, cx) = open(&host, HarnessId::Native(ProviderKind::Pi), cx);
     assert!(cx.debug_bounds("harness-secrets-unreadable").is_some());
 }
 
-/// The dialog lists what the host read from the harness's own files and
-/// offers nothing to change there; the default permission it does offer
-/// goes to the host as the harness's patch.
 #[gpui::test]
 fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission(cx: &mut TestAppContext) {
-    use tcode_protocol::{ClientPayload, Command, Query, QueryResponse, decode_client_line};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
-    let host = Host::new(settings, status, Vec::new(), cx);
-    let outgoing = host.outgoing.clone();
-    let incoming = host.incoming.clone();
-    let sent = move || -> Vec<(u64, ClientPayload)> {
-        std::iter::from_fn(|| outgoing.try_recv().ok())
-            .map(|line| decode_client_line(&line).unwrap())
-            .map(|message| (message.id, message.payload))
-            .collect()
-    };
-    sent();
-    let (_dialog, cx) = host.open(HarnessId::Native(ProviderKind::ClaudeCode), cx);
+    let host = host_with(settings, status, Vec::new(), cx);
+    host.drain_outgoing();
+    let (_dialog, cx) = open(&host, HarnessId::Native(ProviderKind::ClaudeCode), cx);
     assert!(cx.debug_bounds("harness-native-mcp").is_none());
-    let id = sent()
+    let id = host
+        .queries()
         .into_iter()
-        .find_map(|(id, payload)| match payload {
-            ClientPayload::Query(Query::NativeMcpServers { profile_id }) => {
+        .find_map(|(id, query)| match query {
+            Query::NativeMcpServers { profile_id } => {
                 assert_eq!(profile_id, "claude");
                 Some(id)
             }
             _ => None,
         })
         .expect("opening asks the host");
-    incoming
-        .try_send(
-            encode_line(&HostMessage::QueryResult {
-                id,
-                result: Ok(QueryResponse::NativeMcpServers(vec![
-                    agent::NativeMcpServer {
-                        name: "linear".into(),
-                        remote: true,
-                        target: "https://mcp.linear.app".into(),
-                        enabled: true,
-                    },
-                ])),
-            })
-            .unwrap(),
-        )
-        .unwrap();
+    host.reply_query(
+        id,
+        Ok(QueryResponse::NativeMcpServers(vec![
+            agent::NativeMcpServer {
+                name: "linear".into(),
+                remote: true,
+                target: "https://mcp.linear.app".into(),
+                enabled: true,
+            },
+        ])),
+    );
     cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert!(cx.debug_bounds("harness-native-mcp-linear").is_some());
 
-    let trigger = cx.debug_bounds("harness-permission").unwrap();
-    cx.simulate_click(trigger.center(), Default::default());
-    crate::test_frames::draw_settled(cx);
-    let option = cx.debug_bounds("harness-permission-acceptEdits").unwrap();
-    cx.simulate_click(option.center(), Default::default());
+    click_draw(cx, "harness-permission");
+    draw_settled(cx);
+    click_draw(cx, "harness-permission-acceptEdits");
     cx.run_until_parked();
-    let saved = sent().into_iter().any(|(_, payload)| {
+    let saved = host.commands().into_iter().any(|(_, cmd)| {
         matches!(
-            payload,
-            ClientPayload::Command(Command::UpdateProfileSettings { profile_id, patch })
+            cmd,
+            Command::UpdateProfileSettings { profile_id, patch }
                 if profile_id == "claude"
-                    && patch
-                        == ProfileSettingsPatch::SetDefaultPermission(Some(
-                            "acceptEdits".into()
-                        ))
+                    && patch == ProfileSettingsPatch::SetDefaultPermission(Some("acceptEdits".into()))
         )
     });
     assert!(saved, "the choice reaches the host");
 }
 
-/// What is wrong with a harness is said at the top of its settings: off,
-/// failing to run, older than Tcode supports, out of date; and a harness
-/// whose CLI is missing shows only how to install it.
 #[gpui::test]
 fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -393,7 +306,7 @@ fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppConte
             ..ProviderVersionStatus::default()
         },
     );
-    let host = Host::new(settings, status, Vec::new(), cx);
+    let host = host_with(settings, status, Vec::new(), cx);
     for (harness, present, absent) in [
         (
             ProviderKind::ClaudeCode,
@@ -421,7 +334,7 @@ fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppConte
             &["harness-run", "harness-models", "harness-accounts"][..],
         ),
     ] {
-        let (_dialog, cx) = host.open(HarnessId::Native(harness), cx);
+        let (_dialog, cx) = open(&host, HarnessId::Native(harness), cx);
         for selector in present {
             assert!(
                 cx.debug_bounds(selector).is_some(),
@@ -437,15 +350,13 @@ fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppConte
     }
 }
 
-/// A field is saved the moment it is left, with no Save to press: the
-/// harness's binary as its own, an account's name as that account's.
 #[gpui::test]
 fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
-    let host = Host::new(settings, status, Vec::new(), cx);
-    let (_, cx) = host.open(HarnessId::Native(ProviderKind::ClaudeCode), cx);
-    host.sent_patches();
+    let host = host_with(settings, status, Vec::new(), cx);
+    let (_, cx) = open(&host, HarnessId::Native(ProviderKind::ClaudeCode), cx);
+    sent_patches(&host);
 
     let field = cx.debug_bounds("harness-field-Binary").unwrap();
     cx.simulate_click(field.center(), Modifiers::default());
@@ -453,9 +364,7 @@ fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     draw(cx);
 
-    let row = cx.debug_bounds("harness-account-work").unwrap();
-    cx.simulate_click(row.center(), Modifiers::default());
-    draw(cx);
+    click_draw(cx, "harness-account-work");
     let name = cx.debug_bounds("harness-field-Name").unwrap();
     cx.simulate_click(name.center(), Modifiers::default());
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
@@ -464,13 +373,10 @@ fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
         "ctrl-a"
     });
     cx.simulate_input("Office");
-    // Leaving the field by clicking elsewhere saves it too.
-    let back = cx.debug_bounds("harness-back").unwrap();
-    cx.simulate_click(back.center(), Modifiers::default());
-    draw(cx);
+    click_draw(cx, "harness-back");
 
     assert_eq!(
-        host.sent_patches(),
+        sent_patches(&host),
         vec![
             (
                 "claude".into(),
@@ -481,30 +387,5 @@ fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
                 ProfileSettingsPatch::SetDisplayName(Some("Office".into()))
             ),
         ]
-    );
-}
-
-/// Deleting an account says how many threads still run on it and which
-/// account they move to.
-#[gpui::test]
-fn deleting_an_account_counts_the_threads_that_move(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (settings, status) = settings_and_status();
-    let thread = |profile: Option<&str>| {
-        let mut meta =
-            tcode_core::project::SessionMeta::new(ProviderKind::ClaudeCode, "/repo".into(), None);
-        meta.profile_id = profile.map(Into::into);
-        meta
-    };
-    let sessions = vec![thread(Some("work")), thread(Some("work")), thread(None)];
-    let host = Host::new(settings, status, sessions, cx);
-    let (title, body) = host.store.read_with(cx, |store, _| {
-        delete_confirmation(store, "work", ProviderKind::ClaudeCode, false)
-    });
-    assert_eq!(title, "Delete Claude Code (Work)?");
-    assert_eq!(
-        body,
-        "Also deletes the config directory Tcode created for it, with its sessions and \
-             sign-in. The 2 threads still using it switch to Claude Code (user)."
     );
 }

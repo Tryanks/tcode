@@ -1,50 +1,29 @@
-//! The card an agent or a thread stands as in the flow of the thread that
-//! started it: what it was asked to do, who runs it and how it stands. A
-//! press opens it where its work is: an agent beside its lead, as its row
-//! in the Agents panel does, a thread of its own in its own place.
-
+use crate::ui_prelude::*;
 use agent::{ItemStatus, ProviderKind};
-use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::h_flex;
+use gpui::Role;
 use tcode_core::session::TimelineEntry;
 use tcode_core::settlement::AgentExecution;
 
 use super::super::TimelineView;
-use super::CHANGE;
 use crate::chat::model::one_line;
 use crate::chat::tools::{self, subagent::Started};
-use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
-use crate::theme::ActiveTheme as _;
-use crate::widgets::TooltipTrigger as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
 
-/// How what the card stands for stands, in a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Standing {
-    /// The call that starts the thread has not returned.
     Starting,
     Working,
-    /// Waiting on a request inside it.
     Waiting,
-    /// No turn runs, while work it started does.
     Background,
     Finished,
     Failed,
     Interrupted,
     Cancelled,
-    /// The user did not let it run.
     Declined,
-    /// A thread of its own: started, and none of this thread's to follow.
     Started,
-    /// Running as last heard, on a machine out of this window's reach.
     Unreachable,
-    /// Its machine left the group.
     MachineLeft,
 }
 
@@ -94,7 +73,7 @@ impl Standing {
             Self::Unreachable => "machines.dispatch.unreachable",
             Self::MachineLeft => "machines.dispatch.machine_left",
         };
-        crate::tr!(key).into_owned().into()
+        tr!(key).into()
     }
 
     fn status(self, cx: &App) -> AnyElement {
@@ -115,7 +94,6 @@ impl Standing {
             Self::Interrupted => (icon(IconName::CircleAlert), theme.warning),
             Self::Cancelled | Self::Declined => (icon(IconName::Ban), theme.muted_foreground),
             Self::Started => (None, theme.muted_foreground),
-            // Out of reach is not failed: the thread may still be running.
             Self::Unreachable => (icon(IconName::Unlink), theme.muted_foreground),
             Self::MachineLeft => (icon(IconName::CircleDashed), theme.muted_foreground),
         };
@@ -123,56 +101,35 @@ impl Standing {
     }
 }
 
-/// What a press on the card opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Opens {
-    /// An agent, beside its lead.
     Agent(String),
-    /// A thread of its own.
     Thread(String),
-    /// A thread on another machine of the group, where that machine's
-    /// store places it.
     Elsewhere { machine: String, thread: String },
 }
 
-/// The glyph the card's tile shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Mark {
-    /// A subagent of the harness's own.
     Bot,
-    /// The started thread's harness in its profile's colour, as the sidebar
-    /// marks the thread.
     Profile(ProviderKind, Option<String>),
-    /// The provider the call asked for, while the thread is not known here.
     Provider(ProviderKind),
 }
 
-/// A card as it reads.
 #[derive(Debug, PartialEq)]
 pub(in crate::chat) struct ThreadCard {
     pub(in crate::chat) mark: Mark,
-    /// A bot hung off the tile: the thread reports back as an agent.
     pub(in crate::chat) badge: bool,
-    /// The task it was given.
     pub(in crate::chat) title: String,
-    /// Who runs it: the agent's type or the harness, and the model.
     pub(in crate::chat) subtitle: String,
     pub(in crate::chat) standing: Standing,
-    /// The line a failed agent is told by.
     pub(in crate::chat) failure: Option<String>,
-    /// The first message a thread of its own was started with.
     pub(in crate::chat) message: Option<String>,
-    /// Muted lines on a thread elsewhere: what is still to be told its
-    /// machine, and why it may not be heard from.
     pub(in crate::chat) notes: Vec<String>,
     pub(in crate::chat) opens: Option<Opens>,
-    /// Why the card opens nothing, for a thread on a machine this window is
-    /// not linked to.
     pub(in crate::chat) closed: Option<SharedString>,
     copy: Vec<(String, String)>,
 }
 
-/// The provider `list_providers` names `name`.
 fn provider_named(name: &str) -> Option<ProviderKind> {
     ProviderKind::NATIVE
         .into_iter()
@@ -191,7 +148,6 @@ fn joined<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> String {
 }
 
 impl TimelineView {
-    /// The card `entry` stands as, `None` when it stands as none.
     pub(in crate::chat) fn thread_card(
         &self,
         entry: &TimelineEntry,
@@ -224,8 +180,6 @@ impl TimelineView {
                     } else {
                         Standing::of_item(status)
                     },
-                    // A completed agent's summary is its report, which
-                    // reaches the lead as a message of its own.
                     failure: summary
                         .filter(|_| status == ItemStatus::Failed)
                         .and_then(tools::window::first_line),
@@ -272,7 +226,6 @@ impl TimelineView {
                     (_, false) => Standing::Started,
                     (Some(id), true) => match store.agent_status(id) {
                         Some(status) => Standing::of_execution(status.execution),
-                        // Not reported: settled, archived, or not yet heard of.
                         None => match meta {
                             Some(meta)
                                 if meta.report() == tcode_core::settlement::AgentReport::Failed =>
@@ -304,7 +257,6 @@ impl TimelineView {
                     tools::copy(&mut copy, "tools.copy_link", &link.url());
                 }
                 ThreadCard {
-                    // The bot alone already says agent.
                     badge: start.subagent && mark != Mark::Bot,
                     mark,
                     title,
@@ -329,10 +281,6 @@ impl TimelineView {
         })
     }
 
-    /// The card of a thread started on another machine of the group: that
-    /// machine's thread, read from that machine's store while this window
-    /// is linked to it, and otherwise from what this thread's host keeps of
-    /// it.
     fn machine_card(&self, start: tools::threads::Start<'_>, cx: &App) -> Option<ThreadCard> {
         let mut copy = Vec::new();
         let machine = crate::machines::machine(start.machine?, cx);
@@ -362,7 +310,6 @@ impl TimelineView {
             .or(start.title.clone())
             .or_else(|| start.message.map(one_line))
             .unwrap_or_default();
-        // What this thread's host keeps of the thread it started there.
         let record = start.thread_id.as_deref().and_then(|thread| {
             let lead = self.session_id.as_deref()?;
             self.workspace_store
@@ -384,7 +331,6 @@ impl TimelineView {
                         crate::machines::notes(child, standing, &machine, cx),
                     )
                 }
-                // Answered, and not yet kept by the host.
                 None => (Standing::Working, Vec::new()),
             },
             (None, true) => (Standing::Finished, Vec::new()),
@@ -429,9 +375,6 @@ impl TimelineView {
         })
     }
 
-    /// `entry`'s card: a header of its tile, its task over who runs it, and
-    /// how it stands; under it the line a failed agent is told by, or what
-    /// a thread of its own was asked.
     pub(super) fn compose_thread_card(
         &mut self,
         entry: &TimelineEntry,
@@ -439,7 +382,7 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(card) = self.thread_card(entry, cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let id = entry.id.clone();
         let radius = px(event_card::RADIUS);
@@ -461,8 +404,6 @@ impl TimelineView {
             &entry.content,
             tcode_core::session::EntryContent::Item(agent::ItemContent::Subagent { .. })
         );
-        // The harness's own controls over an agent it runs in the
-        // background, as over a command it runs there.
         let action = match card.standing {
             Standing::Background if native => Some(self.background_link(&id, cx)),
             Standing::Working if native && self.moves_to_background(cx) => {
@@ -473,40 +414,35 @@ impl TimelineView {
         let status = self.motion.cross_fade_part(
             format!("thread-card-status-{id}"),
             card.standing,
-            CHANGE,
             window,
             cx,
             |standing, _, cx| standing.status(cx),
         );
         let label = format!("{}, {}", card.title, card.standing.label());
-        let header = event_card::header(false, cx)
-            .child(tile)
-            .child(event_card::header_text(
+        let header = kids!(
+            event_card::header(false, cx),
+            tile,
+            event_card::header_text(
                 card.title,
                 Some(SharedString::from(card.subtitle)).filter(|subtitle| !subtitle.is_empty()),
                 cx,
-            ))
-            .children(action)
-            .child(
-                div()
-                    .flex_none()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("thread-card-status-{id}")
-                    })
-                    .child(status),
-            );
+            ),
+            ..action,
+            div()
+                .flex_none()
+                .dbg(format!("thread-card-status-{id}"))
+                .child(status)
+        );
         let theme = cx.theme();
         let failure = card.failure.map(|line| {
             let id = id.clone();
             event_card::section(cx).child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .font_family(theme.mono_font_family.clone())
                     .text_color(theme.danger)
-                    .debug_selector(move || format!("thread-card-failure-{id}"))
-                    .child(crate::widgets::fade_text(line)),
+                    .dbg(format!("thread-card-failure-{id}"))
+                    .child(fade_text(line)),
             )
         });
         let message = card.message.map(|message| {
@@ -516,7 +452,7 @@ impl TimelineView {
                     .min_w_0()
                     .line_clamp(2)
                     .text_color(theme.muted_foreground)
-                    .debug_selector(move || format!("thread-card-message-{id}"))
+                    .dbg(format!("thread-card-message-{id}"))
                     .child(message),
             )
         });
@@ -526,7 +462,7 @@ impl TimelineView {
                 div()
                     .min_w_0()
                     .text_color(theme.muted_foreground)
-                    .debug_selector(move || format!("thread-card-notes-{id}"))
+                    .dbg(format!("thread-card-notes-{id}"))
                     .children(card.notes.iter().map(|note| div().child(note.clone()))),
             )
         });
@@ -535,23 +471,10 @@ impl TimelineView {
         } else {
             CardTone::Neutral
         };
-        let selector = {
-            let id = id.clone();
-            move || format!("thread-card-{id}")
-        };
-        let surface = event_card::event_card(tone, cx)
-            .relative()
-            .when(card.opens.is_some(), |surface| {
-                surface.child(
-                    self.hover
-                        .layer(format!("thread-card-{id}"), theme.accent, radius),
-                )
-            })
-            .child(header)
-            .children(failure)
-            .children(message)
-            .children(notes);
-        let origin = SharedString::from(format!("thread-card-{id}"));
+        let surface = kids!(event_card::event_card(tone, cx)
+            .relative(), if card.opens.is_some() => self.hover
+                        .layer(format!("thread-card-{id}"), theme.accent, radius), header, ..failure, ..message, ..notes);
+        let origin = ss!("thread-card-{id}");
         let surface = match card.opens.clone() {
             Some(opens) => {
                 let store = self.workspace_store.clone();
@@ -559,17 +482,13 @@ impl TimelineView {
                 let origin = origin.clone();
                 crate::material::accessible_clickable(
                     surface,
-                    SharedString::from(format!("thread-card-{id}")),
+                    ss!("thread-card-{id}"),
                     Role::Button,
                     label,
                     cx,
                 )
-                .debug_selector(selector)
-                .with_tooltip(|_, _| {
-                    crate::widgets::tooltip::Tooltip::new(
-                        crate::tr!("tools.open_thread").into_owned(),
-                    )
-                })
+                .dbg(format!("thread-card-{id}"))
+                .with_text_tooltip(tr!("tools.open_thread"))
                 .rounded(radius)
                 .cursor_pointer()
                 .on_click(move |_, window, cx| match &opens {
@@ -581,13 +500,7 @@ impl TimelineView {
                         window,
                         cx,
                     ),
-                    Opens::Thread(thread) => window.dispatch_action(
-                        Box::new(crate::markdown::OpenThreadAnchor {
-                            thread_id: thread.clone(),
-                            position: None,
-                        }),
-                        cx,
-                    ),
+                    Opens::Thread(thread) => crate::shell::open_thread(thread.clone(), window, cx),
                     Opens::Elsewhere { machine, thread } => {
                         crate::machines::open_thread(machine, thread, None, cx);
                     }
@@ -596,29 +509,25 @@ impl TimelineView {
             }
             None => match card.closed.clone() {
                 Some(closed) => surface
-                    .id(SharedString::from(format!("thread-card-{id}")))
-                    .debug_selector(selector)
-                    .with_tooltip(move |_, _| {
-                        crate::widgets::tooltip::Tooltip::new(closed.to_string())
-                    })
+                    .id_dbg(ss!("thread-card-{id}"))
+                    .with_text_tooltip(closed.to_string())
                     .into_any_element(),
-                None => surface.debug_selector(selector).into_any_element(),
+                None => surface.dbg(format!("thread-card-{id}")).into_any_element(),
             },
         };
         let copy = card.copy;
         let surface = h_flex()
-            .id(SharedString::from(format!("thread-card-menu-{id}")))
+            .id(ss!("thread-card-menu-{id}"))
             .w_full()
             .child(surface)
             .context_menu(move |menu, _, _| {
-                copy.iter().cloned().fold(menu, |menu, (label, text)| {
-                    menu.menu(label, Box::new(CopyText(text)))
-                })
+                copy.iter()
+                    .cloned()
+                    .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
             })
             .into_any_element();
         let surface = self.ringed_when_located(&id, radius, surface, window, cx);
         match card.opens {
-            // What the agent's card beside its lead grows out of.
             Some(Opens::Agent(_)) => self
                 .side_origins
                 .mark(origin, radius, surface)

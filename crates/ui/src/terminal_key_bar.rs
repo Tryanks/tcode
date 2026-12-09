@@ -1,27 +1,12 @@
-//! Touch-only terminal keys that a software keyboard cannot produce.
-//!
-//! This owns only the sticky modifier state and presentation. Byte encoding
-//! remains in `tcode_protocol::terminal::mappings`, fed by the same replicated
-//! terminal modes as hardware key events.
-
 use crate::material;
-use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use gpui::{
-    App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, px,
-};
-use gpui_base::h_flex;
+use crate::ui_prelude::*;
+use gpui::{EventEmitter, FocusHandle};
 use tcode_protocol::terminal::{
     KeyboardModes, TerminalMode,
     mappings::{self, Modifiers},
 };
 
-/// The scrolling symbol tail, ordered by how often a shell line needs the
-/// character: what falls past the scroll edge is what is reached for least.
+crate::tr_scope!("terminal.");
 const SYMBOL_KEYS: [(&str, char); 7] = [
     ("terminal-key-dash", '-'),
     ("terminal-key-slash", '/'),
@@ -41,8 +26,6 @@ pub(crate) enum TerminalKey {
     Down,
     Right,
     Symbol(char),
-    /// A one-tap Control combination: interrupt and end-of-file, the two the
-    /// sticky Ctrl modifier is reached for most.
     Control(char),
 }
 
@@ -92,9 +75,6 @@ struct TerminalKeyEncoder {
 }
 
 impl TerminalKeyEncoder {
-    /// The bytes `key` sends, or `None` for a named key the terminal's
-    /// encoding has no sequence for with the sticky modifiers, as a
-    /// hardware key with no sequence sends nothing.
     fn encode_key(
         &mut self,
         key: TerminalKey,
@@ -102,9 +82,6 @@ impl TerminalKeyEncoder {
         keyboard_mode: KeyboardModes,
         modify_other_keys: Option<u8>,
     ) -> Option<Vec<u8>> {
-        // A combo carries its own Control. It still clears whatever the user
-        // had made sticky, so Ctrl · Ctrl+C never encodes a double modifier
-        // and never leaves Ctrl armed for the next key.
         let control = matches!(key, TerminalKey::Control(_));
         let character = matches!(key, TerminalKey::Symbol(_) | TerminalKey::Control(_));
         let key = key.mapping_name();
@@ -121,9 +98,6 @@ impl TerminalKeyEncoder {
         .or_else(|| character.then(|| key.into_bytes()))
     }
 
-    /// Encode committed software-keyboard text. Sticky modifiers apply to the
-    /// first character only; every character still passes through the shared
-    /// mapping so kitty and modifyOtherKeys modes match hardware input.
     fn encode_text(
         &mut self,
         text: &str,
@@ -230,7 +204,6 @@ impl TerminalKeyBar {
             }))
     }
 
-    /// A key leaves focus on the terminal it types into.
     fn key(
         id: &'static str,
         label: impl Into<gpui::SharedString>,
@@ -243,7 +216,7 @@ impl TerminalKeyBar {
             .focusable(false)
             .label(label)
             .aria_label(accessibility_label)
-            .debug_selector(move || id.into())
+            .dbg(id)
     }
 }
 
@@ -251,38 +224,39 @@ impl EventEmitter<TerminalKeyBarEvent> for TerminalKeyBar {}
 
 impl Render for TerminalKeyBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let fixed = h_flex()
-            .flex_none()
-            .child(self.key_button(
+        let fixed = kids!(
+            h_flex().flex_none(),
+            self.key_button(
                 "terminal-key-escape",
                 "Esc",
-                crate::tr!("terminal.key_escape").into_owned(),
+                ts!("key_escape"),
                 TerminalKey::Escape,
                 cx,
-            ))
-            .child(self.key_button(
+            ),
+            self.key_button(
                 "terminal-key-tab",
                 "Tab",
-                crate::tr!("terminal.key_tab").into_owned(),
+                ts!("key_tab"),
                 TerminalKey::Tab,
                 cx,
-            ))
-            .child(self.modifier_button(
+            ),
+            self.modifier_button(
                 "terminal-key-control",
                 "Ctrl",
-                crate::tr!("terminal.key_control").into_owned(),
+                ts!("key_control"),
                 self.encoder.modifiers.control,
                 true,
                 cx,
-            ))
-            .child(self.modifier_button(
+            ),
+            self.modifier_button(
                 "terminal-key-alt",
                 "Alt",
-                crate::tr!("terminal.key_alt").into_owned(),
+                ts!("key_alt"),
                 self.encoder.modifiers.alt,
                 false,
                 cx,
-            ));
+            )
+        );
         let arrows = [
             (
                 "terminal-key-left",
@@ -306,17 +280,9 @@ impl Render for TerminalKeyBar {
         ];
         let mut tail = h_flex().flex_none().pr(px(material::COMPACT_PAGE_INSET));
         for (id, label, translation, key) in arrows {
-            tail = tail.child(self.key_button(
-                id,
-                label,
-                crate::tr!(translation).into_owned(),
-                key,
-                cx,
-            ));
+            tail = tail.child(self.key_button(id, label, tr_s!(translation), key, cx));
         }
 
-        // The two combos the sticky Ctrl modifier is otherwise used for, one
-        // tap each, right after the arrows they sit next to on a keyboard.
         for (id, label, translation, key) in [
             (
                 "terminal-key-ctrl-c",
@@ -331,47 +297,37 @@ impl Render for TerminalKeyBar {
                 TerminalKey::Control('d'),
             ),
         ] {
-            tail = tail.child(self.key_button(
-                id,
-                label,
-                crate::tr!(translation).into_owned(),
-                key,
-                cx,
-            ));
+            tail = tail.child(self.key_button(id, label, tr_s!(translation), key, cx));
         }
 
         for (id, symbol) in SYMBOL_KEYS {
             tail = tail.child(self.key_button(
                 id,
                 symbol.to_string(),
-                crate::tr!("terminal.key_symbol", symbol = symbol).into_owned(),
+                ts!("key_symbol", symbol = symbol),
                 TerminalKey::Symbol(symbol),
                 cx,
             ));
         }
 
-        // The key tail scrolls to the window edge; its own trailing inset
-        // replaces the bar's.
-        material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
-            .debug_selector(|| "terminal-key-bar".into())
-            .aria_label(crate::tr!("terminal.key_bar"))
-            .pr_0()
-            .min_w_0()
-            .overflow_hidden()
-            .text_body(true, cx)
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().popover)
-            .child(fixed)
-            .child(
-                h_flex()
-                    .id("terminal-key-scroll")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_x_scroll_area()
-                    .child(tail),
-            )
+        kids!(
+            material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
+                .dbg("terminal-key-bar")
+                .aria_label(t!("key_bar"))
+                .pr_0()
+                .clip_min()
+                .text_body(true, cx)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover),
+            fixed,
+            h_flex()
+                .id("terminal-key-scroll")
+                .grow_min()
+                .h_full()
+                .overflow_x_scroll_area()
+                .child(tail)
+        )
     }
 }
 
@@ -382,7 +338,7 @@ pub(crate) fn should_show_terminal_key_bar(terminal_focused: bool, cx: &App) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
 
     #[test]
     fn sticky_ctrl_applies_to_one_key_and_a_combo_never_leaves_it_armed() {
@@ -437,8 +393,6 @@ mod tests {
             );
         }
         {
-            // A legacy terminal has no sequence for Ctrl+Esc or Ctrl+Tab;
-            // the key's name is not typed in its place.
             let mut state = TerminalKeyEncoder::default();
             for key in [TerminalKey::Escape, TerminalKey::Tab] {
                 state.modifiers.control = true;
@@ -454,8 +408,7 @@ mod tests {
     #[gpui::test]
     fn bar_renders_only_for_a_focused_soft_keyboard_terminal(cx: &mut TestAppContext) {
         use gpui::Focusable as _;
-        use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic, encode_line};
-        cx.update(crate::test_client::init);
+        use tcode_protocol::{ServerEvent, Topic};
         let mut status = crate::store::tests::draft_status();
         status.terminals = vec![tcode_protocol::TerminalStatus {
             id: 7,
@@ -465,23 +418,8 @@ mod tests {
         status.active_terminal_id = Some(7);
         status.terminal_open = true;
         let session_id = status.session_id.clone();
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump = link.clone();
-        let _pump = cx.background_executor.spawn(async move {
-            pump.pump().await;
-        });
-        let store = cx.new(|cx| {
-            crate::store::WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+        let host = crate::test_client::ScriptedHost::local(cx);
+        let store = host.store.clone();
         store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
         let (drawer, cx) = cx.add_window_view(|window, cx| {
             crate::terminal_drawer::TerminalDrawer::new(
@@ -516,16 +454,7 @@ mod tests {
                 },
             ),
         ] {
-            incoming
-                .try_send(
-                    encode_line(&HostMessage::Event(EventEnvelope {
-                        request_id: None,
-                        topic,
-                        event,
-                    }))
-                    .unwrap(),
-                )
-                .unwrap();
+            host.push(topic, event);
         }
         cx.run_until_parked();
         cx.run_until_parked();

@@ -37,13 +37,10 @@ fn wire_name(value: impl Serialize) -> String {
         .unwrap_or_default()
 }
 
-/// A `[control]` message is one line: messages that race into one wake are joined with a
-/// blank line, which is where the notice is split again (`tcode_core::notice`).
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Drop from each watch the threads `ends` names for it, and the watches left following none.
 fn unwatch(watches: &mut Vec<ControlWatch>, ends: impl Fn(&ControlWatch, &str) -> bool) {
     for watch in watches.iter_mut() {
         let kept = watch
@@ -57,8 +54,6 @@ fn unwatch(watches: &mut Vec<ControlWatch>, ends: impl Fn(&ControlWatch, &str) -
     watches.retain(|watch| !watch.thread_ids.is_empty());
 }
 
-/// `[<status>, ]turn <n> from "<opening message>"`: which turn ended, numbered as `outline`
-/// numbers them, so a watcher can tell one turn of the thread from the next.
 fn last_turn_detail(timeline: &Timeline, event: WatchEvent) -> Option<String> {
     let turn = timeline.turns.len().checked_sub(1)?;
     let status = (event == WatchEvent::TurnCompleted)
@@ -83,13 +78,34 @@ fn last_turn_detail(timeline: &Timeline, event: WatchEvent) -> Option<String> {
     ))
 }
 
-/// `text` as one quoted string literal, so another thread's title or question cannot end
-/// the quote and read as part of the callback.
 fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_default()
 }
 
 impl AppState {
+    fn prepare_watch_targets(
+        &self,
+        caller: &Caller,
+        mut thread_ids: Vec<String>,
+    ) -> (Vec<(String, SessionMeta)>, Vec<BatchResult>) {
+        thread_ids.sort();
+        thread_ids.dedup();
+        let mut skipped = Vec::new();
+        let mut ready = Vec::new();
+        for target in thread_ids {
+            match self.batch_target(caller, &target) {
+                Ok(meta) => ready.push((target, meta)),
+                Err(reason) => skipped.push(BatchResult {
+                    target,
+                    outcome: Outcome::Skipped,
+                    reason: Some(reason),
+                    side_effects: None,
+                }),
+            }
+        }
+        (ready, skipped)
+    }
+
     pub(super) fn op_notify_when(
         &mut self,
         caller: &Caller,
@@ -106,7 +122,6 @@ impl AppState {
             return Ok(self.watch_for_machine(caller, &remote.peer.id, params, cx));
         }
         let mut meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
-        // A retried call finds the watch its first attempt stored under the same key.
         if let Some(watch) = params.request_id.as_deref().and_then(|request_id| {
             meta.control_watches
                 .iter()
@@ -114,22 +129,8 @@ impl AppState {
         }) {
             return Ok(serde_json::json!(WatchAnswer::from(watch)));
         }
-        let mut thread_ids = params.thread_ids;
-        thread_ids.sort();
-        thread_ids.dedup();
-        let mut skipped = Vec::new();
-        thread_ids.retain(|target| match self.batch_target(caller, target) {
-            Ok(_) => true,
-            Err(reason) => {
-                skipped.push(BatchResult {
-                    target: target.clone(),
-                    outcome: Outcome::Skipped,
-                    reason: Some(reason),
-                    side_effects: None,
-                });
-                false
-            }
-        });
+        let (targets, skipped) = self.prepare_watch_targets(caller, params.thread_ids);
+        let thread_ids: Vec<String> = targets.into_iter().map(|(id, _)| id).collect();
         if thread_ids.is_empty() {
             return Ok(serde_json::json!({ "skipped": skipped }));
         }
@@ -162,8 +163,6 @@ impl AppState {
         Ok(answer)
     }
 
-    /// `notify_when` for a thread on another machine: each watched thread here keeps the
-    /// watch, which a restart keeps, and its firing goes back to that machine.
     fn watch_for_machine(
         &mut self,
         caller: &Caller,
@@ -174,26 +173,10 @@ impl AppState {
         let id = params
             .request_id
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let mut thread_ids = params.thread_ids;
-        thread_ids.sort();
-        thread_ids.dedup();
         let events: BTreeSet<WatchEvent> = params.events.into_iter().collect();
-        let mut skipped = Vec::new();
+        let (targets, skipped) = self.prepare_watch_targets(caller, params.thread_ids);
         let mut watched = Vec::new();
-        for target in thread_ids {
-            let mut meta = match self.batch_target(caller, &target) {
-                Ok(meta) => meta,
-                Err(reason) => {
-                    skipped.push(BatchResult {
-                        target,
-                        outcome: Outcome::Skipped,
-                        reason: Some(reason),
-                        side_effects: None,
-                    });
-                    continue;
-                }
-            };
-            // A retried call finds the watch its first attempt stored under the same key.
+        for (target, mut meta) in targets {
             let held = meta.remote_watches.iter().any(|watch| {
                 watch.id == id && watch.machine == machine && watch.thread_id == caller.thread_id
             });
@@ -221,7 +204,6 @@ impl AppState {
         })
     }
 
-    /// `cancel_notify` for a thread on another machine: the watches it keeps here go.
     fn unwatch_for_machine(
         &mut self,
         caller: &Caller,
@@ -307,9 +289,6 @@ impl AppState {
         Ok(serde_json::json!(CancelNotifyAnswer { removed, unknown }))
     }
 
-    /// Wake every thread that asked to hear `event` on `target_id`, once per watcher
-    /// however many of its watches match, and drop `target_id` from those watches. A thread
-    /// hears its own events only when it named itself.
     pub(in crate::app) fn fire_control_watches(
         &mut self,
         target_id: &str,
@@ -361,8 +340,6 @@ impl AppState {
             let Some(mut meta) = self.find_meta(&watcher) else {
                 continue;
             };
-            // The target may have left the watcher's reach since it asked, as when its
-            // project left the space the watcher runs in.
             let caller = self.caller_of(&meta);
             if !self.open_to(&caller, &target) {
                 continue;
@@ -382,8 +359,6 @@ impl AppState {
         }
     }
 
-    /// Stop every thread watching `ids`, archived or deleted threads that show no further
-    /// event to report.
     pub(in crate::app) fn end_control_watches_on(&mut self, ids: &HashSet<&str>, cx: &mut HostCx) {
         let changed: Vec<SessionMeta> = self
             .sessions
@@ -399,7 +374,6 @@ impl AppState {
         }
     }
 
-    /// The user's stop: `session_id` no longer watches `thread_ids`.
     pub fn stop_watching_threads(
         &mut self,
         session_id: &str,
@@ -413,7 +387,6 @@ impl AppState {
         });
     }
 
-    /// `: <what happened>`, read from the target as it stands when the event fires.
     fn watch_event_detail(&self, target: &SessionMeta, event: WatchEvent) -> String {
         let resident = self.resident(&target.id);
         let detail = match event {

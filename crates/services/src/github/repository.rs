@@ -1,3 +1,6 @@
+use crate::forge::checkout::{
+    component, pr_number, selector_parts, strip_http_scheme, web_url_parts,
+};
 use std::path::Path;
 use tcode_core::pull_request::PullRequestKey;
 
@@ -33,28 +36,14 @@ impl Repository {
     }
 }
 
-fn component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-}
-
 pub fn selector(value: &str, default_host: &str) -> Option<Repository> {
-    let value = value.trim().trim_end_matches('/');
-    let value = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .unwrap_or(value);
-    let value = value.strip_suffix(".git").unwrap_or(value);
-    let parts: Vec<_> = value.split('/').collect();
+    let parts = selector_parts(value);
     let (host, owner, name) = match parts.as_slice() {
         [owner, name] => (default_host, *owner, *name),
         [host, owner, name] => (*host, *owner, *name),
         _ => return None,
     };
+    let name = name.strip_suffix(".git").unwrap_or(name);
     Some(Repository {
         host: super::normalize_host(host).ok()?,
         owner: component(owner).then(|| owner.to_ascii_lowercase())?,
@@ -64,23 +53,16 @@ pub fn selector(value: &str, default_host: &str) -> Option<Repository> {
 
 pub fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> {
     let value = value.trim().split(['?', '#']).next()?;
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?;
-    let parts: Vec<_> = rest.split('/').collect();
-    let [host, owner, name, "pull", number, ..] = parts.as_slice() else {
+    let rest = strip_http_scheme(value)?;
+    let (host, path) = web_url_parts(rest)?;
+    let [owner, name, "pull", number, ..] = path.as_slice() else {
         return None;
     };
-    let number: u64 = number.parse().ok()?;
-    if number == 0 {
-        return None;
-    }
+    let number = pr_number(number)?;
     let repository = selector(&format!("{host}/{owner}/{name}"), host)?;
     Some((repository.key(number), repository.url(number)))
 }
 
-/// The repository a remote URL names on a GitHub host: one whose name says GitHub, or one of
-/// `known`, such as an Enterprise Server that settings or a gh login name.
 fn remote(known: &[String], value: &str) -> Option<Repository> {
     let value = value
         .strip_prefix("ssh://")
@@ -105,23 +87,15 @@ fn remote(known: &[String], value: &str) -> Option<Repository> {
 }
 
 pub fn git_read(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = crate::process::command("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    crate::git::run_git(cwd, args)
+        .ok()
+        .map(|stdout| stdout.trim().to_string())
 }
 
 fn remotes(checkout: &crate::forge::Checkout<'_>, known: &[String]) -> Vec<(String, Repository)> {
     crate::forge::checkout::remotes(checkout, |value| remote(known, value))
 }
 
-/// The repository gh would pick for the checkout, among remotes on GitHub hosts and `known`,
-/// with `GH_HOST` and `GH_REPO` read from `environment`, the one gh is launched with.
 pub fn resolve(
     checkout: &crate::forge::Checkout<'_>,
     known: &[String],
@@ -137,7 +111,6 @@ pub fn resolve(
     if remotes.is_empty() {
         return None;
     }
-    // gh's order: upstream, github, origin, then the rest as Git lists them.
     let rank = |name: &str| {
         ["upstream", "github", "origin"]
             .iter()
@@ -146,8 +119,6 @@ pub fn resolve(
     };
     let mut ranked: Vec<_> = remotes.iter().collect();
     ranked.sort_by_key(|(name, _)| rank(name));
-    // As in gh, the first remote in that order that `gh repo set-default` marked names the
-    // repository: itself for `base`, else the owner and name the mark holds.
     let marks = git_read(
         checkout.cwd(),
         &["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
@@ -186,8 +157,6 @@ pub fn resolve(
 mod tests {
     use super::*;
 
-    /// An Enterprise Server's name need not say GitHub: a remote on one that settings or a gh
-    /// login name is read, one on an unnamed server is not.
     #[test]
     fn a_remote_on_a_known_enterprise_server_names_its_repository() {
         let known = ["code.acme.test".to_owned()];

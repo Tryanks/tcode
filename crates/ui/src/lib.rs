@@ -2,7 +2,6 @@ mod acp_panel;
 mod add_project_dialog;
 mod agents_panel;
 pub mod assets;
-/// The window's link to a host: its transport tasks and workspace store.
 pub mod attachment;
 mod attachments;
 mod attention;
@@ -17,9 +16,11 @@ mod control;
 mod conversation_ui;
 mod device;
 pub(crate) mod diff;
+mod dsl;
+pub(crate) use dsl::*;
+pub(crate) use i18n::{counted, tr_scope};
 mod edge_back;
 mod env_editor;
-mod fuzzy;
 pub(crate) mod git;
 mod haptics;
 mod harness_dialog;
@@ -30,22 +31,17 @@ pub mod html;
 pub mod i18n;
 pub mod icon;
 mod image_viewer;
-/// macOS TCC permission status and grant flow. Compiled only where the platform
-/// actually has one; other attachments query the host for read-only status.
 #[cfg(all(feature = "local-permissions", target_os = "macos"))]
 mod local_permissions;
 mod machines;
-pub mod markdown;
-// Shared material helpers are also used by the phone shell.
 #[cfg(target_os = "macos")]
 mod macos_backdrop;
+pub mod markdown;
 pub mod material;
 mod motion;
 mod move_project_dialog;
 mod move_thread_dialog;
 pub mod overlay;
-/// The shared pairing form: origin validation, stale-result
-/// generations and fixed-origin behavior, reused by every client shell.
 pub mod pairing;
 pub mod palette;
 mod panes;
@@ -112,10 +108,6 @@ pub use thread_export::format_size;
 pub use window_seam::force_mobile_layout;
 pub use window_state::WindowState;
 
-/// Keep how the desktop window closed for the next time it opens: whether it
-/// was maximized, and the size it has, or returns to, when it is not. With no
-/// `size` the one already kept stays. Both are read back from
-/// [`tcode_client::host::ClientPreferences`].
 pub fn remember_window(
     size: Option<gpui::Size<gpui::Pixels>>,
     maximized: bool,
@@ -126,9 +118,6 @@ pub fn remember_window(
     device::DevicePreferences::set_window(size, maximized, cx);
 }
 
-/// Where this client may keep its own files (the WebView2 profile is the only
-/// current user). Bootstrap owns the location; the UI never resolves it, so a
-/// remote attachment cannot be tricked into reading the host's data directory.
 static CLIENT_DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 pub fn set_client_data_dir(dir: std::path::PathBuf) {
@@ -140,15 +129,274 @@ pub(crate) fn client_data_dir() -> Option<&'static std::path::Path> {
     CLIENT_DATA_DIR.get().map(std::path::PathBuf::as_path)
 }
 
-/// Whether this client can embed a browser. Views ask before offering an action
-/// that needs one, so nothing renders an enabled control that cannot work.
-///
-/// A build with a backend offers the Preview wherever it runs; what the
-/// machine lacks for it (WebKitGTK, which `gtk_dlopen` loads when the first
-/// page is built, or a runtime directory for the Wayland nest's socket) is
-/// said in the panel when no page opens.
 pub(crate) fn preview_backend() -> bool {
     cfg!(preview_backend)
+}
+
+macro_rules! element_head {
+    ($layout:ty, $prepaint:ty) => {
+        crate::element_head!($layout, $prepaint, _this => None);
+    };
+    ($layout:ty, $prepaint:ty, $this:ident => $id:expr) => {
+        type RequestLayoutState = $layout;
+        type PrepaintState = $prepaint;
+        fn id(&self) -> Option<gpui::ElementId> {
+            let $this = self;
+            $id
+        }
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+    };
+}
+pub(crate) use element_head;
+
+macro_rules! builders {
+    (flag => $( $vis:vis $name:ident ),* $(,)?) => {
+        $( $vis fn $name(mut self) -> Self { self.$name = true; self } )*
+    };
+    (val => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = value; self } )*
+    };
+    (some => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = Some(value); self } )*
+    };
+    (into => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = value.into(); self } )*
+    };
+    (into $target:ident => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = Some(value.$target()); self } )*
+    };
+    (opt_str => $( $vis:vis $name:ident ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: impl Into<gpui::SharedString>) -> Self { self.$name = Some(value.into()); self } )*
+    };
+    (clone => $( $vis:vis $name:ident (&$ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: &$ty) -> Self { self.$name = value.clone(); self } )*
+    };
+    (clone_some => $( $vis:vis $name:ident (&$ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: &$ty) -> Self { self.$name = Some(value.clone()); self } )*
+    };
+    (box_fn => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = Some(Box::new(value)); self } )*
+    };
+    (set => $( $vis:vis $name:ident : $field:ident = $val:expr ),* $(,)?) => {
+        $( $vis fn $name(mut self) -> Self { self.$field = $val; self } )*
+    };
+    (rc => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, handler: $ty) -> Self { self.$name = Some(std::rc::Rc::new(handler)); self } )*
+    };
+    (delegate $field:ident => $( $vis:vis $name:ident ($($arg:ident: $ty:ty),*) ),* $(,)?) => {
+        $( $vis fn $name(mut self $(, $arg: $ty)*) -> Self { self.$field = self.$field.$name($($arg),*); self } )*
+    };
+}
+pub(crate) use builders;
+
+macro_rules! ss {
+    ($($tt:tt)*) => {
+        gpui::SharedString::from(format!($($tt)*))
+    };
+}
+pub(crate) use ss;
+
+macro_rules! actions {
+    ($ns:ident => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, PartialEq, Eq, serde::Deserialize)) $($body)*);
+    };
+    ($ns:ident @copy => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)) $($body)*);
+    };
+    ($ns:ident @partial => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, PartialEq, serde::Deserialize)) $($body)*);
+    };
+    ($ns:ident @debug => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, Debug, PartialEq, Eq, serde::Deserialize)) $($body)*);
+    };
+    (@items $meta:tt) => {};
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis enum $name:ident { $($body:tt)* } $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis enum $name { $($body)* }
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
+    };
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis struct $name:ident { $($body:tt)* } $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis struct $name { $($body)* }
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
+    };
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis struct $name:ident ( $($body:tt)* ); $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis struct $name ( $($body)* );
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
+    };
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis struct $name:ident; $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis struct $name;
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
+    };
+}
+pub(crate) use actions;
+
+macro_rules! impl_styled {
+    ($($ty:ty => $field:ident),+ $(,)?) => {
+        $(
+            impl gpui::Styled for $ty {
+                fn style(&mut self) -> &mut gpui::StyleRefinement {
+                    &mut self.$field
+                }
+            }
+        )+
+    };
+}
+pub(crate) use impl_styled;
+
+pub(crate) trait ContextSpawnExt<V: 'static> {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Context<V>) + 'static,
+    );
+
+    fn spawn_in_then<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    );
+
+    fn spawn_recv<T: 'static>(
+        &mut self,
+        rx: async_channel::Receiver<T>,
+        on_item: impl FnMut(&mut V, T, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
+
+    fn spawn_in_recv<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        rx: async_channel::Receiver<T>,
+        on_item: impl FnMut(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
+
+    fn spawn_after(
+        &mut self,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
+
+    fn spawn_in_after(
+        &mut self,
+        window: &mut gpui::Window,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
+}
+
+impl<V: 'static> ContextSpawnExt<V> for gpui::Context<'_, V> {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Context<V>) + 'static,
+    ) {
+        self.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| on_done(this, result, cx));
+        })
+        .detach();
+    }
+
+    fn spawn_in_then<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) {
+        self.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| on_done(this, result, window, cx));
+        })
+        .detach();
+    }
+
+    fn spawn_recv<T: 'static>(
+        &mut self,
+        rx: async_channel::Receiver<T>,
+        mut on_item: impl FnMut(&mut V, T, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn(async move |this, cx| {
+            while let Ok(item) = rx.recv().await {
+                if this.update(cx, |this, cx| on_item(this, item, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn spawn_in_recv<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        rx: async_channel::Receiver<T>,
+        mut on_item: impl FnMut(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn_in(window, async move |this, cx| {
+            while let Ok(item) = rx.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| on_item(this, item, window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn spawn_after(
+        &mut self,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, on_done);
+        })
+    }
+
+    fn spawn_in_after(
+        &mut self,
+        window: &mut gpui::Window,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update_in(cx, on_done);
+        })
+    }
+}
+
+pub(crate) trait WindowSpawnExt {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        cx: &mut gpui::App,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(T, &mut gpui::Window, &mut gpui::App) + 'static,
+    );
+}
+
+impl WindowSpawnExt for gpui::Window {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        cx: &mut gpui::App,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(T, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) {
+        self.spawn(cx, async move |cx| {
+            let result = task.await;
+            let _ = cx.update(|window, cx| on_done(result, window, cx));
+        })
+        .detach();
+    }
 }
 
 mod pull_requests;

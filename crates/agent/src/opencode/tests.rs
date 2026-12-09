@@ -7,7 +7,6 @@ fn fixture_text(name: &str) -> String {
     std::fs::read_to_string(format!("{FIXTURES}/{name}")).unwrap()
 }
 
-/// A recorded `/api/event` frame sequence, one event per line.
 fn frames(name: &str) -> Vec<Value> {
     fixture_text(name)
         .lines()
@@ -15,8 +14,6 @@ fn frames(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The session's mapper fed a recorded stream: each event it emits, as
-/// wire JSON, followed by what it asks the actor to do for that frame.
 fn replay(name: &str, mcp_servers: &[&str]) -> Vec<Value> {
     let mut mapper = Mapper::new(
         "ses_root".into(),
@@ -66,8 +63,6 @@ fn wire(events: &[AgentEvent]) -> Vec<Value> {
         .collect()
 }
 
-/// The events a turn's bookkeeping adds around its items, and the
-/// actor's side effects, left out.
 fn items_only(out: Vec<Value>) -> Vec<Value> {
     out.into_iter()
         .filter(|out| {
@@ -95,11 +90,6 @@ fn a_text_turn_streams_the_reply_and_reports_its_usage() {
     );
 }
 
-/// `read` gives a page of `N: text` lines under its `Read file` header,
-/// and says where to continue when the file goes on (v2.2.7's
-/// `toModelContent`, `packages/core/src/tool/plugin/read.ts`; content
-/// invented). A directory's page is a listing of its entries.
-// The fixture's paths are as the harness prints them on a POSIX machine.
 #[cfg(unix)]
 #[test]
 fn a_read_is_the_lines_it_read_from_where_it_began() {
@@ -120,7 +110,6 @@ fn a_read_is_the_lines_it_read_from_where_it_began() {
             Some("fn main() {\n}".into()),
         )
     );
-    // A page laid out any other way is the call's output as written.
     let past_the_end = "Read file src/lib.rs, lines 90-90 (offset 95 is past the end; the file has 90 lines)\n90: }";
     assert_eq!(
         tool_family(
@@ -154,11 +143,6 @@ fn a_read_is_the_lines_it_read_from_where_it_began() {
     );
 }
 
-/// grep names each file by its absolute path and its matches under it
-/// as `  Line N: text`; glob lists the absolute path of each file
-/// (v2.2.7's `toModelContent` in `grep.ts` and `glob.ts`; content
-/// invented).
-// The fixture's paths are as the harness prints them on a POSIX machine.
 #[cfg(unix)]
 #[test]
 fn a_search_is_what_it_found() {
@@ -208,8 +192,6 @@ fn a_search_is_what_it_found() {
     );
 }
 
-/// question reports each question's answers as a list in its metadata,
-/// in the questions' order (v2.2.7's `question.ts`; content invented).
 #[test]
 fn a_question_is_what_it_asked_and_the_answers_its_metadata_lists() {
     let (family, _) = tool_family(
@@ -225,8 +207,6 @@ fn a_question_is_what_it_asked_and_the_answers_its_metadata_lists() {
     assert_eq!(questions[0].answers, ["Red, green", "Blue"]);
 }
 
-/// websearch heads each page `## [title](url)` (v2.2.7's `websearch.ts`;
-/// content invented).
 #[test]
 fn a_web_search_is_the_pages_it_found() {
     let text = "## [CORS](https://example.com/cors)\nPublished: 2026-01-02T00:00:00.000Z\n\nA page about it.\n\n## [Preflight [MDN]](https://example.org/preflight)";
@@ -254,8 +234,6 @@ fn a_web_search_is_the_pages_it_found() {
     );
 }
 
-/// skill is asked for by `id` and names the skill it loaded in its
-/// metadata (v2.2.7's `skill.ts`; content invented).
 #[test]
 fn a_skill_is_the_skill_it_loaded() {
     let (family, _) = tool_family(
@@ -272,8 +250,6 @@ fn a_skill_is_the_skill_it_loaded() {
     );
 }
 
-/// The call's output is polled from the shell its progress names, until
-/// the call ends with its output and exit code.
 #[test]
 fn a_shell_call_polls_its_shell_and_reports_its_exit_code() {
     let id = "msg_198ac3fdc00100000000000232:chatcmpl-tool-0000000000000009";
@@ -302,11 +278,6 @@ fn a_shell_call_polls_its_shell_and_reports_its_exit_code() {
     );
 }
 
-/// A command run in the background returns at once with
-/// `metadata.status: "running"` and ends with its shell's `shell.exited`,
-/// after the turn that started it (v2.3.0's `shell.ts`, and `shell.exited`
-/// in its `/openapi.json`; content invented). It settles once the poll
-/// of its output has ended.
 #[test]
 fn a_command_in_the_background_ends_with_its_shells_exit_once_its_poll_has_ended() {
     let id = "msg_19c0000a100100000000000a01:call_0000000000000021";
@@ -338,8 +309,6 @@ fn a_command_in_the_background_ends_with_its_shells_exit_once_its_poll_has_ended
     );
 }
 
-/// Each file tool carries its own diff, the todo list is the plan, and
-/// every step that changed files has the turn's diff read again.
 #[test]
 fn file_tools_carry_their_own_diffs_todos_set_the_plan_and_changed_steps_read_the_turn_diff() {
     let write = "msg_198b17ffc00100000000000031:chatcmpl-tool-0000000000000002";
@@ -405,13 +374,6 @@ fn a_subagents_activity_nests_under_the_call_that_spawned_it() {
     );
 }
 
-/// From 2.3.0 every subagent runs in the background: its call returns
-/// `metadata.status: "running"`, and what the child replied reaches the
-/// parent as a `synthetic` inbox item naming the child (v2.3.0's
-/// `subagent.ts` and `subagent-completion.ts`, and
-/// `Session.Inbox.SyntheticPayload` in its `/openapi.json`; content
-/// invented). The call ends with that report, and the message is shown as
-/// OpenCode wrote it where the model receives it.
 #[test]
 fn a_subagent_ends_with_its_report_and_the_model_is_shown_what_opencode_wrote_it() {
     let spawn = "msg_19c0000c100100000000000c01:call_0000000000000022";
@@ -442,10 +404,6 @@ fn listed(mapper: &Mapper) -> Vec<(String, String, String, BackgroundKind)> {
         .collect()
 }
 
-/// A command in the background is listed under its shell's id until the
-/// shell exits. A stop removes the shell where it runs, as OpenCode's own
-/// app does; OpenCode then reports it exited `killed` (v2.3.0's
-/// `shell.ts` `remove`), and the call ends interrupted.
 #[test]
 fn a_background_shell_stops_by_removal_and_ends_when_opencode_reports_it_killed() {
     let id = "msg_19c0000a100100000000000a01:call_0000000000000021";
@@ -486,10 +444,6 @@ fn a_background_shell_stops_by_removal_and_ends_when_opencode_reports_it_killed(
     );
 }
 
-/// A subagent is listed under its child session until it reports. A stop
-/// interrupts that session, as OpenCode's own app does; OpenCode then
-/// reports the subagent `cancelled` (v2.3.0's `execution.ts` and
-/// `subagent-completion.ts`), and the call ends interrupted.
 #[test]
 fn a_subagent_is_stopped_by_interrupting_its_session_and_ends_with_its_cancelled_report() {
     let spawn = "msg_19c0000c100100000000000c01:call_0000000000000022";
@@ -538,8 +492,6 @@ fn an_image_read_carries_the_image_it_read() {
     );
 }
 
-/// The session's MCP servers are what `/api/mcp` lists; the recorded
-/// call is of the `tcode_probe` server's `echo_upper`.
 #[test]
 fn an_mcp_call_names_its_server_and_tool_and_carries_its_text_and_images() {
     let call = "msg_198d2e71d00100000000000123:chatcmpl-tool-0000000000000007";
@@ -555,7 +507,6 @@ fn an_mcp_call_names_its_server_and_tool_and_carries_its_text_and_images() {
     );
 }
 
-/// The approval card shows the command of the call that asks.
 #[test]
 fn a_permission_request_shows_the_command_it_would_run() {
     let mut mapper = Mapper::new("ses_root".into(), Vec::new(), HashMap::new());
@@ -573,9 +524,6 @@ fn a_permission_request_shows_the_command_it_would_run() {
     );
 }
 
-/// A question tool's form is a question per field, and the answer goes
-/// back as OpenCode recorded it. The field names no `required`, which
-/// OpenCode 2.3.0's `form.ts` reads as answerable empty.
 #[test]
 fn a_question_arrives_as_a_form_and_the_answer_is_what_opencode_recorded() {
     let frames = frames("question_turn.jsonl");
@@ -640,8 +588,6 @@ fn a_compaction_reports_its_progress_in_a_turn_of_its_own() {
     );
 }
 
-/// OpenCode 2.2.6 delivers a queued move in an execution of its own,
-/// which is no turn; the prompt after it runs as an ordinary one.
 #[test]
 fn an_execution_that_only_moves_the_session_is_no_turn() {
     let text = "msg_1c19cb82100100000000000162:text:0";
@@ -660,8 +606,6 @@ fn an_execution_that_only_moves_the_session_is_no_turn() {
     );
 }
 
-/// What `MoveTo` posts to `…/move`: queued behind what the session runs,
-/// as the recorded move's inbox item was delivered.
 #[test]
 fn a_move_waits_in_the_inbox_behind_the_running_execution() {
     let enqueued = &frames("move_turn.jsonl")[0]["data"]["item"];

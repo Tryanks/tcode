@@ -1,20 +1,10 @@
-//! The window for a call no family claims: "server · tool" and the argument
-//! that identifies the call, then the input as readable keys and values and
-//! the output as text.
-
-use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    Styled as _, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use crate::ui_prelude::*;
 use serde_json::Value;
 use tcode_core::session::{identifying_argument, other_argument};
 
 use super::window::{Argument, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section, thumbnails};
 use crate::chat::model::one_line;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 const ICON: &str = "icons/wrench.svg";
 
@@ -45,18 +35,16 @@ impl ToolView for Generic {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        if !is_empty(call.input) {
-            let input =
-                serde_json::to_string_pretty(call.input).unwrap_or_else(|_| call.input.to_string());
-            copy(&mut items, "tools.copy_arguments", &input);
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        let input = (!is_empty(call.input)).then(|| {
+            serde_json::to_string_pretty(call.input).unwrap_or_else(|_| call.input.to_string())
+        });
+        copy_pairs(
+            input
+                .as_deref()
+                .map(|input| ("tools.copy_arguments", input))
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }
 
@@ -69,13 +57,11 @@ fn is_empty(value: &Value) -> bool {
     }
 }
 
-/// The input as its keys and values. A nested value shows folded, by its
-/// size, until opened; a long string shows its first lines.
 fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElement> {
     if is_empty(call.input) {
         return None;
     }
-    let label = crate::tr!("tools.input");
+    let label = tr!("tools.input");
     let content = match call.input {
         Value::Object(map) => {
             let rows: Vec<AnyElement> = map
@@ -87,13 +73,9 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
                 })
                 .collect();
             v_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_1()
-                .debug_selector({
-                    let id = call.id().to_owned();
-                    move || format!("tool-input-{id}")
-                })
+                .dbg(format!("tool-input-{}", call.id()))
                 .children(rows)
                 .into_any_element()
         }
@@ -107,22 +89,22 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
 }
 
 fn key_value_row(selector: String, key: &str, value: AnyElement, cx: &App) -> AnyElement {
-    h_flex()
-        .w_full()
-        .debug_selector(move || selector.clone())
-        .min_w_0()
-        .gap_2()
-        .items_start()
-        .child(
-            div()
-                .flex_none()
-                .max_w(px(180.))
-                .overflow_hidden()
-                .text_meta_mono(false, cx)
-                .child(crate::widgets::fade_text(key.to_owned())),
-        )
-        .child(div().flex_1().min_w_0().child(value))
-        .into_any_element()
+    kids!(
+        h_flex()
+            .w_full()
+            .dbg(selector)
+            .min_w_0()
+            .gap_2()
+            .items_start(),
+        div()
+            .flex_none()
+            .max_w(px(180.))
+            .overflow_hidden()
+            .text_meta_mono(false, cx)
+            .child(fade_text(key.to_owned())),
+        div().grow_min().child(value)
+    )
+    .into_any_element()
 }
 
 fn value_element(
@@ -133,13 +115,10 @@ fn value_element(
 ) -> AnyElement {
     let text = |text: String, mono: bool, cx: &App| {
         div()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .text_secondary(false, cx)
             .text_color(cx.theme().foreground.opacity(0.85))
-            .when(mono, |el| {
-                el.font_family(cx.theme().mono_font_family.clone())
-            })
+            .when(mono, |el| el.mono(cx))
             .whitespace_normal()
             .child(text)
             .into_any_element()
@@ -158,8 +137,8 @@ fn value_element(
             let fold_key = format!("tool-nested-{}-{key}", call.id());
             let open = ctx.is_open(&fold_key);
             let summary = match value {
-                Value::Array(items) => crate::tr!("tools.items", count = items.len()),
-                Value::Object(map) => crate::tr!("tools.keys", count = map.len()),
+                Value::Array(items) => tr!("tools.items", count = items.len()),
+                Value::Object(map) => tr!("tools.keys", count = map.len()),
                 _ => unreachable!(),
             }
             .into_owned();
@@ -171,38 +150,28 @@ fn value_element(
                 ctx.app(),
             )
             .font_family(ctx.app().theme().mono_font_family.clone());
-            let control = h_flex().child(
-                div()
-                    .debug_selector({
-                        let fold_key = fold_key.clone();
-                        move || fold_key.clone()
-                    })
-                    .child(control),
-            );
+            let control = h_flex().child(div().dbg(fold_key.clone()).child(control));
             if !open {
                 return control.into_any_element();
             }
             let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .items_start()
-                .child(control)
-                .child(bounded_text(
+            kids!(
+                v_flex().full_min().items_start(),
+                control,
+                bounded_text(
                     call.entry,
                     &format!("nested-{key}"),
                     &pretty,
                     true,
                     Bound::HEAD,
                     ctx,
-                ))
-                .into_any_element()
+                )
+            )
+            .into_any_element()
         }
     }
 }
 
-/// An item canonicalization does not model, as a header alone: its kind and
-/// the value that names it, when its summary is a JSON object.
 pub(in crate::chat) fn other_header(provider_kind: &str, summary: &str) -> Header {
     Header::bare(crate::icon::IconName::Bot)
         .subject(provider_kind.to_owned())

@@ -1,5 +1,3 @@
-//! Opt-in AppKit regression on the process main thread. It imports the production
-//! overlay owner, so reverting its animator call makes this test fail.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use computer_use_mcp::outline;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -16,9 +14,6 @@ fn main() {
     let requested = args
         .iter()
         .any(|arg| arg == "--ignored" || arg == "--include-ignored");
-    // cargo-nextest enumerates custom harnesses with `--list --format terse`
-    // and expects one `<name>: test` line per test; the ignored listing
-    // (`--list --ignored`) is the only one this opt-in test belongs in.
     if args.iter().any(|arg| arg == "--list") {
         if requested {
             println!("macos_overlay: test");

@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 default = ["process"]
+test-support = []
 process = ["agent/process", "uuid/v4"]
 
 [dependencies]
@@ -16,3 +17,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shell-words = "1"
 uuid = { version = "1", default-features = false, features = ["serde"] }
+
+[dev-dependencies]
+agent = { path = "../agent", default-features = false, features = ["test-support"] }

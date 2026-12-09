@@ -1,13 +1,148 @@
 use super::*;
 
-/// Choosing a project in the chooser closes it and shows the draft the
-/// host names, the same one when asked again; a phone goes to it. The
-/// chooser and the draft raise the keyboard only off a phone, where it is
-/// typed into at once; there a tap does, and keeps it across a rotation.
-/// One project needs no choosing.
+fn new_thread_from_projects(
+    cx: &mut TestAppContext,
+    mobile: bool,
+    compact: bool,
+    project_count: usize,
+) {
+    let (shell, host, cx) = mount(cx);
+    cx.update(|_, cx| {
+        if mobile {
+            crate::window_seam::force_mobile_layout(cx);
+        }
+        cx.set_reduce_motion(true);
+    });
+    cx.simulate_resize(size(px(if compact { 393. } else { 1024. }), px(852.)));
+    settle(cx);
+    let projects: Vec<_> = (0..project_count)
+        .map(|i| {
+            project(
+                &format!("project-{i}"),
+                &format!("Project {i}"),
+                PANES_CWD,
+                i as u64,
+            )
+        })
+        .collect();
+    let chosen = projects.last().unwrap().id.clone();
+    host.send([
+        ev_settings(Default::default()),
+        ev_index(Vec::new(), projects),
+    ]);
+    await_restore_update(&shell, cx, |store, _| store.index_hydrated());
+    draw(cx);
+    let ack_start_draft = |project: Option<&str>, draft: &str| {
+        ack_draft_matching(&host, draft, |payload| match payload {
+            ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
+                if let Some(expected) = project {
+                    assert_eq!(project_id, expected);
+                }
+                true
+            }
+            _ => false,
+        });
+    };
+    ack_start_draft(None, "fallback");
+    await_restore_update(&shell, cx, |store, _| store.is_thread_open("fallback"));
+    settle(cx);
+
+    for reopen in [false, true] {
+        if reopen && compact {
+            cx.update(|window, cx| shell.update(cx, |shell, cx| assert!(shell.back(window, cx))));
+            settle(cx);
+        }
+        if compact {
+            tap(bounds("compact-new-thread", cx).center(), cx);
+        } else {
+            open_command_palette(&shell, cx);
+        }
+        settle(cx);
+        if project_count > 1 {
+            cx.update(|window, cx| {
+                let palette = &shell.read(cx).palette;
+                assert_eq!(
+                    !palette.read(cx).focus_handle(cx).is_focused(window),
+                    !(compact && mobile),
+                    "the chooser raises the keyboard only off a phone"
+                );
+                assert!(
+                    palette
+                        .read(cx)
+                        .focus_handle(cx)
+                        .contains_focused(window, cx),
+                    "the palette owns focus so Escape closes it"
+                );
+            });
+            tap(bounds("palette-new-thread-project-1", cx).center(), cx);
+        } else {
+            draw(cx);
+        }
+        shell.read_with(cx, |shell, cx| {
+            assert!(
+                !shell.window_state.read(cx).palette_open,
+                "choosing a project closes the chooser"
+            );
+        });
+
+        ack_start_draft(Some(&chosen), "draft");
+        await_restore_update(&shell, cx, |store, _| store.is_thread_open("draft"));
+        serve_thread(&host, "draft");
+        serve_status(&host, "draft", true);
+        await_loaded(&shell, "draft", cx);
+        settle(cx);
+        shell.read_with(cx, |shell, cx| {
+            assert_eq!(
+                shell.page_thread(cx).map(|t| t.session_id).as_deref(),
+                Some("draft")
+            );
+            let state = shell.window_state.read(cx);
+            if compact {
+                assert_eq!(
+                    state.history().last(),
+                    Some(&Destination::Thread),
+                    "the host's answer navigates to the draft, reused or new"
+                );
+            } else {
+                assert_eq!(state.route(), Route::Chat);
+            }
+        });
+
+        let typed_into: &[&str] = if mobile { &[] } else { &["draft"] };
+        assert_eq!(
+            typed_reaches(&host, cx),
+            typed_into,
+            "the draft raises the keyboard only off a phone"
+        );
+        if mobile {
+            let card = bounds("composer-card", cx);
+            tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
+            assert_eq!(
+                typed_reaches(&host, cx),
+                ["draft"],
+                "an explicit tap focuses"
+            );
+            let rotation = if compact {
+                [1024., 393.]
+            } else {
+                [393., 1024.]
+            };
+            for width in rotation {
+                cx.simulate_resize(size(px(width), px(852.)));
+                settle(cx);
+                assert_eq!(
+                    typed_reaches(&host, cx),
+                    ["draft"],
+                    "rotation keeps editing focus"
+                );
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     for (mobile, compact, projects) in [
         (false, false, 2),
         (true, false, 2),
@@ -18,202 +153,132 @@ fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppCont
     }
 }
 
-/// The draft an empty workspace falls back on comes up in its pane and
-/// leaves a phone on its threads list: nobody asked to go there.
 #[gpui::test]
 fn a_fallback_draft_leaves_a_phone_on_its_threads(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
     as_mobile(cx);
     resize(cx, 393.);
-    let project = tcode_core::project::Project {
-        id: "project".into(),
-        name: "Project".into(),
-        root: PANES_CWD.into(),
-        quick_chat: false,
-        icon_path: None,
-        permission_defaults: Default::default(),
-        created_at: 0,
-    };
-    send_events(
-        &host,
-        vec![
-            (
-                Topic::Settings,
-                ServerEvent::SettingsSnapshot(Default::default()),
-            ),
-            (
-                Topic::Index,
-                ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: Vec::new(),
-                    projects: vec![project],
-                }),
-            ),
-        ],
-    );
+    let p = project("project", "Project", PANES_CWD, 0);
+    host.send([
+        ev_settings(Default::default()),
+        ev_index(Vec::new(), vec![p]),
+    ]);
     await_restore_update(&shell, cx, |store, _| store.index_hydrated());
     draw(cx);
-    let request = std::iter::from_fn(|| host.outgoing.try_recv().ok())
-        .map(|line| decode_client_line(&line).expect("client line"))
-        .find(|message| {
-            matches!(
-                message.payload,
-                ClientPayload::Command(Command::StartDraft { .. })
-            )
-        })
-        .expect("the workspace asks for a draft");
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Ack {
-                id: request.id,
-                result: Ok(tcode_protocol::CommandResponse::SessionId(Some(
-                    "draft-1".into(),
-                ))),
-            })
-            .unwrap(),
-        )
-        .unwrap();
+    ack_draft_matching(&host, "draft-1", |p| {
+        matches!(p, ClientPayload::Command(Command::StartDraft { .. }))
+    });
     await_restore_update(&shell, cx, |store, _| store.is_thread_open("draft-1"));
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("draft-1".into())]);
     shell.read_with(cx, |shell, cx| {
-        assert_eq!(shell.destination(cx), Destination::Threads);
+        assert_eq!(shell.destination(cx), Destination::Threads)
     });
 }
 
-/// A column showing nothing opens the remembered project's new thread
-/// page instead of a dead empty page, though another project is listed
-/// first; a host with no project at all is asked for the quick thread's.
 #[gpui::test]
 fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let project = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
+    let _g = locale();
+    let p = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
     for (projects, asked) in [
         (
-            vec![project("first"), project("remembered")],
+            vec![p("first"), p("remembered")],
             vec![Some("remembered".to_owned())],
         ),
         (Vec::new(), vec![None]),
     ] {
         let (shell, host, cx) = mount(cx);
-        send_events(
-            &host,
-            vec![
-                (
-                    Topic::Settings,
-                    ServerEvent::SettingsSnapshot(tcode_core::settings::Settings {
-                        last_project_id: Some("remembered".into()),
-                        ..Default::default()
-                    }),
-                ),
-                (
-                    Topic::Index,
-                    ServerEvent::IndexSnapshot(IndexSnapshot {
-                        summary: Default::default(),
-                        sessions: Vec::new(),
-                        projects,
-                    }),
-                ),
-            ],
-        );
+        host.send([
+            ev_settings(tcode_core::settings::Settings {
+                last_project_id: Some("remembered".into()),
+                ..Default::default()
+            }),
+            ev_index(Vec::new(), projects),
+        ]);
         await_restore_update(&shell, cx, |store, _| store.index_hydrated());
         draw(cx);
-        // The project a draft was asked for, `None` for the quick thread's.
-        let drafted: Vec<Option<String>> = std::iter::from_fn(|| host.outgoing.try_recv().ok())
-            .filter_map(
-                |line| match decode_client_line(&line).expect("client line").payload {
-                    ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
-                        Some(Some(project_id))
-                    }
-                    ClientPayload::Command(Command::StartScratchDraft) => Some(None),
-                    _ => None,
-                },
-            )
+        let drafted: Vec<Option<String>> = sent(&host)
+            .into_iter()
+            .filter_map(|p| match p {
+                ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
+                    Some(Some(project_id))
+                }
+                ClientPayload::Command(Command::StartScratchDraft) => Some(None),
+                _ => None,
+            })
             .collect();
         assert_eq!(drafted, asked);
         assert_eq!(pane_threads(&shell, cx), [None]);
     }
 }
 
-/// Deleting the project of the draft on screen takes the draft away; the
-/// pane takes the draft of a project still listed rather than emptying.
 #[gpui::test]
 fn deleting_the_shown_drafts_project_opens_another_projects_draft(cx: &mut TestAppContext) {
-    use crate::store::tests::{project_at, scratch_root, thread};
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let root = scratch_root("remove-shown-draft-project");
-    let disk = tcode_services::store::SessionStore::open_at(root.clone()).expect("open test store");
-    for project in ["doomed", "kept"] {
-        disk.upsert_project(&project_at(project, &root))
-            .expect("persist project");
-    }
-    disk.upsert_meta(&thread(&root, "kept-thread", "kept", None))
-        .expect("persist session");
-    let (shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
-    let shows_draft_of = |project: &'static str| {
+    use crate::store::tests::{project_at, thread};
+    let _g = locale();
+    let (mut local, cx) = mount_local_host("remove-shown-draft-project", cx, None, |root, disk| {
+        for p in ["doomed", "kept"] {
+            disk.upsert_project(&project_at(p, root)).unwrap();
+        }
+        disk.upsert_meta(&thread(root, "kept-thread", "kept", None))
+            .unwrap();
+    });
+    let (shell, store, root) = (local.shell.clone(), local.store.clone(), local.root.clone());
+    let shows_draft_of = |p: &'static str| {
         let store = store.clone();
         move |cx: &TestAppContext| {
-            store.read_with(cx, |store, cx| {
-                store.sole_status(cx).is_some_and(|status| {
-                    status.draft && status.project_id.as_deref() == Some(project)
-                })
+            store.read_with(cx, |s, cx| {
+                s.sole_status(cx)
+                    .is_some_and(|st| st.draft && st.project_id.as_deref() == Some(p))
             })
         }
     };
-
-    store.update(cx, |store, cx| {
-        store.start_draft("doomed".into(), root.clone(), cx)
-    });
-    driver.wait_until(cx, "draft for the doomed project", shows_draft_of("doomed"));
-    store.update(cx, |store, _| store.delete_project("doomed".into()));
-    driver.wait_until(cx, "kept project's draft", shows_draft_of("kept"));
-    let draft = store.read_with(cx, |store, _| store.sole_thread());
+    store.update(cx, |s, cx| s.start_draft("doomed".into(), root.clone(), cx));
+    local
+        .driver
+        .wait_until(cx, "draft for the doomed project", shows_draft_of("doomed"));
+    store.update(cx, |s, _| s.delete_project("doomed".into()));
+    local
+        .driver
+        .wait_until(cx, "kept project's draft", shows_draft_of("kept"));
+    let draft = store.read_with(cx, |s, _| s.sole_thread());
     assert_eq!(pane_threads(&shell, cx), [draft]);
-
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
+    local.shutdown(cx);
 }
 
-/// Archiving a parent archives its children in one batch. A pane showing
-/// one of those children has no visible parent to return to, so it takes
-/// the standing draft of the last interacted project: the same draft
-/// session id, so its composer state survives.
 #[gpui::test]
 fn batch_archive_without_a_visible_parent_reopens_the_standing_draft(cx: &mut TestAppContext) {
-    use crate::store::tests::{archived, project_at, scratch_root, thread};
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let root = scratch_root("archive-to-draft");
-    let disk = tcode_services::store::SessionStore::open_at(root.clone()).expect("open test store");
-    // "other" is listed first, so a draft for it proves nothing about the
-    // remembered project; "p" is the one the user last worked in.
-    disk.upsert_project(&project_at("other", &root.join("other")))
-        .expect("persist project");
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    for meta in [
-        thread(&root, "parent", "p", None),
-        thread(&root, "child", "p", Some("parent")),
-    ] {
-        disk.upsert_meta(&meta).expect("persist session");
-    }
-    let (shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
+    use crate::store::tests::{archived, project_at, thread};
+    let _locale_guard = locale();
+    let (mut local, cx) = mount_local_host("archive-to-draft", cx, None, |root, disk| {
+        disk.upsert_project(&project_at("other", &root.join("other")))
+            .unwrap();
+        disk.upsert_project(&project_at("p", root)).unwrap();
+        for meta in [
+            thread(root, "parent", "p", None),
+            thread(root, "child", "p", Some("parent")),
+        ] {
+            disk.upsert_meta(&meta).unwrap();
+        }
+    });
+    let (shell, store, root) = (local.shell.clone(), local.store.clone(), local.root.clone());
 
-    // Let the launch draft settle on the first project before the user
-    // goes into "p" themselves.
-    driver.wait_until(cx, "launch draft", |cx| {
+    local.driver.wait_until(cx, "launch draft", |cx| {
         store.read_with(cx, |store, _| store.sole_thread().is_some())
     });
     store.update(cx, |store, cx| {
         store.start_draft("p".into(), root.clone(), cx)
     });
-    driver.wait_until(cx, "draft for the last project", |cx| {
-        store.read_with(cx, |store, cx| {
-            store
-                .sole_status(cx)
-                .is_some_and(|status| status.draft && status.project_id.as_deref() == Some("p"))
-        })
-    });
+    local
+        .driver
+        .wait_until(cx, "draft for the last project", |cx| {
+            store.read_with(cx, |store, cx| {
+                store
+                    .sole_status(cx)
+                    .is_some_and(|status| status.draft && status.project_id.as_deref() == Some("p"))
+            })
+        });
     let draft_id = store
         .read_with(cx, |store, _| store.sole_thread())
         .expect("draft shown");
@@ -221,8 +286,8 @@ fn batch_archive_without_a_visible_parent_reopens_the_standing_draft(cx: &mut Te
         store.open_tab_for(&draft_id, RightTab::Diff, cx)
     });
 
-    store.update(cx, |store, cx| store.show_thread("child".into(), cx));
-    driver.wait_until(cx, "child shown", |cx| {
+    store_show(&store, "child", cx);
+    local.driver.wait_until(cx, "child shown", |cx| {
         store.read_with(cx, |store, cx| {
             store
                 .sole_status(cx)
@@ -231,11 +296,13 @@ fn batch_archive_without_a_visible_parent_reopens_the_standing_draft(cx: &mut Te
     });
 
     store.update(cx, |store, _| store.archive_session("parent".into()));
-    driver.wait_until(cx, "the standing draft reopened", |cx| {
-        store.read_with(cx, |store, _| {
-            store.sole_thread().as_deref() == Some(draft_id.as_str())
-        })
-    });
+    local
+        .driver
+        .wait_until(cx, "the standing draft reopened", |cx| {
+            store.read_with(cx, |store, _| {
+                store.sole_thread().as_deref() == Some(draft_id.as_str())
+            })
+        });
     assert_eq!(pane_threads(&shell, cx), [Some(draft_id.clone())]);
     store.read_with(cx, |store, _| {
         assert!(
@@ -246,6 +313,5 @@ fn batch_archive_without_a_visible_parent_reopens_the_standing_draft(cx: &mut Te
     assert!(archived(cx, &store, "parent"));
     assert!(archived(cx, &store, "child"));
 
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
+    local.shutdown(cx);
 }

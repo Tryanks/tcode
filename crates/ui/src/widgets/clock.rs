@@ -1,21 +1,10 @@
-//! A time shown to the second, drawn by a view of its own that ticks only
-//! while a frame draws it.
-
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    RenderOnce, SharedString, Task, Window, div,
-};
+use gpui::{RenderOnce, Task};
 
-/// How far a moment is from now, in milliseconds, written for the reader.
 pub(crate) type ClockText = fn(u64) -> SharedString;
 
-/// The time since a moment, or until one, redrawn as its second changes.
-///
-/// The view that draws it is the element's state, so a clock no longer
-/// drawn drops it with its timer. Its parent only places the view and never
-/// reads it: the tick redraws the clock alone, not what it is shown in.
 #[derive(IntoElement)]
 pub(crate) struct Clock {
     id: ElementId,
@@ -25,7 +14,6 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
-    /// The time since `since_ms` (unix ms).
     pub(crate) fn since(id: impl Into<ElementId>, since_ms: u64, text: ClockText) -> Self {
         Self {
             id: id.into(),
@@ -35,8 +23,6 @@ impl Clock {
         }
     }
 
-    /// The time left until `deadline_secs` (unix seconds), which stops at
-    /// zero.
     pub(crate) fn until(id: impl Into<ElementId>, deadline_secs: u64, text: ClockText) -> Self {
         Self {
             id: id.into(),
@@ -82,8 +68,6 @@ impl Ticks {
                 if until && now >= at_ms {
                     break;
                 }
-                // A fixed wait drifts off the second and sooner or later
-                // skips a number; this one lands on the next one.
                 let into_second = (i128::from(now) - i128::from(at_ms)).rem_euclid(1000) as u64;
                 cx.background_executor()
                     .timer(Duration::from_millis(1000 - into_second))
@@ -106,8 +90,6 @@ impl Render for Ticks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = crate::time::now_millis(cx);
         let distance = if self.until {
-            // Rounded up, as whole seconds left of a deadline on the second
-            // are: the last one shows until the deadline itself.
             self.at_ms.saturating_sub(now).div_ceil(1000) * 1000
         } else {
             now.saturating_sub(self.at_ms)
@@ -128,7 +110,6 @@ mod tests {
         static SHOWN: Cell<Option<u64>> = const { Cell::new(None) };
     }
 
-    /// What the clock last drew, in milliseconds from its moment.
     fn record(distance: u64) -> SharedString {
         SHOWN.with(|shown| shown.set(Some(distance)));
         SharedString::default()
@@ -148,8 +129,6 @@ mod tests {
         SHOWN.with(Cell::get)
     }
 
-    /// The time since a moment is the executor's, and the clock redraws as
-    /// each second of it passes.
     #[gpui::test]
     fn a_clock_counts_the_seconds_the_executor_passes(cx: &mut TestAppContext) {
         let started = cx.update(|cx| crate::time::now_millis(cx)) - 5_000;

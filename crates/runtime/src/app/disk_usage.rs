@@ -4,18 +4,12 @@ use super::providers::launch_env_for_profile;
 use super::*;
 
 impl AppState {
-    /// A client asking for disk usage before anything was measured starts
-    /// the first measurement; later ones get the last one until asked to
-    /// measure again.
     pub(super) fn disk_usage_subscribed(&mut self, cx: &mut HostCx) {
         if self.disk_usage.last.is_none() {
             self.measure_disk_usage(cx);
         }
     }
 
-    /// Measure the data dir and every native provider account's directories
-    /// in the background, unless a measurement runs. Clients hear it start
-    /// and end; the last result stays until the next one ends.
     pub(crate) fn measure_disk_usage(&mut self, cx: &mut HostCx) {
         if self.disk_usage.measuring {
             return;
@@ -60,10 +54,9 @@ impl AppState {
     }
 
     fn emit_disk_usage(&self, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::DiskUsage,
-            event: ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
-        }));
+        cx.emit_domain(
+            Topic::DiskUsage,
+            ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
+        );
     }
 }

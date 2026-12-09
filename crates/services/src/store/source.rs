@@ -1,17 +1,3 @@
-//! The older build's `tcode.db` while its threads move into the current one.
-//!
-//! The first start of this build turns the data dir over in one short step
-//! before the store opens ([`switch`]): the older file is checkpointed, its
-//! metadata copied into a new schema-3 file staged as `tcode.db.next`, the
-//! older file hard-linked to `tcode.db.v1`, and the new file renamed over
-//! `tcode.db`. At every instant `tcode.db` is either the complete older file or
-//! the complete new one, so a crash anywhere before the rename leaves the older
-//! file in place and the next start does the step again. An older build only
-//! ever opens `tcode.db`, and refuses it from then on by its version.
-//!
-//! From then on `tcode.db.v1` is the source: only read, never written, until
-//! every thread has moved out of it and it is deleted.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -33,9 +19,7 @@ pub(super) struct Source {
     db: Option<Db>,
     path: PathBuf,
     ends: Mutex<HashMap<String, u64>>,
-    /// Every thread in it is registered in the store.
     enumerated: AtomicBool,
-    /// Delete the file once the last handle on it drops.
     retired: AtomicBool,
 }
 
@@ -85,7 +69,6 @@ impl Source {
         self.retired.store(true, Ordering::Release);
     }
 
-    /// The position after `id`'s last row; it never changes.
     pub(super) fn end(&self, id: &str) -> io::Result<u64> {
         if let Some(end) = self.ends.lock().unwrap_or_else(|p| p.into_inner()).get(id) {
             return Ok(*end);
@@ -124,33 +107,25 @@ impl Source {
         })
     }
 
-    /// The thread after `after` in id order, found through the primary key
-    /// without scanning rows.
     pub(super) fn next_thread(&self, after: Option<&str>) -> io::Result<Option<String>> {
         self.db().read(|db, connection| {
-            let mut next = None;
-            db.query(
+            db.query_one(
                 connection,
                 "SELECT session_id FROM events WHERE session_id > ?1 \
                  ORDER BY session_id LIMIT 1",
                 [after.unwrap_or("")],
-                |row| {
-                    next = Some(text(row, 0)?);
-                    Ok(())
-                },
-            )?;
-            Ok(next)
+                |row| text(row, 0),
+            )
         })
     }
 
-    /// Up to `count` rows spread over the file.
     pub(super) fn sample(&self, count: usize) -> io::Result<Vec<Vec<u8>>> {
         self.db().read(|db, connection| {
-            let mut last = 0;
-            db.query(connection, "SELECT MAX(rowid) FROM events", (), |row| {
-                last = integer(row, 0).unwrap_or(0);
-                Ok(())
-            })?;
+            let last = db
+                .query_one(connection, "SELECT MAX(rowid) FROM events", (), |row| {
+                    Ok(integer(row, 0).unwrap_or(0))
+                })?
+                .unwrap_or(0);
             let mut rows = Vec::new();
             if last <= 0 {
                 return Ok(rows);
@@ -158,15 +133,14 @@ impl Source {
             let step = (last as u64 / count.max(1) as u64).max(1);
             let mut rowid = 1;
             while rowid <= last as u64 && rows.len() < count {
-                db.query(
+                if let Some(line) = db.query_one(
                     connection,
                     "SELECT line FROM events WHERE rowid >= ?1 LIMIT 1",
                     [rowid as i64],
-                    |row| {
-                        rows.push(blob(row, 0)?);
-                        Ok(())
-                    },
-                )?;
+                    |row| blob(row, 0),
+                )? {
+                    rows.push(line);
+                }
                 rowid += step;
             }
             Ok(rows)
@@ -183,8 +157,6 @@ impl Drop for Source {
     }
 }
 
-/// Delete a source every thread has moved out of. A failure (another handle
-/// still open on Windows) is retried by the next start.
 pub(super) fn remove_source(path: &Path) {
     for file in [wal_path(path), path.to_path_buf()] {
         match fs::remove_file(&file) {
@@ -201,46 +173,36 @@ pub(super) fn remove_source(path: &Path) {
 }
 
 fn end_of(db: &Db, connection: &Connection, id: &str) -> io::Result<u64> {
-    let mut end = 0;
-    db.query(
-        connection,
-        "SELECT MAX(position) FROM events WHERE session_id = ?1",
-        [id],
-        |row| {
-            if let Ok(turso::Value::Integer(last)) = row.get_value(0) {
-                end = last as u64 + 1;
-            }
-            Ok(())
-        },
-    )?;
-    Ok(end)
+    Ok(db
+        .query_one(
+            connection,
+            "SELECT MAX(position) FROM events WHERE session_id = ?1",
+            [id],
+            |row| {
+                Ok(match row.get_value(0) {
+                    Ok(turso::Value::Integer(last)) => last as u64 + 1,
+                    _ => 0,
+                })
+            },
+        )?
+        .unwrap_or(0))
 }
 
 fn tables(db: &Db, connection: &Connection) -> io::Result<Vec<String>> {
-    let mut names = Vec::new();
-    db.query(
+    db.query_vec(
         connection,
         "SELECT name FROM sqlite_master WHERE type = 'table'",
         (),
-        |row| {
-            names.push(text(row, 0)?);
-            Ok(())
-        },
-    )?;
-    Ok(names)
+        |row| text(row, 0),
+    )
 }
 
-/// A turn index row: thread, fold version, turns, starts, state.
 type CarriedIndex = (String, i64, i64, Vec<u8>, Vec<u8>);
 
-/// What the new file starts with: the metadata, and the derived per-thread
-/// state that stays true while the rows it was derived from are only moved.
 struct Carried {
     index: Vec<(String, Vec<u8>)>,
     projects: Vec<(String, Vec<u8>)>,
     kept_worktrees: Vec<String>,
-    /// Every thread with a log or metadata, with the position after its last
-    /// row.
     threads: Vec<(String, u64)>,
     turn_index: Vec<CarriedIndex>,
     activity: Vec<(String, i64, i64, Vec<u8>)>,
@@ -248,66 +210,62 @@ struct Carried {
 
 fn carried(db: &Db, connection: &Connection) -> io::Result<Carried> {
     let tables = tables(db, connection)?;
-    let pairs = |table: &str| -> io::Result<Vec<(String, Vec<u8>)>> {
-        let mut rows = Vec::new();
-        db.query(
+    let pairs = |table: &str| {
+        db.query_vec(
             connection,
             &format!("SELECT id, body FROM {table} ORDER BY rowid"),
             (),
-            |row| {
-                rows.push((text(row, 0)?, blob(row, 1)?));
-                Ok(())
-            },
-        )?;
-        Ok(rows)
+            |row| Ok((text(row, 0)?, blob(row, 1)?)),
+        )
     };
+    let has = |name: &str| tables.iter().any(|table| table == name);
     let mut carried = Carried {
         index: pairs("sessions")?,
         projects: pairs("projects")?,
-        kept_worktrees: Vec::new(),
+        kept_worktrees: if has("kept_worktrees") {
+            db.query_vec(connection, "SELECT path FROM kept_worktrees", (), |row| {
+                text(row, 0)
+            })?
+        } else {
+            Vec::new()
+        },
         threads: Vec::new(),
-        turn_index: Vec::new(),
-        activity: Vec::new(),
+        turn_index: if has("turn_index") {
+            db.query_vec(
+                connection,
+                "SELECT session_id, fold_version, turns, starts, state FROM turn_index",
+                (),
+                |row| {
+                    Ok((
+                        text(row, 0)?,
+                        integer(row, 1)?,
+                        integer(row, 2)?,
+                        blob(row, 3)?,
+                        blob(row, 4)?,
+                    ))
+                },
+            )?
+        } else {
+            Vec::new()
+        },
+        activity: if has("thread_activity") {
+            db.query_vec(
+                connection,
+                "SELECT session_id, fold_version, has_parent, body FROM thread_activity",
+                (),
+                |row| {
+                    Ok((
+                        text(row, 0)?,
+                        integer(row, 1)?,
+                        integer(row, 2)?,
+                        blob(row, 3)?,
+                    ))
+                },
+            )?
+        } else {
+            Vec::new()
+        },
     };
-    if tables.iter().any(|name| name == "kept_worktrees") {
-        db.query(connection, "SELECT path FROM kept_worktrees", (), |row| {
-            carried.kept_worktrees.push(text(row, 0)?);
-            Ok(())
-        })?;
-    }
-    if tables.iter().any(|name| name == "turn_index") {
-        db.query(
-            connection,
-            "SELECT session_id, fold_version, turns, starts, state FROM turn_index",
-            (),
-            |row| {
-                carried.turn_index.push((
-                    text(row, 0)?,
-                    integer(row, 1)?,
-                    integer(row, 2)?,
-                    blob(row, 3)?,
-                    blob(row, 4)?,
-                ));
-                Ok(())
-            },
-        )?;
-    }
-    if tables.iter().any(|name| name == "thread_activity") {
-        db.query(
-            connection,
-            "SELECT session_id, fold_version, has_parent, body FROM thread_activity",
-            (),
-            |row| {
-                carried.activity.push((
-                    text(row, 0)?,
-                    integer(row, 1)?,
-                    integer(row, 2)?,
-                    blob(row, 3)?,
-                ));
-                Ok(())
-            },
-        )?;
-    }
     let mut ids: Vec<String> = carried
         .index
         .iter()
@@ -315,20 +273,13 @@ fn carried(db: &Db, connection: &Connection) -> io::Result<Carried> {
         .chain(carried.turn_index.iter().map(|row| row.0.clone()))
         .chain(carried.activity.iter().map(|row| row.0.clone()))
         .collect();
-    // Every log, a session's or not, through the primary key alone.
     let mut after = String::new();
-    loop {
-        let mut next = None;
-        db.query(
-            connection,
-            "SELECT session_id FROM events WHERE session_id > ?1 ORDER BY session_id LIMIT 1",
-            [after.as_str()],
-            |row| {
-                next = Some(text(row, 0)?);
-                Ok(())
-            },
-        )?;
-        let Some(next) = next else { break };
+    while let Some(next) = db.query_one(
+        connection,
+        "SELECT session_id FROM events WHERE session_id > ?1 ORDER BY session_id LIMIT 1",
+        [after.as_str()],
+        |row| text(row, 0),
+    )? {
         ids.push(next.clone());
         after = next;
     }
@@ -341,22 +292,16 @@ fn carried(db: &Db, connection: &Connection) -> io::Result<Carried> {
     Ok(carried)
 }
 
-/// Whether `tcode.db` is an older build's file still to be turned over.
 pub(super) fn needed(root: &Path) -> io::Result<bool> {
     let db = Db::open(&root.join(DB_FILE), None)?;
     Ok(db.user_version()? == V1_VERSION)
 }
 
-/// Turn an older build's `tcode.db` into the source of a new schema-3
-/// `tcode.db`. Called with the data dir's ownership lock held and nothing
-/// open.
 pub(super) fn switch(root: &Path) -> io::Result<()> {
     let path = root.join(DB_FILE);
     let staging = root.join(STAGING_FILE);
     let linked = root.join(SOURCE_FILE);
     if linked.exists() {
-        // An unfinished switch leaves a second name for `tcode.db` itself.
-        // Anything else there is not ours to delete.
         let (link, file) = (fs::metadata(&linked)?, fs::metadata(&path)?);
         if link.len() != file.len() || link.modified()? != file.modified()? {
             let aside = root.join(format!("{SOURCE_FILE}.{}", uuid::Uuid::new_v4()));
@@ -472,8 +417,6 @@ pub(super) fn switch(root: &Path) -> io::Result<()> {
         .sync_all()?;
     fs::hard_link(&path, &linked)?;
     sync_dir(root)?;
-    // The checkpoint left the older file's WAL empty; the new file must not
-    // take it over.
     match fs::remove_file(wal_path(&path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}

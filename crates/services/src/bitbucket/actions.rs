@@ -1,11 +1,15 @@
-//! Writes to a Bitbucket Cloud pull request. Each is sent once; an answer that cannot say
-//! whether Bitbucket applied it is uncertain, never retried.
-
 use super::{
     api::{Request, Response},
     reads::{PULL_REQUEST, Pr, head, text},
 };
-use crate::forge::{ForgeError, Step, answered, in_order};
+use crate::forge::{
+    ForgeError, Step, answered, in_order,
+    rest::{
+        blank, check_edit_comment, check_non_empty, parse_u64_id, require_non_blank, run_action,
+        step_one,
+    },
+};
+use agent::JsonValueExt as _;
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -27,28 +31,19 @@ impl Pr<'_> {
         self.api.send(Request::write(method, path, body, operation))
     }
 
-    /// The pull request at `head`, or the head it moved to.
     fn at_head(&self, at: &str) -> Result<Value, Rejection> {
-        let pr = self.pr().map_err(ForgeError::rejection)?;
-        let current = head(&pr).ok_or(Rejection::Failed)?;
-        if current != at {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(pr)
+        crate::forge::rest::check_head_with(self.pr(), head, at)
     }
 
-    /// Bitbucket writes the reviewers whole, so the change applies to the set it holds now; the
-    /// set it answers with says which part of the change took.
     fn set_reviewers(
         &self,
         add: &[PullRequestReviewer],
         remove: &[PullRequestReviewer],
     ) -> Result<Outcome, Rejection> {
         let pr = self.pr().map_err(ForgeError::rejection)?;
-        let mut wanted: Vec<String> = pr["reviewers"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let mut wanted: Vec<String> = pr
+            .arr_slice("reviewers")
+            .iter()
             .filter_map(|user| text(user, "uuid"))
             .filter(|uuid| !remove.iter().any(|reviewer| reviewer.id == *uuid))
             .collect();
@@ -78,7 +73,6 @@ impl Pr<'_> {
         });
         Ok(
             match self.write("POST", self.path("/merge"), Some(body), "Merge") {
-                // A merge Bitbucket finishes later answers 202, with nothing yet to confirm.
                 Ok(response) if response.status == 202 => Outcome::Uncertain,
                 Ok(response) => match response.json::<Value>() {
                     Ok(merged) if merged["state"].as_str() == Some("MERGED") => Outcome::Applied,
@@ -90,8 +84,6 @@ impl Pr<'_> {
     }
 }
 
-/// What a reviewer change came to, by the reviewers Bitbucket answered with: each named
-/// reviewer is where the change put them, or the change only partly took.
 pub(super) fn reviewer_change(
     add: &[PullRequestReviewer],
     remove: &[PullRequestReviewer],
@@ -127,38 +119,29 @@ pub(super) fn reviewer_change(
     }
 }
 
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
-}
-
 fn content(body: &str) -> Value {
     json!({ "content": { "raw": body } })
 }
 
 pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(pr.write("POST", pr.path("/comments"), Some(content(body)), "Comment"))
             }
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                let parent: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                let parent = parse_u64_id(thread_id)?;
+                require_non_blank(body)?;
                 let mut request = content(body);
                 request["parent"] = json!({ "id": parent });
                 answered(pr.write("POST", pr.path("/comments"), Some(request), "Reply"))
             }
-            // Resolution is a sub-resource of the thread's first comment, created and deleted.
             PullRequestAction::ResolveThread {
                 thread_id,
                 resolved,
             } => {
-                let id: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
+                let id = parse_u64_id(thread_id)?;
                 answered(pr.write(
                     if *resolved { "POST" } else { "DELETE" },
                     pr.path(&format!("/comments/{id}/resolve")),
@@ -167,11 +150,8 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::EditComment { comment_id, body } => {
-                if blank(body) || comment_id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
-                // The path names the pull request as well as the comment.
-                let id: u64 = comment_id.parse().map_err(|_| Rejection::Invalid)?;
+                check_edit_comment(comment_id, PULL_REQUEST, body)?;
+                let id = parse_u64_id(comment_id)?;
                 answered(pr.write(
                     "PUT",
                     pr.path(&format!("/comments/{id}")),
@@ -179,27 +159,12 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                     "EditComment",
                 ))
             }
-            // Bitbucket's PUT changes only the fields it is given.
             PullRequestAction::Edit { title, body } => {
-                let mut fields = serde_json::Map::new();
-                if let Some(title) = title {
-                    if blank(title) {
-                        return Err(Rejection::Invalid);
-                    }
-                    fields.insert("title".into(), json!(title));
-                }
-                if let Some(body) = body {
-                    fields.insert("description".into(), json!(body));
-                }
-                if fields.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                let fields = crate::forge::rest::edit_body(title, body, "description")?;
                 answered(pr.write("PUT", pr.path(""), Some(Value::Object(fields)), "Edit"))
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 pr.set_reviewers(add, remove)?
             }
             PullRequestAction::ReadyForReview | PullRequestAction::ConvertToDraft => {
@@ -231,13 +196,9 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
-/// Bitbucket has no review: its line comments go first, each on its line of the diff the pull
-/// request has now, then the summary as a comment, then the vote, so a review cut short is
-/// never an approval. One that stops part way is [`Outcome::Partial`].
 pub(super) fn submit_review(
     pr: &Pr<'_>,
     files: &[PullRequestFile],
@@ -246,17 +207,13 @@ pub(super) fn submit_review(
     body: &str,
     comments: &[PullRequestReviewDraftComment],
 ) -> Outcome {
-    if verdict == PullRequestReviewVerdict::Comment && blank(body) && comments.is_empty() {
-        return Outcome::Rejected(Rejection::Invalid);
-    }
     if let Err(rejection) = pr.at_head(at) {
         return Outcome::Rejected(rejection);
     }
     let mut steps: Vec<Step> = Vec::new();
     for comment in comments {
         let lines = (comment.start_line, comment.end_line);
-        if !crate::github::pull_request_actions::in_hunks(files, &comment.path, comment.side, lines)
-        {
+        if !crate::forge::anchors::in_hunks(files, &comment.path, comment.side, lines) {
             return Outcome::Rejected(Rejection::Invalid);
         }
         let mut request = content(&comment.body);
@@ -268,21 +225,18 @@ pub(super) fn submit_review(
         if comment.start_line < comment.end_line {
             request["inline"][start] = json!(comment.start_line);
         }
-        steps.push((
-            vec![format!("{}:{}", comment.path, comment.end_line)],
-            Box::new(move || {
+        steps.push(step_one(
+            format!("{}:{}", comment.path, comment.end_line),
+            move || {
                 answered(pr.write("POST", pr.path("/comments"), Some(request), "ReviewComment"))
-            }),
+            },
         ));
     }
     if !blank(body) {
         let request = content(body);
-        steps.push((
-            vec!["summary".into()],
-            Box::new(move || {
-                answered(pr.write("POST", pr.path("/comments"), Some(request), "ReviewSummary"))
-            }),
-        ));
+        steps.push(step_one("summary", move || {
+            answered(pr.write("POST", pr.path("/comments"), Some(request), "ReviewSummary"))
+        }));
     }
     let vote = match verdict {
         PullRequestReviewVerdict::Approve => Some(("/approve", "approval", "Approve")),
@@ -292,10 +246,9 @@ pub(super) fn submit_review(
         PullRequestReviewVerdict::Comment => None,
     };
     if let Some((path, name, operation)) = vote {
-        steps.push((
-            vec![name.into()],
-            Box::new(move || answered(pr.write("POST", pr.path(path), None, operation))),
-        ));
+        steps.push(step_one(name, move || {
+            answered(pr.write("POST", pr.path(path), None, operation))
+        }));
     }
     in_order(steps)
 }

@@ -1,4 +1,3 @@
-//! Browser shell. Native workspace builds intentionally compile an empty lib.
 #![cfg(target_family = "wasm")]
 
 mod drop;
@@ -29,9 +28,6 @@ impl Drop for CanvasObserver {
     }
 }
 
-/// The Japanese face `build.sh` serves beside the page: its kanji forms, which
-/// the bundled Noto Sans SC would draw in Chinese ones, without every other
-/// language paying for them in the wasm.
 fn japanese_font_url() -> Result<String, JsValue> {
     let base = window()
         .document()
@@ -41,8 +37,6 @@ fn japanese_font_url() -> Result<String, JsValue> {
     Ok(web_sys::Url::new_with_base("NotoSansJP-Regular.otf", &base)?.href())
 }
 
-/// Adopt GPUI's asynchronously prepared canvas, including replacements
-/// created when WebGPU falls back to WebGL.
 fn prepare_canvas(canvas_id: &str) -> Result<(), JsValue> {
     let document = window().document().ok_or("missing document")?;
     let placeholder = document
@@ -91,11 +85,7 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
     prepare_canvas(canvas_id)?;
     let (dropped_tx, dropped_rx) = async_channel::unbounded();
     let host = Rc::new(WebHost::with_dropped_files(dropped_rx));
-    // The login page already signed this browser in with the serving
-    // machine; the shell reopens that record.
     let initial = tcode_ui::last_host_target(host.as_ref());
-    // CJK the bundled fonts lack is drawn with the browser's own fonts
-    // rather than as missing-glyph boxes.
     let platform = Rc::new(gpui_web::WebPlatform::new_with_backend_and_font_fallback(
         true,
         gpui_web::WebBackendPreference::Auto,
@@ -113,8 +103,6 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
                 host.clone(),
                 tcode_ui::ShellOptions {
                     window: gpui::WindowOptions {
-                        // GPUI takes the browser window's size from the canvas
-                        // element; a fixed size here would be a lie.
                         window_bounds: None,
                         titlebar: None,
                         window_background: gpui::WindowBackgroundAppearance::Opaque,
@@ -128,13 +116,10 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
                     locale_fonts,
                     theme_json: Cow::Owned(tcode_ui::flattened_theme_json()),
                     activate: true,
-                    // `sys_locale` reads nothing in a browser; the browser's
-                    // own language is the system one.
                     system_locale: window().navigator().language(),
                     setup: tcode_ui::ShellSetup {
                         initial,
                         initial_pairing_error: None,
-                        // A browser tab runs no host of its own.
                         local: None,
                         local_failure: None,
                         local_settings: None,

@@ -24,8 +24,6 @@ struct EventAddress {
     pub item_id: Option<String>,
 }
 
-/// A writer-ordered cut. The end, turn index and payload reads share a database
-/// snapshot; appends, diff stripping and replacement cannot move that cut.
 pub struct LogRead {
     store: SessionStore,
     connection: Arc<Mutex<Option<Connection>>>,
@@ -105,7 +103,6 @@ impl LogRead {
                 false,
                 |position, row| {
                     let bytes = st.decode(&mut decoder, &row, Mode::Bare)?.bytes;
-                    // Escaped JSON addresses can spell the same id differently.
                     if id.find(&bytes).is_none()
                         && rewind.find(&bytes).is_none()
                         && memchr::memchr(b'\\', &bytes).is_none()
@@ -143,7 +140,6 @@ impl LogRead {
             let start = turn
                 .and_then(|turn| turn.checked_sub(1))
                 .map_or(0, |turn| index.starts[turn]);
-            // A rewind changes item visibility without mentioning its id.
             if ambiguous || last_rewind.is_some_and(|rewind| rewind >= start) {
                 return Ok(None);
             }
@@ -151,8 +147,6 @@ impl LogRead {
         })
     }
 
-    /// Stops at the consumer's byte budget. Cached projections and canonical
-    /// fallbacks are read in the same transaction, in either cursor direction.
     pub fn visit_projected_rows(
         &self,
         positions: Range<u64>,
@@ -177,21 +171,16 @@ impl LogRead {
             let range = positions.start.min(self.end)..positions.end.min(self.end);
             rows::visit(st, connection, thread, range, backwards, |position, row| {
                 let key = thread.row(position)?;
-                if let Stored::New(_) = row {
-                    let mut cached = None;
-                    st.query(
+                if let Stored::New(_) = row
+                    && let Some(body) = st.query_one(
                         connection,
                         "SELECT body FROM event_preview WHERE key = ?1 AND version = ?2",
                         (key, version),
-                        |preview| {
-                            cached = Some(blob(preview, 0)?);
-                            Ok(())
-                        },
-                    )?;
-                    if let Some(body) = cached {
-                        let record = serde_json::from_slice(&body).map_err(invalid_data)?;
-                        return Ok(visit(position, record));
-                    }
+                        |preview| blob(preview, 0),
+                    )?
+                {
+                    let record = serde_json::from_slice(&body).map_err(invalid_data)?;
+                    return Ok(visit(position, record));
                 }
                 let line = st.decode(&mut decoder, &row, Mode::Full)?.bytes;
                 let Some(record) = read_row(&line) else {

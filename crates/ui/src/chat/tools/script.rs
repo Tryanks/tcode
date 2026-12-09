@@ -1,22 +1,14 @@
-//! The computer-use script window: a script Codex ran in its computer-use
-//! or browser REPL (`cua_repl`, `node_repl`), told by the title the model
-//! gave it. The script is not read for what it did: the window shows the
-//! screenshots it got back, what it printed, and the script itself a click
-//! away.
-
+use crate::ui_prelude::*;
 use std::path::Path;
 
-use gpui::AnyElement;
 use serde::Deserialize;
 
 use super::window::{Header, Verb, first_line};
 use super::{
-    Bound, Call, ToolCtx, ToolView, code_section, copy, output_section, thumbnails_titled,
+    Bound, Call, ToolCtx, ToolView, code_section, copy_pairs, output_section, thumbnails_titled,
 };
 use crate::chat::model::one_line;
-use crate::icon::IconName;
 
-/// The REPL servers that run a model's script.
 const SERVERS: &[&str] = &["cua_repl", "node_repl"];
 
 #[derive(Deserialize)]
@@ -43,7 +35,6 @@ pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView
     })
 }
 
-/// A script, or the reset of the REPL that runs them.
 struct Script<'a> {
     code: Option<&'a str>,
     title: Option<String>,
@@ -83,15 +74,11 @@ impl ToolView for Script<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        if let Some(code) = self.code {
-            copy(&mut items, "tools.copy_code", code);
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs(
+            self.code
+                .map(|code| ("tools.copy_code", code))
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }

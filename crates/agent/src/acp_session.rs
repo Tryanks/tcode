@@ -1,17 +1,7 @@
-//! The Agent Client Protocol session shared by every ACP-speaking client: the
-//! registry client (`acp.rs`) and the native Cursor, Grok and Antigravity
-//! clients.
-//!
-//! One child process per session, JSON-RPC over its stdio, driven by an
-//! `agent_client_protocol::Client` connection on a dedicated thread running a
-//! `LocalExecutor`. This module owns the protocol machinery: child and
-//! connection lifetime, stderr and EOF handling, prompt delivery
-//! acknowledgement, permission settlement, the standard fs/terminal client
-//! services, MCP and option mapping, the standard `session/update` mapping and
-//! cancellation. What an agent family does differently is its [`Dialect`].
-
 use crate::AttachmentKind;
+use crate::actor::EventSenderExt as _;
 use crate::write_journal::WriteJournal;
+use crate::{JsonValueExt as _, MutexExt as _};
 use crate::{RewindFailure, RewindFailureReason};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -21,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{
-    Arc, Mutex, MutexGuard,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use std::task::{Context, Poll};
@@ -33,7 +23,6 @@ use serde_json::{Map, Value, json};
 use smol::channel::{Receiver, Sender};
 use smol::future;
 use smol::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
-use smol::prelude::*;
 
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalKind, ApprovalOption, ApprovalOptionKind,
@@ -44,17 +33,11 @@ use crate::{
     UserInputDelivery, UserInputQuestion,
 };
 
-/// Option-descriptor ids. An ACP agent's own modes, models and config options
-/// reach the composer as option descriptors, so each one needs a stable id
-/// that routes back to the right ACP method.
 pub(crate) use crate::ACP_MODE_OPTION_ID as MODE_OPTION_ID;
 pub(crate) use crate::ACP_MODEL_OPTION_ID as MODEL_OPTION_ID;
 use crate::EFFORT_OPTION_ID;
 const CONFIG_OPTION_PREFIX: &str = "acp:cfg:";
 
-/// The canonical mode option id for `provider`. Antigravity exposes its live
-/// permission modes under `"mode"` (`crate::permission_control`), while generic
-/// ACP agents and other dialects use [`MODE_OPTION_ID`].
 pub(crate) fn mode_option_id(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Antigravity => "mode",
@@ -62,7 +45,6 @@ pub(crate) fn mode_option_id(provider: ProviderKind) -> &'static str {
     }
 }
 
-/// The descriptor id of the session config option `config_id` in `category`.
 fn config_option_id(
     provider: ProviderKind,
     config_id: &str,
@@ -76,9 +58,6 @@ fn config_option_id(
     }
 }
 
-/// What a session config option of `category` is on `provider`: a thought
-/// level is the model's reasoning effort, and a mode is what runs without
-/// asking when it is the provider's permission control.
 fn config_option_role(
     provider: ProviderKind,
     category: Option<&acp::SessionConfigOptionCategory>,
@@ -95,9 +74,6 @@ fn config_option_role(
     }
 }
 
-/// The persisted string selection for the session config option `config_id` in
-/// `category`, as [`SessionOptions::option_selections`] carries it into a new
-/// process.
 pub(crate) fn config_selection<'a>(
     selections: &'a [OptionSelection],
     config_id: &str,
@@ -107,8 +83,6 @@ pub(crate) fn config_selection<'a>(
         .and_then(Value::as_str)
 }
 
-/// The persisted JSON value for the session config option `config_id` in
-/// `category`, covering both select and boolean config options.
 fn config_selection_value<'a>(
     provider: ProviderKind,
     selections: &'a [OptionSelection],
@@ -122,20 +96,34 @@ fn config_selection_value<'a>(
         .map(|selection| &selection.value)
 }
 
-/// How long a [`query`], which no one can stop, may take. Generous: an `npm
-/// exec` recipe may have to fetch the package first, and an agent that never
-/// answers `initialize` (cline 3.0.39) would hold its catalog forever.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) type Connection = sdk::v1::ConnectionTo<sdk::Agent>;
 
-trait MutexExt<T> {
-    fn lock_recover(&self) -> MutexGuard<'_, T>;
+pub(crate) trait ConnectionExt {
+    fn call<R: sdk::JsonRpcRequest>(
+        &self,
+        request: R,
+    ) -> impl Future<Output = Result<R::Response, sdk::Error>> + Send;
+
+    fn call_untyped(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, sdk::Error>> + Send;
 }
 
-impl<T> MutexExt<T> for Mutex<T> {
-    fn lock_recover(&self) -> MutexGuard<'_, T> {
-        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+impl ConnectionExt for Connection {
+    async fn call<R: sdk::JsonRpcRequest>(&self, request: R) -> Result<R::Response, sdk::Error> {
+        self.send_request(request).block_task().await
+    }
+
+    async fn call_untyped(&self, method: &'static str, params: Value) -> Result<Value, sdk::Error> {
+        self.call(sdk::UntypedMessage {
+            method: method.into(),
+            params,
+        })
+        .await
     }
 }
 
@@ -162,29 +150,19 @@ macro_rules! request_handler {
     }};
 }
 
-/// What one ACP agent family does on top of the shared protocol machinery.
-///
 pub(crate) trait Dialect: Send + Sync + 'static {
-    /// The agent's name in messages and logs.
     fn name(&self) -> &str;
 
-    /// The process to spawn and how the client introduces itself to it.
     fn launch(&self, opts: &SessionOptions) -> Result<Launch, AgentError>;
 
-    /// Authenticate when needed, then create, load, resume or fork the session
-    /// and apply its initial mode. Runs after `initialize` succeeded.
     async fn establish(&self, setup: &Setup<'_>) -> Result<Established, AgentError>;
 
-    /// One `session/update`, including whether a replayed update is dropped.
-    /// [`State::apply_update`] is the standard mapping.
     fn session_update(
         &self,
         state: &mut State,
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent>;
 
-    /// Async enrichment on the canonical events produced for a notification,
-    /// run after the session state lock is released and before emission.
     fn enrich_events(
         &self,
         _cwd: &Path,
@@ -193,8 +171,6 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         async {}
     }
 
-    /// Dialect-specific tool name when the generic ACP mapping finds none
-    /// (for example Antigravity's `Run mcp_<server>_<tool>` titles).
     fn tool_name(
         &self,
         _title: &str,
@@ -204,15 +180,12 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         None
     }
 
-    /// How the `session/prompt` result ends the turn, with its usage.
     fn turn_end(
         &self,
         state: &mut State,
         result: Result<acp::PromptResponse, sdk::Error>,
     ) -> TurnEnd;
 
-    /// Events emitted right before a sent turn closes (e.g. tools of that turn
-    /// that keep running in the background after `end_turn`).
     fn before_turn_complete(
         &self,
         _state: &State,
@@ -222,25 +195,21 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         Vec::new()
     }
 
-    /// Deliver [`SessionCommand::Steer`] into the running turn.
-    async fn steer(
+    fn steer(
         &self,
-        session: &Session,
-        session_id: &acp::SessionId,
-        request_id: String,
-        text: String,
-        attachments: Vec<Attachment>,
-    );
+        _session: &Session,
+        _session_id: &acp::SessionId,
+        _request_id: String,
+        _text: String,
+        _attachments: Vec<Attachment>,
+    ) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 
-    /// Whether an agent→client request outside the standard set belongs to
-    /// this dialect, by its literal method name.
     fn handles_request(&self, _method: &str) -> bool {
         false
     }
 
-    /// Answer a request [`Self::handles_request`] claimed, with its raw params.
-    /// It runs as its own task, so it may wait for the user without holding
-    /// up the connection.
     fn request(
         &self,
         _session: Session,
@@ -250,18 +219,10 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         async move { Err(sdk::Error::method_not_found().data(method)) }
     }
 
-    /// An agent→client notification other than a `session/update` the schema
-    /// knows (a vendor `sessionUpdate` kind arrives here as `session/update`),
-    /// by its literal method name with raw params. Runs in arrival order with
-    /// the session updates.
     fn notification(&self, _state: &mut State, _method: &str, _params: Value) -> Vec<AgentEvent> {
         Vec::new()
     }
 
-    /// Answer [`SessionCommand::Rewind`], [`SessionCommand::PreviewRewind`]
-    /// or [`SessionCommand::UndoRewind`] with the agent's own rewind. It runs
-    /// as its own task, so it may wait for an interrupted turn to end. ACP has
-    /// no rewind of its own: by default the command is refused.
     fn rewind(
         self: Arc<Self>,
         _session: Session,
@@ -276,89 +237,57 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         }
     }
 
-    /// Whether `initialize` offers the client's `fs/*` and `terminal/*`
-    /// services. An agent offered them runs its file and shell tools through
-    /// tcode instead of its own implementation.
     fn client_services(&self) -> bool {
         true
     }
 
-    /// Whether this agent accepts loopback HTTP `mcpServers` in `session/new`,
-    /// `session/load` and `session/resume`. By default follows
-    /// `mcpCapabilities.http` (plus known servers that omit the flag).
     fn accepts_http_mcp(&self, init: &acp::InitializeResponse) -> bool {
         init.agent_capabilities.mcp_capabilities.http || accepts_undeclared_http_mcp(init)
     }
 
-    /// Session config options that tcode already controls elsewhere (the
-    /// composer's model picker), so they are neither surfaced again in
-    /// [`AgentEvent::ProviderOptions`] nor restored from the thread's option
-    /// selections. Each is named by its `configId` or by its option id, which
-    /// names an agent's model option whatever its `configId` is.
     fn owned_config_options(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// A launch-flag option override derived from [`Self::launch`] arguments
-    /// that supersedes the wire value reported at startup.
     fn launch_option_override(&self, _launch: &Launch) -> Option<(String, Value)> {
         None
     }
 
-    /// Called after an interrupt notification when the user stops the session,
-    /// so a dialect can close an agent-initiated turn that has no pending
-    /// `session/prompt` response.
     fn on_interrupt(&self, _state: &mut State) -> Vec<AgentEvent> {
         Vec::new()
     }
 
-    /// Called once when the session's command loop ends, before
-    /// [`AgentEvent::SessionClosed`], so a dialect can stop any background
-    /// tasks it started in [`Self::establish`].
     fn on_close(&self) {}
 }
 
-/// Whether the config option `config_id`, whose option id is `option_id`, is
-/// one of the dialect's [`Dialect::owned_config_options`].
 fn owned(owned: &[&str], config_id: &str, option_id: &str) -> bool {
     owned.contains(&config_id) || owned.contains(&option_id)
 }
 
-/// The process a dialect runs and its `initialize` introduction.
 pub(crate) struct Launch {
     pub(crate) program: PathBuf,
-    /// The complete argument list, including the user's launch arguments.
     pub(crate) args: Vec<String>,
-    /// Applied before the profile's configured environment, which wins.
     pub(crate) env: Vec<(String, String)>,
-    /// `clientCapabilities._meta` sent with `initialize`.
     pub(crate) client_meta: Option<acp::Meta>,
 }
 
-/// The session a dialect settled on.
 pub(crate) struct Established {
     pub(crate) session_id: acp::SessionId,
     pub(crate) resume: ResumeCursor,
-    /// The session asked for could not be resumed and this is a new one
-    /// ([`SessionHandle::started_anew`]).
     pub(crate) anew: bool,
 }
 
-/// The canonical end of one prompt turn.
 pub(crate) struct TurnEnd {
     pub(crate) status: TurnStatus,
-    /// Surfaced as a non-fatal [`AgentEvent::Error`] before the completion.
     pub(crate) message: Option<String>,
     pub(crate) usage: Option<TokenUsage>,
 }
 
-/// The modes and config options an earlier session came back with.
 pub(crate) type Reattached = (
     Option<acp::SessionModeState>,
     Option<Vec<acp::SessionConfigOption>>,
 );
 
-/// What [`Dialect::establish`] works with.
 pub(crate) struct Setup<'a> {
     pub(crate) connection: &'a Connection,
     pub(crate) opts: &'a SessionOptions,
@@ -370,14 +299,18 @@ pub(crate) struct Setup<'a> {
 }
 
 impl Setup<'_> {
-    pub(crate) async fn warn(&self, message: String) {
-        let _ = self.events.send(AgentEvent::Warning { message }).await;
+    pub(crate) fn resume_id(&self, keys: &[&str]) -> Option<String> {
+        self.opts
+            .resume
+            .as_ref()
+            .and_then(|cursor| cursor.str_field(keys))
+            .map(str::to_string)
     }
 
-    /// The `mcpServers` for `session/new`, `load` or `resume`. tcode's MCP
-    /// servers are loopback streamable-HTTP endpoints, so they are only
-    /// offered to agents that speak MCP over HTTP; the instructions go with
-    /// them when the provider delivers instructions per prompt.
+    pub(crate) async fn warn(&self, message: String) {
+        self.events.warn(message).await;
+    }
+
     pub(crate) async fn mcp_servers(&self) -> Vec<acp::McpServer> {
         let registrations: Vec<_> = self.opts.mcp_servers.iter().collect();
         let servers = if self.accepts_http_mcp {
@@ -411,8 +344,6 @@ impl Setup<'_> {
         servers
     }
 
-    /// `session/load`, with [`State::loading`] set until it answers: an agent
-    /// may replay the conversation as `session/update`s before it responds.
     pub(crate) async fn load(
         &self,
         request: acp::LoadSessionRequest,
@@ -420,9 +351,6 @@ impl Setup<'_> {
         self.state.lock_recover().loading = true;
         let (loaded_tx, loaded) = smol::channel::bounded(1);
         let state = self.state.clone();
-        // Cleared while the response holds the dispatch loop: an update the
-        // agent sends right after answering is live, and with `block_task`
-        // it could be read before the flag clears and dropped as replay.
         let registered =
             self.connection
                 .send_request(request)
@@ -441,11 +369,6 @@ impl Setup<'_> {
         loaded
     }
 
-    /// Make the earlier session `session_id` live again: `session/resume`
-    /// where the agent advertises it, which replays nothing, and
-    /// `session/load` where it does not or where it refused the resume.
-    /// `None` when the agent advertises neither; an error is the last
-    /// request's.
     pub(crate) async fn reattach(
         &self,
         session_id: &acp::SessionId,
@@ -461,7 +384,7 @@ impl Setup<'_> {
             if let Some(meta) = meta {
                 request = request.meta(meta.clone());
             }
-            match self.connection.send_request(request).block_task().await {
+            match self.connection.call(request).await {
                 Ok(resumed) => return Some(Ok((resumed.modes, resumed.config_options))),
                 Err(err) => refused = Some(err),
             }
@@ -488,7 +411,56 @@ impl Setup<'_> {
         )
     }
 
-    /// Take the modes and config options the session started with.
+    pub(crate) async fn finish_reattach(
+        &self,
+        session_id: acp::SessionId,
+        outcome: Option<Result<Reattached, sdk::Error>>,
+        log_prefix: &str,
+        warn_message: impl FnOnce() -> String,
+    ) -> (
+        Option<(
+            acp::SessionId,
+            Option<acp::SessionModeState>,
+            Option<Vec<acp::SessionConfigOption>>,
+        )>,
+        bool,
+    ) {
+        match outcome {
+            Some(Ok((modes, config_options))) => (Some((session_id, modes, config_options)), false),
+            Some(Err(err)) => {
+                log::warn!(
+                    "{log_prefix}: the session could not be resumed ({}); starting a fresh session",
+                    describe(&err)
+                );
+                self.warn(warn_message()).await;
+                (None, true)
+            }
+            None => (None, false),
+        }
+    }
+
+    pub(crate) async fn finish_establish(
+        &self,
+        session_id: acp::SessionId,
+        modes: Option<acp::SessionModeState>,
+        config_options: Option<Vec<acp::SessionConfigOption>>,
+        resume: Value,
+        anew: bool,
+    ) -> Established {
+        self.finalize_options(
+            &session_id,
+            self.opts.model.as_deref(),
+            modes.as_ref(),
+            config_options,
+        )
+        .await;
+        Established {
+            resume: ResumeCursor(resume),
+            session_id,
+            anew,
+        }
+    }
+
     pub(crate) fn adopt(
         &self,
         modes: Option<&acp::SessionModeState>,
@@ -503,10 +475,6 @@ impl Setup<'_> {
         self.state.lock_recover().select_mode(mode);
     }
 
-    /// Apply the composer's selected model when the session exposes a model
-    /// config option and is not already on it. A rejected model warns and
-    /// carries on so a stale or removed model does not block starting or
-    /// resuming a thread.
     pub(crate) async fn select_model(
         &self,
         session_id: &acp::SessionId,
@@ -522,12 +490,11 @@ impl Setup<'_> {
         }
         match self
             .connection
-            .send_request(acp::SetSessionConfigOptionRequest::new(
+            .call(acp::SetSessionConfigOptionRequest::new(
                 session_id.clone(),
                 option.id.clone(),
                 acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(model)),
             ))
-            .block_task()
             .await
         {
             Ok(response) => {
@@ -546,9 +513,6 @@ impl Setup<'_> {
         }
     }
 
-    /// Re-apply the session options selected before launch (model, mode,
-    /// effort, or agent-defined config options), except those the dialect
-    /// owns.
     pub(crate) async fn restore_options(
         &self,
         session_id: &acp::SessionId,
@@ -604,12 +568,11 @@ impl Setup<'_> {
             };
             match self
                 .connection
-                .send_request(acp::SetSessionConfigOptionRequest::new(
+                .call(acp::SetSessionConfigOptionRequest::new(
                     session_id.clone(),
                     option.id.clone(),
                     wire_value,
                 ))
-                .block_task()
                 .await
             {
                 Ok(response) => self.adopt(None, Some(&response.config_options)),
@@ -636,11 +599,10 @@ impl Setup<'_> {
         {
             match self
                 .connection
-                .send_request(acp::SetSessionModeRequest::new(
+                .call(acp::SetSessionModeRequest::new(
                     session_id.clone(),
                     acp::SessionModeId::new(chosen),
                 ))
-                .block_task()
                 .await
             {
                 Ok(_) => self.select_mode(acp::SessionModeId::new(chosen)),
@@ -654,6 +616,25 @@ impl Setup<'_> {
                 }
             }
         }
+    }
+
+    pub(crate) async fn finalize_options(
+        &self,
+        session_id: &acp::SessionId,
+        model: Option<&str>,
+        modes: Option<&acp::SessionModeState>,
+        config_options: Option<Vec<acp::SessionConfigOption>>,
+    ) -> Vec<acp::SessionConfigOption> {
+        self.adopt(modes, config_options.as_deref());
+        let mut config_options = config_options.unwrap_or_default();
+        if let Some(model) = model
+            && let Some(selected) = self.select_model(session_id, model, &config_options).await
+        {
+            config_options = selected;
+        }
+        self.restore_options(session_id, modes, &config_options)
+            .await;
+        config_options
     }
 }
 
@@ -670,7 +651,6 @@ pub(crate) fn model_config_option(
         })
 }
 
-/// A live session as dialect hooks see it.
 #[derive(Clone)]
 pub(crate) struct Session {
     pub(crate) connection: Connection,
@@ -688,10 +668,6 @@ impl Session {
         f(&mut self.state.lock_recover())
     }
 
-    /// Steer the running turn by issuing a replacement `session/prompt` on
-    /// `session_id` (for agents such as `agy acp` that supersede the earlier
-    /// in-flight prompt request and keep streaming until the new one finishes).
-    /// Returns `false` when no turn is currently running.
     pub(crate) fn steer_prompt(
         &self,
         session_id: &acp::SessionId,
@@ -730,34 +706,19 @@ impl Session {
             .is_ok()
     }
 
-    /// Cancel the agent's work as [`SessionCommand::Interrupt`] does, whether
-    /// or not tcode has a turn open: the agent may be running one tcode has
-    /// not seen start. A sent turn ends when the agent answers its
-    /// `session/prompt`.
     pub(crate) async fn interrupt(&self, session_id: &acp::SessionId) {
-        // Every in-flight permission request must be answered with
-        // `cancelled` first: the protocol requires it, and the agent will
-        // not settle the turn otherwise.
         cancel_pending(&self.state, &self.events).await;
         let _ = self
             .connection
             .send_notification(acp::CancelNotification::new(session_id.clone()));
     }
 
-    /// Ask for a decision and wait for [`SessionCommand::RespondApproval`]; an
-    /// interrupt or shutdown decides [`ApprovalDecision::Cancel`].
     pub(crate) async fn ask_approval(
         &self,
         kind: ApprovalKind,
         options: Vec<ApprovalOption>,
     ) -> ApprovalDecision {
-        let (responder, decided) = smol::channel::bounded(1);
-        let (id, turn_id) = self.with_state(|state| {
-            state.approval_seq += 1;
-            let id = format!("acp-approval-{}", state.approval_seq);
-            state.approvals.insert(id.clone(), responder);
-            (id, state.turn().map(str::to_owned))
-        });
+        let (id, turn_id, decided) = self.state.lock_recover().begin_approval();
         self.emit(AgentEvent::ApprovalRequested(ApprovalRequest {
             id: id.clone(),
             turn_id,
@@ -769,50 +730,36 @@ impl Session {
         }))
         .await;
         let decision = decided.recv().await.unwrap_or(ApprovalDecision::Cancel);
-        self.with_state(|state| state.approvals.remove(&id));
+        self.state.lock_recover().approvals.remove(&id);
         decision
     }
 
-    /// Show the plan a dialect's plan request carries in the timeline, then
-    /// ask for its decision among the dialect's own `options`. `params` holds
-    /// the plan under `field` and the agent's `toolCallId`.
     pub(crate) async fn ask_plan<const N: usize>(
         &self,
         params: &Value,
         field: &str,
         options: [(&str, &str, ApprovalOptionKind); N],
     ) -> ApprovalDecision {
-        let markdown = params
-            .get(field)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let item_id = match params.get("toolCallId").and_then(Value::as_str) {
+        let markdown = params.str_at(field).unwrap_or_default().to_owned();
+        let item_id = match params.str_at("toolCallId") {
             Some(id) => format!("plan:{id}"),
             None => format!("plan:{}", uuid::Uuid::new_v4()),
         };
-        self.emit(AgentEvent::ItemCompleted(ThreadItem {
-            id: item_id.clone(),
-            parent_item_id: None,
-            content: ItemContent::Plan {
+        self.emit(AgentEvent::ItemCompleted(ThreadItem::new(
+            item_id.clone(),
+            ItemContent::Plan {
                 markdown: markdown.clone(),
             },
-        }))
+        )))
         .await;
         let options = options
             .into_iter()
-            .map(|(id, label, kind)| ApprovalOption {
-                id: id.into(),
-                label: label.into(),
-                kind,
-            })
+            .map(|(id, label, kind)| ApprovalOption::new(id, label, kind))
             .collect();
         self.ask_approval(ApprovalKind::Plan { item_id, markdown }, options)
             .await
     }
 
-    /// Ask the user and wait for [`SessionCommand::RespondUserInput`]. `None`
-    /// when the request was cancelled by an interrupt or shutdown.
     pub(crate) async fn ask_user(
         &self,
         questions: Vec<UserInputQuestion>,
@@ -835,7 +782,6 @@ impl Session {
     }
 }
 
-/// Start (or resume) a session with an ACP agent speaking `dialect`.
 pub(crate) async fn start<D: Dialect>(
     provider: ProviderKind,
     dialect: D,
@@ -846,9 +792,6 @@ pub(crate) async fn start<D: Dialect>(
     let (ready_tx, ready_rx) = smol::channel::bounded(1);
     let dialect = Arc::new(dialect);
 
-    // Keep each ACP connection and all of its callbacks on one dedicated
-    // executor thread. The SDK requires Send handlers internally, but the
-    // adapter still exposes only channels across this boundary.
     std::thread::Builder::new()
         .name("acp-session".into())
         .spawn(move || {
@@ -880,8 +823,87 @@ pub(crate) async fn start<D: Dialect>(
     })
 }
 
-/// Run `query` against a freshly started and initialized agent outside any
-/// session, then tear the agent down. Model catalogs use it.
+pub(crate) async fn close_if_supported(
+    connection: &Connection,
+    init: &acp::InitializeResponse,
+    session_id: &acp::SessionId,
+    context: &str,
+) {
+    if init.agent_capabilities.session_capabilities.close.is_some()
+        && let Err(err) = connection
+            .call(acp::CloseSessionRequest::new(session_id.clone()))
+            .await
+    {
+        log::debug!(
+            "{context}: session/close after the probe failed: {}",
+            describe(&err)
+        );
+    }
+}
+
+pub(crate) fn merge_prompt_usage(
+    state: &State,
+    response: Option<&acp::PromptResponse>,
+    cumulative: bool,
+) -> Option<TokenUsage> {
+    let context = state.usage();
+    response
+        .and_then(|response| response.usage.as_ref())
+        .map(|usage| TokenUsage {
+            freshness: crate::ContextFreshness::Current,
+            total_processed_tokens: cumulative.then_some(usage.total_tokens),
+            turn_processed_tokens: (!cumulative).then_some(usage.total_tokens),
+            input_tokens: Some(usage.input_tokens),
+            cached_input_tokens: usage.cached_read_tokens,
+            output_tokens: Some(usage.output_tokens),
+            used_tokens: context.and_then(|context| context.used_tokens),
+            context_window: context.and_then(|context| context.context_window),
+            cost_usd: context.and_then(|context| context.cost_usd),
+            ..TokenUsage::default()
+        })
+        .or(context)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn probe_in_temp_dir<D, R>(
+    prefix: &str,
+    dir_error: &str,
+    provider: ProviderKind,
+    dialect: D,
+    opts: SessionOptions,
+    ask: impl AsyncFnOnce(&Connection, &acp::InitializeResponse, &Path) -> Result<R, AgentError>
+    + Send
+    + 'static,
+) -> Result<R, AgentError>
+where
+    D: Dialect,
+    R: Send + 'static,
+{
+    let cwd = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&cwd)
+        .map_err(|err| AgentError::Spawn(format!("{dir_error}: {err}")))?;
+    let mut probe_opts = SessionOptions::for_query(
+        cwd.clone(),
+        opts.binary_path,
+        opts.launch_env,
+        opts.processes,
+    );
+    probe_opts.extra_args = opts.extra_args;
+    probe_opts.acp = opts.acp;
+    let session_cwd = cwd.clone();
+    let answer = query(
+        provider,
+        dialect,
+        probe_opts,
+        async move |connection, init| ask(connection, init, &session_cwd).await,
+    )
+    .await;
+    if let Err(err) = crate::process::unblock(move || std::fs::remove_dir_all(&cwd)).await {
+        log::warn!("could not remove `{prefix}` probe directory: {err}");
+    }
+    answer
+}
+
 pub(crate) async fn query<D, R>(
     provider: ProviderKind,
     dialect: D,
@@ -903,20 +925,15 @@ where
                 let launch = dialect.launch(&opts)?;
                 let name = dialect.name().to_string();
                 let client_services = dialect.client_services();
-                let mut child = spawn_agent(&name, provider, &launch, &opts)?;
-                let (Some(stdin), Some(stdout), Some(stderr)) =
-                    (child.stdin.take(), child.stdout.take(), child.stderr.take())
-                else {
-                    let _ = child.kill();
-                    return Err(AgentError::Spawn(format!(
-                        "ACP agent `{name}` started without piped stdio"
-                    )));
-                };
-                // Drained so a chatty agent never blocks on a full stderr pipe.
-                smol::spawn(async move {
-                    let mut lines = smol::io::BufReader::new(stderr).lines();
-                    while let Some(Ok(_)) = lines.next().await {}
-                })
+                let crate::process::PipedChild {
+                    mut child,
+                    stdin,
+                    stdout,
+                    stderr,
+                } = spawn_agent(&name, provider, &launch, &opts)?;
+                smol::spawn(crate::process::StderrTail::drain_async(
+                    None, stderr, "", false,
+                ))
                 .detach();
                 let outcome = sdk::Client
                     .v1()
@@ -951,7 +968,6 @@ where
         },
         async {
             smol::Timer::after(QUERY_TIMEOUT).await;
-            // Its agent killed, the query's thread ends with it.
             processes.stop();
             Err(AgentError::Protocol(format!(
                 "the agent did not answer within {} s; it may not speak ACP over stdio \
@@ -968,18 +984,10 @@ fn spawn_agent(
     provider: ProviderKind,
     launch: &Launch,
     opts: &SessionOptions,
-) -> Result<crate::process::ProcessTree<smol::process::Child>, AgentError> {
+) -> Result<crate::process::AsyncPipes, AgentError> {
     let mut cmd = crate::process::async_harness_command(&launch.program);
-    cmd.args(&launch.args)
-        .current_dir(&opts.cwd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    // The dialect's env first, the user's configured env last (the user always wins).
+    cmd.args(&launch.args).current_dir(&opts.cwd);
     for (key, value) in &launch.env {
-        cmd.env(key, value);
-    }
-    for (key, value) in opts.launch_env.pairs(provider) {
         cmd.env(key, value);
     }
     log::debug!(
@@ -987,15 +995,14 @@ fn spawn_agent(
         launch.program.display(),
         launch.args
     );
-    crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-    cmd.spawn()
-        .map(|child| opts.processes.hold(crate::process::ProcessTree::new(child)))
-        .map_err(|err| {
-            AgentError::Spawn(format!(
-                "could not launch ACP agent `{name}` ({}): {err}",
-                launch.program.display()
-            ))
-        })
+    crate::process::spawn_piped_async(
+        &mut cmd,
+        provider,
+        &opts.launch_env,
+        &launch.program,
+        name,
+        Some(&opts.processes),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1016,51 +1023,26 @@ async fn run_actor<D: Dialect>(
         }
     };
     let name = dialect.name().to_string();
-    let mut child = match spawn_agent(&name, provider, &launch, &opts) {
-        Ok(child) => child,
+    let crate::process::PipedChild {
+        mut child,
+        stdin,
+        stdout,
+        stderr,
+    } = match spawn_agent(&name, provider, &launch, &opts) {
+        Ok(pipes) => pipes,
         Err(err) => {
             let _ = ready.send(Err(err)).await;
             return;
         }
     };
-    let Some(stdin) = child.stdin.take() else {
-        let _ = ready
-            .send(Err(AgentError::Spawn(format!(
-                "ACP agent `{name}` started without piped stdin"
-            ))))
-            .await;
-        return;
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = ready
-            .send(Err(AgentError::Spawn(format!(
-                "ACP agent `{name}` started without piped stdout"
-            ))))
-            .await;
-        return;
-    };
-    let Some(stderr) = child.stderr.take() else {
-        let _ = ready
-            .send(Err(AgentError::Spawn(format!(
-                "ACP agent `{name}` started without piped stderr"
-            ))))
-            .await;
-        return;
-    };
 
-    // The agent's stderr is its log channel: keep the tail so a startup failure
-    // can be reported in the agent's own words.
     let stderr_tail = crate::process::StderrTail::default();
     executor
         .spawn({
             let tail = stderr_tail.clone();
-            let name = name.clone();
+            let prefix = format!("acp[{name}] stderr");
             async move {
-                let mut lines = smol::io::BufReader::new(stderr).lines();
-                while let Some(Ok(line)) = lines.next().await {
-                    log::debug!("acp[{name}] stderr: {line}");
-                    tail.push(line);
-                }
+                crate::process::StderrTail::drain_async(Some(tail), stderr, &prefix, false).await
             }
         })
         .detach();
@@ -1093,8 +1075,6 @@ async fn run_actor<D: Dialect>(
     let connection_result = sdk::Client
         .v1()
         .name(format!("tcode-acp-{name}"))
-        // Untyped, so a `sessionUpdate` kind the schema does not know reaches
-        // the dialect instead of failing to parse and being dropped.
         .on_receive_notification(
             {
                 let client = client.clone();
@@ -1183,9 +1163,6 @@ async fn run_actor<D: Dialect>(
             request_handler!(client, acp::ReleaseTerminalRequest, release_terminal),
             sdk::on_receive_request!(),
         )
-        // Vendor methods are routed by their literal names. The schema's own
-        // extension fallback only recognises `_`-prefixed methods and strips
-        // the prefix, so it cannot carry Cursor's `cursor/*` methods.
         .on_receive_request(
             {
                 let client = client.clone();
@@ -1238,10 +1215,6 @@ async fn run_actor<D: Dialect>(
         })
         .await;
 
-    // The connection closure owns the protocol shutdown; this is the hard
-    // process boundary for both graceful shutdowns and broken transports. A
-    // startup failure is reported only once the agent is gone, so a caller
-    // that gives up on the error leaves no process behind.
     let _ = child.kill();
     let _ = child.status().await;
 
@@ -1276,7 +1249,6 @@ async fn run_actor<D: Dialect>(
 
 enum Exit {
     StartFailed(AgentError),
-    /// The session ended, with a reason unless it was asked to.
     Closed(Option<String>),
 }
 
@@ -1339,7 +1311,7 @@ async fn connected_actor<D: Dialect>(
     let model = {
         let mut state = state.lock_recover();
         if let Some(mut descriptor) = crate::permission_control(provider) {
-            let id = descriptor_id(&descriptor).to_owned();
+            let id = descriptor.id().to_owned();
             if state.options.origin(&id).is_none() {
                 let mut value = opts
                     .option_selections
@@ -1374,14 +1346,9 @@ async fn connected_actor<D: Dialect>(
                         && !options.iter().any(|option| option.value == mode)
                     {
                         options.push(SelectOption {
-                            value: mode.to_owned(),
-                            label: mode.to_owned(),
-                            description: None,
                             unavailable: Some("Reported by the launch arguments".into()),
-                            speed: None,
-                            summary: None,
                             approval: crate::approval_class(provider, &id, mode),
-                            apply: None,
+                            ..SelectOption::new(mode, mode)
                         });
                     }
                     state
@@ -1419,7 +1386,6 @@ async fn connected_actor<D: Dialect>(
             future::or(async { Input::Command(commands.recv().await) }, async {
                 match turn_done.recv().await {
                     Ok(outcome) => Input::Turn(outcome),
-                    // This loop holds the sender, so the channel cannot close.
                     Err(_) => future::pending().await,
                 }
             }),
@@ -1454,15 +1420,11 @@ async fn connected_actor<D: Dialect>(
 
     dialect.on_close();
 
-    // Only a live transport can acknowledge a graceful close. A dead stdout
-    // has already ended the session and must not leave us awaiting a response.
     if close_reason.is_none() {
-        // An agent blocked on one of our answers may not settle the close.
         cancel_pending(state, events).await;
         if can_close {
             let _ = connection
-                .send_request(acp::CloseSessionRequest::new(session_id))
-                .block_task()
+                .call(acp::CloseSessionRequest::new(session_id))
                 .await;
         }
     }
@@ -1476,8 +1438,6 @@ struct TurnOutcome {
     result: Result<acp::PromptResponse, sdk::Error>,
 }
 
-/// `initialize`, then the dialect's session establishment. Also reports
-/// whether the agent can close sessions.
 async fn handshake<D: Dialect>(
     connection: &Connection,
     dialect: &Arc<D>,
@@ -1515,17 +1475,14 @@ async fn initialize(
             .write_text_file(client_services))
         .terminal(client_services);
     client_capabilities.meta = launch.client_meta.clone();
-    // An agent that never answers (cline 3.0.39) leaves the thread starting
-    // until the user stops it, which kills the agent and ends this request.
     connection
-        .send_request(
+        .call(
             acp::InitializeRequest::new(ProtocolVersion::LATEST)
                 .client_capabilities(client_capabilities)
                 .client_info(
                     acp::Implementation::new("tcode", env!("CARGO_PKG_VERSION")).title("Tcode"),
                 ),
         )
-        .block_task()
         .await
         .map_err(|err| {
             AgentError::Protocol(format!("`{name}` failed to initialize: {}", describe(&err)))
@@ -1568,7 +1525,6 @@ async fn handle_command<D: Dialect>(
                 let mut state = state.lock_recover();
                 state.turn = Some(id.clone());
                 state.prompt_generation += 1;
-                // Tcode's own restore point, where the harness has none.
                 let checkpoint = state
                     .options
                     .provider
@@ -1590,8 +1546,6 @@ async fn handle_command<D: Dialect>(
                 session_id.clone(),
                 prompt_blocks(&text, &attachments, &capabilities, instructions.as_deref()),
             );
-            // The observed stdio writer consumes this id when the complete
-            // `session/prompt` JSON-RPC line reaches the child.
             pending_deliveries.lock_recover().push_back(delivery_id);
             let request = connection.send_request(request);
             let _ = events
@@ -1621,15 +1575,10 @@ async fn handle_command<D: Dialect>(
                 })
                 .detach();
         }
-        // The agent still owes us the `session/prompt` response carrying
-        // `stopReason: cancelled`; the turn completes when it lands, or in
-        // `on_interrupt` for an agent-initiated turn with no prompt request.
         SessionCommand::Interrupt => {
             session.interrupt(session_id).await;
             let interrupted = dialect.on_interrupt(&mut state.lock_recover());
-            for event in interrupted {
-                let _ = events.send(event).await;
-            }
+            events.emit_all(interrupted).await;
         }
         SessionCommand::RespondApproval {
             request_id,
@@ -1663,31 +1612,17 @@ async fn handle_command<D: Dialect>(
             if origin == OptionOrigin::Launch || restart {
                 return;
             }
-            match set_option(connection, session_id, &origin, &value).await {
-                Ok(config_options) => {
-                    {
-                        let mut state = state.lock_recover();
-                        // A config option's answer carries every option's
-                        // `currentValue`, the one set included; a mode's
-                        // carries nothing, and its success is the switch.
-                        if let Some(options) = config_options.as_deref() {
-                            state.options.ingest(None, Some(options));
-                        } else if origin == OptionOrigin::Mode
-                            && let Some(mode) = value.as_str()
-                        {
-                            state.select_mode(acp::SessionModeId::new(mode));
-                        }
-                    }
-                    emit_provider_options(state, events, false).await;
-                }
-                Err(err) => {
-                    let _ = events
-                        .send(AgentEvent::Warning {
-                            message: format!("could not apply `{id}`: {}", describe(&err)),
-                        })
-                        .await;
-                }
-            }
+            apply_live_option(
+                connection,
+                state,
+                events,
+                session_id,
+                &origin,
+                &value,
+                &format!("could not apply `{id}`"),
+                false,
+            )
+            .await;
         }
         SessionCommand::RespondUserInput {
             request_id,
@@ -1721,11 +1656,8 @@ async fn handle_command<D: Dialect>(
                 .detach();
         }
         SessionCommand::Compact => {
-            let _ = events
-                .send(AgentEvent::Warning {
-                    message: "this ACP agent does not advertise a native compaction operation"
-                        .into(),
-                })
+            events
+                .warn("this ACP agent does not advertise a native compaction operation")
                 .await;
         }
         SessionCommand::ApplySettings {
@@ -1744,40 +1676,17 @@ async fn handle_command<D: Dialect>(
                 if current.as_deref() != Some(target_model.as_str()) {
                     match origin {
                         Some(origin) if origin != OptionOrigin::Launch => {
-                            match set_option(
+                            applied = apply_live_option(
                                 connection,
+                                state,
+                                events,
                                 session_id,
                                 &origin,
                                 &Value::String(target_model.clone()),
+                                &format!("could not switch model to `{target_model}`"),
+                                true,
                             )
-                            .await
-                            {
-                                Ok(config_options) => {
-                                    let confirmed_model = {
-                                        let mut state = state.lock_recover();
-                                        if let Some(options) = config_options.as_deref() {
-                                            state.options.ingest(None, Some(options));
-                                        }
-                                        state.options.current_model()
-                                    };
-                                    if let Some(model) = confirmed_model {
-                                        let _ =
-                                            events.send(AgentEvent::SessionModel { model }).await;
-                                    }
-                                    emit_provider_options(state, events, false).await;
-                                }
-                                Err(err) => {
-                                    applied = false;
-                                    let _ = events
-                                        .send(AgentEvent::Warning {
-                                            message: format!(
-                                                "could not switch model to `{target_model}`: {}",
-                                                describe(&err)
-                                            ),
-                                        })
-                                        .await;
-                                }
-                            }
+                            .await;
                         }
                         _ => {
                             applied = false;
@@ -1811,33 +1720,20 @@ async fn handle_command<D: Dialect>(
                     else {
                         continue;
                     };
-                    match set_option(connection, session_id, &origin, &selection.value).await {
-                        Ok(config_options) => {
-                            {
-                                let mut state = state.lock_recover();
-                                if let Some(options) = config_options.as_deref() {
-                                    state.options.ingest(None, Some(options));
-                                } else if origin == OptionOrigin::Mode
-                                    && let Some(mode) = selection.value.as_str()
-                                {
-                                    state.select_mode(acp::SessionModeId::new(mode));
-                                }
-                            }
-                            emit_provider_options(state, events, false).await;
-                        }
-                        Err(err) => {
-                            applied = false;
-                            let _ = events
-                                .send(AgentEvent::Warning {
-                                    message: format!(
-                                        "could not apply `{}`: {}",
-                                        selection.id,
-                                        describe(&err)
-                                    ),
-                                })
-                                .await;
-                            break;
-                        }
+                    if !apply_live_option(
+                        connection,
+                        state,
+                        events,
+                        session_id,
+                        &origin,
+                        &selection.value,
+                        &format!("could not apply `{}`", selection.id),
+                        false,
+                    )
+                    .await
+                    {
+                        applied = false;
+                        break;
                     }
                 }
             }
@@ -1855,8 +1751,45 @@ async fn handle_command<D: Dialect>(
     }
 }
 
-/// Settle every request waiting on the user: permissions answer `cancelled`
-/// and questions resolve with no answers.
+#[allow(clippy::too_many_arguments)]
+async fn apply_live_option(
+    connection: &Connection,
+    state: &Arc<Mutex<State>>,
+    events: &Sender<AgentEvent>,
+    session_id: &acp::SessionId,
+    origin: &OptionOrigin,
+    value: &Value,
+    failure_prefix: &str,
+    emit_model: bool,
+) -> bool {
+    match set_option(connection, session_id, origin, value).await {
+        Ok(config_options) => {
+            let confirmed_model = {
+                let mut state = state.lock_recover();
+                if let Some(options) = config_options.as_deref() {
+                    state.options.ingest(None, Some(options));
+                } else if *origin == OptionOrigin::Mode
+                    && let Some(mode) = value.as_str()
+                {
+                    state.select_mode(acp::SessionModeId::new(mode));
+                }
+                emit_model.then(|| state.options.current_model()).flatten()
+            };
+            if let Some(model) = confirmed_model {
+                let _ = events.send(AgentEvent::SessionModel { model }).await;
+            }
+            emit_provider_options(state, events, false).await;
+            true
+        }
+        Err(err) => {
+            events
+                .warn(format!("{failure_prefix}: {}", describe(&err)))
+                .await;
+            false
+        }
+    }
+}
+
 async fn cancel_pending(state: &Arc<Mutex<State>>, events: &Sender<AgentEvent>) {
     let (approvals, inputs): (Vec<_>, Vec<_>) = {
         let mut state = state.lock_recover();
@@ -1888,8 +1821,6 @@ async fn cancel_pending(state: &Arc<Mutex<State>>, events: &Sender<AgentEvent>) 
     }
 }
 
-/// Complete a sent turn with its `session/prompt` result, unless the dialect
-/// already completed it from the agent's own signal ([`State::end_turn`]).
 async fn finish_turn<D: Dialect>(
     dialect: &Arc<D>,
     state: &Arc<Mutex<State>>,
@@ -1913,9 +1844,6 @@ async fn finish_turn<D: Dialect>(
     }
 }
 
-/// The status and message of a `session/prompt` result. A `-32800
-/// request_cancelled` error is an agent aborting the prompt outright instead
-/// of returning `stopReason: cancelled`.
 pub(crate) fn prompt_status(
     result: &Result<acp::PromptResponse, sdk::Error>,
 ) -> (TurnStatus, Option<String>) {
@@ -1926,10 +1854,6 @@ pub(crate) fn prompt_status(
     }
 }
 
-/// Reports an agent closing (or breaking) stdout while still handing the bytes
-/// to the SDK transport. The SDK's `ByteStreams` treats a clean EOF as a
-/// completed input stream, which does not end the command loop; observed here,
-/// it closes the session at once.
 struct ObservedReader {
     inner: smol::process::ChildStdout,
     done: Sender<String>,
@@ -1963,10 +1887,6 @@ impl AsyncRead for ObservedReader {
     }
 }
 
-/// Reports a turn only after the SDK has written its complete JSON-RPC prompt
-/// line to the child. `ConnectionTo::send_request` merely queues internally and
-/// does not expose a synchronous enqueue failure, so it is not a delivery
-/// boundary on its own.
 struct ObservedWriter<W> {
     inner: W,
     line: Vec<u8>,
@@ -1991,9 +1911,7 @@ impl<W> ObservedWriter<W> {
     fn finish_line(&mut self) {
         let is_prompt = serde_json::from_slice::<Value>(&self.line)
             .ok()
-            .is_some_and(|message| {
-                message.get("method").and_then(Value::as_str) == Some("session/prompt")
-            });
+            .is_some_and(|message| message.str_at("method") == Some("session/prompt"));
         self.line.clear();
         if !is_prompt {
             return;
@@ -2035,7 +1953,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for ObservedWriter<W> {
     }
 }
 
-/// ACP's `auth_required` error.
 pub(crate) fn is_auth_required(err: &sdk::Error) -> bool {
     i32::from(err.code) == -32000
 }
@@ -2047,16 +1964,12 @@ pub(crate) fn describe(err: &sdk::Error) -> String {
     }
 }
 
-/// `agy acp` (Antigravity ACP Server, observed in 1.5.12 and 1.5.13) omits
-/// `mcpCapabilities.http` from its `initialize` response yet connects to HTTP
-/// `mcpServers` passed in `session/new` and `session/load`.
 fn accepts_undeclared_http_mcp(init: &acp::InitializeResponse) -> bool {
     init.agent_info
         .as_ref()
         .is_some_and(|info| info.name == "Antigravity ACP Server")
 }
 
-/// The `mcpServers` array for `session/new`, `session/load` and `session/resume`.
 fn http_mcp_servers(registrations: &[&McpRegistration]) -> Vec<acp::McpServer> {
     registrations
         .iter()
@@ -2083,11 +1996,10 @@ async fn set_option(
                 return Err(sdk::Error::invalid_params());
             };
             connection
-                .send_request(acp::SetSessionModeRequest::new(
+                .call(acp::SetSessionModeRequest::new(
                     session_id.clone(),
                     acp::SessionModeId::new(mode),
                 ))
-                .block_task()
                 .await?;
             Ok(None)
         }
@@ -2100,12 +2012,11 @@ async fn set_option(
                 _ => return Err(sdk::Error::invalid_params()),
             };
             let response = connection
-                .send_request(acp::SetSessionConfigOptionRequest::new(
+                .call(acp::SetSessionConfigOptionRequest::new(
                     session_id.clone(),
                     config_id.clone(),
                     value,
                 ))
-                .block_task()
                 .await?;
             Ok(Some(response.config_options))
         }
@@ -2129,7 +2040,6 @@ fn approval_outcome(
     ))
 }
 
-/// `stopReason` → canonical turn status, plus the message to surface (if any).
 pub(crate) fn stop_reason_status(reason: acp::StopReason) -> (TurnStatus, Option<String>) {
     match reason {
         acp::StopReason::EndTurn => (TurnStatus::Completed, None),
@@ -2153,12 +2063,6 @@ pub(crate) fn stop_reason_status(reason: acp::StopReason) -> (TurnStatus, Option
     }
 }
 
-/// The user's text and attachments, then the instructions as a text block of their own. A
-/// native `/command` goes alone: the agent reads the prompt as the command's arguments.
-///
-/// An attachment goes as the block the agent's `promptCapabilities` take it in: an image as an
-/// image, a sound as audio, a PDF or text file as an embedded resource (`embeddedContext`);
-/// any other reaches the agent as its path in the text ([`crate::fold_attachments`]).
 fn prompt_blocks(
     text: &str,
     attachments: &[Attachment],
@@ -2174,8 +2078,6 @@ fn prompt_blocks(
             AttachmentKind::Other => false,
         });
     let mut blocks = Vec::with_capacity(2 + taken.len());
-    // A message of pictures alone carries no text block: the schema asks for
-    // none, and an ACP client sends a pasted picture as an image block alone.
     if !text.is_empty() || taken.is_empty() {
         blocks.push(acp::ContentBlock::Text(acp::TextContent::new(text.clone())));
     }
@@ -2217,8 +2119,6 @@ fn prompt_blocks(
     blocks
 }
 
-/// The `file://` URI of an absolute path, its bytes outside the unreserved
-/// set and `/` percent-encoded (RFC 8089, RFC 3986).
 fn file_uri(path: &Path) -> String {
     let path = path.to_string_lossy().replace('\\', "/");
     let mut uri = String::from(if path.starts_with('/') {
@@ -2258,9 +2158,6 @@ async fn emit_provider_options(
     let _ = events.send(event).await;
 }
 
-/// Where a canonical option id came from, so `SetOption` routes to the right
-/// ACP method.
-
 #[derive(Debug, Clone, PartialEq)]
 enum OptionOrigin {
     Launch,
@@ -2268,14 +2165,16 @@ enum OptionOrigin {
     Config(acp::SessionConfigId),
 }
 
-/// The agent's self-described modes and config options, mapped onto our
-/// [`OptionDescriptor`]s, which the composer places by their role.
 struct OptionRegistry {
     provider: ProviderKind,
     records: Vec<OptionRecord>,
-    /// Launch-flag option override (e.g. Antigravity's `--dangerously-skip-permissions`
-    /// pinning `mode` to `full-access` regardless of what wire modes report).
     launch_override: Option<(String, Value)>,
+}
+
+impl Default for OptionRegistry {
+    fn default() -> Self {
+        Self::new(ProviderKind::Acp)
+    }
 }
 
 struct OptionRecord {
@@ -2335,58 +2234,35 @@ impl OptionRegistry {
                         .into_iter()
                         .filter(|option| option.apply == Some(crate::ApplyTiming::Restart))
                         .collect();
-                    Some((id, label, recommended, permissive, launch_choices))
+                    Some(PermissionMeta {
+                        id,
+                        label,
+                        recommended,
+                        permissive,
+                        launch_choices,
+                    })
                 }
                 OptionDescriptor::Boolean { .. } => None,
             });
         if let Some(modes) = modes {
             let id = mode_option_id(self.provider).to_string();
-            let (label, recommended, permissive, launch_choices) = permission_meta
-                .as_ref()
-                .filter(|(perm_id, ..)| *perm_id == id)
-                .map(|(_, label, rec, perm, extra)| {
-                    (label.clone(), rec.clone(), perm.clone(), extra.as_slice())
-                })
-                .unwrap_or_else(|| ("Mode".to_string(), None, None, &[]));
-            let mut options: Vec<SelectOption> = modes
+            let options = modes
                 .available_modes
                 .iter()
                 .map(|mode| SelectOption {
-                    value: mode.id.0.to_string(),
-                    label: mode.name.clone(),
                     description: mode.description.clone(),
-                    unavailable: None,
-                    speed: None,
-                    summary: None,
                     approval: crate::approval_class(self.provider, &id, &mode.id.0),
-                    apply: None,
+                    ..SelectOption::new(mode.id.0.to_string(), &mode.name)
                 })
                 .collect();
-            for extra in launch_choices {
-                if !options.iter().any(|option| option.value == extra.value) {
-                    options.push(extra.clone());
-                }
-            }
-            let selected = self
-                .override_for(&id)
-                .unwrap_or_else(|| Value::String(modes.current_mode_id.0.to_string()));
-            self.upsert(
-                OptionDescriptor::Select {
-                    id: id.clone(),
-                    label,
-                    options,
-                    default_value: Some(modes.current_mode_id.0.to_string()),
-                    role: config_option_role(
-                        self.provider,
-                        Some(&acp::SessionConfigOptionCategory::Mode),
-                    ),
-                    apply: crate::ApplyTiming::Live,
-                    recommended,
-                    permissive,
-                    minimum: None,
-                },
+            self.upsert_select_option(
+                id,
+                "Mode",
+                modes.current_mode_id.0.to_string(),
+                Some(&acp::SessionConfigOptionCategory::Mode),
                 OptionOrigin::Mode,
-                selected,
+                options,
+                permission_meta.as_ref(),
             );
         }
         if let Some(config) = config {
@@ -2396,73 +2272,42 @@ impl OptionRegistry {
             });
         }
         for option in config.unwrap_or_default() {
-            // The mode, model and thought-level categories take tcode's
-            // canonical ids; every option, whatever its category, is set
-            // through `session/set_config_option`.
             let id = config_option_id(self.provider, &option.id.0, option.category.as_ref());
             let approval = |value: &str| crate::approval_class(self.provider, &id, value);
             match &option.kind {
                 acp::SessionConfigKind::Select(select) => {
-                    let (label, recommended, permissive, launch_choices) = permission_meta
-                        .as_ref()
-                        .filter(|(perm_id, ..)| *perm_id == id)
-                        .map(|(_, label, rec, perm, extra)| {
-                            (label.clone(), rec.clone(), perm.clone(), extra.as_slice())
-                        })
-                        .unwrap_or_else(|| (option.name.clone(), None, None, &[]));
-                    let mut options: Vec<SelectOption> = match &select.options {
+                    let options: Vec<SelectOption> = match &select.options {
                         acp::SessionConfigSelectOptions::Ungrouped(flat) => flat
                             .iter()
                             .map(|option| SelectOption {
-                                value: option.value.0.to_string(),
-                                label: option.name.clone(),
                                 description: option.description.clone(),
-                                unavailable: None,
-                                speed: None,
-                                summary: None,
                                 approval: approval(&option.value.0),
-                                apply: None,
+                                ..SelectOption::new(option.value.0.to_string(), &option.name)
                             })
                             .collect(),
                         acp::SessionConfigSelectOptions::Grouped(groups) => groups
                             .iter()
                             .flat_map(|group| {
                                 group.options.iter().map(move |option| SelectOption {
-                                    value: option.value.0.to_string(),
-                                    label: format!("{} · {}", group.name, option.name),
                                     description: option.description.clone(),
-                                    unavailable: None,
-                                    speed: None,
-                                    summary: None,
                                     approval: approval(&option.value.0),
-                                    apply: None,
+                                    ..SelectOption::new(
+                                        option.value.0.to_string(),
+                                        format!("{} · {}", group.name, option.name),
+                                    )
                                 })
                             })
                             .collect(),
                         _ => Vec::new(),
                     };
-                    for extra in launch_choices {
-                        if !options.iter().any(|option| option.value == extra.value) {
-                            options.push(extra.clone());
-                        }
-                    }
-                    let selected = self
-                        .override_for(&id)
-                        .unwrap_or_else(|| Value::String(select.current_value.0.to_string()));
-                    self.upsert(
-                        OptionDescriptor::Select {
-                            id,
-                            label,
-                            options,
-                            default_value: Some(select.current_value.0.to_string()),
-                            role: config_option_role(self.provider, option.category.as_ref()),
-                            apply: crate::ApplyTiming::Live,
-                            recommended,
-                            permissive,
-                            minimum: None,
-                        },
+                    self.upsert_select_option(
+                        id,
+                        &option.name,
+                        select.current_value.0.to_string(),
+                        option.category.as_ref(),
                         OptionOrigin::Config(option.id.clone()),
-                        selected,
+                        options,
+                        permission_meta.as_ref(),
                     );
                 }
                 acp::SessionConfigKind::Boolean(boolean) => self.upsert(
@@ -2483,8 +2328,55 @@ impl OptionRegistry {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn upsert_select_option(
+        &mut self,
+        id: String,
+        default_label: &str,
+        current_value: String,
+        category: Option<&acp::SessionConfigOptionCategory>,
+        origin: OptionOrigin,
+        mut options: Vec<SelectOption>,
+        permission_meta: Option<&PermissionMeta>,
+    ) {
+        let (label, recommended, permissive, launch_choices) = permission_meta
+            .filter(|perm| perm.id == id)
+            .map(|perm| {
+                (
+                    perm.label.clone(),
+                    perm.recommended.clone(),
+                    perm.permissive.clone(),
+                    perm.launch_choices.as_slice(),
+                )
+            })
+            .unwrap_or_else(|| (default_label.to_owned(), None, None, &[]));
+        for extra in launch_choices {
+            if !options.iter().any(|option| option.value == extra.value) {
+                options.push(extra.clone());
+            }
+        }
+        let selected = self
+            .override_for(&id)
+            .unwrap_or_else(|| Value::String(current_value.clone()));
+        self.upsert(
+            OptionDescriptor::Select {
+                id,
+                label,
+                options,
+                default_value: Some(current_value),
+                role: config_option_role(self.provider, category),
+                apply: crate::ApplyTiming::Live,
+                recommended,
+                permissive,
+                minimum: None,
+            },
+            origin,
+            selected,
+        );
+    }
+
     fn upsert(&mut self, descriptor: OptionDescriptor, origin: OptionOrigin, value: Value) {
-        let id = descriptor_id(&descriptor).to_string();
+        let id = descriptor.id().to_string();
         match self
             .records
             .iter_mut()
@@ -2535,8 +2427,6 @@ impl OptionRegistry {
             .and_then(|record| record.selection.value.as_str().map(str::to_string))
     }
 
-    /// The choices of the agent's model option, the one it is set to marked
-    /// as the default.
     fn models(&self) -> Vec<crate::ModelSpec> {
         self.records
             .iter()
@@ -2562,8 +2452,6 @@ impl OptionRegistry {
     }
 }
 
-/// What `session/new` offered an ACP agent's sessions on `provider`: the
-/// choices of its model option become the models, everything else the options.
 pub(crate) fn catalog(
     provider: ProviderKind,
     modes: Option<&acp::SessionModeState>,
@@ -2584,18 +2472,8 @@ pub(crate) fn catalog(
     }
 }
 
-fn descriptor_id(descriptor: &OptionDescriptor) -> &str {
-    match descriptor {
-        OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
-    }
-}
-
-/// A tool call as last known. `tool_call_update` is a partial patch, so the
-/// merged state lives here and every update re-renders the whole item.
 #[derive(Debug, Clone, Default)]
 struct ToolState {
-    /// The tool's own name when the wire carries one; `title` is the agent's
-    /// human description of the call.
     name: Option<String>,
     title: String,
     kind: acp::ToolKind,
@@ -2605,18 +2483,11 @@ struct ToolState {
     raw_input: Option<Value>,
     raw_output: Option<Value>,
     announced: bool,
-    /// Whether this call's whole-file `Diff` content has been recorded in
-    /// [`State::journal`] for relayed rewind.
     journalled: bool,
-    /// The turn the agent last spoke of this call in. A call a turn left
-    /// unfinished (an interrupt, a rejected permission) keeps its status.
     turn: Option<String>,
-    /// The files Tcode wrote for this call through `fs/write_text_file`.
     writes: Vec<FileWrite>,
 }
 
-/// A file Tcode wrote for the agent: what it held before, `None` when the
-/// write created it, and what it holds now.
 #[derive(Debug, Clone)]
 struct FileWrite {
     path: PathBuf,
@@ -2624,22 +2495,17 @@ struct FileWrite {
     new_text: String,
 }
 
-/// The text block currently streaming (assistant prose or thinking).
 struct TextStream {
     id: String,
     kind: DeltaKind,
     text: String,
 }
 
-/// One live session's protocol state: the standard mapping's tool, text and
-/// option state, the agent's terminals and the requests waiting on the user.
+#[derive(Default)]
 pub(crate) struct State {
     cwd: PathBuf,
     turn: Option<String>,
-    /// Incremented on every `session/prompt` issued for the active turn (initial
-    /// send or steering replacement) so superseded prompt responses are ignored.
     prompt_generation: u64,
-    /// True while `session/load` answers, which may replay history first.
     loading: bool,
     tools: HashMap<String, ToolState>,
     text: Option<TextStream>,
@@ -2651,22 +2517,13 @@ pub(crate) struct State {
     terminals: HashMap<String, Arc<Terminal>>,
     usage: Option<TokenUsage>,
     options: OptionRegistry,
-    /// The models last sent as [`AgentEvent::ProviderModels`].
     reported_models: Vec<crate::ModelSpec>,
-    /// [`Dialect::owned_config_options`].
     owned_options: &'static [&'static str],
-    /// A turn the agent started while another was still open.
     next_turn: Option<String>,
     modes: Option<acp::SessionModeState>,
-    /// [`SessionOptions::instructions`] while the session attached Tcode's MCP servers.
     instructions: Option<String>,
-    /// The thread's record of what its sessions report writing, and the
-    /// restore point of the turn whose writes it takes: the latest sent, which
-    /// what the agent does on its own afterwards still belongs to
-    /// ([`crate::Caps::relayed_history`]).
     journal: Option<Arc<Mutex<WriteJournal>>>,
     checkpoint: Option<String>,
-    /// What the agent's `initialize` says a prompt may carry besides text.
     prompt_capabilities: acp::PromptCapabilities,
 }
 
@@ -2674,51 +2531,35 @@ impl State {
     pub(crate) fn new(provider: ProviderKind, cwd: PathBuf) -> Self {
         Self {
             cwd,
-            turn: None,
-            prompt_generation: 0,
-            loading: false,
-            tools: HashMap::new(),
-            text: None,
-            approvals: HashMap::new(),
-            approval_seq: 0,
-            inputs: HashMap::new(),
-            input_seq: 0,
-            terminal_seq: 0,
-            terminals: HashMap::new(),
-            usage: None,
             options: OptionRegistry::new(provider),
-            reported_models: Vec::new(),
-            owned_options: &[],
-            next_turn: None,
-            modes: None,
-            instructions: None,
-            journal: None,
-            checkpoint: None,
-            prompt_capabilities: acp::PromptCapabilities::default(),
+            ..Self::default()
         }
     }
 
-    /// The session's working directory.
     pub(crate) fn cwd(&self) -> &Path {
         &self.cwd
     }
 
-    /// Whether `session/load` is still answering.
     pub(crate) fn loading(&self) -> bool {
         self.loading
     }
 
-    /// The running turn's id.
     pub(crate) fn turn(&self) -> Option<&str> {
         self.turn.as_deref()
     }
 
-    /// Whether a permission or question the agent asked is unanswered.
+    fn begin_approval(&mut self) -> (String, Option<String>, Receiver<ApprovalDecision>) {
+        let (responder, decided) = smol::channel::bounded(1);
+        self.approval_seq += 1;
+        let id = format!("acp-approval-{}", self.approval_seq);
+        self.approvals.insert(id.clone(), responder);
+        (id, self.turn().map(str::to_owned), decided)
+    }
+
     pub(crate) fn awaiting_user(&self) -> bool {
         !self.approvals.is_empty() || !self.inputs.is_empty()
     }
 
-    /// Whether a tool call the agent last spoke of in the open turn runs on.
     pub(crate) fn tool_running(&self) -> bool {
         self.turn.is_some()
             && self.tools.values().any(|tool| {
@@ -2730,7 +2571,6 @@ impl State {
             })
     }
 
-    /// Tool calls of `turn_id` that are still pending or in progress.
     pub(crate) fn open_turn_tools(&self, turn_id: &str) -> Vec<String> {
         let mut ids: Vec<String> = self
             .tools
@@ -2748,24 +2588,18 @@ impl State {
         ids
     }
 
-    /// The latest `usage_update` context figure.
     pub(crate) fn usage(&self) -> Option<TokenUsage> {
         self.usage
     }
 
-    /// Whether a tool call with `id` has already been seen in this session.
     pub(crate) fn has_tool(&self, id: &str) -> bool {
         self.tools.contains_key(id)
     }
 
-    /// The title last seen for tool call `id`, if any.
     pub(crate) fn tool_title(&self, id: &str) -> Option<&str> {
         self.tools.get(id).map(|tool| tool.title.as_str())
     }
 
-    /// Record every whole-file `Diff` carried by a completed tool call in the
-    /// thread's [`WriteJournal`] when the agent edited files itself rather
-    /// than through `fs/write_text_file`.
     fn journal_diffs(&mut self, id: &str) {
         let Some((journal, checkpoint)) = self.journal.clone().zip(self.checkpoint.clone()) else {
             return;
@@ -2794,8 +2628,6 @@ impl State {
         tool.journalled = true;
         let mut journal = journal.lock_recover();
         for (path, before, after) in entries {
-            // Confirm `newText` matches the bytes on disk so a partial diff
-            // missing metadata can never replace a whole file on restore.
             if !std::fs::read(&path).is_ok_and(|disk| disk == after) {
                 log::warn!(
                     "acp: skipping write journal for {} because its reported newText did not match disk",
@@ -2812,9 +2644,6 @@ impl State {
         }
     }
 
-    /// Open a turn the agent started on its own, which no `session/prompt`
-    /// answers. While another turn is still open it opens as soon as that one
-    /// completes.
     pub(crate) fn begin_agent_turn(&mut self, turn_id: &str) -> Vec<AgentEvent> {
         if self.turn.is_some() {
             self.next_turn = Some(turn_id.to_string());
@@ -2826,11 +2655,6 @@ impl State {
         }]
     }
 
-    /// Complete `turn_id` from the agent's own signal if it is still the open
-    /// turn. A sent turn completed this way ignores its later `session/prompt`
-    /// result. A turn the client sent while an agent-started one ran has taken
-    /// its place and completes as sent turns do; only the ended turn's streamed
-    /// text is closed.
     pub(crate) fn end_turn(&mut self, turn_id: &str, end: TurnEnd) -> Vec<AgentEvent> {
         if self.next_turn.as_deref() == Some(turn_id) {
             self.next_turn = None;
@@ -2841,8 +2665,6 @@ impl State {
         self.complete_turn(turn_id, end)
     }
 
-    /// Close the open turn: its streaming text, the end's message and its
-    /// completion, then open the agent-started turn waiting behind it.
     fn complete_turn(&mut self, turn_id: &str, end: TurnEnd) -> Vec<AgentEvent> {
         let mut events = self.flush_text();
         self.turn = None;
@@ -2878,9 +2700,6 @@ impl State {
         self.options.select(id, Value::String(mode.0.to_string()));
     }
 
-    /// The agent's models when they are not the ones last reported. Only an
-    /// agent from the registry lists its models in its model option alone;
-    /// the native ACP harnesses each have a catalog of their own.
     fn changed_models(&mut self) -> Option<Vec<crate::ModelSpec>> {
         if self.options.provider != ProviderKind::Acp {
             return None;
@@ -2906,7 +2725,6 @@ impl State {
         }
     }
 
-    /// Close the open text block, emitting its final `ItemCompleted`.
     pub(crate) fn flush_text(&mut self) -> Vec<AgentEvent> {
         let Some(stream) = self.text.take() else {
             return Vec::new();
@@ -2921,14 +2739,11 @@ impl State {
                 summarized: false,
             },
         };
-        vec![AgentEvent::ItemCompleted(ThreadItem {
-            id: stream.id,
-            parent_item_id: None,
-            content,
-        })]
+        vec![AgentEvent::ItemCompleted(ThreadItem::new(
+            stream.id, content,
+        ))]
     }
 
-    /// Append a streaming chunk, opening a new item when the block changes.
     fn push_text(&mut self, kind: DeltaKind, text: String) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         let same_block = self.text.as_ref().is_some_and(|stream| stream.kind == kind);
@@ -2938,8 +2753,6 @@ impl State {
                 DeltaKind::ReasoningText => "thought",
                 _ => "msg",
             };
-            // Random ids rather than a per-process counter so a restarted ACP
-            // session never collides with an earlier turn's entries.
             self.text = Some(TextStream {
                 id: format!("{prefix}-{}", uuid::Uuid::new_v4()),
                 kind,
@@ -2956,22 +2769,16 @@ impl State {
         events
     }
 
-    /// Map one `session/update` onto canonical events, merging the tool-call and
-    /// option state along the way.
     pub(crate) fn apply_update(&mut self, update: acp::SessionUpdate) -> Vec<AgentEvent> {
         self.apply_update_with(update, |_, _, _| None)
     }
 
-    /// Map one `session/update` onto canonical events, letting the dialect supply
-    /// a canonical tool name when the generic ACP mapping finds none.
     pub(crate) fn apply_update_with(
         &mut self,
         update: acp::SessionUpdate,
         resolve_tool_name: impl Fn(&str, Option<&acp::Meta>, Option<&Value>) -> Option<String>,
     ) -> Vec<AgentEvent> {
         match update {
-            // The app synthesizes the canonical user message at send time;
-            // rendering the agent's echo of it would double it.
             acp::SessionUpdate::UserMessageChunk(_) => Vec::new(),
             acp::SessionUpdate::AgentMessageChunk(chunk) => {
                 let text = content_text(&chunk.content);
@@ -2990,46 +2797,21 @@ impl State {
             acp::SessionUpdate::ToolCall(call) => {
                 let mut events = self.flush_text();
                 let id = call.tool_call_id.0.to_string();
-                let previous = self.tools.get_mut(&id);
-                let journalled = previous.as_ref().is_some_and(|tool| tool.journalled);
-                let writes = match previous {
-                    Some(previous) => std::mem::take(&mut previous.writes),
-                    None => Vec::new(),
-                };
-                let name = tool_name(call.meta.as_ref(), call.raw_input.as_ref()).or_else(|| {
-                    resolve_tool_name(&call.title, call.meta.as_ref(), call.raw_input.as_ref())
-                });
-                let tool = ToolState {
-                    name,
-                    title: call.title,
-                    kind: call.kind,
-                    status: call.status,
-                    content: call.content,
-                    locations: call.locations,
-                    raw_input: call.raw_input,
-                    raw_output: call.raw_output,
-                    announced: true,
-                    journalled,
-                    turn: self.turn.clone(),
-                    writes,
-                };
-                let terminal = matches!(
-                    tool.status,
-                    acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
-                );
-                let item = self.tool_item(&id, &tool);
-                let existed = self
-                    .tools
-                    .insert(id.clone(), tool)
-                    .is_some_and(|previous| previous.announced);
-                self.journal_diffs(&id);
-                events.push(if terminal {
-                    AgentEvent::ItemCompleted(item)
-                } else if existed {
-                    AgentEvent::ItemUpdated(item)
-                } else {
-                    AgentEvent::ItemStarted(item)
-                });
+                let entry = self.tools.entry(id.clone()).or_default();
+                entry.title = call.title;
+                entry.kind = call.kind;
+                entry.status = call.status;
+                entry.content = call.content;
+                entry.locations = call.locations;
+                entry.raw_input = call.raw_input;
+                entry.raw_output = call.raw_output;
+                entry.turn = self.turn.clone();
+                events.push(self.finish_tool_call(
+                    &id,
+                    call.meta.as_ref(),
+                    true,
+                    &resolve_tool_name,
+                ));
                 events
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
@@ -3047,7 +2829,6 @@ impl State {
                 if let Some(status) = fields.status {
                     entry.status = status;
                 }
-                // `content` and `locations` are whole-array replacements.
                 if let Some(content) = fields.content {
                     entry.content = content;
                 }
@@ -3060,33 +2841,12 @@ impl State {
                 if let Some(raw_output) = fields.raw_output {
                     entry.raw_output = Some(raw_output);
                 }
-                if let Some(name) = tool_name(update.meta.as_ref(), entry.raw_input.as_ref())
-                    .or_else(|| {
-                        resolve_tool_name(
-                            &entry.title,
-                            update.meta.as_ref(),
-                            entry.raw_input.as_ref(),
-                        )
-                    })
-                {
-                    entry.name = Some(name);
-                }
-                let announced = std::mem::replace(&mut entry.announced, true);
-                let status = entry.status;
-                let tool = entry.clone();
-                self.journal_diffs(&id);
-                let item = self.tool_item(&id, &tool);
-                let terminal = matches!(
-                    status,
-                    acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
-                );
-                events.push(if terminal {
-                    AgentEvent::ItemCompleted(item)
-                } else if announced {
-                    AgentEvent::ItemUpdated(item)
-                } else {
-                    AgentEvent::ItemStarted(item)
-                });
+                events.push(self.finish_tool_call(
+                    &id,
+                    update.meta.as_ref(),
+                    false,
+                    &resolve_tool_name,
+                ));
                 events
             }
             acp::SessionUpdate::Plan(plan) => vec![AgentEvent::PlanUpdated {
@@ -3140,16 +2900,40 @@ impl State {
                 self.usage = Some(usage);
                 vec![AgentEvent::TokenUsage(usage)]
             }
-            // Session titles are ours (the sidebar names sessions from the first
-            // user message), and unknown variants degrade to nothing.
             _ => Vec::new(),
         }
     }
 
-    /// Records a file Tcode wrote for the agent on the call that asked for
-    /// it, and returns that call's item as it now stands. `fs/write_text_file`
-    /// names no call: the one of this turn in flight that locates the file is
-    /// it, and a write no single call locates is recorded on none.
+    fn finish_tool_call(
+        &mut self,
+        id: &str,
+        meta: Option<&acp::Meta>,
+        clear_name: bool,
+        resolve_tool_name: &impl Fn(&str, Option<&acp::Meta>, Option<&Value>) -> Option<String>,
+    ) -> AgentEvent {
+        let entry = self.tools.get_mut(id).expect("tool entry present");
+        let name = tool_name(meta, entry.raw_input.as_ref())
+            .or_else(|| resolve_tool_name(&entry.title, meta, entry.raw_input.as_ref()));
+        if clear_name || name.is_some() {
+            entry.name = name;
+        }
+        let announced = std::mem::replace(&mut entry.announced, true);
+        let status = entry.status;
+        let tool = entry.clone();
+        self.journal_diffs(id);
+        let item = self.tool_item(id, &tool);
+        if matches!(
+            status,
+            acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
+        ) {
+            AgentEvent::ItemCompleted(item)
+        } else if announced {
+            AgentEvent::ItemUpdated(item)
+        } else {
+            AgentEvent::ItemStarted(item)
+        }
+    }
+
     fn record_write(&mut self, write: FileWrite) -> Option<AgentEvent> {
         let cwd = &self.cwd;
         let turn = &self.turn;
@@ -3182,10 +2966,6 @@ impl State {
             .then(|| AgentEvent::ItemUpdated(self.tool_item(&id, &tool)))
     }
 
-    /// The canonical item for a tool call, keyed by [`acp::ToolKind`]. A call
-    /// that shows diffs is a file change whatever its kind, which ACP has for
-    /// choosing an icon and defaults to `other`; a command and a thought keep
-    /// their own shape and show theirs as text.
     fn tool_item(&self, id: &str, tool: &ToolState) -> ThreadItem {
         let status = map_status(tool.status);
         let changes = file_changes(tool);
@@ -3218,16 +2998,9 @@ impl State {
             }
             _ => tool_call_content(tool, status, self.tool_output(tool, false)),
         };
-        ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        }
+        ThreadItem::new(id, content)
     }
 
-    /// Everything the tool produced, as display text: its content blocks plus
-    /// the live output of any terminal it embedded, and `with_diffs` its
-    /// diffs, for an item that shows them nowhere else.
     fn tool_output(&self, tool: &ToolState, with_diffs: bool) -> String {
         let mut parts: Vec<String> = Vec::new();
         for content in &tool.content {
@@ -3286,8 +3059,6 @@ impl State {
     }
 }
 
-/// The shell command behind an `execute` tool call: the underlying tool's own
-/// arguments when it exposed them, else the agent's title.
 fn command_of(tool: &ToolState) -> String {
     tool.raw_input
         .as_ref()
@@ -3340,8 +3111,6 @@ fn tool_call_content(tool: &ToolState, status: ItemStatus, output: String) -> It
     }
 }
 
-/// What a call is, as its ACP `kind` and `locations` say: a read of the
-/// file it locates, from the line it locates.
 fn tool_family(tool: &ToolState) -> Option<ToolFamily> {
     let location = tool.locations.first();
     match tool.kind {
@@ -3354,9 +3123,6 @@ fn tool_family(tool: &ToolState) -> Option<ToolFamily> {
     }
 }
 
-/// The tool's own name, where the wire has one: Grok's `_meta["x.ai/tool"]`
-/// (whose `use_tool` dispatches the MCP tool named in its input, named here
-/// `server/tool`), Cursor's `rawInput._toolName`.
 fn tool_name(meta: Option<&acp::Meta>, raw_input: Option<&Value>) -> Option<String> {
     let input = |key: &str| {
         raw_input
@@ -3386,10 +3152,6 @@ fn tool_name(meta: Option<&acp::Meta>, raw_input: Option<&Value>) -> Option<Stri
     name.map(str::to_owned)
 }
 
-/// A Cursor call of an MCP server's tool: `rawInput {providerIdentifier,
-/// toolName, args}` (cursor-agent 2026.10.01's `3351.index.js`, see the
-/// cursor fixtures' PROVENANCE.md), named `server/tool` with `args` as its
-/// input.
 fn cursor_mcp_call(raw_input: &Value) -> Option<(String, &Value)> {
     let field = |key: &str| {
         raw_input
@@ -3401,10 +3163,6 @@ fn cursor_mcp_call(raw_input: &Value) -> Option<(String, &Value)> {
     Some((name, raw_input.get("args").unwrap_or(&Value::Null)))
 }
 
-/// The diffs a call shows, each a path, the text before and after, and where
-/// the texts begin: the agent's own `diff` content, and the files Tcode wrote
-/// for it that no `diff` names. An agent that reports its own diff of a file
-/// has said what the write did, so the write is not a second change to it.
 fn diffs(tool: &ToolState) -> impl Iterator<Item = (String, Option<&str>, &str, (usize, usize))> {
     let own = || {
         tool.content.iter().filter_map(|content| match content {
@@ -3436,8 +3194,6 @@ fn diffs(tool: &ToolState) -> impl Iterator<Item = (String, Option<&str>, &str, 
         )
 }
 
-/// A call's [`diffs`] → canonical [`FileChange`]s (with a unified diff, so
-/// the diff panel renders them like every other provider's edits).
 fn file_changes(tool: &ToolState) -> Vec<FileChange> {
     let mut changes: Vec<FileChange> = diffs(tool)
         .map(|(path, old_text, new_text, start)| FileChange {
@@ -3457,9 +3213,6 @@ fn file_changes(tool: &ToolState) -> Vec<FileChange> {
             acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move
         )
     {
-        // Deletes and renames carry no diff, and an edit none until it is
-        // applied (Cursor's arrives with its completion): the locations are
-        // the files it changes.
         changes = tool
             .locations
             .iter()
@@ -3477,7 +3230,6 @@ fn file_changes(tool: &ToolState) -> Vec<FileChange> {
     changes
 }
 
-/// Whether `_meta` marks a hunk-sized diff rather than a whole-file ACP diff.
 fn is_hunk_diff(meta: Option<&acp::Meta>) -> bool {
     meta.is_some_and(|meta| {
         meta.contains_key("details")
@@ -3486,12 +3238,8 @@ fn is_hunk_diff(meta: Option<&acp::Meta>) -> bool {
     })
 }
 
-/// Where a diff's texts begin in the old and new file, when the agent says;
-/// ACP's own diff is whole-file text. Grok sends hunk-sized texts with
-/// `_meta.old_line` / `new_line` while asking, and with one
-/// `_meta.details[]` entry per replacement once applied.
 fn hunk_start(meta: Option<&acp::Meta>) -> (usize, usize) {
-    let lines = meta.and_then(|meta| match meta.get("details").and_then(Value::as_array) {
+    let lines = meta.and_then(|meta| match meta.array_at("details") {
         Some(details) => match details.as_slice() {
             [only] => only.as_object(),
             _ => None,
@@ -3509,105 +3257,45 @@ fn hunk_start(meta: Option<&acp::Meta>) -> (usize, usize) {
     (line("old_line"), line("new_line"))
 }
 
-/// Lines of context kept around each changed hunk in an ACP unified diff.
-const DIFF_CONTEXT_LINES: u32 = 3;
+struct PermissionMeta {
+    id: String,
+    label: String,
+    recommended: Option<String>,
+    permissive: Option<String>,
+    launch_choices: Vec<SelectOption>,
+}
 
-/// A unified diff of one before/after pair with three lines of context around
-/// each changed hunk, so whole-file ACP diffs open on the edit rather than
-/// line 1.
-///
-/// `imara-diff` 0.2's own unified printer is not used because its first hunk
-/// header is off by one when a change is within six lines of the top.
 fn unified_diff(
     path: &str,
     old: &str,
     new: &str,
     (old_start, new_start): (usize, usize),
 ) -> Option<String> {
-    use imara_diff::{Algorithm, Diff, InternedInput};
-
-    let mut input = InternedInput::default();
-    input.update_before(old.lines());
-    input.update_after(new.lines());
-
-    let mut diff = Diff::compute(Algorithm::Histogram, &input);
-    diff.postprocess_lines(&input);
-    let changes: Vec<_> = diff.hunks().collect();
-    if changes.is_empty() {
+    let (hunks, _, _) = crate::unified_diff_hunks(
+        old,
+        new,
+        crate::UnifiedDiffStyle {
+            old_start,
+            new_start,
+            include_newlines: false,
+            omit_unit_count: false,
+        },
+    );
+    if hunks.is_empty() {
         return None;
     }
-
-    let mut groups: Vec<Vec<&imara_diff::Hunk>> = Vec::new();
-    for change in &changes {
-        if let Some(group) = groups.last_mut()
-            && let Some(prev) = group.last()
-            && change.before.start - prev.before.end <= 2 * DIFF_CONTEXT_LINES
-        {
-            group.push(change);
-        } else {
-            groups.push(vec![change]);
-        }
-    }
-
     let mut out = String::new();
-    if input.before.is_empty() {
+    if old.is_empty() {
         out.push_str("--- /dev/null\n");
     } else {
         let _ = writeln!(out, "--- a/{path}");
     }
-    if input.after.is_empty() {
+    if new.is_empty() {
         out.push_str("+++ /dev/null\n");
     } else {
         let _ = writeln!(out, "+++ b/{path}");
     }
-
-    let before_len = input.before.len() as u32;
-    let old_base = old_start.saturating_sub(1);
-    let new_base = new_start.saturating_sub(1);
-
-    for group in groups {
-        let first = group[0];
-        let last = group[group.len() - 1];
-        let ctx_old_start = first.before.start.saturating_sub(DIFF_CONTEXT_LINES);
-        let ctx_old_end = (last.before.end + DIFF_CONTEXT_LINES).min(before_len);
-        let ctx_new_start = first.after.start - (first.before.start - ctx_old_start);
-        let ctx_new_end = last.after.end + (ctx_old_end - last.before.end);
-
-        let old_len = ctx_old_end - ctx_old_start;
-        let new_len = ctx_new_end - ctx_new_start;
-        let header_old_start = if old_len == 0 {
-            0
-        } else {
-            old_base + ctx_old_start as usize + 1
-        };
-        let header_new_start = if new_len == 0 {
-            0
-        } else {
-            new_base + ctx_new_start as usize + 1
-        };
-        let _ = writeln!(
-            out,
-            "@@ -{header_old_start},{old_len} +{header_new_start},{new_len} @@"
-        );
-
-        let mut cursor = ctx_old_start;
-        for change in group {
-            for index in cursor..change.before.start {
-                let _ = writeln!(out, " {}", input.interner[input.before[index as usize]]);
-            }
-            for index in change.before.clone() {
-                let _ = writeln!(out, "-{}", input.interner[input.before[index as usize]]);
-            }
-            for index in change.after.clone() {
-                let _ = writeln!(out, "+{}", input.interner[input.after[index as usize]]);
-            }
-            cursor = change.before.end;
-        }
-        for index in cursor..ctx_old_end {
-            let _ = writeln!(out, " {}", input.interner[input.before[index as usize]]);
-        }
-    }
-
+    out.push_str(&hunks);
     Some(out)
 }
 
@@ -3631,7 +3319,6 @@ fn plan_step(entry: &acp::PlanEntry) -> PlanStep {
     }
 }
 
-/// Displayable text for a content block (images/audio degrade to a marker).
 fn content_text(block: &acp::ContentBlock) -> String {
     match block {
         acp::ContentBlock::Text(text) => text.text.clone(),
@@ -3646,7 +3333,6 @@ fn content_text(block: &acp::ContentBlock) -> String {
     }
 }
 
-/// The approval an agent's `session/request_permission` becomes.
 #[cfg(test)]
 fn approval_request(
     id: String,
@@ -3712,21 +3398,22 @@ fn approval_request_with(
         blocked_path: None,
         options: options
             .iter()
-            .map(|option| ApprovalOption {
-                id: option.option_id.0.to_string(),
-                label: option.name.clone(),
-                kind: match option.kind {
-                    acp::PermissionOptionKind::AllowOnce => ApprovalOptionKind::AllowOnce,
-                    acp::PermissionOptionKind::AllowAlways => ApprovalOptionKind::AllowAlways,
-                    acp::PermissionOptionKind::RejectAlways => ApprovalOptionKind::RejectAlways,
-                    _ => ApprovalOptionKind::RejectOnce,
-                },
+            .map(|option| {
+                ApprovalOption::new(
+                    option.option_id.0.to_string(),
+                    option.name.clone(),
+                    match option.kind {
+                        acp::PermissionOptionKind::AllowOnce => ApprovalOptionKind::AllowOnce,
+                        acp::PermissionOptionKind::AllowAlways => ApprovalOptionKind::AllowAlways,
+                        acp::PermissionOptionKind::RejectAlways => ApprovalOptionKind::RejectAlways,
+                        _ => ApprovalOptionKind::RejectOnce,
+                    },
+                )
             })
             .collect(),
     }
 }
 
-/// The standard client services the agent calls into.
 #[derive(Clone)]
 struct Client {
     events: Sender<AgentEvent>,
@@ -3745,27 +3432,16 @@ impl Client {
     }
 
     async fn emit_all(&self, events: Vec<AgentEvent>) {
-        for event in events {
-            let _ = self.events.send(event).await;
-        }
+        self.events.emit_all(events).await;
     }
 
-    /// `withdrawn` completes when the agent sends `$/cancel_request` for this
-    /// request.
     async fn request_permission(
         &self,
         args: acp::RequestPermissionRequest,
         resolved_name: Option<String>,
         withdrawn: impl Future<Output = ()>,
     ) -> Result<acp::RequestPermissionResponse, sdk::Error> {
-        let (request_id, turn) = {
-            let mut state = self.state.lock_recover();
-            state.approval_seq += 1;
-            (
-                format!("acp-approval-{}", state.approval_seq),
-                state.turn().map(str::to_owned),
-            )
-        };
+        let (request_id, turn, decided) = self.state.lock_recover().begin_approval();
         let request = approval_request_with(
             request_id.clone(),
             turn,
@@ -3774,11 +3450,8 @@ impl Client {
             resolved_name.clone(),
         );
         let options = request.options.clone();
-        let (responder, decided) = smol::channel::bounded(1);
         {
             let mut state = self.state.lock_recover();
-            state.approvals.insert(request_id.clone(), responder);
-            // Keep the tool card in step with what we are asking about.
             let id = args.tool_call.tool_call_id.0.to_string();
             let entry = state.tools.entry(id).or_default();
             if let Some(title) = args.tool_call.fields.title.clone() {
@@ -3794,9 +3467,8 @@ impl Client {
                 entry.raw_input = Some(raw_input);
             }
         }
-        let _ = self
-            .events
-            .send(AgentEvent::ApprovalRequested(request))
+        self.events
+            .emit(AgentEvent::ApprovalRequested(request))
             .await;
 
         let decision = future::or(
@@ -3815,9 +3487,8 @@ impl Client {
             .is_some();
         let Some(decision) = decision else {
             if open {
-                let _ = self
-                    .events
-                    .send(AgentEvent::ApprovalResolved {
+                self.events
+                    .emit(AgentEvent::ApprovalResolved {
                         request_id,
                         decision: ApprovalDecision::Cancel,
                     })
@@ -3828,13 +3499,8 @@ impl Client {
         let outcome = match approval_outcome(&decision, &options) {
             Some(outcome) => outcome,
             None => {
-                let _ = self
-                    .events
-                    .send(AgentEvent::Warning {
-                        message:
-                            "the agent offered no matching permission option; cancelling instead"
-                                .into(),
-                    })
+                self.events
+                    .warn("the agent offered no matching permission option; cancelling instead")
                     .await;
                 acp::RequestPermissionOutcome::Cancelled
             }
@@ -3850,7 +3516,6 @@ impl Client {
         let content = smol::fs::read_to_string(&path).await.map_err(|err| {
             sdk::Error::new(-32603, format!("could not read {}: {err}", path.display()))
         })?;
-        // `line` is 1-based; `limit` counts lines from there.
         let content = match (args.line, args.limit) {
             (None, None) => content,
             (line, limit) => {
@@ -3876,9 +3541,6 @@ impl Client {
                 )
             })?;
         }
-        // What the file held decides whether the write created or modified
-        // it. One that cannot be read as text is left to the call's own
-        // account of it.
         let old_text = match smol::fs::read_to_string(&path).await {
             Ok(text) => Some(Some(text)),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(None),
@@ -3943,7 +3605,6 @@ impl Client {
         args: acp::WaitForTerminalExitRequest,
     ) -> Result<acp::WaitForTerminalExitResponse, sdk::Error> {
         let terminal = self.terminal(&args.terminal_id)?;
-        // The sender is dropped once the process exits, closing the channel.
         let _ = terminal.done.recv().await;
         let exit_status = terminal
             .exit
@@ -3985,16 +3646,11 @@ impl Client {
     }
 }
 
-/// A command the agent asked us to run. Headless: we capture the output and
-/// serve `terminal/output` / `terminal/wait_for_exit` from it, and the text is
-/// folded into the owning tool card (`ToolCallContent::Terminal`). Wiring these
-/// into the terminal drawer needs a canonical event the contract does not have.
 struct Terminal {
     child: Mutex<crate::process::ProcessTree<smol::process::Child>>,
     output: Mutex<String>,
     truncated: Mutex<bool>,
     exit: Mutex<Option<acp::TerminalExitStatus>>,
-    /// Closed (never sent on) once the process has exited.
     done: Receiver<()>,
 }
 
@@ -4038,7 +3694,6 @@ impl Terminal {
             done,
         });
 
-        // stdout and stderr interleave into one buffer, as they do in a terminal.
         let streams: [Box<dyn smol::io::AsyncRead + Unpin + Send>; 2] =
             [Box::new(stdout), Box::new(stderr)];
         for stream in streams {
@@ -4075,7 +3730,6 @@ impl Terminal {
                         Ok(None) => smol::Timer::after(Duration::from_millis(25)).await,
                     };
                 }
-                // Closing the channel wakes every `wait_for_exit`.
                 drop(done_tx);
                 Ok(())
             }
@@ -4090,7 +3744,6 @@ impl Terminal {
         if let Some(limit) = limit.map(|limit| limit as usize)
             && output.len() > limit
         {
-            // Keep the tail (what ACP asks for), cutting on a char boundary.
             let mut cut = output.len() - limit;
             while !output.is_char_boundary(cut) {
                 cut += 1;
@@ -4118,8 +3771,5 @@ fn exit_status(status: &std::process::ExitStatus) -> acp::TerminalExitStatus {
         .signal(signal)
 }
 
-/// The updates written out here take their shapes from the ACP schema
-/// (`agent-client-protocol-schema` 1.18.0, `v1::schema`), whose types parse
-/// each one; their contents are made up.
 #[cfg(test)]
 mod tests;

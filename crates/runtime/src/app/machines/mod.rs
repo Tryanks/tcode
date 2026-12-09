@@ -1,9 +1,3 @@
-//! What this machine answers the other machines of its group, and its way to
-//! them. Requests arrive as [`tcode_protocol::Query::Machine`] from a
-//! [`tcode_protocol::Principal::Machine`], after the transport has checked
-//! the machine is a member and that this machine's switches take the kind of
-//! request; requests go out through the [`MachineLink`] the composition root
-//! gave the host.
 mod arrivals;
 mod leads;
 #[cfg(test)]
@@ -22,38 +16,23 @@ use tcode_protocol::{MachineRequest, MachineResponse};
 
 use super::*;
 
-/// The machine of the group a request came from, as the transport admitted it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MachinePeer {
     pub id: String,
     pub name: String,
 }
 
-/// How often this machine sends again what the other machines of its group have not taken.
-/// A machine may be asleep or away for days, and nothing else would tell this one it is
-/// back when neither side has anything new for the other; a machine that comes back sooner
-/// hears it on the first exchange with this one, in either direction.
 const SEND_AGAIN_EVERY: Duration = Duration::from_secs(10 * 60);
 
-/// What this machine still sends the other machines of its group, beyond what thread
-/// metadata keeps of it.
 #[derive(Default)]
 pub(crate) struct MachineWork {
-    /// What is being sent now, by what it is, so a second reason to send it does not send
-    /// it twice; with whether such a reason came meanwhile, which looks again once the
-    /// first send is answered: the machine may have come back while that send was failing.
     in_flight: HashMap<String, bool>,
-    /// The reports of this machine's children that their lead's machine has queued since
-    /// this host started. They wait there for the lead's harness to take them, so only the
-    /// slow check sends them again, in case that machine stopped before its lead took them.
     queued_there: HashSet<String>,
-    /// The report of each child here this host last sent its lead on another machine.
     reports_sent: HashMap<String, String>,
     check: Option<HostTask<()>>,
     watching: bool,
 }
 
-/// The subagents `lead` started on other machines that still run.
 pub(crate) fn running_remote_children(lead: &SessionMeta) -> impl Iterator<Item = &RemoteChild> {
     lead.remote_children
         .iter()
@@ -65,12 +44,12 @@ impl AppState {
         self.machine_link = link;
     }
 
-    /// This machine's way to the other machines of its group; [`NO_GROUP`]
-    /// where the composition gave the host none.
     pub(crate) fn machine_link(&self) -> Result<&MachineLink, ProtocolError> {
-        self.machine_link.as_ref().ok_or_else(|| ProtocolError {
-            code: NO_GROUP.into(),
-            message: "this machine has no way to the machines of a group".into(),
+        self.machine_link.as_ref().ok_or_else(|| {
+            ProtocolError::new(
+                NO_GROUP,
+                "this machine has no way to the machines of a group",
+            )
         })
     }
 
@@ -80,8 +59,6 @@ impl AppState {
         request: MachineRequest,
         cx: &mut HostCx,
     ) -> HostTask<Result<MachineResponse, ProtocolError>> {
-        // A machine pings this one as it starts and on its slow check: what it had queued of
-        // this machine's reports may have gone with a restart, so they go again.
         if matches!(request, MachineRequest::Ping) {
             self.forget_reports_queued_on(&peer.id);
         }
@@ -103,10 +80,6 @@ impl AppState {
         }
     }
 
-    /// Send `request` to `machine` and hand its answer to `done` on the host thread. `key`
-    /// names what is sent, so it is not sent twice at once. An answer from a machine that
-    /// counts as contact with it (`contact`) sends what waits for that machine; what that
-    /// sending sends does not count, so nothing goes back and forth on its own.
     pub(crate) fn call_machine(
         &mut self,
         machine: &str,
@@ -148,7 +121,6 @@ impl AppState {
         });
     }
 
-    /// What follows any answer from `machine`, or its refusal to answer.
     pub(crate) fn machine_answered(
         &mut self,
         machine: &str,
@@ -164,8 +136,6 @@ impl AppState {
         }
     }
 
-    /// From now on, send what this machine owes its group each time the transport starts
-    /// serving the link, which a host's start is followed by, and on the slow check.
     pub(crate) fn start_machine_work(&mut self, cx: &mut HostCx) {
         let Ok(link) = self.machine_link().cloned() else {
             return;
@@ -196,10 +166,6 @@ impl AppState {
         }));
     }
 
-    /// Send what waits for `machine`, or for every machine. `again` also sends the reports
-    /// the lead's machine has already queued, and asks each machine whose threads work with
-    /// threads here whether it has anything for this one: its sending what it holds follows
-    /// any request from here.
     pub(crate) fn send_machine_work(
         &mut self,
         machine: Option<&str>,
@@ -218,8 +184,6 @@ impl AppState {
         self.send_watch_firings_to(machine, cx);
     }
 
-    /// The machines that run a subagent of a thread here, and those whose threads started
-    /// one here, hear from this one.
     fn ping_working_machines(&mut self, only: Option<&str>, cx: &mut HostCx) {
         let machines: BTreeSet<String> = self
             .sessions
@@ -274,7 +238,6 @@ impl AppState {
             .retain(|key| !children.iter().any(|child| key.starts_with(child)));
     }
 
-    /// Whether the machines this one's threads deal with are still in its group.
     fn check_group_membership(&mut self, cx: &mut HostCx) {
         let Ok(link) = self.machine_link() else {
             return;
@@ -308,9 +271,6 @@ impl AppState {
         });
     }
 
-    /// `machine` is no longer in this machine's group: its subagents of threads here are
-    /// gone from their leads' reach, and threads here it started carry on as ordinary
-    /// threads.
     fn machine_left(&mut self, machine: &str, cx: &mut HostCx) {
         let now = cx.clock().unix_secs();
         let leads: Vec<String> = self

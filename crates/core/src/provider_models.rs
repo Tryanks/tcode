@@ -1,5 +1,3 @@
-//! Pure provider model resolution, ordering, and custom-slug validation.
-
 use agent::{ModelSpec, OptionDescriptor, OptionRole, OptionSelection, Speed};
 use serde_json::Value;
 
@@ -40,13 +38,8 @@ fn capabilities(spec: &ModelSpec) -> Vec<ModelCapability> {
     out
 }
 
-/// A model's fast-mode switch: its [`OptionRole::Speed`] boolean, or its
-/// speed select's fast choice and above it an ultrafast one when the select
-/// offers one. `None` when the model has neither. The composer's bolt keys on
-/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FastMode {
-    /// The option id the switch writes.
     pub option_id: String,
     off: Value,
     fast: Value,
@@ -93,8 +86,6 @@ impl FastMode {
                 let ultra = options
                     .iter()
                     .find(|choice| choice.speed == Some(Speed::Ultrafast));
-                // Off is the default when it is not fast, else the first
-                // choice that is not.
                 let off = options.iter().find(|choice| choice.speed.is_none())?;
                 let default = default_value.as_deref();
                 let default_level = if default == Some(fast.value.as_str()) {
@@ -136,8 +127,6 @@ impl FastMode {
         }
     }
 
-    /// The level a press of the switch moves to: off, fast, then ultrafast
-    /// when the model offers it, then off again.
     pub fn next(&self, level: FastLevel) -> FastLevel {
         match level {
             FastLevel::Off => FastLevel::Fast,
@@ -146,7 +135,6 @@ impl FastMode {
         }
     }
 
-    /// The option value that selects a level.
     pub fn value(&self, level: FastLevel) -> Value {
         match level {
             FastLevel::Off => self.off.clone(),
@@ -187,7 +175,6 @@ pub fn resolve_models(
             capabilities: Vec::new(),
         });
     }
-    // Favorites float to the top; everything else keeps its catalog order.
     rows.sort_by_key(|row| !row.favorite);
     rows
 }
@@ -241,7 +228,6 @@ mod tests {
             options: Vec::new(),
         }
     }
-
     fn catalog() -> Vec<ModelSpec> {
         vec![
             spec("opus", "Opus"),
@@ -249,40 +235,61 @@ mod tests {
             spec("haiku", "Haiku"),
         ]
     }
+    fn bool_opt(role: OptionRole, id: &str, label: &str) -> OptionDescriptor {
+        OptionDescriptor::Boolean {
+            role,
+            apply: Default::default(),
+            recommended: None,
+            permissive: None,
+            id: id.into(),
+            label: label.into(),
+            default_value: false,
+        }
+    }
+    fn sel_choice(value: &str, label: &str, speed: Option<Speed>) -> SelectOption {
+        SelectOption {
+            unavailable: None,
+            value: value.into(),
+            label: label.into(),
+            description: None,
+            speed,
+            summary: None,
+            approval: None,
+            apply: None,
+        }
+    }
+    fn sel_opt(
+        role: OptionRole,
+        id: &str,
+        label: &str,
+        opts: Vec<SelectOption>,
+        default: Option<&str>,
+    ) -> OptionDescriptor {
+        OptionDescriptor::Select {
+            role,
+            apply: Default::default(),
+            recommended: None,
+            permissive: None,
+            id: id.into(),
+            label: label.into(),
+            options: opts,
+            default_value: default.map(str::to_owned),
+            minimum: None,
+        }
+    }
 
     #[test]
     fn model_preferences_keep_catalog_order_and_hidden_rows_out_of_the_picker() {
         let mut models = catalog();
         models[1].options = vec![
-            OptionDescriptor::Boolean {
-                role: OptionRole::Thinking,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                id: "thinking".into(),
-                label: "Thinking".into(),
-                default_value: false,
-            },
-            OptionDescriptor::Select {
-                role: OptionRole::Effort,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                id: "reasoningEffort".into(),
-                label: "Reasoning".into(),
-                options: vec![SelectOption {
-                    unavailable: None,
-                    value: "high".into(),
-                    label: "High".into(),
-                    description: None,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
-                }],
-                default_value: None,
-                minimum: None,
-            },
+            bool_opt(OptionRole::Thinking, "thinking", "Thinking"),
+            sel_opt(
+                OptionRole::Effort,
+                "reasoningEffort",
+                "Reasoning",
+                vec![sel_choice("high", "High", None)],
+                None,
+            ),
         ];
         let settings = ProviderSettings {
             custom_models: vec!["custom".into(), "hidden-custom".into()],
@@ -320,15 +327,12 @@ mod tests {
             }
             let picker = picker_models(&models, &settings, &favorites);
             assert_eq!(
-                picker.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                picker.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
                 expected
             );
             for rows in [&all, &picker] {
                 assert_eq!(
-                    rows.iter()
-                        .find(|row| row.id == "sonnet")
-                        .unwrap()
-                        .capabilities,
+                    rows.iter().find(|r| r.id == "sonnet").unwrap().capabilities,
                     [ModelCapability::Thinking, ModelCapability::Reasoning]
                 );
             }
@@ -362,15 +366,7 @@ mod tests {
     #[test]
     fn fast_mode_keys_on_a_speed_boolean_or_a_speed_selects_fast_choices() {
         let claude = ModelSpec {
-            options: vec![OptionDescriptor::Boolean {
-                role: OptionRole::Speed,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                id: "fastMode".into(),
-                label: "Fast Mode".into(),
-                default_value: false,
-            }],
+            options: vec![bool_opt(OptionRole::Speed, "fastMode", "Fast Mode")],
             ..spec("opus", "Opus")
         };
         let fast = FastMode::of(&claude).unwrap();
@@ -380,96 +376,49 @@ mod tests {
             value: fast.value(fast.next(FastLevel::Off)),
         };
         assert_eq!(on.value, serde_json::json!(true));
-        assert_eq!(fast.level(&[on]), FastLevel::Fast);
-        // No ultrafast tier: a second press turns fast mode off.
+        assert_eq!(fast.level(std::slice::from_ref(&on)), FastLevel::Fast);
         assert_eq!(fast.next(FastLevel::Fast), FastLevel::Off);
         assert_eq!(fast.value(FastLevel::Off), serde_json::json!(false));
 
-        // A speed select's fast choices say which they are.
+        let choices = vec![
+            sel_choice("default", "Standard", None),
+            sel_choice("priority", "Fast", Some(Speed::Fast)),
+            sel_choice("ultrafast", "Ultrafast", Some(Speed::Ultrafast)),
+        ];
         let codex = ModelSpec {
-            options: vec![OptionDescriptor::Select {
-                role: OptionRole::Speed,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                id: "serviceTier".into(),
-                label: "Service Tier".into(),
-                options: vec![
-                    SelectOption {
-                        unavailable: None,
-                        value: "default".into(),
-                        label: "Standard".into(),
-                        description: None,
-                        speed: None,
-                        summary: None,
-                        approval: None,
-                        apply: None,
-                    },
-                    SelectOption {
-                        unavailable: None,
-                        value: "priority".into(),
-                        label: "Fast".into(),
-                        description: None,
-                        speed: Some(Speed::Fast),
-                        summary: None,
-                        approval: None,
-                        apply: None,
-                    },
-                    SelectOption {
-                        unavailable: None,
-                        value: "ultrafast".into(),
-                        label: "Ultrafast".into(),
-                        description: None,
-                        speed: Some(Speed::Ultrafast),
-                        summary: None,
-                        approval: None,
-                        apply: None,
-                    },
-                ],
-                default_value: Some("default".into()),
-                minimum: None,
-            }],
+            options: vec![sel_opt(
+                OptionRole::Speed,
+                "serviceTier",
+                "Service Tier",
+                choices,
+                Some("default"),
+            )],
             ..spec("gpt-6-astra", "GPT-6 Astra")
         };
         let fast = FastMode::of(&codex).unwrap();
-        let select = |value: &str| {
+        let select = |v: &str| {
             [OptionSelection {
                 id: "serviceTier".into(),
-                value: serde_json::json!(value),
+                value: serde_json::json!(v),
             }]
         };
         assert_eq!(fast.level(&[]), FastLevel::Off);
         assert_eq!(fast.value(FastLevel::Fast), serde_json::json!("priority"));
         assert_eq!(fast.level(&select("priority")), FastLevel::Fast);
-        // With an ultrafast tier the presses run off → fast → ultrafast → off.
         assert_eq!(fast.next(FastLevel::Fast), FastLevel::Ultra);
         assert_eq!(fast.value(FastLevel::Ultra), serde_json::json!("ultrafast"));
         assert_eq!(fast.level(&select("ultrafast")), FastLevel::Ultra);
         assert_eq!(fast.next(FastLevel::Ultra), FastLevel::Off);
         assert_eq!(fast.value(FastLevel::Off), serde_json::json!("default"));
 
-        // No speed role: no fast mode, whatever the effort select offers.
         let plain = ModelSpec {
-            options: vec![OptionDescriptor::Select {
-                role: OptionRole::Effort,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                id: "reasoningEffort".into(),
-                label: "Reasoning".into(),
-                options: vec![SelectOption {
-                    unavailable: None,
-                    value: "high".into(),
-                    label: "High".into(),
-                    description: None,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
-                }],
-                default_value: None,
-                minimum: None,
-            }],
+            options: vec![sel_opt(
+                OptionRole::Effort,
+                "reasoningEffort",
+                "Reasoning",
+                vec![sel_choice("high", "High", None)],
+                None,
+            )],
             ..spec("fable", "Fable")
         };
         assert_eq!(FastMode::of(&plain), None);

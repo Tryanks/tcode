@@ -1,7 +1,6 @@
 use super::*;
 
 impl AppState {
-    /// The command asked for while the provider was starting; clears it.
     fn take_requested_command(&mut self, session_id: &str) -> Option<SessionCommand> {
         let session = self.resident_mut(session_id)?;
         if session
@@ -16,7 +15,6 @@ impl AppState {
         session.requested_command.take()
     }
 
-    /// Spawn the provider process for the active session if it isn't running.
     pub(super) fn ensure_started(&mut self, target_id: &str, cx: &mut HostCx) {
         let Some(session_id) = self
             .resident(target_id)
@@ -28,9 +26,7 @@ impl AppState {
         self.ensure_session_started(&session_id, cx);
     }
 
-    /// Spawn a provider for either the foreground session or a parked child.
     pub(super) fn ensure_session_started(&mut self, session_id: &str, cx: &mut HostCx) {
-        // Nothing works in a thread whose project is moving away.
         if self.thread_moving(session_id) {
             return;
         }
@@ -69,7 +65,6 @@ impl AppState {
         let collaboration_brief = self.collaboration_brief(&meta);
         let active = self.resident_mut(session_id).unwrap();
         if active.meta.moved_from.is_some() {
-            // The native session belongs to the directory the thread left.
             active.meta.resume_cursor = None;
             active.meta.pending_fork = None;
         }
@@ -97,8 +92,6 @@ impl AppState {
             .caps()
             .relayed_history
             .then(|| self.write_journal_dir(&meta.id));
-        // The thread switched accounts since its session last ran: that session
-        // is copied into this profile's home before the provider resumes it.
         let transfer = meta
             .session_transfer_from
             .as_deref()
@@ -108,7 +101,13 @@ impl AppState {
             if let Some(error) = self.mcp.unavailable.take() {
                 self.report_error(RuntimeError::McpUnavailable { error }, cx);
             }
-            self.preview_registration_for(&meta)
+            self.preview_offered(&meta)
+                .then(|| {
+                    self.mcp
+                        .preview
+                        .register(agent::McpRegistration::SERVER_NAME_PREVIEW, &meta.id)
+                })
+                .flatten()
         } else {
             None
         };
@@ -118,13 +117,21 @@ impl AppState {
             None
         };
         let computer_use_registration = if computer_use_attaches(meta.provider, &self.settings) {
-            self.computer_use_registration_for(&meta)
+            self.mcp
+                .computer_use
+                .register(agent::McpRegistration::SERVER_NAME_COMPUTER_USE, &meta.id)
         } else {
             None
         };
         let control_registration = self.control_registration_for(&meta);
-        let visualize_registration = self.visualize_registration_for(&meta);
-        // A harness that keeps its servers' instructions from the model is given them here.
+        let visualize_registration = self
+            .visualize_offered(&meta)
+            .then(|| {
+                self.mcp
+                    .visualize
+                    .register(agent::McpRegistration::SERVER_NAME_VISUALIZE, &meta.id)
+            })
+            .flatten();
         let server_instructions = (!meta.provider.caps().mcp_server_instructions)
             .then(|| self.mcp_server_instructions(&meta))
             .filter(|servers| !servers.is_empty())
@@ -210,8 +217,6 @@ impl AppState {
                 let matches_active = state.residents.live.get(&session_id).is_some_and(|active| {
                     active.meta.id == session_id && active.is_starting_generation(generation)
                 });
-                // The session may have been parked (thread switch) while its
-                // start was in flight; the attempt then adopts the parked entry.
                 let matches_parked = !matches_active
                     && state
                         .resident(&session_id)
@@ -225,7 +230,6 @@ impl AppState {
                 match result {
                     Ok(handle) => {
                         if !matches_active && !matches_parked {
-                            // Superseded by a newer start, or the session is gone.
                             let _ = handle.commands.try_send(SessionCommand::Shutdown);
                             processes.stop();
                             return;
@@ -240,8 +244,6 @@ impl AppState {
                                 let event_session = pump_session.clone();
                                 let event_commands = pump_commands.clone();
                                 pump_cx.enqueue(move |state, cx| {
-                                    // A provider detached to idle may still have events
-                                    // queued; they must not reach a restarted one.
                                     let current = state.resident(&event_session).is_some_and(
                                         |session| matches!(&session.runtime, Runtime::Live(live) if live.same_channel(&event_commands)),
                                     );
@@ -254,42 +256,31 @@ impl AppState {
                                 state.on_event_stream_ended(&pump_session, &pump_commands, cx);
                             });
                         });
-                        if handle.started_anew
-                            && let Some(resident) = state.resident_mut(&session_id)
-                        {
-                            // The session holds none of the conversation, which
-                            // the next message hands it.
-                            resident.meta.handoff_due = true;
-                            let meta = resident.meta.clone();
-                            state.persist_meta(&meta, cx);
+                        if handle.started_anew {
+                            state.mutate_resident_meta(&session_id, false, cx, |meta| {
+                                meta.handoff_due = true;
+                            });
                         }
                         if let Some(resident) = state.resident_mut(&session_id) {
                             resident.runtime = Runtime::Live(commands.clone());
                             resident._pump = Some(pump);
                             if let Some(descriptor) = resident.permission_descriptor() {
-                                let id = match &descriptor {
-                                    OptionDescriptor::Select { id, .. }
-                                    | OptionDescriptor::Boolean { id, .. } => id.clone(),
-                                };
-                                let default = descriptor.default_value();
-                                let selected = resident
-                                    .meta
-                                    .option_selections
-                                    .iter()
-                                    .find(|selection| selection.id == id);
-                                let live = resident
-                                    .live_option_selections
-                                    .iter()
-                                    .find(|selection| selection.id == id);
-                                let selected_value = selected
-                                    .map(|selection| selection.value.clone())
-                                    .or_else(|| default.clone());
-                                let live_value = live
-                                    .map(|selection| selection.value.clone())
-                                    .or(default);
+                                let id = descriptor.id();
+                                let selected =
+                                    resident.meta.option_selections.iter().find(|s| s.id == id);
+                                let live =
+                                    resident.live_option_selections.iter().find(|s| s.id == id);
                                 if !descriptor.requires_restart(
-                                    live_value.as_ref(),
-                                    selected_value.as_ref(),
+                                    ActiveSession::option_value(
+                                        &descriptor,
+                                        &resident.live_option_selections,
+                                    )
+                                    .as_ref(),
+                                    ActiveSession::option_value(
+                                        &descriptor,
+                                        &resident.meta.option_selections,
+                                    )
+                                    .as_ref(),
                                 ) && let Some(selection) = selected
                                     && Some(selection) != live
                                 {
@@ -304,16 +295,12 @@ impl AppState {
                             state.resume_provider_queue(&session_id, cx);
                             return;
                         }
-                        // A rewind waiting for the start takes the place of
-                        // the queue's next message.
                         if state.send_waiting_rewinds(&session_id, &commands, cx) {
                         } else if let Some(command) = state.take_requested_command(&session_id) {
                             if commands.try_send(command).is_err() {
                                 state.report_error(RuntimeError::ProcessGone, cx);
                             }
                         } else if !matches_active {
-                            // Work through the parked queue exactly as a
-                            // finished background turn would.
                             state.on_background_turn_completed(&session_id, cx);
                         } else if state.dispatch_next_queued(&session_id, cx).is_err() {
                             state.report_error(RuntimeError::ProcessGone, cx);
@@ -328,11 +315,6 @@ impl AppState {
                             return;
                         }
                         if matches_active || matches_parked {
-                            // The queue is deliberately KEPT in both cases: it
-                            // holds text the user typed but that was never
-                            // sent. It stays visible in the queue strip and
-                            // flushes on the next successful start; clearing it
-                            // would destroy their words along with the process.
                             if let Some(resident) = state.resident_mut(&session_id) {
                                 resident.runtime = Runtime::Idle;
                                 resident.delivery_in_flight = None;
@@ -391,15 +373,6 @@ impl AppState {
         });
     }
 
-    /// The provider's event stream ended without a `SessionClosed`. If the
-    /// session still owns that exact provider (same command channel, still
-    /// Live), the adapter died without announcing it — and the lifecycle flags
-    /// (`turn_in_flight`, `delivery_in_flight`, `background_task_count`) have
-    /// no other reset path, so the thread would sit at "Working" forever.
-    /// Synthesize the close so the ordinary teardown runs no matter which
-    /// adapter exit path forgot to emit it. The same-channel check keeps a
-    /// stale pump (session already closed, restarted, or shut down mid-event)
-    /// from tearing down a successor provider.
     pub(super) fn on_event_stream_ended(
         &mut self,
         session_id: &str,
@@ -428,8 +401,6 @@ impl AppState {
     }
 
     pub(super) fn meta_mut(&mut self, session_id: &str) -> Option<&mut SessionMeta> {
-        // Parked sessions keep receiving meta updates (resume cursor, updated_at)
-        // — losing the cursor while parked would break the next cold resume.
         self.resident_mut(session_id)
             .map(|session| &mut session.meta)
     }
@@ -445,7 +416,6 @@ impl AppState {
         self.adopt_meta(meta.clone(), cx);
     }
 
-    /// Take `meta` as the thread's, its store write made by the caller.
     pub(super) fn adopt_meta(&mut self, meta: SessionMeta, cx: &mut HostCx) {
         let old_parent = self
             .sessions
@@ -473,9 +443,6 @@ impl AppState {
         });
     }
 
-    /// Close what this thread's provider leaves open before it goes away: the
-    /// persisted turn and requests, and its native subagent mirrors. Execution
-    /// children own independent providers and keep running.
     pub(super) fn retire_provider_work(&mut self, id: &str, cx: &mut HostCx) {
         let has_open_work = self.resident(id).is_some_and(|session| {
             !session.draft
@@ -494,8 +461,6 @@ impl AppState {
         self.clear_approvals(id);
     }
 
-    /// Detach this thread's provider and keep the thread resident. Events the
-    /// old provider still has queued are dropped by the pump's channel check.
     pub(super) fn detach_provider_to_idle(&mut self, id: &str, cx: &mut HostCx) {
         self.retire_provider_work(id, cx);
         if let Some(session) = self.resident_mut(id) {
@@ -504,7 +469,7 @@ impl AppState {
     }
 
     pub(crate) fn shutdown_active(&mut self, target_id: &str, cx: &mut HostCx) {
-        self.revoke_computer_use_registration(target_id);
+        self.mcp.computer_use.revoke(target_id);
         if let Some(session_id) = self
             .resident(target_id)
             .map(|session| session.meta.id.as_str())
@@ -522,18 +487,18 @@ impl AppState {
         self.release_stale_session_logs(cx);
     }
 
-    /// Shut down every provider process before the application exits.
     pub fn shutdown_all(&mut self, cx: &mut HostCx) {
         self.stop_storage_pass();
         self.stop_pull_request_workers();
         for id in self
             .mcp
-            .computer_use_registrations
+            .computer_use
+            .registrations
             .keys()
             .cloned()
             .collect::<Vec<_>>()
         {
-            self.revoke_computer_use_registration(&id);
+            self.mcp.computer_use.revoke(&id);
         }
         for id in self.residents.live.keys().cloned().collect::<Vec<_>>() {
             self.shutdown_active(&id, cx);
@@ -541,16 +506,11 @@ impl AppState {
         for (_, parked) in self.residents.parked.drain() {
             parked.stop_provider();
         }
-        // Drop every conversation-owned PTY, including those parked while an
-        // idle thread was off screen.
         self.terminal_workspaces.clear();
         self.rewind_requests.clear();
         self.rewind_previews.clear();
     }
 
-    /// Leave the active session without killing its provider or in-memory work.
-    /// Every "switch away" path goes through here; only destructive paths use
-    /// `shutdown_active` directly.
     pub(super) fn park_active(&mut self, target_id: &str, cx: &mut HostCx) {
         let Some(mut active) = self.residents.live.remove(target_id) else {
             return;
@@ -586,13 +546,9 @@ impl AppState {
         }
     }
 
-    /// Start the idle grace and enforce the parked LRU bound. A live provider
-    /// keeps the grace its last turn end started, so parking a thread does not
-    /// extend its process's life.
     pub(super) fn mark_resident_idle(&mut self, session_id: &str, cx: &mut HostCx) {
         let rewind_pending = self.rewind_requests.contains_key(session_id);
         let native_subagents_running = self.has_running_native_subagents(session_id);
-        // A draft holding text exists nowhere but here, so it never idles out.
         let Some(session) = self.residents.resident_mut(session_id).filter(|session| {
             !rewind_pending
                 && !native_subagents_running
@@ -668,9 +624,6 @@ impl AppState {
         });
     }
 
-    /// The idle grace timer's expiry: act only if the resident is still in the
-    /// idle period the timer was started for. A parked resident is forgotten;
-    /// a viewed one keeps its timeline and only loses its provider process.
     pub(super) fn reap_idle_resident(
         &mut self,
         session_id: &str,
@@ -695,12 +648,11 @@ impl AppState {
         }
     }
 
-    /// Shut down and forget a parked session (archive/delete paths).
     pub(super) fn drop_background(&mut self, session_id: &str, cx: &mut HostCx) {
-        self.revoke_computer_use_registration(session_id);
+        self.mcp.computer_use.revoke(session_id);
         self.clear_approvals(session_id);
         self.drop_rewind_requests(session_id);
-        if let Some(parked) = self.residents.evict(session_id) {
+        if let Some(parked) = self.residents.take_parked(session_id) {
             parked.stop_provider();
         }
         self.release_stale_session_logs(cx);
@@ -708,8 +660,6 @@ impl AppState {
     }
 
     pub(super) fn close_orchestrator_children(&mut self, parent_id: &str, cx: &mut HostCx) {
-        // Nested subagent mirrors hang under other mirrors, yet they belong to
-        // the one provider process that just closed.
         let descendants = descendant_session_ids(&self.sessions, parent_id);
         let child_ids: Vec<_> = self
             .sessions
@@ -722,24 +672,9 @@ impl AppState {
             .collect();
         for child_id in child_ids {
             self.drop_background(&child_id, cx);
-            self.revoke_preview_registration(&child_id);
-            self.revoke_pull_request_registration(&child_id);
-            self.revoke_control_registration(&child_id);
-            self.revoke_visualize_registration(&child_id);
+            self.revoke_mcp_registrations(&child_id, false);
         }
-        self.revoke_preview_registration(parent_id);
-        self.revoke_pull_request_registration(parent_id);
-        self.revoke_computer_use_registration(parent_id);
-        self.revoke_control_registration(parent_id);
-        self.revoke_visualize_registration(parent_id);
-    }
-
-    pub(super) fn revoke_preview_registration(&mut self, session_id: &str) {
-        if let Some(registration) = self.mcp.preview_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.preview_tokens
-        {
-            tokens.revoke(&registration.bearer_token);
-        }
+        self.revoke_mcp_registrations(parent_id, true);
     }
 
     pub(super) fn report_error(&mut self, error: RuntimeError, cx: &mut HostCx) {

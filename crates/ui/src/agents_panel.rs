@@ -1,81 +1,37 @@
-//! The Agents view: a lead thread's dispatched agents and the provider-native
-//! subagents of its transcript, in the desktop right panel and the phone sheet.
-//! It shows what the host reports; delivery is never decided here.
-
-use crate::widgets::TooltipTrigger as _;
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent::{ItemContent, ItemStatus, ProviderKind};
-use gpui::{
-    Action, AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
-use serde::Deserialize;
+use gpui::{Action, Hsla, Subscription, WeakEntity};
 use tcode_core::control::RemoteChildOp;
 use tcode_core::notice::HostNotice;
 use tcode_core::session::{EntryContent, LatestActivity};
 use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
 
 use crate::chat::ChatView;
-use crate::icon::{Icon, IconName};
 use crate::material;
-use crate::overlay::{DialogButtons, OverlayExt as _};
-use crate::sizing::Sizable as _;
+use crate::overlay::ConfirmSpec;
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::widgets::spinner::Spinner;
-use crate::widgets::tooltip::Tooltip;
 use gpui_base::PopoverState;
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
+crate::tr_scope!("agents.");
+crate::actions!(tcode_agents =>
+    struct AgentOpen(String);
+    struct AgentStop(String);
+    struct AgentSettle(String);
+    struct AgentCancel(String);
+    struct AgentStopBackground(String);
+    struct AgentRemoteOp { machine: String, thread_id: String, op: RemoteChildOp }
+);
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentOpen(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentStop(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentSettle(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentCancel(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentStopBackground(String);
-/// Stop, cancel or settle a subagent on another machine of the group, through
-/// its lead's host.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentRemoteOp {
-    machine: String,
-    thread_id: String,
-    op: RemoteChildOp,
-}
-
-/// A subagent on another machine of the group, as its row's actions reach it.
 #[derive(Clone)]
 struct RemoteAgent {
     machine: String,
     thread_id: String,
-    /// The op its lead still has to send it.
     pending: Option<RemoteChildOp>,
 }
 
@@ -84,65 +40,33 @@ struct AgentRow {
     key: String,
     title: String,
     provider: Option<ProviderKind>,
-    /// The profile it runs on; absent on its provider's built-in one.
     profile_id: Option<String>,
-    /// The model it runs on, and the reasoning effort it runs with, as
-    /// reported.
     model: Option<String>,
     effort: Option<String>,
-    /// Absent for a settled or archived agent the host reports no activity
-    /// for.
     execution: Option<AgentExecution>,
-    /// What it waits on the user for, when the host reports it waiting.
     attention: Option<Attention>,
-    /// The branch it works on, when that is not its lead's.
     branch: Option<String>,
-    /// Absent for a provider-native subagent.
     delivery: Option<AgentDelivery>,
-    /// Whether the child's `report_result` reached its lead.
     report: AgentReport,
     archived: bool,
-    /// What it is doing, while it runs and its host reports that.
     activity: Option<LatestActivity>,
     preview: Option<String>,
-    /// The thread Open selects: the dispatched agent, or a native mirror.
     open: Option<String>,
-    /// The dispatched agent that Stop, Settle and Cancel act on.
     agent: Option<String>,
-    /// The piece of its lead's background work a native subagent runs as,
-    /// while its harness lists it and stops it on its own, and no stop for
-    /// it is out.
     stop_task: Option<String>,
-    /// The provider that manages a native subagent.
     managed_by: Option<&'static str>,
-    /// A native subagent's type, which its provider names it by.
     agent_type: Option<String>,
-    /// When the latest run started and, once it has, ended (unix ms).
     started_at: Option<u64>,
     ended_at: Option<u64>,
-    /// The name of the machine of the group it runs on, when it is not its
-    /// lead's.
     machine: Option<String>,
-    /// How it stands where its run says nothing: out of reach, or its
-    /// machine gone from the group.
     standing: Option<AgentState>,
-    /// What its lead still has to tell its machine, or why it may not be
-    /// heard from, in place of what it is doing.
     note: Option<String>,
-    /// The machine and thread a press opens, for an agent on another
-    /// machine of the group while this window is linked to that machine.
     elsewhere: Option<(String, String)>,
-    /// Why a press opens nothing, for an agent on a machine this window is
-    /// not linked to.
     closed: Option<SharedString>,
-    /// The agent on another machine of the group its actions reach, where
-    /// this device may operate its lead's machine.
     remote: Option<RemoteAgent>,
 }
 
 impl AgentRow {
-    /// "provider · model · effort"; a native row leaves the provider to the
-    /// caption its list sits under.
     fn detail(&self) -> String {
         [
             self.machine.as_deref(),
@@ -158,12 +82,10 @@ impl AgentRow {
         .join(" · ")
     }
 
-    /// Its result, once what it is doing no longer takes that line.
     fn result(&self) -> Option<String> {
         self.preview.clone().filter(|_| self.activity.is_none())
     }
 
-    /// What it waits on the user for, or else how its run stands.
     fn state(&self) -> Option<AgentState> {
         match self.attention {
             Some(attention) => Some(AgentState::Attention(attention)),
@@ -171,7 +93,6 @@ impl AgentRow {
         }
     }
 
-    /// How long its last run took, once it no longer runs.
     fn elapsed(&self) -> Option<String> {
         if self.execution.is_some_and(AgentExecution::running) {
             return None;
@@ -182,39 +103,28 @@ impl AgentRow {
         ))
     }
 
-    /// Whether its elapsed time counts up with the clock: it runs, and its
-    /// run started after the last one ended.
     fn clock_runs(&self) -> bool {
         self.execution.is_some_and(AgentExecution::running)
             && self.started_at.is_some()
             && self.run_ended().is_none()
     }
 
-    /// When its last run ended. A start no later than the last end belongs to
-    /// a finished run: a running agent whose next run has not started yet
-    /// has no elapsed time.
     fn run_ended(&self) -> Option<u64> {
         let started = self.started_at?;
         self.ended_at.filter(|ended| *ended >= started)
     }
 }
 
-/// A lead thread's agents in the Agents view's groups, newest first.
 #[derive(Default)]
 pub(crate) struct Agents {
     needs_settle: Vec<AgentRow>,
     running: Vec<AgentRow>,
     native: Vec<AgentRow>,
-    /// Dispatched agents whose result will not be delivered, not settled.
     done: Vec<AgentRow>,
-    /// Agents whose thread is settled, dispatched or a native subagent's
-    /// mirror: shown only on the Agents view's Settled shelf.
     settled: Vec<AgentRow>,
 }
 
 impl Agents {
-    /// The thread's agents as the host reports them. Results are left out:
-    /// only the lists that show them read them, see [`Self::with_results`].
     pub(crate) fn of(store: &WorkspaceStore, parent_id: &str, cx: &App) -> Self {
         let live = store.sidebar_sessions();
         let parent = store.thread_meta(parent_id);
@@ -303,7 +213,6 @@ impl Agents {
                 effort: sub.effort.map(str::to_owned),
                 execution: Some(execution),
                 attention: attention(mirror.map(|meta| meta.id.as_str())),
-                // It runs in its lead's process, on its lead's checkout.
                 branch: None,
                 delivery: None,
                 report: AgentReport::None,
@@ -318,7 +227,6 @@ impl Agents {
                     .flatten(),
                 managed_by: provider.map(|provider| provider.display_name()),
                 agent_type: Some(sub.agent_type.to_owned()),
-                // A native subagent's end is not reported, only its start.
                 started_at: sub.started_at.filter(|_| execution.running()),
                 ended_at: None,
                 machine: None,
@@ -392,14 +300,9 @@ impl Agents {
         };
         for meta in dispatched {
             let archived = meta.archived_at.is_some();
-            // An archived agent has no reported activity; only its
-            // settlement is known.
             let status = (!archived).then(|| store.agent_status(&meta.id)).flatten();
             let (execution, delivery) = match status {
                 Some(status) => (Some(status.execution), status.delivery),
-                // Nor does a settled one. An unsettled one is listed with
-                // the running agents, its state unknown until the host
-                // reports it.
                 None => (None, AgentDelivery::of(meta, AgentExecution::Working)),
             };
             let row = AgentRow {
@@ -461,8 +364,6 @@ impl Agents {
         }
     }
 
-    /// Add each dispatched agent's result: the report its latest callback
-    /// delivered to the lead, as the child wrote it.
     pub(crate) fn with_results(
         mut self,
         store: &WorkspaceStore,
@@ -508,18 +409,14 @@ impl Agents {
                 .any(|row| row.execution.is_some_and(AgentExecution::running))
     }
 
-    /// Whether the lead has no agents at all, settled ones included.
     pub(crate) fn is_empty(&self) -> bool {
         self.count() == 0 && self.settled.is_empty()
     }
 
-    /// How many agents are not settled: those the rail lists.
     pub(crate) fn count(&self) -> usize {
         self.needs_settle.len() + self.running.len() + self.native.len() + self.done.len()
     }
 
-    /// The cue on the panel toggle and the phone pill: running work first,
-    /// then results awaiting settle.
     pub(crate) fn cue(&self, cx: &App) -> Option<Hsla> {
         if self.any_running() {
             Some(cx.theme().primary)
@@ -530,10 +427,6 @@ impl Agents {
         }
     }
 
-    /// Every agent not settled as one line each, in the panel's order: those
-    /// awaiting settle, the running ones, those not delivered, then the
-    /// provider's own. A finished agent whose result awaits settle says that
-    /// in place of how its run ended.
     pub(crate) fn lines(&self) -> Vec<AgentLine> {
         self.needs_settle
             .iter()
@@ -572,8 +465,6 @@ impl Agents {
             .collect()
     }
 
-    /// What the lead's agents wait on the user for, then the running work
-    /// and the results awaiting settle.
     pub(crate) fn summary(&self) -> Option<String> {
         let mut parts = Vec::new();
         let waiting = |attention| {
@@ -587,13 +478,13 @@ impl Agents {
         };
         match waiting(Attention::Approval) {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_approval_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_approval", count = count).into_owned()),
+            1 => parts.push(ts!("summary_approval_one")),
+            count => parts.push(ts!("summary_approval", count = count)),
         }
         match waiting(Attention::Answer) {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_answer_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_answer", count = count).into_owned()),
+            1 => parts.push(ts!("summary_answer_one")),
+            count => parts.push(ts!("summary_answer", count = count)),
         }
         let running = self.running.len()
             + self
@@ -603,29 +494,25 @@ impl Agents {
                 .count();
         match running {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_running_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_running", count = count).into_owned()),
+            1 => parts.push(ts!("summary_running_one")),
+            count => parts.push(ts!("summary_running", count = count)),
         }
         match self.needs_settle.len() {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_unsettled_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_unsettled", count = count).into_owned()),
+            1 => parts.push(ts!("summary_unsettled_one")),
+            count => parts.push(ts!("summary_unsettled", count = count)),
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
-    /// What the agent whose thread is `open` goes by: its row's title, or
-    /// its thread's.
     pub(crate) fn title(&self, store: &WorkspaceStore, open: &str) -> String {
         self.heading(open)
             .map(|heading| heading.title)
             .or_else(|| store.thread_meta(open).map(|meta| meta.title.clone()))
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| crate::tr!("agents.untitled").into_owned())
+            .unwrap_or_else(|| ts!("untitled"))
     }
 
-    /// The row of the agent whose thread is `open`, as its lead's Agents
-    /// view shows it.
     pub(crate) fn heading(&self, open: &str) -> Option<AgentHeading> {
         self.needs_settle
             .iter()
@@ -642,11 +529,6 @@ impl Agents {
     }
 }
 
-/// The row of `child`, a subagent its lead started on another machine of the
-/// group, and where it is listed: that machine's thread, read from that
-/// machine's store while this window is linked to it, and otherwise from
-/// what the lead's host keeps of it. Its actions go through the lead's host,
-/// where this device may `operate` it.
 fn remote_row(
     child: &tcode_core::control::RemoteChild,
     operate: bool,
@@ -667,7 +549,6 @@ fn remote_row(
     };
     let delivery = match child.state {
         RemoteChildState::Running => AgentDelivery::Running,
-        // Its lead settled it, and its machine is yet to hear so.
         RemoteChildState::Reported | RemoteChildState::Failed
             if child.pending == Some(RemoteChildOp::Settle) =>
         {
@@ -695,8 +576,6 @@ fn remote_row(
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| child.title.clone()),
         provider: meta.map(|meta| meta.provider),
-        // Its profiles are its machine's, which the lead's store does not
-        // hold.
         profile_id: None,
         model: meta.and_then(|meta| meta.model.clone()),
         effort: None,
@@ -743,16 +622,12 @@ fn remote_row(
     (delivery, row)
 }
 
-/// What an agent's row says of it, for a surface that heads its thread.
 pub(crate) struct AgentHeading {
-    /// The row's key, which its status mark's motion is kept under.
     pub(crate) key: String,
     pub(crate) title: String,
     pub(crate) execution: Option<AgentExecution>,
 }
 
-/// The line that says what an agent is doing, folding in under its row (each
-/// `surface` keeps its own) and cross-fading to what it does next.
 pub(crate) fn activity_line(
     surface: &str,
     key: &str,
@@ -761,28 +636,27 @@ pub(crate) fn activity_line(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let id = format!("{surface}-activity-{key}");
-    crate::motion::shown(SharedString::from(id.clone()), activity, SHOW, window, cx).map(|shown| {
+    crate::motion::shown(SharedString::from(id.clone()), activity, window, cx).map(|shown| {
         let text = crate::motion::cross_fade_part(
-            SharedString::from(format!("{surface}-activity-text-{key}")),
+            ss!("{surface}-activity-text-{key}"),
             shown.value.clone(),
-            CHANGE,
             window,
             cx,
             |activity: &LatestActivity, _, _| {
                 div()
                     .w_full()
                     .overflow_hidden()
-                    .child(crate::widgets::fade_text(activity_label(activity)))
+                    .child(fade_text(activity_label(activity)))
                     .into_any_element()
             },
         );
         shown.fold(
             div()
-                .debug_selector(move || id)
+                .dbg(id)
                 .w_full()
                 .pt_0p5()
                 .text_secondary(false, cx)
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(text)
                 .into_any_element(),
         )
@@ -791,34 +665,32 @@ pub(crate) fn activity_line(
 
 fn activity_label(activity: &LatestActivity) -> String {
     let label = match activity {
-        LatestActivity::Thinking => crate::tr!("agents.activity_thinking"),
-        LatestActivity::Writing => crate::tr!("agents.activity_writing"),
+        LatestActivity::Thinking => t!("activity_thinking"),
+        LatestActivity::Writing => t!("activity_writing"),
         LatestActivity::Command { text } => {
-            crate::tr!("agents.activity_command", command = text.as_str())
+            t!("activity_command", command = text.as_str())
         }
-        LatestActivity::Edit { path } => crate::tr!(
-            "agents.activity_edit",
-            path = path.as_deref().unwrap_or_default()
-        ),
-        LatestActivity::Read { path } => crate::tr!("agents.activity_read", path = path.as_str()),
+        LatestActivity::Edit { path } => {
+            t!("activity_edit", path = path.as_deref().unwrap_or_default())
+        }
+        LatestActivity::Read { path } => t!("activity_read", path = path.as_str()),
         LatestActivity::WebSearch { query } => {
-            crate::tr!("agents.activity_search", query = query.as_str())
+            t!("activity_search", query = query.as_str())
         }
         LatestActivity::Tool { name, target } => {
             let tool = crate::chat::tools::subject(agent::ToolName::parse(name));
             match target {
-                Some(target) => crate::tr!(
-                    "agents.activity_tool_target",
+                Some(target) => t!(
+                    "activity_tool_target",
                     tool = tool.as_str(),
                     target = target.as_str()
                 ),
-                None => crate::tr!("agents.activity_tool", tool = tool.as_str()),
+                None => t!("activity_tool", tool = tool.as_str()),
             }
         }
-        LatestActivity::Subagent { description } => crate::tr!(
-            "agents.activity_subagent",
-            description = description.as_str()
-        ),
+        LatestActivity::Subagent { description } => {
+            t!("activity_subagent", description = description.as_str())
+        }
         LatestActivity::Other { kind, summary } => {
             return match summary {
                 Some(summary) => format!("{kind} · {summary}"),
@@ -829,41 +701,30 @@ fn activity_label(activity: &LatestActivity) -> String {
     label.trim_end().to_owned()
 }
 
-/// What an agent waits on the user for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attention {
     Approval,
     Answer,
 }
 
-/// The word an agent's row says of where it stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentState {
     Attention(Attention),
-    /// Finished, and its result not yet settled into its lead.
     AwaitingSettle,
     Execution(AgentExecution),
-    /// Running as last heard, on a machine out of this window's reach.
     Unreachable,
-    /// Its machine left the group.
     MachineLeft,
 }
 
 impl AgentState {
     pub(crate) fn label(self) -> SharedString {
         match self {
-            Self::Attention(Attention::Approval) => {
-                crate::tr!("mobile.approval").into_owned().into()
-            }
-            Self::Attention(Attention::Answer) => crate::tr!("mobile.answer").into_owned().into(),
-            Self::AwaitingSettle => crate::tr!("agents.delivery_awaiting").into_owned().into(),
+            Self::Attention(Attention::Approval) => tr!("mobile.approval").into(),
+            Self::Attention(Attention::Answer) => tr!("mobile.answer").into(),
+            Self::AwaitingSettle => t!("delivery_awaiting").into(),
             Self::Execution(execution) => execution_label(execution),
-            Self::Unreachable => crate::tr!("machines.dispatch.unreachable")
-                .into_owned()
-                .into(),
-            Self::MachineLeft => crate::tr!("machines.dispatch.machine_left")
-                .into_owned()
-                .into(),
+            Self::Unreachable => tr_s!("machines.dispatch.unreachable").into(),
+            Self::MachineLeft => tr_s!("machines.dispatch.machine_left").into(),
         }
     }
 
@@ -872,40 +733,28 @@ impl AgentState {
             Self::Attention(Attention::Approval) | Self::AwaitingSettle => cx.theme().warning,
             Self::Attention(Attention::Answer) => cx.theme().primary,
             Self::Execution(execution) => execution_color(execution, cx),
-            // Out of reach is not failed: the agent may still be running.
             Self::Unreachable | Self::MachineLeft => cx.theme().muted_foreground,
         }
     }
 }
 
-/// One of a lead's agents, as a list beside its thread names it.
 #[derive(Clone, PartialEq)]
 pub(crate) struct AgentLine {
     pub(crate) key: String,
     pub(crate) title: String,
     pub(crate) execution: Option<AgentExecution>,
-    /// Where it stands, in a word.
     pub(crate) state: Option<AgentState>,
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
-    /// The branch it works on, when that is not its lead's.
     pub(crate) branch: Option<String>,
-    /// What it is doing, while it runs.
     pub(crate) activity: Option<LatestActivity>,
-    /// Its result, once it has one, on one line.
     pub(crate) preview: Option<String>,
-    /// When the run under way started, while it runs.
     pub(crate) running_since: Option<u64>,
-    /// How long its last run took, once it has finished.
     pub(crate) elapsed: Option<String>,
-    /// The thread that shows it.
     pub(crate) open: Option<String>,
-    /// The machine and thread a press opens, for an agent on another machine
-    /// of the group while this window is linked to that machine.
     pub(crate) elsewhere: Option<(String, String)>,
 }
 
-/// The key the panel's row opening `id` has among the lead's origins.
 fn panel_origin(id: String) -> SharedString {
     format!("agents-panel-{id}").into()
 }
@@ -914,18 +763,6 @@ fn compact(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Open a thread reached from its lead: on the desktop, beside the thread
-/// `host` shows, in `host` itself, that thread's right panel shut; as a page
-/// over the lead in the compact layout, which has no host, no room beside
-/// it, and goes back with its navigation. A thread a pane already shows
-/// takes the keyboard there instead. An archived agent is reached the way
-/// Settings → Archived Threads reaches every archived thread: unarchived.
-/// Beside the lead, it comes out of `origin`, what was pressed to open it,
-/// as the host records it ([`ChatView::side_origins`]).
-///
-/// `host` is the chat that drew what was pressed, not one found by the
-/// lead's id: a thread can show in one pane and beside its own lead in
-/// another, and the agent belongs in the pane the press came from.
 pub(crate) fn open_agent(
     store: &Entity<WorkspaceStore>,
     id: String,
@@ -947,9 +784,6 @@ pub(crate) fn open_agent(
     let host = host.filter(|_| !crate::shell::shown_in_pane(&thread, cx));
     match host {
         Some(host) => {
-            // A right panel covering the host's pane lies over the chat,
-            // where the agent would show beneath it. One docked beside the
-            // chat stays: the agent is in the chat's body.
             if host.read(cx).panel_lies_over(cx)
                 && let Some(lead) = host.read(cx).session_id().map(str::to_owned)
             {
@@ -961,8 +795,6 @@ pub(crate) fn open_agent(
     }
 }
 
-/// Go back from `agent`, opened in its lead's place, to the lead, in the
-/// pane it was drawn in, wherever the keyboard is.
 pub(crate) fn back_to_lead(
     store: &Entity<WorkspaceStore>,
     lead: String,
@@ -972,26 +804,21 @@ pub(crate) fn back_to_lead(
     store.update(cx, |store, cx| store.show_thread_replacing(lead, agent, cx));
 }
 
-/// Ask before cancelling an agent, then `cancel` it.
 fn confirm_cancel(window: &mut Window, cx: &mut App, cancel: impl Fn(&mut App) + 'static) {
-    let cancel = std::rc::Rc::new(cancel);
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let cancel = cancel.clone();
-        alert
-            .title(crate::tr!("agents.cancel_title"))
-            .description(crate::tr!("agents.cancel_description"))
-            .button_props(
-                DialogButtons::default()
-                    .ok_text(crate::tr!("agents.cancel"))
-                    .ok_variant(ButtonVariant::Danger)
-                    .cancel_text(crate::tr!("agents.cancel_keep"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, _, cx| {
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            t!("cancel_title"),
+            t!("cancel_description"),
+            t!("cancel"),
+            move |_, cx| {
                 cancel(cx);
                 true
-            })
-    });
+            },
+        )
+        .danger()
+        .cancel_text(t!("cancel_keep")),
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -1004,7 +831,6 @@ enum BadgeStyle {
 
 pub(crate) fn execution_color(execution: AgentExecution, cx: &App) -> Hsla {
     match execution {
-        // Running in the background is running: it reads as Working does.
         AgentExecution::Working | AgentExecution::Background => cx.theme().primary,
         AgentExecution::Waiting => cx.theme().warning,
         AgentExecution::Finished => cx.theme().success,
@@ -1014,7 +840,7 @@ pub(crate) fn execution_color(execution: AgentExecution, cx: &App) -> Hsla {
 }
 
 pub(crate) fn execution_label(execution: AgentExecution) -> SharedString {
-    crate::tr!(match execution {
+    tr_s!(match execution {
         AgentExecution::Working => "agents.state_working",
         AgentExecution::Waiting => "agents.state_waiting",
         AgentExecution::Background => "agents.state_background",
@@ -1023,12 +849,9 @@ pub(crate) fn execution_label(execution: AgentExecution) -> SharedString {
         AgentExecution::Cancelled => "agents.state_cancelled",
         AgentExecution::Interrupted => "agents.state_interrupted",
     })
-    .into_owned()
     .into()
 }
 
-/// The spinner while the agent `key` works, a dot in its state's colour
-/// otherwise: one cross-fades into the other and the dot's colour glides.
 pub(crate) fn status_mark(
     key: &str,
     execution: Option<AgentExecution>,
@@ -1039,21 +862,19 @@ pub(crate) fn status_mark(
         execution,
         Some(AgentExecution::Working | AgentExecution::Background)
     );
-    let color = gpui_base::motion::transition(
-        SharedString::from(format!("agent-status-color-{key}")),
+    let color = crate::motion::step(
+        ss!("agent-status-color-{key}"),
         execution
             .filter(|_| !working)
             .map_or(cx.theme().muted_foreground, |execution| {
                 execution_color(execution, cx)
             }),
-        gpui_base::motion::Transition::new(GLIDE),
         window,
         cx,
     );
     crate::motion::cross_fade_part(
-        SharedString::from(format!("agent-status-{key}")),
+        ss!("agent-status-{key}"),
         working,
-        CHANGE,
         window,
         cx,
         move |working, _, cx| {
@@ -1069,26 +890,17 @@ pub(crate) fn status_mark(
 pub struct AgentsPanel {
     store: Entity<WorkspaceStore>,
     session_id: Option<String>,
-    /// Whether the panel is on screen and so holds the store's archived
-    /// threads, from which archived agents come.
     shown: bool,
-    /// Whether the Settled shelf is open.
     settled_expanded: bool,
-    /// The row the pointer is over, whose actions fade in over its time.
     hover: crate::motion::ListHover,
-    /// The phone sheet this panel fills, dismissed when an agent opens.
     sheet: Option<WeakEntity<PopoverState>>,
-    /// What the entries that left the list showed, as they fold away.
     left: Rc<RefCell<crate::scroll::LeftRows<Entry>>>,
     focus: Rc<RefCell<ActionFocus>>,
-    /// The stores of the machines the lead started agents on.
     machines: crate::machines::Followed,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AgentsPanel {
-    /// The agents of `session_id`'s thread, shown through [`Self::set_shown`]
-    /// by the host: the right panel's Agents tab, or the phone's sheet.
     pub(crate) fn new(
         store: Entity<WorkspaceStore>,
         session_id: Option<String>,
@@ -1107,7 +919,7 @@ impl AgentsPanel {
             settled_expanded: false,
             hover: crate::motion::ListHover::new(crate::material::HOVER),
             sheet: None,
-            left: Rc::new(RefCell::new(crate::scroll::LeftRows::over(ROWS))),
+            left: Rc::new(RefCell::new(crate::scroll::LeftRows::over(STEP))),
             focus: Default::default(),
             machines: Default::default(),
             _subscriptions: subscriptions,
@@ -1217,7 +1029,6 @@ impl AgentsPanel {
         }
     }
 
-    /// The actions a row offers, with their icons and the action each sends.
     fn row_actions(row: &AgentRow) -> Vec<(IconName, SharedString, Box<dyn Action>)> {
         let mut actions: Vec<(IconName, SharedString, Box<dyn Action>)> = Vec::new();
         if let Some(remote) = &row.remote {
@@ -1228,8 +1039,6 @@ impl AgentsPanel {
                     op,
                 })
             };
-            // What is still to be sent is not offered again, nor anything
-            // else once a cancel is.
             let offered = |wanted: RemoteChildOp| match remote.pending {
                 Some(RemoteChildOp::Cancel) => false,
                 Some(pending) => pending != wanted,
@@ -1240,7 +1049,7 @@ impl AgentsPanel {
                     if offered(RemoteChildOp::Interrupt) {
                         actions.push((
                             IconName::Square,
-                            crate::tr!("agents.stop").into_owned().into(),
+                            t!("stop").into(),
                             op(RemoteChildOp::Interrupt),
                         ));
                     }
@@ -1249,7 +1058,7 @@ impl AgentsPanel {
                     if offered(RemoteChildOp::Settle) {
                         actions.push((
                             IconName::CircleCheck,
-                            crate::tr!("agents.settle").into_owned().into(),
+                            t!("settle").into(),
                             op(RemoteChildOp::Settle),
                         ));
                     }
@@ -1259,7 +1068,7 @@ impl AgentsPanel {
             if offered(RemoteChildOp::Cancel) {
                 actions.push((
                     IconName::CircleX,
-                    crate::tr!("agents.cancel").into_owned().into(),
+                    t!("cancel").into(),
                     op(RemoteChildOp::Cancel),
                 ));
             }
@@ -1268,7 +1077,7 @@ impl AgentsPanel {
         if let Some(task) = row.stop_task.clone() {
             actions.push((
                 IconName::Square,
-                crate::tr!("background.stop_task").into_owned().into(),
+                tr!("background.stop_task").into(),
                 Box::new(AgentStopBackground(task)),
             ));
         }
@@ -1279,24 +1088,24 @@ impl AgentsPanel {
             Some(AgentDelivery::Running) => {
                 actions.push((
                     IconName::Square,
-                    crate::tr!("agents.stop").into_owned().into(),
+                    t!("stop").into(),
                     Box::new(AgentStop(agent.clone())),
                 ));
                 actions.push((
                     IconName::CircleX,
-                    crate::tr!("agents.cancel").into_owned().into(),
+                    t!("cancel").into(),
                     Box::new(AgentCancel(agent)),
                 ));
             }
             Some(AgentDelivery::AwaitingSettle) => {
                 actions.push((
                     IconName::CircleCheck,
-                    crate::tr!("agents.settle").into_owned().into(),
+                    t!("settle").into(),
                     Box::new(AgentSettle(agent.clone())),
                 ));
                 actions.push((
                     IconName::CircleX,
-                    crate::tr!("agents.cancel").into_owned().into(),
+                    t!("cancel").into(),
                     Box::new(AgentCancel(agent)),
                 ));
             }
@@ -1322,7 +1131,6 @@ impl AgentsPanel {
             })
     }
 
-    /// A row's badges, keyed by what each says: (key, style, checked).
     fn delivery_badges(row: &AgentRow) -> Vec<(SharedString, (BadgeStyle, bool))> {
         let mut badges = Vec::new();
         match row.delivery {
@@ -1334,7 +1142,6 @@ impl AgentsPanel {
                 "agents.delivery_not_delivered".into(),
                 (BadgeStyle::Plain, false),
             )),
-            // A settled row is listed under Settled, which says it.
             Some(AgentDelivery::Running | AgentDelivery::Settled) | None => {}
         }
         match row.report {
@@ -1359,7 +1166,7 @@ impl AgentsPanel {
     fn render_empty(cx: &App) -> AnyElement {
         material::empty_state(
             Icon::new(IconName::Users),
-            crate::tr!("agents.empty_title"),
+            t!("empty_title"),
             String::new(),
             cx,
         )
@@ -1367,9 +1174,6 @@ impl AgentsPanel {
     }
 }
 
-/// What drawing the list's entries takes of the panel. The list draws them
-/// as it lays out, after the panel has rendered: updating the panel then
-/// would count as changing it, and build it again on the next frame.
 #[derive(Clone)]
 struct Entries {
     panel: WeakEntity<AgentsPanel>,
@@ -1380,13 +1184,10 @@ struct Entries {
     compact: bool,
 }
 
-/// The focus handles of each row's actions, by row, kept while the row is
-/// listed whether the list draws it or not.
 #[derive(Default)]
 struct ActionFocus(std::collections::HashMap<String, Vec<gpui::FocusHandle>>);
 
 impl ActionFocus {
-    /// The handles of row `key`'s `count` actions.
     fn handles(&mut self, key: &str, count: usize, cx: &mut App) -> Vec<gpui::FocusHandle> {
         let handles = self.0.entry(key.to_owned()).or_default();
         while handles.len() < count {
@@ -1395,7 +1196,6 @@ impl ActionFocus {
         handles[..count].to_vec()
     }
 
-    /// Whether one of row `key`'s actions holds the keyboard's focus.
     fn holds_keyboard(&self, key: &str, window: &Window) -> bool {
         window.last_input_was_keyboard()
             && self
@@ -1406,8 +1206,6 @@ impl ActionFocus {
 }
 
 impl Entries {
-    /// One entry of the list, carrying the gap under it, so the gap goes
-    /// with it.
     fn render_entry(&self, entry: &Entry, window: &mut Window, cx: &mut App) -> AnyElement {
         let compact = self.compact;
         let inset = px(if compact {
@@ -1421,23 +1219,19 @@ impl Entries {
                 div()
                     .px(inset)
                     .py_2()
-                    .debug_selector(|| "agents-settle-all".into())
+                    .dbg("agents-settle-all")
                     .child(
                         Button::new("agents-settle-all")
                             .w_full()
-                            .outline()
-                            .small()
-                            .label(crate::tr!("agents.settle_all"))
+                            .outline_sm()
+                            .label(t!("settle_all"))
                             .touch(compact)
                             .disabled(*disabled)
-                            .on_click({
-                                let store = self.store.clone();
-                                move |_, _, cx| {
-                                    if let Some(id) = parent_id.clone() {
-                                        store.update(cx, |store, _| store.settle_children(id));
-                                    }
+                            .on_click(clone_move!(store = self.store => move |_, _, cx| {
+                                if let Some(id) = parent_id.clone() {
+                                    store.update(cx, |store, _| store.settle_children(id));
                                 }
-                            }),
+                            })),
                     )
                     .into_any_element()
             }
@@ -1445,19 +1239,18 @@ impl Entries {
                 .px(inset)
                 .py_2()
                 .text_secondary(compact, cx)
-                .debug_selector(|| "agents-summary".into())
+                .dbg("agents-summary")
                 .child(summary.clone())
                 .into_any_element(),
             Entry::Row(row) => self.render_row(row, compact, window, cx),
             Entry::NativeCaption(provider) => material::list_caption(
-                crate::tr!(
-                    "agents.provider_subagents",
+                ts!(
+                    "provider_subagents",
                     provider = provider.map_or_else(
-                        || crate::tr!("providers.harness.unnamed").into_owned(),
+                        || tr!("providers.harness.unnamed").into_owned(),
                         str::to_owned
                     )
                 )
-                .into_owned()
                 .into(),
                 compact,
                 cx,
@@ -1467,12 +1260,10 @@ impl Entries {
                 .px(inset)
                 .py_1()
                 .text_secondary(compact, cx)
-                .child(crate::tr!("agents.readonly"))
+                .child(t!("readonly"))
                 .into_any_element(),
             Entry::SettledHeader { count, expanded } => {
-                let label: SharedString = crate::tr!("agents.settled_count", count = *count)
-                    .into_owned()
-                    .into();
+                let label: SharedString = ts!("settled_count", count = *count).into();
                 gpui_base::Button::new("agents-settled")
                     .accessibility_label(label.clone())
                     .aria_expanded(*expanded)
@@ -1487,29 +1278,19 @@ impl Entries {
                             .relative()
                             .child(material::row_hover(material::radius_card(cx), cx))
                     })
-                    .on_click({
-                        let panel = self.panel.clone();
-                        move |_, _, cx| {
-                            panel
-                                .update(cx, |this, cx| {
-                                    this.settled_expanded = !this.settled_expanded;
-                                    cx.notify();
-                                })
-                                .ok();
-                        }
-                    })
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_1p5()
-                            .items_center()
-                            .text_caption(cx)
-                            .child(crate::widgets::Chevron::new(
-                                "agents-settled-chevron",
-                                *expanded,
-                            ))
-                            .child(crate::widgets::fade_text(label)),
-                    )
+                    .on_click(clone_move!(panel = self.panel => move |_, _, cx| {
+                        panel
+                            .update(cx, |this, cx| {
+                                this.settled_expanded = !this.settled_expanded;
+                                cx.notify();
+                            })
+                            .ok();
+                    }))
+                    .child(kids!(
+                        h_flex().w_full().gap_1p5().items_center().text_caption(cx),
+                        crate::widgets::Chevron::new("agents-settled-chevron", *expanded,),
+                        fade_text(label)
+                    ))
                     .into_any_element()
             }
         };
@@ -1524,27 +1305,23 @@ impl Entries {
         cx: &mut App,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let group = SharedString::from(format!("agent-row-{}", row.key));
+        let group = ss!("agent-row-{}", row.key);
         let title = if row.title.trim().is_empty() {
-            crate::tr!("agents.untitled").into_owned()
+            ts!("untitled")
         } else {
             row.title.clone()
         };
-        // A machine that lets this device only view it takes none of them.
         let actions = if self.store.read(cx).view_only() {
             Vec::new()
         } else {
             AgentsPanel::row_actions(row)
         };
-        // Hover reveals the actions over the elapsed time; a touch screen has
-        // no hover, so there they stand in its place.
         let coarse = crate::window_seam::is_mobile(cx);
         let inline_actions = !compact && !actions.is_empty();
-        // A running clock ticks in a view of its own, only while it is drawn.
         let elapsed = match row.started_at.filter(|_| row.clock_runs()) {
             Some(started) => Some(
                 crate::widgets::clock::Clock::since(
-                    SharedString::from(format!("agent-elapsed-{}", row.key)),
+                    ss!("agent-elapsed-{}", row.key),
                     self.store.read(cx).host_moment_here(started),
                     |elapsed| crate::chat::format_elapsed_seconds(elapsed).into(),
                 )
@@ -1553,18 +1330,12 @@ impl Entries {
             None => row.elapsed().map(IntoElement::into_any_element),
         }
         .filter(|_| !(inline_actions && coarse));
-        // The actions fade in over the time as the pointer comes onto the
-        // row, and the time fades out under them.
-        // Each action button tracks a handle the panel keeps, so the actions
-        // also fade in while the keyboard holds focus on one of them, and
-        // the focus outlives the row scrolled out of the list.
         let focus = self.focus.borrow_mut().handles(&row.key, actions.len(), cx);
         let keyboard = self.focus.borrow().holds_keyboard(&row.key, window);
         let reveal = if inline_actions && !coarse {
-            let focused = gpui_base::motion::transition(
+            let focused = crate::motion::step(
                 (group.clone(), "action-focus-reveal"),
                 if keyboard { 1f32 } else { 0. },
-                gpui_base::motion::Transition::new(GLIDE),
                 window,
                 cx,
             );
@@ -1592,82 +1363,59 @@ impl Entries {
                             .child(elapsed),
                     )
                 })
-                .when(inline_actions, |slot| {
-                    slot.child(
-                        h_flex()
-                            .absolute()
-                            .right_0()
-                            .top_0()
-                            .gap_0p5()
-                            // Opacity, not visibility, keeps the buttons tab
-                            // stops so keyboard focus can reveal them.
-                            .when(!coarse, |cluster| cluster.opacity(reveal))
-                            .children(actions.iter().enumerate().map(
-                                |(index, (icon, label, action))| {
-                                    let action = action.boxed_clone();
-                                    Button::new(SharedString::from(format!(
-                                        "agent-action-{}-{index}",
-                                        row.key
-                                    )))
-                                    .ghost()
-                                    .xsmall()
+                .child_if(inline_actions, || {
+                    h_flex()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .gap_0p5()
+                        .when(!coarse, |cluster| cluster.opacity(reveal))
+                        .children(actions.iter().enumerate().map(
+                            |(index, (icon, label, action))| {
+                                let action = action.boxed_clone();
+                                Button::new(ss!("agent-action-{}-{index}", row.key))
+                                    .ghost_xs()
                                     .icon(Icon::new(icon.clone()).text_color(muted))
                                     .aria_label(label.clone())
                                     .tooltip(label.clone())
                                     .track_focus(&focus[index])
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            window.dispatch_action(action.boxed_clone(), cx);
-                                        },
-                                    )
-                                },
-                            )),
-                    )
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        window.dispatch_action(action.boxed_clone(), cx);
+                                    })
+                            },
+                        ))
                 })
         });
-        // A badge that comes or goes widens in or narrows away, carrying
-        // the gap before it.
         let badges = crate::motion::keyed_across(
-            SharedString::from(format!("agent-badges-{}", row.key)),
+            ss!("agent-badges-{}", row.key),
             AgentsPanel::delivery_badges(row),
-            ROWS,
             window,
             cx,
             |key, (style, checked), _, cx| {
                 div()
                     .pl_2()
                     .child(
-                        AgentsPanel::badge(
-                            SharedString::from(crate::tr!(key.as_ref()).into_owned()),
-                            *style,
-                            cx,
-                        )
-                        .when(*checked, |badge| badge.child(Icon::new(IconName::Check))),
+                        AgentsPanel::badge(SharedString::from(tr_s!(key.as_ref())), *style, cx)
+                            .child_if(*checked, || Icon::new(IconName::Check)),
                     )
                     .into_any_element()
             },
         )
         .render(h_flex().flex_none().items_center());
-        let line_one = h_flex()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .text_body(compact, cx)
-            .child(status_mark(&row.key, row.execution, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pl_2()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(title.clone())),
-            )
-            .child(badges)
-            .children(trailing.map(|trailing| div().pl_2().child(trailing)));
+        let line_one = kids!(
+            h_flex().full_min().items_center().text_body(compact, cx),
+            status_mark(&row.key, row.execution, window, cx),
+            div()
+                .grow_min()
+                .pl_2()
+                .overflow_hidden()
+                .child(fade_text(title.clone())),
+            badges,
+            ..trailing.map(|trailing| div().pl_2().child(trailing))
+        );
         let line_two = h_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_1()
             .items_center()
             .text_secondary(compact, cx)
@@ -1681,80 +1429,68 @@ impl Entries {
                     .flex_none(),
                 )
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(row.detail())),
-            )
+            .child(fade_box(row.detail()))
             .when_some(row.state(), |line, state| {
-                line.child(div().flex_none().child("·")).child(
+                kids!(
+                    line,
+                    div().flex_none().child("·"),
                     div()
                         .flex_none()
                         .text_color(state.color(cx))
-                        .child(crate::widgets::fade_text(state.label())),
+                        .child(fade_text(state.label()))
                 )
             });
         let activity = activity_line("agent", &row.key, row.activity.clone(), window, cx);
         let note = row.note.clone().map(|note| {
             let key = row.key.clone();
             div()
-                .debug_selector(move || format!("agent-note-{key}"))
+                .dbg(format!("agent-note-{key}"))
                 .w_full()
                 .pt_0p5()
                 .text_secondary(false, cx)
                 .text_color(muted)
-                .child(crate::widgets::fade_text(note))
+                .child(fade_text(note))
         });
-        // The result's preview folds in under the row as it arrives.
         let failed = row.execution == Some(AgentExecution::Failed);
-        let preview = crate::motion::shown(
-            SharedString::from(format!("agent-preview-{}", row.key)),
-            row.result(),
-            SHOW,
-            window,
-            cx,
-        )
-        .map(|shown| {
-            shown.fold(
-                div().w_full().pt_0p5().child(
-                    div()
-                        .w_full()
-                        .text_secondary(false, cx)
-                        .line_clamp(2)
-                        .overflow_hidden()
-                        .text_color(if failed { cx.theme().danger } else { muted })
-                        .child(crate::widgets::fade_text(shown.value.clone())),
-                ),
-            )
-        });
-        let content = v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(line_one)
-            .child(line_two.pt_0p5())
-            .children(activity)
-            .children(note)
-            .children(preview);
+        let preview =
+            crate::motion::shown(ss!("agent-preview-{}", row.key), row.result(), window, cx).map(
+                |shown| {
+                    shown.fold(
+                        div().w_full().pt_0p5().child(
+                            div()
+                                .w_full()
+                                .text_secondary(false, cx)
+                                .line_clamp(2)
+                                .overflow_hidden()
+                                .text_color(if failed { cx.theme().danger } else { muted })
+                                .child(fade_text(shown.value.clone())),
+                        ),
+                    )
+                },
+            );
+        let content = kids!(
+            v_flex().grow_min(),
+            line_one,
+            line_two.pt_0p5(),
+            ..activity,
+            ..note,
+            ..preview
+        );
         let label = SharedString::from(title);
         let open = row.open.clone();
-        // The list says once, under the native rows, that they are read-only.
         let readonly = row.managed_by.and(row.agent_type.clone());
-        let base = material::panel_row(
-            SharedString::from(format!("agent-{}", row.key)),
-            label,
-            compact,
-            cx,
+        let base = kids!(
+            material::panel_row(ss!("agent-{}", row.key), label, compact, cx),
+            self.hover.hitbox(row.key.clone()),
+            content
         )
-        .child(self.hover.hitbox(row.key.clone()))
-        .child(content)
         .when(compact && !actions.is_empty(), |row_el| {
             let actions: Vec<_> = row
                 .open
                 .iter()
                 .map(|id| {
                     (
-                        SharedString::from(crate::tr!("agents.open").into_owned()),
+                        SharedString::from(ts!("open")),
                         Box::new(AgentOpen(id.clone())) as Box<dyn Action>,
                     )
                 })
@@ -1766,20 +1502,18 @@ impl Entries {
                 .collect();
             row_el.child(
                 material::toolbar_icon_button(
-                    SharedString::from(format!("agent-more-{}", row.key)),
+                    ss!("agent-more-{}", row.key),
                     IconName::Ellipsis,
-                    crate::tr!("mobile.more_actions"),
+                    tr!("mobile.more_actions"),
                     true,
                 )
                 .dropdown_menu(move |menu, _, _| {
                     actions.iter().fold(menu, |menu, (label, action)| {
-                        menu.menu(label.clone(), action.boxed_clone())
+                        menu.menu_boxed(label.clone(), action.boxed_clone())
                     })
                 }),
             )
         });
-        // What the agent beside the lead grows out of: the lead's chat
-        // records where the row is.
         let origins = self
             .session_id
             .as_deref()
@@ -1788,10 +1522,7 @@ impl Entries {
         let origin = open.clone().map(panel_origin);
         let row_el = base
             .group(group)
-            .debug_selector({
-                let key = row.key.clone();
-                move || format!("agent-row-{key}")
-            })
+            .debug_selector(clone_move!(key = row.key => move || format!("agent-row-{key}")))
             .when_some(open, |row_el, id| {
                 row_el.cursor_pointer().on_click(move |_, window, cx| {
                     window.dispatch_action(Box::new(AgentOpen(id.clone())), cx);
@@ -1803,11 +1534,9 @@ impl Entries {
                 })
             })
             .when_some(row.closed.clone(), |row_el, closed| {
-                row_el.with_tooltip(move |_, _| Tooltip::new(closed.to_string()))
+                row_el.with_text_tooltip(closed.to_string())
             })
-            .when_some(readonly, |row_el, text| {
-                row_el.with_tooltip(move |_, _| Tooltip::new(text.clone()))
-            })
+            .when_some(readonly, |row_el, text| row_el.with_text_tooltip(text))
             .into_any_element();
         match (origins, origin) {
             (Some(origins), Some(origin)) => origins
@@ -1842,63 +1571,47 @@ impl Render for AgentsPanel {
                 .map(|id| Agents::of(store, id, cx).with_results(store, id, cx))
                 .unwrap_or_default()
         };
-        let root = v_flex()
-            .id("agents-panel")
-            .size_full()
-            .min_w_0()
-            .on_action(cx.listener(Self::on_open))
-            .on_action(cx.listener(Self::on_stop))
-            .on_action(cx.listener(Self::on_stop_background))
-            .on_action(cx.listener(Self::on_settle))
-            .on_action(cx.listener(Self::on_cancel))
-            .on_action(cx.listener(Self::on_remote_op));
-        // The empty state and the list cross-fade as the first agent starts
-        // or the last one goes. The current one stays in flow: the phone
-        // sheet is as tall as what it holds, and gives layers that only
-        // fill it no height.
-        let fade = crate::motion::CrossFade::new(
+        let root = crate::on_actions!(
+            v_flex().id("agents-panel").size_full().min_w_0(),
+            cx =>
+            Self::on_open,
+            Self::on_stop,
+            Self::on_stop_background,
+            Self::on_settle,
+            Self::on_cancel,
+            Self::on_remote_op,
+        );
+        let body = crate::motion::CrossFade::binary(
             "agents-empty-or-list",
-            usize::from(!agents.is_empty()),
-            2,
-            CHANGE,
+            !agents.is_empty(),
             window,
             cx,
         )
         .column()
-        .span();
-        let mut layers = Vec::new();
-        if fade.shows(0) {
-            layers.push((0, Self::render_empty(cx)));
-        }
-        if fade.shows(1) {
-            layers.push((1, self.render_list(&agents, compact, window, cx)));
-        }
-        root.child(fade.render(layers).flex_1().min_h_0().w_full())
+        .span()
+        .render_pair(
+            window,
+            cx,
+            |_, cx| Self::render_empty(cx),
+            |window, cx| self.render_list(&agents, compact, window, cx),
+        )
+        .grow_min_h()
+        .w_full();
+        root.child(body)
     }
 }
 
-/// One entry of the agents list.
 #[derive(Clone)]
 enum Entry {
-    SettleAll {
-        disabled: bool,
-    },
+    SettleAll { disabled: bool },
     Summary(String),
     Row(Box<AgentRow>),
-    /// Names the provider that runs the native subagents listed under it.
     NativeCaption(Option<&'static str>),
     ReadOnly,
-    SettledHeader {
-        count: usize,
-        expanded: bool,
-    },
+    SettledHeader { count: usize, expanded: bool },
 }
 
 impl AgentsPanel {
-    /// The list keyed by entry, so a row that moves from one group to
-    /// another glides there, rows that come or go fold in or away, and the
-    /// settled rows fold open and shut under their shelf's header at the end. It lays out only the
-    /// entries in view: a lead can run scores of agents.
     fn render_list(
         &mut self,
         agents: &Agents,
@@ -1915,12 +1628,7 @@ impl AgentsPanel {
         if let Some(summary) = agents.summary() {
             entries.push(("summary".into(), Entry::Summary(summary)));
         }
-        let row = |row: &AgentRow| {
-            (
-                SharedString::from(format!("row-{}", row.key)),
-                Entry::Row(Box::new(row.clone())),
-            )
-        };
+        let row = |row: &AgentRow| (ss!("row-{}", row.key), Entry::Row(Box::new(row.clone())));
         entries.extend(
             agents
                 .needs_settle
@@ -1964,8 +1672,6 @@ impl AgentsPanel {
             .collect();
         let mut focus = self.focus.borrow_mut();
         focus.0.retain(|key, _| listed.contains(key.as_str()));
-        // The row the keyboard is on is scrolled into view, where it can
-        // be seen and stays drawn.
         let focused = entries.iter().position(|entry| match entry {
             Entry::Row(row) => focus.holds_keyboard(&row.key, window),
             _ => false,
@@ -1983,18 +1689,15 @@ impl AgentsPanel {
             compact,
         };
         let left = self.left.clone();
-        let draw = {
-            let drawer = drawer.clone();
-            move |index: usize, window: &mut Window, cx: &mut App| {
-                drawer.render_entry(&entries[index], window, cx)
-            }
-        };
+        let draw = clone_move!(drawer => move |index: usize, window: &mut Window, cx: &mut App| {
+            drawer.render_entry(&entries[index], window, cx)
+        });
         let leaving = move |key: u64, window: &mut Window, cx: &mut App| {
             let entry = left.borrow().get(key)?.clone();
             Some(drawer.render_entry(&entry, window, cx))
         };
         crate::scroll::VirtualList::measured("agents-list", keys.len(), draw)
-            .keyed_live(keys, ROWS, leaving)
+            .keyed_live(keys, STEP, leaving)
             .measure_all()
             .page()
             .reveal(focused)

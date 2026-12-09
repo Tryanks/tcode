@@ -1,5 +1,3 @@
-//! Host-side pseudoterminal ownership and raw byte transport.
-
 use std::{
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -51,11 +49,6 @@ fn initial_window_size() -> WindowSize {
     }
 }
 
-/// Data emitted by the host-side PTY.
-///
-/// Receivers see raw child output before terminal emulation. Foreground process
-/// metadata and exit status are separate data events so they can cross the same
-/// transport boundary without exposing platform process or PTY types.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PtyEvent {
     Output(Vec<u8>),
@@ -72,15 +65,9 @@ struct Shared {
     process_name: Option<String>,
     working_directory: Option<PathBuf>,
     exited: bool,
-    /// Grows with every input write and every output read, so a command
-    /// started while the shell is inspected still changes it.
     activity: u64,
 }
 
-/// Host-side handle for a child process running in a pseudoterminal.
-///
-/// This type owns process lifecycle and byte I/O only. It has no terminal-grid
-/// state and its public API contains no grid or parser types.
 pub(crate) struct PtyHandle {
     sender: PtyCommandSender,
     events: async_channel::Receiver<PtyEvent>,
@@ -92,7 +79,6 @@ pub(crate) struct PtyHandle {
 }
 
 impl PtyHandle {
-    /// Spawn the platform's default interactive shell in `cwd`.
     pub fn spawn(cwd: impl AsRef<Path>) -> io::Result<Self> {
         let (shell, args) = default_shell();
         let shell_name = shell_label(&shell);
@@ -108,7 +94,6 @@ impl PtyHandle {
         Self::spawn_with_environment(cwd, program, args, shell_name, Vec::new())
     }
 
-    /// Spawn with `environment` set over the terminal's own variables.
     pub(crate) fn spawn_with_environment(
         cwd: impl AsRef<Path>,
         program: String,
@@ -163,8 +148,6 @@ impl PtyHandle {
         let command_sender = {
             let (sender, receiver) = channel::channel();
             let poll = Poll::new()?;
-            // corcovado's channel drops the wakeup of a send that races its
-            // registration, so register before the handle can send anything.
             poll.register(&receiver, COMMAND_TOKEN, Ready::readable(), PollOpt::edge())?;
             let mut tokens = (COMMAND_TOKEN.0 + 1..).map(Token::from);
             pty.register(&poll, &mut tokens, Ready::readable(), PollOpt::level())?;
@@ -206,10 +189,6 @@ impl PtyHandle {
         })
     }
 
-    /// Return the raw PTY event stream.
-    ///
-    /// Cloned receivers compete for events. A transport should install one
-    /// draining task and fan out from there when multiple consumers are needed.
     pub fn events(&self) -> async_channel::Receiver<PtyEvent> {
         self.events.clone()
     }
@@ -234,8 +213,6 @@ impl PtyHandle {
         self.shared.lock_recover().activity
     }
 
-    /// Fresh inspection: the shell itself is in the foreground with no child
-    /// process. `None` when the platform cannot tell.
     pub fn idle_shell(&self) -> Option<bool> {
         self.pty_info.idle_shell(&self.shell_name)
     }
@@ -253,17 +230,14 @@ impl PtyHandle {
         result
     }
 
-    /// Write terminal-protocol response bytes without tracking them as user input.
     pub fn write_raw(&self, bytes: impl Into<Vec<u8>>) -> io::Result<()> {
         self.sender.send(PtyCommand::Input(bytes.into()))
     }
 
-    /// Resize the host PTY with row/column and total pixel dimensions.
     pub fn resize(&self, size: WindowSize) -> io::Result<()> {
         self.sender.send(PtyCommand::Resize(size))
     }
 
-    /// Terminate the child process.
     pub fn kill(&self) -> io::Result<()> {
         self.sender.send(PtyCommand::Kill)
     }
@@ -359,7 +333,6 @@ impl RawPtyEventLoop {
                 if token == self.pty.child_event_token() {
                     if let Some(ChildEvent::Exited(exit_code)) = self.pty.next_child_event() {
                         let _ = self.read_output(&mut buffer);
-                        // teletypewriter reports the raw waitpid status, including signal bits.
                         let exit_code = exit_code
                             .and_then(|status| std::process::ExitStatus::from_raw(status).code());
                         record_exit(&self.shared, &self.notifications, exit_code);
@@ -537,9 +510,6 @@ fn refresh_process_info(
     }
 }
 
-/// The foreground process's name and directory, refreshed on one worker per
-/// terminal that sleeps until it is asked. A request made while a refresh
-/// waits is covered by that refresh's trailing read.
 #[derive(Clone)]
 struct ProcessRefresh {
     running: Arc<AtomicBool>,
@@ -547,7 +517,6 @@ struct ProcessRefresh {
 }
 
 impl ProcessRefresh {
-    /// The worker ends once every handle to it is gone.
     fn start(
         info: Arc<pty_info::PtyInfo>,
         shared: Arc<Mutex<Shared>>,
@@ -561,10 +530,6 @@ impl ProcessRefresh {
             .spawn(move || {
                 while woken.recv().is_ok() {
                     refresh_process_info(&info, &shared, &notifications);
-                    // Input/output can precede the shell applying `cd` or
-                    // launching its foreground process, and the OS announces
-                    // neither. One trailing refresh catches that transition
-                    // even when the command itself is silent.
                     thread::sleep(Duration::from_millis(300));
                     refresh_process_info(&info, &shared, &notifications);
                     worker_running.store(false, Ordering::Release);
@@ -583,7 +548,6 @@ impl ProcessRefresh {
     }
 }
 
-/// The interactive shell to spawn, as `(program, args)`.
 pub(crate) fn default_shell() -> (String, Vec<String>) {
     #[cfg(windows)]
     {
@@ -622,8 +586,6 @@ pub(crate) fn shell_label(shell: &str) -> String {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn with_pty_creation<T>(create: impl FnOnce() -> T) -> T {
-    // Concurrent macOS openpty(3) calls can return an invalid negative errno.
-    // Serialize only PTY creation process-wide; the terminal lifetime remains unlocked.
     static PTY_CREATION_LOCK: Mutex<()> = Mutex::new(());
     let guard = PTY_CREATION_LOCK
         .lock()

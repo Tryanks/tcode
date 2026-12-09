@@ -1,7 +1,3 @@
-//! A call that linked a pull request to the thread it was made in:
-//! `link_pull_request` of Tcode's own `tcode_pull_requests` server, or
-//! `tcode_control`'s `pull_request` linking on `self`.
-
 use agent::{ItemStatus, McpRegistration};
 use serde::Deserialize;
 use tcode_core::pull_request::PullRequestKey;
@@ -9,10 +5,8 @@ use tcode_core::session::TimelineEntry;
 
 use super::Call;
 
-/// The pull request a call linked to its own thread.
 pub(in crate::chat) struct Linked {
     pub(in crate::chat) key: PullRequestKey,
-    /// The thread had it linked before the call.
     pub(in crate::chat) already: bool,
 }
 
@@ -38,8 +32,6 @@ struct ControlInput<'a> {
     key: Option<&'a str>,
 }
 
-/// `tcode_control`'s answer to a link: what the host's command answered,
-/// for the thread it named.
 #[derive(Deserialize)]
 struct ControlAnswer {
     thread_id: String,
@@ -56,16 +48,12 @@ enum ControlLinked {
     },
 }
 
-/// A `tcode_control` link the thread made to itself: the thread's id as the
-/// host answered it, and the reference the call named.
 struct SelfLink<'a> {
     thread_id: String,
     reference: &'a str,
     linked: Linked,
 }
 
-/// Only a call that names `self` is known here to link its own thread: one
-/// that names a thread by its id may name another, and stays a tool row.
 fn self_link<'a>(call: &Call<'a>) -> Option<SelfLink<'a>> {
     if !call.served(&[McpRegistration::SERVER_NAME_CONTROL], &["pull_request"]) {
         return None;
@@ -112,9 +100,6 @@ fn linking(call: &Call<'_>) -> Option<Linked> {
     })
 }
 
-/// The pull request `entry` linked to its thread, which it stands in the
-/// thread as a record of. A call still running has linked nothing yet, and
-/// one that failed stays a tool row that shows what it reported.
 pub(in crate::chat) fn card(entry: &TimelineEntry) -> Option<Linked> {
     let call = Call::of(entry)?;
     if call.status != ItemStatus::Completed {
@@ -123,9 +108,6 @@ pub(in crate::chat) fn card(entry: &TimelineEntry) -> Option<Linked> {
     linking(&call).or_else(|| self_link(&call).map(|link| link.linked))
 }
 
-/// Whether `action` is the host's record of a link one of `entries` shows as
-/// its card: the thread linking a pull request to itself, which the card
-/// already tells.
 pub(in crate::chat) fn told_by_card(
     action: &agent::ControlAction,
     entries: &[std::sync::Arc<TimelineEntry>],
@@ -188,11 +170,6 @@ mod tests {
         )
     }
 
-    /// A link the thread made to itself is its record, and the host's audit
-    /// of it in the same thread goes; a link to another thread, and another
-    /// thread's link to this one, stay a tool row and a divider. The answers
-    /// are the runtime's: `link_pull_request`'s object, and `tcode_control`'s
-    /// action response around the host's command answer.
     #[test]
     fn a_link_to_the_thread_itself_is_its_record_and_its_audit_goes() {
         let answer = |thread: &str| {

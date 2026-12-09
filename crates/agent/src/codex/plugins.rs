@@ -1,34 +1,16 @@
-//! Codex's native plugin management, driven through one temporary
-//! `codex app-server` per listing or mutation.
-//!
-//! Every discovery request names the context directory in `cwds`: repo
-//! marketplaces and the plugins installed from them are found only through
-//! `cwds`, and `spawn_server` gives the server no working directory of its own.
-
-use std::io::BufWriter;
+use crate::JsonValueExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin};
-use std::time::Duration;
 
-use serde::Deserialize;
 use serde_json::{Value, json};
-use smol::channel::Receiver;
 
-use super::{
-    EXITED_BEFORE_ANSWERING, describe_rpc_error, enrich_startup_error, exit_status_once_gone,
-    initialize, send_json, spawn_server, stop_child,
-};
-use crate::process::{ChildOutput, ProcessTree, StderrTail};
+use super::{RpcClient, with_rpc};
 use crate::{
     AgentError, DeclaredComponents, MarketplaceAction, PluginAction, PluginContext,
     PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
-    PluginSourceKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri, native_message,
+    PluginSourceKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri,
 };
 
-/// Reading a remote plugin takes the server about two seconds.
-/// `plugin/read` requests answered concurrently by one server.
 const DETAILS_CONCURRENCY: usize = 4;
-/// Marketplaces Codex itself ships or syncs from OpenAI.
 const OFFICIAL_MARKETPLACES: [&str; 5] = [
     "openai-curated",
     "openai-curated-remote",
@@ -36,17 +18,14 @@ const OFFICIAL_MARKETPLACES: [&str; 5] = [
     "openai-bundled",
     "openai-primary-runtime",
 ];
-/// An upstream race in Codex 0.159.3: servers started at the same moment on
-/// a `CODEX_HOME` that was never initialized can exit with this error, as when
-/// a session and a plugin listing start together on a new shadow home. It did
-/// not recur on an initialized home, so one later start succeeds.
-const SQLITE_RACE: &str = "failed to initialize sqlite state runtime";
-const SQLITE_RACE_RETRY_DELAY: Duration = Duration::from_millis(500);
-
 pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, AgentError> {
-    with_server(context, async |server| {
-        read_listing(server, &context.cwd).await
-    })
+    with_rpc(
+        context.binary_path.as_deref(),
+        &context.launch_env,
+        None,
+        true,
+        async |server| read_listing(server, &context.cwd).await,
+    )
     .await
 }
 
@@ -54,159 +33,26 @@ pub(crate) async fn run(
     context: &PluginContext,
     op: &PluginOp,
 ) -> Result<PluginOpOutcome, AgentError> {
-    with_server(context, async |server| {
-        let offered = if matches!(op, PluginOp::Install { .. }) {
-            let listed = server
-                .request("plugin/list", json!({ "cwds": [context.cwd] }))
-                .await?;
-            parse::<Catalog>("plugin/list", listed)?.marketplaces
-        } else {
-            Vec::new()
-        };
-        let (method, params) = op_request(op, &offered)?;
-        let result = server.request(method, params).await?;
-        Ok(outcome(op, &result))
-    })
+    with_rpc(
+        context.binary_path.as_deref(),
+        &context.launch_env,
+        None,
+        true,
+        async |server| {
+            let offered = if matches!(op, PluginOp::Install { .. }) {
+                let listed = server
+                    .request("plugin/list", json!({ "cwds": [context.cwd] }))
+                    .await?;
+                parse::<Catalog>("plugin/list", listed)?.marketplaces
+            } else {
+                Vec::new()
+            };
+            let (method, params) = op_request(op, &offered)?;
+            let result = server.request(method, params).await?;
+            Ok(outcome(op, &result))
+        },
+    )
     .await
-}
-
-async fn with_server<T>(
-    context: &PluginContext,
-    work: impl AsyncFnOnce(&mut Server) -> Result<T, AgentError>,
-) -> Result<T, AgentError> {
-    // Dropping this drops the server, which kills it: when the user stops a
-    // listing or cancels a change.
-    let mut server = Server::start(context).await?;
-    let result = work(&mut server).await;
-    server.close(result).await
-}
-
-struct Server {
-    child: Option<ProcessTree<Child>>,
-    stdin: Option<BufWriter<ChildStdin>>,
-    lines: Receiver<ChildOutput>,
-    stderr_tail: StderrTail,
-    next_id: i64,
-}
-
-impl Server {
-    async fn start(context: &PluginContext) -> Result<Self, AgentError> {
-        match Self::start_once(context).await {
-            Err(AgentError::Protocol(message)) if message.contains(SQLITE_RACE) => {
-                log::warn!("codex app-server lost the first-start sqlite race; retrying once");
-                smol::Timer::after(SQLITE_RACE_RETRY_DELAY).await;
-                Self::start_once(context).await
-            }
-            started => started,
-        }
-    }
-
-    async fn start_once(context: &PluginContext) -> Result<Self, AgentError> {
-        let (child, stdin, lines, stderr_tail) =
-            spawn_server(context.binary_path.as_deref(), &[], &context.launch_env)?;
-        let mut server = Self {
-            child: Some(child),
-            stdin: Some(stdin),
-            lines,
-            stderr_tail,
-            next_id: 2,
-        };
-        let stdin = server.stdin.as_mut().expect("the server has not stopped");
-        match initialize(stdin, &server.lines).await {
-            Ok(()) => Ok(server),
-            Err(error) => server.close(Err(error)).await,
-        }
-    }
-
-    async fn request(&mut self, method: &str, params: Value) -> Result<Value, AgentError> {
-        self.requests(vec![(method, params)])
-            .await?
-            .pop()
-            .expect("one reply per request")
-    }
-
-    /// Sends the whole batch before reading; the server answers concurrently
-    /// and in any order. The outer error is the connection's, the inner ones
-    /// are each request's native error.
-    async fn requests(
-        &mut self,
-        batch: Vec<(&str, Value)>,
-    ) -> Result<Vec<Result<Value, AgentError>>, AgentError> {
-        let first = self.next_id;
-        let stdin = self.stdin.as_mut().expect("the server has not stopped");
-        for (method, params) in &batch {
-            send_json(
-                stdin,
-                &json!({ "id": self.next_id, "method": method, "params": params }),
-            )?;
-            self.next_id += 1;
-        }
-        let mut replies: Vec<Option<Result<Value, AgentError>>> =
-            batch.iter().map(|_| None).collect();
-        let mut pending = replies.len();
-        while pending > 0 {
-            let line = match self.lines.recv().await {
-                Ok(ChildOutput::Line(line)) => line,
-                Ok(ChildOutput::Eof) | Err(_) => {
-                    return Err(AgentError::Protocol(EXITED_BEFORE_ANSWERING.into()));
-                }
-                Ok(ChildOutput::Error(error)) => return Err(AgentError::Protocol(error)),
-            };
-            let value: Value = serde_json::from_str(&line).map_err(|error| {
-                AgentError::Protocol(format!("invalid JSON from codex: {error}: {line}"))
-            })?;
-            if value.get("method").is_some() {
-                continue;
-            }
-            let Some(slot) = value
-                .get("id")
-                .and_then(Value::as_i64)
-                .and_then(|id| usize::try_from(id - first).ok())
-                .and_then(|index| replies.get_mut(index))
-                .filter(|slot| slot.is_none())
-            else {
-                continue;
-            };
-            *slot = Some(match value.get("error") {
-                Some(error) => Err(AgentError::Provider(describe_rpc_error(error))),
-                None => value.get("result").cloned().ok_or_else(|| {
-                    AgentError::Protocol(format!("response omitted result: {line}"))
-                }),
-            });
-            pending -= 1;
-        }
-        Ok(replies.into_iter().flatten().collect())
-    }
-
-    /// A broken connection is explained by the process: its exit status and
-    /// stderr. Native errors pass through.
-    async fn close<T>(mut self, result: Result<T, AgentError>) -> Result<T, AgentError> {
-        match result {
-            Err(error @ (AgentError::Protocol(_) | AgentError::Io(_))) => {
-                let mut status = None;
-                if let (Some(child), Some(stdin)) = (self.child.take(), self.stdin.take()) {
-                    let (mut child, exit) = exit_status_once_gone(child, &error).await;
-                    status = exit;
-                    // The stderr tail joins its reader, so the child must be gone.
-                    stop_child(&mut child, stdin);
-                }
-                Err(enrich_startup_error(error, status, &mut self.stderr_tail))
-            }
-            other => other,
-        }
-    }
-
-    fn stop(&mut self) {
-        if let (Some(mut child), Some(stdin)) = (self.child.take(), self.stdin.take()) {
-            stop_child(&mut child, stdin);
-        }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(method: &str, value: Value) -> Result<T, AgentError> {
@@ -219,14 +65,13 @@ fn discovery_requests(cwd: &Path) -> Vec<(&'static str, Value)> {
     vec![
         ("plugin/list", cwds.clone()),
         ("plugin/installed", cwds.clone()),
-        // Marketplace sources live in the user layer `marketplace/add` writes.
         ("config/read", json!({})),
         ("skills/list", cwds.clone()),
         ("hooks/list", cwds),
     ]
 }
 
-async fn read_listing(server: &mut Server, cwd: &Path) -> Result<PluginListing, AgentError> {
+async fn read_listing(server: &mut RpcClient, cwd: &Path) -> Result<PluginListing, AgentError> {
     let mut replies = server.requests(discovery_requests(cwd)).await?.into_iter();
     let mut next = || replies.next().expect("one reply per request");
     let listed: Catalog = parse("plugin/list", next()?)?;
@@ -248,109 +93,37 @@ async fn read_listing(server: &mut Server, cwd: &Path) -> Result<PluginListing, 
             let Some(entry) = listing.entries.iter_mut().find(|entry| entry.id == *id) else {
                 continue;
             };
-            match reply.and_then(|result| parse::<Read>("plugin/read", result)) {
-                Ok(read) => apply_detail(entry, read.plugin),
-                Err(error) => entry
-                    .diagnostics
-                    .push(("details_error".into(), native_message(&error))),
-            }
+            crate::plugin_command::cli::apply_detail(
+                entry,
+                reply
+                    .and_then(|result| parse::<Read>("plugin/read", result))
+                    .map(|read| read.plugin),
+                apply_detail,
+            );
         }
     }
     Ok(listing)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Catalog {
-    marketplaces: Vec<Marketplace>,
-    #[serde(default)]
-    marketplace_load_errors: Vec<LoadError>,
+crate::wire::wire_types! {
+    struct Catalog @camel { marketplaces: Vec<Marketplace>, * marketplace_load_errors: LoadError }
+    struct Marketplace { name: String, ? path: PathBuf, * plugins: Summary }
+    struct LoadError @camel { marketplace_path: String, message: String }
+    struct Summary @camel {
+        id: String, name: String, ? version: String, ? local_version: String, = source: Value,
+        installed: bool, enabled: bool, ? install_policy: String, ? auth_policy: String,
+        ? availability: String, ? disabled_reason: String, ? interface: Interface
+    }
+    struct Interface @camel { ? short_description: String }
+    struct Read { plugin: Detail }
+    struct Detail @camel {
+        ? description: String, * skills: Named, * hooks: DeclaredHook,
+        * mcp_servers: String, * apps: Named
+    }
+    struct Named { name: String }
+    struct DeclaredHook @camel { event_name: String }
 }
 
-#[derive(Deserialize)]
-struct Marketplace {
-    name: String,
-    /// The marketplace manifest; remote catalogs have none.
-    #[serde(default)]
-    path: Option<PathBuf>,
-    #[serde(default)]
-    plugins: Vec<Summary>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LoadError {
-    marketplace_path: String,
-    message: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Summary {
-    id: String,
-    name: String,
-    #[serde(default)]
-    version: Option<String>,
-    /// The manifest version of a local plugin, whose `version` is null.
-    #[serde(default)]
-    local_version: Option<String>,
-    #[serde(default)]
-    source: Value,
-    installed: bool,
-    enabled: bool,
-    #[serde(default)]
-    install_policy: Option<String>,
-    #[serde(default)]
-    auth_policy: Option<String>,
-    #[serde(default)]
-    availability: Option<String>,
-    #[serde(default)]
-    disabled_reason: Option<String>,
-    #[serde(default)]
-    interface: Option<Interface>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Interface {
-    #[serde(default)]
-    short_description: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Read {
-    plugin: Detail,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Detail {
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    skills: Vec<Named>,
-    #[serde(default)]
-    hooks: Vec<DeclaredHook>,
-    #[serde(default)]
-    mcp_servers: Vec<String>,
-    #[serde(default)]
-    apps: Vec<Named>,
-}
-
-#[derive(Deserialize)]
-struct Named {
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DeclaredHook {
-    event_name: String,
-}
-
-/// `plugin/installed` can report plugins `plugin/list` omits (an installed
-/// plugin of a local catalog the remote catalog replaces in the listing), so
-/// the catalog is their union; the installed summary wins.
 fn merge(listed: Catalog, installed: Catalog) -> Catalog {
     let mut merged = listed;
     for marketplace in installed.marketplaces {
@@ -420,7 +193,6 @@ fn listing(catalog: &Catalog, config: &Value, skills: &Value, hooks: &Value) -> 
             entries.push(entry(plugin, &marketplace.name, kind, skills, hooks));
         }
     }
-    // A configured marketplace that failed to load is still removable.
     for name in configured
         .into_iter()
         .flat_map(|marketplaces| marketplaces.keys())
@@ -442,9 +214,6 @@ fn listing(catalog: &Catalog, config: &Value, skills: &Value, hooks: &Value) -> 
         }
     }
 
-    // `marketplace/remove` leaves the marketplace's installed plugins
-    // installed and active but no longer listed, so it is offered only once
-    // none are installed.
     let mut marketplace_actions = vec![MarketplaceAction::Add];
     for marketplace in &marketplaces {
         let removable = configured
@@ -481,13 +250,11 @@ fn marketplace_kind(name: &str, local: bool, source_type: Option<&str>) -> Plugi
         Some("git") => PluginSourceKind::Git,
         Some("local") => PluginSourceKind::LocalPath,
         Some(_) => PluginSourceKind::Unknown,
-        // Unconfigured marketplaces are files found through `cwds` or HOME.
         None if local => PluginSourceKind::LocalPath,
         None => PluginSourceKind::Unknown,
     }
 }
 
-/// The directory holding `.agents/plugins/<manifest>.json`.
 fn marketplace_root(manifest: &Path) -> Option<PathBuf> {
     let plugins = manifest.parent()?;
     let agents = plugins.parent()?;
@@ -503,7 +270,7 @@ fn entry(
     skills: &Value,
     hooks: &Value,
 ) -> ProviderPluginEntry {
-    let kind = match plugin.source.get("type").and_then(Value::as_str) {
+    let kind = match plugin.source.str_at("type") {
         Some("git") => PluginSourceKind::Git,
         Some("npm") => PluginSourceKind::Npm,
         _ => marketplace_kind,
@@ -534,8 +301,6 @@ fn entry(
         id: plugin.id.clone(),
         name: plugin.name.clone(),
         version: plugin.version.clone().or(plugin.local_version.clone()),
-        // `version` is what the marketplace backend advertises and
-        // `localVersion` the copy on disk.
         latest_version: plugin
             .installed
             .then(|| plugin.version.clone().zip(plugin.local_version.clone()))
@@ -557,21 +322,18 @@ fn entry(
             Tri::Unknown
         },
         declared: plugin.installed.then(|| DeclaredComponents {
-            // A disabled plugin's hooks are not listed at all.
             untrusted_hooks: plugin.enabled.then(|| untrusted_hooks(&plugin.id, hooks)),
             ..DeclaredComponents::default()
         }),
-        always_on: None,
-        errors: Vec::new(),
         actions: actions(plugin),
         diagnostics,
+        ..ProviderPluginEntry::default()
     }
 }
 
 fn listed<'a>(reply: &'a Value, field: &'a str) -> impl Iterator<Item = &'a Value> {
     reply
-        .get("data")
-        .and_then(Value::as_array)
+        .array_at("data")
         .into_iter()
         .flatten()
         .filter_map(move |cwd| cwd.get(field).and_then(Value::as_array))
@@ -579,19 +341,14 @@ fn listed<'a>(reply: &'a Value, field: &'a str) -> impl Iterator<Item = &'a Valu
 }
 
 fn of_plugin<'a>(item: &'a Value, id: &str) -> Option<&'a Value> {
-    (item.get("pluginId").and_then(Value::as_str) == Some(id)).then_some(item)
+    (item.str_at("pluginId") == Some(id)).then_some(item)
 }
 
-/// Codex runs a plugin hook only once it is reviewed natively; `untrusted`
-/// and `modified` hooks are skipped until then.
 fn untrusted_hooks(id: &str, hooks: &Value) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for hook in listed(hooks, "hooks").filter_map(|hook| of_plugin(hook, id)) {
-        let untrusted = matches!(
-            hook.get("trustStatus").and_then(Value::as_str),
-            Some("untrusted" | "modified")
-        );
-        if let Some(event) = hook.get("eventName").and_then(Value::as_str)
+        let untrusted = matches!(hook.str_at("trustStatus"), Some("untrusted" | "modified"));
+        if let Some(event) = hook.str_at("eventName")
             && untrusted
             && !names.iter().any(|name| name == event)
         {
@@ -601,8 +358,6 @@ fn untrusted_hooks(id: &str, hooks: &Value) -> Vec<String> {
     names
 }
 
-/// The installed copy, `…/plugins/cache/<marketplace>/<plugin>/<version>`,
-/// as the plugin's listed skills and hooks locate it.
 fn cache_root(
     plugin: &Summary,
     marketplace: &str,
@@ -654,8 +409,6 @@ fn actions(plugin: &Summary) -> Vec<PluginAction> {
     ]
 }
 
-/// Local catalogs are read in full so components are disclosed before an
-/// install; a remote catalog only for its installed plugins.
 fn detail_requests(catalog: &Catalog) -> Vec<(String, Value)> {
     let mut requests = Vec::new();
     for marketplace in &catalog.marketplaces {
@@ -692,9 +445,6 @@ fn apply_detail(entry: &mut ProviderPluginEntry, detail: Detail) {
     declared.apps = Some(detail.apps.into_iter().map(|app| app.name).collect());
 }
 
-/// The request for one mutation. `offered` is the current `plugin/list`,
-/// which names the marketplace an install reads from. Hook trust is never
-/// bypassed: it stays a native review.
 fn op_request(op: &PluginOp, offered: &[Marketplace]) -> Result<(&'static str, Value), AgentError> {
     let request = match op {
         PluginOp::Install { id, scope, .. } => {
@@ -742,17 +492,15 @@ fn op_request(op: &PluginOp, offered: &[Marketplace]) -> Result<(&'static str, V
     Ok(request)
 }
 
-/// Codex installs and enables plugins only in the user's `config.toml`.
 fn user_scope(scope: PluginScope) -> Result<(), AgentError> {
-    match scope {
-        PluginScope::User => Ok(()),
-        other => Err(AgentError::Protocol(format!(
-            "Codex plugins have no {other:?} scope"
-        ))),
+    if scope == PluginScope::User {
+        return Ok(());
     }
+    Err(AgentError::Protocol(format!(
+        "Codex plugins have no {scope:?} scope"
+    )))
 }
 
-/// `config/value/write` splits the key path on dots outside quotes.
 fn enabled_key_path(id: &str) -> Result<String, AgentError> {
     if id.contains(['"', '\\']) {
         return Err(AgentError::Protocol(format!(
@@ -771,13 +519,12 @@ fn outcome(op: &PluginOp, result: &Value) -> PluginOpOutcome {
     match op {
         PluginOp::Install { .. } => {
             let apps: Vec<String> = result
-                .get("appsNeedingAuth")
-                .and_then(Value::as_array)
+                .array_at("appsNeedingAuth")
                 .into_iter()
                 .flatten()
                 .filter_map(|app| {
-                    let name = app.get("name").and_then(Value::as_str)?;
-                    Some(match app.get("installUrl").and_then(Value::as_str) {
+                    let name = app.str_at("name")?;
+                    Some(match app.str_at("installUrl") {
                         Some(url) => format!("{name} ({url})"),
                         None => name.to_string(),
                     })
@@ -787,9 +534,7 @@ fn outcome(op: &PluginOp, result: &Value) -> PluginOpOutcome {
                 diagnostics.push(("apps_needing_auth".into(), apps.join(", ")));
             }
         }
-        PluginOp::AddMarketplace { .. }
-            if result.get("alreadyAdded").and_then(Value::as_bool) == Some(true) =>
-        {
+        PluginOp::AddMarketplace { .. } if result.flag("alreadyAdded") => {
             diagnostics.push(("already_added".into(), "true".into()));
         }
         _ => {}
@@ -801,8 +546,6 @@ fn outcome(op: &PluginOp, result: &Value) -> PluginOpOutcome {
 mod tests {
     use super::*;
 
-    /// The frame with JSON-RPC `id` in a recording: the request when
-    /// `request`, otherwise its response's `result`.
     fn frame(name: &str, id: i64, request: bool) -> Value {
         let path = format!(
             "{}/tests/fixtures/plugins/codex/{name}",
@@ -845,9 +588,6 @@ mod tests {
         .to_vec()
     }
 
-    /// Recordings: `plugin/list {cwds:[proj]}` before the install (A#4), then
-    /// `plugin/installed`, `skills/list` and `hooks/list` once alpha was
-    /// installed and enabled (A#10–12), `plugin/read alpha` (A#5).
     #[test]
     fn listing_unions_installed_state_with_details_and_hook_trust() {
         let catalog = merge(
@@ -946,11 +686,9 @@ mod tests {
                 },
             ]
         );
-        // alpha is installed, and the repo marketplace is not configured.
         assert_eq!(listing.marketplace_actions, [MarketplaceAction::Add]);
         assert!(listing.errors.is_empty());
 
-        // After `plugin/uninstall` (A#25) nothing from the marketplace is installed.
         let uninstalled = merge(
             recorded("plugin-list-with-cwds.jsonl", 4),
             recorded("plugin-installed.jsonl", 25),
@@ -973,9 +711,6 @@ mod tests {
         );
     }
 
-    /// Recordings after `config/value/write enabled=false`: `plugin/installed`
-    /// (A#14), `skills/list` (A#16) and `hooks/list` (A#18), from which the
-    /// disabled plugin is absent.
     #[test]
     fn disabled_plugin_offers_enable_and_claims_no_hook_trust() {
         let catalog = merge(
@@ -1073,7 +808,6 @@ mod tests {
             assert_eq!(method, recorded["method"], "{op:?}");
             assert_eq!(params, recorded["params"], "{op:?}");
         }
-        // A dotted id stays one key segment (written live as `[plugins."a.b@m"]`).
         assert_eq!(
             enabled_key_path("a.b@m").unwrap(),
             "plugins.\"a.b@m\".enabled"

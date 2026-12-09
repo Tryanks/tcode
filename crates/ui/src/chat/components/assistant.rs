@@ -1,19 +1,12 @@
+use crate::ui_prelude::*;
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::copy::{action_button, copy_button};
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
-use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClickEvent, Div};
 
 use crate::markdown::parse::ParsedDocument;
 use crate::markdown::{MarkdownState, MarkdownView, MenuExtension};
@@ -22,17 +15,9 @@ use tcode_core::session::TimelineEntry;
 use super::super::ForkThroughTurn;
 use super::super::model::{MdSync, md_sync};
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Markdown state mirrored from a timeline entry.
 pub(crate) struct MdState {
     pub(crate) state: Entity<MarkdownState>,
     pub(crate) synced: Arc<str>,
-    /// The entry `synced` was last taken from. An entry is never changed
-    /// in place while a weak reference to it is held (the fold's
-    /// `Arc::make_mut` moves it to a new allocation instead), so the same
-    /// allocation means the same text.
     synced_from: Weak<TimelineEntry>,
     streaming: Cell<bool>,
 }
@@ -56,36 +41,28 @@ impl MdState {
         }
     }
 
-    /// The message drawn in `scene`'s scenes.
     pub(crate) fn in_scene(self, scene: &crate::motion::Epoch, cx: &mut App) -> Self {
         self.state.update(cx, |state, _| state.set_scene(scene));
         self
     }
 
-    /// Whether the entry's text is still arriving.
     pub(crate) fn set_streaming(&self, streaming: bool, cx: &mut App) {
-        // Updating the state while the chat renders counts as writing it,
-        // which draws the message again; only a change is written.
         if self.streaming.replace(streaming) != streaming {
             self.state
                 .update(cx, |state, cx| state.set_streaming(streaming, cx));
         }
     }
 
-    /// Land the text's reveal, for a reader who did not watch it arrive.
     pub(crate) fn settle(&self, cx: &mut App) {
-        // Only a reveal under way is written, as in `set_streaming`.
         if self.state.read(cx).revealing() {
             self.state.update(cx, |state, cx| state.settle(cx));
         }
     }
 
-    /// Whether `entry` is the one the text was last taken from.
     pub(crate) fn synced_from(&self, entry: &Arc<TimelineEntry>) -> bool {
         std::ptr::eq(self.synced_from.as_ptr(), Arc::as_ptr(entry))
     }
 
-    /// Take `entry`'s text, `text`.
     pub(crate) fn sync_from(&mut self, entry: &Arc<TimelineEntry>, text: String, cx: &mut App) {
         self.sync(text, cx);
         self.synced_from = Arc::downgrade(entry);
@@ -111,27 +88,19 @@ pub(crate) struct AssistantData<'a> {
     pub(crate) image_host: crate::store::ImageHost,
     pub(crate) id: &'a str,
     pub(crate) text: &'a str,
-    /// What Copy puts on the clipboard: the text, shared rather than copied
-    /// on every render.
     pub(crate) copy_text: Arc<str>,
-    /// The provider delivered a summary of the message, not its own words.
     pub(crate) summarized: bool,
     pub(crate) cwd: &'a Path,
     pub(crate) markdown: Option<Entity<MarkdownState>>,
     pub(crate) pinned: bool,
     pub(crate) compact: bool,
     pub(crate) actions: MessageActions,
-    /// The fork its turn offers, when this is the turn's answer.
     pub(crate) fork: Option<TurnFork>,
     pub(crate) copied: bool,
-    /// The timeline's hover, which reveals the message's actions.
     pub(crate) hover: crate::motion::ListHover,
-    /// The chat's motion, which keeps the action row's fold.
     pub(crate) motion: crate::motion::owned::Owned,
 }
 
-/// The fork a finished turn offers: through which turn, whether it can start
-/// now, and what asks for it.
 #[derive(Clone)]
 pub(crate) struct TurnFork {
     pub(crate) turn: usize,
@@ -147,27 +116,17 @@ impl PartialEq for TurnFork {
     }
 }
 
-/// Where a message's actions are drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MessageActions {
-    /// It has none: its turn runs, or a later message of the turn has them.
     None,
-    /// In a row under the message, for one its turn goes on after.
     Below,
-    /// On the leading edge of its turn's footer, beside the turn's timing,
-    /// for the message that ends its turn ([`EndingActions`]).
     InFooter,
 }
 
-/// The hover key of message `id`, which reveals its actions wherever they
-/// are drawn.
 fn hover_key(id: &str) -> SharedString {
-    SharedString::from(format!("assistant-{id}"))
+    ss!("assistant-{id}")
 }
 
-/// The actions of a message that ends its turn, as its turn's footer draws
-/// them: at the message's hover reveal, which the footer takes too, or while
-/// the keyboard is on one of them.
 #[derive(Clone)]
 pub(crate) struct EndingActions {
     pub(crate) id: String,
@@ -212,9 +171,7 @@ impl EndingActions {
             .touch_in_row(self.compact)
             .track_focus(&focus)
             .motion(motion)
-            .debug_selector(move || selector);
-        // Out by opacity alone, unlike [`reserve_action_row`]: an invisible
-        // control is no tab stop, and focus is what brings it in.
+            .dbg(selector);
         let fork = fork_action(
             &self.id,
             self.fork.clone(),
@@ -226,17 +183,10 @@ impl EndingActions {
         );
         action_row(self.compact)
             .opacity(reveal)
-            .child(
-                h_flex()
-                    .gap(ACTION_GAP)
-                    .items_center()
-                    .child(copy)
-                    .children(fork),
-            )
+            .child(kids!(h_flex().gap(ACTION_GAP).items_center(), copy, ..fork))
             .into_any_element()
     }
 
-    /// The footer's `on_hover`, when its actions wait for one.
     pub(crate) fn on_hover(
         &self,
         hover: &crate::motion::ListHover,
@@ -245,7 +195,6 @@ impl EndingActions {
     }
 }
 
-/// The turn's fork action beside Copy, folding in once it is offered.
 fn fork_action(
     id: &str,
     fork: Option<TurnFork>,
@@ -257,13 +206,7 @@ fn fork_action(
 ) -> Option<AnyElement> {
     let selector = format!("fork-{id}");
     motion
-        .shown(
-            SharedString::from(format!("fork-fold-{id}")),
-            fork,
-            SHOW,
-            window,
-            cx,
-        )
+        .shown(ss!("fork-fold-{id}"), fork, window, cx)
         .map(|shown| {
             let TurnFork {
                 turn,
@@ -274,16 +217,16 @@ fn fork_action(
                 SharedString::from(selector.clone()),
                 IconName::GitBranch,
                 if blocked {
-                    crate::tr!("fork.blocked").into_owned()
+                    tr_s!("fork.blocked")
                 } else {
-                    crate::tr!("fork.action").into_owned()
+                    tr_s!("fork.action")
                 },
                 cx,
             )
             .disabled(blocked)
             .touch_in_row(compact)
             .motion(motion)
-            .debug_selector(move || selector)
+            .dbg(selector)
             .on_click(move |_, window, cx| on_fork(turn, window, cx));
             let button = match &focus {
                 Some(focus) => button.track_focus(focus),
@@ -293,27 +236,20 @@ fn fork_action(
         })
 }
 
-/// The message's own context-menu item: the whole text, as the hover Copy
-/// button copies it. Offered inside the Markdown (below the view's own
-/// items) and on the margin around it.
 pub(crate) fn copy_message_items(text: Arc<str>) -> MenuExtension {
     Rc::new(move |menu: PopupMenu, _: &mut Window, _: &mut App| {
-        menu.menu(
-            crate::tr!("chat.copy_message").into_owned(),
-            Box::new(CopyText(text.to_string())),
-        )
+        menu.menu(tr_s!("chat.copy_message"), CopyText(text.to_string()))
     })
 }
 
-/// An answer's context-menu items: copy it, then its turn's fork.
 fn answer_menu_items(text: Arc<str>, fork: Option<TurnFork>) -> MenuExtension {
     let copy = copy_message_items(text);
     Rc::new(move |menu: PopupMenu, window: &mut Window, cx: &mut App| {
         let menu = copy(menu, window, cx);
         match &fork {
             Some(fork) => menu.separator().menu_with_enable(
-                crate::tr!("fork.action").into_owned(),
-                Box::new(ForkThroughTurn { turn: fork.turn }),
+                tr_s!("fork.action"),
+                ForkThroughTurn { turn: fork.turn },
                 !fork.blocked,
             ),
             None => menu,
@@ -321,13 +257,9 @@ fn answer_menu_items(text: Arc<str>, fork: Option<TurnFork>) -> MenuExtension {
     })
 }
 
-/// Between a message's text, its summary note and its action row.
 const MESSAGE_GAP: f32 = 2.;
-
-/// Between the actions of a row.
 const ACTION_GAP: gpui::Pixels = px(2.);
 
-/// An assistant message: rendered markdown plus a hover-revealed Copy action.
 pub(crate) fn assistant(
     data: AssistantData<'_>,
     on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -362,37 +294,25 @@ pub(crate) fn assistant(
                 .into_any_element()
         },
     );
-    let message = v_flex()
+    let message = kids!(v_flex()
         .w_full()
         .items_start()
-        .gap(px(MESSAGE_GAP))
-        .child(
-            div()
+        .gap(px(MESSAGE_GAP)), div()
                 .w_full()
                 .text_token(&crate::typography::chat_prose(cx))
-                .child(content),
-        )
-        .when(summarized, |message| {
-            message.child(
-                div()
-                    .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(crate::tr!("chat.message_summarized").into_owned()),
-            )
-        });
+                .child(content), if summarized => div()
+                    .text_xs_tok(cx)
+                    .muted_fg(cx)
+                    .child(tr!("chat.message_summarized")));
     let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         menu_items(menu, window, cx)
     };
 
-    // The action row folds in when the turn settles on this message, and out
-    // when it moves on.
     let hover_key = hover_key(id);
-    let fold_id = SharedString::from(format!("assistant-actions-{id}"));
+    let fold_id = ss!("assistant-actions-{id}");
     let fork_id = id.to_owned();
     let key = format!("assistant:{id}");
     let below = actions == MessageActions::Below;
-    // Only a message with actions takes the timeline's hover, so a row
-    // moving under a still pointer redraws nothing it need not.
     let reveals = !compact
         && match actions {
             MessageActions::None => false,
@@ -400,54 +320,39 @@ pub(crate) fn assistant(
             MessageActions::InFooter => true,
         };
     let on_hover = hover.on_hover(hover_key.clone());
-    v_flex()
-        .id(hover_key.clone())
-        .w_full()
-        .items_start()
-        .when(reveals, |message| message.on_hover(on_hover))
-        .child(message)
-        .child(crate::motion::Sampled::new(
-            move |window, cx| match motion.shown(fold_id, below.then_some(()), SHOW, window, cx) {
+    kids!(
+        v_flex()
+            .id(hover_key.clone())
+            .w_full()
+            .items_start()
+            .when(reveals, |message| message.on_hover(on_hover)),
+        message,
+        crate::motion::Sampled::new(move |window, cx| {
+            match motion.shown_if(fold_id, below, window, cx) {
                 Some(fold) => {
                     let reveal = hover.reveal(&hover_key, window, cx);
-                    let actions = h_flex()
-                        .gap(ACTION_GAP)
-                        .items_center()
-                        .child(
-                            copy_button(&key, copied, compact, on_copy, cx)
-                                .touch_in_row(compact)
-                                .motion(&motion)
-                                .debug_selector({
-                                    let selector = format!("copy-{key}");
-                                    move || selector
-                                }),
-                        )
-                        .children(fork_action(
-                            &fork_id,
-                            fork.clone(),
-                            None,
-                            compact,
-                            &motion,
-                            window,
-                            cx,
-                        ));
+                    let actions = kids!(
+                        h_flex().gap(ACTION_GAP).items_center(),
+                        copy_button(&key, copied, compact, on_copy, cx)
+                            .touch_in_row(compact)
+                            .motion(&motion)
+                            .dbg(format!("copy-{key}")),
+                        ..fork_action(&fork_id, fork.clone(), None, compact, &motion, window, cx,)
+                    );
                     fold.fold(
                         div()
                             .pt(px(MESSAGE_GAP))
                             .child(reserve_action_row(actions, reveal, pinned, compact)),
                     )
                 }
-                None => div().into_any_element(),
-            },
-        ))
-        .context_menu(margin_menu)
-        .into_any_element()
+                None => crate::empty(),
+            }
+        })
+    )
+    .context_menu(margin_menu)
+    .into_any_element()
 }
 
-/// Reserve action-row height so hover visibility never shifts the timeline.
-/// Unpinned on a pointer, the row is drawn at `reveal`, the message's hover
-/// reveal from the timeline's [`crate::motion::ListHover`], and takes no
-/// input while it is out.
 pub(crate) fn reserve_action_row(
     actions: impl IntoElement,
     reveal: f32,
@@ -462,7 +367,6 @@ pub(crate) fn reserve_action_row(
         .child(actions)
 }
 
-/// The height every message's action row keeps, its actions centred in it.
 fn action_row(compact: bool) -> Div {
     div()
         .h(px(if compact {

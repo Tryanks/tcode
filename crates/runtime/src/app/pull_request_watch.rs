@@ -9,28 +9,18 @@ use tcode_core::pull_request_watch::{
 use tcode_protocol::{CommandResponse, ProtocolError};
 use tcode_services::forge::{Fingerprint, Forge, ForgeError, ForgeErrorKind, Tails};
 
-/// Passes are this far apart, counted from the end of the previous one.
 const PASS_SPACING: Duration = Duration::from_secs(2 * 60);
-/// Without a host fingerprint, a pull request with nothing in flight is read again only when its
-/// sync snapshot moves, or after this long.
 const QUIET_REREAD: Duration = Duration::from_secs(10 * 60);
-/// With a host fingerprint, how long until the activity is read again anyway: the fingerprint
-/// does not see edits to comments inside review threads.
 const FINGERPRINT_REREAD: Duration = Duration::from_secs(30 * 60);
 const GROUP_CONCURRENCY: usize = 4;
 
-/// Watch progress and pagination caches remain independent per project and pull request.
 type GroupKey = (Option<String>, PullRequestKey);
 
-/// The last successful read of a pull request, kept in memory: a restart reads each once.
 pub(super) struct LastRead {
-    /// When the activity was last read.
     at: Instant,
     snapshot: String,
-    /// A check was still running, so the detail can move unannounced.
     checks_running: bool,
     remarks_complete: bool,
-    /// The watch generations this read evaluated; one started since takes a full first look.
     watches: HashSet<(String, String)>,
     status: Option<String>,
     remarks: Option<String>,
@@ -40,10 +30,8 @@ pub(super) struct WatchRuntime {
     forge: Arc<dyn Forge>,
     last_reads: HashMap<GroupKey, LastRead>,
     failures: HashMap<GroupKey, u32>,
-    /// Review-thread replies past each thread's first page.
     tails: HashMap<GroupKey, Tails>,
     passing: bool,
-    /// Resumed subscriptions must read detail and activity even if fingerprints did not move.
     refresh: HashSet<(String, PullRequestKey)>,
     sweep_pending: bool,
     worker: Option<HostTask<()>>,
@@ -81,8 +69,6 @@ struct Group {
 struct Plan {
     detail: bool,
     activity: bool,
-    /// The half-hour backstop is due: cached review-thread tails are paged again, so an edited
-    /// reply past a thread's first page is seen though the thread's count is unchanged.
     reread_tails: bool,
 }
 
@@ -111,9 +97,6 @@ fn rate_limited(error: &ForgeError) -> bool {
     )
 }
 
-/// Which reads a pass makes for one pull request. With a host fingerprint the detail is read
-/// when anything moved or a check is still running, the activity only when the remarks moved;
-/// without one, both whenever the sync snapshot moved or a check is still running.
 fn plan(
     group: &Group,
     last: Option<&LastRead>,
@@ -159,10 +142,7 @@ fn plan(
 }
 
 fn refused(message: &str) -> ProtocolError {
-    ProtocolError {
-        code: "pull_request_watch_refused".into(),
-        message: message.into(),
-    }
+    ProtocolError::new("pull_request_watch_refused", message)
 }
 
 impl AppState {
@@ -186,14 +166,11 @@ impl AppState {
         self.pull_request_watches.worker = None;
     }
 
-    /// One pass over every watched pull request: a batched fingerprint read, then the detail and
-    /// activity reads it calls for, shared across projects only for identical inputs.
     pub(super) fn sweep_pull_request_watches(&mut self, cx: &mut HostCx) -> HostTask<()> {
         if std::mem::replace(&mut self.pull_request_watches.passing, true) {
             return cx.spawn_background(async {});
         }
         let mut groups: Vec<Group> = Vec::new();
-        // What is kept for a pull request lasts while any thread watches it, read or not.
         let mut present = HashSet::new();
         let mut ending = Vec::new();
         let mut undelivered = Vec::new();
@@ -220,8 +197,6 @@ impl AppState {
                     undelivered.push((meta.id.clone(), link.key.clone(), wake.clone()));
                     continue;
                 }
-                // Settled threads and subagents hold no watch. A merged pull request cannot
-                // reopen, so its watch ends with the merge as its last wake.
                 if meta.is_settled() || meta.parent_session_id.is_some() {
                     ending.push((
                         meta.id.clone(),
@@ -298,9 +273,7 @@ impl AppState {
             for (group, fingerprint) in groups.into_iter().zip(fingerprints) {
                 match fingerprint {
                     Ok(fingerprint) => fingerprinted.push((group, fingerprint)),
-                    // The host asks us to wait: skip this pull request, which is no failure.
                     Err(error) if rate_limited(&error) => {}
-                    // The snapshot-gated reads report a host that cannot be read.
                     Err(error) => {
                         log::debug!("pull request watch fingerprint failed: {error}");
                         fingerprinted.push((group, None));
@@ -341,8 +314,6 @@ impl AppState {
             else {
                 return;
             };
-            // Sharing lasts one pass; each project still applies its own watch generation
-            // and watermarks. Activity is reusable only with identical input tails.
             let mut details: HashMap<_, Option<Result<PullRequestWatchRead, ForgeError>>> =
                 HashMap::new();
             let mut activities: HashMap<_, Vec<(Tails, Option<ActivityRead>)>> = HashMap::new();
@@ -460,7 +431,6 @@ impl AppState {
                         self.deliver_pull_request_wake(&target.thread, &key.1, &wake, cx);
                     }
                 }
-                // The host's pause refuses later reads without a request, so waiting is free.
                 if rate_limited(&error) {
                     return;
                 }
@@ -474,7 +444,6 @@ impl AppState {
                 if *failures < watch::READ_FAILURE_LIMIT {
                     return;
                 }
-                // The count stays until every stop lands, so a failed stop is tried again.
                 let mut landed = true;
                 for target in &targets {
                     let text = watch::unreadable_message(key.1.number, &target.url);
@@ -519,7 +488,6 @@ impl AppState {
             }
             return;
         }
-        // An incomplete read never advances the watermark; a pass without the activity has none.
         let remarks = activity.flatten();
         let previous = self.pull_request_watches.last_reads.get(&key);
         let now = cx.clock().now();
@@ -597,8 +565,6 @@ impl AppState {
         }
     }
 
-    /// Only the same subscription generation may consume a read. Persist news with its
-    /// watermark; a resumed read combines it with any older undelivered news.
     fn record_pull_request_watch(
         &mut self,
         thread: &str,
@@ -678,9 +644,6 @@ impl AppState {
         true
     }
 
-    /// Deliver a persisted wake: into the running turn when the provider can steer, so news
-    /// about the pull request reaches the agent while it still works on it, otherwise queued
-    /// behind that turn. A wake already waiting in the queue is not delivered twice.
     fn deliver_pull_request_wake(
         &mut self,
         thread: &str,
@@ -716,7 +679,6 @@ impl AppState {
                 self.acknowledge_pull_request_wake(thread, key, &wake.id, &wake.text, cx);
                 return;
             }
-            // Provider channel gone: the wake survives in the queue for the next turn.
         }
         let text = wake.text.clone();
         self.queue_automatic_turn(
@@ -728,8 +690,6 @@ impl AppState {
         );
     }
 
-    /// The provider took a wake, steered or as a turn: it is delivered, and an ending watch
-    /// ends here.
     pub(super) fn acknowledge_pull_request_wake(
         &mut self,
         thread: &str,
@@ -796,8 +756,6 @@ impl AppState {
         }
     }
 
-    /// Drop the thread's queued wakes, all of them or those of one pull request. A wake the
-    /// provider is already accepting is not taken back.
     pub(super) fn discard_pull_request_wakes(
         &mut self,
         thread: &str,
@@ -837,7 +795,6 @@ impl AppState {
         }
     }
 
-    /// Settling or archiving a thread ends its watches in the same write.
     pub(super) fn end_pull_request_watches(&mut self, meta: &mut SessionMeta) {
         meta.pull_request_watches_paused = false;
         self.pull_request_watches
@@ -848,7 +805,6 @@ impl AppState {
         }
     }
 
-    /// An agent start may link the pull request in the same write.
     fn set_pull_request_watch(
         &mut self,
         thread: &str,
@@ -899,7 +855,6 @@ impl AppState {
             .pull_requests
             .iter()
             .find(|link| &link.key == key && link.visible());
-        // A merged pull request cannot reopen. A closed one can, so its first read decides.
         if existing
             .and_then(|link| link.snapshot.as_ref())
             .is_some_and(|snapshot| snapshot.state == PullRequestState::Merged)
@@ -937,7 +892,6 @@ impl AppState {
         Ok((true, false))
     }
 
-    /// The user's Watch for changes / Stop watching.
     pub fn watch_pull_request(
         &mut self,
         thread: &str,
@@ -949,7 +903,6 @@ impl AppState {
             .map(|_| CommandResponse::Unit)
     }
 
-    /// `watch_pull_request` and `unwatch_pull_request` from the thread's agent.
     pub(super) fn watch_pull_request_from_agent(
         &mut self,
         thread: &str,
@@ -973,7 +926,6 @@ impl AppState {
     }
 }
 
-/// A wake's text once `news` joins what is still undelivered.
 fn wake_text(undelivered: Option<&str>, news: &str) -> String {
     match undelivered {
         Some(undelivered) => format!("{undelivered}\n\n{news}"),
@@ -981,12 +933,9 @@ fn wake_text(undelivered: Option<&str>, news: &str) -> String {
     }
 }
 
-/// What the provider took of a pending wake.
 enum Accepted<'a> {
     All,
-    /// News joined the wake while the provider was taking an older delivery of it.
     Rest(&'a str),
-    /// A delivery of some other text.
     Other,
 }
 

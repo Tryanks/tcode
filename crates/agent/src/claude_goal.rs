@@ -1,9 +1,5 @@
-//! A Claude Code session's `/goal`, read from the `goal_status` records its
-//! transcript keeps. stream-json drops the CLI's own `active_goal` event; the
-//! transcript is also what the CLI restores a goal from on `--resume`.
-
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use crate::JsonValueExt as _;
+use crate::process::JsonlTailer;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -13,10 +9,7 @@ use crate::{Goal, GoalStatus};
 pub(crate) struct GoalTranscript {
     claude_dir: PathBuf,
     session_id: String,
-    path: Option<PathBuf>,
-    offset: u64,
-    /// The next read starts with history this process did not write: a met
-    /// or failed goal there is simply gone, as it is for the CLI.
+    tail: Option<JsonlTailer>,
     history: bool,
     goal: Option<Goal>,
 }
@@ -26,8 +19,7 @@ impl GoalTranscript {
         Self {
             claude_dir,
             session_id,
-            path: None,
-            offset: 0,
+            tail: None,
             history: resumed,
             goal: None,
         }
@@ -41,22 +33,21 @@ impl GoalTranscript {
         self.goal.as_ref()
     }
 
-    /// Forget a goal the CLI has already let go of (met or found impossible).
     pub(crate) fn dismiss(&mut self) {
         self.goal = None;
     }
 
-    /// Fold the records appended since the last read. Returns the goal when
-    /// it changed.
     pub(crate) fn read_appended(&mut self) -> Option<Option<Goal>> {
-        if self.path.is_none() {
-            self.path = find_session_transcript(&self.claude_dir, &self.session_id);
-        }
-        let path = self.path.as_ref()?;
+        let tail = match &mut self.tail {
+            Some(tail) => tail,
+            None => self.tail.insert(JsonlTailer::new(find_session_transcript(
+                &self.claude_dir,
+                &self.session_id,
+            )?)),
+        };
         let before = self.goal.clone();
         let live = !self.history;
-        match read_lines_from(path, &mut self.offset, |line| {
-            // Most records are large and never goals; skip parsing them.
+        match tail.read_lines(|line| {
             if !line.contains("\"goal_status\"") {
                 return;
             }
@@ -80,52 +71,21 @@ pub(crate) fn find_session_transcript(claude_dir: &Path, session_id: &str) -> Op
         .find(|path| path.is_file())
 }
 
-fn read_lines_from(
-    path: &Path,
-    offset: &mut u64,
-    mut each: impl FnMut(&str),
-) -> std::io::Result<()> {
-    let mut file = File::open(path)?;
-    if file.metadata()?.len() < *offset {
-        *offset = 0;
-    }
-    file.seek(SeekFrom::Start(*offset))?;
-    let mut reader = BufReader::new(file);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        let bytes = reader.read_line(&mut line)?;
-        // A line still being written is read again once it is complete.
-        if bytes == 0 || !line.ends_with('\n') {
-            return Ok(());
-        }
-        *offset += bytes as u64;
-        each(&line);
-    }
-}
-
-/// One transcript record. Setting a goal writes a `sentinel` that is not
-/// `met`, clearing it one that is; each check writes whether it was `met`
-/// (or `failed`, judged impossible) with its reason. A met or failed goal is
-/// cleared by the CLI, so only a live one stays to be shown.
 fn fold(goal: &mut Option<Goal>, record: &Value, live: bool) {
-    if record.get("type").and_then(Value::as_str) != Some("attachment") {
+    if record.str_at("type") != Some("attachment") {
         return;
     }
     let Some(status) = record
         .get("attachment")
-        .filter(|attachment| attachment.get("type").and_then(Value::as_str) == Some("goal_status"))
+        .filter(|attachment| attachment.str_at("type") == Some("goal_status"))
     else {
         return;
     };
     let flag = |field: &str| status.get(field).and_then(Value::as_bool) == Some(true);
-    let Some(objective) = status.get("condition").and_then(Value::as_str) else {
+    let Some(objective) = status.str_at("condition") else {
         return;
     };
-    let reason = status
-        .get("reason")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let reason = status.str_owned("reason");
     if flag("sentinel") {
         *goal = (!flag("met")).then(|| Goal {
             objective: objective.to_owned(),
@@ -146,15 +106,11 @@ fn fold(goal: &mut Option<Goal>, record: &Value, live: bool) {
             } else {
                 GoalStatus::Complete
             },
-            tokens_used: status.get("tokens").and_then(Value::as_u64),
+            tokens_used: status.u64_at("tokens"),
             token_budget: None,
-            time_used_secs: status
-                .get("durationMs")
-                .and_then(Value::as_u64)
-                .map(|ms| ms / 1000),
+            time_used_secs: status.u64_at("durationMs").map(|ms| ms / 1000),
             checks: status
-                .get("iterations")
-                .and_then(Value::as_u64)
+                .u64_at("iterations")
                 .and_then(|count| u32::try_from(count).ok()),
             last_check: reason,
         });
@@ -193,8 +149,6 @@ mod tests {
         std::fs::write(project.join(format!("{session_id}.jsonl")), contents).unwrap();
     }
 
-    /// Recorded from Claude Code 2.1.309: `/goal`, two unmet checks, then a
-    /// met one, each appended while the session runs.
     #[test]
     fn live_records_follow_the_goal_to_completion() {
         let dir = claude_dir();
@@ -232,7 +186,6 @@ mod tests {
         assert_eq!(done.time_used_secs, Some(14));
     }
 
-    /// The CLI drops a met goal when it resumes; so does the reader.
     #[test]
     fn resumed_history_keeps_only_a_goal_still_open() {
         let dir = claude_dir();

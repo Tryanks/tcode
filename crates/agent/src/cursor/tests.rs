@@ -1,7 +1,3 @@
-//! Cursor's dialect fed Cursor's messages as `tests/fixtures/cursor` holds
-//! them (see its `PROVENANCE.md`): the recorded signed-out answers, and shapes
-//! taken from the shipped JavaScript with contents made up.
-
 use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
@@ -11,7 +7,7 @@ use super::{Cursor, Questions};
 use crate::acp_session::{Dialect as _, State};
 use crate::{
     AgentEvent, ItemContent, ItemStatus, LaunchEnv, PlanStepStatus, SessionOptions, ThreadItem,
-    TurnStatus,
+    TurnStatus, assert_ev,
 };
 
 const RECORDED: &str = include_str!("../../tests/fixtures/cursor/recorded_signed_out.jsonl");
@@ -19,35 +15,20 @@ const SOURCE: &str = include_str!("../../tests/fixtures/cursor/source_derived.js
 const SESSION: &str = "4f1b6a52-8e0c-4c1d-9a57-2d3b1e7c9a10";
 
 fn source(name: &str) -> Value {
-    let fixtures: Value = serde_json::from_str(SOURCE).unwrap();
-    let value = fixtures[name].clone();
+    let value = serde_json::from_str::<Value>(SOURCE).unwrap()[name].clone();
     assert!(!value.is_null(), "no source-derived fixture {name}");
     value
 }
 
 fn options() -> SessionOptions {
-    SessionOptions {
-        cwd: std::env::temp_dir(),
-        model: None,
-        resume: None,
-        fork: None,
-        binary_path: Some(PathBuf::from("/opt/cursor/bin/cursor-agent")),
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
-        launch_env: LaunchEnv::default(),
-        extra_args: Vec::new(),
-        acp: None,
-        instructions: None,
-        processes: Default::default(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    }
+    SessionOptions::for_query(
+        std::env::temp_dir(),
+        Some(PathBuf::from("/opt/cursor/bin/cursor-agent")),
+        LaunchEnv::default(),
+        Default::default(),
+    )
 }
 
-/// One live turn: each `session/update` of `session` routed as the ACP
-/// session routes it (one the schema reads to `session_update`, any other
-/// to `notification`), then the prompt answering `end_turn`.
 fn turn(
     cursor: &Cursor,
     state: &mut State,
@@ -58,14 +39,14 @@ fn turn(
         let params = json!({ "sessionId": session, "update": update });
         events.extend(
             match serde_json::from_value::<acp::SessionNotification>(params.clone()) {
-                Ok(notification) => cursor.session_update(state, notification),
+                Ok(n) => cursor.session_update(state, n),
                 Err(_) => cursor.notification(state, "session/update", params),
             },
         );
     }
     let end = cursor.turn_end(
         state,
-        Ok(serde_json::from_value(json!({ "stopReason": "end_turn" })).unwrap()),
+        Ok(serde_json::from_str(r#"{"stopReason":"end_turn"}"#).unwrap()),
     );
     events.extend(state.end_turn("turn-1", end));
     events
@@ -77,34 +58,30 @@ fn own(updates: Value) -> impl Iterator<Item = (String, Value)> {
         .unwrap()
         .clone()
         .into_iter()
-        .map(|update| (SESSION.to_string(), update))
+        .map(|u| (SESSION.into(), u))
 }
 
-fn items(events: &[AgentEvent]) -> Vec<&ThreadItem> {
+fn last_item<'a>(events: &'a [AgentEvent], id: &str) -> &'a ThreadItem {
     events
         .iter()
-        .filter_map(|event| match event {
-            AgentEvent::ItemStarted(item)
-            | AgentEvent::ItemUpdated(item)
-            | AgentEvent::ItemCompleted(item) => Some(item),
+        .rev()
+        .find_map(|e| match e {
+            AgentEvent::ItemStarted(i)
+            | AgentEvent::ItemUpdated(i)
+            | AgentEvent::ItemCompleted(i)
+                if i.id == id =>
+            {
+                Some(i)
+            }
             _ => None,
         })
-        .collect()
-}
-
-/// The last state of each item, by id.
-fn last_item<'a>(events: &'a [AgentEvent], id: &str) -> &'a ThreadItem {
-    items(events)
-        .into_iter()
-        .rev()
-        .find(|item| item.id == id)
         .unwrap_or_else(|| panic!("no item {id} in {events:#?}"))
 }
 
 fn turn_status(events: &[AgentEvent]) -> TurnStatus {
     events
         .iter()
-        .find_map(|event| match event {
+        .find_map(|e| match e {
             AgentEvent::TurnCompleted { status, usage, .. } => {
                 assert_eq!(*usage, None, "Cursor reports no usage");
                 Some(*status)
@@ -114,7 +91,6 @@ fn turn_status(events: &[AgentEvent]) -> TurnStatus {
         .unwrap()
 }
 
-/// `cursor-agent` 2026.10.01-e373342 refusing `session/new` while signed out.
 #[test]
 fn a_signed_out_start_says_how_to_sign_in() {
     let refused: Value = serde_json::from_str(RECORDED.lines().nth(2).unwrap()).unwrap();
@@ -122,15 +98,10 @@ fn a_signed_out_start_says_how_to_sign_in() {
         serde_json::from_value(refused["error"].clone()).unwrap();
     let failure = super::start_failure(&error, "could not start a session");
     assert!(
-        matches!(&failure, crate::AgentError::Provider(message)
-            if message.contains("Cursor is not signed in") && message.contains("cursor-agent login")),
-        "{failure}"
+        matches!(&failure, crate::AgentError::Provider(m) if m.contains("Cursor is not signed in") && m.contains("cursor-agent login"))
     );
 }
 
-/// `cursor-agent acp` runs Cursor's ACP server; `--force` runs its tools
-/// unasked, and the client `_meta` turns on the parameterized model picker
-/// and subagent sessions.
 #[test]
 fn a_session_launches_cursor_s_acp_server() {
     let opts = options();
@@ -149,10 +120,7 @@ fn a_session_launches_cursor_s_acp_server() {
 #[test]
 fn catalog_ids_are_the_model_values_cursor_accepts() {
     let models = super::catalog(&source("list_available_models"));
-    let ids: Vec<_> = models
-        .iter()
-        .map(|model| (model.id.as_str(), model.display_name.as_str()))
-        .collect();
+    let ids: Vec<_> = models.iter().map(|m| (&*m.id, &*m.display_name)).collect();
     assert_eq!(ids, [("composer-1", "Composer 1"), ("gpt-5", "GPT-5")]);
 }
 
@@ -163,49 +131,16 @@ fn tool_results_are_judged_by_their_raw_output_and_cursors_failure_text_fails_th
     let mut state = State::new(crate::ProviderKind::Cursor, opts.cwd.clone());
     let events = turn(&cursor, &mut state, own(source("turn_tools")));
 
-    match &last_item(&events, "call_shell_1").content {
-        ItemContent::CommandExecution {
-            command,
-            input: _,
-            output,
-            exit_code,
-            status,
-        } => {
-            assert_eq!(command, "cargo build");
-            assert_eq!(output, "error[E0425]: cannot find value `x`");
-            assert_eq!(*exit_code, Some(101));
-            assert_eq!(*status, ItemStatus::Failed);
-        }
-        other => panic!("{other:?}"),
-    }
-    match &last_item(&events, "call_edit_1").content {
-        ItemContent::FileChange {
-            changes, status, ..
-        } => {
-            assert_eq!(*status, ItemStatus::Completed);
-            assert_eq!(changes[0].path, "src/lib.rs");
-        }
-        other => panic!("{other:?}"),
-    }
-    // An MCP call is the server's tool, its input the tool's arguments.
-    match &last_item(&events, "call_mcp_1").content {
+    assert_ev!(&last_item(&events, "call_shell_1").content, ItemContent::CommandExecution { command, output, exit_code: Some(101), status: ItemStatus::Failed, .. } if command == "cargo build" && output == "error[E0425]: cannot find value `x`");
+    assert_ev!(&last_item(&events, "call_edit_1").content, ItemContent::FileChange { changes, status: ItemStatus::Completed, .. } if changes[0].path == "src/lib.rs");
+    assert_ev!(&last_item(&events, "call_mcp_1").content, ItemContent::ToolCall { name, input, status: ItemStatus::Declined, .. } if name == "github/create_issue" && *input == json!({"title": "Build broke"}));
+    assert_ev!(
+        &last_item(&events, "call_grep_1").content,
         ItemContent::ToolCall {
-            name,
-            input,
-            status,
+            status: ItemStatus::Completed,
             ..
-        } => {
-            assert_eq!(name, "github/create_issue");
-            assert_eq!(input, &json!({"title": "Build broke"}));
-            assert_eq!(*status, ItemStatus::Declined);
         }
-        other => panic!("{other:?}"),
-    }
-    match &last_item(&events, "call_grep_1").content {
-        ItemContent::ToolCall { status, .. } => assert_eq!(*status, ItemStatus::Completed),
-        other => panic!("{other:?}"),
-    }
-    // Prose that mentions an error is the model's, not a failed run.
+    );
     assert_eq!(turn_status(&events), TurnStatus::Completed);
 
     let events = turn(
@@ -219,7 +154,7 @@ fn tool_results_are_judged_by_their_raw_output_and_cursors_failure_text_fails_th
     assert_eq!(turn_status(&events), TurnStatus::Failed);
     let text: String = events
         .iter()
-        .filter_map(|event| match event {
+        .filter_map(|e| match e {
             AgentEvent::ItemCompleted(ThreadItem {
                 content: ItemContent::AssistantMessage { text, .. },
                 ..
@@ -231,12 +166,7 @@ fn tool_results_are_judged_by_their_raw_output_and_cursors_failure_text_fails_th
         text,
         "Retrying.\n\nError: ConnectError: [unavailable] upstream connect error"
     );
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, AgentEvent::Error { .. })),
-        "the failure is already in the transcript: {events:#?}"
-    );
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Error { .. })));
 }
 
 #[test]
@@ -245,17 +175,12 @@ fn questions_and_todos_are_answered_in_cursors_nested_shapes() {
     let asked: Vec<_> = questions
         .canonical()
         .into_iter()
-        .map(|question| {
-            let labels: Vec<_> = question
-                .options
-                .into_iter()
-                .map(|option| option.label)
-                .collect();
+        .map(|q| {
             (
-                question.id,
-                question.question,
-                labels,
-                question.multi_select,
+                q.id,
+                q.question,
+                q.options.into_iter().map(|o| o.label).collect::<Vec<_>>(),
+                q.multi_select,
             )
         })
         .collect();
@@ -263,40 +188,30 @@ fn questions_and_todos_are_answered_in_cursors_nested_shapes() {
         asked,
         [
             (
-                "db".to_string(),
-                "Which database?".to_string(),
-                vec!["Postgres".to_string(), "SQLite".to_string()],
+                "db".into(),
+                "Which database?".into(),
+                vec!["Postgres".into(), "SQLite".into()],
                 false
             ),
             (
-                "extras".to_string(),
-                "Which extras?".to_string(),
-                vec![
-                    "Cache".to_string(),
-                    "Queue".to_string(),
-                    "Search".to_string()
-                ],
+                "extras".into(),
+                "Which extras?".into(),
+                vec!["Cache".into(), "Queue".into(), "Search".into()],
                 true
             ),
         ]
     );
-    let mut answers = Map::new();
-    answers.insert("db".into(), json!("Postgres"));
-    answers.insert("extras".into(), json!(["Cache", "Search"]));
+    let answers = Map::from_iter([
+        ("db".into(), json!("Postgres")),
+        ("extras".into(), json!(["Cache", "Search"])),
+    ]);
     assert_eq!(
         questions.reply(Some(answers)),
         (
-            json!({ "outcome": {
-                "outcome": "answered",
-                "answers": [
-                    { "questionId": "db", "selectedOptionIds": ["pg"] },
-                    { "questionId": "extras", "selectedOptionIds": ["cache", "search"] },
-                ],
-            } }),
+            serde_json::from_str::<Value>(r#"{"outcome":{"outcome":"answered","answers":[{"questionId":"db","selectedOptionIds":["pg"]},{"questionId":"extras","selectedOptionIds":["cache","search"]}]}}"#).unwrap(),
             Vec::new()
         )
     );
-    // An interrupt or a shutdown answers a pending question cancelled.
     assert_eq!(
         questions.reply(None),
         (json!({ "outcome": { "outcome": "cancelled" } }), Vec::new())
@@ -307,15 +222,14 @@ fn questions_and_todos_are_answered_in_cursors_nested_shapes() {
     let plan: Vec<_> = cursor
         .update_todos(&source("update_todos_merge"))
         .into_iter()
-        .map(|step| (step.step, step.status))
+        .map(|s| (s.step, s.status))
         .collect();
     assert_eq!(
         plan,
         [
-            ("Add the migration".to_string(), PlanStepStatus::Completed),
-            ("Wire the repository".to_string(), PlanStepStatus::Pending),
-        ],
-        "a merge updates by id and a cancelled todo leaves the plan"
+            ("Add the migration".into(), PlanStepStatus::Completed),
+            ("Wire the repository".into(), PlanStepStatus::Pending)
+        ]
     );
 }
 
@@ -324,16 +238,15 @@ fn subagent_sessions_become_subagent_items_with_their_own_activity() {
     let opts = options();
     let cursor = Cursor::new(&opts);
     let mut state = State::new(crate::ProviderKind::Cursor, opts.cwd.clone());
-    let notifications = source("subagent_turn").as_array().unwrap().clone();
     let events = turn(
         &cursor,
         &mut state,
-        notifications.into_iter().map(|notification| {
-            (
-                notification["sessionId"].as_str().unwrap().to_string(),
-                notification["update"].clone(),
-            )
-        }),
+        source("subagent_turn")
+            .as_array()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .map(|n| (n["sessionId"].as_str().unwrap().into(), n["update"].clone())),
     );
 
     let child = "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4";
@@ -341,9 +254,9 @@ fn subagent_sessions_become_subagent_items_with_their_own_activity() {
     let mut children = Vec::new();
     for event in &events {
         match event {
-            AgentEvent::ItemStarted(item)
-            | AgentEvent::ItemUpdated(item)
-            | AgentEvent::ItemCompleted(item) => match (&item.content, &item.parent_item_id) {
+            AgentEvent::ItemStarted(i)
+            | AgentEvent::ItemUpdated(i)
+            | AgentEvent::ItemCompleted(i) => match (&i.content, &i.parent_item_id) {
                 (
                     ItemContent::Subagent {
                         agent_type,
@@ -354,58 +267,41 @@ fn subagent_sessions_become_subagent_items_with_their_own_activity() {
                     },
                     None,
                 ) => {
-                    assert_eq!(item.id, "call_task_1");
                     assert_eq!(
-                        (agent_type.as_str(), description.as_str()),
-                        ("explore", "Survey the schema")
+                        (&*i.id, &**agent_type, &**description),
+                        ("call_task_1", "explore", "Survey the schema")
                     );
                     subagent.push((*status, model.clone()));
                 }
                 (content, Some(parent)) => {
                     assert_eq!(parent, "call_task_1");
-                    children.push((item.id.clone(), content.clone()));
+                    children.push((i.id.clone(), content.clone()));
                 }
-                (content, None) => assert!(
-                    matches!(content, ItemContent::AssistantMessage { text, .. } if text == "The schema has one table."),
-                    "only the parent's own text stays in the parent: {content:?}"
-                ),
+                (content, None) => {
+                    assert_ev!(content, ItemContent::AssistantMessage { text, .. } if text == "The schema has one table.")
+                }
             },
-            AgentEvent::Delta { item_id, .. } => {
-                assert!(
-                    !item_id.starts_with(child),
-                    "a subagent's stream stays inside it"
-                )
-            }
+            AgentEvent::Delta { item_id, .. } => assert!(!item_id.starts_with(child)),
             _ => {}
         }
     }
-    assert_eq!(
-        subagent.first(),
-        Some(&(ItemStatus::InProgress, None)),
-        "{subagent:?}"
-    );
+    assert_eq!(subagent.first(), Some(&(ItemStatus::InProgress, None)));
     assert_eq!(
         subagent.last(),
-        Some(&(ItemStatus::Completed, Some("composer-1".to_string()))),
-        "{subagent:?}"
+        Some(&(ItemStatus::Completed, Some("composer-1".into())))
     );
     let texts: Vec<_> = children
         .iter()
-        .filter_map(|(_, content)| match content {
+        .filter_map(|(_, c)| match c {
             ItemContent::AssistantMessage { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect();
     assert_eq!(texts, ["Looking at the migrations.", "One table: users."]);
-    assert!(
-        children.iter().any(|(id, content)| id == &format!("{child}/call_shell_1")
-            && matches!(content, ItemContent::CommandExecution { output, status: ItemStatus::Completed, .. } if output == "0001_init.sql\n")),
-        "{children:#?}"
-    );
+    assert!(children.iter().any(|(id, c)| id == &format!("{child}/call_shell_1") && matches!(c, ItemContent::CommandExecution { output, status: ItemStatus::Completed, .. } if output == "0001_init.sql\n")));
     assert!(
         children
             .iter()
-            .all(|(id, _)| id.starts_with(&format!("{child}/"))),
-        "{children:#?}"
+            .all(|(id, _)| id.starts_with(&format!("{child}/")))
     );
 }

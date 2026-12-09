@@ -2,22 +2,16 @@ use super::*;
 
 impl Actor {
     pub(super) async fn handle_subagent_activity(&mut self, activity: &Value) {
-        let Some(activity_id) = activity.get("id").and_then(Value::as_str) else {
+        let Some(activity_id) = activity.str_at("id") else {
             return;
         };
-        let Some(thread_id) = activity.get("agentThreadId").and_then(Value::as_str) else {
+        let Some(thread_id) = activity.str_at("agentThreadId") else {
             return;
         };
-        // Codex 0.154 also reports the root thread's own activity (`agentPath`
-        // "/root"); that is not a child and would otherwise become a capsule
-        // that never completes.
         if thread_id == self.thread_id {
             return;
         }
-        let kind = activity
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("started");
+        let kind = activity.str_at("kind").unwrap_or("started");
         let dedupe_key = format!("{activity_id}\0{thread_id}\0{kind}");
         if !self.seen_subagent_activities.insert(dedupe_key) {
             return;
@@ -33,10 +27,7 @@ impl Actor {
                 .or_insert_with(|| format!("codex-subagent:{thread_id}"))
                 .clone()
         };
-        let path = activity
-            .get("agentPath")
-            .and_then(Value::as_str)
-            .unwrap_or("subagent");
+        let path = activity.str_at("agentPath").unwrap_or("subagent");
         let spawn_input = self
             .items
             .get(&parent_id)
@@ -49,14 +40,11 @@ impl Actor {
             .map(|input| {
                 (
                     input
-                        .get("agent_type")
-                        .and_then(Value::as_str)
+                        .str_at("agent_type")
                         .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("subagent"))
                         .to_owned(),
                     input
-                        .get("description")
-                        .or_else(|| input.get("prompt"))
-                        .and_then(Value::as_str)
+                        .first_str(&["description", "prompt"])
                         .unwrap_or(path)
                         .to_owned(),
                 )
@@ -67,17 +55,12 @@ impl Actor {
                     path.to_owned(),
                 )
             });
-        // Activity notifications can arrive without a spawn ToolCall. Missing
-        // arguments do not establish inheritance; read the child's own metadata.
-        let override_str = |key: &str| {
-            spawn_input
-                .and_then(|input| input.get(key))
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-        };
-        let model = override_str("model");
-        let effort = override_str("reasoning_effort").or_else(|| override_str("reasoningEffort"));
+        let model = spawn_input.and_then(|input| input.non_empty_owned("model"));
+        let effort = spawn_input.and_then(|input| {
+            input
+                .non_empty_owned("reasoning_effort")
+                .or_else(|| input.non_empty_owned("reasoningEffort"))
+        });
         let needs_metadata = !self.subagents.contains_key(&parent_id);
         let subagent = self
             .subagents
@@ -92,8 +75,6 @@ impl Actor {
         let status = match kind {
             "completed" => ItemStatus::Completed,
             "interrupted" => ItemStatus::Interrupted,
-            // Messaging a finished child does not start another turn; only a
-            // started activity establishes that it owns work again.
             "interacted" => self
                 .items
                 .get(&parent_id)
@@ -101,10 +82,9 @@ impl Actor {
                 .unwrap_or(ItemStatus::InProgress),
             _ => ItemStatus::InProgress,
         };
-        let parent = ThreadItem {
-            id: parent_id.clone(),
-            parent_item_id: None,
-            content: ItemContent::Subagent {
+        let parent = ThreadItem::new(
+            parent_id.clone(),
+            ItemContent::Subagent {
                 agent_type: subagent.agent_type.clone(),
                 description: subagent.description.clone(),
                 status,
@@ -112,7 +92,7 @@ impl Actor {
                 model: subagent.model.clone(),
                 effort: subagent.effort.clone(),
             },
-        };
+        );
         self.items.insert(parent_id.clone(), parent.clone());
         let parent_event = if status == ItemStatus::InProgress {
             AgentEvent::ItemUpdated(parent)
@@ -135,14 +115,8 @@ impl Actor {
         let Some(subagent) = self.subagents.get_mut(parent_id) else {
             return;
         };
-        subagent.model = thread
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        subagent.effort = thread
-            .get("reasoningEffort")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        subagent.model = thread.str_owned("model");
+        subagent.effort = thread.str_owned("reasoningEffort");
         let Some(parent) = self.items.get_mut(parent_id) else {
             return;
         };
@@ -151,17 +125,11 @@ impl Actor {
         };
         model.clone_from(&subagent.model);
         effort.clone_from(&subagent.effort);
-        // A metadata reply can follow completion. Update the label without
-        // reopening the child or replacing its terminal status and summary.
         self.events
             .emit(AgentEvent::ItemUpdated(parent.clone()))
             .await;
     }
 
-    /// Deliver `request_user_input_async` answers into the running turn. The
-    /// model reads them like any steer, so the reply is a `turn/steer` whose
-    /// text is Codex's own question-reply envelope; the timeline shows the
-    /// same plain rendering the Codex TUI uses for that envelope.
     pub(super) async fn steer_async_question_reply(
         &mut self,
         request_id: &str,
@@ -173,9 +141,7 @@ impl Actor {
         };
         let Some(turn_id) = self.active_turn.clone() else {
             self.events
-                .emit(AgentEvent::Warning {
-                    message: "cannot answer: the Codex turn that asked has ended".into(),
-                })
+                .warn("cannot answer: the Codex turn that asked has ended")
                 .await;
             return Ok(());
         };
@@ -202,16 +168,11 @@ impl Actor {
         )
     }
 
-    /// A completed `agentMessage` carrying `questions` is the
-    /// `request_user_input_async` tool's output: the message text already
-    /// lists the questions, and the turn keeps running. Open questions of the
-    /// turn accumulate under one request so a later ask does not hide an
-    /// earlier unanswered one.
     pub(super) async fn request_async_questions(&mut self, item: &Value) {
-        if item.get("type").and_then(Value::as_str) != Some("agentMessage") {
+        if item.str_at("type") != Some("agentMessage") {
             return;
         }
-        let Some(message_id) = item.get("id").and_then(Value::as_str) else {
+        let Some(message_id) = item.str_at("id") else {
             return;
         };
         let questions = parse_codex_async_questions(message_id, item);

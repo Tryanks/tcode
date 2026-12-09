@@ -1,13 +1,6 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Panes
-// ---------------------------------------------------------------------------
-
 impl AppShell {
-    /// The keyboard has nowhere left to be, or a thread was opened without
-    /// naming a pane: it goes to the current pane, into its composer as soon
-    /// as that is drawn. A route without the conversation keeps out of it.
     pub(super) fn return_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.window_state.read(cx);
         let page = !state.compact || state.destination() == Destination::Thread;
@@ -26,8 +19,6 @@ impl AppShell {
         }
     }
 
-    /// The pane a window-level command acts on.
-    /// The pane commands `pane` offers now; none in the compact layout.
     pub(super) fn pane_controls(
         &self,
         pane: &Entity<ThreadPanel>,
@@ -45,8 +36,6 @@ impl AppShell {
             .is_some_and(|group| group.read(cx).is_closable(cx));
         let zoomed = column.zoom.is_zoomed();
         let split = |placement| self.split_allowed(pane, placement, window, cx);
-        // The panes beneath a zoomed one, or one on its way back to its slot,
-        // are covered, so it has no neighbours.
         let covered = column.zoom.pane().is_some();
         let neighbours =
             Side::ALL.map(|side| !covered && self.neighbour_of(pane, side, cx).is_some());
@@ -66,9 +55,6 @@ impl AppShell {
         Some(self.column.as_ref()?.current_pane.clone())
     }
 
-    /// Route files dropped through [`ClientHost::dropped_files`] to the visible
-    /// thread pane at `dropped.position`, ignoring drops while a modal surface
-    /// or non-chat route is in front.
     pub(super) fn on_dropped_files(
         &mut self,
         dropped: tcode_client::host::DroppedFiles,
@@ -132,13 +118,10 @@ impl AppShell {
         }
     }
 
-    /// The thread of the pane last in use: the compact page's, and what the
-    /// window as a whole is about.
     pub(super) fn page_thread(&self, cx: &App) -> Option<ThreadKey> {
         self.column.as_ref()?.page().read(cx).thread(cx)
     }
 
-    /// The pane showing `thread`.
     pub(super) fn pane_showing(&self, thread: &ThreadKey, cx: &App) -> Option<Entity<ThreadPanel>> {
         self.column
             .as_ref()?
@@ -147,8 +130,6 @@ impl AppShell {
             .find(|pane| pane.read(cx).thread(cx).as_ref() == Some(thread))
     }
 
-    /// A pane over `host` on `placement`'s side of `from`, with the keyboard
-    /// and waiting for a thread.
     pub(super) fn add_pane(
         &mut self,
         from: &Entity<ThreadPanel>,
@@ -169,9 +150,6 @@ impl AppShell {
         self.column.as_mut()?.zoom.zoom_out();
         let before = self.glide_before_edit(window, cx);
         area.update(cx, |area, cx| {
-            // `DockArea::split_at` splits only a panel the area already
-            // holds, and base has no other way to register one: the pane
-            // joins the area, then moves beside `node`.
             area.add_panel(pane.clone(), DockPlacement::Center, None, window, cx);
             area.move_panel(
                 PanelId::from(pane.entity_id()),
@@ -191,8 +169,6 @@ impl AppShell {
         Some(pane)
     }
 
-    /// Split `from`: the new pane shows a fresh draft on `from`'s host, in
-    /// the same project, and the thread split from stays open.
     pub(super) fn split_pane(
         &mut self,
         from: &Entity<ThreadPanel>,
@@ -213,10 +189,6 @@ impl AppShell {
         });
     }
 
-    /// Show `thread` in a pane of its own, on the first of `placements`
-    /// beside `from` that the column has room for; the pane already showing
-    /// it takes the keyboard instead. False when no pane shows it: there was no
-    /// room, or the layout has no panes.
     pub(super) fn open_in_new_pane(
         &mut self,
         thread: ThreadKey,
@@ -244,8 +216,6 @@ impl AppShell {
         added.is_some()
     }
 
-    /// A thread dragged from the threads list landed on a pane: an edge opens
-    /// it in a new pane there, the pane itself shows it in place of its own.
     pub(super) fn drop_thread(
         &mut self,
         thread: ThreadKey,
@@ -263,8 +233,6 @@ impl AppShell {
         }) else {
             return;
         };
-        // The thread's ghost goes into the drop's placeholder, which shows
-        // where the thread opens.
         let into = column.drop_landing.take();
         match target.placement() {
             Some(placement) => {
@@ -282,9 +250,6 @@ impl AppShell {
         }
     }
 
-    /// Where a thread dragged over the column would land, in window
-    /// coordinates: the part of the hovered pane the dock's drop names, if it
-    /// lands.
     pub(super) fn drop_target(&self, window: &Window, cx: &App) -> Option<gpui::Bounds<Pixels>> {
         self.column.as_ref()?.panes(cx).iter().find_map(|pane| {
             let indicator = pane
@@ -299,9 +264,6 @@ impl AppShell {
         })
     }
 
-    /// Whether a thread dragged over the pane painted at `bounds` would land:
-    /// one a pane already shows only takes the focus, and an edge needs room
-    /// to split.
     pub(super) fn drop_lands(
         &self,
         bounds: gpui::Bounds<Pixels>,
@@ -315,8 +277,6 @@ impl AppShell {
         let Some(thread) = self.sidebar.read(cx).dragged_session() else {
             return false;
         };
-        // The panes beneath a zoomed one are covered, and it is in no tab
-        // group to drop on.
         if column.zoom.pane().is_some() || self.pane_showing(thread, cx).is_some() {
             return false;
         }
@@ -329,9 +289,6 @@ impl AppShell {
             })
     }
 
-    /// Close `pane`; its thread closes and stays in the threads list. The
-    /// keyboard moves to a neighbour at once and the pane glides shut. The
-    /// last pane stays.
     pub(super) fn close_pane(
         &mut self,
         pane: &Entity<ThreadPanel>,
@@ -344,10 +301,6 @@ impl AppShell {
         self.close_pane_into(
             pane,
             |panes, at| {
-                // Base hands the keyboard on only when it removes the group,
-                // which the glide puts off; this is the order it would pick in:
-                // the panes after this one in the layout, then those before it,
-                // nearest first.
                 panes[at + 1..]
                     .first()
                     .or_else(|| panes[..at].last())
@@ -358,10 +311,6 @@ impl AppShell {
         );
     }
 
-    /// Close `pane` as [`Self::close_pane`] does, handing the keyboard to the
-    /// pane `next` picks from the layout's panes and `pane`'s place among
-    /// them. False where `pane` cannot close: it is the last one, or its
-    /// group will not close.
     pub(super) fn close_pane_into(
         &mut self,
         pane: &Entity<ThreadPanel>,
@@ -390,8 +339,6 @@ impl AppShell {
         true
     }
 
-    /// Start `pane` leaving the column: it turns inert and its slot glides
-    /// shut, after which [`Self::remove_closed`] takes it out.
     pub(super) fn glide_out(&mut self, pane: &Entity<ThreadPanel>, cx: &mut Context<Self>) {
         pane.update(cx, |pane, cx| pane.set_closing(cx));
         let Some(column) = self.column.as_mut() else {
@@ -407,8 +354,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Take out the closing panes whose split has stopped gliding, closing
-    /// the threads they showed unless a pane shows them again by now.
     pub(super) fn remove_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(column) = self.column.as_ref() else {
             return;
@@ -431,9 +376,6 @@ impl AppShell {
         }
     }
 
-    /// Before an edit that adds panes: hand the dock the sizes the glides are
-    /// heading for, which is what it divides, and note the layout the new
-    /// panes glide out of.
     pub(super) fn glide_before_edit(
         &self,
         window: &mut Window,
@@ -458,7 +400,6 @@ impl AppShell {
         Some(before)
     }
 
-    /// After an edit that added panes: glide them in out of `before`.
     pub(super) fn glide_after_edit(
         &mut self,
         before: Option<crate::panes::Before>,
@@ -478,14 +419,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// This frame of the column's glides: each gliding split's sizes go to
-    /// the dock, each pane's content is held at the size its slot glides
-    /// toward, and the closing panes whose split has landed are taken out
-    /// before the dock draws them. A split's handle under the pointer stops
-    /// that split's glide where it is, and the compact layout, which draws no
-    /// panes, lands them. A window that jumped to another size since the
-    /// last frame glides the seams there (see [`crate::panes::Glides::resize`]);
-    /// one whose edge is dragged is followed at once.
     pub(super) fn glide_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let compact = self.compact(cx);
         let column_shown = !compact && self.window_state.read(cx).route() == Route::Chat;
@@ -520,8 +453,6 @@ impl AppShell {
         let Some(tree) = tree else {
             return;
         };
-        // The column takes what the window gained or lost; it is laid out
-        // at its new size only later in this frame.
         if let Some((wider, taller)) = jumped
             && size.width > px(0.)
         {
@@ -565,8 +496,6 @@ impl AppShell {
         }
     }
 
-    /// Share the split whose handle is at `at`, along `axis`, evenly among
-    /// its slots, which is how the column divides before any drag.
     pub(super) fn even_split(
         &mut self,
         axis: gpui::Axis,
@@ -607,8 +536,6 @@ impl AppShell {
         });
     }
 
-    /// Land every glide at once and take out the panes closing, for an edit
-    /// that does not divide what they leave: a zoom, a layout put in.
     pub(super) fn land_glides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(column) = self.column.as_mut() else {
             return;
@@ -637,9 +564,6 @@ impl AppShell {
         self.remove_closed(window, cx);
     }
 
-    /// Zoom the acting pane over the column (see [`crate::panes::Zoom`]), or
-    /// turn the zoomed one back into its slot from where it is; running
-    /// glides land first.
     pub(super) fn toggle_zoom(
         &mut self,
         pane: Entity<ThreadPanel>,
@@ -669,9 +593,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// This frame of the zoom. A zoomed pane that left the column, or is the
-    /// only one left in it, is back in its slot at once, and the compact
-    /// layout, which draws no panes, zooms none.
     pub(super) fn zoom_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let compact = self.compact(cx);
         let Some(column) = self.column.as_mut() else {
@@ -687,11 +608,6 @@ impl AppShell {
         column.zoom.sample(window, cx);
     }
 
-    /// The chat column: the dock of panes on the reading surface, faded
-    /// while a layout goes in, under the pane zoomed over it. The panes
-    /// fading out to be replaced take no pointer. The column runs along the
-    /// window's top, bottom and right, and its left once the sidebar is
-    /// collapsed; the zoomed pane covers the dock, not the seam around it.
     pub(super) fn render_chat_column(
         &self,
         collapsed: bool,
@@ -720,24 +636,13 @@ impl AppShell {
             surface.opacity(opacity)
         })
         .child(
-            div()
+            kids!(div()
                 .relative()
-                .size_full()
-                .child(column.thread_panes.clone())
-                .children(column.zoom.render(area, cx))
-                .when(column.layout_swap.leaving(), |panes| {
-                    panes.child(crate::motion::shield())
-                }),
+                .size_full(), column.thread_panes.clone(), ..column.zoom.render(area, cx), if column.layout_swap.leaving() => crate::motion::shield()),
         )
         .into_any_element()
     }
 
-    /// Spatial moves go to the nearest pane painted on that side; Next and
-    /// Previous follow the layout's order and wrap. While a pane is drawn
-    /// over the column the others are covered, so nothing moves.
-    ///
-    /// Written here because gpui-base's dock has no keyboard navigation
-    /// between groups; it goes once the dock offers one.
     pub(super) fn focus_pane(
         &mut self,
         direction: FocusPane,
@@ -772,7 +677,6 @@ impl AppShell {
         }
     }
 
-    /// The pane nearest `pane` on `side`, as they were last painted.
     pub(super) fn neighbour_of(
         &self,
         pane: &Entity<ThreadPanel>,
@@ -785,8 +689,6 @@ impl AppShell {
         crate::panes::neighbour(bounds[at], &bounds, side).map(|ix| panes[ix].clone())
     }
 
-    /// Close every pane but `pane`, as [`Self::close_pane`] closes one: each
-    /// glides shut and its thread closes once it is taken out.
     pub(super) fn close_other_panes(
         &mut self,
         pane: Entity<ThreadPanel>,
@@ -809,14 +711,6 @@ impl AppShell {
         self.pane_entered(pane, cx);
     }
 
-    /// `from` and its neighbour on `side` exchange their conversations, each with its own composer, scroll and expanded rows,
-    /// so a half-written message stays with its thread, and, of different
-    /// hosts, their drawers; the panes and their slots stay where they are. The keyboard stays in `from`, or with
-    /// `follow` goes with its thread to the neighbour.
-    /// Neither conversation closes. Each conversation shown travels from
-    /// where it was drawn into its new pane (see
-    /// [`ThreadPanel::replace_chat`]); a waiting pane's has nothing shown to
-    /// carry.
     pub(super) fn swap_pane(
         &mut self,
         from: Entity<ThreadPanel>,
@@ -853,7 +747,6 @@ impl AppShell {
         self.pane_entered(keeper, cx);
     }
 
-    /// What a pane command does to `pane`.
     pub(super) fn run_on_pane(
         &mut self,
         pane: Entity<ThreadPanel>,
@@ -867,8 +760,6 @@ impl AppShell {
             PaneCommand::CloseOthers => self.close_other_panes(pane, window, cx),
             PaneCommand::Zoom => self.toggle_zoom(pane, window, cx),
             PaneCommand::Swap(side) => self.swap_pane(pane, side, false, window, cx),
-            // `pane`'s thread trades places with its neighbour's and the
-            // keyboard goes with it. A pane waiting for a thread has none.
             PaneCommand::Move(side) if pane.read(cx).session_id().is_some() => {
                 self.swap_pane(pane, side, true, window, cx)
             }
@@ -876,7 +767,6 @@ impl AppShell {
         }
     }
 
-    /// The thread the pane `panel` shows.
     pub(super) fn panel_thread(&self, panel: PanelId, cx: &App) -> Option<ThreadKey> {
         self.column
             .as_ref()?
@@ -890,11 +780,6 @@ impl AppShell {
             .thread(cx)
     }
 
-    /// The narrowest the chat column can be laid out as `tree`, whose panels
-    /// show the threads `thread_of` names: its panes' headers at their
-    /// narrowest, side by side, and never narrower than a pane alone. Only
-    /// the pane in the column's top-left corner clears the traffic lights
-    /// over a collapsed sidebar.
     pub(super) fn column_min_width(
         &self,
         tree: &gpui_base::dock::PaneTree,
@@ -931,8 +816,6 @@ impl AppShell {
             .max(CHAT_MIN_WIDTH)
     }
 
-    /// Whether `pane` may split along `placement`: below the cap, and with
-    /// the column's minimum after the split still fitting beside the sidebar.
     pub(super) fn split_allowed(
         &self,
         pane: &Entity<ThreadPanel>,
@@ -949,8 +832,6 @@ impl AppShell {
         let Some(mut tree) = column.final_layout(cx) else {
             return false;
         };
-        // From the tree rather than the pane's group: the drop indicator asks
-        // while the group is rendering.
         let Some(node) = tree.find_panel_node(PanelId::from(pane.entity_id())) else {
             return false;
         };
@@ -958,8 +839,6 @@ impl AppShell {
         self.column_fits(&tree, &|panel| self.panel_thread(panel, cx), window, cx)
     }
 
-    /// Whether `tree`'s minimum width, its panels showing the threads
-    /// `thread_of` names, fits beside the sidebar.
     pub(super) fn column_fits(
         &self,
         tree: &gpui_base::dock::PaneTree,
@@ -980,8 +859,6 @@ impl AppShell {
             <= window.viewport_size().width - sidebar
     }
 
-    /// The current thread's agents not yet settled, newest first: what
-    /// [`PaneLayout::SpreadAgents`] puts beside it.
     pub(super) fn spread_agents(&self, cx: &App) -> Option<Vec<String>> {
         let current_pane = &self.column.as_ref()?.current_pane;
         let parent = current_pane.read(cx).session_id()?;
@@ -999,10 +876,6 @@ impl AppShell {
         Some(agents.into_iter().map(|meta| meta.id.clone()).collect())
     }
 
-    /// `layout` as the panes there would fill it: its tree, and what fills
-    /// each of the tree's panels. `None` where the column has no room for it,
-    /// or it has nothing to show: a single pane alone, a thread without
-    /// agents.
     pub(super) fn plan_layout(
         &self,
         layout: PaneLayout,
@@ -1065,8 +938,6 @@ impl AppShell {
                 tree.split(node, id, placement, None);
                 ids.push(id);
             }
-            // Every split opens right of or below its pane, so the last
-            // input leads the tree's order.
             let slots: Vec<_> = tree.panels().zip(fills.iter().cloned()).collect();
             let thread_of = |panel: PanelId| match slots.iter().find(|(id, _)| *id == panel)? {
                 (_, Slot::Pane(pane)) => pane.read(cx).thread(cx),
@@ -1078,11 +949,6 @@ impl AppShell {
         })
     }
 
-    /// Choose `layout` for the column. It goes in as a layout swap (see
-    /// [`crate::panes::LayoutSwap`]): the column fades out, the layout is put
-    /// in at the bottom of the fade and the column fades back in. A layout that
-    /// would leave every pane where it is drawn, none zoomed, changes
-    /// nothing. The current pane keeps the keyboard.
     pub(super) fn apply_layout(
         &mut self,
         layout: PaneLayout,
@@ -1093,17 +959,16 @@ impl AppShell {
             return;
         };
         if layout == PaneLayout::SpreadAgents {
-            // The current thread takes one pane.
             let left_out = self.spread_agents(cx).map_or(0, |agents| {
                 agents.len().saturating_sub(crate::panes::MAX_PANES - 1)
             });
             if left_out > 0 {
-                window.push_notification(
-                    Notification::info(if left_out == 1 {
-                        crate::tr!("panes.spread_agents_left_out_one").into_owned()
+                window.notify_info(
+                    if left_out == 1 {
+                        crate::tr_s!("panes.spread_agents_left_out_one")
                     } else {
-                        crate::tr!("panes.spread_agents_left_out", count = left_out).into_owned()
-                    }),
+                        crate::tr_s!("panes.spread_agents_left_out", count = left_out)
+                    },
                     cx,
                 );
             }
@@ -1121,8 +986,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// This frame of a layout swap: the layout goes in at the bottom of the
-    /// fade. The compact layout draws no panes, so a swap stops there.
     pub(super) fn swap_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let compact = self.compact(cx);
         let Some(column) = self.column.as_mut() else {
@@ -1137,9 +1000,6 @@ impl AppShell {
         }
     }
 
-    /// Whether `plan` would leave every pane where the dock lays it out:
-    /// nothing gliding or closing, and the same panes in the same splits at
-    /// the same shares.
     pub(super) fn layout_unchanged(
         &self,
         (tree, slots): &(gpui_base::dock::PaneTree, Vec<(PanelId, Slot)>),
@@ -1172,9 +1032,6 @@ impl AppShell {
         )
     }
 
-    /// Put `layout` in at once, as the panes are now: running glides land,
-    /// the zoomed pane is back in its slot, and the panes the layout leaves
-    /// out close with their threads; the current pane keeps the keyboard.
     pub(super) fn install_layout(
         &mut self,
         layout: PaneLayout,
@@ -1242,21 +1099,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Tell each pane whether it shares the column and how a zoom leaves it,
-    /// and its conversation which window edges its header runs along and
-    /// whether its header holds the pane's close button. The layout's tree
-    /// decides the first and the last, so they hold from the frame a split
-    /// lands; a pane drawn over the column is laid out as the whole column.
-    ///
-    /// The close button's fade is sampled here, keyed by the pane, rather
-    /// than in the header: a split re-parents the pane's group in its frame,
-    /// which would restart any keyed state in the header (see
-    /// `panes::ThreadPanes`), so the button would snap in.
-    ///
-    /// Each view is updated only when what it is handed differs from what it
-    /// holds: in gpui-fast an update while the window draws counts as a change
-    /// to every view that read the entity, so handing a view what it already
-    /// holds would draw all of them again next frame.
     pub(super) fn sync_panes(&mut self, window: &mut Window, cx: &mut App) {
         let Some(column) = self.column.as_ref() else {
             return;
@@ -1287,8 +1129,6 @@ impl AppShell {
             })
             .collect();
         let among_others = edges.len() > 1;
-        // With panes of several hosts, each header names its own: the host
-        // a pane's commands go to is no longer the one beside it.
         let several = edges
             .iter()
             .any(|(pane, _)| pane.read(cx).store() != column.current_pane.read(cx).store());
@@ -1298,7 +1138,6 @@ impl AppShell {
             let close = crate::motion::shown(
                 gpui::ElementId::NamedInteger("pane-close".into(), pane.entity_id().as_u64()),
                 (among_others && !compact).then(|| pane.downgrade()),
-                SHOW,
                 window,
                 cx,
             );
@@ -1353,10 +1192,6 @@ impl AppShell {
         SessionsSidebar::set_shown(&self.sidebar, shown, cx);
     }
 
-    /// What the threads list marks: nothing on a phone, nor on a route
-    /// without the chat column, and of a zoomed column only the zoomed pane,
-    /// the others being covered.
-    /// `tree` is the column's layout without the panes closing.
     pub(super) fn shown_threads(
         &self,
         tree: Option<&gpui_base::dock::PaneTree>,

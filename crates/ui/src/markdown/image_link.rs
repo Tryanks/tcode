@@ -1,22 +1,15 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
-use gpui::{App, Div, Entity, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use gpui::Div;
 
-use crate::{
-    icon::Icon,
-    material::{Bar, bar_height},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::button::Button,
-};
+use crate::material::{Bar, bar_height};
 
 use super::{
     MarkdownState,
     nodes::{InlineNode, LinkMark},
 };
 
-/// Image links are recognized by their destination, without probing the client's files.
 pub(super) fn for_node(node: &InlineNode) -> Option<&LinkMark> {
     node.marks.iter().find_map(|(range, mark)| {
         let link = mark.link.as_ref()?;
@@ -59,18 +52,12 @@ pub(super) fn badge(
         )
         .aria_label(label.clone())
         .tooltip(url.clone())
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(label.clone())),
-        )
+        .child(fade_box(label.clone()))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             let source = view.read(cx).opened_image_source(&url.to_string().into());
             crate::image_viewer::open(source, label.to_string(), window, cx);
         });
-    // Preserve the line's spacing while shortening only the visible badge.
     div()
         .flex()
         .items_center()

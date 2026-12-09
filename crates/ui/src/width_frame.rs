@@ -1,28 +1,13 @@
-//! A view laid out at the width it is given this frame, handed that width
-//! before it is laid out.
-//!
-//! gpui-fast lays a container query's content out as a layout root of its
-//! own, and draws no view around such a root again from last frame
-//! (`fast/splice.rs`, "layout does not reach"): a query inside a large view
-//! builds all of it again for any change nested in it. Here the query is the
-//! whole of a view of its own, around the view it sizes, which reads the
-//! width it was handed rather than querying it, so a change nested in that
-//! view is built again alone and the view is drawn from last frame around it.
-
-use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Pixels, Render, Styled as _, WeakEntity, Window,
-    div,
-};
+use crate::ui_prelude::*;
+use gpui::WeakEntity;
 
 pub(crate) struct WidthFrame<V> {
     view: WeakEntity<V>,
-    /// The width last handed to the view.
     width: Option<Pixels>,
     hand: fn(&mut V, Pixels),
 }
 
 impl<V: Render> WidthFrame<V> {
-    /// A frame for `view`, which `hand` tells the width it is laid out at.
     pub(crate) fn new(
         view: WeakEntity<V>,
         hand: fn(&mut V, Pixels),
@@ -47,8 +32,6 @@ impl<V: Render> Render for WidthFrame<V> {
                 .update(cx, |frame, _| frame.width.replace(size.width))
                 .ok()
                 .flatten();
-            // A write while the window draws: the view is built again for
-            // it, this frame, before it is laid out.
             if handed != Some(size.width) {
                 view.update(cx, |view, _| hand(view, size.width));
             }

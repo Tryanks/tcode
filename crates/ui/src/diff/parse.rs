@@ -87,60 +87,14 @@ fn parse_standard(diff: &str) -> ParsedDiff {
             continue;
         }
         let Some(hunk) = cur.as_mut() else { continue };
-        let mut chars = line.chars();
-        match chars.next() {
-            Some('+') => {
-                out.added += 1;
-                hunk.rows.push(DiffRow {
-                    kind: RowKind::Added,
-                    old_line: None,
-                    new_line: Some(new_cursor),
-                    text: chars.as_str().to_string(),
-                });
-                new_cursor += 1;
-            }
-            Some('-') => {
-                out.removed += 1;
-                hunk.rows.push(DiffRow {
-                    kind: RowKind::Removed,
-                    old_line: Some(old_cursor),
-                    new_line: None,
-                    text: chars.as_str().to_string(),
-                });
-                old_cursor += 1;
-            }
-            Some('\\') => {}
-            Some(' ') => {
-                hunk.rows.push(DiffRow {
-                    kind: RowKind::Context,
-                    old_line: Some(old_cursor),
-                    new_line: Some(new_cursor),
-                    text: chars.as_str().to_string(),
-                });
-                old_cursor += 1;
-                new_cursor += 1;
-            }
-            None => {
-                hunk.rows.push(DiffRow {
-                    kind: RowKind::Context,
-                    old_line: Some(old_cursor),
-                    new_line: Some(new_cursor),
-                    text: String::new(),
-                });
-                old_cursor += 1;
-                new_cursor += 1;
-            }
-            Some(_) => {
-                hunk.rows.push(DiffRow {
-                    kind: RowKind::Context,
-                    old_line: Some(old_cursor),
-                    new_line: Some(new_cursor),
-                    text: line.to_string(),
-                });
-                old_cursor += 1;
-                new_cursor += 1;
-            }
-        }
+        push_diff_line(
+            &mut out,
+            &mut hunk.rows,
+            &mut old_cursor,
+            &mut new_cursor,
+            line,
+            true,
+        );
     }
     if let Some(hunk) = cur.take() {
         out.hunks.push(hunk);
@@ -154,42 +108,14 @@ fn parse_bare(diff: &str) -> ParsedDiff {
     let mut old_cursor = 1u32;
     let mut new_cursor = 1u32;
     for line in diff.lines() {
-        if line == r"\ No newline at end of file" {
-            continue;
-        }
-        let mut chars = line.chars();
-        match chars.next() {
-            Some('+') => {
-                out.added += 1;
-                rows.push(DiffRow {
-                    kind: RowKind::Added,
-                    old_line: None,
-                    new_line: Some(new_cursor),
-                    text: chars.as_str().to_string(),
-                });
-                new_cursor += 1;
-            }
-            Some('-') => {
-                out.removed += 1;
-                rows.push(DiffRow {
-                    kind: RowKind::Removed,
-                    old_line: Some(old_cursor),
-                    new_line: None,
-                    text: chars.as_str().to_string(),
-                });
-                old_cursor += 1;
-            }
-            _ => {
-                rows.push(DiffRow {
-                    kind: RowKind::Context,
-                    old_line: Some(old_cursor),
-                    new_line: Some(new_cursor),
-                    text: line.to_string(),
-                });
-                old_cursor += 1;
-                new_cursor += 1;
-            }
-        }
+        push_diff_line(
+            &mut out,
+            &mut rows,
+            &mut old_cursor,
+            &mut new_cursor,
+            line,
+            false,
+        );
     }
     if !rows.is_empty() {
         out.hunks.push(Hunk {
@@ -199,4 +125,57 @@ fn parse_bare(diff: &str) -> ParsedDiff {
         });
     }
     out
+}
+
+fn push_diff_line(
+    out: &mut ParsedDiff,
+    rows: &mut Vec<DiffRow>,
+    old_cursor: &mut u32,
+    new_cursor: &mut u32,
+    line: &str,
+    standard: bool,
+) {
+    if line == r"\ No newline at end of file" {
+        return;
+    }
+    let mut chars = line.chars();
+    let (kind, old_line, new_line, text) = match chars.next() {
+        Some('+') => {
+            out.added += 1;
+            let new = Some(*new_cursor);
+            *new_cursor += 1;
+            (RowKind::Added, None, new, chars.as_str().to_string())
+        }
+        Some('-') => {
+            out.removed += 1;
+            let old = Some(*old_cursor);
+            *old_cursor += 1;
+            (RowKind::Removed, old, None, chars.as_str().to_string())
+        }
+        Some('\\') if standard => return,
+        Some(' ') if standard => {
+            let (old, new) = (Some(*old_cursor), Some(*new_cursor));
+            *old_cursor += 1;
+            *new_cursor += 1;
+            (RowKind::Context, old, new, chars.as_str().to_string())
+        }
+        None if standard => {
+            let (old, new) = (Some(*old_cursor), Some(*new_cursor));
+            *old_cursor += 1;
+            *new_cursor += 1;
+            (RowKind::Context, old, new, String::new())
+        }
+        _ => {
+            let (old, new) = (Some(*old_cursor), Some(*new_cursor));
+            *old_cursor += 1;
+            *new_cursor += 1;
+            (RowKind::Context, old, new, line.to_string())
+        }
+    };
+    rows.push(DiffRow {
+        kind,
+        old_line,
+        new_line,
+        text,
+    });
 }

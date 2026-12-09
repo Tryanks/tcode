@@ -4,7 +4,7 @@
 //! way a control learns that the keyboard focused it unless it holds its own
 //! focus handle: gpui-base's controls keep theirs, and a raw clickable's
 //! `tab_index` makes one GPUI keeps. [`paint`] draws the ring of a control
-//! whose handle Tcode holds, fading over [`GLIDE`] as the keyboard brings focus
+//! whose handle Tcode holds, fading over [`STEP`] as the keyboard brings focus
 //! to it and takes it away. The fades are kept by focus handle for the whole
 //! app: at rest it holds the one focused control, whatever the windows draw.
 //! Gap: gpui-base's `transition` keeps its clock by element path, and a
@@ -15,37 +15,26 @@
 //! their keyboard focus only through `focus_visible`, so Tcode's facades
 //! hand each its focus handle ([`handle`]) and draw the ring over it with
 //! [`Ringed`]. Remove both once gpui-base's controls fade their own ring.
+use crate::ui_prelude::*;
 
+use crate::motion::STEP;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, Bounds, BoxShadow, Corners, CornersRefinement, ElementId,
-    Entity, EntityId, FocusHandle, Global, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, WeakEntity, WeakFocusHandle, Window,
+    AbsoluteLength, Bounds, BoxShadow, Corners, CornersRefinement, EntityId, FocusHandle, Global,
+    GlobalElementId, InspectorElementId, LayoutId, WeakEntity, WeakFocusHandle,
 };
 
-/// How long a focus ring takes to fade in or out.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// A ring's fade: from where, to where, since when.
 type Fade = (f32, f32, Instant);
 
-/// The rings that are shown or on their way in or out, by whose they are. A
-/// few at most, so a list.
 #[derive(Default)]
 struct FocusRings(RefCell<Vec<(WeakFocusHandle, Fade)>>);
 
 impl Global for FocusRings {}
 
-/// How far the ring of the control `handle` focuses is in, from 0 to 1: in
-/// while the keyboard has put focus on it, out otherwise, keeping frames
-/// coming while it moves.
 fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
     let target = if handle.is_focused(window) && window.last_input_was_keyboard() {
         1.
@@ -56,18 +45,16 @@ fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
     let reduce = cx.reduce_motion();
     let rings = cx.default_global::<FocusRings>();
     let mut rings = rings.0.borrow_mut();
-    // A ring whose control has gone goes with it.
     rings.retain(|(weak, _)| weak.upgrade().is_some());
     let index = rings.iter().position(|(weak, _)| handle == weak);
     let value = |(from, to, at): Fade| {
-        // A ring that turns back part way runs the part it has left.
-        let span = GLIDE.mul_f32((to - from).abs().max(0.01));
+        let span = STEP.mul_f32((to - from).abs().max(0.01));
         let elapsed = now.saturating_duration_since(at);
         if elapsed >= span {
             return to;
         }
-        let progress = crate::motion::Curve::new(GLIDE)
-            .progress(GLIDE.mul_f32(elapsed.as_secs_f32() / span.as_secs_f32()));
+        let progress = crate::motion::Curve::STEP
+            .progress(STEP.mul_f32(elapsed.as_secs_f32() / span.as_secs_f32()));
         from + (to - from) * progress
     };
     let fade = match index.map(|index| rings[index].1) {
@@ -96,9 +83,6 @@ fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
     shown
 }
 
-/// Paints the keyboard focus ring of a control that tracks `handle` over its
-/// `bounds`, rounded by `corners`: `ring` faded in while the keyboard has
-/// focused the control. Called from the control's paint, after its content.
 pub(crate) fn paint(
     handle: &FocusHandle,
     ring: BoxShadow,
@@ -134,16 +118,6 @@ pub(crate) fn paint(
     );
 }
 
-/// The focus handle of the control `id`, kept under it, for a control that
-/// would otherwise keep its handle to itself; a tab stop.
-///
-/// Kept in element state, which GPUI keys by the whole id path, so a control
-/// its view draws under a new parent (a page as the window turns compact or
-/// wide, a pane as a zoom lifts it over the column) gets a new place: there
-/// it takes over the focused handle the same view's control `id` held where
-/// it was drawn before, so the keyboard stays on it and its ring carries on.
-/// A control still drawn in its old place this frame keeps its handle, and
-/// one that took it over is given a new one.
 pub(crate) fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let key = (window.current_view(), id.clone());
     let frame = Handles::frame(cx);
@@ -154,12 +128,6 @@ pub(crate) fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> Focus
     slot.read(cx).clone().tab_index(0).tab_stop(true)
 }
 
-/// [`handle`] for a control shown only on hover, with how far focus on it
-/// reveals it, from 0 to 1: it fades in as focus comes onto it, as it does
-/// under the pointer, rather than showing at once. The control focuses
-/// through the handle (`Button::track_focus`). `keyboard` counts only focus
-/// the keyboard gave, as GPUI's `focus_visible` does, and moves with the
-/// control's ring; otherwise a click's focus counts too.
 pub(crate) fn focus_reveal(
     id: &ElementId,
     keyboard: bool,
@@ -170,10 +138,9 @@ pub(crate) fn focus_reveal(
     let revealed = if keyboard {
         reveal(&handle, window, cx)
     } else {
-        gpui_base::motion::transition(
+        crate::motion::step(
             super::child_id(id, "focus-reveal"),
             if handle.is_focused(window) { 1f32 } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         )
@@ -181,10 +148,6 @@ pub(crate) fn focus_reveal(
     (handle, revealed)
 }
 
-/// Where each view's controls keep their focus handles, by the view and the
-/// control's id. Not a GPUI global: a view that reads a global while it is
-/// built is built again whenever the global changes, and this one changes
-/// after every draw.
 struct Handles;
 
 thread_local! {
@@ -194,15 +157,10 @@ thread_local! {
 #[derive(Default)]
 struct Claims {
     places: HashMap<(EntityId, ElementId), Vec<Place>>,
-    /// Counts the draws that asked for handles: it moves on once the draw
-    /// asking for one now is done.
     frame: u64,
     counting: bool,
 }
 
-/// One place a control was drawn in: the element state holding its handle,
-/// the handle, the draw it last asked in, and the draw it took over another
-/// place's handle in.
 struct Place {
     slot: WeakEntity<FocusHandle>,
     handle: WeakFocusHandle,
@@ -211,7 +169,6 @@ struct Place {
 }
 
 impl Handles {
-    /// The draw under way.
     fn frame(cx: &mut App) -> u64 {
         let (frame, started) = CLAIMS.with_borrow_mut(|claims| {
             let started = !claims.counting;
@@ -223,7 +180,6 @@ impl Handles {
                 CLAIMS.with_borrow_mut(|claims| {
                     claims.frame += 1;
                     claims.counting = false;
-                    // A place no longer drawn goes, and a control with it.
                     claims.places.retain(|_, places| {
                         places.retain(|place| place.slot.upgrade().is_some());
                         !places.is_empty()
@@ -235,8 +191,6 @@ impl Handles {
     }
 }
 
-/// The focused handle the control `key` names held in a place not drawn in
-/// this draw yet: where it was before it moved.
 fn moved_here(key: &(EntityId, ElementId), frame: u64, window: &Window) -> Option<FocusHandle> {
     CLAIMS.with_borrow(|claims| {
         claims
@@ -253,11 +207,6 @@ fn moved_here(key: &(EntityId, ElementId), frame: u64, window: &Window) -> Optio
     })
 }
 
-/// Records that the place `slot` asked for control `key`'s handle in draw
-/// `frame`. A place that took over another's handle shares it for the draw
-/// the control moves in, which may still draw both; if both are drawn again
-/// after that, they are two controls with one id, and the place that took
-/// the handle is given a new one.
 fn claim(key: (EntityId, ElementId), slot: &Entity<FocusHandle>, frame: u64, cx: &mut App) {
     let handle = slot.read(cx).clone();
     let id = slot.entity_id();
@@ -301,9 +250,6 @@ fn claim(key: (EntityId, ElementId), slot: &Entity<FocusHandle>, frame: u64, cx:
     }
 }
 
-/// `child`, a control that tracks `handle`, with its keyboard focus ring
-/// painted over it ([`paint`]), rounded by `corners`. It lays out as `child`
-/// does and adds nothing to the element path.
 pub(crate) struct Ringed {
     child: Option<AnyElement>,
     handle: FocusHandle,
@@ -326,20 +272,16 @@ impl Ringed {
         }
     }
 
-    /// The ring at `opacity` of its colour: a control dimmed as a whole
-    /// dims its ring with it.
     pub(crate) fn opacity(mut self, opacity: f32) -> Self {
         self.ring.color = self.ring.color.opacity(opacity);
         self
     }
 }
 
-/// The same radius at every corner.
 pub(crate) fn corners(radius: Pixels) -> CornersRefinement<AbsoluteLength> {
     corners_of(Corners::all(radius))
 }
 
-/// A radius per corner.
 pub(crate) fn corners_of(corners: Corners<Pixels>) -> CornersRefinement<AbsoluteLength> {
     let radius = |radius: Pixels| Some(AbsoluteLength::Pixels(radius));
     CornersRefinement {
@@ -351,16 +293,7 @@ pub(crate) fn corners_of(corners: Corners<Pixels>) -> CornersRefinement<Absolute
 }
 
 impl gpui::Element for Ringed {
-    type RequestLayoutState = AnyElement;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(AnyElement, ());
 
     fn request_layout(
         &mut self,

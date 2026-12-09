@@ -1,12 +1,9 @@
-//! Native pi provider: persistent `pi --mode rpc` JSONL transport.
-//!
-//! RPC records are framed by LF only. Extension confirmation UI is transported generically.
-
+use crate::JsonValueExt as _;
 use crate::{LaterHistory, RewindFailure, RewindFailureReason, RewindMode};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -25,16 +22,8 @@ use crate::{
     TokenUsage, ToolFamily, ToolOutput, UserInputDelivery, UserInputOption, UserInputQuestion,
 };
 
-/// The directory pi launched with `launch_env` keeps its settings, sign-in
-/// and sessions in: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`.
 pub fn agent_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
-    launch_env
-        .child_path(ProviderKind::Pi, "PI_CODING_AGENT_DIR")
-        .or_else(|| {
-            launch_env
-                .child_home(ProviderKind::Pi)
-                .map(|home| home.join(".pi/agent"))
-        })
+    launch_env.config_dir(ProviderKind::Pi, "PI_CODING_AGENT_DIR", ".pi/agent")
 }
 
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
@@ -66,29 +55,21 @@ fn list_models_blocking(
 ) -> Result<Vec<ModelSpec>, AgentError> {
     let binary = crate::resolve_binary(binary_path, "pi")?;
     let mut cmd = crate::process::harness_command(&binary);
-    cmd.arg("--mode")
-        .arg("rpc")
-        .arg("--no-session")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in launch_env.pairs(ProviderKind::Pi) {
-        cmd.env(key, value);
-    }
-    let mut child = processes
-        .hold(ProcessTree::new(cmd.spawn().map_err(|err| {
-            AgentError::Spawn(format!("spawning `{}`: {err}", binary.display()))
-        })?));
-    let mut stdin = BufWriter::new(
-        child
-            .stdin
-            .take()
-            .ok_or_else(|| AgentError::Spawn("pi child stdin missing".into()))?,
-    );
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Spawn("pi child stdout missing".into()))?;
+    cmd.arg("--mode").arg("rpc").arg("--no-session");
+    let crate::process::PipedChild {
+        mut child,
+        stdin,
+        stdout,
+        stderr: _stderr,
+    } = crate::process::spawn_piped_sync(
+        &mut cmd,
+        ProviderKind::Pi,
+        launch_env,
+        &binary,
+        "pi",
+        Some(processes),
+    )?;
+    let mut stdin = BufWriter::new(stdin);
     send_json(&mut stdin, &json!({"id":"state","type":"get_state"}))?;
     send_json(
         &mut stdin,
@@ -105,7 +86,7 @@ fn list_models_blocking(
         })?;
         let message: Value = serde_json::from_str(&line)
             .map_err(|err| AgentError::Protocol(format!("invalid pi model response: {err}")))?;
-        match message.get("id").and_then(Value::as_str) {
+        match message.str_at("id") {
             Some("state") => {
                 ensure_success(&message)?;
                 current = Some(model_wire_id(message.pointer("/data/model")));
@@ -151,8 +132,6 @@ fn map_model(
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        // Pi uses provider defaults for missing keys; null disables a level.
-        // Extended levels require an explicit mapping (getSupportedThinkingLevels).
         let levels: Vec<_> = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
             .into_iter()
             .filter(|level| {
@@ -169,37 +148,22 @@ fn map_model(
         let default_value = thinking_level
             .filter(|level| levels.contains(level))
             .map(str::to_owned);
-        options.push(OptionDescriptor::Select {
-            id: crate::EFFORT_OPTION_ID.into(),
-            label: "Thinking".into(),
-            options: levels
-                .into_iter()
-                .map(|level| SelectOption {
-                    value: level.into(),
-                    label: thinking_label(level),
-                    description: None,
-                    unavailable: None,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
-                })
-                .collect(),
-            default_value,
-            role: crate::OptionRole::Effort,
-            apply: crate::ApplyTiming::Live,
-            recommended: None,
-            permissive: None,
-            minimum: None,
-        });
+        options.push(
+            OptionDescriptor::select(
+                crate::EFFORT_OPTION_ID,
+                "Thinking",
+                levels
+                    .into_iter()
+                    .map(|level| SelectOption::new(level, thinking_label(level)))
+                    .collect(),
+            )
+            .with_default(default_value)
+            .with_role(crate::OptionRole::Effort),
+        );
     }
     Some(ModelSpec {
         id: wire_id.clone(),
-        display_name: model
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(id)
-            .to_owned(),
+        display_name: model.str_at("name").unwrap_or(id).to_owned(),
         is_default: current == Some(wire_id.as_str()),
         options,
     })
@@ -216,9 +180,6 @@ fn thinking_label(level: &str) -> String {
         .unwrap_or_default()
 }
 
-/// pi's thinking level in effect, as `get_state` and `thinking_level_changed`
-/// give it (1.5.2): pi clamps a level the model lacks, and says so only by
-/// these.
 fn thinking_level(level: Option<&Value>) -> Option<AgentEvent> {
     let level = level?.as_str()?;
     Some(AgentEvent::ProviderOptions {
@@ -230,8 +191,6 @@ fn thinking_level(level: Option<&Value>) -> Option<AgentEvent> {
     })
 }
 
-/// The window of a `Model` (pi-ai 1.5.2 `dist/types.d.ts`). pi itself reads
-/// one that is not positive as no window (`getContextUsage`).
 fn context_window(model: Option<&Value>) -> Option<u64> {
     crate::json_u64(model?.get("contextWindow")).filter(|window| *window > 0)
 }
@@ -251,37 +210,46 @@ async fn run_actor(
     events: Sender<AgentEvent>,
     ready: Sender<Result<(), AgentError>>,
 ) {
-    let binary = match crate::resolve_binary(opts.binary_path.as_deref(), "pi") {
-        Ok(binary) => binary,
+    let mut actor = match build_actor(&opts, events).await {
+        Ok(actor) => actor,
         Err(err) => {
             let _ = ready.send(Err(err)).await;
             return;
         }
     };
+    if ready.send(Ok(())).await.is_err() {
+        actor.stop();
+        return;
+    }
+    for (request, arrived) in std::mem::take(&mut actor.early_requests) {
+        actor.handle_extension_ui(&request, arrived).await;
+    }
+
+    actor::run(actor, &commands).await;
+}
+
+async fn build_actor(
+    opts: &SessionOptions,
+    events: Sender<AgentEvent>,
+) -> Result<PiActor, AgentError> {
+    let binary = crate::resolve_binary(opts.binary_path.as_deref(), "pi")?;
     let mut cmd = crate::process::harness_command(&binary);
     cmd.args(&opts.extra_args).arg("--mode").arg("rpc");
-    // Which entry to fork before, or `None` for the leaf.
     let fork_at = match &opts.fork {
         Some(ForkPoint::Before { checkpoint_id }) => Some(Some(checkpoint_id.clone())),
         Some(ForkPoint::Tail) => Some(None),
         Some(ForkPoint::Branch { .. }) | None => None,
     };
-    // A level set at launch is written to the session opened, which a fork
-    // must leave as it found it: it goes to the fork once that is made.
     let thinking = selected_thinking(&opts.option_selections);
     if let Some(thinking) = thinking.filter(|_| fork_at.is_none()) {
         cmd.arg("--thinking").arg(thinking);
     }
     let session = match &opts.fork {
         Some(ForkPoint::Branch { token }) => {
-            // pi would start an empty session at a path it does not find.
             if !Path::new(token).is_file() {
-                let _ = ready
-                    .send(Err(AgentError::Provider(format!(
-                        "pi no longer has the session {token}"
-                    ))))
-                    .await;
-                return;
+                return Err(AgentError::Provider(format!(
+                    "pi no longer has the session {token}"
+                )));
             }
             Some(token.as_str())
         }
@@ -290,73 +258,30 @@ async fn run_actor(
     if let Some(session) = session {
         cmd.arg("--session").arg(session);
     }
-    // Every launch: pi keeps neither Tcode's MCP servers nor its instructions
-    // in the session. Held as long as the actor: pi reads them again when a
-    // `/reload` loads its resources anew.
-    let launch_files = match LaunchFiles::write(&opts.mcp_servers, opts.instructions.as_deref()) {
-        Ok(files) => files,
-        Err(err) => {
-            let _ = ready
-                .send(Err(AgentError::Spawn(format!(
-                    "writing Tcode's MCP servers and instructions for pi: {err}"
-                ))))
-                .await;
-            return;
-        }
-    };
+    let launch_files = LaunchFiles::write(&opts.mcp_servers, opts.instructions.as_deref())
+        .map_err(|err| {
+            AgentError::Spawn(format!(
+                "writing Tcode's MCP servers and instructions for pi: {err}"
+            ))
+        })?;
     if let Some(extension) = &launch_files.extension {
         cmd.arg("--extension").arg(extension.path());
     }
-    cmd.current_dir(&opts.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in opts.launch_env.pairs(ProviderKind::Pi) {
-        cmd.env(key, value);
-    }
-    if let Err(err) = crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args()) {
-        let _ = ready.send(Err(err)).await;
-        return;
-    }
-    let mut child = match cmd.spawn() {
-        Ok(child) => opts.processes.hold(ProcessTree::new(child)),
-        Err(err) => {
-            let _ = ready
-                .send(Err(AgentError::Spawn(format!(
-                    "spawning `{}`: {err}",
-                    binary.display()
-                ))))
-                .await;
-            return;
-        }
-    };
-    let stdin = match child.stdin.take() {
-        Some(stdin) => BufWriter::new(stdin),
-        None => {
-            let _ = ready
-                .send(Err(AgentError::Spawn("pi child stdin missing".into())))
-                .await;
-            return;
-        }
-    };
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            let _ = ready
-                .send(Err(AgentError::Spawn("pi child stdout missing".into())))
-                .await;
-            return;
-        }
-    };
-    let stderr = match child.stderr.take() {
-        Some(stderr) => stderr,
-        None => {
-            let _ = ready
-                .send(Err(AgentError::Spawn("pi child stderr missing".into())))
-                .await;
-            return;
-        }
-    };
+    cmd.current_dir(&opts.cwd);
+    let crate::process::PipedChild {
+        child,
+        stdin,
+        stdout,
+        stderr,
+    } = crate::process::spawn_piped_sync(
+        &mut cmd,
+        ProviderKind::Pi,
+        &opts.launch_env,
+        &binary,
+        "pi",
+        Some(&opts.processes),
+    )?;
+    let stdin = BufWriter::new(stdin);
     let (line_rx, _) = spawn_line_reader(stdout, "pi-rpc-stdout", None, true);
     let stderr_tail = crate::process::StderrTail::default();
     let _ = stderr_tail.spawn(stderr, "pi-rpc-stderr", "pi");
@@ -383,22 +308,12 @@ async fn run_actor(
         session_file: None,
         launch_files,
     };
-    let startup = actor.initialize().await;
-    if let Err(err) = startup {
+    if let Err(err) = actor.initialize().await {
         actor.stop();
         let details = actor.stderr_tail.append_to(err.to_string(), "\nstderr:\n");
-        let _ = ready.send(Err(AgentError::Provider(details))).await;
-        return;
+        return Err(AgentError::Provider(details));
     }
-    if ready.send(Ok(())).await.is_err() {
-        actor.stop();
-        return;
-    }
-    for (request, arrived) in std::mem::take(&mut actor.early_requests) {
-        actor.handle_extension_ui(&request, arrived).await;
-    }
-
-    actor::run(actor, &commands).await;
+    Ok(actor)
 }
 
 struct PiActor {
@@ -411,35 +326,19 @@ struct PiActor {
     next_request: u64,
     pending_approvals: HashSet<String>,
     pending_dialogs: HashSet<String>,
-    /// When pi itself settles an open dialog or confirmation that gave a
-    /// `timeout`: it resolves it with its default and tells no client.
     answered_by_pi_at: HashMap<String, Instant>,
-    /// Extension requests that arrived during the startup handshake, with
-    /// when they did, put to the user once it is done.
     early_requests: Vec<(Value, Instant)>,
-    /// Native prompt request id -> canonical steering request id. pi's prompt
-    /// response is only an acceptance signal, but it is stronger than merely
-    /// acknowledging the stdin write.
     pending_steers: HashMap<String, String>,
     requested_model: Option<String>,
     pending_settings: Option<PendingSettings>,
-    /// The entry to fork before at startup, or `None` to clone at the leaf,
-    /// and the thinking level to set in the fork.
     fork_at: Option<(Option<String>, Option<String>)>,
     stderr_tail: crate::process::StderrTail,
-    /// RPC requests whose responses carry a rewind's or a restore point's
-    /// next step, by request id.
     requests: HashMap<String, PiRequest>,
-    /// The last session entry `get_entries` returned; the next read starts
-    /// after it.
     entries_cursor: Option<String>,
-    /// The session file pi works in now: what a fork leaves, to return to.
     session_file: Option<String>,
     launch_files: LaunchFiles,
 }
 
-/// What a pi RPC response settles.
-/// A live settings change pi has yet to answer in full.
 struct PendingSettings {
     model: Option<String>,
     outstanding: HashSet<String>,
@@ -447,26 +346,25 @@ struct PendingSettings {
 }
 
 enum PiRequest {
-    /// The session's new entries: the first user message after the cursor is
-    /// the prompt of `turn`, when one just finished.
-    Entries { turn: Option<String> },
-    /// `fork` before the user message `checkpoint_id`, leaving `previous`.
+    Entries {
+        turn: Option<String>,
+    },
     Fork {
         checkpoint_id: String,
         previous: Option<String>,
-        /// The fork stops a running turn, which ends interrupted.
         stops_turn: bool,
     },
-    /// `get_state` after a fork: the new session the conversation goes on in.
     Forked {
         checkpoint_id: String,
         prefill: Option<String>,
         previous: Option<String>,
     },
-    /// `switch_session` back to the branch a fork left.
-    Return { checkpoint_id: String },
-    /// `get_state` after returning.
-    Returned { checkpoint_id: String },
+    Return {
+        checkpoint_id: String,
+    },
+    Returned {
+        checkpoint_id: String,
+    },
 }
 
 impl SessionActor for PiActor {
@@ -494,8 +392,6 @@ impl SessionActor for PiActor {
             .min()
     }
 
-    /// pi resolved what timed out with its default (`rpc-mode.js`'s
-    /// `createDialogPromise`): no value, or not confirmed.
     async fn wake(&mut self) -> Result<(), String> {
         let now = self.clock.now();
         let due: Vec<String> = self
@@ -542,7 +438,7 @@ impl SessionActor for PiActor {
                     request["streamingBehavior"] = json!("followUp");
                 }
                 attach_images(&mut request, &text, &attachments);
-                send_json(&mut self.stdin, &request).map_err(|err| err.to_string())?;
+                self.send(&request)?;
                 self.events
                     .emit(AgentEvent::TurnAccepted { delivery_id })
                     .await;
@@ -556,18 +452,18 @@ impl SessionActor for PiActor {
                 let native_id = self.request_id();
                 let mut request = json!({
                     "id": native_id,
-                    "type":"prompt",
-                    "streamingBehavior":"steer"
+                    "type": "prompt",
+                    "streamingBehavior": "steer",
                 });
                 attach_images(&mut request, &text, &attachments);
-                send_json(&mut self.stdin, &request).map_err(|err| err.to_string())?;
+                self.send(&request)?;
                 self.pending_steers.insert(native_id, request_id);
                 Ok(())
             }
             SessionCommand::Interrupt => {
                 self.mapper.interrupt_pending = true;
                 self.cancel_pending_ui().await?;
-                send_json(&mut self.stdin, &json!({"type":"abort"})).map_err(|err| err.to_string())
+                self.send(&json!({"type":"abort"}))
             }
             SessionCommand::RespondApproval {
                 request_id,
@@ -578,16 +474,13 @@ impl SessionActor for PiActor {
                 if !self.pending_approvals.remove(&request_id) {
                     return Ok(());
                 }
-                send_json(
-                    &mut self.stdin,
+                self.send(
                     &json!({"type":"extension_ui_response","id":request_id,"confirmed":confirmed}),
-                )
-                .map_err(|err| err.to_string())?;
+                )?;
                 if decision == ApprovalDecision::Cancel {
                     self.mapper.interrupt_pending = true;
                     self.cancel_pending_ui().await?;
-                    send_json(&mut self.stdin, &json!({"type":"abort"}))
-                        .map_err(|err| err.to_string())?;
+                    self.send(&json!({"type":"abort"}))?;
                 }
                 self.events
                     .emit(AgentEvent::ApprovalResolved {
@@ -602,11 +495,7 @@ impl SessionActor for PiActor {
                     return Ok(());
                 };
                 let request_id = self.request_id();
-                send_json(
-                    &mut self.stdin,
-                    &json!({"id":request_id,"type":"set_thinking_level","level":level}),
-                )
-                .map_err(|err| err.to_string())
+                self.send(&json!({"id":request_id,"type":"set_thinking_level","level":level}))
             }
             SessionCommand::RespondUserInput {
                 request_id,
@@ -628,18 +517,13 @@ impl SessionActor for PiActor {
                 checkpoint_id,
                 mode: RewindMode::Conversation,
             } => {
-                // pi's fork aborts a running turn; its end may not be told.
                 let stops_turn =
                     self.mapper.current_turn.is_some() && !self.mapper.interrupt_pending;
                 if stops_turn {
                     self.mapper.interrupt_pending = true;
                 }
                 let id = self.request_id();
-                send_json(
-                    &mut self.stdin,
-                    &json!({"id":id,"type":"fork","entryId":checkpoint_id}),
-                )
-                .map_err(|err| err.to_string())?;
+                self.send(&json!({"id":id,"type":"fork","entryId":checkpoint_id}))?;
                 self.requests.insert(
                     id,
                     PiRequest::Fork {
@@ -655,11 +539,7 @@ impl SessionActor for PiActor {
                 undo_token,
             } => {
                 let id = self.request_id();
-                send_json(
-                    &mut self.stdin,
-                    &json!({"id":id,"type":"switch_session","sessionPath":undo_token}),
-                )
-                .map_err(|err| err.to_string())?;
+                self.send(&json!({"id":id,"type":"switch_session","sessionPath":undo_token}))?;
                 self.requests
                     .insert(id, PiRequest::Return { checkpoint_id });
                 Ok(())
@@ -672,12 +552,7 @@ impl SessionActor for PiActor {
                 }
                 Ok(())
             }
-            // Progress arrives as `compaction_start` / `compaction_end`.
-            SessionCommand::Compact => send_json(
-                &mut self.stdin,
-                &json!({"id":"tcode-compact","type":"compact"}),
-            )
-            .map_err(|err| err.to_string()),
+            SessionCommand::Compact => self.send(&json!({"id":"tcode-compact","type":"compact"})),
             SessionCommand::ApplySettings {
                 model,
                 option_selections,
@@ -718,8 +593,11 @@ impl SessionActor for PiActor {
 }
 
 impl PiActor {
+    fn send(&mut self, request: &Value) -> Result<(), String> {
+        send_json(&mut self.stdin, request).map_err(|err| err.to_string())
+    }
+
     async fn initialize(&mut self) -> Result<(), AgentError> {
-        // Before anything that writes to the session open now, the source.
         if let Some((entry_id, thinking)) = self.fork_at.take() {
             let request = match entry_id {
                 Some(entry_id) => json!({"id":"tcode-fork","type":"fork","entryId":entry_id}),
@@ -764,21 +642,17 @@ impl PiActor {
         let state = self.wait_response("tcode-state").await?;
         let data = state.get("data").unwrap_or(&Value::Null);
         let session_id = data
-            .get("sessionId")
-            .and_then(Value::as_str)
+            .str_at("sessionId")
             .ok_or_else(|| AgentError::Protocol("pi get_state omitted sessionId".into()))?
             .to_owned();
         let mut cursor = serde_json::Map::new();
         cursor.insert("session_id".into(), Value::String(session_id.clone()));
-        if let Some(path) = data.get("sessionFile").and_then(Value::as_str) {
+        if let Some(path) = data.str_at("sessionFile") {
             cursor.insert("session_file".into(), Value::String(path.to_owned()));
         }
         let model = model_wire_id(data.get("model"));
         self.mapper.context_window = context_window(data.get("model"));
-        self.session_file = data
-            .get("sessionFile")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        self.session_file = data.str_at("sessionFile").map(str::to_owned);
         self.events
             .emit(AgentEvent::SessionStarted {
                 provider_session_id: session_id,
@@ -790,14 +664,10 @@ impl PiActor {
             self.events.emit(event).await;
         }
 
-        // Restore points are the user messages entered from here on.
         send_json(
             &mut self.stdin,
             &json!({"id":"tcode-entries","type":"get_entries"}),
         )?;
-        // `wait_response` reports pi refusing a request as
-        // `AgentError::Provider`; the session itself has started. Any other
-        // error means pi is gone.
         match self.wait_response("tcode-entries").await {
             Ok(response) => self.entries_cursor = last_entry_id(&response),
             Err(AgentError::Provider(err)) => {
@@ -834,33 +704,19 @@ impl PiActor {
                     let message: Value = serde_json::from_str(&line).map_err(|err| {
                         AgentError::Protocol(format!("invalid pi JSON response: {err}"))
                     })?;
-                    if message.get("id").and_then(Value::as_str) == Some(id) {
+                    if message.str_at("id") == Some(id) {
                         ensure_success(&message)?;
                         return Ok(message);
                     }
-                    // Extensions load before this handshake completes, so a
-                    // notification such as one explaining a broken extension,
-                    // or a question for the user, arrives while we are still
-                    // here. A question waits for the handshake to end and is
-                    // then the user's to answer.
                     if let Some(warning) = extension_notice(&message) {
-                        self.events
-                            .emit(AgentEvent::Warning { message: warning })
-                            .await;
-                    } else if message.get("type").and_then(Value::as_str) == Some("extension_error")
-                    {
-                        // pi connects what an extension registers only while
-                        // its built-in MCP support is loaded (`--no-mcp`, an
-                        // extension replacing `/mcp`), and says so here.
-                        // Tcode's instructions speak of those servers' tools.
+                        self.events.warn(warning).await;
+                    } else if message.str_at("type") == Some("extension_error") {
                         if self.refused_tcode_servers(&message) {
                             self.launch_files.instructions = None;
                             self.events.emit(AgentEvent::McpServersNotAttached).await;
                         }
                         self.events.emit(extension_error(&message)).await;
-                    } else if message.get("type").and_then(Value::as_str)
-                        == Some("extension_ui_request")
-                    {
+                    } else if message.str_at("type") == Some("extension_ui_request") {
                         self.early_requests.push((message, self.clock.now()));
                     }
                 }
@@ -874,8 +730,6 @@ impl PiActor {
         }
     }
 
-    /// Whether an `extension_error` is pi refusing the registration of
-    /// Tcode's MCP servers by the extension of this launch.
     fn refused_tcode_servers(&self, message: &Value) -> bool {
         let Some(extension) = self
             .launch_files
@@ -885,26 +739,21 @@ impl PiActor {
         else {
             return false;
         };
-        message.get("event").and_then(Value::as_str) == Some("register_mcp_server")
+        message.str_at("event") == Some("register_mcp_server")
             && message
-                .get("extensionPath")
-                .and_then(Value::as_str)
+                .str_at("extensionPath")
                 .and_then(|path| Path::new(path).file_name())
                 == Some(extension)
     }
 
-    /// The session pi works in now, from a `get_state` response.
     async fn adopt_session(&mut self, state: &Value) {
         let data = state.get("data").unwrap_or(&Value::Null);
-        let Some(session_id) = data.get("sessionId").and_then(Value::as_str) else {
+        let Some(session_id) = data.str_at("sessionId") else {
             return;
         };
         let mut cursor = serde_json::Map::new();
         cursor.insert("session_id".into(), Value::String(session_id.to_owned()));
-        self.session_file = data
-            .get("sessionFile")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        self.session_file = data.str_at("sessionFile").map(str::to_owned);
         if let Some(path) = &self.session_file {
             cursor.insert("session_file".into(), Value::String(path.clone()));
         }
@@ -921,8 +770,6 @@ impl PiActor {
         }
     }
 
-    /// Read the entries after the cursor; `turn` names the turn that just
-    /// finished, whose prompt they hold.
     fn read_entries(&mut self, turn: Option<String>) -> Result<(), String> {
         let id = self.request_id();
         let mut request = json!({"id":id,"type":"get_entries"});
@@ -942,14 +789,13 @@ impl PiActor {
         Ok(())
     }
 
-    /// A response a rewind, its undo or a restore point waited for.
     async fn settle_request(&mut self, request: PiRequest, message: &Value) {
         let success = message
             .get("success")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let data = message.get("data").unwrap_or(&Value::Null);
-        let cancelled = data.get("cancelled").and_then(Value::as_bool) == Some(true);
+        let cancelled = data.flag("cancelled");
         let failure = |reason| RewindFailure::new(reason, response_error(message));
         match request {
             PiRequest::Entries { turn } => {
@@ -965,16 +811,15 @@ impl PiActor {
                     self.entries_cursor = Some(cursor);
                 }
                 let prompt = data
-                    .get("entries")
-                    .and_then(Value::as_array)
+                    .array_at("entries")
                     .into_iter()
                     .flatten()
                     .find(|entry| {
-                        entry.get("type").and_then(Value::as_str) == Some("message")
+                        entry.str_at("type") == Some("message")
                             && entry.pointer("/message/role").and_then(Value::as_str)
                                 == Some("user")
                     })
-                    .and_then(|entry| entry.get("id").and_then(Value::as_str));
+                    .and_then(|entry| entry.str_at("id"));
                 if let (Some(turn_id), Some(checkpoint_id)) = (turn, prompt) {
                     self.events
                         .emit(AgentEvent::TurnCheckpoint {
@@ -990,7 +835,6 @@ impl PiActor {
                 stops_turn,
             } => {
                 if !success || cancelled {
-                    // Nothing was forked, so a running turn goes on.
                     if stops_turn {
                         self.mapper.interrupt_pending = false;
                     }
@@ -1013,7 +857,7 @@ impl PiActor {
                     return;
                 }
                 self.end_aborted_turn().await;
-                let prefill = data.get("text").and_then(Value::as_str).map(str::to_owned);
+                let prefill = data.str_at("text").map(str::to_owned);
                 if let Err(err) = self.request(
                     "get_state",
                     PiRequest::Forked {
@@ -1042,7 +886,6 @@ impl PiActor {
                         later_history: LaterHistory::Branch,
                         files: None,
                         incomplete: None,
-                        // The session the fork left stays on disk, to return to.
                         undo_token: previous
                             .filter(|previous| Some(previous) != self.session_file.as_ref()),
                     })
@@ -1077,7 +920,6 @@ impl PiActor {
         }
     }
 
-    /// A turn the fork aborted ends interrupted, whether or not pi said so.
     async fn end_aborted_turn(&mut self) {
         if self.mapper.current_turn.is_none() {
             return;
@@ -1101,35 +943,28 @@ impl PiActor {
                 return;
             }
         };
-        if message.get("type").and_then(Value::as_str) == Some("response") {
-            let success = message.get("success").and_then(Value::as_bool) == Some(true);
-            // `set_model` answers with the model it set (1.5.2).
+        if message.str_at("type") == Some("response") {
+            let success = message.flag("success");
             if success
-                && message.get("command").and_then(Value::as_str) == Some("set_model")
+                && message.str_at("command") == Some("set_model")
                 && let Some(model) = model_wire_id(message.get("data"))
             {
                 self.mapper.context_window = context_window(message.get("data"));
                 self.events.emit(AgentEvent::SessionModel { model }).await;
             }
             if let Some(event) = message
-                .get("id")
-                .and_then(Value::as_str)
+                .str_at("id")
                 .and_then(|id| self.settle_settings(id, success))
             {
                 self.events.emit(event).await;
                 return;
             }
-            if let Some(request) = message
-                .get("id")
-                .and_then(Value::as_str)
-                .and_then(|id| self.requests.remove(id))
-            {
+            if let Some(request) = message.str_at("id").and_then(|id| self.requests.remove(id)) {
                 self.settle_request(request, &message).await;
                 return;
             }
             let steer = message
-                .get("id")
-                .and_then(Value::as_str)
+                .str_at("id")
                 .and_then(|id| self.pending_steers.remove(id));
             let event = match (success, steer) {
                 (true, Some(request_id)) => AgentEvent::SteerAccepted { request_id },
@@ -1143,7 +978,7 @@ impl PiActor {
             self.events.emit(event).await;
             return;
         }
-        if message.get("type").and_then(Value::as_str) == Some("extension_ui_request") {
+        if message.str_at("type") == Some("extension_ui_request") {
             let arrived = self.clock.now();
             self.handle_extension_ui(&message, arrived).await;
             return;
@@ -1156,23 +991,21 @@ impl PiActor {
         for event in events {
             self.events.emit(event).await;
         }
-        if let Some(turn_id) = turn_completed {
-            // Its prompt is now an entry: a point a fork can go back before.
-            if let Err(err) = self.read_entries(Some(turn_id)) {
-                log::warn!("pi get_entries not sent: {err}");
-            }
+        if let Some(turn_id) = turn_completed
+            && let Err(err) = self.read_entries(Some(turn_id))
+        {
+            log::warn!("pi get_entries not sent: {err}");
         }
     }
 
-    /// `arrived` is when pi sent it, which a `timeout` it gives counts from.
     async fn handle_extension_ui(&mut self, message: &Value, arrived: Instant) {
-        if let Some(id) = message.get("id").and_then(Value::as_str)
-            && let Some(timeout) = message.get("timeout").and_then(Value::as_u64)
+        if let Some(id) = message.str_at("id")
+            && let Some(timeout) = message.u64_at("timeout")
         {
             self.answered_by_pi_at
                 .insert(id.to_owned(), arrived + Duration::from_millis(timeout));
         }
-        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+        let method = message.str_at("method").unwrap_or("");
         if matches!(method, "select" | "input" | "editor") {
             let Some((id, question)) = extension_dialog_question(message) else {
                 self.events
@@ -1195,9 +1028,7 @@ impl PiActor {
         }
         if method != "confirm" {
             if let Some(warning) = extension_notice(message) {
-                self.events
-                    .emit(AgentEvent::Warning { message: warning })
-                    .await;
+                self.events.warn(warning).await;
                 return;
             }
             if matches!(
@@ -1206,7 +1037,7 @@ impl PiActor {
             ) {
                 return;
             }
-            let id = message.get("id").and_then(Value::as_str).unwrap_or("");
+            let id = message.str_at("id").unwrap_or("");
             let _ = send_json(
                 &mut self.stdin,
                 &json!({"type":"extension_ui_response","id":id,"cancelled":true}),
@@ -1218,11 +1049,9 @@ impl PiActor {
                 .await;
             return;
         }
-        let Some(id) = message.get("id").and_then(Value::as_str) else {
+        let Some(id) = message.str_at("id") else {
             self.events
-                .emit(AgentEvent::Warning {
-                    message: "pi extension confirmation omitted its id".into(),
-                })
+                .warn("pi extension confirmation omitted its id")
                 .await;
             return;
         };
@@ -1235,36 +1064,18 @@ impl PiActor {
                 reason: None,
                 blocked_path: None,
                 kind: ApprovalKind::ToolUse {
-                    name: message
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
+                    name: message.str_at("title").unwrap_or_default().to_owned(),
                     input: Value::Null,
-                    detail: message
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
+                    detail: message.str_at("message").unwrap_or_default().to_owned(),
                 },
                 options: vec![
-                    ApprovalOption {
-                        id: "confirm".into(),
-                        label: "Confirm".into(),
-                        kind: ApprovalOptionKind::AllowOnce,
-                    },
-                    ApprovalOption {
-                        id: "decline".into(),
-                        label: "Decline".into(),
-                        kind: ApprovalOptionKind::RejectOnce,
-                    },
+                    ApprovalOption::new("confirm", "Confirm", ApprovalOptionKind::AllowOnce),
+                    ApprovalOption::new("decline", "Decline", ApprovalOptionKind::RejectOnce),
                 ],
             }))
             .await;
     }
 
-    /// `set_model`, then `set_thinking_level`, which pi clamps to the model:
-    /// its RPC answers each in turn, and the last answer settles the change.
     fn apply_settings(
         &mut self,
         model: Option<String>,
@@ -1274,8 +1085,6 @@ impl PiActor {
         if model != self.requested_model {
             let Some((provider, model_id)) = model.as_deref().and_then(|m| m.split_once('/'))
             else {
-                // The default model is chosen at start; a running process
-                // cannot be asked for it.
                 self.pending_settings = None;
                 let _ = self
                     .events
@@ -1307,12 +1116,11 @@ impl PiActor {
             applied: true,
         });
         for (_, request) in requests {
-            send_json(&mut self.stdin, &request).map_err(|err| err.to_string())?;
+            self.send(&request)?;
         }
         Ok(())
     }
 
-    /// One answer to [`Self::apply_settings`]; `None` when `id` is not one.
     fn settle_settings(&mut self, id: &str, success: bool) -> Option<AgentEvent> {
         let pending = self.pending_settings.as_mut()?;
         if !pending.outstanding.remove(id) {
@@ -1337,7 +1145,6 @@ impl PiActor {
         id
     }
 
-    /// Dismiss every open extension prompt, as stopping the turn does.
     async fn cancel_pending_ui(&mut self) -> Result<(), String> {
         let dismissed = dismiss_prompts(
             &mut self.stdin,
@@ -1358,27 +1165,18 @@ impl PiActor {
     }
 }
 
+#[derive(Default)]
 struct PiMapper {
     turn_counter: u64,
     current_turn: Option<String>,
     turn_usage: Option<TokenUsage>,
     cumulative_processed: u64,
-    /// The window of the model pi runs, from its last `get_state` or
-    /// `set_model` answer.
     context_window: Option<u64>,
     interrupt_pending: bool,
     failed: bool,
-    /// Why the run's request failed. pi says at `agent_end` whether it tries
-    /// the request again, and then tells the reason with that attempt.
     failure: Option<String>,
     tool_items: HashMap<String, PiTool>,
-    /// Item ids of this turn's assistant messages, keyed by the message
-    /// `timestamp` (the only field present from `message_start` through
-    /// `message_end`), with a count so two messages stamped in the same
-    /// millisecond still get distinct ids.
     assistant_ids: HashMap<u64, (String, u32)>,
-    /// Id of the assistant message being streamed. `message_update` carries
-    /// only the delta, so the id is taken from `message_start`.
     streaming_assistant: Option<String>,
 }
 
@@ -1387,35 +1185,22 @@ struct PiTool {
     name: String,
     input: Value,
     output: ToolOutput,
-    /// The latest `AgentToolResult`.
     result: Option<Value>,
 }
 
 impl PiMapper {
     fn new() -> Self {
-        Self {
-            turn_counter: 0,
-            current_turn: None,
-            turn_usage: None,
-            cumulative_processed: 0,
-            context_window: None,
-            interrupt_pending: false,
-            failed: false,
-            failure: None,
-            tool_items: HashMap::new(),
-            assistant_ids: HashMap::new(),
-            streaming_assistant: None,
-        }
+        Self::default()
     }
 
     fn on_message(&mut self, message: &Value) -> Vec<AgentEvent> {
-        match message.get("type").and_then(Value::as_str).unwrap_or("") {
+        match message.str_at("type").unwrap_or("") {
             "agent_start" => {
                 self.failure = None;
                 self.start_turn()
             }
             "agent_end" => match &self.failure {
-                Some(reason) if message.get("willRetry").and_then(Value::as_bool) != Some(true) => {
+                Some(reason) if !message.flag("willRetry") => {
                     vec![AgentEvent::Error {
                         message: reason.clone(),
                         fatal: false,
@@ -1426,7 +1211,7 @@ impl PiMapper {
             "agent_settled" => self.complete_turn(),
             "message_start" => {
                 let message = message.get("message").unwrap_or(&Value::Null);
-                if message.get("role").and_then(Value::as_str) == Some("assistant") {
+                if message.str_at("role") == Some("assistant") {
                     let id = self.allocate_assistant_id(message);
                     self.streaming_assistant = Some(id);
                 }
@@ -1451,29 +1236,20 @@ impl PiMapper {
             ),
             "compaction_start" => vec![AgentEvent::ContextCompacted(Compaction {
                 in_progress: true,
-                trigger: message
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                trigger: message.str_at("reason").map(str::to_owned),
                 ..Compaction::default()
             })],
             "compaction_end" => {
                 if message.get("result").is_some_and(|value| !value.is_null()) {
                     vec![AgentEvent::ContextCompacted(Compaction {
-                        trigger: message
-                            .get("reason")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
+                        trigger: message.str_at("reason").map(str::to_owned),
                         ..Compaction::default()
                     })]
                 } else {
                     vec![AgentEvent::Warning {
                         message: format!(
                             "pi context compaction did not complete: {}",
-                            message
-                                .get("errorMessage")
-                                .and_then(Value::as_str)
-                                .unwrap_or("aborted")
+                            message.str_at("errorMessage").unwrap_or("aborted")
                         ),
                     }]
                 }
@@ -1487,21 +1263,15 @@ impl PiMapper {
                         crate::json_u64(message.get("maxAttempts")).unwrap_or(0),
                         crate::json_u64(message.get("delayMs")).unwrap_or(0),
                         message
-                            .get("errorMessage")
-                            .and_then(Value::as_str)
+                            .str_at("errorMessage")
                             .unwrap_or("transient provider error")
                     ),
                 }]
             }
-            // pi ends a retry with success once a retried request answers;
-            // the failures it retried are behind the turn then.
-            "auto_retry_end" if message.get("success").and_then(Value::as_bool) == Some(true) => {
+            "auto_retry_end" if message.flag("success") => {
                 self.failed = false;
                 Vec::new()
             }
-            // Out of attempts, pi repeats here the reason its `agent_end`
-            // already left as the run's error; a retry the user stopped has
-            // none.
             "auto_retry_end" if self.failure.is_some() => {
                 self.failed = true;
                 Vec::new()
@@ -1511,10 +1281,7 @@ impl PiMapper {
                 vec![AgentEvent::Warning {
                     message: format!(
                         "pi retry failed: {}",
-                        message
-                            .get("finalError")
-                            .and_then(Value::as_str)
-                            .unwrap_or("provider error")
+                        message.str_at("finalError").unwrap_or("provider error")
                     ),
                 }]
             }
@@ -1547,20 +1314,16 @@ impl PiMapper {
 
     fn message_update(&mut self, message: &Value) -> Vec<AgentEvent> {
         let event = message.get("assistantMessageEvent").unwrap_or(&Value::Null);
-        let kind = match event.get("type").and_then(Value::as_str) {
+        let kind = match event.str_at("type") {
             Some("text_delta") => DeltaKind::AssistantText,
             Some("thinking_delta") => DeltaKind::ReasoningText,
             Some("toolcall_end") => {
                 let tool = event.get("toolCall").unwrap_or(&Value::Null);
-                let Some(id) = tool.get("id").and_then(Value::as_str) else {
+                let Some(id) = tool.str_at("id") else {
                     return Vec::new();
                 };
                 let id = id.to_owned();
-                let name = tool
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("tool")
-                    .to_owned();
+                let name = tool.str_at("name").unwrap_or("tool").to_owned();
                 let input = tool.get("arguments").cloned().unwrap_or(Value::Null);
                 let tool = PiTool {
                     name,
@@ -1578,7 +1341,7 @@ impl PiMapper {
             }
             _ => return Vec::new(),
         };
-        let delta = event.get("delta").and_then(Value::as_str).unwrap_or("");
+        let delta = event.str_at("delta").unwrap_or("");
         if delta.is_empty() {
             return Vec::new();
         }
@@ -1595,18 +1358,15 @@ impl PiMapper {
 
     fn message_end(&mut self, event: &Value) -> Vec<AgentEvent> {
         let message = event.get("message").unwrap_or(&Value::Null);
-        match message.get("role").and_then(Value::as_str) {
-            // The app records the canonical user message before sending the
-            // prompt. pi echoes it back; mapping that echo would duplicate the
-            // user bubble, as with Codex/OpenCode.
+        match message.str_at("role") {
             Some("user") => Vec::new(),
-            Some("custom") if message.get("display").and_then(Value::as_bool) == Some(true) => {
+            Some("custom") if message.flag("display") => {
                 let summary = match message.get("content") {
                     Some(Value::String(text)) => text.clone(),
                     Some(Value::Array(parts)) => parts
                         .iter()
-                        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                        .filter_map(|part| part.get("text").and_then(Value::as_str))
+                        .filter(|part| part.str_at("type") == Some("text"))
+                        .filter_map(|part| part.str_at("text"))
                         .collect::<Vec<_>>()
                         .join("\n"),
                     _ => String::new(),
@@ -1615,60 +1375,44 @@ impl PiMapper {
                     return Vec::new();
                 }
                 let provider_kind = message
-                    .get("customType")
-                    .and_then(Value::as_str)
+                    .str_at("customType")
                     .filter(|kind| !kind.trim().is_empty())
                     .unwrap_or("pi-extension")
                     .to_owned();
-                vec![AgentEvent::ItemCompleted(ThreadItem {
-                    id: custom_message_id(message),
-                    parent_item_id: None,
-                    content: ItemContent::Other {
+                vec![AgentEvent::ItemCompleted(ThreadItem::new(
+                    custom_message_id(message),
+                    ItemContent::Other {
                         provider_kind,
                         summary,
                     },
-                })]
+                ))]
             }
             Some("assistant") => {
-                // pi ends a failed provider request with this message, its
-                // `errorMessage` saying why; no `message_update` reports it.
-                if message.get("stopReason").and_then(Value::as_str) == Some("error") {
+                if message.str_at("stopReason") == Some("error") {
                     self.failed = true;
-                    self.failure = message
-                        .get("errorMessage")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
+                    self.failure = message.str_at("errorMessage").map(str::to_owned);
                 }
                 let Some(id) = self.assistant_id(message) else {
                     return Vec::new();
                 };
                 let mut events = Vec::new();
-                if let Some(content) = message.get("content").and_then(Value::as_array) {
+                if let Some(content) = message.array_at("content") {
                     for (index, block) in content.iter().enumerate() {
-                        let item = match block.get("type").and_then(Value::as_str) {
+                        let item = match block.str_at("type") {
                             Some("text") => Some(ItemContent::AssistantMessage {
-                                text: block
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned(),
+                                text: block.str_at("text").unwrap_or("").to_owned(),
                                 summarized: false,
                             }),
                             Some("thinking") => Some(ItemContent::Reasoning {
-                                text: block
-                                    .get("thinking")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned(),
+                                text: block.str_at("thinking").unwrap_or("").to_owned(),
                             }),
                             _ => None,
                         };
                         if let Some(content) = item {
-                            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                                id: format!("{id}:{index}"),
-                                parent_item_id: None,
+                            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                                format!("{id}:{index}"),
                                 content,
-                            }));
+                            )));
                         }
                     }
                 }
@@ -1683,18 +1427,12 @@ impl PiMapper {
                     };
                     let turn = self.turn_usage.get_or_insert_default();
                     turn.merge(usage);
-                    // `merge` adds up a turn's traffic. What the context holds
-                    // and the window it is in are the last message's: each
-                    // `totalTokens` already counts everything before it.
                     turn.used_tokens = usage.used_tokens;
                     turn.context_window = usage.context_window;
                     events.push(AgentEvent::TokenUsage(usage));
                 }
                 events
             }
-            // A tool that ran a model of its own, or whose nested calls did,
-            // reports that `usage` here; pi counts its cost in the session's
-            // (`getSessionStats`) and none of its tokens in the context.
             Some("toolResult") => {
                 if let Some(cost) = message_cost(message.get("usage")) {
                     let turn = self.turn_usage.get_or_insert_default();
@@ -1706,10 +1444,6 @@ impl PiMapper {
         }
     }
 
-    /// Names a new assistant message. pi stamps `timestamp` when it creates
-    /// the message, before the first delta, and keeps it on the final
-    /// message; `responseId` only arrives with the provider response, so it
-    /// cannot name the item that was streamed.
     fn allocate_assistant_id(&mut self, message: &Value) -> String {
         let timestamp = crate::json_u64(message.get("timestamp")).unwrap_or(0);
         let (id, count) = self
@@ -1725,7 +1459,6 @@ impl PiMapper {
         id.clone()
     }
 
-    /// The id the `message_start` of a completed assistant message named.
     fn assistant_id(&self, message: &Value) -> Option<String> {
         let timestamp = crate::json_u64(message.get("timestamp")).unwrap_or(0);
         self.assistant_ids.get(&timestamp).map(|(id, _)| id.clone())
@@ -1737,13 +1470,13 @@ impl PiMapper {
         status: ItemStatus,
         has_result: bool,
     ) -> Vec<AgentEvent> {
-        let Some(id) = event.get("toolCallId").and_then(Value::as_str) else {
+        let Some(id) = event.str_at("toolCallId") else {
             return Vec::new();
         };
         let id = id.to_owned();
-        let event_name = event.get("toolName").and_then(Value::as_str);
+        let event_name = event.str_at("toolName");
         let event_input = event.get("args").filter(|value| !value.is_null()).cloned();
-        let result = if event.get("type").and_then(Value::as_str) == Some("tool_execution_update") {
+        let result = if event.str_at("type") == Some("tool_execution_update") {
             event.get("partialResult")
         } else {
             event.get("result")
@@ -1778,9 +1511,6 @@ impl PiMapper {
     }
 }
 
-/// The canonical item for a pi tool call. Its `result` carries what the
-/// content text leaves out: bash's `structuredContent.exit_code` and edit's
-/// `details.patch`, a unified diff.
 fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
     let PiTool {
         name,
@@ -1791,11 +1521,7 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
     let result = result.as_ref();
     let content = match name.as_str() {
         "bash" => ItemContent::CommandExecution {
-            command: input
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
+            command: input.str_at("command").unwrap_or("").to_owned(),
             input: Vec::new(),
             output: output.text.clone(),
             exit_code: result
@@ -1806,8 +1532,7 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
         },
         "edit" | "write" => ItemContent::FileChange {
             changes: input
-                .get("path")
-                .and_then(Value::as_str)
+                .str_at("path")
                 .map(|path| {
                     vec![FileChange {
                         path: path.to_owned(),
@@ -1818,16 +1543,8 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
                         },
                         diff: if name == "write" {
                             input
-                                .get("content")
-                                .and_then(Value::as_str)
-                                .filter(|content| !content.is_empty())
-                                .map(|content| {
-                                    content
-                                        .lines()
-                                        .map(|line| format!("+{line}"))
-                                        .collect::<Vec<_>>()
-                                        .join("\n")
-                                })
+                                .str_at("content")
+                                .and_then(crate::tool_output::plus_diff)
                         } else {
                             result
                                 .and_then(|result| result.pointer("/details/patch"))
@@ -1854,17 +1571,9 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
             }
         }
     };
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content,
-    }
+    ThreadItem::new(id, content)
 }
 
-/// What pi's own tool `name` is, from its input and, once it succeeded, its
-/// text and `result` (`{content, details?}`). Returns the family and the
-/// output the call shows: the text, or what is left of it once the family's
-/// fields are read out. Formats are 1.5.2's (`dist/core/tools/`).
 fn tool_family(
     name: &str,
     input: &Value,
@@ -1874,19 +1583,11 @@ fn tool_family(
 ) -> (Option<ToolFamily>, Option<String>) {
     let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
     match name {
-        // `read.js`: the lines read as they are, from `offset` (1-based);
-        // when the file goes on, a blank line and a `[…]` notice after them.
         "read" => {
             let Some(path) = field("path") else {
                 return (None, text);
             };
-            let first_line = Some(
-                input
-                    .get("offset")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1)
-                    .max(1),
-            );
+            let first_line = Some(input.u64_at("offset").unwrap_or(1).max(1));
             let noticed = result
                 .is_some_and(|result| result.pointer("/details/truncation").is_some())
                 || input.get("limit").is_some();
@@ -1901,8 +1602,6 @@ fn tool_family(
                 }
                 text => (text, None),
             };
-            // An image's result is the `Read image file [type]` line beside
-            // the image, not lines of the file.
             let image = lines
                 .as_deref()
                 .is_some_and(|text| text.starts_with("Read image file ["));
@@ -1915,8 +1614,6 @@ fn tool_family(
                 lines,
             )
         }
-        // The tool_search extension (`extensions/tool-search/tool.js`):
-        // `{query}`, and `details.loaded`, the tools it loaded.
         "tool_search" => match field("query") {
             Some(query) => (
                 Some(ToolFamily::LoadTools {
@@ -1936,8 +1633,6 @@ fn tool_family(
             ),
             None => (None, text),
         },
-        // `grep.js`, `find.js`, `ls.js`: one line each, relative to the
-        // directory searched, before any `[…]` notice after a blank line.
         "grep" | "find" | "ls" => {
             let path = field("path");
             let hits = text
@@ -1963,10 +1658,6 @@ fn tool_family(
     }
 }
 
-/// What a finished grep, find or ls returned. grep's matches are
-/// `path:N: text` (`path-N- text` is context), its path the searched file's
-/// name when it searched one file; find's and ls's lines are paths; an empty
-/// result is one line of pi's words.
 fn found(tool: &str, searched: Option<&str>, text: &str) -> Vec<SearchHit> {
     let lines = match text.rsplit_once("\n\n[") {
         Some((lines, notice)) if notice.ends_with(']') => lines,
@@ -2014,24 +1705,20 @@ fn found(tool: &str, searched: Option<&str>, text: &str) -> Vec<SearchHit> {
         .collect()
 }
 
-/// The text of a `notify` from a pi extension, at any of its levels.
-///
-/// pi's fire-and-forget UI methods expect no response, so an extension that
-/// tells the user something this way is otherwise invisible to them.
 fn extension_notice(message: &Value) -> Option<String> {
-    if message.get("type").and_then(Value::as_str) != Some("extension_ui_request")
-        || message.get("method").and_then(Value::as_str) != Some("notify")
+    if message.str_at("type") != Some("extension_ui_request")
+        || message.str_at("method") != Some("notify")
     {
         return None;
     }
-    let text = message.get("message").and_then(Value::as_str)?.trim();
+    let text = message.str_at("message")?.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
 
 fn is_extension_dialog(message: &Value) -> bool {
-    message.get("type").and_then(Value::as_str) == Some("extension_ui_request")
+    message.str_at("type") == Some("extension_ui_request")
         && matches!(
-            message.get("method").and_then(Value::as_str),
+            message.str_at("method"),
             Some("select" | "input" | "editor")
         )
 }
@@ -2042,16 +1729,12 @@ fn extension_dialog_question(message: &Value) -> Option<(String, UserInputQuesti
     }
     let id = message.get("id")?.as_str()?.to_owned();
     let method = message.get("method")?.as_str()?;
-    let title = message
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let title = message.str_at("title").unwrap_or_default();
     let (question, options, prefill) = match method {
         "select" => (
             title.to_owned(),
             message
-                .get("options")
-                .and_then(Value::as_array)
+                .array_at("options")
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
@@ -2063,7 +1746,7 @@ fn extension_dialog_question(message: &Value) -> Option<(String, UserInputQuesti
             None,
         ),
         "input" => {
-            let question = match message.get("placeholder").and_then(Value::as_str) {
+            let question = match message.str_at("placeholder") {
                 Some(placeholder) => format!("{title} ({placeholder})"),
                 None => title.to_owned(),
             };
@@ -2072,10 +1755,7 @@ fn extension_dialog_question(message: &Value) -> Option<(String, UserInputQuesti
         "editor" => (
             title.to_owned(),
             Vec::new(),
-            message
-                .get("prefill")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            message.str_at("prefill").map(str::to_owned),
         ),
         _ => return None,
     };
@@ -2093,8 +1773,6 @@ fn extension_dialog_question(message: &Value) -> Option<(String, UserInputQuesti
     ))
 }
 
-/// Answer an open extension dialog with the user's value, or dismiss it when
-/// the answer holds none; `None` when `request_id` is not an open dialog.
 fn answer_dialog(
     writer: &mut impl Write,
     pending_dialogs: &mut HashSet<String>,
@@ -2115,8 +1793,6 @@ fn answer_dialog(
     }))
 }
 
-/// Decline every open confirmation and dismiss every open dialog, reporting
-/// each one resolved.
 fn dismiss_prompts(
     writer: &mut impl Write,
     pending_approvals: &mut HashSet<String>,
@@ -2169,16 +1845,10 @@ fn map_usage(usage: Option<&Value>) -> Option<TokenUsage> {
     })
 }
 
-/// What one message cost, in US dollars: `Usage.cost.total` of pi-ai 1.5.2
-/// (`dist/types.d.ts`), the provider's billed cost where it reports one and
-/// pi's catalog estimate otherwise.
 fn message_cost(usage: Option<&Value>) -> Option<f64> {
     usage?.pointer("/cost/total")?.as_f64()
 }
 
-/// The `prompt` RPC's `message` and `images`: pi takes images alone
-/// (`AgentSession.prompt` of pi-coding-agent 1.6.0), so any other attachment
-/// is a path in the message.
 fn attach_images(request: &mut Value, text: &str, attachments: &[Attachment]) {
     let (message, images) = crate::fold_attachments(text, attachments, |attachment| {
         attachment.kind() == crate::AttachmentKind::Image
@@ -2209,7 +1879,7 @@ fn map_commands(response: &Value) -> Vec<ProviderCommand> {
         .flatten()
         .filter_map(|command| {
             let raw_name = command.get("name")?.as_str()?;
-            let source = command.get("source").and_then(Value::as_str).unwrap_or("");
+            let source = command.str_at("source").unwrap_or("");
             let (name, kind) = if source == "skill" {
                 (
                     raw_name.strip_prefix("skill:").unwrap_or(raw_name),
@@ -2220,10 +1890,7 @@ fn map_commands(response: &Value) -> Vec<ProviderCommand> {
             };
             (!name.trim().is_empty()).then(|| ProviderCommand {
                 name: name.to_owned(),
-                description: command
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                description: command.str_at("description").map(str::to_owned),
                 kind,
             })
         })
@@ -2241,29 +1908,18 @@ fn resume_session(resume: &Option<ResumeCursor>) -> Option<&str> {
     resume.as_ref()?.str_field(&["session_file", "session_id"])
 }
 
-/// What pi said of an extension that failed.
 fn extension_error(message: &Value) -> AgentEvent {
     AgentEvent::Warning {
         message: format!(
             "pi extension error in {}: {}",
-            message
-                .get("event")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown event"),
-            message
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown error")
+            message.str_at("event").unwrap_or("unknown event"),
+            message.str_at("error").unwrap_or("unknown error")
         ),
     }
 }
 
-/// What Tcode gives pi beside the conversation, through an extension
-/// (`--extension`, `docs/extensions.md`).
 struct LaunchFiles {
     extension: Option<LaunchFile>,
-    /// Read by the extension at each run: without the file, pi's prompt has
-    /// no section of Tcode's.
     instructions: Option<LaunchFile>,
 }
 
@@ -2285,14 +1941,6 @@ impl LaunchFiles {
     }
 }
 
-/// A pi extension registering `servers` for the session and giving its model
-/// the text of `instructions`.
-///
-/// The servers' tools are declared to the model as `mcp__<server>__<tool>`
-/// (`exposure: "direct"`): pi's default, `codemode`, reaches them only from
-/// inside a script, whose calls are not tool calls of the conversation. The
-/// text is a section of the system prompt: pi takes `--append-system-prompt`
-/// in place of the user's `APPEND_SYSTEM.md`, not beside it.
 fn launch_extension(servers: &[McpRegistration], instructions: Option<&Path>) -> String {
     let servers: serde_json::Map<String, Value> = servers
         .iter()
@@ -2327,7 +1975,6 @@ export default function (pi) {{
     )
 }
 
-/// The id of the last entry a `get_entries` response holds.
 fn last_entry_id(response: &Value) -> Option<String> {
     response
         .pointer("/data/entries")?
@@ -2352,8 +1999,7 @@ fn ensure_success(message: &Value) -> Result<(), AgentError> {
 
 fn response_error(message: &Value) -> String {
     message
-        .get("error")
-        .and_then(Value::as_str)
+        .str_at("error")
         .map(str::to_owned)
         .unwrap_or_else(|| {
             format!(

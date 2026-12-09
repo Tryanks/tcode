@@ -1,25 +1,16 @@
-//! A single-choice list whose options each say what they mean: a styled
-//! composition of `gpui_base::RadioGroup`/`Radio`, one row per option with
-//! its description under the title. [`super::choice`] is the same control
-//! drawn as a segmented track, for options whose names say everything.
+use crate::dsl::StyledUiExt as _;
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_base::motion::{Transition, transition};
 use gpui_base::{Radio, RadioGroup, StyledExt as _, v_flex};
 use std::rc::Rc;
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The indicator's diameter; a glyph, not text, so no type token sizes it.
 const INDICATOR: f32 = 16.;
 
 type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One option of a [`RadioList`].
 pub struct RadioOption {
     id: ElementId,
     title: SharedString,
@@ -41,33 +32,14 @@ impl RadioOption {
         }
     }
 
-    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    /// Drawn after the title, such as the mark naming the factory value.
-    pub fn badge(mut self, badge: impl IntoElement) -> Self {
-        self.badge = Some(badge.into_any_element());
-        self
-    }
-
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    /// Called when the option is chosen, including when it is chosen again
-    /// while already selected, so an option can open what it stands for.
-    pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_select = Some(Rc::new(handler));
-        self
-    }
+    crate::builders!(into into => pub description(impl Into<SharedString>));
+    crate::builders!(into into_any_element => pub badge(impl IntoElement));
+    crate::builders!(val => pub selected(bool));
+    crate::builders!(rc => pub on_select(impl Fn(&mut Window, &mut App) + 'static));
 }
 
 impl FluentBuilder for RadioOption {}
 
-/// Options in grouped-card rows, a hairline between each.
 #[derive(IntoElement)]
 pub struct RadioList {
     id: ElementId,
@@ -86,15 +58,7 @@ impl RadioList {
         }
     }
 
-    pub fn compact(mut self, compact: bool) -> Self {
-        self.compact = compact;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
+    crate::builders!(val => pub compact(bool), pub disabled(bool));
 
     pub fn options(mut self, options: impl IntoIterator<Item = RadioOption>) -> Self {
         self.options.extend(options);
@@ -129,25 +93,22 @@ fn option_row(
     disabled: bool,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
-    let settle = || Transition::new(GLIDE);
+) -> impl IntoElement {
     let id = option.id.clone();
     let primary = cx.theme().primary;
-    let border = transition(
+    let border = crate::motion::step(
         (id.clone(), "radio-border"),
         if option.selected {
             primary
         } else {
             cx.theme().input
         },
-        settle(),
         window,
         cx,
     );
-    let dot = transition(
+    let dot = crate::motion::step(
         (id.clone(), "radio-dot"),
         if option.selected { 1. } else { 0. },
-        settle(),
         window,
         cx,
     );
@@ -160,9 +121,7 @@ fn option_row(
             .border_1()
             .border_color(border)
             .bg(cx.theme().background)
-            .flex()
-            .items_center()
-            .justify_center()
+            .center()
             .child(
                 div()
                     .size(px(INDICATOR / 2. * (0.4 + 0.6 * dot)))
@@ -175,52 +134,44 @@ fn option_row(
     );
     let on_select = option.on_select.clone();
     let title_line = cx.theme().tokens.typography.md.line_height;
-    Radio::new(id)
-        .track_focus(&focus)
-        .checked(option.selected)
-        .disabled(disabled)
-        .set_position(index + 1, size)
-        .accessibility_label(option.title.clone())
-        .when_some(on_select.filter(|_| !disabled), |radio, handler| {
-            radio.on_change(move |_, _, window, cx| handler(window, cx))
-        })
-        // A radio cannot deselect itself, so gpui-base reports no change for
-        // the selected one; the click still reaches the row.
-        .when_some(
-            option.on_select.filter(|_| option.selected && !disabled),
-            |radio, handler| radio.on_click(move |_, window, cx| handler(window, cx)),
+    crate::kids!(
+        Radio::new(id)
+            .track_focus(&focus)
+            .checked(option.selected)
+            .disabled(disabled)
+            .set_position(index + 1, size)
+            .accessibility_label(option.title.clone())
+            .when_some(on_select.filter(|_| !disabled), |radio, handler| {
+                radio.on_change(move |_, _, window, cx| handler(window, cx))
+            })
+            .when_some(
+                option.on_select.filter(|_| option.selected && !disabled),
+                |radio, handler| radio.on_click(move |_, window, cx| handler(window, cx)),
+            )
+            .h_flex()
+            .w_full()
+            .min_h(px(crate::material::TOUCH_TARGET))
+            .px(px(crate::material::CARD_INSET))
+            .py(px(10.))
+            .gap_md(cx)
+            .items_start()
+            .relative()
+            .when(!disabled, |row| {
+                row.cursor_pointer()
+                    .child(crate::material::row_hover(px(0.), cx))
+            })
+            .when(disabled, |row| row.opacity(0.5)),
+        div().h(title_line).flex().items_center().child(indicator),
+        crate::kids!(
+            v_flex().grow_min().gap_0p5(),
+            crate::kids!(
+                gpui_base::h_flex().gap_2().items_center(),
+                div().min_w_0().text_body(compact, cx).child(option.title),
+                ..option.badge
+            ),
+            ..option
+                .description
+                .map(|text| crate::typography::secondary(text, compact, cx))
         )
-        .h_flex()
-        .w_full()
-        .min_h(px(crate::material::TOUCH_TARGET))
-        .px(px(crate::material::CARD_INSET))
-        .py(px(10.))
-        .gap(cx.theme().tokens.spacing.md)
-        .items_start()
-        .relative()
-        .when(!disabled, |row| {
-            row.cursor_pointer()
-                .child(crate::material::row_hover(px(0.), cx))
-        })
-        .when(disabled, |row| row.opacity(0.5))
-        .child(div().h(title_line).flex().items_center().child(indicator))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    gpui_base::h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(div().min_w_0().text_body(compact, cx).child(option.title))
-                        .children(option.badge),
-                )
-                .children(
-                    option
-                        .description
-                        .map(|text| div().text_secondary(compact, cx).child(text)),
-                ),
-        )
-        .into_any_element()
+    )
 }

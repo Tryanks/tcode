@@ -76,6 +76,15 @@ struct Target {
 }
 
 impl OverlayState {
+    const fn new() -> Self {
+        Self {
+            cursor: None,
+            target: None,
+            poll_armed: false,
+            frame_armed: false,
+        }
+    }
+
     fn show(&mut self, target: Target, mut waypoints: Vec<Waypoint>, now: Instant) {
         let point = target.point.or_else(|| {
             self.target
@@ -89,7 +98,6 @@ impl OverlayState {
         };
         self.set_target(Target { point, ..target });
         if !shows_point {
-            // Nothing is drawn there, so the action need not wait for it.
             waypoints
                 .iter_mut()
                 .for_each(|waypoint| waypoint.reached = None);
@@ -111,7 +119,6 @@ impl OverlayState {
         }
     }
 
-    /// `shows_point` is `None` once the target window has left the screen.
     fn refresh_visibility(&mut self, now: Instant, shows_point: Option<bool>) {
         let Some(target) = self.target.as_ref() else {
             return;
@@ -147,18 +154,8 @@ impl OverlayState {
 const TARGET_POLL_INTERVAL_NS: i64 = 200_000_000;
 const FRAME_INTERVAL_NS: i64 = 16_666_667;
 
-// This thread-local is intentionally read only by callbacks submitted to the
-// process main queue. Objective-C window and layer pointers therefore never
-// cross back into background-thread UI code.
 thread_local! {
-    static MAIN_STATE: RefCell<OverlayState> = const {
-        RefCell::new(OverlayState {
-            cursor: None,
-            target: None,
-            poll_armed: false,
-            frame_armed: false,
-        })
-    };
+    static MAIN_STATE: RefCell<OverlayState> = const { RefCell::new(OverlayState::new()) };
 }
 
 fn enqueue(command: QueuedCommand) {
@@ -181,15 +178,24 @@ unsafe extern "C" fn run_command(context: *mut c_void) {
     crate::backend::cursor::run_accepted(*command, Instant::now(), run_on_main);
 }
 
-fn run_on_main(command: UiCommand, publication: Publication) {
+fn with_main_state(shared_application: bool, run: impl FnOnce(&mut OverlayState)) {
     let pool = class(c"NSAutoreleasePool").and_then(|pool| send_id(pool, c"new"));
-    // sharedApplication initializes AppKit if needed; it does not activate the app.
-    let _ =
-        class(c"NSApplication").and_then(|application| send_id(application, c"sharedApplication"));
+    if shared_application {
+        let _ = class(c"NSApplication")
+            .and_then(|application| send_id(application, c"sharedApplication"));
+    }
     let _ = MAIN_STATE.try_with(|state| {
-        let Ok(mut state) = state.try_borrow_mut() else {
-            return;
-        };
+        if let Ok(mut state) = state.try_borrow_mut() {
+            run(&mut state);
+        }
+    });
+    if let Some(pool) = pool {
+        let _ = send_void(pool, c"drain");
+    }
+}
+
+fn run_on_main(command: UiCommand, publication: Publication) {
+    with_main_state(true, |state| {
         let now = Instant::now();
         match command {
             UiCommand::Show {
@@ -208,18 +214,11 @@ fn run_on_main(command: UiCommand, publication: Publication) {
             UiCommand::Clear => state.clear(now),
         }
     });
-    if let Some(pool) = pool {
-        let _ = send_void(pool, c"drain");
-    }
 }
 
 // SAFETY: libdispatch calls this with the null context supplied when the poll is armed.
 unsafe extern "C" fn poll_target(_context: *mut c_void) {
-    let pool = class(c"NSAutoreleasePool").and_then(|pool| send_id(pool, c"new"));
-    let _ = MAIN_STATE.try_with(|state| {
-        let Ok(mut state) = state.try_borrow_mut() else {
-            return;
-        };
+    with_main_state(false, |state| {
         state.poll_armed = false;
         let now = Instant::now();
         if crate::backend::cursor::is_enabled()
@@ -235,18 +234,11 @@ unsafe extern "C" fn poll_target(_context: *mut c_void) {
             state.clear(now);
         }
     });
-    if let Some(pool) = pool {
-        let _ = send_void(pool, c"drain");
-    }
 }
 
 // SAFETY: libdispatch calls this with the null context supplied when a frame is armed.
 unsafe extern "C" fn advance_frame(_context: *mut c_void) {
-    let pool = class(c"NSAutoreleasePool").and_then(|pool| send_id(pool, c"new"));
-    let _ = MAIN_STATE.try_with(|state| {
-        let Ok(mut state) = state.try_borrow_mut() else {
-            return;
-        };
+    with_main_state(false, |state| {
         state.frame_armed = false;
         let animating = state
             .cursor
@@ -256,22 +248,17 @@ unsafe extern "C" fn advance_frame(_context: *mut c_void) {
             state.arm_frame();
         }
     });
-    if let Some(pool) = pool {
-        let _ = send_void(pool, c"drain");
-    }
 }
 
 #[cfg(all(test, target_arch = "aarch64"))]
-#[allow(dead_code)] // Entry point for the opt-in main-thread integration runner.
+#[allow(dead_code)]
 pub(crate) fn verify_native() {
     let _ = class(c"NSApplication").and_then(|app| send_id(app, c"sharedApplication"));
     let foreground = super::ax::frontmost_application_pid();
     let closed_window = cursor::verify_native();
     let mut state = OverlayState {
-        cursor: None,
-        target: None,
         poll_armed: true,
-        frame_armed: false,
+        ..OverlayState::new()
     };
     set_enabled(true);
     let target = Target {
@@ -313,10 +300,8 @@ mod tests {
     #[test]
     fn a_call_keeps_its_cursor_while_it_runs_and_for_the_linger_after_its_response() {
         let mut state = OverlayState {
-            cursor: None,
-            target: None,
             poll_armed: true,
-            frame_armed: false,
+            ..OverlayState::new()
         };
         set_enabled(true);
         let session = crate::feedback::FeedbackSession::new();
@@ -335,7 +320,6 @@ mod tests {
         run.complete();
         let after = Instant::now();
         drop(run);
-        // rmcp cancels the request's token as it sends the response.
         request.cancel();
         state.refresh_visibility(before + LINGER - Duration::from_millis(1), Some(true));
         assert!(

@@ -1,33 +1,18 @@
-//! The theme gliding from one mode's palette to the other's.
-//!
-//! gpui-base has no theme transition, and GPUI cannot draw the window into a
-//! texture to cross-fade a snapshot of it: every view reads the theme's
-//! tokens as it renders. Tcode builds the theme itself, so each frame of a
-//! glide installs a palette whose colours are mixed between the two modes'
-//! and draws the window again. What is not a colour — the mode, fonts,
-//! radii, the syntax palette — is the new mode's from the first frame.
-
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
-use gpui::{App, Global, Hsla, Rgba, Window};
+use gpui::{Global, Hsla, Rgba};
 use gpui_base::motion::{Easing, Timing};
 
 use super::{ActiveTheme as _, Theme, ThemeMode};
 
-/// A change of the whole window's luminance: longer than a control's settle,
-/// so the eye follows it rather than sees a flash, and even at both ends.
 const GLIDE: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 struct Glide {
     current: Option<Run>,
-    /// Which glide a frame callback belongs to, so one replaced or stopped
-    /// stops asking for frames.
     generation: u64,
 }
 
@@ -39,9 +24,6 @@ struct Run {
 
 impl Global for Glide {}
 
-/// Switch to `mode`, its colours gliding from the palette shown now — the
-/// one a glide under way has reached, if any. Under reduced motion the
-/// switch is immediate.
 pub fn glide_mode(mode: ThemeMode, window: &mut Window, cx: &mut App) {
     let gliding = cx
         .try_global::<Glide>()
@@ -57,14 +39,11 @@ pub fn glide_mode(mode: ThemeMode, window: &mut Window, cx: &mut App) {
     glide.generation += 1;
     let generation = glide.generation;
     glide.current = Some(Run { from, to, started });
-    // The glass behind a translucent window is native and has no palette to
-    // mix; it cross-fades to the new appearance on the glide's frames.
     #[cfg(target_os = "macos")]
     crate::macos_backdrop::glide_appearance(mode, cx);
     step(generation, window, cx);
 }
 
-/// Stop a glide under way, leaving the palette it reached.
 pub(super) fn stop(cx: &mut App) {
     if let Some(glide) = cx.try_global::<Glide>()
         && glide.current.is_some()
@@ -110,10 +89,6 @@ fn step(generation: u64, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// `from` mixed toward `to` by `progress`, over premultiplied alpha, so a
-/// colour gaining or losing transparency does not flash the hue of its
-/// clear end, and what it paints over anything lies between what its ends
-/// paint there.
 pub(crate) fn mix(from: Hsla, to: Hsla, progress: f32) -> Hsla {
     if progress <= 0. {
         return from;
@@ -123,9 +98,6 @@ pub(crate) fn mix(from: Hsla, to: Hsla, progress: f32) -> Hsla {
     }
     let lerp = |x: f32, y: f32| x + (y - x) * progress;
     let alpha = lerp(from.a, to.a);
-    // One colour fading, or a clear end, adds no hue: the other end's own
-    // colour at the alpha reached, exactly, where a round trip through RGB
-    // would not keep it.
     if (from.h, from.s, from.l) == (to.h, to.s, to.l) || from.a <= 0. {
         return Hsla { a: alpha, ..to };
     }
@@ -144,8 +116,6 @@ pub(crate) fn mix(from: Hsla, to: Hsla, progress: f32) -> Hsla {
 }
 
 impl Theme {
-    /// This palette mixed toward `to` by `progress`: every colour mixed, the
-    /// rest `to`'s.
     fn mix(&self, to: &Theme, progress: f32) -> Theme {
         let m = |from: Hsla, to: Hsla| mix(from, to, progress);
         let (a, b) = (&self.tokens.colors, &to.tokens.colors);

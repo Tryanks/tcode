@@ -1,10 +1,3 @@
-//! Input delivered as window messages posted to the target's own windows.
-//! Nothing here moves the system cursor, changes the foreground window or
-//! enters the global input stream, so the user keeps their pointer and focus.
-//! The target sees the messages but not a matching cursor position or key
-//! state: an application that hit-tests with `GetCursorPos`, reads modifiers
-//! with `GetKeyState`, or reads raw input may not respond to them.
-
 use std::thread;
 use std::time::Duration;
 
@@ -17,11 +10,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW,
 };
 
-use super::super::{BackendError, BackendErrorCode, MouseButton, RootInfo, parse_key_chord};
+use super::super::{BackendError, MouseButton, RootInfo, parse_key_chord};
 use super::map::{
     PostedMessage, char_messages, click_messages, drag_messages, hover_message, key_messages,
     wheel_messages,
 };
+use super::{invalid, operation};
 
 const EM_SETSEL: u32 = 0x00B1;
 
@@ -35,8 +29,7 @@ pub(super) fn click(
     if !(1..=3).contains(&click_count) {
         return Err(invalid("click_count must be between 1 and 3"));
     }
-    let screen = screen_point(x, y, "click coordinates")?;
-    let window = window_at(root_window(root)?, screen);
+    let (window, screen) = target_window(root, x, y, "click coordinates")?;
     // SAFETY: `window` was validated by window_at; reading its class style has
     // no memory-safety requirements.
     let double_clicks = unsafe { GetClassLongW(window, GCL_STYLE) } & CS_DBLCLKS.0 != 0;
@@ -48,8 +41,6 @@ pub(super) fn click(
     );
     for (index, message) in messages.iter().enumerate() {
         post(window, message)?;
-        // A pause between presses keeps their message times apart, as a hand's
-        // would be.
         if index > 0 && index % 2 == 0 && index + 1 < messages.len() {
             thread::sleep(Duration::from_millis(45));
         }
@@ -58,13 +49,10 @@ pub(super) fn click(
 }
 
 pub(super) fn move_mouse(root: &RootInfo, x: f64, y: f64) -> Result<(), BackendError> {
-    let screen = screen_point(x, y, "mouse coordinates")?;
-    let window = window_at(root_window(root)?, screen);
+    let (window, screen) = target_window(root, x, y, "mouse coordinates")?;
     post(window, &hover_message(client_point(window, screen)))
 }
 
-/// Every message goes to the window under the first point, in its client
-/// coordinates, as a captured drag's would.
 pub(super) fn drag(
     root: &RootInfo,
     path: &[[f64; 2]],
@@ -95,16 +83,13 @@ pub(super) fn scroll(
     scroll_x: f64,
     scroll_y: f64,
 ) -> Result<(), BackendError> {
-    let screen = screen_point(x, y, "scroll coordinates")?;
-    let window = window_at(root_window(root)?, screen);
-    for message in wheel_messages((screen.x, screen.y), scroll_x, scroll_y) {
-        post(window, &message)?;
-    }
-    Ok(())
+    let (window, screen) = target_window(root, x, y, "scroll coordinates")?;
+    post_all(
+        window,
+        wheel_messages((screen.x, screen.y), scroll_x, scroll_y),
+    )
 }
 
-/// The window that has keyboard focus in the target's UI thread, which is not
-/// necessarily the foreground thread; the root window when it reports none.
 pub(super) fn keyboard_window(root: &RootInfo) -> Result<HWND, BackendError> {
     let root = root_window(root)?;
     // SAFETY: `root` is a live HWND and the thread id is only used to query
@@ -130,30 +115,25 @@ pub(super) fn keypress(window: HWND, keys: &[String]) -> Result<(), BackendError
     let chord = parse_key_chord(keys).map_err(invalid)?;
     // SAFETY: MapVirtualKeyW only translates the given key code.
     let scan = |key: u16| unsafe { MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC) };
-    for message in key_messages(chord, scan).map_err(invalid)? {
-        post(window, &message)?;
-    }
-    Ok(())
+    post_all(window, key_messages(chord, scan).map_err(invalid)?)
 }
 
 pub(super) fn type_text(window: HWND, text: &str) -> Result<(), BackendError> {
-    for message in char_messages(text) {
-        post(window, &message)?;
-    }
-    Ok(())
+    post_all(window, char_messages(text))
 }
 
-/// Standard edit and rich-edit controls select their whole text on
-/// `EM_SETSEL(0, -1)`; other windows ignore the message.
 pub(super) fn select_all(window: HWND) -> Result<(), BackendError> {
-    post(
-        window,
-        &PostedMessage {
-            message: EM_SETSEL,
-            wparam: 0,
-            lparam: -1,
-        },
-    )
+    post(window, &PostedMessage::new(EM_SETSEL, 0, -1))
+}
+
+fn target_window(
+    root: &RootInfo,
+    x: f64,
+    y: f64,
+    description: &str,
+) -> Result<(HWND, POINT), BackendError> {
+    let screen = screen_point(x, y, description)?;
+    Ok((window_at(root_window(root)?, screen), screen))
 }
 
 fn root_window(root: &RootInfo) -> Result<HWND, BackendError> {
@@ -165,8 +145,6 @@ fn root_window(root: &RootInfo) -> Result<HWND, BackendError> {
     Ok(window)
 }
 
-/// The deepest visible, enabled child of `root` under the screen point,
-/// whatever other windows cover it.
 fn window_at(root: HWND, screen: POINT) -> HWND {
     let mut current = root;
     loop {
@@ -197,6 +175,12 @@ fn client_point(window: HWND, screen: POINT) -> (i32, i32) {
     (point.x, point.y)
 }
 
+fn post_all(window: HWND, messages: Vec<PostedMessage>) -> Result<(), BackendError> {
+    messages
+        .iter()
+        .try_for_each(|message| post(window, message))
+}
+
 fn post(window: HWND, message: &PostedMessage) -> Result<(), BackendError> {
     // SAFETY: posting copies three scalar values into the window's queue; no
     // pointer is passed.
@@ -211,7 +195,7 @@ fn post(window: HWND, message: &PostedMessage) -> Result<(), BackendError> {
     .map_err(|error| operation(format!("PostMessageW failed: {error}")))
 }
 
-fn screen_point(x: f64, y: f64, description: &str) -> Result<POINT, BackendError> {
+pub(super) fn screen_point(x: f64, y: f64, description: &str) -> Result<POINT, BackendError> {
     if !x.is_finite() || !y.is_finite() {
         return Err(invalid(format!("{description} must be finite")));
     }
@@ -224,12 +208,4 @@ fn screen_point(x: f64, y: f64, description: &str) -> Result<POINT, BackendError
         x: x as i32,
         y: y as i32,
     })
-}
-
-fn invalid(message: impl Into<String>) -> BackendError {
-    BackendError::new(BackendErrorCode::InvalidAction, message)
-}
-
-fn operation(message: impl Into<String>) -> BackendError {
-    BackendError::new(BackendErrorCode::OperationFailed, message)
 }

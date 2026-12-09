@@ -14,13 +14,10 @@ use super::geometry::ax_screen_to_appkit;
 use crate::backend::cursor::motion::{Effect, Fade, Motion, Point, Waypoint};
 use crate::outline::Frame;
 
-// The pointer is a translucent disc whose centre is the action point.
 const POINTER_RADIUS: f64 = 10.0;
 const RIPPLE_RADIUS: f64 = 20.0;
 const PRESSED_SCALE: f64 = 0.72;
 const MAX_FRAME_STEP: Duration = Duration::from_millis(50);
-// Ripples pulse at this fixed rate for as long as a drag holds the button,
-// whether or not the cursor is moving.
 const TRAIL_INTERVAL: Duration = Duration::from_millis(33);
 const RIPPLE_POOL: usize = 24;
 
@@ -35,26 +32,16 @@ enum Ripple {
 }
 
 impl Ripple {
-    /// (from scale, to scale, from opacity, duration, line width). Under
-    /// Reduce Motion a ripple keeps its full size and only fades.
     fn animation(self, reduced: bool) -> (f64, f64, f64, f64, f64) {
         let (from, to, opacity, duration, line_width) = match self {
             Self::Click => (0.45, 1.7, 0.9, 0.5, 2.0),
             Self::Trail => (0.35, 0.95, 0.55, 0.38, 1.25),
         };
-        if reduced {
-            (to, to, opacity, duration, line_width)
-        } else {
-            (from, to, opacity, duration, line_width)
-        }
+        let from = if reduced { to } else { from };
+        (from, to, opacity, duration, line_width)
     }
 }
 
-/// One click-through panel covering the display the cursor is on. The pointer
-/// and its ripples are layers on it, so a drag's ripples stay where they were
-/// emitted while the pointer moves on. Everything it draws sits in `feedback`,
-/// the one layer the cursor's fade is applied to, so no element can stay
-/// visible while the target window does not show the cursor.
 pub(super) struct CursorUi {
     window: Id,
     feedback: Id,
@@ -74,7 +61,6 @@ pub(super) struct CursorUi {
 }
 
 impl CursorUi {
-    /// Must only be called from the process main queue.
     pub(super) fn new() -> Option<Self> {
         let panel_class = class(c"NSPanel")?;
         let panel = send_id(panel_class, c"alloc")?;
@@ -115,15 +101,16 @@ impl CursorUi {
             return None;
         }
         let root = send_id(view, c"layer")?;
-        let accent = send_id(class(c"NSColor")?, c"controlAccentColor")?;
-        let white = send_id(class(c"NSColor")?, c"whiteColor")?;
-        let black = send_id(class(c"NSColor")?, c"blackColor")?;
+        let color = |name| send_id(class(c"NSColor")?, name);
+        let accent = color(c"controlAccentColor")?;
+        let white = color(c"whiteColor")?;
+        let black = color(c"blackColor")?;
         let disc = rect(0.0, 0.0, POINTER_RADIUS * 2.0, POINTER_RADIUS * 2.0);
 
-        let feedback = send_id(class(c"CALayer")?, c"layer")?;
-        let pointer = send_id(class(c"CALayer")?, c"layer")?;
-        let glow = send_id(class(c"CAShapeLayer")?, c"layer")?;
-        let body = send_id(class(c"CAShapeLayer")?, c"layer")?;
+        let feedback = layer(c"CALayer")?;
+        let pointer = layer(c"CALayer")?;
+        let glow = layer(c"CAShapeLayer")?;
+        let body = layer(c"CAShapeLayer")?;
         let configured = send_void_f32(feedback, c"setOpacity:", 0.0)
             && send_void_rect(pointer, c"setBounds:", disc)
             && send_void_rect(glow, c"setFrame:", disc)
@@ -178,7 +165,6 @@ impl CursorUi {
         })
     }
 
-    /// Must only be called from the process main queue.
     pub(super) fn push(&mut self, now: Instant, waypoints: Vec<Waypoint>) {
         self.reduced = reduce_motion();
         self.motion.set_reduced(self.reduced);
@@ -188,22 +174,16 @@ impl CursorUi {
         self.place(now);
     }
 
-    /// Whether the target window currently shows the cursor's point. The
-    /// cursor keeps moving while it is not shown, so it reappears in place.
     pub(super) fn set_shown(&mut self, shown: bool) {
         self.shown = shown;
     }
 
-    /// Must only be called from the process main queue. The last position is
-    /// kept, so the next action glides from it instead of popping in.
     pub(super) fn hide(&mut self, now: Instant) {
         self.motion.halt(now);
         self.shown = false;
         self.set_pressed(false);
     }
 
-    /// Must only be called from the process main queue. Returns whether
-    /// another frame is needed.
     pub(super) fn advance(&mut self, now: Instant) -> bool {
         let step = now
             .saturating_duration_since(self.last_frame)
@@ -217,7 +197,6 @@ impl CursorUi {
             self.next_trail = None;
         } else if let Some(next) = self.next_trail.filter(|next| now >= *next) {
             self.ripple(Ripple::Trail, now);
-            // Fixed cadence: a late frame does not shift later pulses.
             let mut following = next + TRAIL_INTERVAL;
             while following <= now {
                 following += TRAIL_INTERVAL;
@@ -255,10 +234,7 @@ impl CursorUi {
         let Some(display) = display_frame_for_ax_point(point) else {
             return;
         };
-        if self
-            .panel
-            .is_none_or(|panel| !same_frame(panel, display.appkit))
-        {
+        if self.panel != Some(display.appkit) {
             let frame = display.appkit;
             let _ = send_void_rect_bool(
                 self.window,
@@ -276,12 +252,7 @@ impl CursorUi {
     }
 
     fn layer_point(&self, point: Point) -> CGPoint {
-        let panel = self.panel.unwrap_or(Frame {
-            x: 0.0,
-            y: 0.0,
-            w: 0.0,
-            h: 0.0,
-        });
+        let panel = self.panel.unwrap_or_default();
         let (x, y) = display_frame_for_ax_point(point)
             .map(|display| ax_screen_to_appkit(point, display))
             .unwrap_or(point);
@@ -353,7 +324,7 @@ impl CursorUi {
 }
 
 fn new_ripple(accent: Id) -> Option<Id> {
-    let layer = send_id(class(c"CAShapeLayer")?, c"layer")?;
+    let layer = layer(c"CAShapeLayer")?;
     let size = RIPPLE_RADIUS * 2.0;
     let configured = send_void_rect(layer, c"setBounds:", rect(0.0, 0.0, size, size))
         && send_void_id(
@@ -365,6 +336,10 @@ fn new_ripple(accent: Id) -> Option<Id> {
         && send_void_id(layer, c"setStrokeColor:", cg(accent, 0.9)?)
         && send_void_f32(layer, c"setOpacity:", 0.0);
     configured.then_some(layer)
+}
+
+fn layer(class_name: &CStr) -> Option<Id> {
+    send_id(class(class_name)?, c"layer")
 }
 
 fn animate(layer: Id, key_path: &CStr, from: f64, to: f64, duration: f64, autoreverses: bool) {
@@ -386,8 +361,6 @@ fn animate(layer: Id, key_path: &CStr, from: f64, to: f64, duration: f64, autore
     let _ = animation();
 }
 
-// Position and fade are driven per frame; implicit layer animations would
-// make them lag a quarter second behind.
 fn without_implicit_animation(change: impl FnOnce()) {
     let transaction = class(c"CATransaction");
     let began = transaction.is_some_and(|transaction| {
@@ -437,19 +410,12 @@ fn seed() -> u64 {
         .map_or(0, |elapsed| elapsed.as_nanos() as u64)
 }
 
-fn same_frame(a: Frame, b: Frame) -> bool {
-    a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h
-}
-
 fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
     CGRect::new(&CGPoint::new(x, y), &CGSize::new(width, height))
 }
 
-// Called by the main-thread, opt-in test harness. Normal libtest workers cannot
-// construct AppKit windows, so this regression has a dedicated native runner.
-// The pump ticks the cursor the way the overlay's main-queue frame timer does.
 #[cfg(all(test, target_arch = "aarch64"))]
-#[allow(dead_code)] // Also compiled by ordinary libtest, which cannot run AppKit.
+#[allow(dead_code)]
 pub(super) fn verify_native() -> u32 {
     use super::ffi::{layer_position, native_panel_state, window_shows_point};
     fn pump(cursor: &mut CursorUi) {

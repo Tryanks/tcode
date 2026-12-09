@@ -32,7 +32,6 @@ impl DisplayRow {
     }
 }
 
-/// Counterparts are paired within a hunk, never across missing source.
 pub(super) fn pair_rows(rows: &[RenderedRow], range: Range<usize>) -> Vec<PairedRow> {
     let mut pairs = Vec::new();
     let mut ix = range.start;
@@ -69,8 +68,6 @@ fn changed(pair: &PairedRow) -> bool {
     pair.left != pair.right
 }
 
-/// Change windows and reader expansions form intervals over the source pairs.
-/// Boundaries keep projection linear even when context windows overlap.
 fn visible_pairs(file: &RenderedFile, hunk: Range<usize>) -> Vec<bool> {
     let mut boundaries = vec![0isize; hunk.len() + 1];
     if !file.expandable {

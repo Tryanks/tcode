@@ -1,30 +1,15 @@
-//! Block images scaled to the available width with their aspect ratio kept.
-//!
-//! GPUI's `img` turns an auto width and height into the image's pixel size;
-//! a `max_w` then narrows the box but leaves its height, and `ObjectFit`
-//! letterboxes the picture inside it. This element gives `img` a size that
-//! is already proportional, until `img` derives its height from a clamped
-//! width itself.
-//!
-//! The picture fades in over its tile once it decodes, and the block's size
-//! glides from the tile's to the picture's, so the blocks after it move down
-//! rather than jump: `img` reports neither.
-
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId,
-    ImageSource, InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Size, Style, Styled,
-    StyledImage as _, WeakEntity, Window, div, img, px, relative, size,
+    AvailableSpace, Bounds, Element, GlobalElementId, ImageSource, InspectorElementId, LayoutId,
+    ObjectFit, Size, Style, StyledImage as _, WeakEntity, img, relative, size,
 };
 
 use super::state::MarkdownState;
 use crate::motion::GlideState;
 
-/// How long a picture drawn here takes to fade in once it has decoded.
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
-
 pub(super) const MAX_HEIGHT: Pixels = px(720.);
 const MIN_SIDE: Pixels = px(15.);
-/// The size of the tile drawn for an image without a preview.
 const UNPREVIEWED: Size<Pixels> = Size {
     width: px(120.),
     height: px(80.),
@@ -41,16 +26,12 @@ pub(super) struct FittedImage<E> {
     motion: crate::motion::owned::Owned,
 }
 
-/// What a fitted image found while it laid out: the picture's own size, and
-/// how far the picture is in over its tile.
 pub(super) struct FittedLayout {
     intrinsic: Size<Pixels>,
     arrived: f32,
 }
 
 impl<E: IntoElement + Styled + 'static> FittedImage<E> {
-    /// `image` is the styled `img` of `source` that is painted; its width
-    /// and height are set here.
     pub(super) fn new(
         source: ImageSource,
         image: E,
@@ -75,16 +56,7 @@ impl<E: IntoElement + Styled + 'static> FittedImage<E> {
 }
 
 impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
-    type RequestLayoutState = FittedLayout;
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(FittedLayout, Option<AnyElement>);
 
     fn request_layout(
         &mut self,
@@ -107,21 +79,17 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
             let owner = self.owner.clone();
             let path = self.path.clone();
             let revision = self.revision;
-            // ListState can be borrowed while its children lay out. Invalidate
-            // its cached heights after this frame, not from inside that borrow.
             cx.defer(move |cx| {
                 let _ = owner.update(cx, |state, cx| {
                     state.image_resized(path, revision, intrinsic, cx)
                 });
             });
         }
-        // The picture fades in over its tile once it decodes, and the block
-        // glides from the tile's size to the picture's.
         let arrived = crate::motion::image_arrival(
             crate::motion::Clock::from(&self.motion),
             format!("markdown-image-{}", self.path),
             &self.source,
-            ARRIVE,
+            STEP,
             window,
             cx,
         );
@@ -152,8 +120,6 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
         cx: &mut App,
     ) -> Self::PrepaintState {
         self.glide.painted_at(bounds.size, window);
-        // At rest the block is the fitted size; while it glides the picture
-        // is contained in the block's size on the way.
         let fitted = if self.glide.moving(cx.background_executor().now()) {
             bounds.size
         } else {
@@ -194,10 +160,6 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
     }
 }
 
-/// The largest size with `intrinsic`'s aspect ratio that fits the available
-/// width and [`MAX_HEIGHT`], never larger than `intrinsic` itself. An image that has not
-/// loaded holds the tile drawn for an image without a preview, the size it keeps if it
-/// never loads; the host's preview does not report its size before it is decoded.
 pub(super) fn fit(intrinsic: Size<Pixels>, available_width: Option<Pixels>) -> Size<Pixels> {
     if intrinsic.width <= Pixels::ZERO || intrinsic.height <= Pixels::ZERO {
         return fit(UNPREVIEWED, available_width);

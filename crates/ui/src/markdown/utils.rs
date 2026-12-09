@@ -1,10 +1,5 @@
-//! List-marker helper adapted from gpui-component's Apache-2.0 text renderer.
-
 const BULLETS: [&str; 5] = ["•", "◦", "▪", "‣", "⁃"];
 
-/// The marker of item `ix` of a list starting at `start`: a number at the
-/// top level, and in a nested list the letters counting from `start`
-/// (A … Z, AA, AB, …), lower case below the first level.
 pub(super) fn list_item_prefix(ix: usize, ordered: bool, start: u32, depth: usize) -> String {
     if !ordered {
         return format!("{} ", BULLETS[depth.min(BULLETS.len() - 1)]);

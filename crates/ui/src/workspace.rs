@@ -1,29 +1,16 @@
-//! Which hosts this device's window shows at once, and in what order.
-//!
-//! A window shows one scope at a time: this machine alone, one saved machine
-//! (standalone, a group member viewed on its own, or a space), or one machine
-//! group side by side. Standalone machines and different groups never mix into
-//! one multi-host view.
-
 use tcode_client::host::{WorkspaceHost, WorkspacePreference, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
 use crate::attachment::AttachmentTarget;
 use crate::store::HostKey;
 
-/// What a device's workspace is drawn from.
 pub(crate) struct Device<'a> {
     pub saved: &'a [PairedHost],
     pub preference: Option<&'a WorkspacePreference>,
-    /// The host the window was last on.
     pub last_host_id: Option<&'a str>,
-    /// Whether this client has a host in its own process.
     pub local: bool,
-    /// That host's machine id, which a saved record never stands in for.
     pub local_machine_id: Option<&'a str>,
-    /// The group id that this client's own host belongs to, if any.
     pub local_group_id: Option<&'a str>,
-    /// A browser reaches the one machine that served it.
     pub fixed_machine: bool,
 }
 
@@ -33,8 +20,6 @@ fn joins_group(host: &PairedHost, group_id: &str, local_machine_id: Option<&str>
         && host.group_id.as_deref() == Some(group_id)
 }
 
-/// The display name of `group_id`, from the local machine's group when it
-/// belongs to it or from any saved member of that group.
 pub(crate) fn group_name<'a>(
     group_id: &str,
     saved: &'a [PairedHost],
@@ -54,9 +39,6 @@ pub(crate) fn group_name<'a>(
     })
 }
 
-/// The scope this device's window is on. A preference with an explicit scope
-/// wins; an older preference (no `scope`) or a fresh device resolves once from
-/// its saved hosts, `last_host_id`, and this machine's group.
 pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
     if device.fixed_machine {
         return device
@@ -89,7 +71,6 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
         }
     };
     if let Some(preference) = device.preference {
-        // Legacy v0.4.0 preference (before `scope` existed).
         if preference.hosts.is_empty() {
             if device.local {
                 return match device.local_group_id {
@@ -144,7 +125,6 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
             WorkspaceScope::Empty
         };
     }
-    // Fresh launch (no workspace preference yet).
     if device.local {
         return match device.local_group_id {
             Some(group_id) => WorkspaceScope::Group {
@@ -161,7 +141,6 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
         .unwrap_or(WorkspaceScope::Empty)
 }
 
-/// The hosts shown by the device's active scope, in order.
 pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
     let remote = |host: &PairedHost| AttachmentTarget::Remote(Box::new(host.clone()));
     match active_scope(device) {
@@ -238,26 +217,20 @@ pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
     }
 }
 
-/// Set the active scope without discarding host order, fold states, or hidden
-/// group members kept for other views.
 pub(crate) fn set_scope(workspace: &mut WorkspacePreference, scope: WorkspaceScope) {
     workspace.scope = Some(scope);
 }
 
-/// Include `host_id` back in its group's multi-host view.
 pub(crate) fn include_in_group(workspace: &mut WorkspacePreference, host_id: &str) {
     workspace.left.retain(|left| left != host_id);
 }
 
-/// Hide a group member from its group's multi-host view.
 pub(crate) fn leave_group_member(workspace: &mut WorkspacePreference, host: &HostKey) {
     if !workspace.left.iter().any(|left| left == host.name()) {
         workspace.left.push(host.name().to_owned());
     }
 }
 
-/// Clear any hidden-member records for `host_ids` (used when entering a group
-/// whose every member had been hidden).
 pub(crate) fn clear_left_for<'a>(
     workspace: &mut WorkspacePreference,
     host_ids: impl IntoIterator<Item = &'a str>,
@@ -266,8 +239,6 @@ pub(crate) fn clear_left_for<'a>(
     workspace.left.retain(|left| !ids.contains(&left.as_str()));
 }
 
-/// Move `host` one place earlier, or later, among `members`, keeping order and
-/// fold state recorded for hosts outside `members`.
 pub(crate) fn shift(
     workspace: &mut WorkspacePreference,
     members: &[HostKey],
@@ -306,7 +277,6 @@ pub(crate) fn shift(
     workspace.hosts = kept;
 }
 
-/// Fold `host`'s section away or open it again.
 pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey, collapsed: bool) {
     match workspace
         .hosts
@@ -356,9 +326,6 @@ mod tests {
         }
     }
 
-    /// Each scope shows only its own hosts: standalone hosts never mix with
-    /// machine groups, different groups stay separate, and this machine joins
-    /// only the group it belongs to.
     #[test]
     fn scope_isolates_standalone_hosts_spaces_and_machine_groups() {
         let solo = saved("solo", None, false);
@@ -417,186 +384,103 @@ mod tests {
         let legacy_group = pref(None, &["g1-a", "g1-b", "solo"], &[]);
         let legacy_empty = pref(None, &[], &[]);
 
-        let cases: [(&str, Device, &[&str]); 14] = [
-            (
-                "fresh desktop not in a group opens local alone",
+        let dev =
+            |preference, last_host_id, local, local_machine_id, local_group_id, fixed_machine| {
                 Device {
                     saved: &all,
-                    preference: None,
-                    last_host_id: Some("solo"),
-                    local: true,
-                    local_machine_id: Some("own"),
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                    preference,
+                    last_host_id,
+                    local,
+                    local_machine_id,
+                    local_group_id,
+                    fixed_machine,
+                }
+            };
+        let cases: [(&str, Device, &[&str]); 14] = [
+            (
+                "fresh desktop solo",
+                dev(None, Some("solo"), true, Some("own"), None, false),
                 &["local"],
             ),
             (
-                "fresh desktop in g1 opens g1 with local, excluding solo and g2",
-                Device {
-                    saved: &all,
-                    preference: None,
-                    last_host_id: None,
-                    local: true,
-                    local_machine_id: Some("own"),
-                    local_group_id: Some("g1"),
-                    fixed_machine: false,
-                },
+                "fresh desktop in g1",
+                dev(None, None, true, Some("own"), Some("g1"), false),
                 &["local", "g1-a", "g1-b"],
             ),
             (
-                "desktop explicitly on local stays on local alone even when in a group",
-                Device {
-                    saved: &all,
-                    preference: Some(&local_alone),
-                    last_host_id: None,
-                    local: true,
-                    local_machine_id: Some("own"),
-                    local_group_id: Some("g1"),
-                    fixed_machine: false,
-                },
+                "desktop explicitly local",
+                dev(
+                    Some(&local_alone),
+                    None,
+                    true,
+                    Some("own"),
+                    Some("g1"),
+                    false,
+                ),
                 &["local"],
             ),
             (
-                "desktop viewing remote group g2 does not pull in local from g1",
-                Device {
-                    saved: &all,
-                    preference: Some(&g2_scope),
-                    last_host_id: None,
-                    local: true,
-                    local_machine_id: Some("own"),
-                    local_group_id: Some("g1"),
-                    fixed_machine: false,
-                },
+                "desktop viewing g2 excludes g1 local",
+                dev(Some(&g2_scope), None, true, Some("own"), Some("g1"), false),
                 &["g2-a"],
             ),
             (
-                "phone viewing standalone host excludes every group member",
-                Device {
-                    saved: &all,
-                    preference: Some(&solo_scope),
-                    last_host_id: None,
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                "phone viewing solo excludes groups",
+                dev(Some(&solo_scope), None, false, None, None, false),
                 &["solo"],
             ),
             (
-                "phone viewing one member of a group alone shows only that member",
-                Device {
-                    saved: &all,
-                    preference: Some(&member_alone),
-                    last_host_id: None,
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                "phone viewing one group member",
+                dev(Some(&member_alone), None, false, None, None, false),
                 &["g1-a"],
             ),
             (
-                "group view respects saved order including local",
-                Device {
-                    saved: &all,
-                    preference: Some(&g1_ordered),
-                    last_host_id: None,
-                    local: true,
-                    local_machine_id: Some("own"),
-                    local_group_id: Some("g1"),
-                    fixed_machine: false,
-                },
+                "group view respects order",
+                dev(
+                    Some(&g1_ordered),
+                    None,
+                    true,
+                    Some("own"),
+                    Some("g1"),
+                    false,
+                ),
                 &["g1-b", "local", "g1-a"],
             ),
             (
-                "hidden group members stay out of the group view",
-                Device {
-                    saved: &all,
-                    preference: Some(&g1_left),
-                    last_host_id: None,
-                    local: true,
-                    local_machine_id: Some("own"),
-                    local_group_id: Some("g1"),
-                    fixed_machine: false,
-                },
+                "hidden group members stay out",
+                dev(Some(&g1_left), None, true, Some("own"), Some("g1"), false),
                 &["local", "g1-a"],
             ),
             (
-                "fresh phone last on standalone host opens only that host",
-                Device {
-                    saved: &all,
-                    preference: None,
-                    last_host_id: Some("solo"),
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                "fresh phone on solo",
+                dev(None, Some("solo"), false, None, None, false),
                 &["solo"],
             ),
             (
-                "fresh phone last on a space opens only that space",
-                Device {
-                    saved: &all,
-                    preference: None,
-                    last_host_id: Some("space"),
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                "fresh phone on space",
+                dev(None, Some("space"), false, None, None, false),
                 &["space"],
             ),
             (
-                "legacy mobile preference anchored on solo migrates to solo only",
-                Device {
-                    saved: &all,
-                    preference: Some(&legacy_solo),
-                    last_host_id: Some("solo"),
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                "legacy mobile solo",
+                dev(Some(&legacy_solo), Some("solo"), false, None, None, false),
                 &["solo"],
             ),
             (
-                "legacy mobile preference anchored on group member migrates to that group only",
-                Device {
-                    saved: &all,
-                    preference: Some(&legacy_group),
-                    last_host_id: Some("g1-a"),
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                "legacy mobile group",
+                dev(Some(&legacy_group), Some("g1-a"), false, None, None, false),
                 &["g1-a", "g1-b", "own"],
             ),
             (
-                "legacy empty mobile preference stays empty",
-                Device {
-                    saved: &all,
-                    preference: Some(&legacy_empty),
-                    last_host_id: None,
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: false,
-                },
+                "legacy mobile empty",
+                dev(Some(&legacy_empty), None, false, None, None, false),
                 &[],
             ),
             (
                 "browser has only its serving machine",
                 Device {
                     saved: &[other.clone(), solo.clone()],
-                    preference: Some(&g1_ordered),
-                    last_host_id: Some("solo"),
-                    local: false,
-                    local_machine_id: None,
-                    local_group_id: None,
-                    fixed_machine: true,
+                    ..dev(Some(&g1_ordered), Some("solo"), false, None, None, true)
                 },
                 &["solo"],
             ),

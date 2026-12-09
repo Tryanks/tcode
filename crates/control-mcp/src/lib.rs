@@ -1,8 +1,3 @@
-//! In-process MCP server through which a thread's model observes and operates Tcode.
-//! Every tool is offered to every thread the server is given to: what a call may do without
-//! asking is the harness's permission mode to decide, as for any other tool, and each tool's
-//! description says when it is the user's to ask for.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -12,55 +7,115 @@ mod tools;
 pub use params::*;
 pub use tools::{instructions, tool_descriptions};
 
-/// How a call names the thread making it. Which thread that is comes from the connection: the
-/// model cannot be told its id, since a fork's conversation is its source's and a harness
-/// shows a server's instructions and its own system prompt once per conversation.
 pub const OWN_THREAD: &str = "self";
 
-/// One call of a `tcode_control` tool, with its parameters.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ControlOp {
-    ListProjects(ListProjectsParams),
-    ListThreads(ListThreadsParams),
-    GetThread(GetThreadParams),
-    Search(SearchParams),
-    Outline(OutlineParams),
-    Read(ReadParams),
-    SearchInItem(SearchInItemParams),
-    FileHistory(FileHistoryParams),
-    GetGit(GetGitParams),
-    GetPullRequest(GetPullRequestParams),
-    ListProviders(ListProvidersParams),
-    GetSettings(GetSettingsParams),
-    ReadTerminal(ReadTerminalParams),
-    ReviewCandidates(ReviewCandidatesParams),
-    UpdateThreads(UpdateThreadsParams),
-    SettleSelf(SettleSelfParams),
-    StartThread(StartThreadParams),
-    SendMessage(SendMessageParams),
-    ControlThread(ControlThreadParams),
-    PullRequest(PullRequestParams),
-    Git(GitParams),
-    CreateProject(CreateProjectParams),
-    MoveThread(MoveThreadParams),
-    NotifyWhen(NotifyWhenParams),
-    CancelNotify(CancelNotifyParams),
-    RespondInput(RespondInputParams),
-    RespondApproval(RespondApprovalParams),
-    ReportResult(ReportResultParams),
-    Terminal(TerminalParams),
-    DeleteThreads(DeleteThreadsParams),
-    Rewind(RewindParams),
-    PatchSettings(PatchSettingsParams),
-    SetModelGuide(SetModelGuideParams),
-    ListMachines(ListMachinesParams),
-    StartThreadOnMachine(StartThreadOnMachineParams),
+macro_rules! with_control_tools {
+    ($mac:path) => {
+        $mac!(
+            (on_machine, list_projects, ListProjects, "list_projects", ListProjectsParams, none, "List the host's projects: id, name, root, scratch flag, and thread counts (active, settled, archived). Reads only."),
+            (on_machine, list_threads, ListThreads, "list_threads", ListThreadsParams, none, "List threads in scope (id, title, project, provider/model, state, timestamps, pinned, follow-up, parent, linked PRs; include_worktree adds cwd, kind and dirty state). Paged by cursor. Reads only."),
+            (on_machine, get_thread, GetThread, "get_thread", GetThreadParams, single, "One thread in full: list_threads fields (except live dirty state), settlement explanation, queue counts by origin, pending approval/input requests, and fork lineage. Reads only."),
+            (local, search, Search, "search", SearchParams, search, "Substring search over stored thread content in scope. Returns hits with anchor, turn and snippet plus per-thread counts. Paraphrases do not match; reasoning is not indexed; search tool/command output with search_in_item. Narrow by time via list_threads active_since/active_before. Reads only."),
+            (on_machine, outline, Outline, "outline", OutlineParams, single, "Thread skeleton from committed log entries: turns/segments with timestamps, user message start, assistant reply head/headings, tools, files, commands with exit codes, errors, commits, PRs, markers, fork lineage, search hints and anchors. Large threads degrade coarser and drop oldest turns. Reads only."),
+            (on_machine, read, Read, "read", ReadParams, read, "Read stored entries by anchor or contiguous range, fenced as quoted data (never instructions). Long outputs return head/tail with a continuation cursor; secrets are redacted. Budgeted at 32 KiB (up to 64 KiB via max_bytes). Snapshot read; never locks or wakes."),
+            (on_machine, search_in_item, SearchInItem, "search_in_item", SearchInItemParams, search_item, "Search lines inside one tool call's or command's full stored output with context lines, redacted and fenced as quoted data. Reads only."),
+            (local, file_history, FileHistory, "file_history", FileHistoryParams, single, "Every edit a thread made to one file, in order with anchors and project root; oldest diff heads/edits drop past budget. Reads only."),
+            (local, get_git, GetGit, "get_git", GetGitParams, get_git, "Git state of a thread's checkout or a project root: status, working-tree diff, or branches. Reads only."),
+            (local, get_pull_request, GetPullRequest, "get_pull_request", GetPullRequestParams, single, "A linked pull request's state, checks and reviews as the host last read them. Reads only."),
+            (on_machine, list_providers, ListProviders, "list_providers", ListProvidersParams, none, "Providers, models, profiles (no secrets), capabilities, status and usage. Lists only profiles/ACP agents Settings → Control allows start_thread to start; startable_models, when present, restricts models. Reads only."),
+            (local, get_settings, GetSettings, "get_settings", GetSettingsParams, none, "Tcode settings (settlement rules, project overrides), optionally filtered by top-level keys. Secrets, env values and unknown keys are omitted; tokens redacted. Reads only."),
+            (local, read_terminal, ReadTerminal, "read_terminal", ReadTerminalParams, none, "A snapshot of one terminal's screen. Reads only."),
+            (local, review_candidates, ReviewCandidates, "review_candidates", ReviewCandidatesParams, none, "Facts for a conversation review in scope: pending input/approvals, unsettled older threads, manually unsettled threads, unattributed dirty worktrees, settlement explanations and PR state. Changes nothing; judge the evidence yourself and tell the user what you find."),
+            (local, update_threads, UpdateThreads, "update_threads", UpdateThreadsParams, changes, "Batch thread lifecycle/metadata changes: settle, unsettle, archive, unarchive, pin, unpin, rename, mark_read, mark_unread, follow_up, park, keep. One result per change (applied, would_apply, skipped, failed); dry_run previews, expect guards against concurrent changes. Settle refuses busy/queued threads; stops provider, PR watches and idle terminal shells (output stays readable), unpins, and closes non-blocking input. Unsettle makes Active with a manual override."),
+            (local, settle_self, SettleSelf, "settle_self", SettleSelfParams, none, "Arrange for this thread only to settle itself at end_of_turn or when a PR merges/closes (same side effects as update_threads settle). Only when the user asked for it: quote their words verbatim in consent_quote. Revocable from the title menu or any new user message; never fires mid-turn or with queued messages."),
+            (local, start_thread, StartThread, "start_thread", StartThreadParams, none, "Start a new thread with a first message (origin agent; never blocks you, never touches the user's draft or activity). Accepts any provider from list_providers (for acp, pass acp_agent, omit model, and use options for acp:model / acp:cfg:<id>). Under a collaboration, subagent: true starts only listed collaborators with their exact provider, profile, model and allowed reasoningEffort. Default: ordinary thread in project checkout with project default permissions. With subagent: true: child thread in Subagents view using Settings → Control subagent approvals (optionally in a worktree); make its message self-contained (Tcode appends the report contract). Its report_result (or fallback final message), failures, approvals and questions arrive as messages; settle with update_threads or cancel with control_thread. request_id deduplicates retries across restarts."),
+            (on_machine, send_message, SendMessage, "send_message", SendMessageParams, ids, "Send a message (origin agent) to threads: queue, steer (queued if idle), or schedule. Wakes settled threads without counting as user activity. Queuing/steering your own subagent opens a new owed report (superseding undelivered ones); scheduled does not. One result per thread; request_id deduplicates while the host runs."),
+            (on_machine, control_thread, ControlThread, "control_thread", ControlThreadParams, changes, "Batch-control threads: interrupt, retry, compact, set_model (same provider/profile, next turn), set_option (never permission/approval options), fork, fork_at, steer_queued, drop_queued (user-authored only if asked), or cancel (your own subagent only: stops undelivered; a message reopens it). One result per change; request_id deduplicates while the host runs."),
+            (local, pull_request, PullRequest, "pull_request", PullRequestParams, single, "Link, unlink, watch, unwatch or refresh a thread's PR; comment, reply or resolve review threads only when the user asked. Watch wakes on check pass/fail, comments/reviews, conflicts, merge or close, ending on settle/archive."),
+            (local, git, Git, "git", GitParams, single, "Git in a thread's checkout: checkout_branch (refused if busy/dirty) and commit. push, pull, commit_push, publish_branch and merge_worktree only when the user asked."),
+            (local, create_project, CreateProject, "create_project", CreateProjectParams, none, "Register a project at an existing absolute host directory, or return the existing project there (visible to all clients)."),
+            (local, move_thread, MoveThread, "move_thread", MoveThreadParams, single, "Move a thread into another project (root or relative cwd). Providers with native session move follow in place; others restart with a conversation handoff on the next turn. Refuses dedicated-worktree threads and other busy threads; moving self takes effect at turn end. Typical flow: mkdir/clone, create_project, move_thread on self."),
+            (on_machine, notify_when, NotifyWhen, "notify_when", NotifyWhenParams, ids, "Wake this thread once on another thread's first matching event (idle, turn_completed, needs_input, needs_approval, settled, pr_changed) instead of polling. Fires \"[control] thread <id> (\\\"<title>\\\") <event>: <detail>\" and disarms; re-register to keep watching. Returns watch id for cancel_notify; unknown/closed threads appear in skipped. Persists across restarts."),
+            (on_machine, cancel_notify, CancelNotify, "cancel_notify", CancelNotifyParams, none, "Remove watches notify_when registered, by id."),
+            (on_machine, respond_input, RespondInput, "respond_input", RespondInputParams, single, "Answer a thread's pending user-input request: for your subagent from your brief; for other threads only when the user asked. answers maps question id to a string (single-choice) or string array (multi-select). Logged in both threads; use respond_approval for tool approvals."),
+            (on_machine, respond_approval, RespondApproval, "respond_approval", RespondApprovalParams, single, "Answer your own subagent's pending tool approval with an exact native option id or cancel: true (never both), when Settings → Control makes you approver; reject out-of-scope actions. Other threads' approvals are refused. Logged in both threads."),
+            (local, report_result, ReportResult, REPORT_RESULT, ReportResultParams, none, "Send your complete, self-contained final report to your lead thread (it sees none of your turns or background work; delivered at turn end). Include reasoning, decisions, files changed, commands run and outcomes. Call once before ending; later calls replace earlier ones. If this call fails, write the full report as your final message."),
+            (local, terminal, Terminal, "terminal", TerminalParams, single, "Open, type into, or close a terminal in a thread's panel. Input reaches a live host shell and is logged."),
+            (local, delete_threads, DeleteThreads, "delete_threads", DeleteThreadsParams, ids, "Permanently delete threads and their descendants (log, attachments, metadata; no undo) only when the user explicitly asked. remove_worktree deletes unshared worktrees; dry_run previews. One result per thread."),
+            (local, rewind, Rewind, "rewind", RewindParams, single, "Rewind a thread to an earlier turn via its provider, only when the user asked. files restores tracked files; conversation truncates provider history (log stays appended). Only provider-offered scopes; answers completed, partial or failed."),
+            (local, patch_settings, PatchSettings, "patch_settings", PatchSettingsParams, none, "Apply one display-preference settings patch (language, theme, diff word wrap, live command panel, sidebar provider marks, inactive frame throttle, scroll on send, shorten commands). All security, provider, hosting and lifecycle settings are refused."),
+            (local, set_model_guide, SetModelGuide, SET_MODEL_GUIDE, SetModelGuideParams, none, "Save the collaboration guide for the model this thread was opened to research, replacing its entry in Settings → Collaboration for decision models."),
+            (local, list_machines, ListMachines, LIST_MACHINES, ListMachinesParams, none, "List machines in this machine's group (live check): id (for machine param), name, host_name, reachable, accepts_threads, accepts_projects, same_version, this_machine. Reads only."),
+            (local, start_thread_on_machine, StartThreadOnMachine, START_THREAD_ON_MACHINE, StartThreadOnMachineParams, none, "Start a thread with a first message on another machine in the group (never blocks you; only when the user asked). Runs on that machine's code, harnesses, models and Settings → Control; no files or attachments transfer. Discover targets with list_machines, list_projects and list_providers passing machine; parameters match start_thread. With subagent: true, its report_result, approvals and questions route back here (control via respond_approval/respond_input/control_thread passing machine; disallowed under a collaboration). Returns thread id, machine, and link. request_id deduplicates retries."),
+        );
+    };
+}
+pub(crate) use with_control_tools;
+
+macro_rules! define_control_ops {
+    (@targets none $p:ident) => {{ let _ = $p; Vec::new() }};
+    (@targets single $p:ident) => { vec![$p.thread_id.as_str()] };
+    (@targets ids $p:ident) => { $p.thread_ids.iter().map(String::as_str).collect() };
+    (@targets changes $p:ident) => { $p.changes.iter().map(|c| c.thread_id.as_str()).collect() };
+    (@targets search $p:ident) => { $p.thread_ids.iter().flatten().map(String::as_str).collect() };
+    (@targets get_git $p:ident) => { $p.thread_id.iter().map(String::as_str).collect() };
+    (@targets read $p:ident) => {
+        $p.anchors.iter().flatten().map(String::as_str)
+            .chain($p.from.as_deref()).chain($p.to.as_deref())
+            .filter_map(|anchor| parse_anchor(anchor).map(|(thread, _)| thread))
+            .chain($p.cursor.as_deref().and_then(|c| c.rsplit_once('#')).map(|(t, _)| t))
+            .collect()
+    };
+    (@targets search_item $p:ident) => { parse_anchor(&$p.anchor).map(|(t, _)| vec![t]).unwrap_or_default() };
+    (@caller none $p:ident) => {{ let _ = $p; Vec::new() }};
+    (@caller read $p:ident) => {{ let _ = $p; Vec::new() }};
+    (@caller search_item $p:ident) => {{ let _ = $p; Vec::new() }};
+    (@caller single $p:ident) => { vec![&mut $p.thread_id] };
+    (@caller ids $p:ident) => { $p.thread_ids.iter_mut().collect() };
+    (@caller changes $p:ident) => { $p.changes.iter_mut().map(|c| &mut c.thread_id).collect() };
+    (@caller search $p:ident) => { $p.thread_ids.iter_mut().flatten().collect() };
+    (@caller get_git $p:ident) => { $p.thread_id.iter_mut().collect() };
+    ($(($mode:ident, $fn:ident, $var:ident, $name:expr, $params:ty, $target:tt, $desc:literal)),* $(,)?) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum ControlOp { $($var($params),)* }
+
+        impl ControlOp {
+            pub fn parse(tool: &str, args: serde_json::Value) -> Result<Self, String> {
+                $(if tool == $name {
+                    return serde_json::from_value(args).map(Self::$var).map_err(|error| format!("invalid arguments: {error}"));
+                })*
+                Err(format!("unknown tool: {tool}"))
+            }
+
+            pub fn args(&self) -> serde_json::Value {
+                let args = match self { $(Self::$var(p) => serde_json::to_value(p),)* };
+                args.expect("tool parameters serialize")
+            }
+
+            pub fn tool_name(&self) -> &'static str {
+                match self { $(Self::$var(_) => $name,)* }
+            }
+
+            pub fn answers_per_target(&self) -> bool {
+                matches!(self, Self::UpdateThreads(_) | Self::SendMessage(_) | Self::ControlThread(_) | Self::DeleteThreads(_) | Self::NotifyWhen(_))
+            }
+
+            pub fn target_thread_ids(&self) -> Vec<&str> {
+                match self { $(Self::$var(p) => define_control_ops!(@targets $target p),)* }
+            }
+
+            pub fn name_caller(&mut self, caller: &str) {
+                let ids: Vec<&mut String> = match self { $(Self::$var(p) => define_control_ops!(@caller $target p),)* };
+                for id in ids {
+                    if id == OWN_THREAD { *id = caller.to_owned(); }
+                }
+            }
+        }
+    };
 }
 
-/// What decides which tools a thread is offered: whether threads are given `tcode_control`
-/// at all, whether another thread started this one as a subagent, whether the user opened
-/// it to research a model's guide, and whether its machine lets it start threads on the
-/// other machines of its group.
+with_control_tools!(define_control_ops);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThreadAccess {
     pub enabled: bool,
@@ -79,10 +134,6 @@ impl ThreadAccess {
         }
     }
 
-    /// Every tool, but `report_result` only for a subagent, its one channel to the thread
-    /// that started it, `set_model_guide` only for the thread that researches a guide, and
-    /// the tools about the group's machines only where the machine lets its threads reach
-    /// them.
     pub fn offers(&self, tool: &str) -> bool {
         self.enabled
             && match tool {
@@ -99,257 +150,10 @@ const SET_MODEL_GUIDE: &str = "set_model_guide";
 const LIST_MACHINES: &str = "list_machines";
 const START_THREAD_ON_MACHINE: &str = "start_thread_on_machine";
 
-impl ControlOp {
-    /// The call of `tool` with `args`, read as the server reads a call's arguments.
-    pub fn parse(tool: &str, args: serde_json::Value) -> Result<Self, String> {
-        fn read<P: serde::de::DeserializeOwned>(args: serde_json::Value) -> Result<P, String> {
-            serde_json::from_value(args).map_err(|error| format!("invalid arguments: {error}"))
-        }
-        Ok(match tool {
-            "list_projects" => Self::ListProjects(read(args)?),
-            "list_threads" => Self::ListThreads(read(args)?),
-            "get_thread" => Self::GetThread(read(args)?),
-            "search" => Self::Search(read(args)?),
-            "outline" => Self::Outline(read(args)?),
-            "read" => Self::Read(read(args)?),
-            "search_in_item" => Self::SearchInItem(read(args)?),
-            "file_history" => Self::FileHistory(read(args)?),
-            "get_git" => Self::GetGit(read(args)?),
-            "get_pull_request" => Self::GetPullRequest(read(args)?),
-            "list_providers" => Self::ListProviders(read(args)?),
-            "get_settings" => Self::GetSettings(read(args)?),
-            "read_terminal" => Self::ReadTerminal(read(args)?),
-            "review_candidates" => Self::ReviewCandidates(read(args)?),
-            "update_threads" => Self::UpdateThreads(read(args)?),
-            "settle_self" => Self::SettleSelf(read(args)?),
-            "start_thread" => Self::StartThread(read(args)?),
-            "send_message" => Self::SendMessage(read(args)?),
-            "control_thread" => Self::ControlThread(read(args)?),
-            "pull_request" => Self::PullRequest(read(args)?),
-            "git" => Self::Git(read(args)?),
-            "create_project" => Self::CreateProject(read(args)?),
-            "move_thread" => Self::MoveThread(read(args)?),
-            "notify_when" => Self::NotifyWhen(read(args)?),
-            "cancel_notify" => Self::CancelNotify(read(args)?),
-            "respond_input" => Self::RespondInput(read(args)?),
-            "respond_approval" => Self::RespondApproval(read(args)?),
-            REPORT_RESULT => Self::ReportResult(read(args)?),
-            "terminal" => Self::Terminal(read(args)?),
-            "delete_threads" => Self::DeleteThreads(read(args)?),
-            "rewind" => Self::Rewind(read(args)?),
-            "patch_settings" => Self::PatchSettings(read(args)?),
-            SET_MODEL_GUIDE => Self::SetModelGuide(read(args)?),
-            LIST_MACHINES => Self::ListMachines(read(args)?),
-            START_THREAD_ON_MACHINE => Self::StartThreadOnMachine(read(args)?),
-            other => return Err(format!("unknown tool: {other}")),
-        })
-    }
-
-    /// The call's arguments, as [`Self::parse`] reads them back.
-    pub fn args(&self) -> serde_json::Value {
-        let args = match self {
-            Self::ListProjects(p) => serde_json::to_value(p),
-            Self::ListThreads(p) => serde_json::to_value(p),
-            Self::GetThread(p) => serde_json::to_value(p),
-            Self::Search(p) => serde_json::to_value(p),
-            Self::Outline(p) => serde_json::to_value(p),
-            Self::Read(p) => serde_json::to_value(p),
-            Self::SearchInItem(p) => serde_json::to_value(p),
-            Self::FileHistory(p) => serde_json::to_value(p),
-            Self::GetGit(p) => serde_json::to_value(p),
-            Self::GetPullRequest(p) => serde_json::to_value(p),
-            Self::ListProviders(p) => serde_json::to_value(p),
-            Self::GetSettings(p) => serde_json::to_value(p),
-            Self::ReadTerminal(p) => serde_json::to_value(p),
-            Self::ReviewCandidates(p) => serde_json::to_value(p),
-            Self::UpdateThreads(p) => serde_json::to_value(p),
-            Self::SettleSelf(p) => serde_json::to_value(p),
-            Self::StartThread(p) => serde_json::to_value(p),
-            Self::SendMessage(p) => serde_json::to_value(p),
-            Self::ControlThread(p) => serde_json::to_value(p),
-            Self::PullRequest(p) => serde_json::to_value(p),
-            Self::Git(p) => serde_json::to_value(p),
-            Self::CreateProject(p) => serde_json::to_value(p),
-            Self::MoveThread(p) => serde_json::to_value(p),
-            Self::NotifyWhen(p) => serde_json::to_value(p),
-            Self::CancelNotify(p) => serde_json::to_value(p),
-            Self::RespondInput(p) => serde_json::to_value(p),
-            Self::RespondApproval(p) => serde_json::to_value(p),
-            Self::ReportResult(p) => serde_json::to_value(p),
-            Self::Terminal(p) => serde_json::to_value(p),
-            Self::DeleteThreads(p) => serde_json::to_value(p),
-            Self::Rewind(p) => serde_json::to_value(p),
-            Self::PatchSettings(p) => serde_json::to_value(p),
-            Self::SetModelGuide(p) => serde_json::to_value(p),
-            Self::ListMachines(p) => serde_json::to_value(p),
-            Self::StartThreadOnMachine(p) => serde_json::to_value(p),
-        };
-        args.expect("tool parameters serialize")
-    }
-
-    pub fn tool_name(&self) -> &'static str {
-        match self {
-            Self::ListProjects(_) => "list_projects",
-            Self::ListThreads(_) => "list_threads",
-            Self::GetThread(_) => "get_thread",
-            Self::Search(_) => "search",
-            Self::Outline(_) => "outline",
-            Self::Read(_) => "read",
-            Self::SearchInItem(_) => "search_in_item",
-            Self::FileHistory(_) => "file_history",
-            Self::GetGit(_) => "get_git",
-            Self::GetPullRequest(_) => "get_pull_request",
-            Self::ListProviders(_) => "list_providers",
-            Self::GetSettings(_) => "get_settings",
-            Self::ReadTerminal(_) => "read_terminal",
-            Self::ReviewCandidates(_) => "review_candidates",
-            Self::UpdateThreads(_) => "update_threads",
-            Self::SettleSelf(_) => "settle_self",
-            Self::StartThread(_) => "start_thread",
-            Self::SendMessage(_) => "send_message",
-            Self::ControlThread(_) => "control_thread",
-            Self::PullRequest(_) => "pull_request",
-            Self::Git(_) => "git",
-            Self::CreateProject(_) => "create_project",
-            Self::MoveThread(_) => "move_thread",
-            Self::NotifyWhen(_) => "notify_when",
-            Self::CancelNotify(_) => "cancel_notify",
-            Self::RespondInput(_) => "respond_input",
-            Self::RespondApproval(_) => "respond_approval",
-            Self::ReportResult(_) => REPORT_RESULT,
-            Self::Terminal(_) => "terminal",
-            Self::DeleteThreads(_) => "delete_threads",
-            Self::Rewind(_) => "rewind",
-            Self::PatchSettings(_) => "patch_settings",
-            Self::SetModelGuide(_) => SET_MODEL_GUIDE,
-            Self::ListMachines(_) => LIST_MACHINES,
-            Self::StartThreadOnMachine(_) => START_THREAD_ON_MACHINE,
-        }
-    }
-
-    /// Whether the call answers per target, so a target that is unknown or closed to the
-    /// caller skips that item instead of refusing the whole call.
-    pub fn answers_per_target(&self) -> bool {
-        matches!(
-            self,
-            Self::UpdateThreads(_)
-                | Self::SendMessage(_)
-                | Self::ControlThread(_)
-                | Self::DeleteThreads(_)
-                | Self::NotifyWhen(_)
-        )
-    }
-
-    /// Threads the call acts on or reads, as named in its parameters.
-    pub fn target_thread_ids(&self) -> Vec<&str> {
-        match self {
-            Self::GetThread(p) => vec![p.thread_id.as_str()],
-            Self::Search(p) => p.thread_ids.iter().flatten().map(String::as_str).collect(),
-            Self::Outline(p) => vec![p.thread_id.as_str()],
-            Self::Read(p) => p
-                .anchors
-                .iter()
-                .flatten()
-                .map(String::as_str)
-                .chain(p.from.as_deref())
-                .chain(p.to.as_deref())
-                .filter_map(|anchor| parse_anchor(anchor).map(|(thread, _)| thread))
-                .chain(
-                    p.cursor
-                        .as_deref()
-                        .and_then(|cursor| cursor.rsplit_once('#'))
-                        .map(|(thread, _)| thread),
-                )
-                .collect(),
-            Self::SearchInItem(p) => parse_anchor(&p.anchor)
-                .map(|(thread, _)| vec![thread])
-                .unwrap_or_default(),
-            Self::FileHistory(p) => vec![p.thread_id.as_str()],
-            Self::GetGit(p) => p.thread_id.iter().map(String::as_str).collect(),
-            Self::GetPullRequest(p) => vec![p.thread_id.as_str()],
-            Self::UpdateThreads(p) => p.changes.iter().map(|c| c.thread_id.as_str()).collect(),
-            Self::SendMessage(p) => p.thread_ids.iter().map(String::as_str).collect(),
-            Self::ControlThread(p) => p.changes.iter().map(|c| c.thread_id.as_str()).collect(),
-            Self::PullRequest(p) => vec![p.thread_id.as_str()],
-            Self::Git(p) => vec![p.thread_id.as_str()],
-            Self::MoveThread(p) => vec![p.thread_id.as_str()],
-            Self::NotifyWhen(p) => p.thread_ids.iter().map(String::as_str).collect(),
-            Self::RespondInput(p) => vec![p.thread_id.as_str()],
-            Self::RespondApproval(p) => vec![p.thread_id.as_str()],
-            Self::Terminal(p) => vec![p.thread_id.as_str()],
-            Self::DeleteThreads(p) => p.thread_ids.iter().map(String::as_str).collect(),
-            Self::Rewind(p) => vec![p.thread_id.as_str()],
-            Self::ListProjects(_)
-            | Self::ListThreads(_)
-            | Self::ListProviders(_)
-            | Self::GetSettings(_)
-            | Self::ReadTerminal(_)
-            | Self::ReviewCandidates(_)
-            | Self::SettleSelf(_)
-            | Self::StartThread(_)
-            | Self::CreateProject(_)
-            | Self::CancelNotify(_)
-            | Self::PatchSettings(_)
-            | Self::SetModelGuide(_)
-            | Self::ReportResult(_)
-            | Self::ListMachines(_)
-            | Self::StartThreadOnMachine(_) => Vec::new(),
-        }
-    }
-
-    /// Put the calling thread's id wherever the call names it as [`OWN_THREAD`].
-    pub fn name_caller(&mut self, caller: &str) {
-        let ids: Vec<&mut String> = match self {
-            Self::GetThread(p) => vec![&mut p.thread_id],
-            Self::Search(p) => p.thread_ids.iter_mut().flatten().collect(),
-            Self::Outline(p) => vec![&mut p.thread_id],
-            Self::FileHistory(p) => vec![&mut p.thread_id],
-            Self::GetGit(p) => p.thread_id.iter_mut().collect(),
-            Self::GetPullRequest(p) => vec![&mut p.thread_id],
-            Self::UpdateThreads(p) => p.changes.iter_mut().map(|c| &mut c.thread_id).collect(),
-            Self::SendMessage(p) => p.thread_ids.iter_mut().collect(),
-            Self::ControlThread(p) => p.changes.iter_mut().map(|c| &mut c.thread_id).collect(),
-            Self::PullRequest(p) => vec![&mut p.thread_id],
-            Self::Git(p) => vec![&mut p.thread_id],
-            Self::MoveThread(p) => vec![&mut p.thread_id],
-            Self::NotifyWhen(p) => p.thread_ids.iter_mut().collect(),
-            Self::RespondInput(p) => vec![&mut p.thread_id],
-            Self::RespondApproval(p) => vec![&mut p.thread_id],
-            Self::Terminal(p) => vec![&mut p.thread_id],
-            Self::DeleteThreads(p) => p.thread_ids.iter_mut().collect(),
-            Self::Rewind(p) => vec![&mut p.thread_id],
-            Self::Read(_)
-            | Self::SearchInItem(_)
-            | Self::ListProjects(_)
-            | Self::ListThreads(_)
-            | Self::ListProviders(_)
-            | Self::GetSettings(_)
-            | Self::ReadTerminal(_)
-            | Self::ReviewCandidates(_)
-            | Self::SettleSelf(_)
-            | Self::StartThread(_)
-            | Self::CreateProject(_)
-            | Self::CancelNotify(_)
-            | Self::PatchSettings(_)
-            | Self::SetModelGuide(_)
-            | Self::ReportResult(_)
-            | Self::ListMachines(_)
-            | Self::StartThreadOnMachine(_) => Vec::new(),
-        };
-        for id in ids {
-            if id == OWN_THREAD {
-                *id = caller.to_owned();
-            }
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct BrokerRequest {
-    /// The calling thread, baked into its bearer token.
     pub thread_id: String,
     pub op: ControlOp,
-    /// The machine of the group the call is for; `None` for this one.
     pub machine: Option<String>,
     pub reply: async_channel::Sender<Result<serde_json::Value, String>>,
 }
@@ -357,16 +161,10 @@ pub struct BrokerRequest {
 pub type Broker = mcp_host::Broker<BrokerRequest>;
 pub type TokenRegistry = mcp_host::TokenRegistry<tools::Service>;
 
-/// Answers a thread id with its current access; `None` for a thread the host does not know,
-/// which is offered nothing.
 pub type AccessResolver = Arc<dyn Fn(&str) -> Option<ThreadAccess> + Send + Sync>;
 
-/// Tool names with the descriptions a connection listed them with.
 pub type ListedTools = Vec<(String, String)>;
 
-/// The resolver the runtime installs when it attaches the server, and the tools each
-/// thread's latest connection was actually given. Until a resolver is set, and for a thread
-/// it does not know, a connection is offered nothing.
 #[derive(Clone, Default)]
 pub struct AccessSource {
     resolver: Arc<Mutex<Option<AccessResolver>>>,
@@ -385,9 +183,6 @@ impl AccessSource {
             .unwrap_or_else(ThreadAccess::none)
     }
 
-    /// The tools, with descriptions, the thread's latest connection listed; `None` before
-    /// its provider first connected. Access changed since then shows here only once the
-    /// provider connects again.
     pub fn offered(&self, thread_id: &str) -> Option<ListedTools> {
         self.offered.lock().unwrap().get(thread_id).cloned()
     }

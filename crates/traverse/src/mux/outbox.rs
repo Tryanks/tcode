@@ -3,9 +3,8 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
-use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, TerminalFrame, encode_line};
-
 use tcode_client::attachment::QueuePolicy;
+use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, TerminalFrame, encode_line};
 
 struct Line {
     text: String,
@@ -15,7 +14,6 @@ struct Line {
 #[derive(Default)]
 struct Pending {
     lines: VecDeque<Line>,
-    // Includes the line waiting for the one-slot output channel.
     bytes: usize,
     closed: bool,
     terminals: HashMap<u64, Box<TerminalFrame>>,
@@ -92,8 +90,6 @@ impl Outbox {
             }
             _ => unreachable!(),
         };
-        // Bell and clipboard effects must reach the client in order, even when
-        // the surrounding grid updates can be replaced by a complete frame.
         let replace = (envelope.request_id.is_none()
             && !ordered
             && pending.terminals.contains_key(&terminal_id))
@@ -121,7 +117,6 @@ impl Outbox {
             return Err(());
         }
         if let Some(key) = &replace {
-            // Never move a replacement across a reply or an ordered event.
             let previous = pending
                 .lines
                 .iter()
@@ -166,7 +161,6 @@ impl Outbox {
 
 impl Drop for Outbox {
     fn drop(&mut self) {
-        // Host EOF must drain accepted replies before the forwarder closes input.
         self.wake.close();
     }
 }

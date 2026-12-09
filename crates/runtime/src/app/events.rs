@@ -8,15 +8,12 @@ struct TitleRequest {
     space: Option<String>,
 }
 
-/// A title being generated in a scratch session of its own.
 pub(super) struct TitleGeneration {
     run: RuntimeOperationId,
-    /// The scratch session's harness, killed when the user stops it.
     processes: agent::SessionProcesses,
 }
 
 impl AppState {
-    /// Handle one canonical event from the live provider.
     pub(super) fn on_event(&mut self, session_id: &str, event: AgentEvent, cx: &mut HostCx) {
         let mut handed_over = Vec::new();
         if matches!(
@@ -97,8 +94,6 @@ impl AppState {
                 if should_mark_idle {
                     self.mark_resident_idle(session_id, cx);
                 }
-                // Background work ending without a follow-up turn is the
-                // child's last chance to have gone quiet owing a report.
                 if *count == 0 {
                     if self.resident(session_id).is_some_and(|session| {
                         !session.queue.is_empty() || session.requested_command.is_some()
@@ -110,8 +105,6 @@ impl AppState {
                 return;
             }
             AgentEvent::SessionClosed { reason } => {
-                // A provider started on a carried session that closes before it reports the
-                // session started could not resume the copy.
                 if let Some(resident) = self.resident_mut(session_id)
                     && resident.meta.session_transfer_from.is_some()
                     && resident.live_profile_id == resident.meta.profile_id
@@ -128,63 +121,41 @@ impl AppState {
                 self.interrupt_native_subagent_work(session_id, cx);
                 self.close_orchestrator_children(session_id, cx);
                 let is_active = self.residents.live.contains_key(session_id);
-                if !is_active {
-                    // A parked session's process died on its own. Record the close,
-                    // but retain any unaccepted/queued text on an Idle session so
-                    // reopening it can resume delivery.
-                    if self.resident(session_id).is_some() {
-                        self.record_event(session_id, &event, cx);
-                        let has_queued = self.resident_mut(session_id).is_some_and(|parked| {
-                            parked.mark_dead();
-                            !parked.queue.is_empty()
-                        });
-                        self.repair_orphaned_turn(session_id, cx);
-                        let is_child = self.sessions.iter().any(|meta| {
-                            meta.id == session_id
-                                && (meta.parent_session_id.is_some()
-                                    || meta.remote_parent.is_some())
-                        });
-                        if is_child && !has_queued {
-                            self.fail_child_expectation(
-                                session_id,
-                                &format!("the provider closed: {reason:?}"),
-                                cx,
-                            );
-                        }
-                        if !has_queued {
-                            self.residents.evict(session_id);
-                            self.release_stale_session_logs(cx);
-                        }
-                    }
-                    // Otherwise: user-requested shutdowns remove the runtime before
-                    // the provider acknowledges them, so their close stays silent.
+                if !is_active && self.resident(session_id).is_none() {
                     return;
                 }
-
                 self.record_event(session_id, &event, cx);
-                self.fail_child_expectation(
-                    session_id,
-                    &format!("the provider closed: {reason:?}"),
-                    cx,
-                );
-                if let Some(active) = self.resident_mut(session_id) {
-                    active.mark_dead();
+                let has_queued = self.resident_mut(session_id).is_some_and(|resident| {
+                    resident.mark_dead();
+                    !resident.queue.is_empty()
+                });
+                let is_child = self.sessions.iter().any(|meta| {
+                    meta.id == session_id
+                        && (meta.parent_session_id.is_some() || meta.remote_parent.is_some())
+                });
+                if is_active || (is_child && !has_queued) {
+                    self.fail_child_expectation(
+                        session_id,
+                        &format!("the provider closed: {reason:?}"),
+                        cx,
+                    );
                 }
                 self.repair_orphaned_turn(session_id, cx);
-                self.report_error(
-                    RuntimeError::ProviderClosed {
-                        harness: self.thread_harness_name(session_id),
-                        reason: reason.clone(),
-                    },
-                    cx,
-                );
+                if is_active {
+                    self.report_error(
+                        RuntimeError::ProviderClosed {
+                            harness: self.thread_harness_name(session_id),
+                            reason: reason.clone(),
+                        },
+                        cx,
+                    );
+                } else if !has_queued {
+                    self.residents.take_parked(session_id);
+                    self.release_stale_session_logs(cx);
+                }
                 return;
             }
 
-            // Provider commands/skills are session metadata for the composer menus —
-            // stored on the live session and in a per-provider cache, never folded
-            // into the timeline or the persisted event log. Parked sessions still
-            // receive provider updates, so update/cache those too.
             AgentEvent::ProviderCommands { commands } => {
                 let owner = self.resident_mut(session_id).map(|resident| {
                     resident.provider_commands.clone_from(commands);
@@ -223,53 +194,32 @@ impl AppState {
                 selections,
             } => {
                 let apply = |active: &mut ActiveSession| {
-                    if matches!(
+                    let wire = matches!(
                         active.meta.provider.caps().option_descriptors,
                         OptionDescriptors::Wire
-                    ) {
-                        let current_ids: HashSet<_> = descriptors
-                            .iter()
-                            .map(|descriptor| match descriptor {
-                                OptionDescriptor::Select { id, .. }
-                                | OptionDescriptor::Boolean { id, .. } => id.as_str(),
-                            })
-                            .collect();
+                    );
+                    if wire {
+                        let current_ids: HashSet<_> =
+                            descriptors.iter().map(OptionDescriptor::id).collect();
                         let retired_ids: HashSet<_> = active
                             .provider_options
                             .iter()
-                            .filter_map(|descriptor| {
-                                let id = match descriptor {
-                                    OptionDescriptor::Select { id, .. }
-                                    | OptionDescriptor::Boolean { id, .. } => id,
-                                };
-                                (!current_ids.contains(id.as_str())).then(|| id.clone())
-                            })
+                            .map(OptionDescriptor::id)
+                            .filter(|id| !current_ids.contains(id))
+                            .map(str::to_owned)
                             .collect();
-                        active
-                            .meta
-                            .option_selections
-                            .retain(|selection| !retired_ids.contains(&selection.id));
-                        active
-                            .live_option_selections
-                            .retain(|selection| !retired_ids.contains(&selection.id));
-                        active
-                            .confirmed_option_selections
-                            .retain(|selection| !retired_ids.contains(&selection.id));
+                        for list in [
+                            &mut active.meta.option_selections,
+                            &mut active.live_option_selections,
+                            &mut active.confirmed_option_selections,
+                        ] {
+                            list.retain(|s| !retired_ids.contains(&s.id));
+                        }
                         active.provider_options = descriptors.clone();
                     } else {
                         for descriptor in descriptors {
-                            let id = match descriptor {
-                                OptionDescriptor::Select { id, .. }
-                                | OptionDescriptor::Boolean { id, .. } => id,
-                            };
-                            active.provider_options.retain(|existing| match existing {
-                                OptionDescriptor::Select {
-                                    id: existing_id, ..
-                                }
-                                | OptionDescriptor::Boolean {
-                                    id: existing_id, ..
-                                } => existing_id != id,
-                            });
+                            let id = descriptor.id();
+                            active.provider_options.retain(|e| e.id() != id);
                             active.provider_options.push(descriptor.clone());
                         }
                     }
@@ -283,35 +233,19 @@ impl AppState {
                         .permission_restart_pending()
                         .then(|| active.permission_descriptor())
                         .flatten()
-                        .map(|descriptor| match descriptor {
-                            OptionDescriptor::Select { id, .. }
-                            | OptionDescriptor::Boolean { id, .. } => id,
-                        });
-                    // An agent's own option is set by the agent, and the thread
-                    // follows it. A catalog option is the user's choice, which
-                    // Tcode sends; what the harness reports does not replace it.
-                    let wire = matches!(
-                        active.meta.provider.caps().option_descriptors,
-                        OptionDescriptors::Wire
-                    );
+                        .map(|descriptor| descriptor.id().to_owned());
+                    let upsert = |list: &mut Vec<OptionSelection>, selection: &OptionSelection| {
+                        list.retain(|value| value.id != selection.id);
+                        list.push(selection.clone());
+                    };
                     for selection in selections {
-                        active
-                            .confirmed_option_selections
-                            .retain(|value| value.id != selection.id);
-                        active.confirmed_option_selections.push(selection.clone());
+                        upsert(&mut active.confirmed_option_selections, selection);
                         if !wire || selection.value.is_null() {
                             continue;
                         }
-                        active
-                            .live_option_selections
-                            .retain(|value| value.id != selection.id);
-                        active.live_option_selections.push(selection.clone());
+                        upsert(&mut active.live_option_selections, selection);
                         if launch_permission_id.as_deref() != Some(selection.id.as_str()) {
-                            active
-                                .meta
-                                .option_selections
-                                .retain(|value| value.id != selection.id);
-                            active.meta.option_selections.push(selection.clone());
+                            upsert(&mut active.meta.option_selections, selection);
                         }
                     }
                 };
@@ -343,7 +277,6 @@ impl AppState {
                 }
             }
 
-            // Session bookkeeping side effects.
             AgentEvent::TurnStarted { .. } => {
                 if let Some(resident) = self.resident_mut(session_id) {
                     resident.turn_in_flight = true;
@@ -352,11 +285,10 @@ impl AppState {
             }
             AgentEvent::SessionStarted { resume, model, .. } => {
                 let mut filled_default_model = false;
-                // A session carried from another account now lives in this one's home.
                 let carried = self
                     .resident(session_id)
                     .is_some_and(|resident| resident.live_profile_id == resident.meta.profile_id);
-                if let Some(meta) = self.meta_mut(session_id) {
+                self.mutate_resident_meta(session_id, true, cx, |meta| {
                     meta.resume_cursor = Some(resume.clone());
                     if carried {
                         meta.session_transfer_from = None;
@@ -366,10 +298,7 @@ impl AppState {
                         meta.model = model.clone();
                         filled_default_model = model.is_some();
                     }
-                    meta.updated_at = cx.clock().unix_secs();
-                    let meta = meta.clone();
-                    self.persist_meta(&meta, cx);
-                }
+                });
                 if let Some(resident) = self.resident_mut(session_id) {
                     if filled_default_model {
                         resident.live_model = model.clone();
@@ -387,14 +316,7 @@ impl AppState {
                 }
             }
             AgentEvent::TurnCompleted { .. } => {
-                if let Some(meta) = self.meta_mut(session_id) {
-                    meta.updated_at = cx.clock().unix_secs();
-                    let meta = meta.clone();
-                    self.persist_meta(&meta, cx);
-                }
-                // The turn may have switched branches (checkout) or made the
-                // first commit; refresh the display-only branch label and the
-                // git quick-action status.
+                self.mutate_resident_meta(session_id, true, cx, |_| {});
                 if let Some((session_id, cwd)) = self
                     .residents
                     .live
@@ -438,8 +360,7 @@ impl AppState {
                             Vec::new(),
                             not_before,
                         );
-                        resident.stamp_context_window_change(default_window);
-                        resident.queue.last_mut().unwrap().origin = MessageOrigin::Server;
+                        resident.stamp_origin(default_window, MessageOrigin::Server, None);
                         true
                     });
                     if scheduled {
@@ -463,10 +384,6 @@ impl AppState {
                     .unwrap_or_default();
             }
             AgentEvent::SteerRejected { request_id } => {
-                // The turn ended before the provider could fold the steer in,
-                // so the model never saw the text. Drop the pending bubble and
-                // send the same message as an ordinary turn: with no turn in
-                // flight that starts one, otherwise it waits in the queue.
                 self.record_event(session_id, &event, cx);
                 let steer = self.resident_mut(session_id).and_then(|resident| {
                     let position = resident
@@ -483,7 +400,6 @@ impl AppState {
                     .origin
                     .is_some_and(|origin| origin != MessageOrigin::Human)
                 {
-                    // Not a person's send: it does not ask for a relay's confirmation.
                     self.queue_automatic_turn(
                         session_id,
                         |session| session.requeue_steer(steer),
@@ -543,8 +459,6 @@ impl AppState {
             | AgentEvent::ProviderStartFailed { .. } => {}
         }
 
-        // An approval still pending here was settled by the harness, not by an
-        // answer the host sent, which recorded it as it went.
         match &event {
             AgentEvent::ApprovalResolved {
                 request_id,
@@ -583,9 +497,6 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|retry| retry.retry_at.is_some())
         });
-        if matches!(event, AgentEvent::TurnCompleted { .. }) && retry_pending {
-            return;
-        }
         if matches!(event, AgentEvent::TurnRetry { retry: None }) {
             if let Some(status) = self
                 .resident(session_id)
@@ -594,9 +505,6 @@ impl AppState {
                 self.settle_child_expectation(session_id, status, cx);
             }
             let _ = self.dispatch_next_queued(session_id, cx);
-        }
-        if matches!(event, AgentEvent::TurnCompleted { .. }) {
-            self.cancel_computer_use_feedback(session_id);
         }
         if let AgentEvent::ApprovalRequested(request) = &event
             && !self.decline_for_space(session_id, request)
@@ -609,17 +517,17 @@ impl AppState {
             self.fire_control_watches(session_id, WatchEvent::NeedsInput, cx);
         }
 
-        if matches!(event, AgentEvent::TurnCompleted { .. }) {
+        if let AgentEvent::TurnCompleted { status, .. } = &event {
+            if retry_pending {
+                return;
+            }
+            self.cancel_computer_use_feedback(session_id);
             if let Some(resident) = self.resident_mut(session_id) {
                 resident.interrupt_requested = false;
                 resident.interrupt_requested_at = None;
             }
             self.refresh_session_usage_if_stale(session_id, cx);
-            // The turn is over, however it ended, a stop included: the next
-            // queued message (if any) now goes out as an ordinary turn, FIFO,
-            // one at a time.
             let mut restart = false;
-            // A restart would drop the answer of a rewind that stopped this turn.
             let rewinding = self.rewind_requests.contains_key(session_id);
             let native_subagents_running = self.has_running_native_subagents(session_id);
             let is_active = if let Some(active) = self
@@ -635,8 +543,6 @@ impl AppState {
                     && !active.queue.is_empty()
                     && !active.queue_held
                     && active.restart_required();
-                // A thread that moved during this turn leaves the old directory now,
-                // whether or not anything waits to go.
                 let moved = restartable && active.cwd_changed_while_live();
                 if restart || moved {
                     active.restart_to_idle();
@@ -652,21 +558,15 @@ impl AppState {
                     self.report_error(RuntimeError::ProcessGone, cx);
                 }
                 self.mark_resident_idle(session_id, cx);
-            }
-            if !is_active {
+            } else {
                 self.on_background_turn_completed(session_id, cx);
             }
-        }
-        if matches!(event, AgentEvent::TurnCompleted { .. })
-            && self
+            if self
                 .resident(session_id)
                 .is_some_and(|session| session.requested_command.is_some())
-        {
-            self.resume_provider_queue(session_id, cx);
-        }
-        // After the turn's bookkeeping, so the child's flight state and queue
-        // describe what comes next, not the turn that just ended.
-        if let AgentEvent::TurnCompleted { status, .. } = &event {
+            {
+                self.resume_provider_queue(session_id, cx);
+            }
             self.settle_child_expectation(session_id, *status, cx);
             let woken_by_control = self
                 .resident_mut(session_id)
@@ -679,17 +579,10 @@ impl AppState {
         }
     }
 
-    /// Append to the event log + fold into the matching active or background timeline.
-    /// The same wall-clock timestamp is persisted and folded exactly once so
-    /// the on-disk log and the loaded timeline agree.
     pub(super) fn record_event(&mut self, session_id: &str, event: &AgentEvent, cx: &mut HostCx) {
         self.record_event_at(session_id, cx.clock().unix_millis(), event, Vec::new(), cx);
     }
 
-    /// Record `event`, which says the lead's provider took `reports`, in one
-    /// store write with the metas of the children that no longer owe them:
-    /// a host that stops after the provider took a report never finds it
-    /// still owed and sends it again.
     pub(super) fn record_handover(
         &mut self,
         session_id: &str,
@@ -738,8 +631,6 @@ impl AppState {
             }
             _ => None,
         };
-        // Messages the provider reports on its own carry no admission origin;
-        // the activity fold falls back to the thread's historical origin.
         let origin = match event {
             AgentEvent::ItemCompleted(ThreadItem {
                 content: ItemContent::UserMessage { .. },
@@ -795,9 +686,6 @@ impl AppState {
                     .push(record),
             );
         } else {
-            // A session nobody holds needs no row named: the append alone
-            // keeps the record, and any later read of the log is queued
-            // behind it.
             if self.log_hydrations.contains_key(session_id)
                 || self.resident(session_id).is_some()
                 || self.subscriptions.contains(&topic)
@@ -829,7 +717,6 @@ impl AppState {
         }
         if let Some(session) = self.resident_mut(session_id) {
             session.timeline.apply_at(Some(ts), event);
-            // What closes a rewind's undo may close the one leaving a branch.
             if matches!(
                 event,
                 AgentEvent::ItemCompleted(ThreadItem {
@@ -845,11 +732,6 @@ impl AppState {
         }
     }
 
-    /// Give a new session an immediate first-message fallback, then ask a fresh
-    /// background provider session for a concise title. The hidden request has
-    /// no resume cursor or MCP servers, so it never enters the conversation or
-    /// gains access to project-specific tools. A late result is applied only
-    /// while the fallback is untouched, preserving an intervening manual rename.
     pub(super) fn maybe_generate_title(
         &mut self,
         target_id: &str,
@@ -891,8 +773,6 @@ impl AppState {
         }
     }
 
-    /// A missing first message requests regeneration from the stored conversation.
-    /// The host owns the pending state so repeated clicks from any client coalesce.
     fn spawn_title_generation(
         &mut self,
         meta: SessionMeta,
@@ -941,8 +821,6 @@ impl AppState {
         let session_id = meta.id;
         let previous_title = meta.title;
         let regenerate = first_message.is_none();
-        // The cache includes accepted messages whose writes are still queued;
-        // without it the store is read once they are written.
         let records = regenerate
             .then(|| self.event_records.get(&session_id))
             .flatten()
@@ -964,8 +842,6 @@ impl AppState {
             let input = host_cx
                 .unblock(move || {
                     if let Some((source, mut attachments)) = first_message {
-                        // A title reads a message's pictures; its other files
-                        // are long, and its words already name them.
                         attachments
                             .retain(|attachment| attachment.kind() == agent::AttachmentKind::Image);
                         return Ok((
@@ -1099,8 +975,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether `run` was still the thread's title generation, which ends with
-    /// this; a generation the user stopped has nothing left to report.
     fn title_generation_ended(&mut self, session_id: &str, run: RuntimeOperationId) -> bool {
         if self
             .title_generating
@@ -1113,8 +987,6 @@ impl AppState {
         true
     }
 
-    /// Stop generating the thread's title: the scratch session's harness is
-    /// killed and the title stays as it is.
     pub(crate) fn cancel_title_generation(&mut self, session_id: &str) {
         if let Some(generation) = self.title_generating.remove(session_id) {
             generation.processes.stop();
@@ -1131,27 +1003,19 @@ impl AppState {
         if generated == fallback {
             return;
         }
-        let Some(mut meta) = self
-            .sessions
-            .iter()
-            .find(|meta| meta.id == session_id && meta.title == fallback)
-            .cloned()
-        else {
-            return;
-        };
-        // Naming is metadata, not activity; keep the thread's current timestamp.
-        meta.title = generated.to_string();
-        if let Some(session) = self.resident_mut(session_id) {
-            session.meta.title = meta.title.clone();
-        }
-        self.persist_meta(&meta, cx);
+        self.mutate_meta(session_id, false, false, cx, |meta| {
+            if meta.title == fallback {
+                meta.title = generated.to_string();
+                true
+            } else {
+                false
+            }
+        });
     }
 }
 
 pub(super) const AI_TITLE_REASONING_EFFORT: &str = "low";
 
-/// The small models each harness offers, newest first. A harness missing here
-/// has model ids that depend on how the user configured it.
 fn small_models(provider: ProviderKind) -> &'static [&'static str] {
     match provider {
         ProviderKind::Codex => &["gpt-6-luna", "gpt-5.6-luna"],
@@ -1161,9 +1025,6 @@ fn small_models(provider: ProviderKind) -> &'static [&'static str] {
 }
 
 impl AppState {
-    /// The scratch session that names `thread`: the account and model the
-    /// user chose for titles, or else the thread's own account, on the first
-    /// small model it lists and `policy` allows, or else on the thread's model.
     pub(super) fn title_session_meta(
         &self,
         thread: &SessionMeta,
@@ -1284,10 +1145,10 @@ async fn generate_ai_title_inner(
                     })
                 })
         } else {
-            Err(ProtocolError {
-                code: "title_cancelled".into(),
-                message: "Title generation was cancelled.".into(),
-            })
+            Err(ProtocolError::new(
+                "title_cancelled",
+                "Title generation was cancelled.",
+            ))
         };
         let _ = reply.try_send(result);
     });
@@ -1323,9 +1184,6 @@ async fn generate_ai_title_inner(
             | AgentEvent::Error { fatal: true, .. }
             | AgentEvent::SessionClosed { .. } => break None,
             AgentEvent::TurnCompleted { status, usage, .. } => {
-                // Some CLIs surface account/auth refusals as a successful turn
-                // containing explanatory assistant text. Zero generated tokens
-                // proves that text was provider diagnostics, not an AI title.
                 if !title_turn_generated_output(status, usage.as_ref()) {
                     break None;
                 }
@@ -1339,8 +1197,6 @@ async fn generate_ai_title_inner(
             _ => {}
         }
     };
-    // The scratch session has nothing left to keep: its harness is killed
-    // rather than waited on, and its directory goes once the session closed.
     let _ = handle.commands.try_send(SessionCommand::Shutdown);
     processes.stop();
     while let Ok(event) = handle.events.recv().await {
@@ -1358,8 +1214,6 @@ pub(super) fn title_turn_generated_output(
     status == TurnStatus::Completed && usage.is_none_or(|usage| usage.output_tokens != Some(0))
 }
 
-/// Keep the original user goal and the recent conversation, excluding tool output
-/// and reasoning. Attachment paths stay host-local.
 pub(super) fn title_regeneration_context(timeline: &Timeline) -> (String, Vec<PathBuf>) {
     let sections: Vec<_> = timeline
         .entries
@@ -1438,7 +1292,6 @@ pub(super) fn title_regeneration_context(timeline: &Timeline) -> (String, Vec<Pa
         context
     };
 
-    // Reserve one image from the opening request, then prefer recent retained images.
     let mut attachments = Vec::new();
     if let Some(index) = first_user
         && let Some(path) = sections[index].2.first()

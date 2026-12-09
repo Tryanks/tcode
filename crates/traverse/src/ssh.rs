@@ -1,15 +1,3 @@
-//! The SSH server a machine runs on each admitted `ssh` stream, so an
-//! editor's own remote development reaches the machine over the device's
-//! connection. It listens on no port: the device is authenticated by iroh
-//! and hello before the stream exists, so SSH authentication is `none`.
-//!
-//! A command runs through the machine user's shell as OpenSSH runs it, in
-//! the home directory with the client's `env` requests applied: `$SHELL -c`
-//! on Unix, and on Windows the shell Tcode's terminals use (`%COMSPEC%`,
-//! cmd.exe, which is also Win32-OpenSSH's default) with `/c`. A session that
-//! asked for a pseudoterminal runs in one. The `sftp` subsystem is served in
-//! process. Port, X11 and agent forwarding are refused. Closing a channel
-//! ends the process it started.
 mod sftp;
 
 use std::{
@@ -28,7 +16,6 @@ use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 
 use crate::wire::{self, HostLine, LineReader};
 
-/// The machine's SSH host key, beside its iroh identity in the data dir.
 const HOST_KEY_FILE: &str = "ssh_host_ed25519_key";
 
 #[derive(Clone)]
@@ -37,7 +24,6 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    /// The server with this machine's host key, created on first use.
     pub(crate) fn load(data_dir: &Path) -> io::Result<Self> {
         let key = host_key(&data_dir.join(HOST_KEY_FILE))?;
         Ok(Self {
@@ -45,21 +31,12 @@ impl Server {
                 server_id: russh::SshId::Standard("SSH-2.0-Tcode".into()),
                 methods: (&[MethodKind::None][..]).into(),
                 keys: vec![key],
-                // An editor leaves its connection quiet for long stretches;
-                // the client's keepalives and the iroh connection end a
-                // dead one.
                 inactivity_timeout: None,
                 ..Default::default()
             }),
         })
     }
 
-    /// Take the stream: say so, then speak SSH on it until either side ends.
-    ///
-    /// russh runs a session on a task of its own that no caller can end, so
-    /// it is handed a pipe pumped here rather than the stream: the stream
-    /// is gone the moment this future is, and the machine's shutdown waits
-    /// for that before it lets go of the endpoint.
     pub(crate) async fn serve(
         &self,
         mut send: SendStream,
@@ -68,9 +45,6 @@ impl Server {
         wire::write_line(&mut send, &HostLine::Connected).await?;
         let (ours, theirs) = tokio::io::duplex(256 * 1024);
         let (mut from_ssh, mut to_ssh) = tokio::io::split(ours);
-        // The session's end closes its side of the pipe; whatever it wrote
-        // reaches the device before the stream finishes. A pump that fails
-        // drops its half of the pipe, which ends the session.
         let pump = async move {
             let mut download = std::pin::pin!(async move {
                 tokio::io::copy(&mut from_ssh, &mut send).await?;
@@ -117,8 +91,6 @@ fn host_key(path: &Path) -> io::Result<PrivateKey> {
     }
 }
 
-/// One SSH connection. Each session channel runs on a task of its own; the
-/// requests the client wants answered are answered here.
 struct Connection;
 
 impl server::Handler for Connection {
@@ -218,7 +190,6 @@ impl server::Handler for Connection {
     }
 }
 
-/// What a session channel was asked to run.
 enum Start {
     Command(String),
     Shell,
@@ -229,7 +200,6 @@ enum Start {
 struct Setup {
     environment: Vec<(String, String)>,
     pty: Option<PtySize>,
-    /// Input that arrived before the program started.
     early: Vec<u8>,
     eof: bool,
 }
@@ -254,16 +224,13 @@ impl PtySize {
     }
 }
 
-/// How a program ended, as the client is told.
 enum Exit {
     Status(u32),
-    // Only Unix processes end by a signal.
     #[cfg_attr(not(unix), allow(dead_code))]
     Signal {
         signal: Sig,
         core_dumped: bool,
     },
-    /// Ended without a status the platform reports.
     Unknown,
 }
 
@@ -332,15 +299,12 @@ async fn run_channel(channel: Channel<Msg>, handle: server::Handle) {
             None => run_pipes(&mut input, &reply, start, setup, &home).await,
         },
     };
-    // Not ended: the client closed the channel, which russh already
-    // answered.
     if ended {
         let _ = output.eof().await;
         let _ = output.close().await;
     }
 }
 
-/// Where a channel's exit is told.
 struct Reply<'a> {
     output: &'a ChannelWriteHalf<Msg>,
     handle: &'a server::Handle,
@@ -348,7 +312,6 @@ struct Reply<'a> {
 }
 
 impl Reply<'_> {
-    /// Tell the client how the program ended; always `true`.
     async fn exit(&self, exit: Exit) -> bool {
         match exit {
             Exit::Status(status) => {
@@ -369,15 +332,12 @@ impl Reply<'_> {
     }
 }
 
-/// The user's shell running `command` the way OpenSSH's server runs it.
 fn shell_command(command: &str) -> std::process::Command {
     let (shell, _) = term::user_shell();
     let mut process = tcode_services::process::command(&shell);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        // cmd.exe parses its own command line, so the client's command goes
-        // through verbatim, as Win32-OpenSSH passes it.
         let flag = if is_cmd(&shell) { "/c" } else { "-c" };
         process.raw_arg(format!("{flag} {command}"));
     }
@@ -393,16 +353,10 @@ fn is_cmd(shell: &str) -> bool {
         .is_some_and(|stem| stem.eq_ignore_ascii_case("cmd"))
 }
 
-/// The program and arguments a pseudoterminal session starts.
 fn pty_program(start: &Start) -> (String, Vec<String>) {
     match start {
         Start::Command(command) => {
             let (shell, _) = term::user_shell();
-            // The pseudoterminal's process builder quotes each argument the
-            // way MSVC programs parse them, and has no raw command line:
-            // `/s` has cmd.exe drop exactly the quotes it adds around a
-            // command with spaces, so the command reaches cmd.exe as sent
-            // unless it holds a double quote of its own.
             #[cfg(windows)]
             let flags: &[&str] = if is_cmd(&shell) {
                 &["/s", "/c"]
@@ -419,10 +373,6 @@ fn pty_program(start: &Start) -> (String, Vec<String>) {
     }
 }
 
-/// Run a session's program on pipes; `false` when the client closed the
-/// channel first. The exit goes out once the program ends, as sshd sends it,
-/// even while something it left behind keeps its output open; the channel
-/// ends with that output.
 async fn run_pipes(
     input: &mut ChannelReadHalf,
     reply: &Reply<'_>,
@@ -541,42 +491,31 @@ fn exit_of(status: std::process::ExitStatus) -> Exit {
 }
 
 #[cfg(unix)]
-fn signal_of(number: libc::c_int) -> Sig {
-    match number {
-        libc::SIGABRT => Sig::ABRT,
-        libc::SIGALRM => Sig::ALRM,
-        libc::SIGFPE => Sig::FPE,
-        libc::SIGHUP => Sig::HUP,
-        libc::SIGILL => Sig::ILL,
-        libc::SIGINT => Sig::INT,
-        libc::SIGKILL => Sig::KILL,
-        libc::SIGPIPE => Sig::PIPE,
-        libc::SIGQUIT => Sig::QUIT,
-        libc::SIGSEGV => Sig::SEGV,
-        libc::SIGTERM => Sig::TERM,
-        libc::SIGUSR1 => Sig::USR1,
-        other => Sig::Custom(other.to_string()),
-    }
+macro_rules! ssh_signals {
+    ($($c:ident => $s:ident),* $(,)?) => {
+        #[cfg(unix)]
+        fn signal_of(number: libc::c_int) -> Sig {
+            match number {
+                $(libc::$c => Sig::$s,)*
+                other => Sig::Custom(other.to_string()),
+            }
+        }
+        #[cfg(unix)]
+        fn signal_number(signal: &Sig) -> Option<libc::c_int> {
+            Some(match signal {
+                $(Sig::$s => libc::$c,)*
+                Sig::Custom(_) => return None,
+            })
+        }
+    };
 }
 
 #[cfg(unix)]
-fn signal_number(signal: &Sig) -> Option<libc::c_int> {
-    Some(match signal {
-        Sig::ABRT => libc::SIGABRT,
-        Sig::ALRM => libc::SIGALRM,
-        Sig::FPE => libc::SIGFPE,
-        Sig::HUP => libc::SIGHUP,
-        Sig::ILL => libc::SIGILL,
-        Sig::INT => libc::SIGINT,
-        Sig::KILL => libc::SIGKILL,
-        Sig::PIPE => libc::SIGPIPE,
-        Sig::QUIT => libc::SIGQUIT,
-        Sig::SEGV => libc::SIGSEGV,
-        Sig::TERM => libc::SIGTERM,
-        Sig::USR1 => libc::SIGUSR1,
-        Sig::Custom(_) => return None,
-    })
-}
+ssh_signals!(
+    SIGABRT => ABRT, SIGALRM => ALRM, SIGFPE => FPE, SIGHUP => HUP,
+    SIGILL => ILL, SIGINT => INT, SIGKILL => KILL, SIGPIPE => PIPE,
+    SIGQUIT => QUIT, SIGSEGV => SEGV, SIGTERM => TERM, SIGUSR1 => USR1,
+);
 
 async fn run_pty(
     input: &mut ChannelReadHalf,

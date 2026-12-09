@@ -1,7 +1,6 @@
 use super::*;
 
 impl HarnessDialog {
-    /// Add the account or endpoint profile the page's form describes.
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = |this: &Self, field: Field, cx: &App| {
             this.fields
@@ -20,8 +19,7 @@ impl HarnessDialog {
                     value(self, Field::AddKey, cx),
                 );
                 if base_url.is_empty() || key.is_empty() {
-                    self.add_error =
-                        Some(crate::tr!("providers.harness.endpoint_required").into_owned());
+                    self.add_error = Some(tr_s!("providers.harness.endpoint_required"));
                     cx.notify();
                     return;
                 }
@@ -48,44 +46,37 @@ impl HarnessDialog {
                 self.adding = true;
                 self.add_error = None;
                 cx.notify();
-                cx.spawn_in(window, async move |this, cx| {
-                    let response = create.await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.adding = false;
-                        match response {
-                            Ok(tcode_protocol::CommandResponse::ProfileId(profile_id)) => {
-                                this.navigate(Page::Profile(profile_id.clone()), window, cx);
-                                crate::provider_login_dialog::show(
-                                    this.store.clone(),
-                                    kind,
-                                    profile_id,
-                                    window,
-                                    cx,
-                                );
-                            }
-                            Ok(other) => {
-                                log::error!("unexpected create-account response: {other:?}");
-                                this.add_error = Some(
-                                    crate::tr!("providers.account.create_failed").into_owned(),
-                                );
-                            }
-                            Err(error) => {
-                                this.add_error = Some(match error.code.as_str() {
-                                    "profile_exists" => {
-                                        crate::tr!("providers.account.profile_exists").into_owned()
-                                    }
-                                    _ => crate::tr!(
-                                        "providers.account.create_failed_reason",
-                                        reason = error.message
-                                    )
-                                    .into_owned(),
-                                });
-                            }
+                cx.spawn_in_then(window, create, move |this, response, window, cx| {
+                    this.adding = false;
+                    match response {
+                        Ok(tcode_protocol::CommandResponse::ProfileId(profile_id)) => {
+                            this.navigate(Page::Profile(profile_id.clone()), window, cx);
+                            crate::provider_login_dialog::show(
+                                this.store.clone(),
+                                kind,
+                                profile_id,
+                                window,
+                                cx,
+                            );
                         }
-                        cx.notify();
-                    });
-                })
-                .detach();
+                        Ok(other) => {
+                            log::error!("unexpected create-account response: {other:?}");
+                            this.add_error = Some(tr_s!("providers.account.create_failed"));
+                        }
+                        Err(error) => {
+                            this.add_error = Some(match error.code.as_str() {
+                                "profile_exists" => {
+                                    tr_s!("providers.account.profile_exists")
+                                }
+                                _ => tr_s!(
+                                    "providers.account.create_failed_reason",
+                                    reason = error.message
+                                ),
+                            });
+                        }
+                    }
+                    cx.notify();
+                });
             }
             _ => {}
         }
@@ -113,34 +104,27 @@ impl HarnessDialog {
         let endpoint = self.is_endpoint_profile(cx);
         let (title, body) = delete_confirmation(store.read(cx), &profile_id, self.kind(), endpoint);
         let dialog = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let profile_id = profile_id.clone();
-            let dialog = dialog.clone();
-            alert
-                .title(title.clone())
-                .description(body.clone())
-                .button_props(
-                    DialogButtons::default()
-                        .ok_variant(ButtonVariant::Danger)
-                        .ok_text(if endpoint {
-                            crate::tr!("providers.harness.delete_endpoint")
-                        } else {
-                            crate::tr!("providers.harness.delete_account")
-                        })
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    let profile_id = profile_id.clone();
-                    store.update(cx, |store, _| store.delete_profile(profile_id));
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                title,
+                body,
+                if endpoint {
+                    tr!("providers.harness.delete_endpoint")
+                } else {
+                    tr!("providers.harness.delete_account")
+                },
+                move |window, cx| {
+                    store.update(cx, |store, _| store.delete_profile(profile_id.clone()));
                     window.close_dialog(cx);
                     _ = dialog.update(cx, |dialog, cx| {
                         dialog.navigate(Page::Overview, window, cx);
                     });
                     true
-                })
-        });
+                },
+            )
+            .danger(),
+        );
     }
 
     pub(super) fn confirm_remove_agent(
@@ -153,23 +137,14 @@ impl HarnessDialog {
         let name = harness_name(store.read(cx), &self.harness);
         let dialog = cx.entity().downgrade();
         let embedded = self.embedded;
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let id = id.clone();
-            let dialog = dialog.clone();
-            alert
-                .title(crate::tr!("providers.harness.remove_title", name = name).into_owned())
-                .description(crate::tr!("providers.harness.remove_body"))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_variant(ButtonVariant::Danger)
-                        .ok_text(crate::tr!("providers.acp.remove"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    let id = id.clone();
-                    store.update(cx, |store, _| store.remove_acp_agent(id));
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                tr!("providers.harness.remove_title", name = name),
+                tr!("providers.harness.remove_body"),
+                tr!("providers.acp.remove"),
+                move |window, cx| {
+                    store.update(cx, |store, _| store.remove_acp_agent(id.clone()));
                     if embedded {
                         window.close_dialog(cx);
                         _ = dialog.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
@@ -177,8 +152,10 @@ impl HarnessDialog {
                         window.close_all_dialogs(cx);
                     }
                     true
-                })
-        });
+                },
+            )
+            .danger(),
+        );
     }
 
     pub(super) fn confirm_sign_out(
@@ -189,26 +166,18 @@ impl HarnessDialog {
     ) {
         let store = self.store.clone();
         let name = store.read(cx).provider_profile_display_name(&profile_id);
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let profile_id = profile_id.clone();
-            alert
-                .title(
-                    crate::tr!("providers.login.sign_out_confirm_title", name = name).into_owned(),
-                )
-                .description(crate::tr!("providers.login.sign_out_confirm_body"))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_variant(ButtonVariant::Danger)
-                        .ok_text(crate::tr!("providers.login.sign_out"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, _, cx| {
-                    let profile_id = profile_id.clone();
-                    store.update(cx, |store, _| store.logout_provider(profile_id));
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                tr!("providers.login.sign_out_confirm_title", name = name),
+                tr!("providers.login.sign_out_confirm_body"),
+                tr!("providers.login.sign_out"),
+                move |_, cx| {
+                    store.update(cx, |store, _| store.logout_provider(profile_id.clone()));
                     true
-                })
-        });
+                },
+            )
+            .danger(),
+        );
     }
 }

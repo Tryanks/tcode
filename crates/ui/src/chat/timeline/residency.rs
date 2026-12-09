@@ -2,22 +2,14 @@ use super::*;
 use std::collections::HashSet;
 use std::ops::Range;
 
-/// Before GPUI reports its exact visible range, twelve rows is comfortably
-/// more than a typical chat viewport. Its list also pre-measures four viewport
-/// heights, so the wider eviction band keeps warm rows resident without tying
-/// Markdown lifetime to measurement.
 const VIEWPORT_ROW_HINT: usize = 12;
 const BUILD_MARGIN_ROWS: usize = 24;
-/// Three build margins prevent back-and-forth scrolling from rebuilding the
-/// same parsed documents at the edge of the warm window.
 const EVICT_MARGIN_ROWS: usize = 72;
-/// The composer-adjacent tail stays ready even while inspecting old rows.
 const TAIL_PIN_ROWS: usize = 4;
 
 #[derive(Clone, Debug)]
 pub(super) struct MarkdownEntry {
     pub id: String,
-    /// The timeline row that renders this document.
     pub row: usize,
 }
 
@@ -30,7 +22,6 @@ pub(super) struct ResidencyInput<'a> {
     pub resident_ids: &'a HashSet<String>,
 }
 
-/// Row-only superset of entries that can affect [`decide`].
 pub(super) struct ResidencyScope {
     build_rows: Range<usize>,
     keep_rows: Range<usize>,
@@ -63,9 +54,6 @@ impl ResidencyScope {
         self.keep_rows.contains(&row) || self.pinned(row)
     }
 
-    /// The tail rows stay resident: the composer sits under them, and a
-    /// running turn streams into the last of them. The rest of a running
-    /// turn is ordinary history, however long it grows.
     fn pinned(&self, row: usize) -> bool {
         self.last_row.is_some() && row >= self.tail_start
             || self.stream_running && self.last_row == Some(row)
@@ -125,7 +113,6 @@ fn expand_row_window(window: Range<usize>, margin: usize, row_count: usize) -> R
             .min(row_count)
 }
 
-/// Large documents are parsed away from the UI executor before becoming resident.
 pub(in crate::chat) const ASYNC_MARKDOWN_THRESHOLD_BYTES: usize = 4 * 1024;
 
 pub(in crate::chat) struct PendingMarkdownBuild {
@@ -185,10 +172,7 @@ impl TimelineView {
                             visuals.push((row, entry.clone()));
                             continue;
                         }
-                        // A running turn's text arrives into its last entry.
                         let streaming = running && Some(index) == last;
-                        // A resident message whose entry is unchanged keeps its
-                        // text: it is neither copied out again nor compared.
                         let text = if self
                             .md_states
                             .get(&entry.id)
@@ -257,9 +241,6 @@ impl TimelineView {
             if row == range.end {
                 range.end += 1;
             } else {
-                // Eviction leaves this cache untouched. A lazy rebuild only
-                // invalidates rebuilt rows; ListState preserves the absolute
-                // scroll-top offset while it measures the parsed Markdown.
                 self.list_state.remeasure_items(range);
                 range = row..row + 1;
             }
@@ -267,8 +248,6 @@ impl TimelineView {
         self.list_state.remeasure_items(range);
     }
 
-    /// Bring the page of the visualization `entry` up to date with it, and
-    /// read its file once its call completed. Whether the page was made now.
     fn sync_visual(&mut self, entry: &Arc<TimelineEntry>, cx: &mut Context<Self>) -> bool {
         use components::visualize::{FileRead, Visual};
         let Some(visualization) = tools::visualize::card(entry) else {
@@ -300,7 +279,6 @@ impl TimelineView {
         made
     }
 
-    /// Read the page of visualization `id` from `path` on the thread's host.
     fn read_visual(&self, id: String, path: &str, cx: &mut Context<Self>) -> Option<Task<()>> {
         let host = self.workspace_store.read(cx).image_host();
         let transfer = crate::store::images::HostImages::link(host, cx)?.read_original(
@@ -342,8 +320,6 @@ impl TimelineView {
         cx.notify();
     }
 
-    /// Make each resident message, and each resident visualization's page,
-    /// the selection entry at its index in the timeline.
     fn place_messages_in_selection(&self, cx: &mut Context<Self>) {
         let (places, pages) = self
             .workspace_store
@@ -369,9 +345,6 @@ impl TimelineView {
                 cx,
             )
             .unwrap_or_default();
-        // Updating a message while the timeline renders counts as changing
-        // it, which builds it again: only a message moved in the
-        // selection's order is.
         for (state, entry) in places {
             if !state.read(cx).is_selection_entry(&self.selection, entry) {
                 state.update(cx, |state, cx| {
@@ -450,8 +423,6 @@ impl TimelineView {
         self.pending_md_builds.remove(&id);
 
         if desired_text != parsed_text && !desired_text.starts_with(&parsed_text) {
-            // An edit invalidated the parse. Re-evaluate residency and kick a
-            // replacement job for the latest text if it is still wanted.
             self.sync_markdown_residency(None, cx);
             return;
         }
@@ -502,8 +473,6 @@ impl TimelineView {
         self.sync_markdown_residency(None, cx);
     }
 
-    /// The tail's rows: the row hint, widened to the rows last painted there.
-    /// Rows only join the tail while it is followed, so those stay in place.
     pub(in crate::chat) fn markdown_tail_window(&self) -> Range<usize> {
         let tail = tail_row_window(self.rows.len());
         let start = self
@@ -512,10 +481,6 @@ impl TimelineView {
         start..tail.end
     }
 
-    /// Row hints only approximate the rows on screen, which can be far
-    /// shorter than a hint assumes (an expanded Work Log's activities). Take
-    /// the rows the list painted when the hint missed some of them. `None`
-    /// when they change nothing.
     pub(in crate::chat) fn painted_rows_change(
         &self,
         painted: Range<usize>,
@@ -546,8 +511,6 @@ impl TimelineView {
     }
 }
 
-/// The Markdown a message renders: an assistant message's text, or a user
-/// message's visible text.
 fn entry_markdown(entry: &TimelineEntry) -> Option<String> {
     match &entry.content {
         EntryContent::Item(
@@ -560,12 +523,7 @@ fn entry_markdown(entry: &TimelineEntry) -> Option<String> {
     }
 }
 
-/// The transcript's selection document: its entries are the messages at
-/// their timeline indices, read from their resident Markdown when they have
-/// one and parsed from the timeline when they are not resident.
 impl TimelineView {
-    /// The text of the page the visualization `entry` draws, resident or
-    /// not: a page read from a file is held only while it is resident.
     fn page_text(&self, entry: &TimelineEntry, cx: &App) -> Option<Rc<crate::html::PageText>> {
         let width = self
             .visual_width()
@@ -656,7 +614,6 @@ fn markdown_entries_for_residency(
     entries
 }
 
-/// What the rows a frame painted change; see [`TimelineView::painted_rows_change`].
 pub(in crate::chat) struct PaintedRowsChange {
     tail_start: Option<usize>,
     visible: Option<Range<usize>>,
@@ -669,13 +626,10 @@ mod tests {
     use crate::test_frames::draw_settled;
     use gpui::TestAppContext;
 
-    /// A rewrite of a message whose parse is still in flight shows the
-    /// rewritten text once the parse lands, not the text it started from.
     #[gpui::test]
     fn in_flight_markdown_update_finishes_with_latest_text(cx: &mut TestAppContext) {
         use gpui::{VisualTestContext, px, size};
         let original = large_markdown("original");
-        // The thread's only code block: its lines show only the rewrite.
         let latest = format!("{}\n```\nedited\n```\n", large_markdown("edited"));
         let mut thread = ScriptedThread::new(
             cx,
@@ -696,7 +650,6 @@ mod tests {
             "the original's parse is in flight"
         );
 
-        // The rewrite lands while the original's parse is in flight.
         thread.stream(vec![answer_event("large", &latest)]);
         thread.deliver(cx);
         draw_settled(cx);
@@ -706,13 +659,9 @@ mod tests {
         );
     }
 
-    /// A thread switched away from while a message's parse is in flight
-    /// does not get that message back in the thread it switched to, even
-    /// under the same item id.
     #[gpui::test]
     fn session_switch_does_not_resurrect_in_flight_markdown(cx: &mut TestAppContext) {
         use gpui::{VisualTestContext, px, size};
-        // The thread's only code block: its lines show only the stale text.
         let text = format!("{}\n```\nstale\n```\n", large_markdown("stale session"));
         let mut threads = seed_two_threads(
             cx,
@@ -747,7 +696,6 @@ mod tests {
         threads.shutdown(cx);
     }
 
-    /// A Markdown block of any message painted in the last frame.
     fn painted_markdown_block(
         cx: &mut gpui::VisualTestContext,
     ) -> Option<gpui::Bounds<gpui::Pixels>> {

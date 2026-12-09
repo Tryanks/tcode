@@ -1,10 +1,3 @@
-//! Two-finger gestures for Tcode's mobile platform backends.
-//!
-//! gpui-fast's portable recognizer follows one touch at a time and recognizes
-//! no pinch, so a second finger is resolved here, before gpui sees it: the
-//! first finger's gesture is cancelled, and the pair then moves as a pan of its
-//! midpoint and scales as a pinch about it.
-
 use gpui::{
     Modifiers, PinchEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource,
     TouchEvent, TouchId, TouchPhase,
@@ -12,32 +5,24 @@ use gpui::{
 
 #[derive(Default)]
 pub struct TwoFingerGestures {
-    /// Fingers down, in the order they landed; the first two make the pinch.
     touches: Vec<(TouchId, Point<Pixels>)>,
     state: State,
 }
 
 #[derive(Default)]
 enum State {
-    /// One finger: its touches reach gpui's recognizer unchanged.
     #[default]
     Forwarding,
     Pinching {
-        /// Where the pinch began; its pan stays with the element found there,
-        /// as gpui keeps a one-finger pan with the element it began on.
         origin: Point<Pixels>,
         midpoint: Point<Pixels>,
         span: f32,
         moved: bool,
     },
-    /// A pinch ended with fingers still down. They are held back until all
-    /// lift, so the finger left behind does not turn into a pan or a tap.
     Draining,
 }
 
 impl TwoFingerGestures {
-    /// Resolves the touches the platform reported together into the input
-    /// gpui receives, in order.
     pub fn handle(&mut self, events: impl IntoIterator<Item = TouchEvent>) -> Vec<PlatformInput> {
         let mut inputs = Vec::new();
         for event in events {
@@ -90,8 +75,6 @@ impl TwoFingerGestures {
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 let index = self.touches.iter().position(|(id, _)| *id == event.id);
                 match self.state {
-                    // A release is forwarded even for a finger not tracked
-                    // since a reset, so gpui's recognizer never waits on it.
                     State::Forwarding => inputs.push(PlatformInput::Touch(event)),
                     State::Pinching { .. } if index.is_some_and(|index| index < 2) => {
                         self.flush_pan(inputs);
@@ -191,7 +174,6 @@ mod tests {
         }
     }
 
-    /// What each input says, so a step reads as the events gpui will see.
     fn describe(inputs: Vec<PlatformInput>) -> Vec<String> {
         inputs
             .into_iter()
@@ -226,7 +208,6 @@ mod tests {
     fn a_second_finger_turns_the_touch_into_a_pinch_until_every_finger_lifts() {
         let mut gestures = TwoFingerGestures::default();
 
-        // One finger is gpui's to recognize, untouched.
         assert_eq!(
             describe(gestures.handle([touch(1, TouchPhase::Started, 100., 100.)])),
             ["touch 1 Started at (100.0, 100.0)"]
@@ -236,8 +217,6 @@ mod tests {
             ["touch 1 Moved at (100.0, 110.0)"]
         );
 
-        // The second finger cancels the first finger's tap or pan, and the
-        // pair begins at its midpoint.
         assert_eq!(
             describe(gestures.handle([touch(2, TouchPhase::Started, 200., 110.)])),
             [
@@ -247,9 +226,6 @@ mod tests {
             ]
         );
 
-        // UIKit reports only the fingers that moved. Spreading one finger to
-        // twice the span pans by the midpoint's travel and scales by 2 about
-        // where the midpoint now is.
         assert_eq!(
             describe(gestures.handle([touch(2, TouchPhase::Moved, 300., 110.)])),
             [
@@ -258,7 +234,6 @@ mod tests {
             ]
         );
 
-        // A batch in which both fingers move resolves into one step.
         assert_eq!(
             describe(gestures.handle([
                 touch(1, TouchPhase::Moved, 100., 160.),
@@ -270,8 +245,6 @@ mod tests {
             ]
         );
 
-        // Lifting either finger ends the pinch; the one left behind neither
-        // pans nor taps.
         assert_eq!(
             describe(gestures.handle([touch(1, TouchPhase::Ended, 100., 160.)])),
             [
@@ -290,7 +263,6 @@ mod tests {
                 .is_empty()
         );
 
-        // Once every finger is up, the next touch is gpui's again.
         assert_eq!(
             describe(gestures.handle([touch(3, TouchPhase::Started, 10., 10.)])),
             ["touch 3 Started at (10.0, 10.0)"]

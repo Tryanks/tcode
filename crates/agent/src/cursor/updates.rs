@@ -1,7 +1,4 @@
-//! Cursor's `session/update`s on top of the standard mapping: tool results
-//! judged by their `rawOutput`, and task tools with the subagent sessions
-//! they run as canonical Subagent items and their children.
-
+use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -11,12 +8,9 @@ use serde_json::Value;
 use crate::acp_session::State;
 use crate::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
 
-/// One Cursor session and the subagent sessions under it.
 pub(super) struct Updates {
     cwd: PathBuf,
-    /// Subagent items by item id.
     spawns: HashMap<String, Spawn>,
-    /// Subagent sessions by Cursor session id.
     children: HashMap<String, Child>,
 }
 
@@ -26,21 +20,15 @@ struct Spawn {
     description: String,
     model: Option<String>,
     status: ItemStatus,
-    /// `subagent_state_update` reported how the run ended; it outranks the
-    /// task tool's own completion.
     settled: bool,
     announced: bool,
 }
 
 struct Child {
-    /// The Subagent item this session's activity belongs to.
     spawn_item_id: String,
     state: State,
 }
 
-/// Where a subagent session's items go: ids namespaced by its Cursor session
-/// id (a child numbers its text blocks from one as the parent does), parented
-/// to its Subagent item.
 struct Scope<'a> {
     session: &'a str,
     spawn_item_id: &'a str,
@@ -85,19 +73,15 @@ impl Updates {
         }
     }
 
-    /// `subagent_spawned` and `subagent_state_update`, which Cursor sends
-    /// when the client negotiates `_meta.subagents`.
     pub(super) fn subagent_update(&mut self, params: &Value) -> Vec<AgentEvent> {
-        let (Some(session), Some(update)) = (
-            params.get("sessionId").and_then(Value::as_str),
-            params.get("update"),
-        ) else {
+        let (Some(session), Some(update)) = (params.str_at("sessionId"), params.get("update"))
+        else {
             return Vec::new();
         };
-        let Some(subagent) = update.get("subagentSessionId").and_then(Value::as_str) else {
+        let Some(subagent) = update.str_at("subagentSessionId") else {
             return Vec::new();
         };
-        match update.get("sessionUpdate").and_then(Value::as_str) {
+        match update.str_at("sessionUpdate") {
             Some("subagent_spawned") => {
                 let meta = update.pointer("/_meta/cursor");
                 let Some(tool_call_id) = meta
@@ -118,12 +102,12 @@ impl Updates {
                     .entry(id.clone())
                     .or_insert_with(|| Spawn::new(parent_item_id));
                 if spawn.agent_type.is_empty()
-                    && let Some(name) = update.get("name").and_then(Value::as_str)
+                    && let Some(name) = update.str_at("name")
                 {
                     spawn.agent_type = name.to_string();
                 }
                 if spawn.description.is_empty()
-                    && let Some(task) = update.get("task").and_then(Value::as_str)
+                    && let Some(task) = update.str_at("task")
                 {
                     spawn.description = task.to_string();
                 }
@@ -144,7 +128,7 @@ impl Updates {
                 vec![event]
             }
             Some("subagent_state_update") => {
-                let status = match update.get("state").and_then(Value::as_str) {
+                let status = match update.str_at("state") {
                     Some("completed") => ItemStatus::Completed,
                     Some("failed") => ItemStatus::Failed,
                     Some("cancelled" | "disconnected") => ItemStatus::Interrupted,
@@ -175,7 +159,6 @@ impl Updates {
     }
 }
 
-/// One update of the session `scope` names (the session itself when `None`).
 fn map(
     spawns: &mut HashMap<String, Spawn>,
     scope: Option<&Scope<'_>>,
@@ -199,7 +182,6 @@ fn map(
                 if !spawn.settled {
                     match task.fields.status {
                         Some(acp::ToolCallStatus::Failed) => spawn.status = ItemStatus::Failed,
-                        // A background task returns while its subagent runs on.
                         Some(acp::ToolCallStatus::Completed)
                             if !task
                                 .fields
@@ -238,9 +220,6 @@ fn map(
     }
 }
 
-/// A subagent session's item, as a child of its Subagent item. Its streamed
-/// text, plans, commands, options and usage stay inside it: the item
-/// lifecycle is what reaches the subagent's own view.
 fn child_event(scope: &Scope<'_>, event: AgentEvent) -> Option<AgentEvent> {
     let adopt = |mut item: ThreadItem| {
         item.id = item_id(Some(scope), &item.id);
@@ -262,7 +241,6 @@ fn item_id(scope: Option<&Scope<'_>>, id: &str) -> String {
     }
 }
 
-/// Cursor's task tool, which runs a subagent: its `rawInput` names itself.
 fn is_task(raw_input: Option<&Value>) -> bool {
     raw_input
         .and_then(|input| input.get("_toolName"))
@@ -283,7 +261,6 @@ impl Spawn {
         }
     }
 
-    /// The task tool's `rawInput`: `{prompt, description, subagentType}`.
     fn describe(&mut self, raw_input: Option<&Value>) {
         let field = |key: &str| {
             raw_input
@@ -300,10 +277,10 @@ impl Spawn {
     }
 
     fn event(&mut self, id: &str) -> AgentEvent {
-        let item = ThreadItem {
-            id: id.to_string(),
-            parent_item_id: self.parent_item_id.clone(),
-            content: ItemContent::Subagent {
+        let item = ThreadItem::child(
+            id,
+            self.parent_item_id.clone(),
+            ItemContent::Subagent {
                 agent_type: if self.agent_type.is_empty() {
                     "subagent".to_string()
                 } else {
@@ -315,7 +292,7 @@ impl Spawn {
                 model: self.model.clone(),
                 effort: None,
             },
-        };
+        );
         if !std::mem::replace(&mut self.announced, true) {
             AgentEvent::ItemStarted(item)
         } else if self.status == ItemStatus::InProgress {
@@ -326,10 +303,6 @@ impl Spawn {
     }
 }
 
-/// Cursor reports every finished tool `completed`; how it went is only in
-/// its `rawOutput`: a shell's `exitCode`, a tool's `error`, or a call the
-/// user `rejected` or the permissions denied. Also gives a shell result its
-/// output as text. Returns the id of a tool that was declined.
 fn judge_tool_result(update: &mut acp::SessionUpdate) -> Option<String> {
     let acp::SessionUpdate::ToolCallUpdate(update) = update else {
         return None;
@@ -346,26 +319,24 @@ fn judge_tool_result(update: &mut acp::SessionUpdate) -> Option<String> {
     if fields.status != Some(acp::ToolCallStatus::Completed) {
         return None;
     }
-    let flag = |key: &str| raw.get(key).and_then(Value::as_bool) == Some(true);
-    if flag("rejected") || flag("permissionDenied") {
+    if raw.flag("rejected") || raw.flag("permissionDenied") {
         fields.status = Some(acp::ToolCallStatus::Failed);
         return Some(update.tool_call_id.0.to_string());
     }
     let errored = raw.get("error").is_some_and(|error| !error.is_null());
-    let exit_code = raw.get("exitCode").and_then(Value::as_i64);
+    let exit_code = raw.i64_at("exitCode");
     if errored || exit_code.is_some_and(|code| code != 0) {
         fields.status = Some(acp::ToolCallStatus::Failed);
     }
     None
 }
 
-/// A shell result's `stdout` and `stderr`, when it printed anything.
 fn shell_output(raw: &Value) -> Option<String> {
-    let stream = |key: &str| raw.get(key).and_then(Value::as_str);
-    if stream("stdout").is_none() && stream("stderr").is_none() {
+    let (out, err) = (raw.str_at("stdout"), raw.str_at("stderr"));
+    if out.is_none() && err.is_none() {
         return None;
     }
-    let output = [stream("stdout"), stream("stderr")]
+    let output = [out, err]
         .into_iter()
         .flatten()
         .filter(|text| !text.is_empty())

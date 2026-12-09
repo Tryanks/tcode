@@ -1,19 +1,7 @@
-//! Git quick-actions for the local, single-SCM workflow. This excludes PR/MR
-//! operations and publish-to-provider wizards.
-//!
-//! This core owns status parsing, the adaptive quick-action state machine,
-//! path-spec selection, slug generation, and prompt builders. Process-backed
-//! execution lives in `crates/services/src/git.rs`.
-
 use std::collections::HashSet;
 
 use agent::FileChange;
 
-/// Collapse structured file-change operations into one change per path.
-///
-/// Providers without a canonical turn diff use this as a partial summary.
-/// Concatenating fragments preserves every reported operation, but overlapping
-/// edits can make the resulting line statistics non-net.
 pub fn merge_file_changes_by_path<'a>(
     changes: impl IntoIterator<Item = &'a FileChange>,
 ) -> Vec<FileChange> {
@@ -35,79 +23,32 @@ pub fn merge_file_changes_by_path<'a>(
     merged
 }
 
-/// One changed file in the working tree (staged and/or unstaged), with its
-/// combined line delta (0/0 where git counts no lines: untracked and binary
-/// files).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct GitFileEntry {
-    pub path: String,
-    pub insertions: u32,
-    pub deletions: u32,
-}
+crate::serde_types! {
+    pub struct GitFileEntry @eq { path: String, insertions: u32, deletions: u32 }
 
-/// A snapshot of the repository state needed by the adaptive quick-action
-/// button.
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub struct GitStatus {
-    /// `cwd` is inside a git working tree.
-    pub is_repo: bool,
-    /// `HEAD` resolves to a commit (false for a fresh `git init` with no commit).
-    pub has_commits: bool,
-    /// Detached HEAD (no current branch).
-    pub detached: bool,
-    /// Current branch name (`None` when detached / no branch).
-    pub branch: Option<String>,
-    /// The branch is the one `origin/HEAD` names; false when it names none.
-    pub is_default_branch: bool,
-    /// The working tree has staged or unstaged changes (or untracked files).
-    pub has_working_tree_changes: bool,
-    /// An `origin` remote is configured.
-    pub has_origin_remote: bool,
-    /// The current branch has a configured upstream.
-    pub has_upstream: bool,
-    /// Commits ahead of upstream.
-    pub ahead: u32,
-    /// Commits behind upstream.
-    pub behind: u32,
-    /// Changed files (for the commit dialog list).
-    pub changed_files: Vec<GitFileEntry>,
-    /// The GitHub repository a bare pull request number refers to, resolved as gh does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github_repository: Option<String>,
+    pub struct GitStatus @eq @default {
+        is_repo: bool, has_commits: bool, detached: bool, branch: Option<String>,
+        is_default_branch: bool, has_working_tree_changes: bool, has_origin_remote: bool,
+        has_upstream: bool, ahead: u32, behind: u32, changed_files: Vec<GitFileEntry>,
+        ? github_repository: Option<String>,
+    }
 }
 
 impl GitStatus {
-    /// The branch diverged from its upstream (both ahead and behind) — a
-    /// fast-forward pull is impossible, so Pull is offered disabled.
     pub fn diverged(&self) -> bool {
         self.ahead > 0 && self.behind > 0
     }
 }
 
-/// An executable git operation behind the quick-action button / dropdown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum GitAction {
-    /// Open the commit dialog, then `git commit` the selected files.
-    Commit,
-    /// Open the commit dialog, then commit and `git push`.
-    CommitPush,
-    /// `git push` existing local commits.
-    Push,
-    /// `git pull --ff-only`.
-    Pull,
-    /// `git push -u origin <branch>` (set upstream for a branch that has none).
-    PublishBranch,
-    /// `git init` in a non-repo cwd.
-    InitializeGit,
+crate::serde_types! {
+    pub enum GitAction @eq @copy { Commit, CommitPush, Push, Pull, PublishBranch, InitializeGit }
 }
 
 impl GitAction {
-    /// Whether triggering this action opens the commit dialog first.
     pub fn opens_commit_dialog(self) -> bool {
         matches!(self, GitAction::Commit | GitAction::CommitPush)
     }
 
-    /// Whether it reaches the remote, under the machine's own credentials.
     pub fn remote(self) -> bool {
         matches!(
             self,
@@ -130,9 +71,6 @@ pub enum GitHint {
     NoAhead,
 }
 
-/// The resolved state of the adaptive quick-action button. `action` is `None`
-/// when the button is a disabled status hint; `label` remains the semantic
-/// action whose label the disabled button displays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickAction {
     pub action: Option<GitAction>,
@@ -161,11 +99,6 @@ impl QuickAction {
     }
 }
 
-/// Resolve the primary quick-action for `status`. `is_busy` is true while an
-/// action is already running (the button is disabled with an in-progress hint).
-///
-/// PR/MR and publish-repository workflows are out of scope; a branch without
-/// an upstream instead resolves to `PublishBranch` (push `-u`).
 pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
     if is_busy {
         return QuickAction::hint(GitAction::Commit, GitHint::InProgress);
@@ -177,7 +110,6 @@ pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
         return QuickAction::hint(GitAction::Commit, GitHint::Detached);
     }
     let dirty = status.has_working_tree_changes;
-    // A fresh repo with no commit yet: the only thing to do is the first commit.
     if !status.has_commits {
         if dirty {
             return QuickAction::run(GitAction::Commit);
@@ -190,7 +122,6 @@ pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
         }
         return QuickAction::run(GitAction::Commit);
     }
-    // Clean working tree.
     if !status.has_upstream {
         if status.has_origin_remote && status.branch.is_some() {
             return QuickAction::run(GitAction::PublishBranch);
@@ -209,7 +140,6 @@ pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
     QuickAction::hint(GitAction::Commit, GitHint::UpToDate)
 }
 
-/// One entry of the quick-action dropdown (the applicable subset for `status`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     pub action: GitAction,
@@ -217,9 +147,16 @@ pub struct MenuItem {
     pub hint: Option<GitHint>,
 }
 
-/// The quick action and menu for a checkout whose remote is out of reach, as
-/// in a space that does not allow it: no action that reaches the remote, and a
-/// quick action that would becomes committing, or why there is nothing to.
+impl MenuItem {
+    fn gated(action: GitAction, allowed: bool, hint: impl FnOnce() -> GitHint) -> Self {
+        Self {
+            action,
+            disabled: !allowed,
+            hint: (!allowed).then(hint),
+        }
+    }
+}
+
 pub fn local_controls(status: &GitStatus, is_busy: bool) -> (QuickAction, Vec<MenuItem>) {
     let mut items = menu_items(status, is_busy);
     items.retain(|item| !item.action.remote());
@@ -235,8 +172,6 @@ pub fn local_controls(status: &GitStatus, is_busy: bool) -> (QuickAction, Vec<Me
     (quick, items)
 }
 
-/// Build the quick-action dropdown items for `status`. Offers the actions that
-/// make sense for the repository shape and gives disabled actions a reason.
 pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
     if !status.is_repo {
         return vec![MenuItem {
@@ -249,42 +184,33 @@ pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
     let mut items = Vec::new();
     let dirty = status.has_working_tree_changes;
     let can_commit = !is_busy && dirty && !status.detached;
-    items.push(MenuItem {
-        action: GitAction::Commit,
-        disabled: !can_commit,
-        hint: (!can_commit).then(|| commit_disabled_hint(status)),
-    });
+    items.push(MenuItem::gated(GitAction::Commit, can_commit, || {
+        commit_disabled_hint(status)
+    }));
 
-    // Push: needs commits ahead of a configured upstream, clean tree.
     let can_push = !is_busy
         && status.has_upstream
         && status.ahead > 0
         && status.behind == 0
         && !status.detached;
-    items.push(MenuItem {
-        action: GitAction::Push,
-        disabled: !can_push,
-        hint: (!can_push).then(|| push_disabled_hint(status)),
-    });
+    items.push(MenuItem::gated(GitAction::Push, can_push, || {
+        push_disabled_hint(status)
+    }));
 
-    // Pull: behind a configured upstream, fast-forwardable.
     let can_pull = !is_busy && status.has_upstream && status.behind > 0 && !status.diverged();
     if status.has_upstream {
-        items.push(MenuItem {
-            action: GitAction::Pull,
-            disabled: !can_pull,
-            hint: (!can_pull).then(|| pull_disabled_hint(status)),
-        });
+        items.push(MenuItem::gated(GitAction::Pull, can_pull, || {
+            pull_disabled_hint(status)
+        }));
     }
 
-    // Publish branch: no upstream yet but an origin remote exists.
     if !status.has_upstream && status.has_origin_remote {
         let can_publish = !is_busy && status.branch.is_some();
-        items.push(MenuItem {
-            action: GitAction::PublishBranch,
-            disabled: !can_publish,
-            hint: (!can_publish).then_some(GitHint::Detached),
-        });
+        items.push(MenuItem::gated(
+            GitAction::PublishBranch,
+            can_publish,
+            || GitHint::Detached,
+        ));
     }
 
     items
@@ -320,12 +246,6 @@ fn pull_disabled_hint(status: &GitStatus) -> GitHint {
     }
 }
 
-/// The path-spec to stage for a commit given the changed files and the set of
-/// user-*excluded* (unchecked) paths.
-///
-/// Returns `None` when nothing is excluded (stage everything: `git add -A`),
-/// otherwise `Some(included)` — the checked subset, staged explicitly so
-/// unchecked files are left out of the commit.
 pub fn included_paths(all: &[GitFileEntry], excluded: &HashSet<String>) -> Option<Vec<String>> {
     if excluded.is_empty() {
         return None;
@@ -338,15 +258,11 @@ pub fn included_paths(all: &[GitFileEntry], excluded: &HashSet<String>) -> Optio
     )
 }
 
-/// Sanitize an arbitrary string into a lowercase git ref fragment: strip
-/// quotes, collapse separators, and cap at 48 chars. Falls back to `"update"`
-/// when empty.
 pub fn sanitize_branch_fragment(raw: &str) -> String {
     let is_valid =
         |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '/' | '_' | '-');
     let is_edge_trim = |c: char| matches!(c, '.' | '/' | '_' | '-' | ' ' | '\t' | '\n' | '\r');
 
-    // Trim, lowercase, drop quotes, then trim separator-ish edges.
     let lowered: String = raw
         .trim()
         .to_lowercase()
@@ -355,7 +271,6 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
         .collect();
     let normalized = lowered.trim_matches(is_edge_trim);
 
-    // Replace runs of invalid chars with a single '-'.
     let mut out = String::with_capacity(normalized.len());
     let mut in_invalid_run = false;
     for ch in normalized.chars() {
@@ -368,7 +283,6 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
         }
     }
 
-    // Collapse runs of '/' and of '-'; underscores are preserved.
     let mut collapsed = String::with_capacity(out.len());
     let mut prev: Option<char> = None;
     for ch in out.chars() {
@@ -389,17 +303,12 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
     }
 }
 
-/// The feature-branch name for the default-branch safeguard "create a feature
-/// branch" path: `tcode/<slug>` derived from the commit subject.
 pub fn feature_branch_name(subject: &str) -> String {
     format!("tcode/{}", sanitize_branch_fragment(subject))
 }
 
-/// Maximum UTF-8 bytes of patch content included in a commit-message prompt.
 const COMMIT_PATCH_MAX: usize = 8_000;
 
-/// Build the plain-text prompt for the headless commit-message generation
-/// (`claude -p`). Includes the diff stat and a truncated patch.
 pub fn build_commit_prompt(stat: &str, patch: &str) -> String {
     let patch = if patch.len() > COMMIT_PATCH_MAX {
         let mut cut = COMMIT_PATCH_MAX;
@@ -424,13 +333,6 @@ pub fn build_commit_prompt(stat: &str, patch: &str) -> String {
     )
 }
 
-/// Parse `git status --porcelain=2 --branch -z` output plus the numstat rows
-/// of the unstaged and the staged diff, which add up per path, into the local
-/// part of a [`GitStatus`]. `default_branch` is the short name from
-/// `origin/HEAD`, `None` when the remote names none; `has_origin_remote`
-/// from `git remote`.
-///
-/// This parser assumes a repository and sets `is_repo` to true.
 pub fn parse_status(
     porcelain: &str,
     numstat: &[(String, u32, u32)],
@@ -469,7 +371,6 @@ pub fn parse_status(
         } else if !line.starts_with('#') {
             has_working_tree_changes = true;
             paths.extend(parse_porcelain_path(line));
-            // Under `-z` a renamed or copied entry's origPath is the next record.
             if line.starts_with("2 ") {
                 records.next();
             }
@@ -514,7 +415,6 @@ pub fn parse_status(
     }
 }
 
-/// Parse `+A -B` from a `# branch.ab` value.
 fn parse_branch_ab(value: &str) -> (u32, u32) {
     let mut ahead = 0;
     let mut behind = 0;
@@ -528,9 +428,6 @@ fn parse_branch_ab(value: &str) -> (u32, u32) {
     (ahead, behind)
 }
 
-/// Extract the file path from a porcelain=2 changed-entry record, in the
-/// formats git-status(1) gives under "Porcelain Format Version 2". Ignored
-/// items (`!`) are printed only for `--ignored`, which Tcode does not pass.
 fn parse_porcelain_path(line: &str) -> Option<String> {
     let path = match line.split_once(' ')? {
         ("?", path) => path,
@@ -558,11 +455,21 @@ mod tests {
         }
     }
 
-    #[test]
-    fn quick_action_selects_the_next_available_repository_operation() {
-        let clean = GitStatus {
+    fn clean(edit: impl FnOnce(&mut GitStatus)) -> GitStatus {
+        let mut s = GitStatus {
             has_working_tree_changes: false,
             ..dirty_upstream()
+        };
+        edit(&mut s);
+        s
+    }
+
+    #[test]
+    fn quick_action_selects_the_next_available_repository_operation() {
+        let dirty = |edit: fn(&mut GitStatus)| {
+            let mut s = dirty_upstream();
+            edit(&mut s);
+            s
         };
         for (label, status, action, hint) in [
             (
@@ -579,125 +486,80 @@ mod tests {
             ),
             (
                 "dirty untracked",
-                GitStatus {
-                    has_upstream: false,
-                    ..dirty_upstream()
-                },
+                dirty(|s| s.has_upstream = false),
                 GitAction::Commit,
                 None,
             ),
-            (
-                "ahead",
-                GitStatus {
-                    ahead: 2,
-                    ..clean.clone()
-                },
-                GitAction::Push,
-                None,
-            ),
-            (
-                "behind",
-                GitStatus {
-                    behind: 3,
-                    ..clean.clone()
-                },
-                GitAction::Pull,
-                None,
-            ),
+            ("ahead", clean(|s| s.ahead = 2), GitAction::Push, None),
+            ("behind", clean(|s| s.behind = 3), GitAction::Pull, None),
             (
                 "diverged",
-                GitStatus {
-                    ahead: 1,
-                    behind: 1,
-                    ..clean.clone()
-                },
+                clean(|s| {
+                    s.ahead = 1;
+                    s.behind = 1;
+                }),
                 GitAction::Pull,
                 Some(GitHint::Diverged),
             ),
             (
                 "publish",
-                GitStatus {
-                    has_upstream: false,
-                    ..clean.clone()
-                },
+                clean(|s| s.has_upstream = false),
                 GitAction::PublishBranch,
                 None,
             ),
             (
                 "no remote",
-                GitStatus {
-                    has_upstream: false,
-                    has_origin_remote: false,
-                    ..clean.clone()
-                },
+                clean(|s| {
+                    s.has_upstream = false;
+                    s.has_origin_remote = false;
+                }),
                 GitAction::Commit,
                 Some(GitHint::NoRemote),
             ),
             (
                 "detached",
-                GitStatus {
-                    detached: true,
-                    ..dirty_upstream()
-                },
+                dirty(|s| s.detached = true),
                 GitAction::Commit,
                 Some(GitHint::Detached),
             ),
             (
                 "initial dirty",
-                GitStatus {
-                    has_commits: false,
-                    ..dirty_upstream()
-                },
+                dirty(|s| s.has_commits = false),
                 GitAction::Commit,
                 None,
             ),
             (
                 "initial clean",
-                GitStatus {
-                    has_commits: false,
-                    ..clean.clone()
-                },
+                clean(|s| s.has_commits = false),
                 GitAction::Commit,
                 Some(GitHint::NoCommits),
             ),
             (
                 "up to date",
-                clean,
+                clean(|_| {}),
                 GitAction::Commit,
                 Some(GitHint::UpToDate),
             ),
         ] {
-            assert_eq!(
-                quick_action(&status, false),
-                QuickAction {
-                    action: hint.is_none().then_some(action),
-                    label: action,
-                    hint,
-                    disabled: hint.is_some(),
-                },
-                "{label}"
-            );
-            assert_eq!(
-                quick_action(&status, true),
-                QuickAction {
-                    action: None,
-                    label: GitAction::Commit,
-                    hint: Some(GitHint::InProgress),
-                    disabled: true,
-                },
-                "{label}: busy takes precedence"
-            );
+            let exp = QuickAction {
+                action: hint.is_none().then_some(action),
+                label: action,
+                hint,
+                disabled: hint.is_some(),
+            };
+            assert_eq!(quick_action(&status, false), exp, "{label}");
+            let busy = QuickAction {
+                action: None,
+                label: GitAction::Commit,
+                hint: Some(GitHint::InProgress),
+                disabled: true,
+            };
+            assert_eq!(quick_action(&status, true), busy, "{label}: busy");
         }
     }
 
-    /// Where the remote is out of reach, nothing offered reaches it: a quick
-    /// action that would push or pull commits, or says why nothing can.
     #[test]
     fn local_controls_offer_nothing_that_reaches_the_remote() {
-        let clean = GitStatus {
-            has_working_tree_changes: false,
-            ..dirty_upstream()
-        };
         for (label, status, action, hint) in [
             (
                 "dirty tracked",
@@ -707,10 +569,7 @@ mod tests {
             ),
             (
                 "ahead",
-                GitStatus {
-                    ahead: 2,
-                    ..clean.clone()
-                },
+                clean(|s| s.ahead = 2),
                 None,
                 Some(GitHint::NoChanges),
             ),
@@ -718,7 +577,7 @@ mod tests {
             let (quick, items) = local_controls(&status, false);
             assert_eq!((quick.action, quick.hint), (action, hint), "{label}");
             assert!(
-                items.iter().all(|item| !item.action.remote()),
+                items.iter().all(|i| !i.action.remote()),
                 "{label}: {items:?}"
             );
         }
@@ -726,12 +585,16 @@ mod tests {
 
     #[test]
     fn repository_menu_offers_applicable_actions_and_explains_unavailable_ones() {
-        let repo = GitStatus {
-            is_repo: true,
-            has_commits: true,
-            has_origin_remote: true,
-            branch: Some("main".into()),
-            ..Default::default()
+        let repo = |edit: fn(&mut GitStatus)| {
+            let mut s = GitStatus {
+                is_repo: true,
+                has_commits: true,
+                has_origin_remote: true,
+                branch: Some("main".into()),
+                ..Default::default()
+            };
+            edit(&mut s);
+            s
         };
         for (label, status, expected) in [
             (
@@ -741,7 +604,7 @@ mod tests {
             ),
             (
                 "unpublished",
-                repo.clone(),
+                repo(|_| {}),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::NoChanges)),
                     (GitAction::Push, true, Some(GitHint::NoUpstream)),
@@ -750,12 +613,11 @@ mod tests {
             ),
             (
                 "dirty and ahead",
-                GitStatus {
-                    has_working_tree_changes: true,
-                    has_upstream: true,
-                    ahead: 2,
-                    ..repo.clone()
-                },
+                repo(|s| {
+                    s.has_working_tree_changes = true;
+                    s.has_upstream = true;
+                    s.ahead = 2;
+                }),
                 vec![
                     (GitAction::Commit, false, None),
                     (GitAction::Push, false, None),
@@ -764,11 +626,10 @@ mod tests {
             ),
             (
                 "behind",
-                GitStatus {
-                    has_upstream: true,
-                    behind: 2,
-                    ..repo.clone()
-                },
+                repo(|s| {
+                    s.has_upstream = true;
+                    s.behind = 2;
+                }),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::NoChanges)),
                     (GitAction::Push, true, Some(GitHint::Behind)),
@@ -777,12 +638,11 @@ mod tests {
             ),
             (
                 "diverged",
-                GitStatus {
-                    has_upstream: true,
-                    ahead: 1,
-                    behind: 2,
-                    ..repo.clone()
-                },
+                repo(|s| {
+                    s.has_upstream = true;
+                    s.ahead = 1;
+                    s.behind = 2;
+                }),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::NoChanges)),
                     (GitAction::Push, true, Some(GitHint::Diverged)),
@@ -791,11 +651,10 @@ mod tests {
             ),
             (
                 "detached",
-                GitStatus {
-                    detached: true,
-                    branch: None,
-                    ..repo
-                },
+                repo(|s| {
+                    s.detached = true;
+                    s.branch = None;
+                }),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::Detached)),
                     (GitAction::Push, true, Some(GitHint::Detached)),
@@ -823,8 +682,8 @@ mod tests {
 
     #[test]
     fn commit_selection_distinguishes_all_some_and_no_files() {
-        let files = ["a.rs", "b.rs", "c.rs"].map(|path| GitFileEntry {
-            path: path.into(),
+        let files = ["a.rs", "b.rs", "c.rs"].map(|p| GitFileEntry {
+            path: p.into(),
             insertions: 0,
             deletions: 0,
         });
@@ -846,7 +705,6 @@ mod tests {
             sanitize_branch_fragment("Add: Feature!! Foo"),
             "add-feature-foo"
         );
-        // Underscores are preserved; separator edges are trimmed.
         assert_eq!(
             sanitize_branch_fragment("  --Weird__Name--  "),
             "weird__name"

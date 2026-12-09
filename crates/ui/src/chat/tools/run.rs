@@ -1,28 +1,15 @@
-//! A run of computer use: consecutive calls that drive a computer — a
-//! computer-use script, a desktop observation or action, a preview browser
-//! step — and the thoughts between them, shown as one window, "Used
-//! computer · N actions", as Codex groups them. Its header tells the latest
-//! step; the latest screenshot stays in view under it; opened, it holds each
-//! call's own window, keyed as it would be on its own.
-
+use crate::ui_prelude::*;
 use std::ops::Range;
 use std::path::Path;
 
 use agent::{ItemContent, ItemStatus};
-use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::v_flex;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::window::{self, Argument, Chip, Header, Verb};
 use super::{Call, drives_computer};
 use crate::chat::timeline::TimelineView;
 use crate::chat::timeline::{ActivityRow, AutoActivityRecency};
-use crate::icon::IconName;
 
-/// Whether `entry` is a call that drives a computer.
 pub(in crate::chat) fn is_computer(entry: &TimelineEntry) -> bool {
     Call::of(entry).is_some_and(|call| drives_computer(&call))
 }
@@ -34,9 +21,6 @@ fn is_thought(entry: &TimelineEntry) -> bool {
     )
 }
 
-/// The windows a run of activities shows as, as ranges of it: one per
-/// activity, except that consecutive computer calls — with the thoughts
-/// between them, not after the last — share one.
 pub(in crate::chat) fn windows(activities: &[&TimelineEntry]) -> Vec<Range<usize>> {
     let mut windows = Vec::new();
     let mut index = 0;
@@ -61,19 +45,15 @@ pub(in crate::chat) fn windows(activities: &[&TimelineEntry]) -> Vec<Range<usize
     windows
 }
 
-/// Whether the window `range` spans is a computer run.
 pub(in crate::chat) fn is_run(activities: &[&TimelineEntry], range: &Range<usize>) -> bool {
     is_computer(activities[range.start])
 }
 
-/// The run's key in element ids and its open state.
 fn key(first: &TimelineEntry) -> String {
     format!("run-{}", first.id)
 }
 
 impl TimelineView {
-    /// A computer run's window: its header, the latest screenshot, and,
-    /// open, each call's own window.
     pub(in crate::chat) fn compose_computer_run(
         &mut self,
         run: &[&TimelineEntry],
@@ -93,8 +73,6 @@ impl TimelineView {
             .any(|call| call.status == ItemStatus::InProgress);
         let count = |status: ItemStatus| calls.iter().filter(|call| call.status == status).count();
         let (failed, declined) = (count(ItemStatus::Failed), count(ItemStatus::Declined));
-        // A run ends as its last call did: interrupted, declined or failed
-        // shows as such, not as completed.
         let status = if running {
             ItemStatus::InProgress
         } else {
@@ -108,17 +86,17 @@ impl TimelineView {
                 "tools.actions",
                 calls.len(),
             ))))
-            .chip((failed > 0).then(|| {
-                Chip::Warning(crate::tr!("tools.actions_failed", count = failed).into_owned())
-            }))
-            .chip((declined > 0).then(|| {
-                Chip::Warning(crate::tr!("tools.actions_declined", count = declined).into_owned())
-            }));
+            .chip(
+                (failed > 0).then(|| Chip::Warning(tr_s!("tools.actions_failed", count = failed))),
+            )
+            .chip(
+                (declined > 0)
+                    .then(|| Chip::Warning(tr_s!("tools.actions_declined", count = declined))),
+            );
         let elapsed_ms = match (first.ts, run.last().and_then(|entry| entry.finished_ts)) {
             (Some(start), Some(end)) if !running => Some(end.saturating_sub(start)),
             _ => None,
         };
-        // The latest screenshot, the run's evidence, open or shut.
         let shot = calls
             .iter()
             .rev()
@@ -175,8 +153,7 @@ impl TimelineView {
                 window::Detail::Fold(
                     shown,
                     v_flex()
-                        .w_full()
-                        .min_w_0()
+                        .full_min()
                         .gap_1()
                         .children(rows)
                         .into_any_element(),
@@ -211,12 +188,10 @@ impl TimelineView {
             cx,
         );
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_1()
             .child(toggle)
             .when_some(shot, |run, shot| {
-                // In line with the header's words, past its glyph.
                 run.child(gpui_base::h_flex().pl(gpui::px(30.)).child(shot))
             })
             .into_any_element()

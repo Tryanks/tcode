@@ -1,8 +1,4 @@
-//! How the record of `tcode_control` writes reads in Settings → Control and in a
-//! thread: the words for each operation, and the day an entry falls on.
-
-/// Whether an operation's recorded detail is words a reader can use rather
-/// than an id only the host can resolve.
+use crate::ui_prelude::*;
 pub(crate) fn action_detail_readable(key: &str) -> bool {
     use tcode_core::control::action;
     !matches!(
@@ -21,7 +17,6 @@ pub(crate) fn action_detail_readable(key: &str) -> bool {
     )
 }
 
-/// Which day an activity entry falls on, as the list groups them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ActivityDay {
     Today,
@@ -30,7 +25,6 @@ pub(crate) enum ActivityDay {
 }
 
 impl ActivityDay {
-    /// The day of `at_millis` seen from `now`, by the reader's calendar.
     pub(crate) fn of(at_millis: u64, now: &chrono::DateTime<chrono::Local>) -> Self {
         let Some(at) = chrono::DateTime::from_timestamp_millis(at_millis as i64) else {
             return Self::Earlier;
@@ -48,17 +42,14 @@ impl ActivityDay {
 
     pub(crate) fn label(self) -> String {
         match self {
-            Self::Today => crate::tr!("control.settings.activity_today"),
-            Self::Yesterday => crate::tr!("control.settings.activity_yesterday"),
-            Self::Earlier => crate::tr!("control.settings.activity_earlier"),
+            Self::Today => tr!("control.settings.activity_today"),
+            Self::Yesterday => tr!("control.settings.activity_yesterday"),
+            Self::Earlier => tr!("control.settings.activity_earlier"),
         }
         .into_owned()
     }
 }
 
-/// Whether a `ControlAction`'s operation only changed how the thread stands
-/// in Tcode (where it is listed, what it is called, who watches it) and
-/// nothing its runs do.
 pub(crate) fn changes_only_the_thread(key: &str) -> bool {
     use tcode_core::control::action;
     matches!(
@@ -85,8 +76,6 @@ pub(crate) fn changes_only_the_thread(key: &str) -> bool {
     )
 }
 
-/// A `ControlAction`'s operation in words; an operation this client does not
-/// know keeps the key the host recorded.
 pub(crate) fn action_label(key: &str) -> String {
     use tcode_core::control::action;
     let key = match key {
@@ -151,5 +140,5 @@ pub(crate) fn action_label(key: &str) -> String {
         action::MOVE => "control.action.move",
         _ => return key.to_owned(),
     };
-    crate::tr!(key).into_owned()
+    tr_s!(key)
 }

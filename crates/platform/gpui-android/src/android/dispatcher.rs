@@ -21,29 +21,15 @@ pub(crate) struct AndroidDispatcher {
 }
 
 #[derive(Default)]
-struct RunnableQueues {
-    realtime: VecDeque<RunnableVariant>,
-    high: VecDeque<RunnableVariant>,
-    medium: VecDeque<RunnableVariant>,
-    low: VecDeque<RunnableVariant>,
-}
+struct RunnableQueues([VecDeque<RunnableVariant>; 4]);
 
 impl RunnableQueues {
     fn push(&mut self, priority: Priority, runnable: RunnableVariant) {
-        match priority {
-            Priority::RealtimeAudio => self.realtime.push_back(runnable),
-            Priority::High => self.high.push_back(runnable),
-            Priority::Medium => self.medium.push_back(runnable),
-            Priority::Low => self.low.push_back(runnable),
-        }
+        self.0[priority as usize].push_back(runnable);
     }
 
     fn pop(&mut self) -> Option<RunnableVariant> {
-        self.realtime
-            .pop_front()
-            .or_else(|| self.high.pop_front())
-            .or_else(|| self.medium.pop_front())
-            .or_else(|| self.low.pop_front())
+        self.0.iter_mut().find_map(VecDeque::pop_front)
     }
 }
 
@@ -91,8 +77,6 @@ impl PartialOrd for Timer {
 }
 
 impl Ord for Timer {
-    /// Reversed, so the max-heap's top is the earliest deadline, and the
-    /// earliest-armed timer among equal deadlines.
     fn cmp(&self, other: &Self) -> Ordering {
         other
             .due
@@ -119,7 +103,6 @@ impl TimerQueue {
         let seq = heap.next_seq;
         heap.next_seq += 1;
         heap.timers.push(Timer { due, seq, runnable });
-        // Only a new earliest deadline shortens the timer thread's wait.
         if heap.timers.peek().is_some_and(|first| first.seq == seq) {
             self.changed.notify_one();
         }
@@ -156,8 +139,7 @@ impl AndroidDispatcher {
                     .name(format!("gpui-worker-{index}"))
                     .spawn(move || {
                         loop {
-                            let runnable = queue.pop();
-                            runnable.run();
+                            queue.pop().run();
                         }
                     })
                     .expect("failed to spawn GPUI background worker")
@@ -171,7 +153,6 @@ impl AndroidDispatcher {
                 let timers = timers.clone();
                 move || {
                     loop {
-                        // Run outside the lock: a timer may arm another.
                         timers.pop_due().run();
                     }
                 }
@@ -190,8 +171,7 @@ impl AndroidDispatcher {
 
     pub(crate) fn drain_main_queue(&self) {
         loop {
-            let runnable = self.main_queue.lock().pop();
-            let Some(runnable) = runnable else {
+            let Some(runnable) = self.main_queue.lock().pop() else {
                 break;
             };
             runnable.run();
@@ -215,8 +195,6 @@ impl PlatformDispatcher for AndroidDispatcher {
 
     fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
         let now = Instant::now();
-        // A duration past the clock's range (such as `Duration::MAX`) never
-        // comes due; dropping its runnable instead would resolve the timer.
         let due = now
             .checked_add(duration)
             .unwrap_or_else(|| now + Duration::from_secs(100 * 365 * 24 * 60 * 60));

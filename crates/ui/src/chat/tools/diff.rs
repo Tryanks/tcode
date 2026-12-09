@@ -1,8 +1,4 @@
-//! The edit window: one row per file an edit touched, opening on its diff.
-//!
-//! An edit is a `FileChange`, which carries each file's diff from its
-//! harness.
-
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -10,12 +6,9 @@ use std::sync::Arc;
 
 use agent::{FileChangeKind, ItemContent, ItemStatus};
 use gpui::{
-    AnyElement, App, Axis, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement as _, ListHorizontalSizingBehavior, ListSizingBehavior, ParentElement as _, Pixels,
-    SharedString, Styled as _, StyledText, UniformListScrollHandle, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    Axis, HighlightStyle, Hsla, ListHorizontalSizingBehavior, ListSizingBehavior, StyledText,
+    UniformListScrollHandle, uniform_list,
 };
-use gpui_base::h_flex;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::copy;
@@ -23,31 +16,21 @@ use super::window::{Argument, Chip, Header, Verb};
 use crate::chat::model::{LiveEditRow, live_edit_rows};
 use crate::diff::model::{DiffColors, FileDiffInput, RenderedRow, build_file, display_columns};
 use crate::diff::parse::{RowKind, parse_hunk_header};
-use crate::icon::IconName;
-use crate::theme::{ActiveTheme as _, HighlightTheme};
-use crate::typography::TextRole as _;
+use crate::theme::HighlightTheme;
 
-/// One file an edit touched.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::chat) struct EditedFile {
     pub(in crate::chat) row: LiveEditRow,
-    /// Whether the diff's line numbers are the file's: a diff whose hunks
-    /// have no header knows no lines.
     pub(in crate::chat) numbered: bool,
 }
 
-/// An edit: the files it touched, how it stands, and what its harness gave
-/// back for it.
 pub(in crate::chat) struct Edit<'a> {
     pub(in crate::chat) files: Vec<EditedFile>,
     pub(in crate::chat) status: ItemStatus,
     pub(in crate::chat) output: Option<&'a str>,
-    /// The files were seen to change while a command ran: one change of
-    /// several files, not an edit asked for file by file.
     pub(in crate::chat) by_command: bool,
 }
 
-/// The edit `entry` made, when it is a file change.
 pub(in crate::chat) fn edit<'a>(entry: &'a TimelineEntry, cwd: &Path) -> Option<Edit<'a>> {
     let EntryContent::Item(ItemContent::FileChange {
         changes,
@@ -75,8 +58,6 @@ pub(in crate::chat) fn edit<'a>(entry: &'a TimelineEntry, cwd: &Path) -> Option<
     })
 }
 
-/// The header of the one window several files changed by a command share:
-/// how many, and the lines of those a diff came for.
 pub(in crate::chat) fn files_header(edit: &Edit) -> Header {
     let (added, deleted) = edit
         .files
@@ -93,8 +74,6 @@ pub(in crate::chat) fn files_header(edit: &Edit) -> Header {
         .chip((added != 0 || deleted != 0).then_some(Chip::Lines { added, deleted }))
 }
 
-/// What the harness gave back for an edit: why it failed, as its error, or
-/// the text its tool returned, folded until asked for.
 pub(in crate::chat) fn edit_output(
     entry: &TimelineEntry,
     output: &str,
@@ -108,8 +87,6 @@ pub(in crate::chat) fn edit_output(
     }
 }
 
-/// The header of one edited file's window. An edit that failed or was
-/// declined changed no lines, so its counts are not told.
 pub(in crate::chat) fn file_header(file: &EditedFile, status: ItemStatus) -> Header {
     let (icon, verb) = match file.row.kind {
         FileChangeKind::Create => (IconName::FileText, Verb("create")),
@@ -130,7 +107,6 @@ pub(in crate::chat) fn file_header(file: &EditedFile, status: ItemStatus) -> Hea
         )
 }
 
-/// What an edited file's window copies: its path and its diff.
 pub(in crate::chat) fn file_copy_items(file: &EditedFile) -> Vec<(String, String)> {
     let mut items = Vec::new();
     copy(&mut items, "chat.copy_path", &file.row.path);
@@ -142,14 +118,6 @@ pub(in crate::chat) fn file_copy_items(file: &EditedFile) -> Vec<(String, String
     items
 }
 
-/// The built inline diffs of expanded live file edits, by row key.
-///
-/// Building one diffs and syntax-highlights the whole patch, while its row
-/// renders every frame and the patch changes only when the provider reports
-/// more of it. An entry is rebuilt when its path, patch or theme changes, and
-/// kept only while its row renders it: [`Self::sweep`] drops every entry the
-/// frame before did not render, as GPUI drops the element state of an element
-/// a frame leaves out, so a diff scrolled or folded away is built again.
 pub(in crate::chat) struct InlineDiffCache {
     diffs: HashMap<String, InlineDiff>,
 }
@@ -200,7 +168,6 @@ impl InlineDiffCache {
         self.diffs.clear();
     }
 
-    /// Call once per frame, before the rows render.
     pub(in crate::chat) fn sweep(&mut self) {
         self.diffs
             .retain(|_, diff| std::mem::take(&mut diff.rendered));
@@ -281,7 +248,7 @@ fn gutter_width(rows: &[RenderedRow]) -> Pixels {
 }
 
 fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
-    let id = ElementId::from(SharedString::from(format!("file-edit-diff-{key}")));
+    let id = ElementId::from(ss!("file-edit-diff-{key}"));
     let scroll = diff.scroll.0.borrow().base_handle.clone();
     let rows = diff.rows.clone();
     let numbered = diff.numbered;
@@ -295,27 +262,19 @@ fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
     .with_sizing_behavior(ListSizingBehavior::Infer)
     .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
     .with_width_from_item(Some(diff.widest))
-    // The masks move the offset and the list only clips: GPUI's own wheel
-    // handling would move the timeline with it and map vertical input onto
-    // the horizontal axis of a diff too short to scroll vertically.
     .overflow_hidden()
     .w_full()
     .max_h(px(240.));
 
     let _ = cx;
-    div()
-        .relative()
-        .w_full()
-        .min_w_0()
-        .child(lines)
-        .child(crate::scroll::AreaMask::new(
-            Axis::Vertical,
-            &scroll,
-            id.clone(),
-        ))
-        .child(crate::scroll::AreaMask::new(Axis::Horizontal, &scroll, id))
-        .debug_selector(|| "file-edit-diff".into())
-        .into_any_element()
+    kids!(
+        div().relative().full_min(),
+        lines,
+        crate::scroll::AreaMask::new(Axis::Vertical, &scroll, id.clone(),),
+        crate::scroll::AreaMask::new(Axis::Horizontal, &scroll, id)
+    )
+    .dbg("file-edit-diff")
+    .into_any_element()
 }
 
 fn render_inline_diff_row(
@@ -324,7 +283,7 @@ fn render_inline_diff_row(
     numbered: bool,
     gutter_width: Pixels,
     cx: &App,
-) -> AnyElement {
+) -> impl gpui::IntoElement + use<> {
     let (background, accent) = match row.kind {
         RowKind::Added => (
             Some(cx.theme().success.opacity(0.13)),
@@ -337,7 +296,6 @@ fn render_inline_diff_row(
         RowKind::Context => (None, None),
     };
     let gutter = |line: Option<u32>| {
-        // A wrapped line number inflates uniform_list's measured height for every row.
         div()
             .flex_none()
             .w(gutter_width)
@@ -349,27 +307,27 @@ fn render_inline_diff_row(
     };
 
     h_flex()
-        .debug_selector(move || format!("file-edit-diff-line-{index}"))
+        .dbg(format!("file-edit-diff-line-{index}"))
         .min_w_full()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_token(&cx.theme().tokens.typography.xs)
+        .mono(cx)
+        .text_xs_tok(cx)
         .items_start()
         .border_l_2()
         .border_color(accent.unwrap_or(gpui::transparent_black()))
         .when_some(background, |line, background| line.bg(background))
         .when(numbered, |line| {
-            line.child(
-                gutter(row.old).debug_selector(move || format!("file-edit-diff-gutter-{index}")),
+            kids!(
+                line,
+                gutter(row.old).dbg(format!("file-edit-diff-gutter-{index}")),
+                gutter(row.new)
             )
-            .child(gutter(row.new))
         })
         .child(
             div()
                 .flex_1()
                 .px_2()
                 .whitespace_nowrap()
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(StyledText::new(row.text.clone()).with_highlights(row.runs.iter().cloned())),
         )
-        .into_any_element()
 }

@@ -1,7 +1,6 @@
 use super::*;
 
 impl WorkspaceStore {
-    /// Open the diff of `session_id`'s `turn`, at `path` if one is given.
     pub fn open_diff(
         &mut self,
         session_id: &str,
@@ -44,7 +43,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Close `session_id`'s right panel, whichever tab it shows.
     pub fn close_right_panel_for(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(session_id) {
             ui.pending_diff_focus = None;
@@ -78,8 +76,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Show `tab` of `session_id`'s right panel, or close the panel while it
-    /// shows that tab.
     pub fn toggle_tab_panel_for(
         &mut self,
         session_id: &str,
@@ -227,8 +223,6 @@ impl WorkspaceStore {
             .and_then(|ui| ui.pending_diff_focus.clone())
     }
 
-    /// UI-only consuming selector. The underlying diff focus is replica state;
-    /// this does not cross the host boundary.
     pub(crate) fn take_diff_focus_for(
         &mut self,
         session_id: Option<&str>,
@@ -275,7 +269,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// The panels of `session_id`'s conversation, or of no thread.
     pub(crate) fn panel_state_for(&self, session_id: Option<&str>) -> PanelState {
         let mut state = snapshots::panel_state(self.thread_conversation_ui(session_id));
         state.terminal_open &= self.space_allows(|policy| policy.terminals);

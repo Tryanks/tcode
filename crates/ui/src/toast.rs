@@ -1,20 +1,8 @@
-use crate::scroll::ScrollableElement as _;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
 use crate::overlay::{Notification, NotificationType};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::spinner::Spinner;
-use crate::{icon::IconName, sizing::Sizable as _};
-use gpui::{
-    App, ClipboardItem, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
-};
-use gpui_base::{h_flex, v_flex};
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub type ToastId = u64;
 
@@ -69,20 +57,11 @@ pub fn notification(
                 .gap(spacing.sm)
                 .when(!has_loading_title, |content| content.mt(spacing.sm))
                 .when_some(loading_title.clone(), |content, title| {
-                    content.child(
-                        h_flex()
-                            .gap(spacing.md)
-                            .text_body(false, cx)
-                            .child(Spinner::new())
-                            .child(
-                                div()
-                                    .debug_selector({
-                                        let title = title.clone();
-                                        move || format!("toast-says-{title}")
-                                    })
-                                    .child(title),
-                            ),
-                    )
+                    content.child(kids!(
+                        h_flex().gap(spacing.md).text_body(false, cx),
+                        Spinner::new(),
+                        div().dbg(format!("toast-says-{title}")).child(title)
+                    ))
                 });
             if let Some(value) = progress {
                 content = content.child(
@@ -96,24 +75,22 @@ pub fn notification(
                         .use_keyed_state(("toast-detail-expanded", id as usize), cx, |_, _| false);
                 let is_expanded = *expanded.read(cx);
                 let toggle_label = if is_expanded {
-                    crate::tr!("toast.hide_details")
+                    tr!("toast.hide_details")
                 } else {
-                    crate::tr!("toast.show_details")
+                    tr!("toast.show_details")
                 };
                 content = content.child(
                     Button::new(("toast-detail-toggle", id as usize))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(toggle_label)
                         .on_click(window.listener_for(&expanded, |expanded, _, _, cx| {
                             *expanded = !*expanded;
                             cx.notify();
                         })),
                 );
-                let reveal = crate::motion::shown(
+                let reveal = crate::motion::shown_if(
                     gpui::ElementId::from(("toast-detail", id as usize)),
-                    is_expanded.then_some(()),
-                    SHOW,
+                    is_expanded,
                     window,
                     cx,
                 );
@@ -133,21 +110,17 @@ pub fn notification(
                     );
                 }
                 if kind == ToastKind::Error {
-                    content = content.child(
+                    use crate::dsl::ParentUiExt as _;
+                    content = content.child_if(true, || {
                         h_flex().justify_end().child(
                             Button::new(("toast-copy", id as usize))
-                                .debug_selector(|| "toast-copy".into())
-                                .ghost()
-                                .xsmall()
+                                .dbg("toast-copy")
+                                .ghost_xs()
                                 .icon(IconName::Copy)
-                                .label(crate::tr!("toast.copy_error"))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        detail.to_string(),
-                                    ));
-                                }),
-                        ),
-                    );
+                                .label(tr!("toast.copy_error"))
+                                .click_copy(detail),
+                        )
+                    });
                 }
             }
             content.into_any_element()
@@ -160,7 +133,7 @@ pub fn notification(
         notification = notification.action(move |_, _, _| {
             let handler = handler.clone();
             Button::new(("toast-action", id as usize))
-                .debug_selector(|| "toast-action".into())
+                .dbg("toast-action")
                 .outline()
                 .label(label.clone())
                 .on_click(move |_, window, cx| handler(window, cx))

@@ -1,21 +1,11 @@
-//! The search window: the pattern and where it looked, then what it found,
-//! each path opening its file.
-
 use crate::scroll::AutoscrollTarget as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{SearchHit, SearchScope, ToolFamily};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
 
 use super::window::{Argument, Chip, Header, Verb};
-use super::{Bound, Call, ToolCtx, ToolView, copy, output_section};
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
+use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section};
 use crate::widgets::menu::ContextMenuExt as _;
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
@@ -74,7 +64,7 @@ impl ToolView for Search<'_> {
             .filter(|_| call.status == agent::ItemStatus::Completed)
             .map(<[SearchHit]>::len)
             .filter(|count| *count > 0)
-            .map(|count| Chip::Count(crate::tr!("tools.results", count = count).into_owned()));
+            .map(|count| Chip::Count(tr_s!("tools.results", count = count)));
         Header::new(icon, verb).argument(argument).chip(count)
     }
 
@@ -95,17 +85,17 @@ impl ToolView for Search<'_> {
             .collect();
         let control = folds.then(|| {
             let label = if open {
-                crate::tr!("tools.show_less")
+                tr!("tools.show_less")
             } else {
-                crate::tr!("tools.more_results", count = hits.len() - limit)
+                tr!("tools.more_results", count = hits.len() - limit)
             }
             .into_owned();
             let on_click = ctx.toggle(call.entry, key.clone());
             let selector = format!("{key}-more");
             h_flex()
-                .child(div().debug_selector(move || selector.clone()).child(
+                .child(div().dbg(selector).child(
                     super::super::components::changed_files::quiet_control(
-                        SharedString::from(format!("{key}-more")),
+                        ss!("{key}-more"),
                         label.into(),
                         on_click,
                         ctx.app(),
@@ -113,50 +103,33 @@ impl ToolView for Search<'_> {
                 ))
                 .into_any_element()
         });
-        // The harness's own words around what it found: a count, that it
-        // stopped short.
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())
             .map(|output| super::raw_section(call.entry, output, ctx));
         let selector = key.clone();
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap_1()
-            .debug_selector(move || selector.clone())
-            .child(
-                v_flex()
-                    .id(SharedString::from(format!("{key}-list")))
-                    .w_full()
-                    .min_w_0()
-                    .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())
-                    .children(rows)
-                    .autoscroll_target(),
-            )
-            .children(control)
-            .children(raw)
-            .into_any_element()
+        kids!(
+            v_flex().full_min().gap_1().dbg(selector),
+            v_flex()
+                .id(ss!("{key}-list"))
+                .full_min()
+                .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())
+                .children(rows)
+                .autoscroll_target(),
+            ..control,
+            ..raw
+        )
+        .into_any_element()
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(
-            &mut items,
-            "tools.copy_pattern",
-            self.pattern.unwrap_or_default(),
-        );
-        copy(
-            &mut items,
-            "tools.copy_results",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("tools.copy_pattern", self.pattern.unwrap_or_default()),
+            ("tools.copy_results", call.output.unwrap_or_default()),
+        ])
     }
 }
 
-/// One thing a search found: its path, which opens the file, and for a
-/// match its line and text.
 fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) -> AnyElement {
     let cx = ctx.app();
     let theme = cx.theme();
@@ -174,9 +147,8 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
     let accent = theme.accent;
     h_flex()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .w_full()
-        .min_w_0()
+        .dbg(selector)
+        .full_min()
         .gap_2()
         .px_1()
         .rounded(crate::material::radius_chip(cx))
@@ -190,15 +162,14 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
                 .overflow_hidden()
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.foreground.opacity(0.85))
-                .child(crate::widgets::fade_text(label)),
+                .child(fade_text(label)),
         )
         .when_some(hit.text.as_deref(), |row, text| {
             row.child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .font_family(theme.mono_font_family.clone())
-                    .child(crate::widgets::fade_text(text.trim().to_owned())),
+                    .child(fade_text(text.trim().to_owned())),
             )
         })
         .on_click(move |_, window, cx| crate::host_file::open(host, &open, window, cx))

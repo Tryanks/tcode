@@ -126,8 +126,6 @@ impl AppState {
                 if changed {
                     state.evaluate_all_settlement(cx);
                 }
-                // A failed batch stays queued for the next load instead of
-                // retrying a store that just failed.
                 if !failed {
                     state.load_next_activity_batch(cx);
                 }
@@ -202,7 +200,6 @@ impl AppState {
         let Some(deadline) = deadline else {
             return;
         };
-        // Monotonic timers exclude system sleep; bound the wait before checking wall time again.
         let delay =
             Duration::from_millis(deadline.saturating_sub(now)).min(Duration::from_secs(5 * 60));
         let due = cx.clock().timer(delay);
@@ -245,7 +242,6 @@ impl AppState {
         )
     }
 
-    /// The host facts that hold a thread out of automatic settlement, one by one.
     pub(super) fn settlement_blockers(
         &self,
         meta: &SessionMeta,
@@ -257,13 +253,7 @@ impl AppState {
                 .is_some_and(|session| !session.timeline.pending_approvals.is_empty()),
             pending_input: resident
                 .is_some_and(|session| session.timeline.pending_user_input.is_some()),
-            live_run: resident.is_some_and(|session| {
-                session.preparing_worktree
-                    || matches!(session.runtime, Runtime::Starting { .. })
-                    || session.turn_in_flight
-                    || session.delivery_in_flight.is_some()
-                    || session.timeline.turn_running
-            }),
+            live_run: resident.is_some_and(ActiveSession::has_live_run),
             background_work: resident.is_some_and(|session| session.background_task_count > 0),
             unsettled_children: projection.children_hold(&meta.id)
                 || super::machines::running_remote_children(meta)
@@ -294,8 +284,6 @@ impl AppState {
         }
     }
 
-    /// The time and merge rules in force for a thread: its project's overrides, else the
-    /// settings.
     pub(super) fn settlement_rule(&self, meta: &SessionMeta) -> SettlementRule {
         let project = meta
             .project_id

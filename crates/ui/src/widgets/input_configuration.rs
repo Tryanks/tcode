@@ -1,9 +1,9 @@
-//! Supplies native selection, UTF-16 length queries, and iOS paste action dispatch.
+use crate::ui_prelude::*;
 #[cfg(any(target_os = "ios", target_family = "wasm"))]
 use gpui::Focusable as _;
 use gpui::{
-    App, Bounds, ClipboardItem, ElementInputHandler, Entity, InputHandler, Pixels, Point,
-    TextInputConfiguration, UTF16Selection, Window,
+    Bounds, ClipboardItem, ElementInputHandler, InputHandler, Point, TextInputConfiguration,
+    UTF16Selection,
 };
 use gpui_base::input::{InputBaseState, InputModeKind, RopeExt as _};
 use std::ops::Range;
@@ -77,8 +77,6 @@ impl<M: InputModeKind> InputHandler for ConfiguredInput<M> {
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut App) {
         #[cfg(target_os = "ios")]
         {
-            // gpui-base's InputHandler uses ordinary typing replacement for
-            // paste. Its Paste action owns atomic undo and selection semantics.
             let focus = self.entity.read(cx).focus_handle(cx);
             if !focus.is_focused(window) {
                 return;

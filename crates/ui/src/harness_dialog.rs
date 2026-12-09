@@ -1,61 +1,27 @@
-//! A harness's settings (Settings → Harnesses → a harness): a dialog on a
-//! wide window, a page of the settings stack on a compact one.
-//!
-//! What it shows comes from the host's description of the harness and from
-//! its profiles, never from which harness it is: the accounts and endpoint
-//! profiles it has or can add, the native fields it runs with, its switches,
-//! what it integrates with. Every field commits as it is left; nothing waits
-//! for a Save.
-
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, EventEmitter,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
-};
-use gpui_base::motion::transition;
-use gpui_base::{h_flex, v_flex};
-
 use agent::ProviderKind;
+use gpui::{ClipboardItem, EventEmitter, Focusable as _, Subscription, rgb};
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ProfileSettingsPatch, ResolvedProfile, Settings};
 use tcode_protocol::HarnessDescription;
 
 use crate::env_editor::{CommitEnv, EnvEditor};
-use crate::icon::{Icon, IconName};
-use crate::overlay::{DialogButtons, OverlayExt as _};
 use crate::provider_models::{
     ResolvedModel, model_capability_label, slug_error_message, validate_slug,
 };
 use crate::provider_status::{ProviderSnapshot, redact_email, signed_in_account};
-use crate::scroll::ScrollableElement as _;
 use crate::settings::{ACCENT_PRESETS, EnvVar, provider_label};
 use crate::settings_rows::{FIELD_WIDTH, ToggleRow, row_labels};
-use crate::sizing::Sizable as _;
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::TooltipTrigger as _;
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 use crate::widgets::tabs::{TabBar, TabItem};
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long one page of the dialog takes to cross-fade to another.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How many of an account's models show before the rest fold away.
+crate::tr_scope!("providers.harness.");
 const MODELS_SHOWN: usize = 5;
 
-/// Which harness a dialog or row is about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum HarnessId {
     Native(ProviderKind),
@@ -85,7 +51,6 @@ impl HarnessId {
     }
 }
 
-/// The host's description of `harness`, once the host has sent one.
 pub(crate) fn describe(store: &WorkspaceStore, harness: &HarnessId) -> Option<HarnessDescription> {
     store
         .harness_descriptions()
@@ -94,7 +59,6 @@ pub(crate) fn describe(store: &WorkspaceStore, harness: &HarnessId) -> Option<Ha
         .cloned()
 }
 
-/// A harness's profiles, its built-in one first.
 pub(crate) fn harness_profiles(
     store: &WorkspaceStore,
     harness: &HarnessId,
@@ -109,14 +73,11 @@ pub(crate) fn harness_profiles(
     }
 }
 
-/// Whether the harness lists its accounts and endpoint profiles, each with a
-/// page of its own, rather than showing its one account on its own page.
 pub(crate) fn lists_accounts(description: &HarnessDescription, profiles: usize) -> bool {
     description.acp_agent_id.is_none()
         && (profiles > 1 || description.account_login || description.offers_endpoint_profiles())
 }
 
-/// The harness's name, as rows and titles show it.
 pub(crate) fn harness_name(store: &WorkspaceStore, harness: &HarnessId) -> String {
     match harness {
         HarnessId::Native(kind) => provider_label(*kind).to_owned(),
@@ -127,7 +88,6 @@ pub(crate) fn harness_name(store: &WorkspaceStore, harness: &HarnessId) -> Strin
     }
 }
 
-/// Settings → Plugins was asked for, on this profile's tab.
 pub(crate) struct ManagePlugins(pub String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,7 +109,6 @@ impl Page {
     }
 }
 
-/// The fields this dialog holds, each committed on blur or Enter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
     Binary,
@@ -169,7 +128,6 @@ enum Field {
 }
 
 impl Field {
-    /// A field of one profile's page, which goes with it.
     fn on_profile_page(self) -> bool {
         matches!(
             self,
@@ -184,7 +142,6 @@ impl Field {
         )
     }
 
-    /// A field that shows what the host holds, rather than a draft.
     fn follows_host(self) -> bool {
         !matches!(
             self,
@@ -202,14 +159,9 @@ pub(crate) struct HarnessDialog {
     store: Entity<WorkspaceStore>,
     harness: HarnessId,
     page: Page,
-    /// Drawn as a page of the settings stack rather than in a dialog.
     embedded: bool,
-    /// Rows stack their labels over their fields: on a page of the compact
-    /// stack, or in a dialog on a window too narrow for both side by side.
     narrow: bool,
     fields: HashMap<Field, (Entity<InputState>, Subscription)>,
-    /// What each field last sent, so leaving it again before the host's
-    /// answer arrives sends nothing more.
     sent: HashMap<Field, String>,
     harness_env: Option<Entity<EnvEditor>>,
     profile_env: Option<Entity<EnvEditor>>,
@@ -222,7 +174,6 @@ pub(crate) struct HarnessDialog {
     add_error: Option<String>,
     copied: crate::widgets::copy::CopiedMark,
     motion: crate::motion::owned::Owned,
-    /// What the harness's own configuration lists, once the host has read it.
     native_mcp: Option<Result<Vec<agent::NativeMcpServer>, String>>,
     native_mcp_read: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -275,8 +226,6 @@ impl HarnessDialog {
         dialog
     }
 
-    /// Asks the host what the harness's own configuration lists, each time
-    /// the dialog opens: the CLI changes that file on its own.
     fn read_native_mcp(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         if describe(store, &self.harness).is_none_or(|description| !description.native_mcp_config)
@@ -309,8 +258,6 @@ impl HarnessDialog {
         Settings::builtin_profile_id(self.kind())
     }
 
-    /// The profile whose account fields the current page shows: the page's
-    /// own, or on a harness with one account, that account.
     fn shown_profile(&self) -> String {
         match &self.page {
             Page::Profile(id) => id.clone(),
@@ -318,10 +265,6 @@ impl HarnessDialog {
         }
     }
 
-    /// Save what was typed, before what holds it goes. The press that leaves
-    /// the page or closes the dialog takes the focus first, and the field's
-    /// blur would arrive after the field is gone, so every field that differs
-    /// from what the host holds is saved here.
     pub(crate) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed: Vec<(Field, String)> = self
             .fields
@@ -377,7 +320,6 @@ impl HarnessDialog {
             .unwrap_or_default()
     }
 
-    /// Show what the host now holds in every field not being edited.
     fn follow_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Page::Profile(id) = &self.page
             && self.store.read(cx).provider_profile_settings(id) == Default::default()
@@ -385,10 +327,8 @@ impl HarnessDialog {
                 .iter()
                 .any(|profile| &profile.id == id)
         {
-            // The profile was deleted, here or elsewhere.
             self.navigate(Page::Overview, window, cx);
         }
-        // What the host now holds is no longer waiting for its answer.
         let answered: Vec<Field> = self
             .sent
             .iter()
@@ -495,7 +435,6 @@ impl HarnessDialog {
         }
     }
 
-    /// The input for `field`, made the first time it is drawn.
     fn input(
         &mut self,
         field: Field,
@@ -610,7 +549,6 @@ impl HarnessDialog {
                 set_env_value(&mut env, &name, text.clone());
                 self.update_profile(profile.clone(), ProfileSettingsPatch::SetEnv(env), cx);
                 if field == Field::Model {
-                    // The endpoint's model is offered in the picker as a custom one.
                     let mut models = settings.custom_models;
                     models.retain(|model| Some(model) != previous.as_ref());
                     if let Some(model) = text.filter(|model| !models.contains(model)) {
@@ -663,8 +601,6 @@ impl HarnessDialog {
         self.store.read(cx).provider_profile_stored_secret_names(id)
     }
 
-    /// What the variables say while the host's saved secrets cannot be read,
-    /// where no secret shows as saved.
     fn secrets_unreadable(&self, cx: &App) -> Option<AnyElement> {
         let error = self
             .store
@@ -673,18 +609,13 @@ impl HarnessDialog {
             .to_owned();
         Some(
             div()
-                .debug_selector(|| "harness-secrets-unreadable".into())
+                .dbg("harness-secrets-unreadable")
                 .text_secondary(false, cx)
-                .child(crate::tr!(
-                    "providers.env.secrets_unreadable",
-                    error = error
-                ))
+                .child(tr!("providers.env.secrets_unreadable", error = error))
                 .into_any_element(),
         )
     }
 
-    /// The variables the overview edits: on a harness with one account, that
-    /// account's own; else the ones every account shares.
     fn harness_env_value(&self, cx: &App) -> Vec<EnvVar> {
         let store = self.store.read(cx);
         match &self.harness {
@@ -713,8 +644,6 @@ impl HarnessDialog {
         }
     }
 
-    /// The page's own variables, without the endpoint's, which have fields
-    /// of their own.
     fn profile_env_value(&self, cx: &App) -> Vec<EnvVar> {
         let store = self.store.read(cx);
         let endpoint_names = describe(store, &self.harness)
@@ -796,7 +725,6 @@ impl HarnessDialog {
         let id = profile.clone();
         let commit: CommitEnv = std::rc::Rc::new(move |env, secrets, cx| {
             store.update(cx, |store, _| {
-                // The endpoint's own variables stay as their fields left them.
                 let mut saved: Vec<EnvVar> = if keeps_endpoint {
                     store
                         .provider_profile_settings(&id)
@@ -881,7 +809,6 @@ impl HarnessDialog {
     }
 }
 
-/// The dialog of `harness`, on a wide window.
 pub(crate) fn open(
     store: Entity<WorkspaceStore>,
     harness: HarnessId,
@@ -889,39 +816,28 @@ pub(crate) fn open(
     cx: &mut App,
 ) -> Entity<HarnessDialog> {
     let dialog = cx.new(|cx| HarnessDialog::new(store, harness, false, window, cx));
-    let shown = dialog.clone();
-    window.open_dialog(cx, move |builder, _, cx| {
-        let content = shown.clone();
-        let closing = shown.clone();
-        let title = shown.update(cx, |dialog, cx| dialog.render_title(cx));
+    window.open_entity_dialog(cx, dialog.clone(), |builder, dialog, _, cx| {
+        let title = dialog.update(cx, |dialog, cx| dialog.render_title(cx));
         builder
             .title(title)
             .wide()
-            .content(move |body, _, _| body.child(content.clone()))
-            .on_close(move |_, window, cx| {
-                closing.update(cx, |dialog, cx| dialog.flush(window, cx));
-            })
+            .on_close(update_win_cb!(dialog => |dialog, window, cx| dialog.flush(window, cx)))
     });
     dialog
 }
 
-// Rendering.
 impl HarnessDialog {
     fn compact(&self) -> bool {
         self.narrow
     }
 
-    /// The dialog's title: on the overview, the harness with its version and
-    /// the binary it runs; on another page, the way back and that page.
     pub(crate) fn render_title(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let description = describe(store, &self.harness);
         let name = harness_name(store, &self.harness);
         let back = |label: String, cx: &mut Context<Self>| {
-            Button::new("harness-back")
-                .debug_selector(|| "harness-back".into())
-                .ghost()
-                .xsmall()
+            Button::new_dbg("harness-back")
+                .ghost_xs()
                 .icon(IconName::ChevronLeft)
                 .label(label)
                 .on_click(
@@ -931,18 +847,15 @@ impl HarnessDialog {
         let page_title = match &self.page {
             Page::Overview => None,
             Page::Profile(id) => Some(store.provider_profile_short_name(id)),
-            Page::AddAccount => Some(crate::tr!("providers.harness.add_account").into_owned()),
-            Page::AddEndpoint => Some(crate::tr!("providers.harness.add_endpoint").into_owned()),
+            Page::AddAccount => Some(ts!("add_account")),
+            Page::AddEndpoint => Some(ts!("add_endpoint")),
         };
         if let Some(title) = page_title {
             let endpoint = matches!(self.page, Page::Profile(_)) && self.is_endpoint_profile(cx);
-            return v_flex()
+            return kids!(v_flex()
                 .min_w_0()
                 .gap_1()
-                .items_start()
-                .child(div().text_secondary(false, cx).child(back(name, cx)))
-                .child(
-                    h_flex()
+                .items_start(), crate::typography::secondary(back(name, cx), false, cx), kids!(h_flex()
                         .gap_2()
                         .items_center()
                         .when_some(
@@ -955,10 +868,7 @@ impl HarnessDialog {
                                 _ => None,
                             },
                             |row, glyph| row.child(glyph),
-                        )
-                        .child(div().text_title(cx).child(crate::widgets::fade_text(title)))
-                        .when(endpoint, |row| row.child(endpoint_chip(cx))),
-                )
+                        ), crate::typography::title(fade_text(title), cx), if endpoint => endpoint_chip(cx)))
                 .into_any_element();
         }
         self.render_header(description.as_ref(), name, cx)
@@ -995,48 +905,30 @@ impl HarnessDialog {
                 .and_then(|snapshot| snapshot.binary.clone()),
         };
         let glyph = crate::provider_card::provider_glyph(self.kind());
-        h_flex()
-            .w_full()
-            .min_w_0()
+        kids!(h_flex()
+            .full_min()
             .gap_3()
-            .items_center()
-            .child(div().flex_none().text_body(false, cx).child(glyph))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
+            .items_center(), div().flex_none().text_body(false, cx).child(glyph), kids!(v_flex()
+                    .grow_min()
+                    .gap_0p5(), kids!(h_flex()
                             .gap_2()
-                            .items_center()
-                            .child(div().text_title(cx).child(crate::widgets::fade_text(name)))
-                            .children(version.map(|version| {
-                                div()
-                                    .text_meta_mono(false, cx)
-                                    .child(format!("v{}", version.trim_start_matches('v')))
-                            }))
-                            .when(matches!(self.harness, HarnessId::Acp(_)), |row| {
-                                row.child(crate::material::chip("ACP", cx))
-                            }),
-                    )
-                    .children(second.map(|second| {
+                            .items_center(), crate::typography::title(fade_text(name), cx), ..version.map(|version| {
+                                crate::typography::meta_mono(
+                                    format!("v{}", version.trim_start_matches('v')),
+                                    false,
+                                    cx,
+                                )
+                            }), if matches!(self.harness, HarnessId::Acp(_)) => crate::material::chip("ACP", cx)), ..second.map(|second| {
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .text_meta_mono(false, cx)
-                            .child(crate::widgets::fade_text(second))
-                    })),
-            )
-            .child(
-                Button::new("harness-recheck")
-                    .ghost()
-                    .xsmall()
+                            .child(fade_text(second))
+                    })), Button::new("harness-recheck")
+                    .ghost_xs()
                     .loading(checking)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
-                    .tooltip(crate::tr!("providers.harness.recheck"))
-                    .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))),
-            )
+                    .tooltip(t!("recheck"))
+                    .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))))
             .into_any_element()
     }
 
@@ -1058,25 +950,26 @@ impl HarnessDialog {
         cx: &App,
     ) -> AnyElement {
         let compact = self.compact();
-        crate::settings_rows::row_frame(compact, cx)
-            .child(row_labels(
+        kids!(
+            crate::settings_rows::row_frame(compact, cx),
+            row_labels(
                 title,
                 description.map(SharedString::from),
                 None,
                 compact,
                 cx,
-            ))
-            .children(control.map(|control| {
+            ),
+            ..control.map(|control| {
                 if compact {
                     div().w_full().child(control)
                 } else {
                     div().flex_none().w(px(FIELD_WIDTH)).child(control)
                 }
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     }
 
-    /// A row whose control is a field committed as it is left.
     fn field_row(
         &mut self,
         field: Field,
@@ -1090,7 +983,7 @@ impl HarnessDialog {
         let selector = format!("harness-field-{field:?}");
         let control = div()
             .w_full()
-            .debug_selector(move || selector.clone())
+            .dbg(selector)
             .child(
                 Input::new(&input).when_some(placeholder, |input, placeholder| {
                     input.placeholder(placeholder)
@@ -1103,38 +996,34 @@ impl HarnessDialog {
 
 impl Render for HarnessDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Below this a label and a field side by side squeeze the label to a
-        // word a line; the dialog takes most of the window.
         const STACKED_BELOW: f32 = 640.;
         self.narrow = self.embedded || window.viewport_size().width < px(STACKED_BELOW);
         let page = self.page.clone();
-        let pages =
-            crate::motion::CrossFade::new("harness-page", page.index(), 4, CHANGE, window, cx);
+        let pages = crate::motion::CrossFade::new("harness-page", page.index(), 4, window, cx);
         let mut layers = Vec::new();
         for index in 0..4 {
             if !pages.shows(index) {
                 continue;
             }
             let layer = match (&page, index) {
-                // The overview depends on no page's state, so it fades out
-                // as itself.
                 (_, 0) => self.render_overview(window, cx),
                 (Page::Profile(id), 1) => self.render_profile(id.clone(), window, cx),
                 (Page::AddAccount | Page::AddEndpoint, 2 | 3) if index == page.index() => {
                     self.render_add(window, cx)
                 }
-                // Another page being left had its fields dropped with it.
-                _ => div().into_any_element(),
+                _ => crate::empty(),
             };
             layers.push((index, layer));
         }
         let title = self.embedded.then(|| self.render_title(cx));
-        let body = v_flex()
-            .w_full()
-            .debug_selector(|| "harness-dialog-form".into())
-            .gap(crate::material::section_gap(cx))
-            .children(title)
-            .child(pages.render(layers).w_full());
+        let body = kids!(
+            v_flex()
+                .w_full()
+                .dbg("harness-dialog-form")
+                .gap(crate::material::section_gap(cx)),
+            ..title,
+            pages.render(layers).w_full()
+        );
         if self.embedded {
             return div()
                 .w_full()
@@ -1143,8 +1032,7 @@ impl Render for HarnessDialog {
                 .into_any_element();
         }
         div()
-            .id("harness-dialog-body")
-            .debug_selector(|| "harness-dialog-body".into())
+            .id_dbg("harness-dialog-body")
             .track_focus(&cx.focus_handle())
             .size_full()
             .overflow_y_scroll_area()
@@ -1153,8 +1041,6 @@ impl Render for HarnessDialog {
     }
 }
 
-/// The confirmation of deleting a profile: its name, what goes with it, and
-/// how many threads move to the default account.
 fn delete_confirmation(
     store: &WorkspaceStore,
     profile_id: &str,
@@ -1164,30 +1050,22 @@ fn delete_confirmation(
     let name = store.provider_profile_display_name(profile_id);
     let default_name = store.provider_profile_display_name(Settings::builtin_profile_id(kind));
     let mut body = if endpoint {
-        crate::tr!("providers.harness.delete_endpoint_body").into_owned()
+        ts!("delete_endpoint_body")
     } else {
-        crate::tr!("providers.harness.delete_account_body").into_owned()
+        ts!("delete_account_body")
     };
     let threads = store.threads_using_profile(profile_id);
     if threads > 0 {
         let moved = if threads == 1 {
-            crate::tr!("providers.harness.delete_threads_one", name = default_name)
+            t!("delete_threads_one", name = default_name)
         } else {
-            crate::tr!(
-                "providers.harness.delete_threads",
-                count = threads,
-                name = default_name
-            )
+            t!("delete_threads", count = threads, name = default_name)
         };
         body = format!("{body} {moved}");
     }
-    (
-        crate::tr!("providers.delete_confirm_title", name = name).into_owned(),
-        body,
-    )
+    (tr_s!("providers.delete_confirm_title", name = name), body)
 }
 
-/// Turn every profile of a harness on or off at once.
 pub(crate) fn set_harness_enabled(
     store: &Entity<WorkspaceStore>,
     harness: &HarnessId,
@@ -1209,17 +1087,15 @@ pub(crate) fn set_harness_enabled(
     });
 }
 
-fn endpoint_chip(cx: &App) -> AnyElement {
+fn endpoint_chip(cx: &App) -> impl IntoElement {
     crate::material::semantic_chip(
-        crate::tr!("providers.harness.endpoint_profile").into_owned(),
+        t!("endpoint_profile"),
         cx.theme().info.opacity(0.12),
         cx.theme().info_foreground,
         cx,
     )
-    .into_any_element()
 }
 
-/// An endpoint profile's second line: the endpoint's host and its model.
 fn endpoint_summary(description: &HarnessDescription, env: &[EnvVar]) -> String {
     let Some(endpoint) = &description.endpoint else {
         return String::new();
@@ -1240,13 +1116,11 @@ fn endpoint_summary(description: &HarnessDescription, env: &[EnvVar]) -> String 
         .join(" · ")
 }
 
-/// An account's second line: its plan and its email, hidden, or that it is
-/// signed out.
 fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
     let Some(snapshot) =
         snapshot.filter(|snapshot| !snapshot.checking && snapshot.status.is_some())
     else {
-        return crate::tr!("providers.status.checking").into_owned();
+        return tr_s!("providers.status.checking");
     };
     match snapshot.auth.as_ref() {
         Some(auth) if auth.status == AuthStatus::Authenticated => {
@@ -1263,13 +1137,12 @@ fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
                 .join(" · ")
         }
         Some(auth) if auth.status == AuthStatus::Unauthenticated => {
-            crate::tr!("providers.harness.signed_out").into_owned()
+            ts!("signed_out")
         }
         _ => String::new(),
     }
 }
 
-/// The names of a harness's endpoint variables.
 fn endpoint_names(description: &HarnessDescription) -> Vec<String> {
     description
         .endpoint
@@ -1292,7 +1165,6 @@ fn env_value(env: &[EnvVar], name: &str) -> Option<String> {
         .map(|var| var.value.clone())
 }
 
-/// Set `name` to `value` where it is, or add it; `None` removes it.
 fn set_env_value(env: &mut Vec<EnvVar>, name: &str, value: Option<String>) {
     match value {
         Some(value) => match env.iter_mut().find(|var| var.name == name) {

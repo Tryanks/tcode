@@ -1,8 +1,7 @@
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
+use crate::ui_prelude::*;
 use gpui::{
-    Action, AsKeystroke, IntoElement, KeyContext, Keystroke, OperatingSystem, ParentElement as _,
-    RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, relative,
+    Action, AsKeystroke, KeyContext, Keystroke, OperatingSystem, RenderOnce, StyleRefinement,
+    relative,
 };
 use gpui_base::StyledExt as _;
 
@@ -58,8 +57,6 @@ impl Kbd {
             .map(|key| Self::new(key.as_keystroke().clone()))
     }
 
-    /// The keystroke as the host OS writes it: a Mac, a browser on one
-    /// included, uses its symbols; every other host spells the keys out.
     pub fn format(key: &Keystroke, os: OperatingSystem) -> String {
         let mac = os == OperatingSystem::Mac;
         let mut parts = Vec::new();
@@ -104,11 +101,7 @@ impl Kbd {
     }
 }
 
-impl Styled for Kbd {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Kbd => style);
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
@@ -116,7 +109,7 @@ impl RenderOnce for Kbd {
             return Self::format(&self.stroke, cx.platform_info().os).into_any_element();
         }
         div()
-            .text_color(cx.theme().muted_foreground)
+            .muted_fg(cx)
             .bg(cx.theme().muted)
             .when(self.outline, |this| {
                 this.border_1()
@@ -128,7 +121,7 @@ impl RenderOnce for Kbd {
             .min_w_5()
             .text_center()
             .rounded(crate::material::radius_chip(cx))
-            .text_token(&cx.theme().tokens.typography.xs)
+            .text_xs_tok(cx)
             .line_height(relative(1.))
             .whitespace_normal()
             .flex_shrink_0()

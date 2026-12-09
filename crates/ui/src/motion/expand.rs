@@ -1,54 +1,29 @@
-//! A surface that grows out of what was pressed to open it, and shrinks
-//! back into it as it closes: a container transform.
-//!
-//! gpui-base has no shared-element transition, and [`super::shared`] only
-//! moves an element of one size between sites. Here what is pressed (an
-//! origin, [`Origins::mark`]) records where it was drawn, by key, and the
-//! surface opened from it ([`Morph`]) is drawn from that rectangle, with its
-//! corners, to its own place. Only the surface's frame moves: what it holds
-//! is laid out at a size of its own throughout, clipped to the frame, so
-//! nothing in it is measured again while it moves.
-//!
-//! GPUI's opacity multiplies down through an element's children, so the
-//! frame and what it holds are siblings: each fades on its own.
-
+use crate::ui_prelude::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, px, size,
+    AvailableSpace, Bounds, Div, Element, GlobalElementId, InspectorElementId, LayoutId, size,
 };
 
-/// Where the origins of a view were drawn, by key; kept by the view and
-/// cloned into whatever draws them. Every clone is the same record.
 #[derive(Clone, Default)]
 pub(crate) struct Origins {
     origins: Rc<RefCell<Marks>>,
-    /// The scene of the view whose origins these are: a new one forgets the
-    /// last one's.
     scene: super::InScene,
 }
 
 #[derive(Default)]
 struct Marks {
-    /// Counts the view's renders, so an origin drawn on the last one can be
-    /// told from one no longer drawn.
     frame: u64,
     marks: HashMap<SharedString, Mark>,
 }
 
 #[derive(Clone, Copy)]
 struct Mark {
-    /// The part of it on screen when last drawn, in window coordinates, and
-    /// the radius of its corners; `None` when it was drawn wholly clipped
-    /// away (a row scrolled out of its list).
     shown: Option<(Bounds<Pixels>, Pixels)>,
     frame: u64,
 }
 
 impl Origins {
-    /// The record of a view in `epoch`.
     pub(crate) fn in_scene(epoch: &super::Epoch) -> Self {
         Self {
             origins: Rc::default(),
@@ -64,8 +39,6 @@ impl Origins {
         marks
     }
 
-    /// Begins one render of the view. Origins not drawn for a while are
-    /// forgotten.
     pub(crate) fn begin_frame(&self) {
         let mut marks = self.marks();
         marks.frame += 1;
@@ -73,8 +46,6 @@ impl Origins {
         marks.marks.retain(|_, mark| mark.frame + 2 >= frame);
     }
 
-    /// Where origin `key` is on screen, with its corner radius: drawn on the
-    /// view's last frame, and not wholly clipped away there.
     pub(crate) fn resolve(&self, key: &str) -> Option<(Bounds<Pixels>, Pixels)> {
         let marks = self.marks();
         marks
@@ -84,8 +55,6 @@ impl Origins {
             .and_then(|mark| mark.shown)
     }
 
-    /// Records that `key` was drawn at `bounds`, with corners `radius` round,
-    /// as much of it as the window's content mask shows.
     fn record(&self, key: SharedString, bounds: Bounds<Pixels>, radius: Pixels, window: &Window) {
         let visible = bounds.intersect(&window.content_mask().bounds);
         let shown = (visible.size.width > px(0.) && visible.size.height > px(0.))
@@ -95,100 +64,32 @@ impl Origins {
         marks.marks.insert(key, Mark { shown, frame });
     }
 
-    /// `child`, the origin `key`, its corners `radius` round: where it is
-    /// drawn is recorded each frame it is.
     pub(crate) fn mark(
         &self,
         key: impl Into<SharedString>,
         radius: Pixels,
         child: impl IntoElement,
-    ) -> Origin {
-        Origin {
-            key: key.into(),
-            radius,
-            origins: self.clone(),
-            child: child.into_any_element(),
-        }
+    ) -> AnyElement {
+        let key = key.into();
+        let origins = self.clone();
+        super::wrap_prepaint(
+            None,
+            child.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                origins.record(key.clone(), bounds, radius, window);
+                child.as_mut().expect("child").prepaint(window, cx);
+            },
+        )
     }
 }
 
-/// An origin, laid out and drawn as its child is.
-pub(crate) struct Origin {
-    key: SharedString,
-    radius: Pixels,
-    origins: Origins,
-    child: AnyElement,
-}
-
-impl Element for Origin {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.origins
-            .record(self.key.clone(), bounds, self.radius, window);
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
-/// A surface on its way from an origin to its place, which is the bounds it
-/// is laid out at, or there at rest.
 pub(crate) struct Morph {
-    /// The origin it comes from or goes back to, and its corner radius.
     from: Option<(Bounds<Pixels>, Pixels)>,
-    /// How far from the origin it is, from 0 (on it) to 1 (in its place).
     growth: f32,
-    /// Where its frame rests instead of its place, and the radius of its
-    /// corners there: what it holds is still laid out at its place.
     held: Option<(Bounds<Pixels>, Pixels)>,
-    /// Where what it holds is laid out instead of its place.
     laid: Option<Bounds<Pixels>>,
-    /// How far in the frame's fill, border and shadow are.
     surface: f32,
-    /// The keys the frame and what it holds are recorded under each frame,
-    /// as an origin is.
     mark: Option<(Origins, SharedString, SharedString)>,
-    /// The surface's frame, drawn at the size it has now, its corners
-    /// `radius` round at rest, inside a border `border` wide.
     frame: Option<crate::material::Raised<Div>>,
     radius: Pixels,
     border: Pixels,
@@ -196,7 +97,6 @@ pub(crate) struct Morph {
 }
 
 impl Morph {
-    /// `content` on `frame`, at rest in its place.
     pub(crate) fn new(
         frame: crate::material::Raised<Div>,
         radius: Pixels,
@@ -217,37 +117,27 @@ impl Morph {
         }
     }
 
-    /// `growth` of the way from `from`, a rectangle with corners that round.
     pub(crate) fn from(mut self, from: Option<(Bounds<Pixels>, Pixels)>, growth: f32) -> Self {
         self.from = from;
         self.growth = growth;
         self
     }
 
-    /// Its frame rests at `held` rather than its place, where it was drawn
-    /// as it stopped moving there.
     pub(crate) fn held(mut self, held: Option<(Bounds<Pixels>, Pixels)>) -> Self {
         self.held = held;
         self
     }
 
-    /// What it holds stays laid out at `laid`, in window coordinates, rather
-    /// than at its place.
     pub(crate) fn laid(mut self, laid: Option<Bounds<Pixels>>) -> Self {
         self.laid = laid;
         self
     }
 
-    /// Its fill, border and shadow are `surface` of the way in; what it
-    /// holds is not.
     pub(crate) fn surface(mut self, surface: f32) -> Self {
         self.surface = surface;
         self
     }
 
-    /// Where its frame and what it holds are drawn each frame are recorded
-    /// in `origins` as `frame` and `content`, so what it does next can start
-    /// from there.
     pub(crate) fn mark(
         mut self,
         origins: &Origins,
@@ -264,16 +154,7 @@ fn lerp(from: Pixels, to: Pixels, t: f32) -> Pixels {
 }
 
 impl Element for Morph {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<AnyElement>);
 
     fn request_layout(
         &mut self,
@@ -340,13 +221,12 @@ impl Element for Morph {
                     .h((laid.size.height - border * 2.).max(px(0.)))
                     .child(content),
             );
-        let mut surface = div()
-            .relative()
-            .w(now.size.width)
-            .h(now.size.height)
-            .child(frame.opacity(self.surface.clamp(0., 1.)))
-            .child(held)
-            .into_any_element();
+        let mut surface = kids!(
+            div().relative().w(now.size.width).h(now.size.height),
+            frame.opacity(self.surface.clamp(0., 1.)),
+            held
+        )
+        .into_any_element();
         surface.layout_as_root(
             size(
                 AvailableSpace::Definite(now.size.width),

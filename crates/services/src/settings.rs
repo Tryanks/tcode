@@ -1,5 +1,3 @@
-//! Persisted application settings.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,23 +17,16 @@ const CONTROL_ACTIVITY_FILE: &str = "control_activity.json";
 
 type Secrets = BTreeMap<String, BTreeMap<String, String>>;
 
-/// Saved host tokens by kind, then by host. Profile ids are built-in ids or
-/// slugs of ASCII alphanumerics and hyphens, so these keys never name a
-/// profile, and a build that predates one keeps the entry as an unknown
-/// profile's secrets.
 fn token_secrets(kind: HostKind) -> &'static str {
     match kind {
         HostKind::Github => "@github",
-        // One API and one token per server, whichever of the two it runs.
         HostKind::Forgejo | HostKind::Gitea => "@forgejo",
         HostKind::Gitlab => "@gitlab",
         HostKind::Bitbucket => "@bitbucket",
-        // One token per organization, keyed by its host, `dev.azure.com/{organization}`.
         HostKind::Azure => "@azure",
     }
 }
 
-/// The account email saved beside a token of a kind that takes one, by host.
 const EMAIL_SECRETS: &str = "@bitbucket-email";
 const VERIFIED_SECRETS: &str = "@source-control-verified";
 
@@ -71,17 +62,17 @@ fn verification_key(kind: HostKind, host: &str) -> String {
     format!("{}:{host}", token_secrets(kind))
 }
 
-/// What a host last answered a credential with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "verdict", rename_all = "snake_case")]
 pub(crate) enum Verdict {
-    /// It answered a request; `login` once it has said whose the credential is.
     Accepted {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<String>,
     },
-    /// It refused the credential with `status` at `at`, seconds since the Unix epoch.
-    Rejected { status: u16, at: u64 },
+    Rejected {
+        status: u16,
+        at: u64,
+    },
 }
 
 #[derive(Serialize, serde::Deserialize)]
@@ -92,7 +83,6 @@ struct Check {
 }
 
 impl Check {
-    /// Builds before checks carried a verdict stored the bare fingerprint of an accepted one.
     fn read(value: &str) -> Option<Self> {
         if !value.starts_with('{') {
             return Some(Self {
@@ -120,9 +110,6 @@ impl SettingsStore {
         }
     }
 
-    /// The saved settings, or the defaults when there is no file yet. A file
-    /// that cannot be read or parsed is an error, never the defaults: it may
-    /// be a newer build's, and settings saved from defaults would replace it.
     pub fn try_load(&self) -> std::io::Result<Settings> {
         let bytes = match fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -146,25 +133,18 @@ impl SettingsStore {
         Ok(settings)
     }
 
-    /// A file of the host's own beside settings.json.
     pub(crate) fn data_file(&self, name: &str) -> PathBuf {
         self.path.with_file_name(name)
     }
 
-    /// Every saved secret; none when there is no file. A file that cannot be
-    /// read or parsed is an error, so no secret is taken to be missing and no
-    /// write replaces secrets it could not read.
     fn read_secrets(&self) -> std::io::Result<Secrets> {
         read_own(&self.secrets_path).map(Option::unwrap_or_default)
     }
 
-    /// Why the saved secrets cannot be read, when they cannot.
     pub(crate) fn secrets_unreadable(&self) -> Option<String> {
         self.read_secrets().err().map(|error| error.to_string())
     }
 
-    /// The sensitive env values for one profile id: a built-in profile's
-    /// [`Settings::builtin_profile_id`] or a user profile's slug.
     pub fn profile_secrets(&self, profile_id: &str) -> std::io::Result<BTreeMap<String, String>> {
         Ok(self.read_secrets()?.remove(profile_id).unwrap_or_default())
     }
@@ -184,8 +164,6 @@ impl SettingsStore {
         Ok(saved_credential(&self.read_secrets()?, kind, host))
     }
 
-    /// What the host last answered the credential with `fingerprint`; nothing once the
-    /// credential in use is another.
     pub(crate) fn credential_check(
         &self,
         kind: HostKind,
@@ -201,10 +179,6 @@ impl SettingsStore {
             .map(|check| check.verdict))
     }
 
-    /// Records what the host answered the credential with `fingerprint`, saved or from the
-    /// environment. A response may arrive after a replacement was saved; it only changes the
-    /// credential it was sent with. An answer that names no account keeps the one known. The
-    /// same lock protects token and provider-secret writes.
     pub(crate) fn record_check(
         &self,
         kind: HostKind,
@@ -231,7 +205,6 @@ impl SettingsStore {
             }
             (verdict, _) => verdict,
         };
-        // A refusal keeps the time it was first seen, so the problem says when it began.
         if let (Verdict::Rejected { status, .. }, Some(Verdict::Rejected { status: was, .. })) =
             (&verdict, known.as_ref().map(|check| &check.verdict))
             && status == was
@@ -261,9 +234,6 @@ impl SettingsStore {
         self.set_credential(kind, host, token, None)
     }
 
-    /// Saves (`Some`) or clears (`None`) the host's token. With `email`, the token is one sent
-    /// with that email, and `None` keeps the token already saved; without, any saved email is
-    /// cleared, so one method never outlives the other.
     pub fn set_credential(
         &self,
         kind: HostKind,
@@ -281,7 +251,6 @@ impl SettingsStore {
         let _write = self.secrets_write.lock().unwrap();
         let mut all = self.read_secrets()?;
         let previous = saved_fingerprint(&all, kind, &host);
-        // Only a token already sent with an email may keep going with another.
         let email_saved = all
             .get(EMAIL_SECRETS)
             .is_some_and(|emails| emails.contains_key(&host));
@@ -327,7 +296,6 @@ impl SettingsStore {
         self.write_secrets(&all)
     }
 
-    /// Saves a token the host took, signed in as `login` when it said.
     pub fn set_accepted_credential(
         &self,
         kind: HostKind,
@@ -351,7 +319,6 @@ impl SettingsStore {
         )
     }
 
-    /// Store (`Some`) or clear (`None`) one profile secret, by profile id.
     pub fn set_profile_secret(
         &self,
         profile_id: &str,
@@ -375,7 +342,6 @@ impl SettingsStore {
         self.write_secrets(&all)
     }
 
-    /// Drop every secret stored for a profile id (used when deleting a profile).
     pub fn clear_profile_secrets(&self, profile_id: &str) -> std::io::Result<()> {
         let _write = self.secrets_write.lock().unwrap();
         let mut all = self.read_secrets()?;
@@ -404,7 +370,6 @@ impl SettingsStore {
         restrict_permissions(&self.secrets_path)
     }
 
-    /// The recent `tcode_control` writes, newest first.
     pub fn load_control_activity(&self) -> std::io::Result<Vec<ControlActivityEntry>> {
         self.load_list(CONTROL_ACTIVITY_FILE)
     }
@@ -413,8 +378,6 @@ impl SettingsStore {
         self.save_list(CONTROL_ACTIVITY_FILE, entries)
     }
 
-    /// None when there is no file; a file that cannot be read or parsed is an
-    /// error, so a later save never replaces records it could not read.
     fn load_list<T: DeserializeOwned>(&self, name: &str) -> std::io::Result<Vec<T>> {
         read_own(&self.data_file(name)).map(Option::unwrap_or_default)
     }
@@ -437,8 +400,6 @@ impl SettingsStore {
     }
 }
 
-/// A JSON file of the host's own: `None` when it does not exist, an error
-/// naming it when it cannot be read or parsed.
 fn read_own<T: DeserializeOwned>(path: &Path) -> std::io::Result<Option<T>> {
     let unreadable = |kind, error: &dyn std::fmt::Display| {
         std::io::Error::new(kind, format!("{} is unreadable: {error}", path.display()))
@@ -452,9 +413,6 @@ fn read_own<T: DeserializeOwned>(path: &Path) -> std::io::Result<Option<T>> {
     }
 }
 
-/// Rewrites each Claude Code profile directory saved as the CLI's `HOME`,
-/// whose config directory is `<home>/.claude`, to that config directory.
-/// A directory that already holds `projects/` is a config directory itself.
 fn claude_homes_to_config_dirs(settings: &mut Settings) -> bool {
     let builtin = settings
         .providers
@@ -479,7 +437,6 @@ fn claude_config_dir(home: &Path) -> Option<PathBuf> {
     if !config_dir.is_dir() || home.join("projects").exists() {
         return None;
     }
-    // The CLI reads `.claude.json` from its config directory.
     let seed = home.join(".claude.json");
     let copied = config_dir.join(".claude.json");
     if seed.exists()
@@ -507,119 +464,115 @@ fn restrict_permissions(_path: &std::path::Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn automatic_settings_updates_reject_corrupt_input() {
-        let root =
-            std::env::temp_dir().join(format!("tcode-settings-corrupt-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let store = SettingsStore::new(root.clone());
-        fs::write(&store.path, r#"{"providers":{"codex":{"enabled":"yes"}}}"#).unwrap();
-        assert_eq!(
-            store.try_load().unwrap_err().kind(),
-            std::io::ErrorKind::InvalidData
-        );
-        let _ = fs::remove_dir_all(root);
+    struct TempStore {
+        root: PathBuf,
+        store: SettingsStore,
     }
 
-    /// Files of the host's own that are missing read as empty; ones that do not
-    /// parse are errors, never empty, so nothing saved later replaces them and
-    /// no saved credential is taken to be absent.
+    impl TempStore {
+        fn new(tag: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("tcode-settings-{tag}-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&root).unwrap();
+            let store = SettingsStore::new(root.clone());
+            Self { root, store }
+        }
+
+        fn write(&self, json: &[u8]) {
+            fs::write(&self.store.path, json).unwrap();
+        }
+    }
+
+    impl Drop for TempStore {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn automatic_settings_updates_reject_corrupt_input() {
+        let f = TempStore::new("corrupt");
+        f.write(br#"{"providers":{"codex":{"enabled":"yes"}}}"#);
+        assert_eq!(
+            f.store.try_load().unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+
     #[test]
     fn own_files_that_do_not_parse_are_errors_and_missing_ones_are_empty() {
-        let root =
-            std::env::temp_dir().join(format!("tcode-settings-own-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let store = SettingsStore::new(root.clone());
-        assert!(store.load_control_activity().unwrap().is_empty());
-        assert!(store.profile_secrets("claude").unwrap().is_empty());
-        assert_eq!(store.token(HostKind::Github, "github.com").unwrap(), None);
+        let f = TempStore::new("own");
+        assert!(f.store.load_control_activity().unwrap().is_empty());
+        assert!(f.store.profile_secrets("claude").unwrap().is_empty());
+        assert_eq!(f.store.token(HostKind::Github, "github.com").unwrap(), None);
 
         for name in [CONTROL_ACTIVITY_FILE, "secrets.json"] {
-            fs::write(store.data_file(name), b"{torn").unwrap();
+            fs::write(f.store.data_file(name), b"{torn").unwrap();
         }
-        assert!(store.load_control_activity().is_err());
-        assert!(store.profile_secrets("claude").is_err());
-        assert!(store.token(HostKind::Github, "github.com").is_err());
+        assert!(f.store.load_control_activity().is_err());
+        assert!(f.store.profile_secrets("claude").is_err());
+        assert!(f.store.token(HostKind::Github, "github.com").is_err());
         assert!(
-            store
+            f.store
                 .saved_credential(HostKind::Bitbucket, "bitbucket.org")
                 .is_err()
         );
         assert!(
-            store
+            f.store
                 .credential_check(HostKind::Github, "github.com", "fingerprint")
                 .is_err()
         );
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn loads_legacy_file_and_migrates_binary_paths() {
-        // A settings.json written before the `providers` map existed must still
-        // parse: its flat binary overrides migrate into the per-provider card,
-        // and the newer fields default off / enabled.
-        let root =
-            std::env::temp_dir().join(format!("tcode-settings-legacy-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let store = SettingsStore::new(root.clone());
-        fs::write(
-            &store.path,
-            r#"{"claude_binary":"/usr/bin/claude","theme_mode":"light","favorite_models":["opus"],"remote_hosting_enabled":true,"remote_port":47421}"#,
-        )
-        .unwrap();
+        let f = TempStore::new("legacy");
+        f.write(
+            br#"{"claude_binary":"/usr/bin/claude","theme_mode":"light","favorite_models":["opus"],"remote_hosting_enabled":true,"remote_port":47421}"#,
+        );
 
-        let loaded = store.try_load().unwrap();
+        let loaded = f.store.try_load().unwrap();
         assert_eq!(
             loaded.provider(ProviderKind::ClaudeCode).binary_path,
             Some(PathBuf::from("/usr/bin/claude"))
         );
-        // The legacy keys are consumed, not echoed back.
         assert_eq!(loaded.claude_binary, None);
         assert_eq!(loaded.theme_mode, ThemeMode::Light);
         assert_eq!(
             loaded.favorite_ids(ProviderKind::ClaudeCode, "claude"),
             ["opus"]
         );
-        // Never-configured providers default to enabled with no overrides.
         let codex = loaded.provider(ProviderKind::Codex);
-        assert!(codex.enabled);
-        assert_eq!(codex.binary_path, None);
-        // New fields tolerantly default to off.
-        assert!(!loaded.word_wrap_diffs);
-        assert!(!loaded.skip_delete_confirmation);
-        // The HTTP listener's port is gone; hosting continues and the next
-        // save no longer carries the port.
+        assert!(codex.enabled && codex.binary_path.is_none());
+        assert!(!loaded.word_wrap_diffs && !loaded.skip_delete_confirmation);
         assert!(loaded.remote_hosting_enabled);
-        store.save(&loaded).unwrap();
+        f.store.save(&loaded).unwrap();
         assert!(
-            !fs::read_to_string(&store.path)
+            !fs::read_to_string(&f.store.path)
                 .unwrap()
                 .contains("remote_port")
         );
-        let _ = fs::remove_dir_all(root);
     }
 
-    /// A Claude profile directory saved when it was the CLI's `HOME` keeps
-    /// the CLI's config directory, `<home>/.claude`, and its onboarding seed.
     #[test]
     fn claude_profiles_saved_as_a_home_load_their_dot_claude_as_the_config_dir() {
-        let root =
-            std::env::temp_dir().join(format!("tcode-settings-claude-{}", uuid::Uuid::new_v4()));
-        let store = SettingsStore::new(root.clone());
-        let typed_home = root.join("typed-home");
-        let profile_home = root.join("profile-homes/kimi");
-        let config_dir = root.join("config-dir");
-        let missing = root.join("missing");
-        let codex_home = root.join("codex-home");
+        let f = TempStore::new("claude");
+        let [typed_home, profile_home, config_dir, missing, codex_home] = [
+            "typed-home",
+            "profile-homes/kimi",
+            "config-dir",
+            "missing",
+            "codex-home",
+        ]
+        .map(|p| f.root.join(p));
         for dir in [&typed_home, &profile_home, &config_dir, &codex_home] {
             fs::create_dir_all(dir.join(".claude")).unwrap();
         }
         fs::create_dir_all(config_dir.join("projects")).unwrap();
         let seed = r#"{"hasCompletedOnboarding":true}"#;
         fs::write(profile_home.join(".claude.json"), seed).unwrap();
-        fs::write(
-            &store.path,
-            serde_json::to_vec(&serde_json::json!({
+        f.write(
+            &serde_json::to_vec(&serde_json::json!({
                 "providers": {"claude": {"home_path": typed_home}},
                 "profiles": {
                     "kimi": {"kind": "claude_code", "home_path": profile_home},
@@ -629,13 +582,12 @@ mod tests {
                 },
             }))
             .unwrap(),
-        )
-        .unwrap();
+        );
 
-        store.try_load().unwrap();
+        f.store.try_load().unwrap();
 
         let saved: serde_json::Value =
-            serde_json::from_slice(&fs::read(&store.path).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(&f.store.path).unwrap()).unwrap();
         let home = |card: &serde_json::Value| PathBuf::from(card["home_path"].as_str().unwrap());
         assert_eq!(
             home(&saved["providers"]["claude"]),
@@ -652,139 +604,107 @@ mod tests {
         );
         assert!(profile_home.join(".claude.json").exists());
         assert!(!typed_home.join(".claude/.claude.json").exists());
-        let _ = fs::remove_dir_all(root);
     }
 
-    /// Hosts saved before they had kinds are GitHub hosts, with their switch and account.
     #[test]
     fn github_hosts_from_before_kinds_load_as_github_source_control_hosts() {
-        let root =
-            std::env::temp_dir().join(format!("tcode-settings-hosts-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let store = SettingsStore::new(root.clone());
-        fs::write(
-            &store.path,
-            r#"{"github":{"hosts":{"github.com":{"enabled":false,"account":"octocat"},"github.example.com":{}}}}"#,
-        )
-        .unwrap();
+        let f = TempStore::new("hosts");
+        f.write(br#"{"github":{"hosts":{"github.com":{"enabled":false,"account":"octocat"},"github.example.com":{}}}}"#);
 
-        let loaded = store.try_load().unwrap();
+        let loaded = f.store.try_load().unwrap();
         let hosts = &loaded.source_control.hosts;
         assert_eq!(hosts.len(), 2);
-        assert_eq!(hosts["github.com"].kind, HostKind::Github);
-        assert!(!hosts["github.com"].enabled);
+        assert_eq!(
+            (hosts["github.com"].kind, hosts["github.com"].enabled),
+            (HostKind::Github, false)
+        );
         assert_eq!(hosts["github.com"].account.as_deref(), Some("octocat"));
-        assert_eq!(hosts["github.example.com"].kind, HostKind::Github);
-        assert!(hosts["github.example.com"].enabled);
-        store.save(&loaded).unwrap();
-        let saved = fs::read_to_string(&store.path).unwrap();
+        assert_eq!(
+            (
+                hosts["github.example.com"].kind,
+                hosts["github.example.com"].enabled
+            ),
+            (HostKind::Github, true)
+        );
+        f.store.save(&loaded).unwrap();
+        let saved = fs::read_to_string(&f.store.path).unwrap();
         assert!(!saved.contains("\"github\":"), "{saved}");
-        assert_eq!(store.try_load().unwrap().source_control.hosts, *hosts);
-        let _ = fs::remove_dir_all(root);
+        assert_eq!(f.store.try_load().unwrap().source_control.hosts, *hosts);
     }
 
     #[test]
     fn secrets_persist_privately_and_clear_only_the_selected_profile() {
-        let root =
-            std::env::temp_dir().join(format!("tcode-settings-secret-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let store = SettingsStore::new(root.clone());
+        let f = TempStore::new("secret");
+        let claude = Settings::builtin_profile_id(ProviderKind::ClaudeCode);
+        let key_of = |profile: &str| {
+            f.store
+                .profile_secrets(profile)
+                .unwrap()
+                .get("ANTHROPIC_API_KEY")
+                .cloned()
+        };
 
         let mut settings = Settings::default();
         settings.provider_mut(ProviderKind::ClaudeCode).env = vec![EnvVar {
             name: "ANTHROPIC_API_KEY".into(),
-            // Sensitive rows carry no value in settings.json.
             value: String::new(),
             sensitive: true,
         }];
-        store.save(&settings).unwrap();
-        store
-            .set_profile_secret(
-                Settings::builtin_profile_id(ProviderKind::ClaudeCode),
-                "ANTHROPIC_API_KEY",
-                Some("sk-live"),
-            )
+        f.store.save(&settings).unwrap();
+        f.store
+            .set_profile_secret(claude, "ANTHROPIC_API_KEY", Some("sk-live"))
             .unwrap();
 
-        // settings.json never contains the secret; the reloaded row keeps its
-        // name + sensitive flag and an empty value (nothing to echo back).
-        let raw = fs::read_to_string(&store.path).unwrap();
-        assert!(!raw.contains("sk-live"));
-        let loaded = store.try_load().unwrap();
-        let env = loaded.provider(ProviderKind::ClaudeCode).env;
-        assert_eq!(env.len(), 1);
-        assert_eq!(env[0].name, "ANTHROPIC_API_KEY");
-        assert!(env[0].sensitive);
-        assert!(env[0].value.is_empty());
-
-        // The value is only reachable through the secrets store, which is 0600.
-        let secrets = store.profile_secrets("claude").unwrap();
-        assert_eq!(
-            secrets.get("ANTHROPIC_API_KEY").map(String::as_str),
-            Some("sk-live")
+        assert!(
+            !fs::read_to_string(&f.store.path)
+                .unwrap()
+                .contains("sk-live")
         );
-        assert!(store.profile_secrets("codex").unwrap().is_empty());
+        let env = f
+            .store
+            .try_load()
+            .unwrap()
+            .provider(ProviderKind::ClaudeCode)
+            .env;
+        assert_eq!(env.len(), 1);
+        assert_eq!(
+            (
+                env[0].name.as_str(),
+                env[0].sensitive,
+                env[0].value.is_empty()
+            ),
+            ("ANTHROPIC_API_KEY", true, true)
+        );
+        assert_eq!(key_of("claude").as_deref(), Some("sk-live"));
+        assert!(f.store.profile_secrets("codex").unwrap().is_empty());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = fs::metadata(&store.secrets_path)
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(&f.store.secrets_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
         }
 
-        // Clearing removes the entry (and the now-empty provider bucket).
-        store
-            .set_profile_secret(
-                Settings::builtin_profile_id(ProviderKind::ClaudeCode),
-                "ANTHROPIC_API_KEY",
-                None,
-            )
+        f.store
+            .set_profile_secret(claude, "ANTHROPIC_API_KEY", None)
             .unwrap();
-        assert!(store.profile_secrets("claude").unwrap().is_empty());
-        // A user profile "klaude-kode" stores its own key, isolated from the
-        // built-in "claude" profile.
-        store
+        assert!(f.store.profile_secrets("claude").unwrap().is_empty());
+        f.store
             .set_profile_secret("klaude-kode", "ANTHROPIC_API_KEY", Some("sk-kimi-xyz"))
             .unwrap();
-        store
-            .set_profile_secret(
-                Settings::builtin_profile_id(ProviderKind::ClaudeCode),
-                "ANTHROPIC_API_KEY",
-                Some("sk-official"),
-            )
+        f.store
+            .set_profile_secret(claude, "ANTHROPIC_API_KEY", Some("sk-official"))
             .unwrap();
+        assert_eq!(key_of("klaude-kode").as_deref(), Some("sk-kimi-xyz"));
+        assert_eq!(key_of("claude").as_deref(), Some("sk-official"));
 
-        assert_eq!(
-            store
-                .profile_secrets("klaude-kode")
-                .unwrap()
-                .get("ANTHROPIC_API_KEY")
-                .map(String::as_str),
-            Some("sk-kimi-xyz")
-        );
-        // The built-in Claude profile keeps its `claude` bucket.
-        assert_eq!(
-            store
-                .profile_secrets("claude")
-                .unwrap()
-                .get("ANTHROPIC_API_KEY")
-                .map(String::as_str),
-            Some("sk-official")
-        );
-
-        // Deleting a profile drops only its bucket.
-        store.clear_profile_secrets("klaude-kode").unwrap();
-        assert!(store.profile_secrets("klaude-kode").unwrap().is_empty());
-        assert_eq!(
-            store
-                .profile_secrets("claude")
-                .unwrap()
-                .get("ANTHROPIC_API_KEY")
-                .map(String::as_str),
-            Some("sk-official")
-        );
-        let _ = fs::remove_dir_all(root);
+        f.store.clear_profile_secrets("klaude-kode").unwrap();
+        assert!(f.store.profile_secrets("klaude-kode").unwrap().is_empty());
+        assert_eq!(key_of("claude").as_deref(), Some("sk-official"));
     }
 }

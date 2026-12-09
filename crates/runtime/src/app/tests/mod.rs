@@ -1,18 +1,14 @@
 use super::test_support::*;
-
 use super::*;
-
 use super::{active_session::*, events::*, orchestrate::*, providers::*};
 
+use agent::test_support::{ev, item};
 use tcode_core::notice::CHILD_REPORT_REMINDER;
-
 use tcode_core::project::ChildExpectation;
-
 use tcode_core::settings::{SettingsPatch, ThemeMode};
-
+use tcode_core::test_support::stored;
 use tcode_protocol::{BackgroundTaskStatus, Command, CommandResponse, HostMessage, Subscription};
 
-/// What crosses the wire for `thread`'s index entry from now on, in order.
 fn published_activity(
     cx: &mut TestAppContext,
     thread: &str,
@@ -31,39 +27,25 @@ fn published_activity(
         .collect()
 }
 
-/// Whether the client holds a record of `id`'s log that `matches`.
 fn has_record(view: &ClientView, id: &str, matches: impl Fn(&AgentEvent) -> bool) -> bool {
     view.records(id).iter().any(|record| matches(&record.event))
 }
 
 fn turn_completed(turn_id: &str, status: TurnStatus) -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: turn_id.into(),
-        status,
-        usage: None,
-    }
+    ev::turn_end(turn_id, status)
 }
 
 fn is_turn_end(event: &AgentEvent) -> bool {
     matches!(event, AgentEvent::TurnCompleted { .. })
 }
 
-/// How the mirror's single turn ends: the Subagent item reaching a terminal
-/// status, or the parent process closing while it is still running. A parent
-/// `TurnCompleted` is never an ending — a background subagent outlives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MirrorEnd {
     SubagentCompleted,
-    /// Parent turn completes first (background subagent), then a child item
-    /// arrives, then the Subagent item completes.
     ParentTurnThenSubagentCompleted,
     SessionClosed,
 }
 
-/// A lead's provider runs a subagent of its own: its mirror holds one turn,
-/// from the spawn to its end, however the mirror leaves and comes back into
-/// the host's memory, whatever arrives after the end, and whether the lead's
-/// own turn ends first.
 fn assert_native_mirror_turn_lifecycle(
     cx: &mut TestAppContext,
     state: &TestEntity,
@@ -88,9 +70,6 @@ fn assert_native_mirror_turn_lifecycle(
     let mirror_id = mirror_of(cx.seen()).unwrap();
     for i in 0..3 {
         if evict && i == 1 {
-            // The user looked at the subagent's thread and went on to
-            // others; the host lets it go from memory once more recent ones
-            // are left too.
             state.open(cx, &mirror_id);
             cx.run_until_seen(|view| view.timeline(&mirror_id).entries.len() == 1);
             cx.clock.advance(Duration::from_secs(1));
@@ -174,8 +153,6 @@ fn assert_native_mirror_turn_lifecycle(
     state.leave(cx, &mirror_id);
 }
 
-/// Threads only the user visits, enough of them that leaving them all lets
-/// a thread left before them go from the host's memory.
 const NATIVE_MIRROR_FILLERS: [&str; MAX_IDLE_REPLAY_RESIDENTS] =
     ["visited-1", "visited-2", "visited-3", "visited-4"];
 
@@ -184,34 +161,19 @@ fn native_mirror_parent(evict: bool, late: bool, end: MirrorEnd) -> String {
 }
 
 fn native_mirror_parent_item(status: ItemStatus) -> AgentEvent {
-    let item = ThreadItem {
-        id: "spawn-1".into(),
-        parent_item_id: None,
-        content: ItemContent::Subagent {
-            agent_type: "explorer".into(),
-            description: "Inspect routing".into(),
-            status,
-            summary: None,
-            model: None,
-            effort: None,
-        },
-    };
+    let it = item::subagent("spawn-1", None, "explorer", "Inspect routing", status);
     if status == ItemStatus::InProgress {
-        AgentEvent::ItemStarted(item)
+        ev::started(it)
     } else {
-        AgentEvent::ItemCompleted(item)
+        ev::completed(it)
     }
 }
 
 fn native_mirror_child_item(i: usize) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: format!("child-{i}"),
-        parent_item_id: Some("spawn-1".into()),
-        content: ItemContent::AssistantMessage {
-            text: format!("answer {i}"),
-            summarized: false,
-        },
-    })
+    ev::completed(item::with_parent(
+        item::assistant(&format!("child-{i}"), &format!("answer {i}")),
+        "spawn-1",
+    ))
 }
 
 fn subagent_item(
@@ -221,24 +183,9 @@ fn subagent_item(
     description: &str,
     status: ItemStatus,
 ) -> ThreadItem {
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: parent_item_id.map(str::to_owned),
-        content: ItemContent::Subagent {
-            agent_type: agent_type.into(),
-            description: description.into(),
-            status,
-            summary: None,
-            model: None,
-            effort: None,
-        },
-    }
+    item::subagent(id, parent_item_id, agent_type, description, status)
 }
 
-/// A lead whose turn runs, and the subagents it sent their brief to through
-/// `tcode_control`, each running the turn that brief opened and shown on the
-/// client. Every thread was stored before the host started, the subagents
-/// under the lead, each working in a directory of its own.
 struct Fleet {
     state: TestEntity,
     providers: Providers,
@@ -298,7 +245,6 @@ impl Fleet {
         &self.children[id]
     }
 
-    /// The lead sends `children` `text` after their running turn.
     fn dispatch(
         &self,
         cx: &mut TestAppContext,
@@ -314,8 +260,6 @@ impl Fleet {
             .unwrap()
     }
 
-    /// What the lead is told of its subagents, steered into its running
-    /// turn, until the host has taken everything `children` said so far.
     fn callbacks(&self, cx: &mut TestAppContext, children: &[&str]) -> Vec<String> {
         for child in children {
             self.child(child).fence(cx, child);
@@ -329,34 +273,49 @@ impl Fleet {
             .collect()
     }
 
-    /// The subagent's report as the index gives it.
     fn report(&self, cx: &TestAppContext, child: &str) -> tcode_core::settlement::AgentReport {
         cx.seen().activity(child).unwrap().agent.unwrap().report
     }
 }
 
-/// The child's `report_result` call as its transcript records it.
 fn report_result_event(id: &str, text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::ToolCall {
-            image_reads: Vec::new(),
-            name: "mcp__tcode_control__report_result".into(),
-            input: serde_json::json!({ "text": text }),
-            output: Some("{\"ok\":true}".into()),
-            status: ItemStatus::Completed,
-            family: None,
-        },
-    })
+    ev::completed(item::tool(
+        id,
+        "mcp__tcode_control__report_result",
+        serde_json::json!({ "text": text }),
+        Some("{\"ok\":true}"),
+        ItemStatus::Completed,
+    ))
 }
 
 fn completed_turn(turn_id: &str) -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: turn_id.into(),
-        status: TurnStatus::Completed,
-        usage: None,
-    }
+    ev::turn_done(turn_id)
+}
+
+fn played_thread(
+    cx: &mut TestAppContext,
+    name: &str,
+    id: &str,
+    provider: ProviderKind,
+) -> (TestStore, TestEntity, Providers, Played) {
+    let store = TestStore::new(name);
+    stored_thread(&store, id, provider, &store.root().join("thread"), |_| {});
+    let (state, providers) = played_host(cx, &store);
+    let played = first_turn(&state, cx, &providers, id, 0);
+    (store, state, providers, played)
+}
+
+fn set_option(
+    state: &TestEntity,
+    cx: &mut TestAppContext,
+    session_id: &str,
+    id: &str,
+    value: serde_json::Value,
+) {
+    state.cmd_ok(
+        cx,
+        tcode_protocol::test_support::cmd::set_option(session_id, id, Some(value)),
+    );
 }
 
 const HANDED: &str = "handed-over";
@@ -365,7 +324,6 @@ fn native(session: &str) -> agent::ResumeCursor {
     agent::ResumeCursor(serde_json::json!({ "session_id": session }))
 }
 
-/// The option the thread had chosen while it ran in Codex.
 fn codex_effort() -> agent::OptionSelection {
     agent::OptionSelection {
         id: "effort".into(),
@@ -373,9 +331,6 @@ fn codex_effort() -> agent::OptionSelection {
     }
 }
 
-/// A thread that ran two turns in Codex with that option and was handed to Claude Code, which
-/// ran a third: each harness reported its session and a restore point per
-/// prompt, as it does.
 fn handed_over(cx: &mut TestAppContext, test_store: &TestStore) -> (TestEntity, Providers) {
     stored_thread(
         test_store,
@@ -422,26 +377,22 @@ fn handed_over(cx: &mut TestAppContext, test_store: &TestStore) -> (TestEntity, 
     state.send(cx, HANDED, "second");
     turn(cx, &codex, "codex-2");
     state
-        .command(
+        .set_model(
             cx,
-            Command::SetActiveModel {
-                session_id: HANDED.into(),
-                provider: ProviderKind::ClaudeCode,
-                model: Some("claude-opus-5-5".into()),
-                profile_id: None,
-            },
+            HANDED,
+            ProviderKind::ClaudeCode,
+            Some("claude-opus-5-5"),
+            None,
         )
         .unwrap();
-    state
-        .command(
-            cx,
-            Command::ConfirmRelayAndSend {
-                session_id: HANDED.into(),
-                text: "third".into(),
-                attachment_paths: Vec::new(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::ConfirmRelayAndSend {
+            session_id: HANDED.into(),
+            text: "third".into(),
+            attachment_paths: Vec::new(),
+        },
+    );
     let claude = providers.started(cx, 1);
     assert_eq!(claude.provider, ProviderKind::ClaudeCode);
     started(&claude, "claude-native");
@@ -460,7 +411,6 @@ fn rewind_handed(state: &TestEntity, cx: &mut TestAppContext, turn: usize) {
     state.command(cx, command).unwrap();
 }
 
-/// The harness and model the thread is on, as its status says.
 fn backend(cx: &TestAppContext) -> (ProviderKind, Option<String>) {
     let status = cx.seen().status(HANDED);
     (status.provider, status.requested_model.clone())
@@ -474,127 +424,18 @@ fn has_relay(cx: &TestAppContext) -> bool {
         .any(|entry| matches!(entry.content, EntryContent::ProviderRelay { .. }))
 }
 
-/// One provider process a test launched: the options it started with, and its command and
-/// event channels.
-type Launch = (
-    SessionOptions,
-    smol::channel::Receiver<SessionCommand>,
-    smol::channel::Sender<AgentEvent>,
-);
-
-type Launches = Arc<std::sync::Mutex<Vec<Launch>>>;
-
-/// A launcher that records every start and gives each its own channels.
-fn recording_launcher() -> (ProviderLauncher, Launches) {
-    let launches = Arc::new(std::sync::Mutex::new(Vec::<Launch>::new()));
-    let recorded = launches.clone();
-    let launcher = ProviderLauncher(Arc::new(move |provider, options: SessionOptions| {
-        let (commands, command_rx) = smol::channel::unbounded();
-        let (event_tx, events) = smol::channel::unbounded();
-        recorded
-            .lock()
-            .unwrap()
-            .push((options, command_rx, event_tx));
-        Box::pin(async move {
-            Ok(SessionHandle {
-                provider,
-                commands,
-                events,
-                started_anew: false,
-            })
-        })
-    }));
-    (launcher, launches)
-}
-
-/// Run `command` through the pipe as a client would, and return its acknowledgement.
-fn acked(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    command: Command,
-) -> Result<CommandResponse, tcode_protocol::ProtocolError> {
-    through_pipe(
-        state,
-        cx,
-        id,
-        tcode_protocol::ClientPayload::Command(command),
-    )
-    .into_iter()
-    .find_map(|message| match message {
-        HostMessage::Ack { id: acked, result } if acked == id => Some(result),
-        _ => None,
-    })
-    .unwrap()
-}
-
-/// Wait for the provider of `launch` to be sent a turn, answering the usage reads before it
-/// as [`next_command`] does; the turn's delivery id, text and the channel its events go back
-/// on.
-fn next_turn(
-    cx: &mut TestAppContext,
-    launches: &Launches,
-    launch: usize,
-) -> (u64, String, smol::channel::Sender<AgentEvent>) {
-    loop {
-        cx.run_until(|_| {
-            launches
-                .lock()
-                .unwrap()
-                .get(launch)
-                .is_some_and(|launch| !launch.1.is_empty())
-        });
-        let launches = launches.lock().unwrap();
-        let (_, commands, events) = &launches[launch];
-        match next_command(commands) {
-            Ok(SessionCommand::SendTurn {
-                delivery_id, text, ..
-            }) => return (delivery_id, text, events.clone()),
-            Err(smol::channel::TryRecvError::Empty) => {}
-            other => panic!("expected SendTurn, got {other:?}"),
-        }
-    }
-}
-
-/// The next command the provider of `launch` is sent that is not a turn.
-fn next_worktree_answer(
-    cx: &mut TestAppContext,
-    launches: &Launches,
-    launch: usize,
-) -> (String, agent::WorktreeAnswer) {
-    loop {
-        cx.run_until(|_| !launches.lock().unwrap()[launch].1.is_empty());
-        match next_command(&launches.lock().unwrap()[launch].1) {
-            Ok(SessionCommand::RespondWorktree { request_id, answer }) => {
-                return (request_id, answer);
-            }
-            Err(smol::channel::TryRecvError::Empty) => {}
-            other => panic!("expected RespondWorktree, got {other:?}"),
-        }
-    }
-}
-
-/// Two Claude accounts, each signed in through its own config directory, an
-/// Anthropic-compatible endpoint profile, and a thread whose first turn ran on the built-in
-/// account under the native session `native-1`.
 struct AccountSwitch {
     _store: TestStore,
     state: TestEntity,
-    launches: Launches,
+    providers: Providers,
     session_id: String,
     default_home: PathBuf,
     work_home: PathBuf,
 }
 
-/// The project directory the CLI keeps the thread's sessions under: its own encoding of the
-/// working directory, which Tcode reuses rather than derives.
 const CLI_PROJECT_DIR: &str = "-tmp-release-project-3f2a";
 
 impl AccountSwitch {
-    /// With `on_disk`, the built-in account's home holds the session as the CLI writes it:
-    /// the transcript, the subagent transcripts and stored tool results beside it, its file
-    /// checkpoints, task list, todo lists, hook environment and the plans of the slug its
-    /// transcript records, next to another session of the same project with its own.
     fn new(cx: &mut TestAppContext, name: &str, on_disk: bool) -> Self {
         let store = TestStore::new(name);
         let cwd = store.root().join("release");
@@ -603,12 +444,10 @@ impl AccountSwitch {
         std::fs::create_dir_all(&cwd).unwrap();
         let project = Project::from_root(cwd.clone());
         store.upsert_project(&project).unwrap();
-        let (launcher, launches) = recording_launcher();
-        // No `claude` runs here: a usage read the scripted provider leaves unanswered
-        // would otherwise start the CLI.
+        let providers = Providers::default();
         let binary = Some(store.root().join("no-claude"));
         let mut host = TestClientState::new((*store).clone());
-        host.set_provider_launcher(launcher);
+        host.set_provider_launcher(providers.launcher());
         let builtin = host.settings.provider_mut(ProviderKind::ClaudeCode);
         builtin.home_path = Some(default_home.clone());
         builtin.binary_path = binary.clone();
@@ -640,81 +479,80 @@ impl AccountSwitch {
         }
         let state = cx.new_entity(host);
 
-        let Ok(CommandResponse::SessionId(Some(session_id))) = acked(
-            &state,
-            cx,
-            1,
-            Command::StartDraft {
-                project_id: project.id.clone(),
-                cwd,
-            },
-        ) else {
-            panic!("draft not started");
-        };
+        let session_id = extract!(
+            state.cmd_ok(
+                cx,
+                Command::StartDraft {
+                    project_id: project.id.clone(),
+                    cwd,
+                },
+            ),
+            CommandResponse::SessionId(Some(session_id)) => session_id
+        );
         let switch = Self {
             _store: store,
             state,
-            launches,
+            providers,
             session_id,
             default_home,
             work_home,
         };
-        switch.select(cx, 2, None).unwrap();
-        switch.send(cx, 3, "plan the release").unwrap();
-        let (delivery_id, _, events) = next_turn(cx, &switch.launches, 0);
+        switch.select(cx, None).unwrap();
+        switch.send(cx, "plan the release").unwrap();
+        let p0 = switch.providers.started(cx, 0);
+        let (delivery_id, _) = p0.next_turn(cx);
         if on_disk {
-            let project = Path::new("projects").join(CLI_PROJECT_DIR);
-            for (path, content) in [
-                (
-                    project.join("native-1.jsonl"),
-                    "{\"turn\":1}\n{\"turn\":1,\"slug\":\"quiet-release-plan\"}\n",
-                ),
-                (
-                    project.join("native-1/subagents/agent-a.jsonl"),
-                    "{\"agent\":\"a\"}\n",
-                ),
-                (project.join("native-1/subagents/agent-a.meta.json"), "{}"),
-                (
-                    project.join("native-1/tool-results/toolu_1.txt"),
-                    "release notes",
-                ),
-                (
-                    project.join("other-session.jsonl"),
-                    "{\"other\":true,\"slug\":\"other-plan\"}\n",
-                ),
-                ("file-history/native-1/9c1e@v1".into(), "before"),
-                ("tasks/native-1/1.json".into(), "{\"subject\":\"Tag v1\"}"),
-                (
-                    "session-env/native-1/sessionstart-hook-0.sh".into(),
-                    "export STAGE=release\n",
-                ),
-                ("todos/native-1-agent-native-1.json".into(), "[]"),
-                ("todos/native-1-agent-a.json".into(), "[]"),
-                ("plans/quiet-release-plan.md".into(), "# Release"),
-                ("plans/quiet-release-plan-agent-a.md".into(), "# Notes"),
-                ("tasks/other-session/1.json".into(), "{}"),
-                ("todos/other-session-agent-other-session.json".into(), "[]"),
-                ("plans/other-plan.md".into(), "# Other"),
-            ] {
-                let path = switch.default_home.join(path);
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                std::fs::write(path, content).unwrap();
-            }
+            let p = CLI_PROJECT_DIR;
+            write_files(
+                &switch.default_home,
+                &[
+                    (
+                        &format!("projects/{p}/native-1.jsonl"),
+                        "{\"turn\":1}\n{\"turn\":1,\"slug\":\"quiet-release-plan\"}\n",
+                    ),
+                    (
+                        &format!("projects/{p}/native-1/subagents/agent-a.jsonl"),
+                        "{\"agent\":\"a\"}\n",
+                    ),
+                    (
+                        &format!("projects/{p}/native-1/subagents/agent-a.meta.json"),
+                        "{}",
+                    ),
+                    (
+                        &format!("projects/{p}/native-1/tool-results/toolu_1.txt"),
+                        "release notes",
+                    ),
+                    (
+                        &format!("projects/{p}/other-session.jsonl"),
+                        "{\"other\":true,\"slug\":\"other-plan\"}\n",
+                    ),
+                    ("file-history/native-1/9c1e@v1", "before"),
+                    ("tasks/native-1/1.json", "{\"subject\":\"Tag v1\"}"),
+                    (
+                        "session-env/native-1/sessionstart-hook-0.sh",
+                        "export STAGE=release\n",
+                    ),
+                    ("todos/native-1-agent-native-1.json", "[]"),
+                    ("todos/native-1-agent-a.json", "[]"),
+                    ("plans/quiet-release-plan.md", "# Release"),
+                    ("plans/quiet-release-plan-agent-a.md", "# Notes"),
+                    ("tasks/other-session/1.json", "{}"),
+                    ("todos/other-session-agent-other-session.json", "[]"),
+                    ("plans/other-plan.md", "# Other"),
+                ],
+            );
         }
-        switch.run_turn(cx, &events, delivery_id, "Tag v1 on Friday.");
+        switch.run_turn(cx, &p0, delivery_id, "Tag v1 on Friday.");
         switch
     }
 
     fn select(
         &self,
         cx: &mut TestAppContext,
-        id: u64,
         profile_id: Option<&str>,
     ) -> Result<CommandResponse, tcode_protocol::ProtocolError> {
-        acked(
-            &self.state,
+        self.state.command(
             cx,
-            id,
             Command::SetActiveModel {
                 session_id: self.session_id.clone(),
                 provider: ProviderKind::ClaudeCode,
@@ -727,55 +565,27 @@ impl AccountSwitch {
     fn send(
         &self,
         cx: &mut TestAppContext,
-        id: u64,
         text: &str,
     ) -> Result<CommandResponse, tcode_protocol::ProtocolError> {
-        acked(
-            &self.state,
+        self.state.command(
             cx,
-            id,
-            Command::SendTurn {
-                session_id: self.session_id.clone(),
-                text: text.into(),
-                attachment_paths: Vec::new(),
-            },
+            tcode_protocol::test_support::cmd::send(&self.session_id, text),
         )
     }
 
-    /// Answer the turn the provider was sent, as Claude Code does on `native-1`.
-    fn run_turn(
-        &self,
-        cx: &mut TestAppContext,
-        events: &smol::channel::Sender<AgentEvent>,
-        delivery_id: u64,
-        answer: &str,
-    ) {
-        for event in [
+    fn run_turn(&self, cx: &mut TestAppContext, provider: &Played, delivery_id: u64, answer: &str) {
+        let turn_id = format!("turn-{delivery_id}");
+        provider.play([
             AgentEvent::SessionStarted {
                 provider_session_id: "native-1".into(),
                 resume: agent::ResumeCursor(serde_json::json!({ "session_id": "native-1" })),
                 model: None,
             },
             AgentEvent::TurnAccepted { delivery_id },
-            AgentEvent::TurnStarted {
-                turn_id: format!("turn-{delivery_id}"),
-            },
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: format!("assistant-{delivery_id}"),
-                parent_item_id: None,
-                content: ItemContent::AssistantMessage {
-                    text: answer.into(),
-                    summarized: false,
-                },
-            }),
-            AgentEvent::TurnCompleted {
-                turn_id: format!("turn-{delivery_id}"),
-                status: TurnStatus::Completed,
-                usage: None,
-            },
-        ] {
-            events.try_send(event).unwrap();
-        }
+            ev::turn_started(&turn_id),
+            ev::assistant(&format!("assistant-{delivery_id}"), answer),
+            ev::turn_done(&turn_id),
+        ]);
         let session_id = self.session_id.clone();
         cx.run_until(|state| {
             state
@@ -784,11 +594,13 @@ impl AccountSwitch {
         });
     }
 
-    /// The config directory and resume cursor launch `launch` started with.
-    fn launched(&self, launch: usize) -> (Option<PathBuf>, Option<agent::ResumeCursor>) {
-        let launches = self.launches.lock().unwrap();
-        let options = &launches[launch].0;
-        (options.launch_env.home.clone(), options.resume.clone())
+    fn launched(
+        &self,
+        cx: &mut TestAppContext,
+        launch: usize,
+    ) -> (Option<PathBuf>, Option<agent::ResumeCursor>) {
+        let opts = self.providers.started(cx, launch).options;
+        (opts.launch_env.home, opts.resume)
     }
 
     fn relays(&self) -> Vec<Option<String>> {
@@ -809,14 +621,9 @@ impl AccountSwitch {
 }
 
 fn native_session() -> Option<agent::ResumeCursor> {
-    Some(agent::ResumeCursor(
-        serde_json::json!({ "session_id": "native-1" }),
-    ))
+    Some(native("native-1"))
 }
 
-/// A Claude Code thread whose harness runs `live` and whose turn has ended,
-/// with `background` pieces of work going on, the user then choosing
-/// `chosen` for its next message.
 fn settings_scene(
     cx: &mut TestAppContext,
     store: &SessionStore,
@@ -841,76 +648,21 @@ fn settings_scene(
     ]);
     cx.run_until_seen(|view| view.status(id).running_turn.is_none());
     state
-        .command(
-            cx,
-            Command::SetActiveModel {
-                session_id: id.into(),
-                provider: ProviderKind::ClaudeCode,
-                model: Some(chosen.into()),
-                profile_id: None,
-            },
-        )
+        .set_model(cx, id, ProviderKind::ClaudeCode, Some(chosen), None)
         .unwrap();
     (state, providers, provider)
 }
 
-/// Whether a lead's agents hold it: one still runs, or a dispatched one
-/// finished and awaits its settle.
 fn children_hold(activity: &tcode_protocol::SessionActivity) -> bool {
     activity.background.agents > 0 || activity.unsettled > 0
 }
 
-/// A stored thread whose working directory exists, so a terminal can start in
-/// it.
 fn stored_terminal_thread(store: &SessionStore) -> String {
     let cwd = store.root().join("project");
     std::fs::create_dir_all(&cwd).unwrap();
     let meta = SessionMeta::new(ProviderKind::Codex, cwd, None);
     store.upsert_meta(&meta).unwrap();
     meta.id
-}
-
-fn session_status_topic(session_id: &str) -> Subscription {
-    Subscription {
-        known_index: None,
-        topic: Topic::SessionStatus {
-            session_id: session_id.to_owned(),
-        },
-        after: None,
-    }
-}
-
-/// Show the conversation on a client's screen, as client message `id`, and
-/// return the status the host answered with.
-fn load_conversation(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    session_id: &str,
-) -> SessionStatus {
-    state.deliver(
-        cx,
-        id,
-        tcode_protocol::ClientPayload::Subscribe(session_status_topic(session_id)),
-    );
-    cx.run_until_sent(|message| match message {
-        HostMessage::Event(EventEnvelope {
-            request_id: Some(reply),
-            event: ServerEvent::SessionStatusReplaced(status),
-            ..
-        }) if *reply == id => Some(status.as_ref().clone()),
-        _ => None,
-    })
-    .0
-}
-
-fn leave_conversation(state: &TestEntity, cx: &mut TestAppContext, id: u64, session_id: &str) {
-    state.deliver(
-        cx,
-        id,
-        tcode_protocol::ClientPayload::Unsubscribe(session_status_topic(session_id)),
-    );
-    cx.run_until_parked();
 }
 
 fn open_terminal_drawer(state: &TestEntity, cx: &mut TestAppContext, id: u64, session_id: &str) {
@@ -943,17 +695,9 @@ fn assert_drawer_closed_without_terminals(state: &TestEntity, status: &SessionSt
 }
 
 fn persisted_assistant_event(text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: format!("item-{text}"),
-        parent_item_id: None,
-        content: ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        },
-    })
+    ev::assistant(&format!("item-{text}"), text)
 }
 
-/// A repository at `root` on `main` with one commit of `tracked.txt`.
 fn init_git_repo(root: &Path) {
     std::fs::create_dir_all(root).unwrap();
     run_git(root, &["init", "-b", "main"]).unwrap();
@@ -970,72 +714,49 @@ fn init_git_repo(root: &Path) {
     run_git(root, &["commit", "-m", "initial"]).unwrap();
 }
 
-/// Persist `turns` streamed turns for `id` and return the records as the
-/// store replays them.
+fn streamed_turn_events(turns: u64) -> Vec<(u64, AgentEvent)> {
+    (0..turns)
+        .flat_map(|turn| {
+            let mut events = vec![
+                ev::user(&format!("user-{turn}"), &format!("question {turn}")),
+                ev::turn_started(&format!("turn-{turn}")),
+            ];
+            events.extend(
+                (0..300).map(|_| {
+                    ev::delta("pi-assistant-0:0", agent::DeltaKind::AssistantText, "word ")
+                }),
+            );
+            events.push(ev::turn_done(&format!("turn-{turn}")));
+            events
+                .into_iter()
+                .enumerate()
+                .map(move |(offset, event)| (turn * 1000 + offset as u64, event))
+        })
+        .collect()
+}
+
 fn persist_streamed_turns(store: &SessionStore, id: &str, turns: u64) -> Vec<StoredEvent> {
-    for turn in 0..turns {
-        let mut events = vec![
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: format!("user-{turn}"),
-                parent_item_id: None,
-                content: ItemContent::UserMessage {
-                    text: format!("question {turn}"),
-                    attachments: Vec::new(),
-                },
-            }),
-            AgentEvent::TurnStarted {
-                turn_id: format!("turn-{turn}"),
-            },
-        ];
-        events.extend((0..300).map(|_| AgentEvent::Delta {
-            item_id: "pi-assistant-0:0".into(),
-            kind: agent::DeltaKind::AssistantText,
-            text: "word ".into(),
-        }));
-        events.push(AgentEvent::TurnCompleted {
-            turn_id: format!("turn-{turn}"),
-            status: TurnStatus::Completed,
-            usage: None,
-        });
-        let appends: Vec<_> = events
-            .iter()
-            .enumerate()
-            .map(|(offset, event)| {
-                tcode_services::store::Mutation::append_event(
-                    id,
-                    turn * 1000 + offset as u64,
-                    event,
-                )
-                .unwrap()
-            })
-            .collect();
-        store.apply(&appends).unwrap();
-    }
+    let appends: Vec<_> = streamed_turn_events(turns)
+        .into_iter()
+        .map(|(ts, event)| tcode_services::store::Mutation::append_event(id, ts, &event).unwrap())
+        .collect();
+    store.apply(&appends).unwrap();
     store.read_events(id).unwrap()
 }
 
 fn tool_call(id: &str, output: String) -> StoredEvent {
-    StoredEvent {
-        origin: None,
-        author: None,
-        ts: Some(1),
-        event: AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content: ItemContent::ToolCall {
-                image_reads: Vec::new(),
-                name: "screenshot".into(),
-                input: serde_json::json!({}),
-                output: Some(output),
-                status: ItemStatus::Completed,
-                family: None,
-            },
-        }),
-        elided: None,
-    }
+    stored(
+        1,
+        ev::completed(item::tool(
+            id,
+            "screenshot",
+            serde_json::json!({}),
+            Some(&output),
+            ItemStatus::Completed,
+        )),
+    )
 }
 
-/// A stored turn-changes snapshot: the whole diff of `turn` so far.
 fn stored_snapshot(ts: u64, turn: &str, diff: &str) -> String {
     format!(
         "{{\"ts\":{ts},\"event\":{{\"type\":\"turn_changes_updated\",\"turn_id\":\"{turn}\",\
@@ -1045,7 +766,6 @@ fn stored_snapshot(ts: u64, turn: &str, diff: &str) -> String {
     )
 }
 
-/// A log as a read of densely numbered rows would load it.
 fn session_log(records: impl IntoIterator<Item = StoredEvent>) -> SessionLog {
     let records: Vec<_> = records.into_iter().collect();
     let rows = (0..records.len() as u64).collect();
@@ -1056,7 +776,6 @@ fn session_log(records: impl IntoIterator<Item = StoredEvent>) -> SessionLog {
     })
 }
 
-/// The reply a subscription to a session whose log is resident gets.
 fn events_reply(state: &AppState, subscription: &Subscription) -> EventEnvelope {
     let Topic::SessionEvents { session_id } = &subscription.topic else {
         panic!("a subscription to a session's events")
@@ -1068,125 +787,6 @@ fn events_reply(state: &AppState, subscription: &Subscription) -> EventEnvelope 
     }
 }
 
-/// Hand `payload` to the host as client message `id`, without running
-/// anything it queues.
-fn send_to_host(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    payload: tcode_protocol::ClientPayload,
-) {
-    state.deliver(cx, id, payload);
-}
-
-/// Run the host until it answered client message `id` and parked, and
-/// return every message it serialized since the last drain.
-fn answered(cx: &mut TestAppContext, id: u64) -> Vec<HostMessage> {
-    cx.run_until_sent(|message| {
-        matches!(message, HostMessage::Ack { id: reply, .. } | HostMessage::QueryResult { id: reply, .. } if *reply == id)
-            .then_some(())
-    })
-    .1
-}
-
-/// Send `payload` through the host pipe as client message `id`, and return
-/// every message the host serialized since the last drain, once the host
-/// answered it and parked.
-fn through_pipe(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    payload: tcode_protocol::ClientPayload,
-) -> Vec<HostMessage> {
-    send_to_host(state, cx, id, payload);
-    answered(cx, id)
-}
-
-fn subscribe_events(session_id: &str, after: Option<u64>) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Subscribe(Subscription {
-        known_index: None,
-        topic: Topic::SessionEvents {
-            session_id: session_id.into(),
-        },
-        after,
-    })
-}
-
-fn unsubscribe_events(session_id: &str) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Unsubscribe(Subscription {
-        known_index: None,
-        topic: Topic::SessionEvents {
-            session_id: session_id.into(),
-        },
-        after: None,
-    })
-}
-
-fn history_page(session_id: &str, before: u64) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Query(tcode_protocol::Query::SessionHistoryPage {
-        session_id: session_id.into(),
-        before,
-        limit: 200,
-    })
-}
-
-/// A session window as the host sent it.
-#[derive(Debug, Clone, PartialEq)]
-struct Window {
-    from: u64,
-    end: u64,
-    records: Vec<StoredEvent>,
-    total: u64,
-    total_turns: u64,
-}
-
-fn window_of(event: &ServerEvent) -> Option<Window> {
-    match event {
-        ServerEvent::SessionSnapshot {
-            from,
-            end,
-            records,
-            total,
-            total_turns,
-            ..
-        } => Some(Window {
-            from: *from,
-            end: *end,
-            records: records.clone(),
-            total: *total,
-            total_turns: *total_turns,
-        }),
-        _ => None,
-    }
-}
-
-/// The window answering subscription request `id`.
-fn window_reply(messages: &[HostMessage], id: u64) -> Window {
-    messages
-        .iter()
-        .find_map(|message| match message {
-            HostMessage::Event(EventEnvelope {
-                request_id: Some(request),
-                event,
-                ..
-            }) if *request == id => window_of(event),
-            _ => None,
-        })
-        .expect("a window answers the subscription")
-}
-
-fn query_reply(messages: &[HostMessage], id: u64) -> QueryResponse {
-    messages
-        .iter()
-        .find_map(|message| match message {
-            HostMessage::QueryResult { id: reply, result } if *reply == id => {
-                Some(result.clone().expect("query succeeds"))
-            }
-            _ => None,
-        })
-        .expect("the query is answered")
-}
-
 fn open_stored_session(store: &SessionStore, id: &str) -> SessionMeta {
     let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, store.root().clone(), None);
     meta.id = id.into();
@@ -1194,125 +794,58 @@ fn open_stored_session(store: &SessionStore, id: &str) -> SessionMeta {
     meta
 }
 
-fn next_host_event(events: &async_channel::Receiver<EventEnvelope>) -> EventEnvelope {
-    events
-        .recv_blocking()
-        .expect("the host publishes the lifecycle change before it stops")
-}
-
-/// A message sent to a thread whose turn was running when its process went
-/// away, with the host that restarted or on its own while the host ran,
-/// opens a turn of its own that runs from the provider taking it until the
-/// provider ends it, leaving the thread and coming back included; the turn
-/// the gone process left ends as interrupted instead of taking the message
-/// in, and after a restart it ends when its work stopped.
 fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: bool) {
     let test_store = TestStore::new("tcode-gone-mid-turn-test");
-    let cwd = test_store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, cwd, None);
-    meta.id = "thread".into();
-    let work = [
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::ItemStarted(ThreadItem {
-            id: "build".into(),
-            parent_item_id: None,
-            content: ItemContent::CommandExecution {
-                command: "make".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: None,
-                status: ItemStatus::InProgress,
-            },
-        }),
-    ];
-    // The host stopped an hour before the thread was opened again.
+    stored_thread(
+        &test_store,
+        "thread",
+        ProviderKind::ClaudeCode,
+        &test_store.root().join("project"),
+        |_| {},
+    );
+    let build = ev::started(item::cmd("build", "make", ItemStatus::InProgress));
     let stopped = test_clock().host_clock().unix_millis();
-    test_store.upsert_meta(&meta).unwrap();
     if restarted {
-        // A host whose turn was running when it stopped.
         let cx = &mut TestAppContext::default();
         let (state, providers) = played_host(cx, &test_store);
         state.open(cx, "thread");
         state.send(cx, "thread", "Do the task");
-        let provider = providers.started(cx, 0);
-        provider.start_turn(cx, "turn-1");
-        provider.play([work[1].clone()]);
-        provider.fence(cx, "thread");
+        let p = providers.started(cx, 0);
+        p.start_turn(cx, "turn-1");
+        p.play([build.clone()]);
+        p.fence(cx, "thread");
         assert_eq!(cx.now_millis(), stopped);
     }
-    let scripted = scripted_provider(ProviderKind::ClaudeCode);
-    let commands = scripted.commands.clone();
     let mut cx = TestAppContext::default();
     cx.clock.advance(Duration::from_secs(3_600));
-    let state = cx.new_entity({
-        let mut state = TestClientState::new((*test_store).clone());
-        state.set_provider_launcher(scripted.launcher);
-        state
-    });
-    state.update(&mut cx, |state, cx| state.select_session("thread", cx));
-    // The reader writes once the thread they reopened is on screen, and a
-    // provider's process takes far longer to start than the host takes to
-    // load the thread; the scripted one starts at once.
-    cx.run_until(|state| {
-        !restarted
-            || state
-                .resident("thread")
-                .is_some_and(|session| !session.timeline.turns.is_empty())
-    });
-    // The host runs the turn the message opened once the provider's events,
-    // which reach it off the host, have.
-    let send = |cx: &mut TestAppContext, id, text: &str, turn: usize| {
-        state.dispatch_command(
-            cx,
-            id,
-            Command::SendTurn {
-                session_id: "thread".into(),
-                text: text.into(),
-                attachment_paths: Vec::new(),
-            },
-        );
-        let SessionCommand::SendTurn { delivery_id, .. } = cx.run_until_command(&commands) else {
-            panic!("expected the message to reach the provider")
-        };
-        // What the Claude Code client emits once the message is written.
-        for event in [
-            AgentEvent::TurnAccepted { delivery_id },
-            AgentEvent::TurnStarted {
-                turn_id: "turn-1".into(),
-            },
-        ] {
-            scripted.events.try_send(event).unwrap();
-        }
-        cx.run_until(|state| {
-            state.resident("thread").is_some_and(|session| {
-                session.timeline.turns.get(turn).is_some_and(|turn| {
-                    turn.running && turn.provider_turn_id.as_deref() == Some("turn-1")
+    let (state, providers) = played_host(&mut cx, &test_store);
+    state.open(&mut cx, "thread");
+    let send =
+        |cx: &mut TestAppContext, text: &str, turn: usize, launch: usize| {
+            state.send(cx, "thread", text);
+            let p = providers.started(cx, launch);
+            p.start_turn(cx, "turn-1");
+            cx.run_until(|state| {
+                state.resident("thread").is_some_and(|session| {
+                    session.timeline.turns.get(turn).is_some_and(|t| {
+                        t.running && t.provider_turn_id.as_deref() == Some("turn-1")
+                    })
                 })
-            })
-        });
-    };
+            });
+            p
+        };
     if !restarted {
-        send(&mut cx, 1, "Do the task", 0);
-        for event in [
-            work[1].clone(),
+        let p = send(&mut cx, "Do the task", 0, 0);
+        p.play([
+            build,
             AgentEvent::SessionClosed {
                 reason: Some("claude exited with exit status: 1".into()),
             },
-        ] {
-            scripted.events.try_send(event).unwrap();
-        }
-        cx.run_until(|state| {
-            state
-                .resident("thread")
-                .is_some_and(|session| matches!(session.runtime, Runtime::Idle))
-        });
+        ]);
+        cx.run_until(|s| matches!(s.resident("thread").unwrap().runtime, Runtime::Idle));
     }
-    send(&mut cx, 2, "continue", 1);
+    let p = send(&mut cx, "continue", 1, usize::from(!restarted));
 
-    // The turns a client folds from the log, and the one the host runs.
     let turns = |state: &TestEntity| {
         let log = Timeline::fold_stored(&test_store.read_events("thread").unwrap());
         let opening = |index| {
@@ -1350,18 +883,11 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
             "the abandoned turn ends when its work stopped, not when it was reopened"
         );
     }
-    state.update(&mut cx, |state, cx| state.park_active(cx));
+    state.update(&mut cx, |state, cx| state.host.park_active("thread", cx));
     state.reopen(&mut cx, "thread");
     assert_eq!(turns(&state), running, "coming back ended the turn");
 
-    scripted
-        .events
-        .try_send(AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        })
-        .unwrap();
+    p.play([completed_turn("turn-1")]);
     cx.run_until(|state| {
         state
             .resident("thread")
@@ -1375,6 +901,28 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
             None,
         )
     );
+}
+
+fn write_files(base: &Path, files: &[(&str, &str)]) {
+    for (rel, body) in files {
+        let p = base.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+}
+
+fn connect_mux_link(mux: &tcode_traverse::HostMux) -> tcode_client::HostLink {
+    let conn = mux.attach(
+        tcode_protocol::Principal::Full,
+        tcode_client::attachment::AttachmentPolicy::network(),
+    );
+    let link = tcode_client::HostLink::new(conn.to_host, conn.from_host);
+    smol::spawn({
+        let link = link.clone();
+        async move { link.pump().await }
+    })
+    .detach();
+    link
 }
 
 mod acp_catalog;

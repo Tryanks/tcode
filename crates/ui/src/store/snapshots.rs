@@ -16,7 +16,6 @@ pub struct ComposerActiveModel {
     pub model: Option<String>,
     pub acp_agent_id: Option<String>,
     pub profile_id: Option<String>,
-    /// The collaboration the thread runs under.
     pub collaboration_id: Option<String>,
 }
 
@@ -35,11 +34,9 @@ pub struct ComposerQueue {
     pub messages: Vec<QueuedMessageStatus>,
     pub can_steer: bool,
     pub agent: &'static str,
-    /// Held after a rewind until the user sends the next message.
     pub held: bool,
 }
 
-/// The complete replica-derived state consumed by composer views in one frame.
 #[derive(Clone)]
 pub struct ComposerState {
     pub has_active_session: bool,
@@ -49,7 +46,6 @@ pub struct ComposerState {
     pub provider_commands: Vec<agent::ProviderCommand>,
     pub attachments_dir: Option<PathBuf>,
     pub pending_user_input: Option<PendingUserInput>,
-    /// The harness's own subagent that asks `pending_user_input`.
     pub pending_user_input_asker: Option<tcode_protocol::SubagentAsking>,
     pub active_model: Option<ComposerActiveModel>,
     pub model_pending_restart: bool,
@@ -57,19 +53,14 @@ pub struct ComposerState {
     pub active_option_descriptors: Vec<agent::OptionDescriptor>,
     pub active_option_selections: Vec<agent::OptionSelection>,
     pub requested_option_selections: Vec<agent::OptionSelection>,
-    /// The options whose running value is only what Tcode sent.
     pub unconfirmed_options: Vec<String>,
-    /// The model the session runs, as the host gives it; `active_model`'s
-    /// is the thread's choice.
     pub running_model: Option<String>,
     pub model_unconfirmed: bool,
     pub options_pending_restart: bool,
-
     pub token_usage: Option<agent::TokenUsage>,
     pub goal: Option<agent::Goal>,
     pub goal_control: Option<agent::GoalControl>,
     pub manual_compaction: bool,
-    /// Account rate-limit windows for the profile driving this session.
     pub usage: Option<tcode_core::usage::ProviderUsage>,
     pub provider: Option<agent::ProviderKind>,
     pub queue: Option<ComposerQueue>,
@@ -84,14 +75,10 @@ pub struct ComposerState {
     pub conversation_read_only: bool,
     pub terminal_limit_reached: bool,
     pub terminal_split_available: bool,
-    /// The first approval the composer asks; a plan's is asked on its block.
     pub pending_approval: Option<agent::ApprovalRequest>,
-    /// The harness's own subagent that asks `pending_approval`.
     pub pending_approval_asker: Option<tcode_protocol::SubagentAsking>,
     pub pending_approval_count: usize,
-    /// The plan decision the agent waits on, which a send answers in words.
     pub pending_plan: Option<agent::ApprovalRequest>,
-    /// The policy of the space this composer's workspace is a member of.
     pub space_policy: Option<tcode_protocol::SpacePolicy>,
 }
 
@@ -153,8 +140,6 @@ pub(crate) fn composer_state(
         })
     });
 
-    // The session names its profile explicitly only when it is not on the
-    // provider's built-in one; both resolve into the same usage map.
     let usage = status.and_then(|status| {
         let profile_id = status
             .requested_profile_id
@@ -200,7 +185,6 @@ pub(crate) fn composer_state(
                     .iter()
                     .cloned()
                     .map(|mut descriptor| {
-                        // A harness's own label is shown as it gave it.
                         if !status.harness_option_labels {
                             let (agent::OptionDescriptor::Select { label, .. }
                             | agent::OptionDescriptor::Boolean { label, .. }) = &mut descriptor;
@@ -284,87 +268,20 @@ mod tests {
     use tcode_core::session::Timeline;
 
     fn session_status() -> SessionStatus {
-        SessionStatus {
-            session_id: "session-1".into(),
-            title: "Test".into(),
-            cwd: PathBuf::from("/workspace"),
-            attachments_dir: PathBuf::from("/attachments"),
-            provider: agent::ProviderKind::Codex,
-            requested_model: Some("gpt-test".into()),
-            requested_profile_id: None,
-            collaboration_id: None,
-            acp_agent_id: None,
-            project_id: Some("project-1".into()),
-            queued_messages: Vec::new(),
-            background_tasks: Vec::new(),
-            native_subagents: Vec::new(),
-            review_comment_drafts: Vec::new(),
-            terminals: Vec::new(),
-            active_terminal_id: None,
-            terminal_splits: Vec::new(),
-            terminal_contexts: Vec::new(),
-            terminal_open: false,
-            terminal_height: 240.,
-            delivery_in_flight: None,
-            activity: tcode_protocol::SessionActivity {
-                working: false,
-                turn_running: false,
-                background: Default::default(),
-                unsettled: 0,
-                wakes: Default::default(),
-                waiting_for_approval: false,
-                waiting_for_input: false,
-                asking: Vec::new(),
-                settle_blocked: false,
-                failed: false,
-                unread: false,
-                last_activity_at: None,
-                fork: tcode_protocol::ForkAvailability::Available,
-                agent: None,
-                latest_activity: None,
-            },
-            preparing_turn: false,
-            stopping: false,
-            stopping_since: None,
-            turn_retry: None,
-            goal: None,
-            goal_control: None,
-            manual_compaction: false,
-            background_control: None,
-            harness_option_labels: false,
-            rewind: None,
-            fork_at: None,
-            queue_held: false,
-            checkout_blocked: false,
-            conversation_read_only: false,
-            terminal_limit_reached: false,
-            terminal_split_available: false,
-            usage: None,
-            context_window: None,
-            running_turn: None,
-            pending_approvals: Vec::new(),
-            pending_user_input: None,
-            child_requests: Vec::new(),
-            steering_supported: true,
-            provider_option_descriptors: Vec::new(),
-            provider_option_selections: Vec::new(),
-            provider_option_unconfirmed: Vec::new(),
-            provider_option_requested_selections: Vec::new(),
-            running_model: None,
-            model_unconfirmed: false,
-            provider_commands: Vec::new(),
-            git_branch: Some("main".into()),
-            branches: vec!["main".into()],
-            draft: false,
-            draft_workspace: WorkspaceMode::LocalCheckout,
-            worktree: None,
-            preparing_worktree: false,
-            relay_confirmation: None,
-            model_pending_restart: false,
-            options_pending_restart: false,
-            injected_tools: None,
-            control: None,
-        }
+        let mut status =
+            crate::test_client::session_status("session-1", std::path::Path::new("/workspace"));
+        status.title = "Test".into();
+        status.attachments_dir = PathBuf::from("/attachments");
+        status.provider = agent::ProviderKind::Codex;
+        status.requested_model = Some("gpt-test".into());
+        status.project_id = Some("project-1".into());
+        status.terminal_height = 240.;
+        status.activity.fork = tcode_protocol::ForkAvailability::Available;
+        status.steering_supported = true;
+        status.provider_option_descriptors = Vec::new();
+        status.git_branch = Some("main".into());
+        status.branches = vec!["main".into()];
+        status
     }
 
     #[test]

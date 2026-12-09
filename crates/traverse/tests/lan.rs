@@ -1,64 +1,24 @@
-//! Finding a paired machine again on the LAN: a platform browse stopped with
-//! its resolve, and an explicitly ignored real DNS-SD advertise and browse on
-//! this host's interfaces.
+mod common;
 use std::{
     net::SocketAddr,
-    path::PathBuf,
     time::{Duration, Instant},
 };
 
+use common::{TestDir, silent_mux, start_host as start_named_host};
 use futures_lite::StreamExt as _;
 use iroh::address_lookup::AddressLookup as _;
 use tcode_traverse::{
-    HostConfig, HostMux, TraverseHost,
+    TraverseHost,
     lan::{self, Browse, LanLookup, LanOptions},
 };
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "tcode-lan-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
+fn dir(tag: &str) -> TestDir {
+    TestDir::new("tcode-lan", tag)
 }
 
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A machine whose host answers nothing: the handshake is the transport's.
-fn start_host(
-    dir: &TestDir,
-    bind_port: Option<u16>,
-) -> (
-    TraverseHost,
-    async_channel::Receiver<tcode_client::attachment::AttachmentMessage>,
-    async_channel::Sender<String>,
-) {
-    let (to_host, host_rx) =
-        async_channel::unbounded::<tcode_client::attachment::AttachmentMessage>();
-    let (host_tx, from_host) = async_channel::unbounded::<String>();
-    let host = TraverseHost::start(
-        HostMux::new(to_host, from_host),
-        HostConfig {
-            host_name: "LAN Host".into(),
-            data_dir: dir.0.clone(),
-            traverse: Vec::new(),
-            pairing_enabled: true,
-            bind_port,
-        },
-    )
-    .unwrap();
-    (host, host_rx, host_tx)
+fn start_host(dir: &TestDir, bind_port: Option<u16>) -> (TraverseHost, common::SilentChannels) {
+    let (mux, channels) = silent_mux();
+    (start_named_host(mux, dir, "LAN Host", bind_port), channels)
 }
 
 fn free_port() -> u16 {
@@ -69,12 +29,6 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// A platform browse delivers what it finds while the resolve is polled, and
-/// is told to stop the moment the resolve is dropped: iroh drops a resolve
-/// as soon as it has a path, which aborts the task behind it, so the stop
-/// must not wait for the task's deadline. The resolve runs on this test's
-/// runtime, whose paused clock reaches the deadline only once nothing else
-/// is left to run.
 #[tokio::test(start_paused = true)]
 async fn a_dropped_resolve_stops_the_platform_browse_at_once() {
     let id = iroh::SecretKey::from_bytes(&[5; 32]).public();
@@ -113,15 +67,12 @@ async fn a_dropped_resolve_stops_the_platform_browse_at_once() {
     assert!(started.is_empty(), "one browse was started");
 }
 
-/// Real multicast on this host's interfaces: the machine's DNS-SD record is
-/// browsed back with its bound port. Run explicitly with `--ignored` on a
-/// host with multicast; a CI runner without multicast cannot run it.
 #[test]
 #[ignore = "requires multicast on a real interface"]
 fn a_machine_advertises_dns_sd_that_a_device_browses() {
-    let host_dir = TestDir::new("mdns-host");
+    let host_dir = dir("mdns-host");
     let port = free_port();
-    let (host, _host_rx, _host_tx) = start_host(&host_dir, Some(port));
+    let (host, _channels) = start_host(&host_dir, Some(port));
     let id: iroh::EndpointId = host.endpoint_id().parse().unwrap();
     let lookup = LanLookup::new(
         |_| Vec::new(),

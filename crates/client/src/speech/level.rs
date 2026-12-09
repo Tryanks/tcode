@@ -2,8 +2,6 @@
 // Copyright 2024 - 2026 Longbridge <https://longbridge.com>
 // Licensed under Apache-2.0; see LICENSE-APACHE.
 
-/// The mic glow follows 80 ms RMS windows, with a noise gate and fast attack /
-/// slow release. Capture callbacks carry incomplete windows across buffers.
 pub(super) struct LevelMeter {
     window: usize,
     sum: f64,

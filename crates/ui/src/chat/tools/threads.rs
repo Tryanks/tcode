@@ -1,33 +1,18 @@
-//! The thread windows: calls an agent made to Tcode about its threads
-//! through `tcode_control` (outline, read, search, message, start, update,
-//! notify, approve, report). Each reads as what it did to which thread; the
-//! threads and entries it names are links that open them, as a cited anchor
-//! does.
-
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
 
 use agent::ItemStatus;
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div,
-};
-use gpui_base::h_flex;
 use serde_json::Value;
 use tcode_core::session::TimelineEntry;
 
 use super::window::{Argument, Chip, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::TooltipTrigger as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 
 const CONTROL: &[&str] = &["tcode_control"];
 
-/// What a call did, by the tool it called.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Outline,
@@ -47,37 +32,22 @@ enum Kind {
 }
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
-    let control = |names: &[&str]| call.served(CONTROL, names);
-    let kind = if control(&["outline"]) {
-        Kind::Outline
-    } else if control(&["read"]) {
-        Kind::Read
-    } else if control(&["search"]) {
-        Kind::Search
-    } else if control(&["search_in_item"]) {
-        Kind::SearchInItem
-    } else if control(&["get_thread"]) {
-        Kind::GetThread
-    } else if control(&["list_threads"]) {
-        Kind::ListThreads
-    } else if control(&["list_machines"]) {
-        Kind::ListMachines
-    } else if control(&["send_message"]) {
-        Kind::Message
-    } else if control(&["start_thread", "start_thread_on_machine"]) {
-        Kind::StartThread
-    } else if control(&["update_threads", "control_thread"]) {
-        Kind::Update
-    } else if control(&["notify_when"]) {
-        Kind::NotifyWhen
-    } else if control(&["settle_self"]) {
-        Kind::SettleSelf
-    } else if control(&["respond_approval"]) {
-        Kind::Approve
-    } else if control(&["report_result"]) {
-        Kind::Report
-    } else {
-        return None;
+    let kind = match call.served_name(CONTROL)? {
+        "outline" => Kind::Outline,
+        "read" => Kind::Read,
+        "search" => Kind::Search,
+        "search_in_item" => Kind::SearchInItem,
+        "get_thread" => Kind::GetThread,
+        "list_threads" => Kind::ListThreads,
+        "list_machines" => Kind::ListMachines,
+        "send_message" => Kind::Message,
+        "start_thread" | "start_thread_on_machine" => Kind::StartThread,
+        "update_threads" | "control_thread" => Kind::Update,
+        "notify_when" => Kind::NotifyWhen,
+        "settle_self" => Kind::SettleSelf,
+        "respond_approval" => Kind::Approve,
+        "report_result" => Kind::Report,
+        _ => return None,
     };
     call.input
         .is_object()
@@ -88,33 +58,20 @@ struct Threads {
     kind: Kind,
 }
 
-/// A thread a `start_thread` call starts, as the call asks for it and, once
-/// it returned, as its answer tells it.
 pub(in crate::chat) struct Start<'a> {
-    /// The provider by the name `list_providers` gives it.
     pub(in crate::chat) provider: Option<&'a str>,
     pub(in crate::chat) model: Option<&'a str>,
     pub(in crate::chat) title: Option<String>,
     pub(in crate::chat) message: Option<&'a str>,
-    /// Whether it reports back to the thread that started it.
     pub(in crate::chat) subagent: bool,
-    /// The thread, once the call returned.
     pub(in crate::chat) thread_id: Option<String>,
-    /// The branch of its own worktree, when it has one.
     pub(in crate::chat) branch: Option<String>,
     pub(in crate::chat) running: bool,
     pub(in crate::chat) output: Option<&'a str>,
-    /// The machine of the group it was started on, by id, when that is not
-    /// the calling thread's.
     pub(in crate::chat) machine: Option<&'a str>,
-    /// The link the answer gives it.
     pub(in crate::chat) link: Option<String>,
 }
 
-/// The thread `entry` starts: a `start_thread` or `start_thread_on_machine`
-/// call still running or completed. One that failed, was declined or was
-/// interrupted started nothing to show, and stays a tool row that shows what
-/// it reported.
 pub(in crate::chat) fn start(entry: &TimelineEntry) -> Option<Start<'_>> {
     let call = Call::of(entry)?;
     if !call.served(CONTROL, &["start_thread", "start_thread_on_machine"])
@@ -151,14 +108,12 @@ pub(in crate::chat) fn start(entry: &TimelineEntry) -> Option<Start<'_>> {
     })
 }
 
-/// A thread, or an entry of one, that a call names: `<thread>#<position>`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(in crate::chat) struct Anchor {
     pub(in crate::chat) thread_id: String,
     pub(in crate::chat) position: Option<u64>,
 }
 
-/// Whether `text` starts with a thread id: a UUID.
 fn uuid_len(text: &str) -> Option<usize> {
     let bytes = text.as_bytes().get(..36)?;
     let ok = bytes.iter().enumerate().all(|(index, byte)| match index {
@@ -168,8 +123,6 @@ fn uuid_len(text: &str) -> Option<usize> {
     ok.then_some(36)
 }
 
-/// The fields in which a call or its answer names a thread by its id alone.
-/// An id anywhere else is a project's, a request's or a watch's.
 const THREAD_FIELDS: &[&str] = &[
     "thread_id",
     "thread_ids",
@@ -182,8 +135,6 @@ const THREAD_FIELDS: &[&str] = &[
     "started_by",
 ];
 
-/// The anchors in `text`, in order: each entry, written `<thread>#<position>`,
-/// and each bare thread id where `threads` says the text holds them.
 fn anchors_in(text: &str, threads: bool, found: &mut Vec<Anchor>) {
     let mut index = 0;
     while index < text.len() {
@@ -215,9 +166,6 @@ fn anchors_in(text: &str, threads: bool, found: &mut Vec<Anchor>) {
     }
 }
 
-/// The threads and entries `value` names: an entry wherever its anchor is
-/// written, a thread in a field that holds thread ids or in a row that
-/// carries its title beside its id.
 fn named_in(value: &Value, threads: bool, found: &mut Vec<Anchor>) {
     match value {
         Value::String(text) => anchors_in(text, threads, found),
@@ -231,8 +179,6 @@ fn named_in(value: &Value, threads: bool, found: &mut Vec<Anchor>) {
     }
 }
 
-/// The titles an output gives the threads it lists: every object with an
-/// `id` or `thread_id` and a `title`.
 fn titles(value: &Value, found: &mut HashMap<String, String>) {
     match value {
         Value::Object(map) => {
@@ -256,8 +202,6 @@ fn titles(value: &Value, found: &mut HashMap<String, String>) {
     }
 }
 
-/// What a call says of the threads it names: each anchor, and the titles
-/// its input and output give them.
 struct Named {
     anchors: Vec<Anchor>,
     titles: HashMap<String, String>,
@@ -276,8 +220,6 @@ impl Named {
             named_in(output, false, &mut anchors);
             titles(output, &mut titles_found);
         }
-        // An entry's thread is named by the entry; the bare thread adds
-        // nothing beside it.
         let entries: Vec<String> = anchors
             .iter()
             .filter(|anchor| anchor.position.is_some())
@@ -290,12 +232,9 @@ impl Named {
         }
     }
 
-    /// How a thread reads: its title when the call gave it one, else the
-    /// head of its id. A call names its own thread as `self` (`tcode_control`'s
-    /// word, which the server replaces with the id only on its way to the host).
     fn thread(&self, thread_id: &str) -> String {
         if thread_id == "self" {
-            return crate::tr!("tools.this_thread").into_owned();
+            return tr_s!("tools.this_thread");
         }
         self.titles
             .get(thread_id)
@@ -310,7 +249,6 @@ impl Named {
         }
     }
 
-    /// The threads `ids` name, as they read, joined.
     fn threads(&self, ids: &[&str]) -> String {
         crate::i18n::join_list(ids.iter().map(|id| self.thread(id)))
     }
@@ -331,8 +269,6 @@ fn strings<'v>(value: &'v Value, key: &str) -> Vec<&'v str> {
     }
 }
 
-/// The ids of the threads a call acts on, from whichever field it names
-/// them in.
 fn targets(input: &Value) -> Vec<&str> {
     let mut ids = strings(input, "thread_ids");
     ids.extend(strings(input, "thread_id"));
@@ -346,13 +282,10 @@ fn targets(input: &Value) -> Vec<&str> {
     ids
 }
 
-/// The text a call carried to a thread: the message or the report.
 fn carried(input: &Value) -> Option<&str> {
     string(input, "text").or_else(|| string(input, "message"))
 }
 
-/// The variant an input names under `key`: the word itself, or the one key
-/// of the object that carries the variant's fields.
 fn variant<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
     match value.get(key)? {
         Value::String(name) => Some(name),
@@ -380,8 +313,6 @@ impl Threads {
         })
     }
 
-    /// What the call acted on, and the machine of the group it ran on when
-    /// it names one.
     fn argument(&self, call: &Call<'_>, named: &Named) -> Option<Argument> {
         let argument = self.acted_on(call, named);
         match string(call.input, "machine") {
@@ -421,7 +352,6 @@ impl Threads {
                         format!("{} #{from}–#{to}", named.thread(thread_id))
                     }
                     [from, ..] => named.label(from),
-                    // By `anchors` or a `cursor`: the first entry it names.
                     [] => entry()
                         .map(|anchor| named.label(anchor))
                         .unwrap_or_default(),
@@ -475,8 +405,6 @@ impl Threads {
                     .unwrap_or_default();
                 Argument::plain(changes)
             }
-            // The events it watches for stay in the body: beside the threads
-            // they would crowd them out of a narrow header.
             Kind::NotifyWhen => Argument::plain(threads()),
             Kind::SettleSelf => Argument::plain(variant(input, "when").unwrap_or_default()),
             Kind::Approve => Argument::plain(
@@ -495,7 +423,6 @@ impl Threads {
         }
     }
 
-    /// The count a search or a listing reports.
     fn count(&self, call: &Call<'_>) -> Option<Chip> {
         let output = serde_json::from_str::<Value>(call.output?.trim()).ok()?;
         if self.kind == Kind::ListMachines {
@@ -547,20 +474,15 @@ impl ToolView for Threads {
                 )
             });
             section(
-                &crate::tr!("tools.threads_caption"),
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_2()
-                    .flex_wrap()
-                    .children(links),
+                &tr!("tools.threads_caption"),
+                h_flex().full_min().gap_2().flex_wrap().children(links),
                 cx,
             )
             .into_any_element()
         });
         let carried = carried(call.input).map(|text| {
             let text = bounded_text(call.entry, "carried", text, false, Bound::HEAD, ctx);
-            section(&crate::tr!("tools.message"), text, ctx.app()).into_any_element()
+            section(&tr!("tools.message"), text, ctx.app()).into_any_element()
         });
         let output = (call.status != ItemStatus::InProgress)
             .then(|| output_section(call, Bound::HEAD, ctx))
@@ -569,22 +491,15 @@ impl ToolView for Threads {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        if let Some(text) = carried(call.input) {
-            copy(&mut items, "chat.copy_text", text);
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs(
+            carried(call.input)
+                .map(|text| ("chat.copy_text", text))
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }
 
-/// A thread or entry the call named, as a link that opens it where the
-/// app opens a cited anchor, or, for a call that ran on another machine of
-/// the group (`machine`), where that machine's store places its threads.
 fn thread_link(
     call_id: &str,
     index: usize,
@@ -592,7 +507,7 @@ fn thread_link(
     anchor: Anchor,
     machine: Option<&str>,
     cx: &gpui::App,
-) -> AnyElement {
+) -> impl gpui::IntoElement {
     let theme = cx.theme();
     let selector = format!("tool-thread-{call_id}-{index}");
     let url = match (machine, anchor.position) {
@@ -606,7 +521,6 @@ fn thread_link(
         }
         .url(),
     };
-    // A thread on a machine this window is not linked to opens nowhere.
     let closed = machine
         .map(|machine| crate::machines::machine(machine, cx))
         .filter(|machine| machine.store.is_none())
@@ -615,18 +529,18 @@ fn thread_link(
     let accent = theme.accent;
     let link = div()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .dbg(selector)
         .flex_none()
         .max_w(gpui::px(320.))
         .overflow_hidden()
         .px_1()
         .rounded(crate::material::radius_chip(cx))
         .text_secondary(false, cx)
-        .child(crate::widgets::fade_text(label));
+        .child(fade_text(label));
     let link = match closed {
         Some(closed) => link
             .text_color(theme.muted_foreground)
-            .with_tooltip(move |_, _| crate::widgets::tooltip::Tooltip::new(closed.to_string())),
+            .with_text_tooltip(closed.to_string()),
         None => link
             .cursor_pointer()
             .hover(move |link| link.bg(accent))
@@ -644,11 +558,5 @@ fn thread_link(
                 ),
             }),
     };
-    link.context_menu(move |menu, _, _| {
-        menu.menu(
-            crate::tr!("tools.copy_link").into_owned(),
-            Box::new(CopyText(url.clone())),
-        )
-    })
-    .into_any_element()
+    link.context_menu(move |menu, _, _| menu.menu(tr_s!("tools.copy_link"), CopyText(url.clone())))
 }

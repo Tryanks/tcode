@@ -1,28 +1,23 @@
-//! Claude Code's native plugin management, driven through `claude plugin …`
-//! with one child process per command.
-
+use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use serde_json::Value;
 
-use crate::plugin_command::claude::op_args;
+use crate::plugin_command::{
+    claude::op_args,
+    cli::{self, CliOutput, args},
+    marketplace_remove_actions,
+};
 use crate::{
-    AgentError, CommandAcceptance, DeclaredComponents, MarketplaceAction, PluginAction,
-    PluginContext, PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope,
-    PluginSource, PluginSourceKind, ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace,
-    Tri, native_message,
+    AgentError, CommandAcceptance, DeclaredComponents, PluginAction, PluginContext,
+    PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
+    PluginSourceKind, ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri,
 };
 
-const DETAILS_CONCURRENCY: usize = 4;
 const OFFICIAL_MARKETPLACE: &str = "claude-plugins-official";
 const OFFICIAL_MARKETPLACE_REPO: &str = "anthropics/claude-plugins-official";
 
-/// `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION` make the CLI ignore
-/// `--accept-command` ("ignored inside a Claude Code session"), and Tcode is
-/// often started from a shell that Claude Code spawned. `CLAUDE_CODE_ENTRYPOINT`
-/// is stripped for the same nesting reason as sessions.
 const NESTED_SESSION_VARS: [&str; 3] = [
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
@@ -35,14 +30,15 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         run_cli(context, &args(&["plugin", "marketplace", "list", "--json"])),
     )
     .await;
-    let plugins = parse_listed(&succeeded(plugins?)?)?;
-    let marketplaces = parse_marketplaces(&succeeded(marketplaces?)?)?;
+    let plugins: Listed = cli::parse_json(&plugins?.into_stdout()?, "claude plugin list")?;
+    let marketplaces: Vec<ListedMarketplace> = cli::parse_json(
+        &marketplaces?.into_stdout()?,
+        "claude plugin marketplace list",
+    )?;
+    let marketplaces = map_marketplaces(marketplaces);
     let in_context = InContext::new(context);
     let mut listing = listing(plugins, marketplaces, &in_context);
 
-    // Details do not depend on the directory, so a project's listing reads
-    // them only for what this project's scopes hold; the listing from
-    // outside any project reads the rest.
     let installed: Vec<String> = listing
         .entries
         .iter()
@@ -58,33 +54,20 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         })
         .map(|entry| entry.id.clone())
         .collect();
-    let mut details = HashMap::new();
-    for chunk in installed.chunks(DETAILS_CONCURRENCY) {
-        let tasks: Vec<_> = chunk
-            .iter()
-            .map(|id| {
-                let context = context.clone();
-                let id = id.clone();
-                smol::spawn(async move {
-                    let output = run_cli(&context, &args(&["plugin", "details", &id]))
-                        .await
-                        .and_then(succeeded);
-                    (id, output)
-                })
-            })
-            .collect();
-        for task in tasks {
-            let (id, output) = task.await;
-            details.insert(id, output);
+    let mut details: HashMap<String, _> = cli::fetch_details(&installed, |id| {
+        let context = context.clone();
+        async move {
+            run_cli(&context, &args(&["plugin", "details", &id]))
+                .await
+                .and_then(CliOutput::into_stdout)
         }
-    }
+    })
+    .await
+    .into_iter()
+    .collect();
     for entry in &mut listing.entries {
-        match details.remove(&entry.id) {
-            Some(Ok(text)) => apply_details(entry, &text),
-            Some(Err(error)) => entry
-                .diagnostics
-                .push(("details_error".into(), native_message(&error))),
-            None => {}
+        if let Some(res) = details.remove(&entry.id) {
+            cli::apply_detail(entry, res, |entry, text| apply_details(entry, &text));
         }
     }
     Ok(listing)
@@ -97,17 +80,13 @@ pub(crate) async fn run(
     let output = run_cli(context, &op_args(op)?).await?;
     match op {
         PluginOp::AddMarketplace { .. } | PluginOp::RemoveMarketplace { .. } => {
-            let stdout = succeeded(output)?;
+            let stdout = output.into_stdout()?;
             Ok(PluginOpOutcome::Done {
                 diagnostics: vec![("message".into(), stdout.trim().to_string())],
             })
         }
         _ => json_outcome(&output),
     }
-}
-
-fn args(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| (*part).to_string()).collect()
 }
 
 fn scope_from_native(scope: &str) -> Option<PluginScope> {
@@ -120,58 +99,31 @@ fn scope_from_native(scope: &str) -> Option<PluginScope> {
     }
 }
 
+#[cfg(test)]
 fn management_command(
     context: &PluginContext,
     args: &[String],
 ) -> Result<std::process::Command, AgentError> {
-    let binary = crate::resolve_binary(context.binary_path.as_deref(), "claude")?;
-    let mut command = crate::process::command(binary);
-    command.args(args).current_dir(&context.cwd);
-    for var in NESTED_SESSION_VARS {
-        command.env_remove(var);
-    }
-    for (key, value) in context.launch_env.pairs(ProviderKind::ClaudeCode) {
-        command.env(key, value);
-    }
-    Ok(command)
-}
-
-struct CliOutput {
-    success: bool,
-    status: String,
-    stdout: String,
-    stderr: String,
+    cli::command(
+        ProviderKind::ClaudeCode,
+        "claude",
+        context,
+        args,
+        &NESTED_SESSION_VARS,
+    )
 }
 
 async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, AgentError> {
-    let display = format!("claude {}", args.join(" "));
-    // The command runs until it ends or the user stops it, which drops this
-    // and stops the command.
-    let output = crate::process::tree_output(management_command(context, args)?)
-        .await
-        .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))?;
-    Ok(CliOutput {
-        success: output.status.success(),
-        status: output.status.to_string(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
+    cli::run(
+        ProviderKind::ClaudeCode,
+        "claude",
+        context,
+        args,
+        &NESTED_SESSION_VARS,
+    )
+    .await
 }
 
-fn succeeded(output: CliOutput) -> Result<String, AgentError> {
-    if output.success {
-        return Ok(output.stdout);
-    }
-    let message = [output.stderr.trim(), output.stdout.trim()]
-        .into_iter()
-        .find(|text| !text.is_empty())
-        .map(str::to_string)
-        .unwrap_or(output.status);
-    Err(AgentError::Provider(message))
-}
-
-/// Mutations print one JSON result on the last stdout line; command-source
-/// installs print the command and its mode as human text before it.
 fn last_json_line(stdout: &str) -> Option<(Value, String)> {
     let mut lines: Vec<&str> = stdout
         .lines()
@@ -195,131 +147,69 @@ fn json_outcome(output: &CliOutput) -> Result<PluginOpOutcome, AgentError> {
                     .collect(),
             });
         }
-        None => {
-            let text = [output.stderr.trim(), output.stdout.trim()]
-                .into_iter()
-                .find(|text| !text.is_empty())
-                .unwrap_or(&output.status);
-            return Err(AgentError::Provider(text.to_string()));
-        }
+        None => return Err(AgentError::Provider(output.message())),
     };
-    let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::to_string);
-    let message = text("message");
-    if text("outcome").as_deref() == Some("ok") {
+    let message = result.str_owned("message");
+    if result.str_at("outcome") == Some("ok") {
         let mut diagnostics = Vec::new();
-        if result.get("command").and_then(Value::as_str) == Some("update") {
+        if result.str_at("command") == Some("update") {
             for (key, native) in [
                 ("update_outcome", "updateOutcome"),
                 ("old_version", "oldVersion"),
                 ("new_version", "newVersion"),
                 ("message", "message"),
             ] {
-                if let Some(value) = text(native) {
+                if let Some(value) = result.str_owned(native) {
                     diagnostics.push((key.to_string(), value));
                 }
             }
         }
         return Ok(PluginOpOutcome::Done { diagnostics });
     }
-    if text("failureCode").as_deref() == Some("command_source_refused") {
-        let shown = result.get("shownCommand");
-        let shown_text = |key: &str| {
-            shown
-                .and_then(|shown| shown.get(key))
-                .and_then(Value::as_str)
-        };
-        if let (Some(command), Some(sha256)) = (shown_text("command"), shown_text("sha256")) {
+    if result.str_at("failureCode") == Some("command_source_refused") {
+        let shown = &result["shownCommand"];
+        if let (Some(command), Some(sha256)) =
+            (shown.str_owned("command"), shown.str_owned("sha256"))
+        {
             let native_text = if preamble.trim().is_empty() {
                 message.unwrap_or_default()
             } else {
                 preamble
             };
             return Ok(PluginOpOutcome::AcceptCommand(CommandAcceptance {
-                command: command.to_string(),
-                sha256: sha256.to_string(),
-                mode: shown_text("mode").map(str::to_string),
+                command,
+                sha256,
+                mode: shown.str_owned("mode"),
                 native_text,
             }));
         }
     }
     Err(AgentError::Provider(
         message
-            .or_else(|| text("failureCode"))
+            .or_else(|| result.str_owned("failureCode"))
             .unwrap_or_else(|| result.to_string()),
     ))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedInstallation {
-    id: String,
-    #[serde(default)]
-    version: Option<String>,
-    scope: String,
-    #[serde(default)]
-    enabled: Option<bool>,
-    #[serde(default)]
-    install_path: Option<PathBuf>,
-    #[serde(default)]
-    project_path: Option<PathBuf>,
-    #[serde(default)]
-    mcp_servers: Option<serde_json::Map<String, Value>>,
-    #[serde(default)]
-    project_enabled: Option<bool>,
+crate::wire::wire_types! {
+    struct ListedInstallation @camel {
+        id: String, ? version: String, scope: String, ? enabled: bool,
+        ? install_path: PathBuf, ? project_path: PathBuf,
+        ? mcp_servers: serde_json::Map<String, Value>, ? project_enabled: bool
+    }
+    struct ListedAvailable @camel {
+        plugin_id: String, name: String, ? description: String,
+        ? marketplace_name: String, ? version: String, = source: Value
+    }
+    struct Listed { * installed: ListedInstallation, * available: ListedAvailable }
+    struct ListedMarketplace @camel {
+        name: String, ? source: String, ? repo: String, ? url: String,
+        ? path: String, ? install_location: PathBuf
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedAvailable {
-    plugin_id: String,
-    name: String,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    marketplace_name: Option<String>,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default)]
-    source: Value,
-}
-
-#[derive(Deserialize)]
-struct Listed {
-    #[serde(default)]
-    installed: Vec<ListedInstallation>,
-    #[serde(default)]
-    available: Vec<ListedAvailable>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedMarketplace {
-    name: String,
-    #[serde(default)]
-    source: Option<String>,
-    #[serde(default)]
-    repo: Option<String>,
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    install_location: Option<PathBuf>,
-}
-
-fn parse_listed(stdout: &str) -> Result<Listed, AgentError> {
-    serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!("unexpected `claude plugin list` output: {error}"))
-    })
-}
-
-fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
-    let listed: Vec<ListedMarketplace> = serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!(
-            "unexpected `claude plugin marketplace list` output: {error}"
-        ))
-    })?;
-    Ok(listed
+fn map_marketplaces(listed: Vec<ListedMarketplace>) -> Vec<ProviderPluginMarketplace> {
+    listed
         .into_iter()
         .map(|marketplace| {
             let native = marketplace.source.as_deref().unwrap_or_default();
@@ -347,12 +237,9 @@ fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, Ag
                 location: marketplace.install_location,
             }
         })
-        .collect())
+        .collect()
 }
 
-/// Which installations the context directory's scopes address. `list` is
-/// home-wide, so a project installation of another project is reported too,
-/// but `--scope project` would act on this directory's project instead.
 struct InContext {
     project: Option<PathBuf>,
 }
@@ -399,7 +286,6 @@ fn listing(
             .unwrap_or(PluginSourceKind::Unknown)
     };
     let mut entries: Vec<ProviderPluginEntry> = Vec::new();
-    // Per entry: the in-context installed scopes.
     let mut here: Vec<Vec<PluginScope>> = Vec::new();
     for installed in listed.installed {
         let Some(scope) = scope_from_native(&installed.scope) else {
@@ -418,26 +304,16 @@ fn listing(
                 entries.push(ProviderPluginEntry {
                     id: installed.id.clone(),
                     name,
-                    version: None,
-                    latest_version: None,
-                    description: None,
-                    // Installed entries carry no source; an available
-                    // listing of the same id names it, and otherwise the
-                    // marketplace's kind stands for it.
                     source: PluginSource {
                         kind: marketplace_kind(marketplace.as_deref()),
                         marketplace,
                     },
-                    installations: Vec::new(),
                     enabled: installed.enabled.map(Tri::from).unwrap_or_default(),
                     declared: Some(DeclaredComponents {
                         mcp_servers: Some(Vec::new()),
                         ..DeclaredComponents::default()
                     }),
-                    always_on: None,
-                    errors: Vec::new(),
-                    actions: Vec::new(),
-                    diagnostics: Vec::new(),
+                    ..ProviderPluginEntry::default()
                 });
                 here.push(Vec::new());
                 entries.len() - 1
@@ -452,10 +328,6 @@ fn listing(
                 }
             }
         }
-        // Each listed `enabled` is the effective value in the listing's
-        // directory, which is the scope's own where nothing narrower
-        // overrides it: a local setting, or a user one listed outside any
-        // project. `projectEnabled` is the project's own setting.
         let scope_enabled = match scope {
             PluginScope::Project if in_this_context => installed.project_enabled,
             PluginScope::Local if in_this_context => installed.enabled,
@@ -498,19 +370,12 @@ fn listing(
             id: available.plugin_id,
             name: available.name,
             version: available.version,
-            latest_version: None,
             description: available.description,
             source: PluginSource {
                 marketplace: available.marketplace_name,
                 kind,
             },
-            installations: Vec::new(),
-            enabled: Tri::Unknown,
-            declared: None,
-            always_on: None,
-            errors: Vec::new(),
-            actions: Vec::new(),
-            diagnostics: Vec::new(),
+            ..ProviderPluginEntry::default()
         });
         here.push(Vec::new());
     }
@@ -518,20 +383,7 @@ fn listing(
         entry.actions = actions(entry, here, in_context);
     }
 
-    let mut marketplace_actions = vec![MarketplaceAction::Add];
-    for marketplace in &marketplaces {
-        marketplace_actions.push(MarketplaceAction::Remove {
-            marketplace: marketplace.name.clone(),
-            uninstalls: entries
-                .iter()
-                .filter(|entry| {
-                    !entry.installations.is_empty()
-                        && entry.source.marketplace.as_deref() == Some(marketplace.name.as_str())
-                })
-                .map(|entry| entry.id.clone())
-                .collect(),
-        });
-    }
+    let marketplace_actions = marketplace_remove_actions(&marketplaces, &entries);
     PluginListing {
         entries,
         marketplaces,
@@ -556,7 +408,7 @@ fn source_kind(source: &Value, marketplace: PluginSourceKind) -> PluginSourceKin
             PluginSourceKind::Unknown => PluginSourceKind::Unknown,
             _ => PluginSourceKind::ThirdParty,
         },
-        Value::Object(object) => match object.get("source").and_then(Value::as_str) {
+        Value::Object(object) => match object.str_at("source") {
             Some("command") => PluginSourceKind::Command,
             Some("github" | "git" | "git-subdir" | "url") => PluginSourceKind::Git,
             Some("npm") => PluginSourceKind::Npm,
@@ -567,9 +419,6 @@ fn source_kind(source: &Value, marketplace: PluginSourceKind) -> PluginSourceKin
     }
 }
 
-/// Native operations offered for one entry in this context. A scope whose
-/// own enablement is not reported goes by the effective value, and both
-/// directions are offered when that is unknown too.
 fn actions(
     entry: &ProviderPluginEntry,
     here: &[PluginScope],
@@ -595,19 +444,12 @@ fn actions(
                 .find(|installation| installation.scope == scope && !installation.other_project)
                 .and_then(|installation| installation.scope_enabled)
                 .map_or(entry.enabled, Tri::from);
-            if enabled != Tri::Yes {
-                actions.push(PluginAction::Enable { scope });
-            }
-            if enabled != Tri::No {
-                actions.push(PluginAction::Disable { scope });
-            }
+            cli::push_enable_actions(enabled, scope, &mut actions);
         }
     }
     actions
 }
 
-/// `plugin details` has no `--json`; its "Component inventory" section lists
-/// `Label (count)  name, name  (note)` rows.
 fn apply_details(entry: &mut ProviderPluginEntry, text: &str) {
     let mut complete = true;
     let mut declared = entry.declared.clone().unwrap_or_default();
@@ -679,27 +521,22 @@ fn inventory_names(row: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MarketplaceAction;
 
     fn fixture(name: &str) -> String {
-        let path = format!(
-            "{}/tests/fixtures/plugins/claude/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+        crate::plugin_command::test_helpers::fixture("claude", name)
     }
 
     fn output(stdout: &str, success: bool) -> CliOutput {
-        CliOutput {
-            success,
-            status: if success {
-                "exit status: 0"
-            } else {
-                "exit status: 1"
-            }
-            .into(),
-            stdout: stdout.into(),
-            stderr: String::new(),
-        }
+        crate::plugin_command::test_helpers::output(stdout, "", success)
+    }
+
+    fn parse_listed(stdout: &str) -> Result<Listed, AgentError> {
+        cli::parse_json(stdout, "claude plugin list")
+    }
+
+    fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
+        cli::parse_json(stdout, "claude plugin marketplace list").map(map_marketplaces)
     }
 
     fn context(cwd: &Path, project: bool) -> PluginContext {
@@ -714,8 +551,6 @@ mod tests {
         }
     }
 
-    /// The probe's project was `/tmp/tcode-probe/proj`, reported as its
-    /// realpath; a context outside it must not act on its installations.
     #[test]
     fn listing_groups_installations_by_id_and_offers_scopes_of_the_context_only() {
         let listed = parse_listed(&fixture("plugin-list-available-after-install.json")).unwrap();
@@ -734,8 +569,6 @@ mod tests {
         assert_eq!(alpha.name, "alpha");
         assert_eq!(alpha.version.as_deref(), Some("1.0.0"));
         assert_eq!(alpha.enabled, Tri::Yes);
-        // An installed plugin's listing names no source; its marketplace,
-        // a directory, stands for it.
         assert_eq!(
             alpha.source,
             PluginSource {
@@ -900,7 +733,6 @@ mod tests {
             acceptance.native_text
         );
 
-        // The preamble is printed on success too; the result is still the last line.
         assert_eq!(
             json_outcome(&output(
                 &fixture("install-command-source-accepted.json"),
@@ -911,7 +743,6 @@ mod tests {
                 diagnostics: Vec::new()
             }
         );
-        // A hash that no longer names the shown command is shown again.
         let PluginOpOutcome::AcceptCommand(again) = json_outcome(&output(
             &fixture("install-command-source-wrong-hash.json"),
             false,

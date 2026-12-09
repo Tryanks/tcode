@@ -1,28 +1,14 @@
-use crate::theme::ActiveTheme as _;
-use gpui::{
-    App, BoxShadow, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, div, hsla, point, prelude::FluentBuilder as _, px, relative,
-};
-use gpui_base::motion::{Transition, transition};
+use crate::ui_prelude::*;
+use gpui::{BoxShadow, Hsla, RenderOnce, StyleRefinement, hsla, point, relative};
 use gpui_base::slider::SliderState;
 use gpui_base::{SliderIndicator, SliderThumb, SliderTrack, StyledExt as _};
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const TRACK_HEIGHT: f32 = 24.;
 const THUMB_SIZE: f32 = 28.;
 const THUMB_PRESSED_SIZE: f32 = 32.;
 const TICK_SIZE: f32 = 4.;
-/// Thumb centers stop this far inside the track's ends, so the thumb at either
-/// end sits flush with the rounded cap.
 const END_INSET: f32 = TRACK_HEIGHT / 2. + 1.;
 
-/// A stepped horizontal slider in Codex's model-picker style: a 24px pill track
-/// filled up to the thumb, a dot at every step, and a 28px white thumb that
-/// glides between steps. The fill and thumb follow the stepped value rather
-/// than the pointer.
 #[derive(IntoElement)]
 pub struct Slider {
     state: Entity<SliderState>,
@@ -46,7 +32,6 @@ impl Slider {
         self.accessibility_label = Some(label.into());
         self
     }
-    /// The filled portion's color; the theme's primary by default.
     pub fn fill(mut self, color: impl Into<Hsla>) -> Self {
         self.fill = Some(color.into());
         self
@@ -57,11 +42,7 @@ impl Slider {
     }
 }
 
-impl Styled for Slider {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Slider => style);
 
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -82,27 +63,23 @@ impl RenderOnce for Slider {
             0
         };
         let entity_id = self.state.entity_id();
-        let settle = || Transition::new(GLIDE);
         let motion_id = |name: &'static str| ElementId::from((name, entity_id));
-        let filled = transition(motion_id("slider-fill"), target, settle(), window, cx);
-        // Raised while hovered, and kept through a drag that leaves the thumb.
+        let filled = crate::motion::step(motion_id("slider-fill"), target, window, cx);
         let raised = window.use_keyed_state(("slider-thumb-raised", entity_id), cx, |_, _| false);
-        let thumb_size = transition(
+        let thumb_size = crate::motion::step(
             motion_id("slider-thumb-size"),
             if *raised.read(cx) && !self.disabled {
                 THUMB_PRESSED_SIZE
             } else {
                 THUMB_SIZE
             },
-            settle(),
             window,
             cx,
         );
 
-        let opacity = transition(
+        let opacity = crate::motion::step(
             motion_id("slider-dim"),
             if self.disabled { 0.6 } else { 1. },
-            settle(),
             window,
             cx,
         );
@@ -143,85 +120,76 @@ impl RenderOnce for Slider {
             .h(px(THUMB_SIZE))
             .refine_style(&self.style)
             .opacity(opacity)
-            .child(
+            .child(kids!(
                 SliderTrack::new(&self.state)
                     .disabled(self.disabled)
                     .relative()
                     .size_full()
                     .flex()
                     .items_center()
-                    .when(!self.disabled, |this| this.cursor_pointer())
-                    .child(
+                    .when(!self.disabled, |this| this.cursor_pointer()),
+                kids!(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(TRACK_HEIGHT))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(foreground.opacity(0.1)),
+                    rail().child(
                         div()
-                            .relative()
-                            .w_full()
-                            .h(px(TRACK_HEIGHT))
-                            .rounded_full()
-                            .overflow_hidden()
-                            .bg(foreground.opacity(0.1))
-                            .child(
-                                rail().child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .left(px(-END_INSET))
-                                        .right(relative(1. - filled))
-                                        // The track's overflow clip is
-                                        // rectangular, so the fill rounds its
-                                        // own end cap.
-                                        .rounded_l_full()
-                                        .bg(fill),
-                                ),
-                            )
-                            .child(rail().children(ticks)),
-                    )
-                    .child(
-                        SliderIndicator::new(&self.state)
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .left(px(END_INSET))
-                            .right(px(END_INSET))
-                            .child(
-                                SliderThumb::new(&self.state)
-                                    .disabled(self.disabled)
-                                    .absolute()
-                                    .top(px((THUMB_SIZE - thumb_size) / 2.))
-                                    .left(relative(filled))
-                                    .ml(px(-thumb_size / 2.))
-                                    .size(px(thumb_size))
-                                    .rounded_full()
-                                    .border(px(0.5))
-                                    .border_color(foreground.opacity(0.15))
-                                    .bg(gpui::white())
-                                    .shadow(vec![BoxShadow {
-                                        color: hsla(0., 0., 0., 0.1),
-                                        offset: point(px(0.), px(0.)),
-                                        blur_radius: px(2.),
-                                        spread_radius: px(0.),
-                                        inset: false,
-                                    }])
-                                    .when(!self.disabled, |this| {
-                                        let (hover, release) = (raised.clone(), raised.clone());
-                                        this.on_hover(move |hovered, _, cx| {
-                                            hover.update(cx, |raised, cx| {
-                                                *raised = *hovered;
-                                                cx.notify();
-                                            })
-                                        })
-                                        .on_mouse_up_out(
-                                            gpui::MouseButton::Left,
-                                            move |_, _, cx| {
-                                                release.update(cx, |raised, cx| {
-                                                    *raised = false;
-                                                    cx.notify();
-                                                })
-                                            },
-                                        )
-                                    }),
-                            ),
+                            .left(px(-END_INSET))
+                            .right(relative(1. - filled))
+                            .rounded_l_full()
+                            .bg(fill),
                     ),
-            )
+                    rail().children(ticks)
+                ),
+                SliderIndicator::new(&self.state)
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(END_INSET))
+                    .right(px(END_INSET))
+                    .child(
+                        SliderThumb::new(&self.state)
+                            .disabled(self.disabled)
+                            .absolute()
+                            .top(px((THUMB_SIZE - thumb_size) / 2.))
+                            .left(relative(filled))
+                            .ml(px(-thumb_size / 2.))
+                            .size(px(thumb_size))
+                            .rounded_full()
+                            .border(px(0.5))
+                            .border_color(foreground.opacity(0.15))
+                            .bg(gpui::white())
+                            .shadow(vec![BoxShadow {
+                                color: hsla(0., 0., 0., 0.1),
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(2.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                            .when(!self.disabled, |this| {
+                                let (hover, release) = (raised.clone(), raised.clone());
+                                this.on_hover(move |hovered, _, cx| {
+                                    hover.update(cx, |raised, cx| {
+                                        *raised = *hovered;
+                                        cx.notify();
+                                    })
+                                })
+                                .on_mouse_up_out(
+                                    gpui::MouseButton::Left,
+                                    update_cb!(release => |raised, cx| {
+                                        *raised = false;
+                                        cx.notify();
+                                    }),
+                                )
+                            }),
+                    )
+            ))
     }
 }

@@ -4,33 +4,18 @@ use tcode_services::store::{CloneBound, Mutation};
 
 use super::storage_pass::{StorageJob, StorageJobDone};
 
-/// A drain of the queue is committed in transactions of at most this many
-/// writes and about this many bytes; streamed deltas then share a commit
-/// instead of each paying for one.
 const MAX_BATCH_WRITES: usize = 256;
 const MAX_BATCH_BYTES: usize = 4 << 20;
-
-/// How long a streamed delta may wait for the ones after it before its
-/// commit. Providers stream deltas tens of milliseconds apart, so committing
-/// each one would pay a full drive flush per delta. A power loss can take at
-/// most this much of an in-flight stream's tail, which replays exactly like
-/// a crash this much earlier: a delta only appends text, and the record that
-/// completes its item commits every delta before it.
 const DELTA_WINDOW: Duration = Duration::from_millis(200);
 
 pub(super) enum StoreWrite {
-    /// One appended record, committed together with what it changes in the
-    /// session's turn boundaries and the diffs of the snapshot it supersedes.
     AppendEvent {
         id: String,
         ts: u64,
         author: Option<Author>,
         origin: Option<MessageOrigin>,
         event: Box<AgentEvent>,
-        /// What the resident log's fold found the record supersedes, when
-        /// the log is resident.
         streams: Option<Option<SupersededStream<u64>>>,
-        /// Threads whose metas change with what the record says happened.
         metas: Vec<SessionMeta>,
     },
     UpsertMeta {
@@ -38,15 +23,11 @@ pub(super) enum StoreWrite {
         initial: bool,
     },
     UpsertProject(Project),
-    /// Threads' metas and event logs, removed together and with the record of
-    /// the worktrees they leave behind.
     RemoveSessions {
         ids: Vec<String>,
         kept_worktrees: Vec<PathBuf>,
     },
     RemoveProject(String),
-    /// The source's event log copied to a new thread, up to `bound` when one
-    /// is given, committed together with the new thread's meta.
     Fork {
         src: String,
         bound: Option<CloneBound>,
@@ -71,39 +52,26 @@ pub(super) enum StoreWrite {
         host: String,
         token: Option<String>,
         email: Option<String>,
-        /// The host took the token, signed in as this login when it said.
         accepted: Option<Option<String>>,
         completion: smol::channel::Sender<Result<(), String>>,
     },
     ClearProfileSecrets(String),
-    /// One step of the storage pass, answered with what it did and how long
-    /// it held the writer.
     Storage {
         job: StorageJob,
         completion: smol::channel::Sender<Result<(StorageJobDone, Duration), String>>,
     },
-    /// Pin the committed end and turn index after all earlier queued writes
-    /// have been attempted. A failed write does not prevent a read.
     SnapshotLog {
         id: String,
         end: smol::channel::Sender<Result<tcode_services::store::LogRead, String>>,
     },
-    /// Answered once every write queued before it has committed, or with the
-    /// first store failure since the writer started: a write that failed is
-    /// never certified by a later flush.
     Flush(smol::channel::Sender<Result<(), String>>),
 }
 
-/// What the writer reports back to the host.
 pub(super) enum StoreWriteFailure {
     Error(RuntimeError),
-    /// The store stopped serving after a panic or a broken connection; the
-    /// failed writes are reported separately.
     StoreFailed(String),
 }
 
-/// One store write inside a batch: how its failure is reported, and who waits
-/// for its commit.
 struct Member {
     failure: fn(String) -> RuntimeError,
     completion: Option<smol::channel::Sender<Result<(), String>>>,
@@ -117,8 +85,6 @@ struct Batch {
 }
 
 impl StoreWrite {
-    /// The store changes a write makes, or `None` for a write that is not a
-    /// database change.
     fn mutations(&self) -> Option<Result<Vec<Mutation>, String>> {
         Some(Ok(match self {
             StoreWrite::AppendEvent {
@@ -175,8 +141,6 @@ impl StoreWrite {
         }))
     }
 
-    /// Streamed text growth, which may wait for the next boundary or the
-    /// delta window to be committed.
     fn is_streamed_delta(&self) -> bool {
         matches!(
             self,
@@ -228,8 +192,6 @@ impl StoreWrite {
         }
     }
 
-    /// Fail a write the writer never accepted: its waiter hears why, and
-    /// anything else is reported like a failed write.
     pub(super) fn reject(self, reason: &str) -> Option<StoreWriteFailure> {
         match self {
             StoreWrite::Storage { completion, .. } => {
@@ -251,8 +213,6 @@ impl StoreWrite {
     }
 }
 
-/// The next write, `None` once `deadline` passes first, or an error once
-/// every sender is gone and the queue is empty.
 fn recv_until(
     writes: &smol::channel::Receiver<StoreWrite>,
     deadline: Instant,
@@ -260,7 +220,6 @@ fn recv_until(
 ) -> Result<Option<StoreWrite>, smol::channel::RecvError> {
     use smol::future::FutureExt as _;
     let timer = clock.timer_at(deadline);
-    // A window that has run out commits before the write that arrived with it.
     smol::block_on(
         async {
             timer.await;
@@ -280,9 +239,7 @@ pub(super) struct StoreWriter {
     pub(super) store: SessionStore,
     pub(super) settings_store: SettingsStore,
     pub(super) failures: smol::channel::Sender<StoreWriteFailure>,
-    /// The first failed database write, until the writer stops.
     unresolved: Option<String>,
-    /// The host's time, which a waiting delta's window runs on.
     clock: crate::clock::HostClock,
 }
 
@@ -302,11 +259,6 @@ impl StoreWriter {
         }
     }
 
-    /// Serve `writes` until every sender is gone and the queue is drained.
-    ///
-    /// Streamed deltas wait up to [`DELTA_WINDOW`] for more; any other write
-    /// (an item or turn boundary, a meta, a flush, a log read) commits them
-    /// together with itself at once, and so does the host closing the queue.
     pub(super) fn run(mut self, writes: smol::channel::Receiver<StoreWrite>) {
         let mut queue = Vec::new();
         let mut deadline = None;
@@ -342,8 +294,6 @@ impl StoreWriter {
         self.process(queue);
     }
 
-    /// Database writes accumulate into one transaction; any other write is an
-    /// ordered boundary that commits what came before it first.
     fn process(&mut self, queue: Vec<StoreWrite>) {
         let mut batch = Batch::default();
         for write in queue {
@@ -387,13 +337,11 @@ impl StoreWriter {
                     }
                 }
             }
-            // The whole batch failed together; it is reported, not replayed.
             Err(error) => {
                 let error = error.to_string();
                 self.unresolved.get_or_insert_with(|| error.clone());
                 for member in members {
                     match member.completion {
-                        // The waiter reports its own failure.
                         Some(completion) => {
                             let _ = completion.try_send(Err(error.clone()));
                         }

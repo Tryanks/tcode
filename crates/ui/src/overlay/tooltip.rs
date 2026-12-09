@@ -1,38 +1,17 @@
-//! The window's tooltip layer.
-//!
-//! gpui-base's `TooltipOverlay` drops its content the frame it hides and
-//! exposes neither its state nor a presence hook, and GPUI's own `.tooltip()`
-//! drops the tooltip view the moment it hides, so neither lets a tooltip
-//! leave. This host repeats `TooltipOverlay`'s lifecycle — the show delay and
-//! grace period of [`TooltipDefaults`], the immediate switch while one is
-//! shown or was just shown, no hover tooltips on a phone — and keeps what it
-//! hid drawn, inert, until its exit has played. Placement is gpui-base's
-//! [`TooltipPositioner`].
-
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{
-    App, Bounds, Context, Entity, EntityId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, Styled as _, Subscription, Task, Window, deferred, div,
-};
+use gpui::{Bounds, EntityId, Subscription, Task, deferred};
 use gpui_base::{TooltipDefaults, TooltipPositioner};
 
 use crate::widgets::Tooltip;
 
-/// How long a surface drawn here takes to appear, and to leave.
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Above gpui-base's popups, the layer its `TooltipOverlay` draws on.
 const TOOLTIP_PRIORITY: usize = gpui_base::POPUP_PRIORITY + 100;
 
 pub(crate) type TooltipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Tooltip>;
 
-/// The identity of one tooltip trigger, kept in the trigger's element state:
-/// it is released when the trigger stops being drawn, which hides its tooltip.
 #[derive(Default)]
 pub(crate) struct TooltipOwner {
-    /// Which part of the trigger the pointer is over, for a trigger with
-    /// several (the links of a paragraph); `0` for a whole element.
     pub(crate) hovered: std::cell::Cell<Option<usize>>,
 }
 
@@ -76,7 +55,6 @@ impl TooltipHost {
         }
     }
 
-    /// The host of `window`, if it has a Base root.
     pub(crate) fn of(window: &Window, cx: &App) -> Option<Entity<Self>> {
         window
             .root::<gpui_base::Root>()
@@ -85,8 +63,6 @@ impl TooltipHost {
             .plugin::<Self>()
     }
 
-    /// The pointer entered `part` of `owner`: show its tooltip after the show
-    /// delay, or at once while another is shown or was just hidden.
     pub(crate) fn request_show(
         &mut self,
         owner: &Entity<TooltipOwner>,
@@ -113,26 +89,21 @@ impl TooltipHost {
             return;
         }
         let epoch = self.next_epoch();
-        self.show_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(show_delay).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+        self.show_task = Some(
+            cx.spawn_in_after(window, show_delay, move |this, window, cx| {
                 if this.epoch == epoch {
                     this.show(request, window, cx);
                 }
-            });
-        }));
+            }),
+        );
     }
 
-    /// The pointer left `owner`: its tooltip stays for the grace period, and
-    /// a trigger entered within it shows its own at once.
     pub(crate) fn request_hide(
         &mut self,
         owner: &Entity<TooltipOwner>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Another trigger may have taken over in the same pointer move,
-        // before this one heard that the pointer left it.
         if !self.owns(owner.entity_id()) {
             return;
         }
@@ -143,20 +114,15 @@ impl TooltipHost {
         let epoch = self.next_epoch();
         let grace_period = TooltipDefaults::global(cx).grace_period();
         self.had_recent_tooltip = true;
-        self.hide_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(grace_period).await;
-            let _ = this.update_in(cx, |this, _, cx| {
-                if this.epoch == epoch {
-                    this.leave();
-                    this.had_recent_tooltip = false;
-                    cx.notify();
-                }
-            });
+        self.hide_task = Some(cx.spawn_in_after(window, grace_period, move |this, _, cx| {
+            if this.epoch == epoch {
+                this.leave();
+                this.had_recent_tooltip = false;
+                cx.notify();
+            }
         }));
     }
 
-    /// Hide at once, without a grace period: a press, a scroll, or the
-    /// trigger gone.
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
         let changed = self.shown.is_some()
             || self.had_recent_tooltip
@@ -195,7 +161,6 @@ impl TooltipHost {
     }
 
     fn show(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
-        // Back on the trigger whose tooltip is still up: it stays as it is.
         if self
             .shown
             .as_ref()
@@ -244,7 +209,6 @@ impl Render for TooltipHost {
             crate::motion::appear(
                 gpui::ElementId::from(("tcode-tooltip-presence", shown.id)),
                 present,
-                APPEAR,
                 window,
                 cx,
             )
@@ -266,30 +230,28 @@ impl Render for TooltipHost {
             layers.push(Self::layer(shown, progress, window, cx).into_any_element());
         }
         let host = cx.entity();
-        div()
-            .children(layers)
-            // A press or a scroll anywhere in the window hides a tooltip at
-            // once, as GPUI's own tooltips do.
-            .child(
-                gpui::canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        let pressed = host.clone();
-                        window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
-                            if phase.capture() {
-                                pressed.update(cx, |host, cx| host.hide(cx));
-                            }
-                        });
-                        let scrolled = host.clone();
-                        window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| {
-                            if phase.capture() {
-                                scrolled.update(cx, |host, cx| host.hide(cx));
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size(gpui::px(0.)),
+        kids!(
+            div(),
+            ..layers,
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let pressed = host.clone();
+                    window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
+                        if phase.capture() {
+                            pressed.update(cx, |host, cx| host.hide(cx));
+                        }
+                    });
+                    let scrolled = host.clone();
+                    window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| {
+                        if phase.capture() {
+                            scrolled.update(cx, |host, cx| host.hide(cx));
+                        }
+                    });
+                },
             )
+            .absolute()
+            .size(gpui::px(0.))
+        )
     }
 }

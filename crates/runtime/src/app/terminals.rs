@@ -19,18 +19,9 @@ impl AppState {
     }
 
     fn emit_terminal(&mut self, terminal_id: u64, event: ServerEvent, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Terminal { terminal_id },
-            event,
-        }));
+        cx.emit_domain(Topic::Terminal { terminal_id }, event);
     }
 
-    /// The frame a subscriber receives on attach.
-    ///
-    /// Rebuilt only for the first subscriber: while anyone is attached the
-    /// retained frame is advanced by the same deltas they receive, so a second
-    /// client must read that shared state rather than start a new sequence.
     pub(crate) fn refresh_terminal_projection(&mut self, terminal_id: u64, cx: &HostCx) {
         let Some(terminal) = self.terminal_handle(terminal_id) else {
             return;
@@ -46,10 +37,6 @@ impl AppState {
         Some(self.terminal_projections.get(&terminal_id)?.frame.clone())
     }
 
-    /// Record a terminal event and schedule the next projection.
-    ///
-    /// Bell and OSC 52 rides the delta so every attached client reacts, exactly
-    /// as they did when each client re-parsed the byte stream itself.
     pub(crate) fn on_terminal_events(
         &mut self,
         terminal_id: u64,
@@ -79,8 +66,6 @@ impl AppState {
         self.schedule_terminal_projection(terminal_id, cx);
     }
 
-    /// Project immediately when the last one is a frame old, otherwise coalesce
-    /// into a single wakeup at the frame boundary.
     pub(crate) fn schedule_terminal_projection(&mut self, terminal_id: u64, cx: &mut HostCx) {
         let Some(projection) = self.terminal_projections.get_mut(&terminal_id) else {
             return;
@@ -116,8 +101,6 @@ impl AppState {
         let Some(terminal) = self.terminal_handle(terminal_id) else {
             return;
         };
-        // Without a subscriber nothing is snapshotted, so rio keeps
-        // accumulating damage and take-once image buffers for the next attach.
         if !self.terminal_subscribed(terminal_id) {
             return;
         }
@@ -125,8 +108,6 @@ impl AppState {
             return;
         };
         let update = projection.project(&terminal, cx.clock().now());
-        // A burst that outran the scrollback budget owes the client its
-        // history, and the terminal may now be idle with no wakeup left to give.
         let owes_history = projection.owes_history();
         match update {
             Some(TerminalUpdate::Frame(frame)) => self.emit_terminal(
@@ -180,9 +161,6 @@ impl AppState {
         self.schedule_terminal_projection(terminal_id, cx);
     }
 
-    /// Give a conversation coming back on screen the terminals it left
-    /// running, drawer and all. Without a running shell there is nothing to
-    /// come back to, so it starts with the drawer closed.
     pub(super) fn restore_terminal_workspace(&mut self, active: &mut ActiveSession) {
         let destination = conversation_destination(active);
         if let Some(workspace) = self
@@ -320,8 +298,6 @@ impl AppState {
                     return;
                 };
                 state.sync_terminal_handles();
-                // A restart reuses the tab id, so the previous grid must not
-                // survive into the new PTY's projection.
                 state
                     .terminal_projections
                     .insert(terminal_id, TerminalProjection::new());
@@ -344,8 +320,6 @@ impl AppState {
                 if let Some(events) = events {
                     let event_cx = cx.clone();
                     cx.spawn_detached(async move {
-                        // Drain everything already queued into one wakeup: a
-                        // flood produces far more emulator events than frames.
                         while let Ok(first) = events.recv().await {
                             let (mut bell, mut clipboard) = (false, None);
                             let mut note = |event| match event {
@@ -465,9 +439,6 @@ impl AppState {
         );
     }
 
-    /// A new tab or split follows the active terminal's foreground directory,
-    /// falling back to the session's own cwd. This used to be a thread-local
-    /// override set by the desktop window, which only worked in-process.
     fn spawn_cwd(&self, target_id: &str) -> PathBuf {
         let Some(active) = self.resident(target_id) else {
             return PathBuf::new();
@@ -549,7 +520,6 @@ impl AppState {
             return;
         };
         let label = entry.terminal.label();
-        // Selection is client state: the host grid has no viewport to select in.
         if let Some(selection) = selection {
             active.terminal_workspace.add_context(
                 label,
@@ -624,7 +594,6 @@ impl AppState {
         }
     }
 
-    /// Drop the attached terminal contexts once a message consuming them is sent.
     pub(super) fn clear_terminal_contexts(&mut self, target_id: &str) {
         if let Some(active) = self.resident_mut(target_id) {
             active.terminal_workspace.contexts.clear();
@@ -633,18 +602,9 @@ impl AppState {
 }
 
 impl AppState {
-    /// Close the thread's terminals that fresh process inspection proves are
-    /// at an idle shell, keeping their output. A terminal used since the
-    /// settle, one that cannot be inspected, and a thread re-engaged
-    /// meanwhile all keep their shells.
     pub(super) fn close_settled_idle_terminals(&mut self, id: &str, cx: &mut HostCx) {
         let terminals: Vec<_> = self
-            .resident(id)
-            .map(|session| &session.terminal_workspace)
-            .or_else(|| {
-                self.terminal_workspaces
-                    .get(&ConversationDestination::Thread(id.to_owned()))
-            })
+            .thread_terminal_workspace(id)
             .into_iter()
             .flat_map(|workspace| &workspace.terminals)
             .map(|entry| {
@@ -679,8 +639,6 @@ impl AppState {
                             .terminal_handle(terminal_id)
                             .is_some_and(|current| Arc::ptr_eq(&current, &terminal))
                     {
-                        // The tab and its emulator stay: an exited shell's
-                        // output remains readable.
                         terminal.kill();
                     }
                 }

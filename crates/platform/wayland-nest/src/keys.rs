@@ -1,6 +1,3 @@
-//! Keys by name, as evdev codes on the US layout the nest's keyboard uses.
-
-/// Modifier keys, as evdev codes.
 pub mod modifier {
     pub const SHIFT: u32 = 42;
     pub const CONTROL: u32 = 29;
@@ -8,9 +5,6 @@ pub mod modifier {
     pub const SUPER: u32 = 125;
 }
 
-/// The evdev code that types `key` on a US layout, and whether Shift must be
-/// held for it. `key` is a character (`"a"`, `"A"`, `"!"`) or a key name in
-/// GPUI's spelling (`"enter"`, `"pageup"`, `"f5"`).
 pub fn evdev_key(key: &str) -> Option<(u32, bool)> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {

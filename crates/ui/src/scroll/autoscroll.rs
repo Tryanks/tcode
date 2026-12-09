@@ -21,44 +21,28 @@
 //! A press a field or a terminal claims (it stops the press propagating)
 //! does not start one: there the middle button pastes the primary selection
 //! on Linux, or is reported to the program reading the mouse.
+use crate::ui_prelude::*;
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, Global,
-    GlobalElementId, HitboxBehavior, HitboxId, InspectorElementId, InteractiveElement as _,
-    IntoElement, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent,
-    ScrollHandle, ScrollSource, Stateful, StatefulInteractiveElement, Styled as _, TouchPhase,
-    Window, anchored, canvas, deferred, div, point, px,
+    Bounds, DispatchPhase, Element, Global, GlobalElementId, HitboxBehavior, HitboxId,
+    InspectorElementId, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle,
+    ScrollSource, Stateful, TouchPhase, anchored, canvas, deferred, point,
 };
 use gpui::{LineCap, LineJoin, PathBuilder, PathStyle, StrokeOptions};
 use gpui_base::ScrollbarHandle;
 
-use crate::theme::ActiveTheme as _;
-
-/// Within this distance of the press, on each axis, the content holds still.
 const DEAD_ZONE: f32 = 12.;
-/// The frame length [`speed`] is expressed in.
 const SPEED_FRAME_MS: f32 = 20.;
-/// The marker drawn where the button went down.
 const MARKER_SIZE: f32 = 30.;
 const MARKER_DOT: f32 = 4.;
 const MARKER_STROKE: f32 = 1.5;
-/// Each arrow's half-width across its axis, and its depth along it.
 const MARKER_ARROW_HALF: f32 = 4.;
 const MARKER_ARROW_DEPTH: f32 = 4.;
-/// Content longer than its viewport by no more than this has nowhere to go:
-/// a following list that fits reports a sliver of room to its bounce
-/// (`FITTING_ROOM`).
 const NO_ROOM: Pixels = px(1.);
 
-/// Pixels the content moves per [`SPEED_FRAME_MS`] for a pointer `offset`
-/// pixels from the press on one axis: Firefox's autoscroll curve, which
-/// starts slowly past the dead zone and grows faster than the distance.
 fn speed(offset: f32) -> f32 {
     let steps = offset / DEAD_ZONE;
     if steps > 1. {
@@ -70,21 +54,17 @@ fn speed(offset: f32) -> f32 {
     }
 }
 
-/// The axes a scroller can move on.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(super) struct Axes {
     pub(super) horizontal: bool,
     pub(super) vertical: bool,
 }
 
-/// The axes the scrollers under the middle press being dispatched can move
-/// on, gathered as it is captured.
 #[derive(Default)]
 struct PressRoom(Axes);
 
 impl Global for PressRoom {}
 
-/// The axes `handle`'s content overflows its viewport on.
 pub(super) fn room(handle: &impl ScrollbarHandle) -> Axes {
     let content = handle.content_size();
     let viewport = handle.viewport_bounds().size;
@@ -94,8 +74,6 @@ pub(super) fn room(handle: &impl ScrollbarHandle) -> Axes {
     }
 }
 
-/// Reports, for a middle press over `hitbox`, the room `handle` has on the
-/// `axes` it scrolls. Call it while painting.
 pub(super) fn listen_for_press<H: ScrollbarHandle + 'static>(
     hitbox: HitboxId,
     handle: H,
@@ -109,7 +87,6 @@ pub(super) fn listen_for_press<H: ScrollbarHandle + 'static>(
         {
             return;
         }
-        // Phones mount no `MiddleAutoscroll`, which sets this up.
         if !cx.has_global::<PressRoom>() {
             return;
         }
@@ -120,8 +97,6 @@ pub(super) fn listen_for_press<H: ScrollbarHandle + 'static>(
     });
 }
 
-/// Paints `child`, a scrolling element `handle` follows, and reports its
-/// room to a middle press over its viewport. Adds no layout of its own.
 pub(crate) fn report_room<H: ScrollbarHandle + Clone + 'static>(
     handle: &H,
     child: impl IntoElement,
@@ -140,8 +115,6 @@ pub(crate) struct RoomReport<H> {
 }
 
 impl<H> RoomReport<H> {
-    /// The viewport is a page's: a fling that runs into its end ends there
-    /// ([`gesture::end_flings_at_page_end`](super::gesture::end_flings_at_page_end)).
     pub(super) fn page(mut self) -> Self {
         self.page = true;
         self
@@ -149,16 +122,7 @@ impl<H> RoomReport<H> {
 }
 
 impl<H: ScrollbarHandle + Clone + 'static> Element for RoomReport<H> {
-    type RequestLayoutState = ();
-    type PrepaintState = HitboxId;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), HitboxId);
 
     fn request_layout(
         &mut self,
@@ -180,7 +144,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for RoomReport<H> {
         cx: &mut App,
     ) -> HitboxId {
         self.child.prepaint(window, cx);
-        // After the child, whose layout has just given the handle its bounds.
         window
             .insert_hitbox(self.handle.viewport_bounds(), HitboxBehavior::Normal)
             .id
@@ -212,8 +175,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for RoomReport<H> {
     }
 }
 
-/// A scrolling element that follows no scroll handle of its own, given one
-/// so that it can [`report_room`]. Call it last, once the element is built.
 pub(crate) trait AutoscrollTarget: StatefulInteractiveElement + Element {
     fn autoscroll_target(self) -> Tracked<Self> {
         Tracked { element: self }
@@ -239,7 +200,6 @@ impl<E: StatefulInteractiveElement + Element> RenderOnce for Tracked<E> {
 }
 
 struct Session {
-    /// Told apart from a later one, whose frames must not run this one's.
     id: u64,
     anchor: Point<Pixels>,
     pointer: Point<Pixels>,
@@ -279,18 +239,12 @@ impl Autoscroll {
         }
     }
 
-    /// The scroll, in pixels, the frame at `now` owes session `id`, or `None`
-    /// once that session has ended.
     fn frame(&mut self, id: u64, now: Instant) -> Option<Frame> {
         let session = self.session.as_mut().filter(|session| session.id == id)?;
         let elapsed = now.saturating_duration_since(session.last_frame);
         session.last_frame = now;
         let frames = elapsed.as_secs_f32() * 1000. / SPEED_FRAME_MS;
         let offset = session.pointer - session.anchor;
-        // Content moves toward the pointer: a pointer below the press reveals
-        // what is below, which is a wheel's negative delta. An axis nothing
-        // under the press scrolls on is left out, so that moving across it
-        // does not take the packet from the other.
         let along = |room: bool, offset: Pixels| {
             if room {
                 px(-speed(offset.as_f32()) * frames)
@@ -315,7 +269,6 @@ struct Frame {
     delta: Point<Pixels>,
 }
 
-/// Runs a frame of session `id`, then asks for the next one.
 fn run_frame(state: Entity<Autoscroll>, id: u64, window: &mut Window, cx: &mut App) {
     let now = cx.background_executor().now();
     let Some(Frame {
@@ -329,8 +282,6 @@ fn run_frame(state: Entity<Autoscroll>, id: u64, window: &mut Window, cx: &mut A
     if delta != Point::default() {
         let line_height = window.line_height();
         let modifiers = window.modifiers();
-        // The keys held mean nothing to this scroll, as in a browser: Shift
-        // would turn a wheel sideways.
         window.dispatch_event(
             PlatformInput::Scroll(ScrollEvent {
                 position: anchor,
@@ -341,8 +292,6 @@ fn run_frame(state: Entity<Autoscroll>, id: u64, window: &mut Window, cx: &mut A
             }),
             cx,
         );
-        // A wheel packet moves the window's pointer to where it points; put
-        // it back where it is, for hover and for what the next press hits.
         window.dispatch_event(
             PlatformInput::MouseMove(MouseMoveEvent {
                 position: pointer,
@@ -355,10 +304,6 @@ fn run_frame(state: Entity<Autoscroll>, id: u64, window: &mut Window, cx: &mut A
     window.on_next_frame(move |window, cx| run_frame(state, id, window, cx));
 }
 
-/// Listens for the middle button across the window and marks where an
-/// autoscroll started. Mount it before the window's content, so that it hears
-/// a press before the scrollers under it report their room, and again only
-/// after everything under the pointer has had the chance to claim it.
 #[derive(IntoElement)]
 pub(crate) struct MiddleAutoscroll;
 
@@ -377,7 +322,6 @@ impl RenderOnce for MiddleAutoscroll {
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     let active = down.read(cx).session.is_some();
                     if event.button != MouseButton::Middle {
-                        // Another button ends it, as in a browser.
                         if active && phase == DispatchPhase::Capture {
                             down.update(cx, |state, cx| state.stop(cx));
                         }
@@ -420,19 +364,14 @@ impl RenderOnce for MiddleAutoscroll {
         )
         .absolute()
         .size(px(0.));
-        div()
-            .absolute()
-            .size(px(0.))
-            .child(listeners)
-            .children(marked.map(|(anchor, room)| marker(anchor, room, cx)))
+        kids!(
+            div().absolute().size(px(0.)),
+            listeners,
+            ..marked.map(|(anchor, room)| marker(anchor, room, cx))
+        )
     }
 }
 
-/// A round badge centred where the button went down, with an arrow toward
-/// each way the content under it can scroll, drawn as Firefox draws its own:
-/// GPUI has no panning cursor to show instead, as Chrome does. The arrows are
-/// stroked here rather than taken from the icon set, whose strokes are too
-/// thin at this size.
 fn marker(anchor: Point<Pixels>, room: Axes, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let ink = theme.foreground.opacity(0.7);
@@ -440,8 +379,6 @@ fn marker(anchor: Point<Pixels>, room: Axes, cx: &App) -> impl IntoElement {
         |_, _, _| {},
         move |bounds, _, window, _| {
             let centre = bounds.center();
-            // The tip lies as far inside the border as the arrow's back lies
-            // outside the dot.
             let edge = MARKER_SIZE / 2. - 1.;
             let reach = px((edge + MARKER_DOT / 2. + MARKER_ARROW_DEPTH) / 2.);
             let (half, depth) = (px(MARKER_ARROW_HALF), px(MARKER_ARROW_DEPTH));
@@ -479,26 +416,25 @@ fn marker(anchor: Point<Pixels>, room: Axes, cx: &App) -> impl IntoElement {
     )
     .absolute()
     .size_full();
-    // Children are placed inside the 1 px border.
     let dot_at = px((MARKER_SIZE - 2. - MARKER_DOT) / 2.);
-    let badge = div()
-        .debug_selector(|| "middle-autoscroll-marker".into())
-        .relative()
-        .size(px(MARKER_SIZE))
-        .rounded_full()
-        .bg(theme.popover)
-        .border_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .absolute()
-                .left(dot_at)
-                .top(dot_at)
-                .size(px(MARKER_DOT))
-                .rounded_full()
-                .bg(ink),
-        )
-        .child(arrows);
+    let badge = kids!(
+        div()
+            .dbg("middle-autoscroll-marker")
+            .relative()
+            .size(px(MARKER_SIZE))
+            .rounded_full()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border),
+        div()
+            .absolute()
+            .left(dot_at)
+            .top(dot_at)
+            .size(px(MARKER_DOT))
+            .rounded_full()
+            .bg(ink),
+        arrows
+    );
     let half = px(MARKER_SIZE / 2.);
     deferred(
         anchored()
@@ -514,7 +450,10 @@ mod tests {
     use super::*;
     use crate::scroll::ScrollableElement as _;
     use crate::widgets::input::{Input, InputState};
-    use gpui::{AppContext as _, Render, ScrollHandle, TestAppContext, VisualTestContext};
+    use gpui::{
+        AppContext as _, InteractiveElement as _, Render, ScrollHandle, TestAppContext,
+        VisualTestContext,
+    };
 
     struct Page {
         scroll: ScrollHandle,
@@ -553,8 +492,6 @@ mod tests {
         }
     }
 
-    /// Presses the middle button at `at`, moves to `to` and lets a frame
-    /// pass.
     fn hold_middle(cx: &mut VisualTestContext, at: Point<Pixels>, to: Point<Pixels>) {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Middle,
@@ -591,9 +528,6 @@ mod tests {
         cx.debug_bounds("middle-autoscroll-marker").is_some()
     }
 
-    /// Holding the middle button and moving down scrolls the area under the
-    /// press until the button is let go. A press in a field, which owns the
-    /// button, or over content that fits its area starts nothing.
     #[gpui::test]
     fn holding_the_middle_button_scrolls_the_area_under_the_press(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);

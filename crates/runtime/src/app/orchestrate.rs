@@ -8,7 +8,6 @@ use tcode_core::notice::{
 use tcode_core::project::ChildExpectation;
 use tcode_core::settlement::{AgentDelivery, AgentReport};
 
-/// The thread a child reports to: a thread here, or one on another machine of the group.
 pub(super) enum Lead {
     Here(String),
     Elsewhere(RemoteParent),
@@ -24,51 +23,126 @@ impl Lead {
     }
 }
 
-/// Appended to every subagent's first message so the report contract reaches it
-/// regardless of what the thread that started it wrote.
 pub(super) const CHILD_REPORT_FOOTER: &str = "\n\n---\nThe tcode_control report_result tool is the only channel through which your work reaches the thread that started you as its subagent; it cannot see your transcript, and your own turns, waits, background tasks and wake-ups never reach it. When your work is complete, send your complete final report through it once, then end your turn. Make the report self-contained: for a discussion, give your reasoning, recommendations, disagreements, and open questions; for execution, include files changed and commands actually run with their outcomes. Include the evidence behind your conclusions. Only if the tool call fails, write that same complete report as your final message instead — it is sent back as the fallback.";
 
-/// A thread's pull request tool registration.
 pub(super) struct PullRequestRegistration {
     pub(super) registration: agent::McpRegistration,
-    /// The host names the tools were described with.
     pub(super) hosts: String,
-    /// The linking instructions the provider is given with the tools.
     pub(super) instructions: String,
+}
+
+pub(super) trait TokenRegistry {
+    fn register_token(&self, session_id: &str) -> String;
+    fn revoke_token(&self, session_id: &str, token: &str);
+}
+
+macro_rules! impl_token_registry {
+    ($($t:ty)*) => {
+        $(impl TokenRegistry for $t {
+            fn register_token(&self, id: &str) -> String { self.register(id) }
+            fn revoke_token(&self, _: &str, token: &str) { self.revoke(token); }
+        })*
+    };
+}
+
+impl_token_registry! {
+    preview_mcp::TokenRegistry visualize_mcp::TokenRegistry
+    control_mcp::TokenRegistry pull_request_mcp::TokenRegistry
+}
+
+impl TokenRegistry for computer_use_mcp::TokenRegistry {
+    fn register_token(&self, id: &str) -> String {
+        self.register(id)
+    }
+    fn revoke_token(&self, id: &str, token: &str) {
+        self.revoke(id, token);
+    }
+}
+
+pub(super) struct McpSlot<T, V = agent::McpRegistration> {
+    pub(super) url: Option<String>,
+    pub(super) tokens: Option<T>,
+    pub(super) registrations: HashMap<String, V>,
+}
+
+impl<T, V> Default for McpSlot<T, V> {
+    fn default() -> Self {
+        Self {
+            url: None,
+            tokens: None,
+            registrations: HashMap::new(),
+        }
+    }
+}
+
+impl<T: TokenRegistry, V> McpSlot<T, V> {
+    pub(super) fn attach(&mut self, url: String, tokens: T) {
+        self.url = Some(url);
+        self.tokens = Some(tokens);
+    }
+
+    pub(super) fn revoke_with(&mut self, session_id: &str, token_of: impl FnOnce(&V) -> &str) {
+        if let Some(reg) = self.registrations.remove(session_id)
+            && let Some(tokens) = &self.tokens
+        {
+            tokens.revoke_token(session_id, token_of(&reg));
+        }
+    }
+}
+
+impl<T: TokenRegistry> McpSlot<T, agent::McpRegistration> {
+    pub(super) fn register(
+        &mut self,
+        name: &'static str,
+        session_id: &str,
+    ) -> Option<agent::McpRegistration> {
+        if let Some(reg) = self.registrations.get(session_id) {
+            return Some(reg.clone());
+        }
+        let bearer_token = self.tokens.as_ref()?.register_token(session_id);
+        let reg = agent::McpRegistration {
+            name: name.into(),
+            url: self.url.clone()?,
+            bearer_token,
+        };
+        self.registrations
+            .insert(session_id.to_owned(), reg.clone());
+        Some(reg)
+    }
+
+    pub(super) fn revoke(&mut self, session_id: &str) {
+        self.revoke_with(session_id, |reg| &reg.bearer_token);
+    }
 }
 
 #[derive(Default)]
 pub(super) struct McpWiring {
-    pub(super) pull_request_url: Option<String>,
-    pub(super) pull_request_tokens: Option<pull_request_mcp::TokenRegistry>,
-    /// The hosts the pull request tools' descriptions name.
+    pub(super) pull_request: McpSlot<pull_request_mcp::TokenRegistry, PullRequestRegistration>,
     pub(super) pull_request_hosts: Option<pull_request_mcp::HostNames>,
-    pub(super) pull_request_registrations: HashMap<String, PullRequestRegistration>,
-    pub(super) preview_url: Option<String>,
-    pub(super) preview_tokens: Option<preview_mcp::TokenRegistry>,
-    pub(super) preview_registrations: HashMap<String, agent::McpRegistration>,
-    pub(super) computer_use_url: Option<String>,
-    pub(super) computer_use_tokens: Option<computer_use_mcp::TokenRegistry>,
-    pub(super) computer_use_registrations: HashMap<String, agent::McpRegistration>,
-    pub(super) control_url: Option<String>,
-    pub(super) control_tokens: Option<control_mcp::TokenRegistry>,
-    pub(super) control_registrations: HashMap<String, agent::McpRegistration>,
+    pub(super) preview: McpSlot<preview_mcp::TokenRegistry>,
+    pub(super) computer_use: McpSlot<computer_use_mcp::TokenRegistry>,
+    pub(super) control: McpSlot<control_mcp::TokenRegistry>,
     pub(super) control_requests: Option<smol::channel::Receiver<control_mcp::BrokerRequest>>,
-    /// Each registered thread's access, read by the control server when a connection
-    /// opens to list the tools it offers.
     pub(super) control_thread_access:
         Arc<std::sync::Mutex<HashMap<String, control_mcp::ThreadAccess>>>,
-    /// The control server's record of the tools each thread's connection received.
     pub(super) control_source: Option<control_mcp::AccessSource>,
-    pub(super) visualize_url: Option<String>,
-    pub(super) visualize_tokens: Option<visualize_mcp::TokenRegistry>,
-    pub(super) visualize_registrations: HashMap<String, agent::McpRegistration>,
-    /// The visualize server's reading of the setting, which it answers a registered
-    /// thread by.
+    pub(super) visualize: McpSlot<visualize_mcp::TokenRegistry>,
     pub(super) visualize_offered: Option<visualize_mcp::Offered>,
-    /// Why the MCP servers did not start, until the first thread that would have had them
-    /// starts and the user is told.
     pub(super) unavailable: Option<String>,
+}
+
+pub(super) fn pump_channel<Req: Send + 'static>(
+    rx: Option<async_channel::Receiver<Req>>,
+    cx: &mut HostCx,
+    handler: fn(&mut AppState, Req, &mut HostCx),
+) {
+    let Some(rx) = rx else { return };
+    let host = cx.clone();
+    cx.spawn_detached(async move {
+        while let Ok(request) = rx.recv().await {
+            host.enqueue(move |state, cx| handler(state, request, cx));
+        }
+    });
 }
 
 impl AppState {
@@ -76,11 +150,8 @@ impl AppState {
         self.mcp.unavailable = error;
     }
 
-    /// Attach the serializable registration half of the preview MCP server.
-    /// Its broker receiver is drained by the host reverse-RPC pump.
     pub fn attach_preview_mcp(&mut self, url: String, tokens: preview_mcp::TokenRegistry) {
-        self.mcp.preview_url = Some(url);
-        self.mcp.preview_tokens = Some(tokens);
+        self.mcp.preview.attach(url, tokens);
     }
 
     pub fn attach_computer_use_mcp(
@@ -88,63 +159,51 @@ impl AppState {
         url: String,
         tokens: computer_use_mcp::TokenRegistry,
     ) {
-        self.mcp.computer_use_url = Some(url);
-        self.mcp.computer_use_tokens = Some(tokens);
+        self.mcp.computer_use.attach(url, tokens);
     }
 
     pub fn attach_visualize_mcp(&mut self, server: visualize_mcp::VisualizeMcpServer) {
         server.offered.set(self.settings.visualize.enabled);
-        self.mcp.visualize_url = Some(server.url);
-        self.mcp.visualize_tokens = Some(server.tokens);
+        self.mcp.visualize.attach(server.url, server.tokens);
         self.mcp.visualize_offered = Some(server.offered);
     }
 
-    /// Whether the thread's provider is given the `tcode_visualize` server when it starts.
     pub(super) fn visualize_offered(&self, meta: &SessionMeta) -> bool {
         self.settings.visualize.enabled
-            && self.mcp.visualize_url.is_some()
+            && self.mcp.visualize.url.is_some()
             && meta.provider.caps().mcp_servers
     }
 
-    /// Tell the visualize server the setting as it is now: a thread registered while it was
-    /// on keeps its connection, and is answered by it.
     pub(super) fn refresh_visualize_offered(&self) {
         if let Some(offered) = &self.mcp.visualize_offered {
             offered.set(self.settings.visualize.enabled);
         }
     }
 
-    pub(super) fn visualize_registration_for(
+    pub(super) fn revoke_mcp_registrations(
         &mut self,
-        meta: &SessionMeta,
-    ) -> Option<agent::McpRegistration> {
-        if !self.visualize_offered(meta) {
-            return None;
-        }
-        if let Some(registration) = self.mcp.visualize_registrations.get(&meta.id) {
-            return Some(registration.clone());
-        }
-        let token = self.mcp.visualize_tokens.as_ref()?.register(&meta.id);
-        let registration = agent::McpRegistration {
-            name: agent::McpRegistration::SERVER_NAME_VISUALIZE.into(),
-            url: self.mcp.visualize_url.clone()?,
-            bearer_token: token,
-        };
+        session_id: &str,
+        include_computer_use: bool,
+    ) {
+        self.mcp.preview.revoke(session_id);
         self.mcp
-            .visualize_registrations
-            .insert(meta.id.clone(), registration.clone());
-        Some(registration)
-    }
-
-    pub(super) fn revoke_visualize_registration(&mut self, session_id: &str) {
-        if let Some(registration) = self.mcp.visualize_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.visualize_tokens
-        {
-            tokens.revoke(&registration.bearer_token);
+            .pull_request
+            .revoke_with(session_id, |reg| &reg.registration.bearer_token);
+        if include_computer_use {
+            self.mcp.computer_use.revoke(session_id);
         }
+        self.mcp.control.revoke(session_id);
+        self.mcp
+            .control_thread_access
+            .lock()
+            .unwrap()
+            .remove(session_id);
+        if let Some(source) = &self.mcp.control_source {
+            source.forget(session_id);
+        }
+        self.mcp.visualize.revoke(session_id);
     }
 
-    /// The `instructions` of each Tcode MCP server registered for thread `meta`, by server name.
     pub(super) fn mcp_server_instructions(
         &self,
         meta: &SessionMeta,
@@ -154,25 +213,25 @@ impl AppState {
             (
                 agent::McpRegistration::SERVER_NAME_PULL_REQUESTS,
                 pull_request_mcp::INSTRUCTIONS,
-                self.mcp.pull_request_registrations.contains_key(id),
+                self.mcp.pull_request.registrations.contains_key(id),
             ),
             (
                 agent::McpRegistration::SERVER_NAME_PREVIEW,
                 preview_mcp::INSTRUCTIONS,
-                self.mcp.preview_registrations.contains_key(id),
+                self.mcp.preview.registrations.contains_key(id),
             ),
             (
                 agent::McpRegistration::SERVER_NAME_COMPUTER_USE,
                 computer_use_mcp::tools::INSTRUCTIONS,
-                self.mcp.computer_use_registrations.contains_key(id),
+                self.mcp.computer_use.registrations.contains_key(id),
             ),
             (
                 agent::McpRegistration::SERVER_NAME_VISUALIZE,
                 visualize_mcp::INSTRUCTIONS,
-                self.mcp.visualize_registrations.contains_key(id),
+                self.mcp.visualize.registrations.contains_key(id),
             ),
         ];
-        let control_instructions = self.mcp.control_registrations.contains_key(id).then(|| {
+        let control_instructions = self.mcp.control.registrations.contains_key(id).then(|| {
             let access = self.control_access(meta);
             control_mcp::instructions(access.subagent, access.machines)
         });
@@ -187,8 +246,6 @@ impl AppState {
             .collect()
     }
 
-    /// Every MCP tool offered to this thread's provider, and every text Tcode gives its model
-    /// outside the conversation, as delivered; `None` for a provider that takes no MCP server.
     pub(super) fn injected_tools(
         &self,
         session: &ActiveSession,
@@ -202,7 +259,7 @@ impl AppState {
         let pull_requests = self.pull_request_tools_offered(provider);
         let preview = self.preview_offered(meta);
         let computer_use =
-            computer_use_attaches(provider, &self.settings) && self.mcp.computer_use_url.is_some();
+            computer_use_attaches(provider, &self.settings) && self.mcp.computer_use.url.is_some();
         let control = self.control_offered(meta);
         let visualize = self.visualize_offered(meta);
         if !(pull_requests || preview || computer_use || control || visualize) {
@@ -252,23 +309,16 @@ impl AppState {
             });
             tools.extend(listed);
         };
-        if pull_requests {
-            offer(
-                agent::McpRegistration::SERVER_NAME_PULL_REQUESTS,
-                pull_request_mcp::tool_descriptions(&self.pull_request_tool_hosts(id)),
-            );
+        if let Some(list) = pull_requests
+            .then(|| pull_request_mcp::tool_descriptions(&self.pull_request_tool_hosts(id)))
+        {
+            offer(agent::McpRegistration::SERVER_NAME_PULL_REQUESTS, list);
         }
-        if preview {
-            offer(
-                agent::McpRegistration::SERVER_NAME_PREVIEW,
-                preview_mcp::tool_descriptions(),
-            );
+        if let Some(list) = preview.then(preview_mcp::tool_descriptions) {
+            offer(agent::McpRegistration::SERVER_NAME_PREVIEW, list);
         }
-        if computer_use {
-            offer(
-                agent::McpRegistration::SERVER_NAME_COMPUTER_USE,
-                computer_use_mcp::tools::tool_descriptions(),
-            );
+        if let Some(list) = computer_use.then(computer_use_mcp::tools::tool_descriptions) {
+            offer(agent::McpRegistration::SERVER_NAME_COMPUTER_USE, list);
         }
         if control {
             offer(
@@ -280,11 +330,8 @@ impl AppState {
                     .unwrap_or_else(|| control_mcp::tool_descriptions(&self.control_access(meta))),
             );
         }
-        if visualize {
-            offer(
-                agent::McpRegistration::SERVER_NAME_VISUALIZE,
-                visualize_mcp::tool_descriptions(),
-            );
+        if let Some(list) = visualize.then(visualize_mcp::tool_descriptions) {
+            offer(agent::McpRegistration::SERVER_NAME_VISUALIZE, list);
         }
         Some(tcode_protocol::InjectedTools {
             tools,
@@ -294,66 +341,17 @@ impl AppState {
         })
     }
 
-    pub(super) fn computer_use_registration_for(
-        &mut self,
-        meta: &SessionMeta,
-    ) -> Option<agent::McpRegistration> {
-        if let Some(registration) = self.mcp.computer_use_registrations.get(&meta.id) {
-            return Some(registration.clone());
-        }
-        let token = self.mcp.computer_use_tokens.as_ref()?.register(&meta.id);
-        let registration = agent::McpRegistration {
-            name: agent::McpRegistration::SERVER_NAME_COMPUTER_USE.into(),
-            url: self.mcp.computer_use_url.clone()?,
-            bearer_token: token,
-        };
-        self.mcp
-            .computer_use_registrations
-            .insert(meta.id.clone(), registration.clone());
-        Some(registration)
-    }
-
     pub(super) fn cancel_computer_use_feedback(&self, session_id: &str) {
-        if let Some(tokens) = &self.mcp.computer_use_tokens {
+        if let Some(tokens) = &self.mcp.computer_use.tokens {
             tokens.cancel(session_id);
-        }
-    }
-
-    pub(super) fn revoke_computer_use_registration(&mut self, session_id: &str) {
-        if let Some(registration) = self.mcp.computer_use_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.computer_use_tokens
-        {
-            tokens.revoke(session_id, &registration.bearer_token);
         }
     }
 
     /// Whether the thread's provider is given the `tcode_preview` server when it starts.
     pub(super) fn preview_offered(&self, meta: &SessionMeta) -> bool {
         self.settings.browser.enabled
-            && self.mcp.preview_url.is_some()
+            && self.mcp.preview.url.is_some()
             && meta.provider.caps().mcp_servers
-    }
-
-    pub(super) fn preview_registration_for(
-        &mut self,
-        meta: &SessionMeta,
-    ) -> Option<agent::McpRegistration> {
-        if !self.preview_offered(meta) {
-            return None;
-        }
-        if let Some(registration) = self.mcp.preview_registrations.get(&meta.id) {
-            return Some(registration.clone());
-        }
-        let token = self.mcp.preview_tokens.as_ref()?.register(&meta.id);
-        let registration = agent::McpRegistration {
-            name: agent::McpRegistration::SERVER_NAME_PREVIEW.into(),
-            url: self.mcp.preview_url.clone()?,
-            bearer_token: token,
-        };
-        self.mcp
-            .preview_registrations
-            .insert(meta.id.clone(), registration.clone());
-        Some(registration)
     }
 
     /// Start a subagent, a thread whose `parent_session_id` names the thread that started it,
@@ -365,10 +363,6 @@ impl AppState {
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) -> String {
-        // The report contract rides with every first message: the subagent sees nothing of
-        // the thread that started it, and the tool description alone yields missing or
-        // one-line reports. Skipped for providers without MCP attachment, where the tool does
-        // not exist.
         let message = if meta.provider.caps().mcp_servers {
             format!("{message}{CHILD_REPORT_FOOTER}")
         } else {
@@ -378,8 +372,6 @@ impl AppState {
         self.install_background_thread(meta, message, attachments, cx)
     }
 
-    /// Persist a new thread and start it in the background on `first_message`, written by an
-    /// agent. Nobody's selection or draft is touched.
     pub(super) fn install_background_thread(
         &mut self,
         meta: SessionMeta,
@@ -387,15 +379,7 @@ impl AppState {
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) -> String {
-        self.thread_activity
-            .insert(meta.id.clone(), Default::default());
-        self.enqueue_store_write(
-            StoreWrite::UpsertMeta {
-                meta: Box::new(meta.clone()),
-                initial: true,
-            },
-            cx,
-        );
+        self.record_new_meta(&meta, cx);
         self.upsert_session_in_memory(meta.clone());
         let id = meta.id.clone();
         let provider_commands = self.cached_provider_commands_for(&meta);
@@ -419,8 +403,6 @@ impl AppState {
         id
     }
 
-    /// Stop a dispatched child without delivering its result: it keeps its
-    /// transcript and no longer holds its lead.
     pub(crate) fn cancel_child(&mut self, thread_id: &str, cx: &mut HostCx) {
         self.clear_approvals(thread_id);
         if self.residents.live.contains_key(thread_id) {
@@ -521,44 +503,30 @@ impl AppState {
         self.resident(session_id).map(|child| &child.timeline)
     }
 
-    /// Record what a child owes its lead, on the thread and in the store.
     pub(super) fn set_child_expectation(
         &mut self,
         thread_id: &str,
         expectation: Option<ChildExpectation>,
         cx: &mut HostCx,
     ) {
-        let Some(mut meta) = self.find_meta(thread_id) else {
-            return;
-        };
-        if meta.expectation == expectation {
-            return;
-        }
-        meta.expectation = expectation;
-        meta.updated_at = cx.clock().unix_secs();
-        if let Some(child) = self.resident_mut(thread_id) {
-            child.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
+        self.mutate_meta(thread_id, false, true, cx, |meta| {
+            if meta.expectation == expectation {
+                return false;
+            }
+            meta.expectation = expectation;
+            true
+        });
     }
 
-    /// Hand the lead's (or tcode's own) message to a child: steered into a
-    /// live turn, otherwise queued as the child's next turn. Reports which.
     pub(super) fn deliver_to_child(
         &mut self,
         thread_id: &str,
         message: String,
         cx: &mut HostCx,
     ) -> Result<&'static str, String> {
-        // A live turn accepts the message right away — same routing as
-        // parent callbacks. Queueing a mid-turn correction until the
-        // turn ends would deliver it after the work it was meant to
-        // redirect (and never, if the turn hangs).
         let can_steer = self
             .resident(thread_id)
             .is_some_and(|child| child.turn_in_flight && child.can_steer());
-        // Provider channel gone: fall through so the text survives in the
-        // queue for the wake-up path.
         if can_steer && self.steer_host_message(thread_id, &message, Vec::new(), cx) {
             return Ok("steered");
         }
@@ -569,10 +537,7 @@ impl AppState {
             let default_window = self.default_context_window(thread_id);
             let child = self.resident_mut(thread_id).unwrap();
             child.push_queued(message, Vec::new());
-            child.stamp_context_window_change(default_window);
-            let queued = child.queue.last_mut().unwrap();
-            queued.origin = MessageOrigin::Agent;
-            queued.space = cx.space.clone();
+            child.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
             let idle = matches!(child.runtime, Runtime::Idle);
             if self.dispatch_next_queued(thread_id, cx).is_err() {
                 return Err("child provider is unavailable".into());
@@ -598,7 +563,6 @@ impl AppState {
         Ok("queued")
     }
 
-    /// Steer text the host or a child wrote into the running turn.
     pub(super) fn steer_host_message(
         &mut self,
         thread: &str,
@@ -619,9 +583,6 @@ impl AppState {
         self.hand_over_steer(thread, steer, text.to_owned(), cx)
     }
 
-    /// Nothing is left inside the thread that could still produce a report
-    /// on its own: no turn, nothing queued, no background task or wake-up,
-    /// no request waiting on an answer.
     pub(super) fn thread_quiescent(&self, id: &str) -> bool {
         !self.settle_thread_busy(id)
             && self
@@ -629,8 +590,6 @@ impl AppState {
                 .is_none_or(|session| matches!(session.runtime, Runtime::Idle | Runtime::Live(_)))
     }
 
-    /// The child meta and its lead, when the child still owes or has owed a
-    /// report and both sides are current as far as this machine knows.
     fn expectant_child(&self, child_id: &str) -> Option<(SessionMeta, Lead, ChildExpectation)> {
         let child = self
             .sessions
@@ -650,12 +609,6 @@ impl AppState {
         Some((child, lead, expectation))
     }
 
-    /// A child's turn ended (or its background work did): decide whether the
-    /// lead is owed anything now. A report the child made is delivered; a
-    /// child that owes one and has gone quiet is reminded once, then its
-    /// final message is delivered in the report's place. Turns that end for
-    /// the child's own reasons — wake-ups, monitors, background tasks —
-    /// deliver nothing.
     pub(super) fn settle_child_expectation(
         &mut self,
         child_id: &str,
@@ -674,9 +627,6 @@ impl AppState {
         let timeline = &resident.timeline;
         let usage = timeline.usage;
         let mcp_servers_attached = resident.mcp_servers_attached;
-        // A report made before the lead's latest message answers an earlier one. The
-        // expectation may have opened before the child's log was loaded, so its time decides
-        // as well as the item delivered last.
         let opened_ms = expectation.opened_at.saturating_mul(1000);
         let report = timeline
             .last_report()
@@ -690,8 +640,6 @@ impl AppState {
                     .is_none_or(|at| at >= opened_ms)
             })
             .map(|(item, text)| (item.to_owned(), text.to_owned()));
-        // The child chose this text for its lead: deliver it whatever else the
-        // child is doing, once per report.
         if let Some((item, text)) = report
             && expectation.delivered_item.as_deref() != Some(item.as_str())
         {
@@ -717,7 +665,6 @@ impl AppState {
         }
         match status {
             TurnStatus::Completed => {}
-            // The user stopped the child: they have it now.
             TurnStatus::Interrupted => return,
             TurnStatus::Failed => {
                 let error = trailing_error(timeline)
@@ -751,7 +698,6 @@ impl AppState {
         self.deliver_report_to_parent(child_id, &lead, text, expectation, cx);
     }
 
-    /// The child can no longer deliver what it owes: its lead hears why, once.
     pub(super) fn fail_child_expectation(&mut self, child_id: &str, error: &str, cx: &mut HostCx) {
         let Some((child, lead, mut expectation)) = self.expectant_child(child_id) else {
             return;
@@ -795,8 +741,6 @@ impl AppState {
         else {
             return;
         };
-        // Allowing everything a child asks would let a member's turn run
-        // unrestricted where their space does not allow it.
         let space_allows_everything = self
             .turn_policy(child_id)
             .is_none_or(|policy| policy.allows_class(agent::ApprovalClass::Unrestricted));
@@ -844,9 +788,6 @@ impl AppState {
         self.deliver_to_lead(&child, &lead, text, &mut child_cx);
     }
 
-    /// A child's question goes to its lead, as an approval does; in Manual
-    /// mode the lead is only told that the user answers it. Delivered once per
-    /// request, whether the child blocks on it or keeps working.
     pub(super) fn deliver_child_user_input_callback(
         &mut self,
         child_id: &str,
@@ -900,9 +841,6 @@ impl AppState {
         self.deliver_to_lead(&child, &lead, text, &mut child_cx);
     }
 
-    /// A child's approval or question for its lead, wherever that is. One on another
-    /// machine hears it once, when it can be reached: a request lives only as long as the
-    /// child's provider does.
     fn deliver_to_lead(&mut self, child: &SessionMeta, lead: &Lead, text: String, cx: &mut HostCx) {
         match lead {
             Lead::Here(parent_id) => {
@@ -912,13 +850,6 @@ impl AppState {
         }
     }
 
-    /// Deliver a child result into the orchestrator's current reasoning turn.
-    ///
-    /// A foreground parent already used `steer`, but a parked parent used to put
-    /// callbacks into its ordinary queue. Parallel children could therefore
-    /// leave results stranded while the orchestrator planned from only the first
-    /// completion. Steering is session lifecycle behavior, not UI focus behavior,
-    /// so foreground and parked parents follow the same routing here.
     pub(super) fn deliver_orchestrate_callback_to_parent(
         &mut self,
         parent_id: &str,
@@ -928,8 +859,6 @@ impl AppState {
         self.deliver_callback(parent_id, text, None, cx);
     }
 
-    /// A child's report, outcome or failure for its lead, kept with the child
-    /// until the lead's provider takes it.
     fn deliver_report_to_parent(
         &mut self,
         child_id: &str,
@@ -961,8 +890,6 @@ impl AppState {
         }
     }
 
-    /// A report the user dropped from the lead's queue: the next start owes
-    /// it nothing.
     pub(super) fn reports_dropped(&mut self, reports: &[ReportHandover], cx: &mut HostCx) {
         for meta in self.settle_reports(reports, cx.clock().unix_secs()) {
             self.persist_meta(&meta, cx);
@@ -970,8 +897,6 @@ impl AppState {
         self.reports_taken(reports, cx);
     }
 
-    /// The metas of the children that owe `reports` no more, and of the leads that took
-    /// reports of children on other machines, for the caller to save.
     pub(super) fn settle_reports(&self, reports: &[ReportHandover], now: u64) -> Vec<SessionMeta> {
         let mut settled: Vec<SessionMeta> = Vec::new();
         for report in reports {
@@ -1025,8 +950,6 @@ impl AppState {
         settled
     }
 
-    /// After a restart: the reports a lead's queue held when the host stopped, and what
-    /// this machine still owes the other machines of its group.
     pub fn resume_undelivered_reports(&mut self, cx: &mut HostCx) {
         let undelivered: Vec<_> = self
             .sessions
@@ -1051,8 +974,6 @@ impl AppState {
         self.start_machine_work(cx);
     }
 
-    /// Text for the lead `parent_id`, steered into its running turn or queued as its next;
-    /// `report` is the child's report the text carries.
     pub(super) fn deliver_callback(
         &mut self,
         parent_id: &str,
@@ -1069,8 +990,6 @@ impl AppState {
         let mut callback_cx = cx.clone();
         callback_cx.origin = Some(MessageOrigin::Agent);
         callback_cx.author = None;
-        // A report is the work of the turn that made it: the lead takes it up
-        // under the space that turn ran for.
         callback_cx.space = report
             .as_ref()
             .filter(|report| report.remote.is_none())
@@ -1081,9 +1000,6 @@ impl AppState {
         let can_steer = self
             .resident(parent_id)
             .is_some_and(|parent| parent.turn_in_flight && parent.can_steer());
-        // A steered callback is already part of this turn, so persist it just
-        // like a user-triggered steer before handing it to the provider. With
-        // the provider channel gone it waits for the next start instead.
         let reports: Vec<_> = report.into_iter().collect();
         if can_steer && self.steer_host_message(parent_id, &text, reports.clone(), cx) {
             return;
@@ -1104,7 +1020,6 @@ impl AppState {
     }
 }
 
-/// The provider `list_providers` lists under `name` (any native provider or `acp`).
 pub(super) fn provider_named(name: &str) -> Option<ProviderKind> {
     let name = name.trim();
     ProviderKind::NATIVE
@@ -1113,8 +1028,6 @@ pub(super) fn provider_named(name: &str) -> Option<ProviderKind> {
         .find(|kind| tcode_core::settings::provider_key(*kind) == name)
 }
 
-/// The permission value a subagent starts with: what Settings → Control child approval
-/// chooses from the provider's native control, `None` for a provider without one.
 pub(super) fn resolve_child_permission(
     descriptor: Option<OptionDescriptor>,
     mode: ChildApprovalMode,
@@ -1208,10 +1121,6 @@ pub(super) fn final_assistant_message(timeline: &Timeline) -> String {
         return String::new();
     };
 
-    // One provider message may contain several adjacent text blocks. They are
-    // separate timeline entries, but together form the final assistant output.
-    // Stop at the first non-assistant item so tool preambles from earlier in the
-    // turn are not mistaken for part of the final answer.
     let mut parts = Vec::new();
     for entry in timeline.entries[..=last_index].iter().rev() {
         if entry.turn != last.turn {
@@ -1228,7 +1137,6 @@ pub(super) fn final_assistant_message(timeline: &Timeline) -> String {
     parts.concat()
 }
 
-/// The error entry a failed turn ended on, when it is the thread's last entry.
 fn trailing_error(timeline: &Timeline) -> Option<&str> {
     match &timeline.entries.last()?.content {
         EntryContent::Error { message, .. } => Some(message),
@@ -1251,9 +1159,7 @@ pub(super) fn approval_request_summary(request: &agent::ApprovalRequest) -> Stri
 }
 
 pub(super) enum CallbackBody<'a> {
-    /// The child's own report, delivered verbatim.
     Report(&'a str),
-    /// The child never reported: its final message stands in, delivered verbatim.
     Fallback(&'a str),
     Failure(&'a str),
 }

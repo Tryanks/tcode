@@ -6,7 +6,6 @@ use serde_json::json;
 
 use super::*;
 
-/// The largest image a media read returns still goes out as one network line.
 #[test]
 fn the_largest_pull_request_image_fits_one_network_line() {
     let (mime, validator) = ("image/png", Some("\"etag-of-an-invented-image\""));
@@ -68,10 +67,7 @@ fn client_ndjson_preserves_ids_text_and_record_boundaries() {
 
 #[test]
 fn host_responses_preserve_errors_and_correlation() {
-    let error = ProtocolError {
-        code: "not_found".into(),
-        message: "missing session".into(),
-    };
+    let error = ProtocolError::new("not_found", "missing session");
     for (message, kind) in [
         (
             HostMessage::Ack {
@@ -192,9 +188,6 @@ fn binary_payloads_use_base64() {
     assert_binary_wire(QueryResponse::FileBytes(bytes), "/content");
 }
 
-/// The replicated terminal grid is the whole client contract, so its literal
-/// shape is asserted rather than round-tripped. Everything that is at its
-/// default is omitted: a blank cell is `{}` and a blank row is `{}`.
 #[test]
 fn terminal_frame_wire_shape_omits_defaults() {
     use crate::terminal::{
@@ -373,9 +366,6 @@ fn terminal_delta_wire_shape_carries_only_what_changed() {
     );
 }
 
-/// A delta advances the frame exactly as the host's own retained projection
-/// does: rows are replaced in place, history appends and trims at the cap, and
-/// message-local style ids are remapped into the frame's own table.
 #[test]
 fn applying_a_delta_replaces_rows_and_trims_history_at_the_cap() {
     use crate::terminal::{
@@ -412,7 +402,6 @@ fn applying_a_delta_replaces_rows_and_trims_history_at_the_cap() {
     frame.apply(&TerminalDelta {
         cols: 2,
         rows: 2,
-        // Local style 1 is red here but blue in the retained frame.
         styles: vec![TerminalStyle::default(), red],
         rows_replaced: vec![TerminalRowUpdate {
             index: 1,
@@ -446,168 +435,66 @@ fn applying_a_delta_replaces_rows_and_trims_history_at_the_cap() {
     );
 }
 
-/// The mux reads a subscription's topic and a pushed event's type from the
-/// JSON itself, and keeps only the latest `command_output_replaced` of a
-/// topic for a slow client.
+fn assert_wire<T>(value: &T, wire: serde_json::Value, decode: fn(&str) -> Result<T, ProtocolError>)
+where
+    T: Serialize + PartialEq + std::fmt::Debug,
+{
+    assert_eq!(serde_json::to_value(value).unwrap(), wire);
+    assert_eq!(&decode(&encode_line(value).unwrap()).unwrap(), value);
+}
+
 #[test]
 fn command_output_subscription_uses_its_documented_wire_shape() {
-    use crate::terminal::{TerminalCell, TerminalFrame, TerminalRow, TerminalStyle};
+    use crate::terminal::{TerminalDelta, TerminalFrame};
 
     let topic = Topic::CommandOutput {
         session_id: "session-1".into(),
         item_id: "cmd-1".into(),
         cols: 40,
     };
+    let topic_wire = json!({"type": "command_output", "content": {"session_id": "session-1", "item_id": "cmd-1", "cols": 40}});
     let request = ClientMessage {
         principal: None,
         key: None,
         id: 11,
-        payload: ClientPayload::Subscribe(Subscription {
-            known_index: None,
-            topic: topic.clone(),
-            after: None,
-        }),
+        payload: ClientPayload::Subscribe(Subscription::new(topic.clone())),
     };
-    assert_eq!(
-        serde_json::to_value(&request).unwrap(),
-        json!({
-            "id": 11,
-            "payload": {
-                "type": "subscribe",
-                "content": {
-                    "topic": {
-                        "type": "command_output",
-                        "content": {"session_id": "session-1", "item_id": "cmd-1", "cols": 40},
-                    },
-                    "after": null,
-                },
-            },
-        })
-    );
-    assert_eq!(
-        decode_client_line(&encode_line(&request).unwrap()).unwrap(),
-        request
+    assert_wire(
+        &request,
+        json!({"id": 11, "payload": {"type": "subscribe", "content": {"topic": topic_wire, "after": null}}}),
+        decode_client_line,
     );
 
-    // A rendered screen: no cursor, no scrollback, no session behind it.
-    let pushed = HostMessage::Event(EventEnvelope {
-        request_id: None,
-        topic,
-        event: ServerEvent::CommandOutputReplaced(Box::new(TerminalFrame {
-            cols: 40,
-            rows: 1,
-            styles: vec![
-                TerminalStyle::default(),
-                TerminalStyle {
-                    fg: crate::terminal::TerminalColor::Indexed(1),
-                    flags: 0b10,
-                    ..TerminalStyle::default()
-                },
-            ],
-            visible: vec![TerminalRow {
-                cells: vec![TerminalCell {
-                    text: "x".into(),
-                    style: 1,
-                    ..TerminalCell::default()
-                }],
-                wrapped: false,
-            }],
-            ..TerminalFrame::default()
-        })),
-    });
-    assert_eq!(
-        serde_json::to_value(&pushed).unwrap(),
-        json!({
-            "type": "event",
-            "content": {
-                "topic": {
-                    "type": "command_output",
-                    "content": {"session_id": "session-1", "item_id": "cmd-1", "cols": 40},
-                },
-                "event": {
-                    "type": "command_output_replaced",
-                    "content": {
-                        "cols": 40,
-                        "rows": 1,
-                        "modes": {"mode": 0, "keyboard": 0},
-                        "styles": [
-                            {"fg": {"type": "foreground"}, "bg": {"type": "background"}},
-                            {
-                                "fg": {"type": "indexed", "content": 1},
-                                "bg": {"type": "background"},
-                                "flags": 2,
-                            },
-                        ],
-                        "visible": [{"cells": [{"text": "x", "style": 1}]}],
-                        "title": "",
-                    },
-                },
-            },
-        })
-    );
-    assert_eq!(
-        decode_host_line(&encode_line(&pushed).unwrap()).unwrap(),
-        pushed
-    );
-
-    // A push to a subscriber holding a screen: a row that scrolled into the
-    // history and the screen's last row.
-    let changed = HostMessage::Event(EventEnvelope {
-        request_id: None,
-        topic: Topic::CommandOutput {
-            session_id: "session-1".into(),
-            item_id: "cmd-1".into(),
-            cols: 40,
-        },
-        event: ServerEvent::CommandOutputDelta(Box::new(crate::terminal::TerminalDelta {
-            cols: 40,
-            rows: 16,
-            styles: vec![TerminalStyle::default()],
-            scrolled: 1,
-            rows_replaced: vec![crate::terminal::TerminalRowUpdate {
-                index: 15,
-                row: TerminalRow {
-                    cells: vec![TerminalCell {
-                        text: "y".into(),
-                        ..TerminalCell::default()
-                    }],
-                    wrapped: false,
-                },
-            }],
-            history: Some(crate::terminal::TerminalHistoryUpdate::Appended(vec![
-                TerminalRow::default(),
-            ])),
-            ..crate::terminal::TerminalDelta::default()
-        })),
-    });
-    assert_eq!(
-        serde_json::to_value(&changed).unwrap(),
-        json!({
-            "type": "event",
-            "content": {
-                "topic": {
-                    "type": "command_output",
-                    "content": {"session_id": "session-1", "item_id": "cmd-1", "cols": 40},
-                },
-                "event": {
-                    "type": "command_output_delta",
-                    "content": {
-                        "cols": 40,
-                        "rows": 16,
-                        "modes": {"mode": 0, "keyboard": 0},
-                        "styles": [{"fg": {"type": "foreground"}, "bg": {"type": "background"}}],
-                        "scrolled": 1,
-                        "rows_replaced": [{"index": 15, "row": {"cells": [{"text": "y"}]}}],
-                        "history": {"type": "appended", "content": [{}]},
-                    },
-                },
-            },
-        })
-    );
-    assert_eq!(
-        decode_host_line(&encode_line(&changed).unwrap()).unwrap(),
-        changed
-    );
+    for (event, event_wire) in [
+        (
+            ServerEvent::CommandOutputReplaced(Box::new(TerminalFrame {
+                cols: 40,
+                rows: 1,
+                ..TerminalFrame::default()
+            })),
+            json!({"type": "command_output_replaced", "content": {"cols": 40, "rows": 1, "modes": {"mode": 0, "keyboard": 0}, "styles": [], "visible": [], "title": ""}}),
+        ),
+        (
+            ServerEvent::CommandOutputDelta(Box::new(TerminalDelta {
+                cols: 40,
+                rows: 16,
+                scrolled: 1,
+                ..TerminalDelta::default()
+            })),
+            json!({"type": "command_output_delta", "content": {"cols": 40, "rows": 16, "modes": {"mode": 0, "keyboard": 0}, "scrolled": 1}}),
+        ),
+    ] {
+        let msg = HostMessage::Event(EventEnvelope {
+            request_id: None,
+            topic: topic.clone(),
+            event,
+        });
+        assert_wire(
+            &msg,
+            json!({"type": "event", "content": {"topic": topic_wire, "event": event_wire}}),
+            decode_host_line,
+        );
+    }
 }
 
 #[test]

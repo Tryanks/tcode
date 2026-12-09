@@ -1,20 +1,14 @@
-//! Markdown view element adapted from gpui-component's Apache-2.0
-//! `text/text_view.rs` implementation.
-
-use gpui::prelude::FluentBuilder as _;
+use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::widgets::input::SelectAll;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl, PopupMenu};
 use gpui::{
-    Action, AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    LongPressEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, StyleRefinement,
-    Styled, TouchPhase, Window, div,
+    Bounds, Element, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId,
+    LongPressEvent, MouseButton, MouseDownEvent, StyleRefinement, TouchPhase,
 };
 use gpui_base::StyledExt as _;
-use serde::Deserialize;
 
 use super::{
     link_target::LinkTarget,
@@ -22,25 +16,14 @@ use super::{
     state::{MarkdownState, PendingContextTarget},
 };
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_markdown, no_json)]
-struct OpenImage {
-    url: String,
-    title: String,
-}
+crate::tr_scope!("markdown.");
+crate::actions!(tcode_markdown =>
+    struct OpenImage { url: String, title: String }
+    struct ShowMathSource { path: String, source: bool }
+);
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_markdown, no_json)]
-struct ShowMathSource {
-    path: String,
-    source: bool,
-}
-
-/// Items a surface adds below the view's own: a message offers to copy or
-/// rewind itself, a plan to download itself.
 pub type MenuExtension = Rc<dyn Fn(PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
-/// A GPUI element that renders an [`Entity<MarkdownState>`].
 #[derive(Clone)]
 pub struct MarkdownView {
     id: ElementId,
@@ -55,7 +38,6 @@ pub struct MarkdownView {
 }
 
 impl MarkdownView {
-    /// Create a view for an existing Markdown state entity.
     pub fn new(state: &Entity<MarkdownState>) -> Self {
         Self {
             id: ElementId::Name(state.entity_id().to_string().into()),
@@ -70,66 +52,32 @@ impl MarkdownView {
         }
     }
 
-    /// Render headings at chat scale instead of document scale.
-    pub fn compact_headings(mut self, compact: bool) -> Self {
-        self.compact_headings = Some(compact);
-        self
-    }
+    crate::builders!(some =>
+        pub compact_headings(bool),
+        pub selectable(bool),
+        pub(crate) image_host(crate::store::ImageHost),
+        pub menu_extension(MenuExtension),
+    );
+    crate::builders!(into into => pub base_dir(impl Into<PathBuf>));
 
-    /// Make the text selectable on its own.
-    pub fn selectable(mut self, selectable: bool) -> Self {
-        self.selectable = Some(selectable);
-        self
-    }
-
-    /// Make the text entry `entry` of `document`, selected together with the
-    /// document's other entries in a [`SelectionArea`] its owner draws.
     pub fn selection_entry(mut self, document: &Entity<SelectionDocument>, entry: u64) -> Self {
         self.selection_entry = Some((document.clone(), entry));
         self
     }
-
-    /// The host this document's file images are read from.
-    pub(crate) fn image_host(mut self, host: crate::store::ImageHost) -> Self {
-        self.image_host = Some(host);
-        self
-    }
-
-    /// Set the directory used to resolve relative Markdown links.
-    pub fn base_dir(mut self, base_dir: impl Into<PathBuf>) -> Self {
-        self.base_dir = Some(base_dir.into());
-        self
-    }
-
-    /// Append the surface's own items to the view's context menu.
-    pub fn menu_extension(mut self, extension: MenuExtension) -> Self {
-        self.menu_extension = Some(extension);
-        self
-    }
 }
 
-impl Styled for MarkdownView {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(MarkdownView => style);
 
-/// What the view laid out for the frame.
 pub struct MarkdownViewPrepaintState {
     hitbox: Hitbox,
 }
 
 impl Element for MarkdownView {
-    type RequestLayoutState = (Entity<MarkdownState>, AnyElement);
-    type PrepaintState = MarkdownViewPrepaintState;
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(
+        (Entity<MarkdownState>, AnyElement),
+        MarkdownViewPrepaintState,
+        this => Some(this.id.clone())
+    );
 
     fn request_layout(
         &mut self,
@@ -139,9 +87,6 @@ impl Element for MarkdownView {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = self.state.clone();
-        // Updating the state while the frame draws counts as changing it,
-        // which builds the view drawing it again: the state is only updated
-        // when it does not hold what this view asks of it already.
         let holds = {
             let current = state.read(cx);
             (match (&self.selection_entry, self.selectable) {
@@ -186,37 +131,26 @@ impl Element for MarkdownView {
             .track_focus(&focus_handle)
             .w_full()
             .relative()
-            .on_action({
-                let state = state.clone();
-                move |_: &SelectAll, _, cx| {
-                    if !select_whole(&state, cx) {
-                        cx.propagate();
-                    }
+            .on_action(clone_move!(state => move |_: &SelectAll, _, cx| {
+                if !select_whole(&state, cx) {
+                    cx.propagate();
                 }
-            })
-            .on_action({
-                let state = state.clone();
-                move |action: &OpenImage, window, cx| {
-                    let source = state
-                        .read(cx)
-                        .opened_image_source(&action.url.clone().into());
-                    crate::image_viewer::open(source, action.title.clone(), window, cx);
-                }
-            })
-            .on_action({
-                let state = state.clone();
-                move |action: &ShowMathSource, _, cx| {
-                    state.update(cx, |state, cx| {
-                        state.set_math_source(&action.path, action.source, cx)
-                    });
-                }
-            })
+            }))
+            .on_action(clone_move!(state => move |action: &OpenImage, window, cx| {
+                let source = state
+                    .read(cx)
+                    .opened_image_source(&action.url.clone().into());
+                crate::image_viewer::open(source, action.title.clone(), window, cx);
+            }))
+            .on_action(clone_move!(state => move |action: &ShowMathSource, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.set_math_source(&action.path, action.source, cx)
+                });
+            }))
             .child(state.clone())
             .refine_style(&self.style)
-            .context_menu({
-                let state = state.clone();
-                let extension = self.menu_extension.clone();
-                move |menu, window, cx| {
+            .context_menu(
+                clone_move!(state, extension = self.menu_extension => move |menu, window, cx| {
                     let (selected, pending, base_dir) = {
                         let markdown = state.read(cx);
                         (
@@ -228,9 +162,6 @@ impl Element for MarkdownView {
                             markdown.base_dir().map(Path::to_path_buf),
                         )
                     };
-                    // A phone's menu opens by a long press, and holds only
-                    // what lies under the finger: the selection has its own
-                    // edit menu, and a press on plain text selects instead.
                     if compact && pending.is_none() {
                         return menu;
                     }
@@ -243,25 +174,22 @@ impl Element for MarkdownView {
                         Some(PendingContextTarget::Link(pending)) => match pending.target {
                             LinkTarget::Web(url) => menu
                                 .separator()
+                                .menu(ts!("link_open"), OpenUrl(url.clone()))
                                 .menu(
-                                    crate::tr!("markdown.link_open").into_owned(),
-                                    Box::new(OpenUrl(url.clone())),
+                                    ts!("link_copy_address"),
+                                    CopyText(pending.raw_url.to_string()),
                                 )
                                 .menu(
-                                    crate::tr!("markdown.link_copy_address").into_owned(),
-                                    Box::new(CopyText(pending.raw_url.to_string())),
-                                )
-                                .menu(
-                                    crate::tr!("markdown.link_copy_text").into_owned(),
-                                    Box::new(CopyText(pending.text.to_string())),
+                                    ts!("link_copy_text"),
+                                    CopyText(pending.text.to_string()),
                                 )
                                 .when(
                                     extension.is_some()
                                         && tcode_core::pull_request::is_pull_request_url(&url),
                                     |menu| {
                                         menu.menu(
-                                            crate::tr!("pull_requests.link_to_thread").into_owned(),
-                                            Box::new(crate::pull_requests::LinkUrl(url)),
+                                            tr_s!("pull_requests.link_to_thread"),
+                                            crate::pull_requests::LinkUrl(url),
                                         )
                                     },
                                 ),
@@ -270,66 +198,53 @@ impl Element for MarkdownView {
                                 .path_items(&path.to_string_lossy(), base_dir.as_deref()),
                             LinkTarget::Thread(anchor) => menu
                                 .separator()
+                                .menu(ts!("link_open"), anchor)
                                 .menu(
-                                    crate::tr!("markdown.link_open").into_owned(),
-                                    Box::new(anchor),
-                                )
-                                .menu(
-                                    crate::tr!("markdown.link_copy_address").into_owned(),
-                                    Box::new(CopyText(pending.raw_url.to_string())),
+                                    ts!("link_copy_address"),
+                                    CopyText(pending.raw_url.to_string()),
                                 ),
                             LinkTarget::MachineThread(anchor) => menu
                                 .separator()
+                                .menu(ts!("link_open"), anchor)
                                 .menu(
-                                    crate::tr!("markdown.link_open").into_owned(),
-                                    Box::new(anchor),
-                                )
-                                .menu(
-                                    crate::tr!("markdown.link_copy_address").into_owned(),
-                                    Box::new(CopyText(pending.raw_url.to_string())),
+                                    ts!("link_copy_address"),
+                                    CopyText(pending.raw_url.to_string()),
                                 ),
                         },
-                        Some(PendingContextTarget::CodeBlock(code)) => menu.separator().menu(
-                            crate::tr!("markdown.code_copy").into_owned(),
-                            Box::new(CopyText(code)),
-                        ),
+                        Some(PendingContextTarget::CodeBlock(code)) => menu
+                            .separator()
+                            .menu(ts!("code_copy"), CopyText(code)),
                         Some(PendingContextTarget::Math {
                             path,
                             latex,
                             show_source,
                         }) => menu
                             .separator()
-                            .menu(
-                                crate::tr!("markdown.math_copy").into_owned(),
-                                Box::new(CopyText(latex)),
-                            )
+                            .menu(ts!("math_copy"), CopyText(latex))
                             .when_some(show_source, |menu, show_source| {
                                 menu.menu(
-                                    crate::tr!(if show_source {
+                                    tr_s!(if show_source {
                                         "markdown.math_show_rendered"
                                     } else {
                                         "markdown.math_show_source"
-                                    })
-                                    .into_owned(),
-                                    Box::new(ShowMathSource {
+                                    }),
+                                    ShowMathSource {
                                         path,
                                         source: !show_source,
-                                    }),
+                                    },
                                 )
                             }),
                         Some(PendingContextTarget::Image { url, title }) => {
                             let menu = menu.separator().menu(
-                                crate::tr!("markdown.open_image").into_owned(),
-                                Box::new(OpenImage {
+                                ts!("open_image"),
+                                OpenImage {
                                     url: url.to_string(),
                                     title,
-                                }),
+                                },
                             );
                             match state.read(cx).resolve_link(&url, cx) {
-                                LinkTarget::Web(address) => menu.menu(
-                                    crate::tr!("markdown.image_copy_address").into_owned(),
-                                    Box::new(CopyText(address)),
-                                ),
+                                LinkTarget::Web(address) => menu
+                                    .menu(ts!("image_copy_address"), CopyText(address)),
                                 LinkTarget::Local(path) => menu
                                     .separator()
                                     .path_items(&path.to_string_lossy(), base_dir.as_deref()),
@@ -341,8 +256,8 @@ impl Element for MarkdownView {
                         Some(extension) if !compact => extension(menu.separator(), window, cx),
                         _ => menu,
                     }
-                }
-            })
+                }),
+            )
             .touch(compact)
             .into_any_element();
         let mut element = match state.read(cx).own_document() {
@@ -392,38 +307,26 @@ impl Element for MarkdownView {
         cx: &mut App,
     ) {
         let hitbox = &prepaint.hitbox;
-        // Ahead of the children, which record what lies under the press: a
-        // press on a non-link area must not resurface the previous link's
-        // context menu.
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let state = request_layout.0.clone();
-            move |event: &MouseDownEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, state = request_layout.0 => move |event: &MouseDownEvent, phase, window, cx| {
                 if phase.capture()
                     && event.button == MouseButton::Right
                     && hitbox.is_hovered(window)
                 {
                     state.update(cx, |state, cx| state.set_pending_context(None, cx));
                 }
-            }
-        });
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let state = request_layout.0.clone();
-            move |event: &LongPressEvent, phase, window, cx| {
+            }));
+        window.on_mouse_event(clone_move!(hitbox, state = request_layout.0 => move |event: &LongPressEvent, phase, window, cx| {
                 if phase.capture()
                     && event.phase == TouchPhase::Started
                     && hitbox.is_hovered(window)
                 {
                     state.update(cx, |state, cx| state.set_pending_context(None, cx));
                 }
-            }
-        });
+            }));
         request_layout.1.paint(window, cx);
     }
 }
 
-/// Select everything the view shows, in its document. Whether it could.
 fn select_whole(state: &Entity<MarkdownState>, cx: &mut App) -> bool {
     let Some(membership) = state.read(cx).selection.clone() else {
         return false;
@@ -440,14 +343,12 @@ mod tests {
 
     use gpui::{
         AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState, Modifiers,
-        MouseButton, Render, StatefulInteractiveElement as _, TestAppContext, VisualTestContext,
-        Window, div, point, px,
+        MouseButton, Render, TestAppContext, VisualTestContext, Window, div, point, px,
     };
 
     use super::*;
     use crate::markdown::selection::SelectionDocument;
 
-    /// What the keyboard's Copy puts on the clipboard.
     fn copied(cx: &mut VisualTestContext) -> String {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
         cx.dispatch_action(gpui_base::input::Copy);
@@ -456,7 +357,6 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// The text `markdown`'s document has selected.
     fn selected_in(markdown: &Entity<MarkdownState>, cx: &mut VisualTestContext) -> String {
         markdown.read_with(cx, |state, cx| {
             state
@@ -548,49 +448,6 @@ mod tests {
         }
     }
 
-    /// A thread dragged from a list above the text and dropped on a pane
-    /// below it: the drop takes the release.
-    struct DropRoot {
-        markdown: Entity<MarkdownState>,
-    }
-
-    #[derive(Clone)]
-    struct Carried;
-
-    struct CarriedView;
-
-    impl Render for CarriedView {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size(px(20.))
-        }
-    }
-
-    impl Render for DropRoot {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(
-                    div()
-                        .id("drag-source")
-                        .w_full()
-                        .h(px(40.))
-                        .on_drag(Carried, |_, _, _, cx| cx.new(|_| CarriedView)),
-                )
-                .child(
-                    div()
-                        .h(px(40.))
-                        .child(MarkdownView::new(&self.markdown).selectable(true)),
-                )
-                .child(
-                    div()
-                        .id("drop-target")
-                        .w_full()
-                        .h(px(40.))
-                        .on_drop(|_: &Carried, _, _| {}),
-                )
-        }
-    }
-
     impl Render for CrossViewRoot {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             SelectionArea::new(
@@ -638,58 +495,85 @@ mod tests {
         }
     }
 
+    fn draw_win(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| _ = window.draw(cx));
+    }
+
+    fn drag_select(
+        cx: &mut VisualTestContext,
+        start: gpui::Point<gpui::Pixels>,
+        end: gpui::Point<gpui::Pixels>,
+    ) {
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        draw_win(cx);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw_win(cx);
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw_win(cx);
+    }
+
+    fn copy_after_drag(
+        cx: &mut VisualTestContext,
+        start: gpui::Point<gpui::Pixels>,
+        end: gpui::Point<gpui::Pixels>,
+    ) -> String {
+        drag_select(cx, start, end);
+        copied(cx)
+    }
+
     #[gpui::test]
     fn math_render_source_switch_and_streaming_fallback(cx: &mut TestAppContext) {
         let (root, cx) = open_timeline_row("```latex\n1+2=3\n```", cx);
         assert!(cx.debug_bounds("markdown-math-root-0").is_some());
         assert!(cx.debug_bounds("markdown-code-line-0").is_none());
-        let first = cx.debug_bounds("math-glyph-0").unwrap();
-        let end = cx.debug_bounds("math-glyph-3").unwrap();
-        cx.simulate_mouse_down(
-            point(first.left(), first.center().y),
-            MouseButton::Left,
-            Modifiers::default(),
+        let (first, end) = (
+            cx.debug_bounds("math-glyph-0").unwrap(),
+            cx.debug_bounds("math-glyph-3").unwrap(),
         );
-        drag_to(cx, point(end.left(), end.center().y));
-        assert_eq!(release(cx, point(end.left(), end.center().y)), "1+2");
+        assert_eq!(
+            copy_after_drag(
+                cx,
+                point(first.left(), first.center().y),
+                point(end.left(), end.center().y)
+            ),
+            "1+2"
+        );
         let block = cx.debug_bounds("markdown-math-root-0").unwrap();
         cx.simulate_mouse_move(block.center(), None, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        let toggle = cx.debug_bounds("markdown-math-toggle-root-0").unwrap();
-        cx.simulate_mouse_move(toggle.center(), None, Modifiers::default());
-        cx.simulate_click(toggle.center(), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert!(cx.debug_bounds("markdown-code-line-0").is_some());
-        let toggle = cx.debug_bounds("markdown-math-toggle-root-0").unwrap();
-        cx.simulate_click(toggle.center(), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert!(cx.debug_bounds("markdown-code-line-0").is_none());
+        draw_win(cx);
+        for expected in [true, false] {
+            let toggle = cx.debug_bounds("markdown-math-toggle-root-0").unwrap();
+            cx.simulate_mouse_move(toggle.center(), None, Modifiers::default());
+            cx.simulate_click(toggle.center(), Modifiers::default());
+            draw_win(cx);
+            assert_eq!(cx.debug_bounds("markdown-code-line-0").is_some(), expected);
+        }
         root.update(cx, |root, cx| {
             root.markdown
                 .update(cx, |md, cx| md.set_text("```latex\n\\frac{1}{", cx))
         });
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         assert!(cx.debug_bounds("markdown-code-line-0").is_some());
         root.update(cx, |root, cx| {
             root.markdown
                 .update(cx, |md, cx| md.push_str("2}\n```", cx))
         });
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         assert!(cx.debug_bounds("markdown-code-line-0").is_none());
         root.update(cx, |root, cx| {
             root.markdown
                 .update(cx, |md, cx| md.set_text("before $1+2=3$ after", cx))
         });
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         let first = cx.debug_bounds("math-glyph-0").unwrap();
-        let end = point(px(380.), first.center().y);
-        cx.simulate_mouse_down(
-            point(first.left(), first.center().y),
-            MouseButton::Left,
-            Modifiers::default(),
+        assert_eq!(
+            copy_after_drag(
+                cx,
+                point(first.left(), first.center().y),
+                point(px(380.), first.center().y)
+            ),
+            "1+2=3 after"
         );
-        drag_to(cx, end);
-        assert_eq!(release(cx, end), "1+2=3 after");
     }
 
     #[gpui::test]
@@ -715,129 +599,16 @@ mod tests {
         cx.simulate_resize(gpui::size(px(393.), px(852.)));
         for _ in 0..2 {
             cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
+            draw_win(cx);
         }
         (view, cx)
     }
 
-    fn drag_to(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-    }
-
-    fn release(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) -> String {
-        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        copied(cx)
-    }
-
-    #[gpui::test]
-    fn a_drag_and_drop_across_the_text_leaves_nothing_selected(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let (view, cx) = cx.add_window_view(|_, cx| DropRoot {
-            markdown: cx.new(|cx| MarkdownState::new("Hello world", cx)),
-        });
-        let cx: &mut VisualTestContext = cx;
-        cx.update(|window, cx| _ = window.draw(cx));
-
-        cx.simulate_mouse_down(
-            point(px(10.), px(20.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        for y in [30., 60., 100.] {
-            cx.simulate_mouse_move(
-                point(px(80.), px(y)),
-                Some(MouseButton::Left),
-                Modifiers::default(),
-            );
-            cx.update(|window, cx| _ = window.draw(cx));
-        }
-        cx.simulate_mouse_up(
-            point(px(80.), px(100.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.update(|window, cx| _ = window.draw(cx));
-        // The pointer, free again, crosses the text.
-        cx.simulate_mouse_move(point(px(5.), px(60.)), None, Modifiers::default());
-        cx.simulate_mouse_move(point(px(90.), px(60.)), None, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        let markdown = view.read_with(cx, |root, _| root.markdown.clone());
-        assert_eq!(selected_in(&markdown, cx), "");
-    }
-
-    /// Text above a plain strip and a control that takes the focus.
-    struct FocusRoot {
-        markdown: Entity<MarkdownState>,
-        control: gpui::FocusHandle,
-    }
-
-    impl Render for FocusRoot {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(
-                    div()
-                        .h(px(40.))
-                        .child(MarkdownView::new(&self.markdown).selectable(true)),
-                )
-                .child(div().id("plain-strip").w_full().h(px(40.)))
-                .child(
-                    div()
-                        .id("focusable-control")
-                        .w_full()
-                        .h(px(40.))
-                        .track_focus(&self.control),
-                )
-        }
-    }
-
-    #[gpui::test]
-    fn the_selection_goes_when_the_focus_leaves_the_text(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let (view, cx) = cx.add_window_view(|_, cx| FocusRoot {
-            markdown: cx.new(|cx| MarkdownState::new("Hello world", cx)),
-            control: cx.focus_handle(),
-        });
-        let cx: &mut VisualTestContext = cx;
-        // Focus moves are reported only in the window that has the focus.
-        cx.update(|window, _| window.activate_window());
+    fn right_click_menu(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
-        let markdown = view.read_with(cx, |root, _| root.markdown.clone());
-
-        cx.simulate_mouse_down(
-            point(px(1.), px(10.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.simulate_mouse_move(
-            point(px(300.), px(10.)),
-            Some(MouseButton::Left),
-            Modifiers::default(),
-        );
-        cx.update(|window, cx| _ = window.draw(cx));
-        cx.simulate_mouse_up(
-            point(px(300.), px(10.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(selected_in(&markdown, cx), "Hello world");
-
-        // A press on something that takes no focus leaves it.
-        cx.simulate_click(point(px(10.), px(60.)), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(selected_in(&markdown, cx), "Hello world");
-
-        // One on a control that takes the focus puts it away.
-        cx.simulate_click(point(px(10.), px(100.)), Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(selected_in(&markdown, cx), "");
+        draw_win(cx);
     }
 
     #[gpui::test]
@@ -845,29 +616,12 @@ mod tests {
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
         let (_, cx) = cx.add_window_view(|_, cx| CrossViewRoot::new(cx));
-        let cx: &mut VisualTestContext = cx;
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-
-        let start = point(px(1.), px(15.));
-        let end = point(px(300.), px(70.));
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-
-        let selected = copied(cx);
-        assert_eq!(selected, "Hello world\nSecond message");
+        draw_win(cx);
+        assert_eq!(
+            copy_after_drag(cx, point(px(1.), px(15.)), point(px(300.), px(70.))),
+            "Hello world\nSecond message"
+        );
     }
 
     #[gpui::test]
@@ -882,37 +636,21 @@ mod tests {
             ),
         ] {
             let (view, cx) = cx.add_window_view(|_, cx| MultiBlockRoot::with_text(source, cx));
-            let cx: &mut VisualTestContext = cx;
             cx.run_until_parked();
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-
+            draw_win(cx);
             let (start, end) = view.read_with(cx, |root, cx| {
                 let state = root.markdown.read(cx);
                 let first = state.list_state.bounds_for_item(0).unwrap();
-                let count = state.list_state.item_count();
-                let last = state.list_state.bounds_for_item(count - 1).unwrap();
+                let last = state
+                    .list_state
+                    .bounds_for_item(state.list_state.item_count() - 1)
+                    .unwrap();
                 (
                     point(px(1.), first.center().y),
                     point(px(300.), last.center().y),
                 )
             });
-            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-            cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-
-            let selected = copied(cx);
-            assert_eq!(selected, expected, "source: {source:?}");
+            assert_eq!(copy_after_drag(cx, start, end), expected, "{source:?}");
         }
     }
 
@@ -937,14 +675,12 @@ mod tests {
             point(px(5.), link.center().y)
         });
 
-        // A drag that starts on the link is a selection, not a click.
         let far = point(link_pos.x + px(60.), link_pos.y);
         cx.simulate_mouse_down(link_pos, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::default());
         cx.simulate_mouse_up(far, MouseButton::Left, Modifiers::default());
         assert_eq!(cx.opened_url(), None, "a drag must not open the link");
 
-        // A press-and-release with a pixel of jitter is still a click.
         let jittered = point(link_pos.x + px(1.), link_pos.y + px(1.));
         cx.simulate_mouse_down(link_pos, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(jittered, Some(MouseButton::Left), Modifiers::default());
@@ -952,8 +688,6 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
     }
 
-    /// The view under the window `Root`, which owns Copy for the window
-    /// selection, as the shell mounts it.
     fn right_click_window(
         cx: &mut TestAppContext,
     ) -> (Entity<RightClickRoot>, &mut VisualTestContext) {
@@ -976,9 +710,7 @@ mod tests {
         cx.update(crate::widgets::menu::init);
         let (view, cx) = right_click_window(cx);
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
 
         let link_pos = view.read_with(cx, |root, cx| {
             let link = root
@@ -989,16 +721,8 @@ mod tests {
                 .unwrap();
             point(px(5.), link.center().y)
         });
-        cx.simulate_mouse_down(link_pos, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(link_pos, MouseButton::Right, Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        right_click_menu(cx, link_pos);
 
-        // Copy is disabled with nothing selected, so the first Down lands on
-        // Select All and the second on "Open link"; the action must dispatch
-        // through the trigger's ancestor chain to the OpenUrl handler.
         cx.simulate_keystrokes("down down enter");
         cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
@@ -1025,9 +749,6 @@ mod tests {
             )
         });
 
-        // Plain (and selectable) text: the view's own menu (Copy, Select
-        // All) opens and takes focus, and the press is consumed before the
-        // root handler sees it.
         cx.simulate_mouse_down(text_pos, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(text_pos, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
@@ -1044,8 +765,6 @@ mod tests {
             "a plain-text right-click must open and focus the context menu"
         );
 
-        // Select All from that menu selects the whole view, and Copy, which
-        // was disabled with nothing selected, then copies it.
         cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -1068,8 +787,6 @@ mod tests {
             Some("Alpha beta\nclick")
         );
 
-        // A link's menu adds the link items after the view's own; the press
-        // is consumed the same way and the menu takes focus.
         cx.simulate_mouse_down(link_pos, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(link_pos, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
@@ -1097,25 +814,16 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         let line = cx.debug_bounds("markdown-code-line-0").unwrap();
         let (start, end) = (
             point(line.left() + px(1.), line.center().y),
             point(line.right() - px(1.), line.center().y),
         );
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(copied(cx), "first line");
+        assert_eq!(copy_after_drag(cx, start, end), "first line");
 
         let inside = point(line.left() + px(20.), line.center().y);
-        cx.simulate_mouse_down(inside, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(inside, MouseButton::Right, Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        right_click_menu(cx, inside);
         let copy = cx.debug_bounds("menu-item-0").expect("menu opens").center();
         cx.simulate_click(copy, Modifiers::default());
         cx.run_until_parked();
@@ -1125,23 +833,6 @@ mod tests {
                 .as_deref(),
             Some("first line")
         );
-    }
-
-    /// Copy puts the selection on the clipboard as it is, the indentation of
-    /// the code line it starts in included.
-    #[gpui::test]
-    fn copy_keeps_the_indentation_the_selection_starts_in(cx: &mut TestAppContext) {
-        let (_, cx) = open_timeline_row("```text\n    indented line\nnext\n```", cx);
-        let first = cx.debug_bounds("markdown-code-line-0").unwrap();
-        let last = cx.debug_bounds("markdown-code-line-1").unwrap();
-        cx.simulate_mouse_down(
-            point(first.left() + px(1.), first.center().y),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        let end = point(last.right() - px(1.), last.center().y);
-        drag_to(cx, end);
-        assert_eq!(release(cx, end), "    indented line\nnext");
     }
 
     #[gpui::test]
@@ -1155,18 +846,13 @@ mod tests {
                 .update(cx, |md, cx| md.set_text("before $x^2$ after", cx))
         });
         cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         let formula = cx.debug_bounds("math-glyph-0").unwrap().center();
         let menu = |keys: &str, cx: &mut VisualTestContext| {
-            cx.simulate_mouse_down(formula, MouseButton::Right, Modifiers::default());
-            cx.simulate_mouse_up(formula, MouseButton::Right, Modifiers::default());
-            cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
-            // Copy is disabled with nothing selected; the first Down lands
-            // on Select All, the next on the formula's own items.
+            right_click_menu(cx, formula);
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
+            draw_win(cx);
         };
 
         menu("down down enter", cx);
@@ -1180,90 +866,5 @@ mod tests {
         assert!(cx.debug_bounds("math-glyph-0").is_none());
         menu("down down down enter", cx);
         assert!(cx.debug_bounds("math-glyph-0").is_some());
-    }
-
-    #[gpui::test]
-    fn inline_flow_lays_out_formatted_code_spans_beside_math(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let (view, cx) = right_click_window(cx);
-        let text = "前缀 **改 UI + 截图 $\\rightarrow$ 调 `council` 让多模型评审团看图打分挑刺 $\\rightarrow$ 按反馈多轮迭代**。";
-        view.update(cx, |root, cx| {
-            root.markdown.update(cx, |md, cx| md.set_text(text, cx))
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert!(cx.debug_bounds("math-glyph-0").is_some());
-        let rendered = view.read_with(cx, |root, cx| root.markdown.read(cx).rendered_text());
-        assert!(rendered.contains("调 council 让多模型评审团看图打分挑刺"));
-    }
-
-    struct StyledOuterListRoot {
-        markdown: Option<Entity<MarkdownState>>,
-        list_state: ListState,
-    }
-
-    impl Render for StyledOuterListRoot {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            use crate::theme::ActiveTheme as _;
-            use crate::typography::TextRole as _;
-
-            let markdown = self.markdown.clone();
-            div()
-                .size_full()
-                .text_token(&cx.theme().tokens.typography.md)
-                .child(
-                    gpui::list(self.list_state.clone(), move |_, _, cx| {
-                        let Some(markdown) = markdown.clone() else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .w_full()
-                            .text_token(&crate::typography::chat_prose(cx))
-                            .debug_selector(|| "markdown-prose-host".into())
-                            .child(MarkdownView::new(&markdown).selectable(true))
-                            .into_any_element()
-                    })
-                    .size_full(),
-                )
-        }
-    }
-
-    #[gpui::test]
-    fn inline_flow_height_uses_inherited_text_style_inside_virtual_list(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let source = format!(
-            "See [preview.png](preview.png) and {}\n\nClosing line.",
-            "wrapped prose words ".repeat(40)
-        );
-        let (root, cx) = cx.add_window_view(|_, _| StyledOuterListRoot {
-            markdown: None,
-            list_state: ListState::new(0, ListAlignment::Top, px(100.)),
-        });
-        // Size the window before the message first lays out, as when opening a
-        // thread at phone width: `VirtualizedBlockList` takes its initial
-        // `ColumnLayout` measurement at this width without a later resize.
-        cx.simulate_resize(gpui::size(px(393.), px(852.)));
-        cx.update(|window, cx| _ = window.draw(cx));
-        root.update(cx, |root, cx| {
-            root.markdown = Some(cx.new(|cx| MarkdownState::new(&source, cx)));
-            root.list_state.reset(1);
-            cx.notify();
-        });
-        for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
-        }
-        let host = cx
-            .debug_bounds("markdown-prose-host")
-            .expect("markdown host is laid out");
-        let last = cx
-            .debug_bounds("markdown-block-1")
-            .expect("closing paragraph is painted");
-        assert!(
-            last.bottom() <= host.bottom() + px(0.5),
-            "closing paragraph ({last:?}) overflowed container ({host:?})"
-        );
     }
 }

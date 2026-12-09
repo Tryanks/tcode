@@ -1,11 +1,14 @@
-//! Writes to a GitLab merge request. Each is sent once; an answer that cannot say whether the
-//! server applied it is uncertain, never retried.
-
 use super::{
     api::{Request, Response},
     reads::{Mr, PULL_REQUEST, award_name, merge_methods, nodes, text},
 };
-use crate::forge::{ForgeError, Step, answered, in_order};
+use crate::forge::{
+    ForgeError, Step, answered, in_order,
+    rest::{
+        blank, check_edit_comment, check_head_with, check_non_empty, parse_u64_id as note_id,
+        require_non_blank, run_action, step_one,
+    },
+};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -15,13 +18,6 @@ use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestFile, PullRequestPatch,
     PullRequestRejection as Rejection, PullRequestReviewVerdict,
 };
-
-/// A note id. A note write names the merge request in its path as well, and GitLab looks the
-/// note up among that merge request's (`noteable.notes.find` in `lib/api/helpers/notes_helpers.rb`
-/// and `awardable.notes.find` in `lib/api/helpers/award_emoji.rb`), so another's is not found.
-fn note_id(id: &str) -> Result<u64, Rejection> {
-    id.parse().map_err(|_| Rejection::Invalid)
-}
 
 impl Mr<'_> {
     fn write(
@@ -37,14 +33,8 @@ impl Mr<'_> {
         )
     }
 
-    /// The merge request at `head`, or the head it moved to.
     pub(super) fn at_head(&self, head: &str) -> Result<Value, Rejection> {
-        let mr = self.mr().map_err(ForgeError::rejection)?;
-        let current = text(&mr, "sha").ok_or(Rejection::Failed)?;
-        if current != head {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(mr)
+        check_head_with(self.mr(), |mr| text(mr, "sha"), head)
     }
 
     fn react(&self, subject: &str, name: &str, reacted: bool) -> Result<Outcome, Rejection> {
@@ -61,7 +51,6 @@ impl Mr<'_> {
                 "React",
             )));
         }
-        // GitLab takes an award back by its id, never by its emoji.
         let viewer = self
             .viewer()
             .map_err(ForgeError::rejection)?
@@ -80,12 +69,10 @@ impl Mr<'_> {
         });
         Ok(match own {
             Some(id) => answered(self.write("DELETE", format!("{awards}/{id}"), None, "Unreact")),
-            // Already taken back.
             None => Outcome::Applied,
         })
     }
 
-    /// The title with or without GitLab's draft prefix.
     fn set_draft(&self, draft: bool) -> Result<Outcome, Rejection> {
         let mr = self.mr().map_err(ForgeError::rejection)?;
         let title = text(&mr, "title").ok_or(Rejection::Failed)?;
@@ -111,7 +98,6 @@ impl Mr<'_> {
         if mr["diverged_commits_count"].as_u64() == Some(0) {
             return Ok(Outcome::UpToDate);
         }
-        // GitLab rebases in the background and answers once it has the request.
         Ok(
             match answered(self.write("PUT", self.path("/rebase"), None, "Rebase")) {
                 Outcome::Applied => Outcome::RebaseStarted,
@@ -135,13 +121,11 @@ impl Mr<'_> {
             return Err(Rejection::Invalid);
         }
         let squash = method == PullRequestMergeMethod::Squash;
-        // A merge that is not to wait must say so, or GitLab may keep it for the pipeline.
         let mut body = json!({
             "sha": head,
             "squash": squash,
             "auto_merge": auto,
         });
-        // Rebasing keeps each commit's own message.
         if remove_credits && method != PullRequestMergeMethod::Rebase {
             let (at, message) = self.merge_message(squash).map_err(ForgeError::rejection)?;
             if at.as_deref() != Some(head) {
@@ -176,15 +160,10 @@ impl Mr<'_> {
     }
 }
 
-/// Adds or removes reviewers by username against the set GitLab holds when it applies the
-/// change, so a reviewer someone else added meanwhile stays.
 const SET_REVIEWERS: &str = "mutation($input: MergeRequestSetReviewersInput!) {
   mergeRequestSetReviewers(input: $input) { errors mergeRequest { reviewers { nodes { username } } } }
 }";
 
-/// Which of `names` a reviewer change in `mode` took, by the reviewers GitLab answered with, and
-/// what became of the rest. A server that takes one reviewer at a time keeps its set without
-/// an error, so only the answered set says whether the change happened.
 pub(super) fn reviewer_change(
     mode: &str,
     names: &[String],
@@ -212,8 +191,6 @@ pub(super) fn reviewer_change(
     (took, (!missed.is_empty()).then(refused))
 }
 
-/// A title without the prefixes GitLab reads as a draft: `Draft:`, `[Draft]`, `(Draft)` and
-/// `Draft -`, in any case, however many lead it.
 pub(super) fn undrafted(title: &str) -> &str {
     let mut rest = title.trim_start();
     loop {
@@ -228,11 +205,6 @@ pub(super) fn undrafted(title: &str) -> &str {
     }
 }
 
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
-}
-
-/// A discussion id as GitLab writes it: hex.
 fn discussion(id: &str) -> Result<&str, Rejection> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
         .then_some(id)
@@ -240,12 +212,10 @@ fn discussion(id: &str) -> Result<&str, Rejection> {
 }
 
 pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(mr.write(
                     "POST",
                     mr.path("/notes"),
@@ -254,9 +224,7 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(mr.write(
                     "POST",
                     mr.path(&format!("/discussions/{}/notes", discussion(thread_id)?)),
@@ -279,9 +247,7 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 reacted,
             } => mr.react(subject_id, award_name(*content), *reacted)?,
             PullRequestAction::EditComment { comment_id, body } => {
-                if blank(body) || comment_id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
+                check_edit_comment(comment_id, PULL_REQUEST, body)?;
                 let id = note_id(comment_id)?;
                 answered(mr.write(
                     "PUT",
@@ -291,29 +257,15 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::Edit { title, body } => {
-                let mut fields = serde_json::Map::new();
-                if let Some(title) = title {
-                    if blank(title) {
-                        return Err(Rejection::Invalid);
-                    }
-                    fields.insert("title".into(), json!(title));
-                }
-                if let Some(body) = body {
-                    fields.insert("description".into(), json!(body));
-                }
-                if fields.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                let fields = crate::forge::rest::edit_body(title, body, "description")?;
                 answered(mr.write("PUT", mr.path(""), Some(Value::Object(fields)), "Edit"))
             }
-            // Labels by name, which is GitLab's id for them in a write; a name never holds a
-            // comma, which the write separates them by.
             PullRequestAction::SetLabels { add, remove } => {
-                if (add.is_empty() && remove.is_empty())
-                    || add
-                        .iter()
-                        .chain(remove)
-                        .any(|label| blank(label) || label.contains(','))
+                check_non_empty(add, remove)?;
+                if add
+                    .iter()
+                    .chain(remove)
+                    .any(|label| blank(label) || label.contains(','))
                 {
                     return Err(Rejection::Invalid);
                 }
@@ -326,16 +278,10 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 }
                 answered(mr.write("PUT", mr.path(""), Some(Value::Object(fields)), "SetLabels"))
             }
-            // The additions in one change, then the removals, each by username.
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 let logins = |reviewers: &[tcode_protocol::PullRequestReviewer]| -> Vec<String> {
-                    reviewers
-                        .iter()
-                        .map(|reviewer| reviewer.login.clone())
-                        .collect()
+                    reviewers.iter().map(|r| r.login.clone()).collect()
                 };
                 let changes = [("APPEND", logins(add)), ("REMOVE", logins(remove))];
                 let mut applied = Vec::new();
@@ -421,64 +367,17 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
-/// The old and new line numbers of a line on one side of a file's hunks: an unchanged line has
-/// both, an added one only the new, a removed one only the old. `None` outside the hunks.
 pub(super) fn lines_at(
     hunks: &str,
     side: ReviewSide,
     line: u32,
 ) -> Option<(Option<u32>, Option<u32>)> {
-    let (mut old, mut new) = (0u32, 0u32);
-    for raw in hunks.lines() {
-        if let Some(header) = raw.strip_prefix("@@ ") {
-            let mut ranges = header.split_whitespace();
-            let start = |range: Option<&str>, sign: char| {
-                range?
-                    .strip_prefix(sign)?
-                    .split(',')
-                    .next()?
-                    .parse::<u32>()
-                    .ok()
-            };
-            // Each line counts itself in, so the counts stand one before the hunk's first.
-            old = start(ranges.next(), '-')?.saturating_sub(1);
-            new = start(ranges.next(), '+')?.saturating_sub(1);
-            continue;
-        }
-        let (at, here) = match raw.chars().next() {
-            Some('+') => {
-                new += 1;
-                ((None, Some(new)), side == ReviewSide::New && new == line)
-            }
-            Some('-') => {
-                old += 1;
-                ((Some(old), None), side == ReviewSide::Old && old == line)
-            }
-            Some('\\') => continue,
-            _ => {
-                old += 1;
-                new += 1;
-                let here = match side {
-                    ReviewSide::Old => old == line,
-                    ReviewSide::New => new == line,
-                };
-                ((Some(old), Some(new)), here)
-            }
-        };
-        if here {
-            return Some(at);
-        }
-    }
-    None
+    crate::forge::anchors::find_hunk_line(hunks, side, line, |old, new, _| Some((old, new)))
 }
 
-/// GitLab has no review: its line comments go first, each a discussion on its line at the
-/// diff the merge request has now, then the summary as a note, then the approval, so a review
-/// cut short is never an approval. One that stops part way is [`Outcome::Partial`].
 pub(super) fn submit_review(
     mr: &Mr<'_>,
     files: &[PullRequestFile],
@@ -487,9 +386,7 @@ pub(super) fn submit_review(
     body: &str,
     comments: &[PullRequestReviewDraftComment],
 ) -> Outcome {
-    if verdict == PullRequestReviewVerdict::RequestChanges
-        || (verdict == PullRequestReviewVerdict::Comment && blank(body) && comments.is_empty())
-    {
+    if verdict == PullRequestReviewVerdict::RequestChanges {
         return Outcome::Rejected(Rejection::Invalid);
     }
     let current = match mr.at_head(head) {
@@ -527,35 +424,29 @@ pub(super) fn submit_review(
             position["new_line"] = json!(line);
         }
         let request = json!({ "body": comment.body, "position": position });
-        steps.push((
-            vec![format!("{}:{}", comment.path, comment.end_line)],
-            Box::new(move || {
+        steps.push(step_one(
+            format!("{}:{}", comment.path, comment.end_line),
+            move || {
                 answered(mr.write(
                     "POST",
                     mr.path("/discussions"),
                     Some(request),
                     "ReviewComment",
                 ))
-            }),
+            },
         ));
     }
     if !blank(body) {
         let request = json!({ "body": body });
-        steps.push((
-            vec!["summary".into()],
-            Box::new(move || {
-                answered(mr.write("POST", mr.path("/notes"), Some(request), "ReviewSummary"))
-            }),
-        ));
+        steps.push(step_one("summary", move || {
+            answered(mr.write("POST", mr.path("/notes"), Some(request), "ReviewSummary"))
+        }));
     }
     if verdict == PullRequestReviewVerdict::Approve {
         let request = json!({ "sha": head });
-        steps.push((
-            vec!["approval".into()],
-            Box::new(move || {
-                answered(mr.write("POST", mr.path("/approve"), Some(request), "Approve"))
-            }),
-        ));
+        steps.push(step_one("approval", move || {
+            answered(mr.write("POST", mr.path("/approve"), Some(request), "Approve"))
+        }));
     }
     in_order(steps)
 }
@@ -564,8 +455,6 @@ pub(super) fn submit_review(
 mod tests {
     use super::*;
 
-    /// A line comment on an unchanged line names both sides' lines, as GitLab requires; on an
-    /// added or removed line only its own side's.
     #[test]
     fn a_comment_names_the_lines_gitlab_places_it_by() {
         let hunks = "@@ -10,3 +10,4 @@ fn x\n a\n-b\n+c\n+d\n e\n";

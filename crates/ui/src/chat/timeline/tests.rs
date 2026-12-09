@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::{draw, draw_settled};
+use crate::test_frames::{click_settled, draw, draw_settled};
 use agent::ItemStatus;
 use gpui::TestAppContext;
 use std::sync::atomic::Ordering;
@@ -33,7 +33,6 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
     for index in 0..20 {
         timeline.entries.push(tool(&format!("tool-{index}")));
     }
-    // Steers queued behind the live window keep content below it.
     for index in 0..12 {
         timeline.entries.push(entry(
             &format!("steer-{index}"),
@@ -61,7 +60,6 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
         .expect("collapsed work log");
     cx.simulate_click(header.center(), Modifiers::default());
     draw_settled(cx);
-    // The reader rests two activities into the live window.
     view.read_with(cx, |chat, _| chat.timeline())
         .update(cx, |chat, cx| {
             let live = chat
@@ -120,8 +118,6 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
         }],
         cx,
     );
-    // Settled, the activity takes the folded rows' indent but keeps its
-    // line.
     assert_eq!(
         top(cx),
         Some(reading),
@@ -129,18 +125,12 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
     );
 }
 
-/// A `tcode_control` anchor opens its thread at the turn of the entry it
-/// names: here the user message of a turn above the window the thread
-/// opens with, in a log whose streamed replies the host merges on the
-/// wire, so no held record index stands for a log position.
 #[gpui::test]
 fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext) {
     use gpui::{VisualTestContext, px, size};
 
     const TURNS: u64 = 12;
     const DELTAS: u64 = 40;
-    // Turn `t` takes the rows from `t * (DELTAS + 5)`; its user message is
-    // the second, and the position a `tcode_control` anchor names it by.
     let events = {
         let mut events = Vec::new();
         for turn in 0..TURNS {
@@ -186,23 +176,11 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
         events
     };
     let rows = events.len() as u64;
-    let (host, session_id) = seeded_log_host(cx, events);
+    let (mut live, session_id) = seeded_store(cx, events, false, None, Default::default());
     cx.update(|cx| cx.set_reduce_motion(true));
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    driver.wait_until(cx, "workspace baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
-    let link = driver.link.clone();
-    let page = driver.await_with_events(
+    let store = live.store.clone();
+    let link = live.driver.link.clone();
+    let page = live.driver.await_with_events(
         cx,
         link.query(tcode_protocol::Query::SessionHistoryPage {
             session_id: session_id.clone(),
@@ -229,8 +207,6 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
     });
     let cx: &mut VisualTestContext = cx;
     cx.simulate_resize(size(px(1_024.), px(700.)));
-    crate::store::tests::place_shown_threads(&store, cx);
-    // The shell binds its pane to the thread the link opens.
     chat.update(cx, |chat, cx| {
         chat.set_session(Some(session_id.clone()), cx)
     });
@@ -272,24 +248,19 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
             })
             .flatten()
     };
-    // Turn 1 is above the opening window; turn 9 is inside it, in the
-    // thread already open.
     for turn in [1, 9] {
         let expected = format!("user-{turn}");
         store.update(cx, |store, cx| {
             let position = turn * (DELTAS + 5) + 1;
             store.show_thread_at_position(session_id.clone(), position, cx);
         });
-        driver.settle_until(cx, &expected, |cx| {
+        live.driver.settle_until(cx, &expected, |cx| {
             opened(cx).as_deref() == Some(expected.as_str())
         });
     }
-    driver.shutdown(cx, &host);
+    live.shutdown(cx);
 }
 
-/// A reader following the tail keeps following while the last message
-/// grows in place. A scroll up, however slow, leaves the reply streaming
-/// below the reader, until they are back at the end.
 #[gpui::test]
 fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppContext) {
     use gpui::{VisualTestContext, px};
@@ -304,7 +275,6 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppCon
             },
         })
     };
-    // Earlier turns fill more than a screen above the streaming one.
     let mut events = Vec::new();
     for turn in 0..4 {
         events.extend([
@@ -342,7 +312,6 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppCon
         }),
     ]);
     let mut thread = ScriptedThread::new(cx, events, 0, true);
-    // The streaming turn's working indicator rests.
     cx.update(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     let cx: &mut VisualTestContext = cx;
@@ -394,10 +363,6 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppCon
         assert!(list.is_following_tail(), "delta {delta} paused following");
     }
 
-    // A trackpad scrolled slowly sends packets of under a pixel, and the
-    // reply goes on streaming between them. The packets take the reader
-    // up from the end, by what they add up to and what streamed in below
-    // since, and the reader stays where they took them.
     let scroll = |delta: f32, phase: gpui::TouchPhase, cx: &mut VisualTestContext| {
         cx.simulate_event(gpui::ScrollEvent {
             position: list.viewport_bounds().center(),
@@ -427,7 +392,6 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppCon
             "delta {delta} moved the reader"
         );
     }
-    // Back at the end, the reader follows the reply again.
     scroll(-100_000., gpui::TouchPhase::Moved, cx);
     stream(24, cx);
     assert!(list.is_following_tail());
@@ -451,25 +415,9 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         path.display(),
         "Text after the screenshot.\n\n".repeat(80)
     ));
-    let (host, session_id) = seeded_chat_host(cx, timeline, false);
+    let (store, window_state, session_id, mut live, _) =
+        seed_chat_scripted(cx, log_of(&timeline), false, None, false);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-    driver.wait_until(cx, "chat baseline", |cx| {
-        store.read_with(cx, |store, cx| {
-            store.baseline_ready() && !store.chat_loading_for(store.sole_thread().as_deref(), cx)
-        })
-    });
-    let window_state = cx.new(|_| WindowState::default());
     struct LoadedImageChat {
         chat: Entity<ChatView>,
         sources: Vec<gpui::ImageSource>,
@@ -530,7 +478,8 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
             .clone()
     });
     cx.simulate_resize(gpui::size(px(393.), px(600.)));
-    driver.settle_until(cx, "the inline host image to load", |_| ready.get());
+    live.driver
+        .settle_until(cx, "the inline host image to load", |_| ready.get());
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
     let row = cx.debug_bounds("timeline-row-89").unwrap_or_else(|| {
         panic!(
@@ -556,9 +505,10 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         draw_settled(cx);
     };
     click(point(pill.center().x, pill.top() - px(40.)), cx);
-    driver.settle_until(cx, "the exposed image's explicit read", |cx| {
-        cx.debug_bounds("image-viewer-image").is_some()
-    });
+    live.driver
+        .settle_until(cx, "the exposed image's explicit read", |cx| {
+            cx.debug_bounds("image-viewer-image").is_some()
+        });
     cx.simulate_keystrokes("escape");
     draw_settled(cx);
     assert!(cx.debug_bounds("image-viewer-image").is_none());
@@ -571,13 +521,9 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         cx.debug_bounds("image-viewer-image").is_none(),
         "pill click opened the image underneath"
     );
-    driver.shutdown(cx, &host);
     std::fs::remove_file(path).unwrap();
 }
 
-/// A reader scrolled back who sends a message is taken to the end once
-/// the host has it, and follows the reply from there; with the setting
-/// off, or when the host refuses the send, they stay where they were.
 #[gpui::test]
 fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut TestAppContext) {
     use gpui::{Modifiers, point, px};
@@ -598,7 +544,6 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
             tcode_runtime::app::scripted_provider(agent::ProviderKind::ClaudeCode).launcher,
         );
         cx.update(|cx| cx.set_reduce_motion(true));
-        // The host refuses a send for a thread it does not have.
         let (to_proxy, proxy) = async_channel::unbounded::<String>();
         let to_host = host.to_host.clone();
         std::thread::spawn(move || {
@@ -615,7 +560,6 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
                     break;
                 }
             }
-            // The client closing its link stops the host.
             to_host.close();
         });
         let mut driver = crate::store::tests::LocalHostDriver::from_link(
@@ -634,7 +578,9 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
             store.read_with(cx, |store, _| store.baseline_ready())
         });
         if case == Outcome::SettingOff {
-            store.update(cx, |store, _| store.set_scroll_to_latest_on_send(false));
+            store.update(cx, |store, _| {
+                store.patch_settings(tcode_protocol::SettingsPatch::ScrollToLatestOnSend(false))
+            });
             driver.wait_until(cx, "the setting off", |cx| {
                 store.read_with(cx, |store, _| !store.settings().scroll_to_latest_on_send)
             });
@@ -706,9 +652,6 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
     }
 }
 
-/// Jump to latest shows once the reader is well behind the end; a page
-/// of history or a new turn leaves the reader where they were, and the
-/// jump takes them back to following the end.
 #[gpui::test]
 fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut TestAppContext) {
     use gpui::{Context, IntoElement, Render, VisualTestContext, Window, point, px};
@@ -719,8 +662,6 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
             self.0.read(cx).frame()
         }
     }
-    // Five records a turn: its start, three items and its end. The
-    // thread opens on its last twenty-five turns.
     const RECORDS: usize = 5;
     let log = |turns: usize| log_of(&synthetic_markdown_timeline(turns));
     let mut thread = ScriptedThread::new(cx, log(120), 95 * RECORDS, false);
@@ -749,8 +690,6 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
         });
         draw_settled(cx);
     };
-    // Small wheel deltas must accumulate, rather than snapping back while
-    // the viewport is still inside the one-screen follow threshold.
     for _ in 0..12 {
         scroll(height / 4., gpui::TouchPhase::Moved, cx);
     }
@@ -761,8 +700,6 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
         list.is_scrolled_to_end()
     );
     assert!(!list.is_following_tail());
-    // Reach a nonzero intra-row offset through the same real wheel path;
-    // a row-boundary anchor would miss prepend regressions that reset it.
     scroll(
         list.logical_scroll_top().offset_in_item - px(7.),
         gpui::TouchPhase::Moved,
@@ -771,7 +708,6 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
     let before = list.logical_scroll_top();
     assert!(before.item_ix > 0);
     assert_eq!(before.offset_in_item, px(7.));
-    // A page of twenty earlier turns.
     assert!(
         thread.answer_page(20 * RECORDS).is_some(),
         "a page was asked for"
@@ -799,8 +735,6 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
     assert!(cx.debug_bounds("scroll-to-end").is_none());
     assert!(list.is_following_tail());
 
-    // A touch pan reaches the list's own wheel handler. No store
-    // notification drives this UI.
     scroll(height * 3., gpui::TouchPhase::Started, cx);
     assert!(
         cx.debug_bounds("scroll-to-end").is_some(),
@@ -824,9 +758,6 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
     assert!(!list.is_following_tail());
 }
 
-/// A scrolling screenshot moves the timeline tile by tile from wherever it
-/// was, learns how far it really moved once layout has settled, and leaves
-/// it where it was.
 #[gpui::test]
 fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores_them(
     cx: &mut TestAppContext,
@@ -842,12 +773,9 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
             let _ = window.draw(cx);
         });
     };
-    // The rows on screen are built and measured before a capture starts.
     crate::test_frames::draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
     assert!(list.is_following_tail());
-    // Rows measured for the first time move the list; the capturer scrolls
-    // again after each frame until nothing moves.
     let settle = |offset: gpui::Pixels, cx: &mut gpui::VisualTestContext| {
         for _ in 0..8 {
             let scroll = view
@@ -862,7 +790,6 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
         panic!("the timeline kept moving");
     };
 
-    // Following the tail: the capture starts at the bottom.
     assert!(
         view.read_with(cx, |chat, _| chat.timeline())
             .update(cx, |chat, cx| chat.capture_begin(cx))
@@ -902,7 +829,6 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
         "tiles after the end are refused"
     );
 
-    // Reading in the middle: the anchor comes back exactly, still paused.
     list.set_follow_mode(FollowMode::Normal);
     let anchor = ListOffset {
         item_ix: 10,
@@ -926,21 +852,14 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
     assert!(!list.is_following_tail());
 }
 
-/// A long streamed conversation opens with one partial turn: the snapshot
-/// holds only its last records. The first page completes that turn and
-/// adds an earlier one; the reader's position must survive rather than
-/// resetting to the tail.
 #[gpui::test]
 fn completing_the_only_partial_turn_keeps_the_reading_anchor(cx: &mut TestAppContext) {
     use gpui::{FollowMode, ListOffset, px};
     let mut full = synthetic_markdown_timeline(2);
-    // Tall enough that the reader can scroll into the loaded content.
     let long_answer = "A paragraph of the answer.\n\n".repeat(80);
     full.entries.pop();
     full.entries
         .push(at_turn(entry("assistant-1", assistant(&long_answer)), 1));
-    // The window holds the long answer and its turn's end: records 8
-    // and 9 of the turns' starts, items and ends.
     let mut thread = ScriptedThread::new(cx, log_of(&full), 8, false);
     cx.update(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
@@ -973,8 +892,6 @@ fn completing_the_only_partial_turn_keeps_the_reading_anchor(cx: &mut TestAppCon
     thread.deliver(cx);
     draw_settled(cx);
     let anchor = list.logical_scroll_top();
-    // The page adds the earlier turn's three rows and the user bubble
-    // above the answer.
     assert_eq!(
         (anchor.item_ix, anchor.offset_in_item),
         (5, px(20.)),
@@ -986,12 +903,8 @@ fn completing_the_only_partial_turn_keeps_the_reading_anchor(cx: &mut TestAppCon
     );
 }
 
-/// A reader scrolled up a thread is not sent back to its end when a page
-/// of history lands, even one that re-indexes the rows: a background
-/// agent that a later turn reported on moves back to the turn that
-/// started it once the page holds that turn.
 #[gpui::test]
-fn a_page_that_moves_a_background_agent_back_keeps_the_reader_in_place(cx: &mut TestAppContext) {
+fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place(cx: &mut TestAppContext) {
     use gpui::{VisualTestContext, point, px};
 
     const TURNS: usize = 12;
@@ -1007,107 +920,129 @@ fn a_page_that_moves_a_background_agent_back_keeps_the_reader_in_place(cx: &mut 
             effort: None,
         },
     };
-    let events: Vec<_> = (0..TURNS)
-        .flat_map(|turn| {
-            let mut events = vec![
-                agent::AgentEvent::TurnStarted {
-                    turn_id: turn.to_string(),
-                },
-                user_event(&format!("user-{turn}"), &format!("Question {turn}")),
-            ];
-            match turn {
-                2 => events.push(agent::AgentEvent::ItemStarted(agent(
-                    agent::ItemStatus::InProgress,
-                ))),
-                8 => events.push(agent::AgentEvent::ItemCompleted(agent(
-                    agent::ItemStatus::Completed,
-                ))),
-                _ => {}
-            }
-            events.extend([
-                answer_event(
-                    &format!("answer-{turn}"),
-                    &format!("Answer {turn}, one paragraph of several.\n\n").repeat(8),
-                ),
-                agent::AgentEvent::TurnCompleted {
-                    turn_id: turn.to_string(),
-                    status: agent::TurnStatus::Completed,
-                    usage: None,
-                },
-            ]);
-            events
-        })
-        .collect();
-    // The window opens at turn 6, after the agent started.
-    let held_from = events
-        .iter()
-        .position(
-            |event| matches!(event, agent::AgentEvent::TurnStarted { turn_id } if turn_id == "6"),
-        )
-        .unwrap();
-    let mut thread = ScriptedThread::new(cx, events, held_from, false);
-    // The page in flight shows a spinner, which rests only with motion
-    // reduced.
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (view, cx) = thread.open(cx);
-    draw_settled(cx);
-    let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    assert!(list.is_following_tail());
-    // The reader scrolls up a screen.
-    for (phase, delta) in [
-        (gpui::TouchPhase::Started, 0.),
-        (gpui::TouchPhase::Moved, 700.),
-        (gpui::TouchPhase::Ended, 0.),
-    ] {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: list.viewport_bounds().center(),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
-            touch_phase: phase,
-            ..Default::default()
-        });
-    }
-    draw_settled(cx);
-    assert!(!list.is_following_tail());
-    let on_screen = |cx: &mut VisualTestContext| {
-        (6..TURNS)
-            .filter_map(|turn| {
-                let bounds = cx.debug_bounds(format!("user-bubble-user-{turn}").leak())?;
-                bounds
-                    .intersects(&list.viewport_bounds())
-                    .then_some((turn, bounds.top()))
+    for reused_item in [false, true] {
+        let events: Vec<_> = (0..TURNS)
+            .flat_map(|turn| {
+                let mut events = vec![
+                    agent::AgentEvent::TurnStarted {
+                        turn_id: turn.to_string(),
+                    },
+                    user_event(&format!("user-{turn}"), &format!("Question {turn}")),
+                ];
+                if turn == 2 || turn == 8 {
+                    if reused_item {
+                        let item = agent::ThreadItem {
+                            id: "reused-call".into(),
+                            parent_item_id: None,
+                            content: agent::ItemContent::ToolCall {
+                                image_reads: Vec::new(),
+                                name: "read".into(),
+                                input: serde_json::json!({ "path": format!("turn-{turn}.rs") }),
+                                output: Some("ok".into()),
+                                status: ItemStatus::Completed,
+                                family: None,
+                            },
+                        };
+                        events.push(agent::AgentEvent::ItemStarted(item.clone()));
+                        events.push(agent::AgentEvent::ItemCompleted(item));
+                    } else if turn == 2 {
+                        events.push(agent::AgentEvent::ItemStarted(agent(
+                            agent::ItemStatus::InProgress,
+                        )));
+                    } else {
+                        events.push(agent::AgentEvent::ItemCompleted(agent(
+                            agent::ItemStatus::Completed,
+                        )));
+                    }
+                }
+                events.extend([
+                    answer_event(
+                        &format!("answer-{turn}"),
+                        &format!("Answer {turn}, one paragraph of several.\n\n").repeat(8),
+                    ),
+                    agent::AgentEvent::TurnCompleted {
+                        turn_id: turn.to_string(),
+                        status: agent::TurnStatus::Completed,
+                        usage: None,
+                    },
+                ]);
+                events
             })
-            .collect::<Vec<_>>()
-    };
-    let reading = on_screen(cx);
-    assert!(!reading.is_empty(), "a question is on screen");
-    let rows = list.item_count();
-
-    // The page holds every earlier turn, the agent's start among them.
-    assert!(thread.answer_page(held_from).is_some());
-    cx.run_until_parked();
-    draw_settled(cx);
-    assert!(list.item_count() > rows, "the page landed");
-    assert!(
-        !list.is_following_tail(),
-        "the page sent the reader back to the end"
-    );
-    let now = on_screen(cx);
-    for (turn, top) in &reading {
-        let moved = now
+            .collect();
+        let held_from = events
             .iter()
-            .find(|(seen, _)| seen == turn)
-            .map(|(_, now)| *now);
+            .position(
+                |event| matches!(event, agent::AgentEvent::TurnStarted { turn_id } if turn_id == "6"),
+            )
+            .unwrap();
+        let mut thread = ScriptedThread::new(cx, events, held_from, false);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (view, cx) = thread.open(cx);
+        draw_settled(cx);
+        let list = view.read_with(cx, |chat, _| chat.list_state.clone());
+        assert!(list.is_following_tail());
+        for (phase, delta) in [
+            (gpui::TouchPhase::Started, 0.),
+            (gpui::TouchPhase::Moved, 700.),
+            (gpui::TouchPhase::Ended, 0.),
+        ] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: list.viewport_bounds().center(),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
+                touch_phase: phase,
+                ..Default::default()
+            });
+        }
+        draw_settled(cx);
+        assert!(!list.is_following_tail());
+        let on_screen = |cx: &mut VisualTestContext| {
+            (6..TURNS)
+                .filter_map(|turn| {
+                    let bounds = cx.debug_bounds(format!("user-bubble-user-{turn}").leak())?;
+                    bounds
+                        .intersects(&list.viewport_bounds())
+                        .then_some((turn, bounds.top()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let reading = on_screen(cx);
+        assert!(!reading.is_empty(), "a question is on screen");
+        let rows = list.item_count();
+
+        assert!(thread.answer_page(held_from).is_some());
+        cx.run_until_parked();
+        draw_settled(cx);
+        assert!(list.item_count() > rows, "the page landed");
         assert!(
-            moved.is_some_and(|now| (now - *top).abs() < px(1.)),
-            "question {turn} moved from {top:?} to {moved:?}"
+            !list.is_following_tail(),
+            "the page sent the reader back to the end"
         );
+        let assert_same_position = |cx: &mut VisualTestContext, context: &str| {
+            let now = on_screen(cx);
+            for (turn, top) in &reading {
+                let moved = now
+                    .iter()
+                    .find(|(seen, _)| seen == turn)
+                    .map(|(_, now)| *now);
+                assert!(
+                    moved.is_some_and(|now| (now - *top).abs() < px(1.)),
+                    "{context}: question {turn} moved from {top:?} to {moved:?}"
+                );
+            }
+        };
+        assert_same_position(cx, "after history page");
+        if reused_item {
+            thread.store.update(cx, |_, cx| cx.notify());
+            draw_settled(cx);
+            assert!(
+                !list.is_following_tail(),
+                "an unrelated store notification reset the reader to the tail"
+            );
+            assert_same_position(cx, "after unrelated store notify");
+        }
     }
 }
 
-/// What the reader opened or selected in a turn stays with that turn
-/// when a page of history lands above it and renumbers the window's
-/// turns: its expanded Work Log stays expanded, its changed files stay
-/// shown in full, and the text selected in its answer stays selected.
 #[gpui::test]
 fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
@@ -1125,7 +1060,6 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
             },
         })
     };
-    // The last turn changes four files, which its card shows three of.
     let changed = |turn: usize| {
         let files = if turn == 3 { 4 } else { 1 };
         (0..files)
@@ -1163,21 +1097,12 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
         ]
     };
     let events: Vec<_> = (0..4).flat_map(turn).collect();
-    // The window holds turns 1 to 3; turn 0 is the page.
     let mut thread = ScriptedThread::new(cx, events, 7, false);
     cx.update(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     draw_settled(cx);
-    let click = |selector: &'static str, cx: &mut VisualTestContext| {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector}"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
-        draw_settled(cx);
-    };
-    click("worklog-header-2-cmd-3-a", cx);
-    // The control that shows the rest follows the third file's chip.
+    click_settled(cx, "worklog-header-2-cmd-3-a");
     let third = cx
         .debug_bounds("changed-file-chip-file-t3_f2.rs")
         .expect("turn 3's third file");
@@ -1235,158 +1160,13 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
     assert_eq!(opened(cx), before, "what turn 3 had open went elsewhere");
 }
 
-/// A history page whose turns reuse an item id from a later turn (restarted
-/// sessions, replayed tool calls) keeps the scrolled-up reader in place rather
-/// than resetting to the tail, and later unrelated store updates leave them
-/// there too.
-#[gpui::test]
-fn a_page_with_reused_item_ids_keeps_the_reader_in_place(cx: &mut TestAppContext) {
-    use gpui::{VisualTestContext, point, px};
-
-    const TURNS: usize = 12;
-    let events: Vec<_> = (0..TURNS)
-        .flat_map(|turn| {
-            let mut events = vec![
-                agent::AgentEvent::TurnStarted {
-                    turn_id: turn.to_string(),
-                },
-                user_event(&format!("user-{turn}"), &format!("Question {turn}")),
-            ];
-            if turn == 2 || turn == 8 {
-                let item = agent::ThreadItem {
-                    id: "reused-call".into(),
-                    parent_item_id: None,
-                    content: agent::ItemContent::ToolCall {
-                        image_reads: Vec::new(),
-                        name: "read".into(),
-                        input: serde_json::json!({ "path": format!("turn-{turn}.rs") }),
-                        output: Some("ok".into()),
-                        status: ItemStatus::Completed,
-                        family: None,
-                    },
-                };
-                events.push(agent::AgentEvent::ItemStarted(item.clone()));
-                events.push(agent::AgentEvent::ItemCompleted(item));
-            }
-            events.extend([
-                answer_event(
-                    &format!("answer-{turn}"),
-                    &format!("Answer {turn}, one paragraph of several.\n\n").repeat(8),
-                ),
-                agent::AgentEvent::TurnCompleted {
-                    turn_id: turn.to_string(),
-                    status: agent::TurnStatus::Completed,
-                    usage: None,
-                },
-            ]);
-            events
-        })
-        .collect();
-    let held_from = events
-        .iter()
-        .position(
-            |event| matches!(event, agent::AgentEvent::TurnStarted { turn_id } if turn_id == "6"),
-        )
-        .unwrap();
-    let mut thread = ScriptedThread::new(cx, events, held_from, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (view, cx) = thread.open(cx);
-    draw_settled(cx);
-    let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    assert!(list.is_following_tail());
-
-    for (phase, delta) in [
-        (gpui::TouchPhase::Started, 0.),
-        (gpui::TouchPhase::Moved, 700.),
-        (gpui::TouchPhase::Ended, 0.),
-    ] {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: list.viewport_bounds().center(),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
-            touch_phase: phase,
-            ..Default::default()
-        });
-    }
-    draw_settled(cx);
-    assert!(!list.is_following_tail());
-    let on_screen = |cx: &mut VisualTestContext| {
-        (6..TURNS)
-            .filter_map(|turn| {
-                let bounds = cx.debug_bounds(format!("user-bubble-user-{turn}").leak())?;
-                bounds
-                    .intersects(&list.viewport_bounds())
-                    .then_some((turn, bounds.top()))
-            })
-            .collect::<Vec<_>>()
-    };
-    let reading = on_screen(cx);
-    assert!(!reading.is_empty(), "a question is on screen");
-    let rows = list.item_count();
-
-    assert!(thread.answer_page(held_from).is_some());
-    cx.run_until_parked();
-    draw_settled(cx);
-    assert!(list.item_count() > rows, "the page landed");
-    assert!(
-        !list.is_following_tail(),
-        "a page with a reused item id reset the reader to the tail"
-    );
-    let assert_same_position = |cx: &mut VisualTestContext, context: &str| {
-        let now = on_screen(cx);
-        for (turn, top) in &reading {
-            let moved = now
-                .iter()
-                .find(|(seen, _)| seen == turn)
-                .map(|(_, now)| *now);
-            assert!(
-                moved.is_some_and(|now| (now - *top).abs() < px(1.)),
-                "{context}: question {turn} moved from {top:?} to {moved:?}"
-            );
-        }
-    };
-    assert_same_position(cx, "after history page");
-
-    // An unrelated store notification triggers a no-op timeline sync.
-    thread.store.update(cx, |_, cx| cx.notify());
-    draw_settled(cx);
-    assert!(
-        !list.is_following_tail(),
-        "an unrelated store notification reset the reader to the tail"
-    );
-    assert_same_position(cx, "after unrelated store notify");
-}
-
-/// The scrollbar spans the whole thread before it is held: the turns not
-/// held yet are reserved at the height of those held. A reader who goes to
-/// the top stays at the top, as the scrollbar shows them, while the pages
-/// fill the thread in below them.
 #[gpui::test]
 fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut TestAppContext) {
     use gpui::{FollowMode, ListOffset, px};
     use std::time::Duration;
 
     const TURNS: usize = 40;
-    let events: Vec<_> = (0..TURNS)
-        .flat_map(|turn| {
-            [
-                agent::AgentEvent::TurnStarted {
-                    turn_id: turn.to_string(),
-                },
-                user_event(&format!("user-{turn}"), &format!("Question {turn}")),
-                answer_event(
-                    &format!("answer-{turn}"),
-                    &format!("Answer {turn}, one paragraph of several.\n\n").repeat(8),
-                ),
-                agent::AgentEvent::TurnCompleted {
-                    turn_id: turn.to_string(),
-                    status: agent::TurnStatus::Completed,
-                    usage: None,
-                },
-            ]
-        })
-        .collect();
-    // The window holds the last eight turns, four records each.
-    let mut thread = ScriptedThread::new(cx, events, 4 * (TURNS - 8), false);
+    let mut thread = ScriptedThread::new(cx, qa_turns(TURNS, 8), 4 * (TURNS - 8), false);
     cx.update(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     draw_settled(cx);
@@ -1401,7 +1181,6 @@ fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut Test
     view.update(cx, |_, cx| cx.notify());
     draw_settled(cx);
     let mut pages = 0;
-    // Pages of four turns.
     while thread.answer_page(16).is_some() {
         pages += 1;
         cx.run_until_parked();

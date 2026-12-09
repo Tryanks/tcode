@@ -1,17 +1,9 @@
-//! The commands of the thread's agent: those running in the background,
-//! whichever turn started them, then those its latest turn ran.
-
+use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use agent::{BackgroundKind, ItemContent, ItemStatus};
-use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Role;
 use tcode_core::session::{EntryContent, Timeline};
 use tcode_protocol::BackgroundTaskStatus;
 
@@ -20,32 +12,17 @@ use super::stack::{Fit, Fitted};
 use crate::chat::background::{Background, Place, Standing};
 use crate::chat::model::{one_line, one_line_with_break_markers};
 use crate::chat::tools::shell;
-use crate::icon::IconName;
 use crate::material::CARD_INSET;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
-use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
+use crate::widgets::tooltip::TooltipTrigger as _;
 
-/// How long a row takes to fold in or out, or to move to a new place.
-const ROWS: Duration = Duration::from_millis(200);
-
-/// How long a row's mark takes to cross-fade to another state's.
-const CHANGE: Duration = Duration::from_millis(200);
-
-/// How a command stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mark {
     Running,
-    /// With the code it exited with when that was not 0: a harness may
-    /// count a command that exited non-zero as done.
     Passed(Option<i32>),
-    /// With the code it exited with, when its harness reported one.
     Failed(Option<i32>),
     Interrupted,
     Declined,
-    /// Running in the background, as the piece of its harness's background
-    /// work its row shows.
     Background,
 }
 
@@ -61,46 +38,27 @@ impl Mark {
     }
 }
 
-/// One command as its row shows it.
 #[derive(Clone, Debug, PartialEq)]
 struct Line {
-    /// Its call's id, or the piece's when the harness names no call.
     key: String,
-    /// Where its call is in the timeline, by turn.
     call: Option<(usize, String)>,
-    /// The command line on one line, or what the harness names the piece.
     command: String,
-    /// Whether that is a command line, set in the monospace face.
     mono: bool,
     mark: Mark,
-    /// When it started (unix ms), when that was seen.
     started_ms: Option<u64>,
-    /// The piece of background work it is.
     background: Option<BackgroundTaskStatus>,
 }
 
-/// The commands the card lists, worked out once each time the thread
-/// changes rather than every frame the rail is drawn.
 #[derive(Default)]
 pub(in crate::chat) struct Commands {
-    /// Those in the background first, then the running ones, newest first
-    /// within each group.
     lines: Rc<[Line]>,
-    /// The latest turn's commands that ran in the foreground.
     total: usize,
     running: usize,
     failed: usize,
-    /// The pieces still running in the background.
     background: usize,
 }
 
 impl Commands {
-    /// Lists again the thread's background work that is not an agent, from
-    /// `tasks`, and the commands of `timeline`'s latest turn that are not
-    /// part of it. A piece is an agent when its harness says so, whether or
-    /// not it has named the call yet, or when its call is a subagent's: the
-    /// Agents card lists the thread's own, and one a subagent started stands
-    /// in that subagent's thread.
     pub(in crate::chat) fn sync(&mut self, timeline: &Timeline, tasks: &[BackgroundTaskStatus]) {
         let mut background = Vec::new();
         for row in tasks.iter().rev() {
@@ -136,7 +94,6 @@ impl Commands {
         }
         let mut running = Vec::new();
         let mut settled = Vec::new();
-        // Entries are in turn order, so the latest turn's are the last.
         let start = timeline
             .turns
             .len()
@@ -186,53 +143,44 @@ impl Commands {
     }
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, _cx: &App) -> bool {
     !rail.commands.lines.is_empty()
 }
 
-/// The line the card's header shows beside its title: how many commands
-/// run, or else how many ran; how many run in the background; and how many
-/// failed.
 pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
     let commands = &rail.commands;
     let mut parts = Vec::new();
     match (commands.running, commands.total) {
         (0, 0) => {}
-        (0, 1) => parts.push(crate::tr!("rail.commands_one").into_owned()),
-        (0, total) => parts.push(crate::tr!("rail.commands", count = total).into_owned()),
-        (running, _) => {
-            parts.push(crate::tr!("rail.commands_running", count = running).into_owned())
-        }
+        (0, 1) => parts.push(tr_s!("rail.commands_one")),
+        (0, total) => parts.push(tr_s!("rail.commands", count = total)),
+        (running, _) => parts.push(tr_s!("rail.commands_running", count = running)),
     }
     if commands.background > 0 {
-        parts
-            .push(crate::tr!("rail.commands_background", count = commands.background).into_owned());
+        parts.push(tr_s!(
+            "rail.commands_background",
+            count = commands.background
+        ));
     }
     if commands.failed > 0 {
-        parts.push(crate::tr!("rail.commands_failed", count = commands.failed).into_owned());
+        parts.push(tr_s!("rail.commands_failed", count = commands.failed));
     }
     (!parts.is_empty()).then(|| parts.join(" · ").into())
 }
 
-/// The commands the card lists: the thread's, or while the card leaves,
-/// those it listed last.
 fn listed(rail: &RailView) -> Rc<[Line]> {
-    let last = rail
-        .motion
-        .keep::<Rc<RefCell<Rc<[Line]>>>>("rail-commands-lines");
-    if !rail.commands.lines.is_empty() {
-        last.replace(rail.commands.lines.clone());
-    }
-    last.borrow().clone()
+    rail.motion
+        .keep_last(
+            "rail-commands-lines",
+            (!rail.commands.lines.is_empty()).then(|| rail.commands.lines.clone()),
+        )
+        .unwrap_or_default()
 }
 
 fn fitted(rail: &RailView) -> Rc<RefCell<Fitted>> {
     rail.motion.keep("rail-commands-fitted")
 }
 
-/// The card's rows never scroll: in a rail too short for them all it
-/// shows as many as fit and counts the rest.
 pub(super) fn fit(rail: &RailView, cx: &App) -> Fit {
     let rows: Vec<SharedString> = listed(rail)
         .iter()
@@ -247,12 +195,6 @@ pub(super) fn fit(rail: &RailView, cx: &App) -> Fit {
     }
 }
 
-/// What the card shows below its header, laid out at the rail's width: a
-/// row for each command that fits the card's height, those in the
-/// background first, then the running ones, each with how it stands at its
-/// right, bringing its place in the timeline into view on a click; then how
-/// many more. Commands that leave the list, or no longer fit, fold away as
-/// they stood.
 pub(super) fn body(
     rail: &RailView,
     window: &mut Window,
@@ -278,13 +220,10 @@ pub(super) fn body(
     let rows = crate::motion::keyed(
         "rail-commands",
         rows,
-        ROWS,
         window,
         cx,
         |key, line, window, cx| {
             let (fitted, noted) = (fitted.clone(), key.clone());
-            // Folding, a row is laid out whole and clipped: this is its
-            // height at rest.
             div()
                 .w_full()
                 .on_children_prepainted(move |bounds, _, _| {
@@ -309,48 +248,40 @@ pub(super) fn body(
                 .into_any_element()
         },
     )
-    .render(v_flex().w_full().min_w_0());
-    let more = crate::motion::shown(
-        "rail-commands-more",
-        (more > 0).then_some(more),
-        CHANGE,
-        window,
-        cx,
-    )
-    .map(|shown| {
-        let count = shown.value;
-        let fitted = fitted.clone();
-        shown.fold(
-            div()
-                .w_full()
-                .on_children_prepainted(move |bounds, _, _| {
-                    if let Some(more) = bounds.first() {
-                        fitted.borrow_mut().more = Some(f32::from(more.size.height));
-                    }
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "rail-commands-more".into())
-                        .w_full()
-                        .px_1()
-                        .pt_1()
-                        .text_secondary(false, cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "rail.commands_more",
-                            count = count
-                        ))),
-                ),
-        )
-    });
+    .render(v_flex().full_min());
+    let more = crate::motion::shown("rail-commands-more", (more > 0).then_some(more), window, cx)
+        .map(|shown| {
+            let count = shown.value;
+            let fitted = fitted.clone();
+            shown.fold(
+                div()
+                    .w_full()
+                    .on_children_prepainted(move |bounds, _, _| {
+                        if let Some(more) = bounds.first() {
+                            fitted.borrow_mut().more = Some(f32::from(more.size.height));
+                        }
+                    })
+                    .child(
+                        div()
+                            .dbg("rail-commands-more")
+                            .w_full()
+                            .px_1()
+                            .pt_1()
+                            .text_secondary(false, cx)
+                            .child(fade_text(tr!("rail.commands_more", count = count))),
+                    ),
+            )
+        });
     Some(
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .px(px(CARD_INSET))
-            .pb(cx.theme().tokens.spacing.sm)
-            .child(rows)
-            .children(more)
-            .into_any_element(),
+        kids!(
+            v_flex()
+                .full_min()
+                .px(px(CARD_INSET))
+                .pb(cx.theme().tokens.spacing.sm),
+            rows,
+            ..more
+        )
+        .into_any_element(),
     )
 }
 
@@ -372,7 +303,6 @@ fn row(
     let ended = standing == Some(Standing::Ended);
     let mark = mark(key, line.mark, ended, window, cx);
     let trailing = match line.mark {
-        // A piece of background work says how it stands, with its stop.
         Mark::Background => {
             line.background
                 .as_ref()
@@ -391,7 +321,7 @@ fn row(
         }
         Mark::Running => line.started_ms.map(|since| {
             crate::widgets::clock::Clock::since(
-                SharedString::from(format!("rail-command-elapsed-{key}")),
+                ss!("rail-command-elapsed-{key}"),
                 store.read(cx).host_moment_here(since),
                 |elapsed| crate::chat::model::format_elapsed_seconds(elapsed).into(),
             )
@@ -400,35 +330,25 @@ fn row(
         Mark::Failed(Some(code)) => Some(
             div()
                 .text_color(danger)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.exit_code",
-                    code = code
-                )))
+                .child(fade_text(tr!("tools.exit_code", code = code)))
                 .into_any_element(),
         ),
         Mark::Passed(Some(code)) => Some(
             div()
                 .text_color(muted)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.exit_code",
-                    code = code
-                )))
+                .child(fade_text(tr!("tools.exit_code", code = code)))
                 .into_any_element(),
         ),
         Mark::Interrupted => Some(
             div()
                 .text_color(warning)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.status.interrupted"
-                )))
+                .child(fade_text(tr!("tools.status.interrupted")))
                 .into_any_element(),
         ),
         Mark::Declined => Some(
             div()
                 .text_color(muted)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.status.declined"
-                )))
+                .child(fade_text(tr!("tools.status.declined")))
                 .into_any_element(),
         ),
         Mark::Passed(None) | Mark::Failed(None) => None,
@@ -437,40 +357,33 @@ fn row(
     let wash =
         crate::chat::background::wash(&format!("rail-command-{key}"), highlighted, window, cx);
     let label = if line.mark == Mark::Background {
-        format!(
-            "{} · {}",
-            line.command,
-            crate::tr!("tools.status.background")
-        )
+        format!("{} · {}", line.command, tr!("tools.status.background"))
     } else {
         line.command.clone()
     };
     let call = line.call.clone();
     let selector = key.clone();
-    crate::material::accessible_clickable(
-        h_flex(),
-        SharedString::from(format!("rail-command-{key}")),
-        Role::Button,
-        label,
-        cx,
-    )
-    .debug_selector(move || format!("rail-command-{selector}"))
-    .relative()
-    .w_full()
-    .min_w_0()
-    .px_1()
-    .py_1()
-    .gap_2()
-    .items_center()
-    .rounded(radius)
-    .when_some(wash, |row, wash| row.bg(wash))
-    .when(ended, |row| row.opacity(0.6))
-    .child(crate::material::row_hover(radius, cx))
-    .child(
+    kids!(
+        crate::material::accessible_clickable(
+            h_flex(),
+            ss!("rail-command-{key}"),
+            Role::Button,
+            label,
+            cx,
+        )
+        .dbg(format!("rail-command-{selector}"))
+        .relative()
+        .full_min()
+        .px_1()
+        .py_1()
+        .gap_2()
+        .items_center()
+        .rounded(radius)
+        .when_some(wash, |row, wash| row.bg(wash))
+        .when(ended, |row| row.opacity(0.6)),
+        crate::material::row_hover(radius, cx),
         div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
+            .grow_clip()
             .map(|command| {
                 if line.mono {
                     command.text_meta_mono(false, cx)
@@ -479,17 +392,17 @@ fn row(
                 }
             })
             .when(ended, |command| command.text_color(muted))
-            .child(crate::widgets::fade_text(line.command.clone())),
-    )
-    .child(
-        h_flex()
-            .flex_none()
-            .gap_1()
-            .items_center()
-            .whitespace_nowrap()
-            .text_secondary(false, cx)
-            .children(trailing)
-            .child(mark),
+            .child(fade_text(line.command.clone())),
+        kids!(
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .items_center()
+                .whitespace_nowrap()
+                .text_secondary(false, cx),
+            ..trailing,
+            mark
+        )
     )
     .map(|row| match call {
         Some((_turn, entry_id)) => {
@@ -504,7 +417,6 @@ fn row(
     .into_any_element()
 }
 
-/// What the mark shows.
 #[derive(Clone, Copy, PartialEq)]
 enum Glyph {
     Spinner,
@@ -512,10 +424,6 @@ enum Glyph {
     Settled,
 }
 
-/// A spinner while the command runs, a breathing dot while it runs in the
-/// background, as its call's window has, then a check, or a cross when it
-/// failed, or a question mark when background work ended without saying
-/// how; one cross-fades into the next.
 fn mark(
     key: &SharedString,
     mark: Mark,
@@ -523,50 +431,35 @@ fn mark(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let id = SharedString::from(format!("rail-command-mark-{key}"));
+    let id = ss!("rail-command-mark-{key}");
     let glyph = match mark {
         Mark::Running => Glyph::Spinner,
         Mark::Background if !ended => Glyph::Breathing,
         _ => Glyph::Settled,
     };
-    crate::motion::cross_fade_part(
-        id.clone(),
-        glyph,
-        CHANGE,
-        window,
-        cx,
-        move |glyph, window, cx| {
-            let theme = cx.theme();
-            match glyph {
-                Glyph::Spinner => return Spinner::new().color(theme.primary).into_any_element(),
-                Glyph::Breathing => {
-                    return div()
-                        .id(SharedString::from(format!("{id}-background")))
-                        .flex_none()
-                        .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
-                        .with_tooltip(|_, _| Tooltip::new(crate::tr!("tools.status.background")))
-                        .into_any_element();
-                }
-                Glyph::Settled => {}
+    crate::motion::cross_fade_part(id.clone(), glyph, window, cx, move |glyph, window, cx| {
+        let theme = cx.theme();
+        match glyph {
+            Glyph::Spinner => return Spinner::new().color(theme.primary).into_any_element(),
+            Glyph::Breathing => {
+                return div()
+                    .id(ss!("{id}-background"))
+                    .flex_none()
+                    .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
+                    .with_text_tooltip(tr!("tools.status.background"))
+                    .into_any_element();
             }
-            let (icon, color) = match mark {
-                Mark::Running | Mark::Passed(_) => (IconName::CircleCheck, theme.success),
-                Mark::Failed(_) => (IconName::CircleX, theme.danger),
-                Mark::Interrupted => (IconName::CircleAlert, theme.warning),
-                Mark::Declined => (IconName::Ban, theme.muted_foreground),
-                // Ended with no outcome reported: how it went is unknown.
-                Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
-            };
-            crate::motion::status_icon(
-                SharedString::from(format!("{id}-icon")),
-                icon,
-                color,
-                CHANGE,
-                window,
-                cx,
-            )
-        },
-    )
+            Glyph::Settled => {}
+        }
+        let (icon, color) = match mark {
+            Mark::Running | Mark::Passed(_) => (IconName::CircleCheck, theme.success),
+            Mark::Failed(_) => (IconName::CircleX, theme.danger),
+            Mark::Interrupted => (IconName::CircleAlert, theme.warning),
+            Mark::Declined => (IconName::Ban, theme.muted_foreground),
+            Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
+        };
+        crate::motion::status_icon(ss!("{id}-icon"), icon, color, window, cx)
+    })
 }
 
 #[cfg(test)]
@@ -575,9 +468,6 @@ mod tests {
 
     use super::*;
 
-    /// A command stands as its harness reported it: one its harness counted
-    /// as done is not a failure for exiting non-zero, and the code it exited
-    /// with stays on its row; one its harness counted as failed is.
     #[test]
     fn a_command_stands_as_its_harness_reported_it() {
         let command = |id: &str, exit_code, status| {
@@ -618,10 +508,6 @@ mod tests {
         assert_eq!(commands.failed, 1);
     }
 
-    /// The card lists commands only: background work its harness reports as
-    /// an agent is not among them, whether the harness has not named its
-    /// call yet or its call is not in this thread, as for an agent one of
-    /// the thread's subagents started.
     #[test]
     fn an_agent_in_the_background_is_not_a_command() {
         let task = |id: &str, kind, item_id: Option<&str>| BackgroundTaskStatus {

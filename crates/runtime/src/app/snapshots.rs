@@ -8,8 +8,6 @@ pub(crate) struct DomainDiff {
     subscriptions: HashSet<Topic>,
     index: IndexSnapshot,
     summary_revisions: [u64; 7],
-    /// Residents borrowed one at a time from this revision on have not been
-    /// projected into the summaries yet.
     residents_seen: u64,
     space_indexes: HashMap<String, IndexSnapshot>,
     settings: Settings,
@@ -63,54 +61,57 @@ impl DomainDiff {
             .touched_since(self.residents_seen)
             .next()
             .is_some();
-        // A draft is listed from its resident, which changes without the
-        // stored sessions doing so.
         let drafts_changed =
             residents_touched || self.summary_revisions[1..3] != summary_revisions[1..3];
-        let lists = |listed: &[SessionMeta], in_scope: &dyn Fn(&SessionMeta) -> bool| {
+        let lists = |listed: &[SessionMeta], visible: Option<&HashSet<&str>>| {
             let (threads, drafts) = (
                 listed.iter().filter(|meta| meta.draft_text.is_none()),
                 listed.iter().filter(|meta| meta.draft_text.is_some()),
             );
+            let in_scope = |meta: &&SessionMeta| in_projects(meta, visible);
             (!sessions_changed
                 || threads.eq(state
                     .sessions
                     .iter()
-                    .filter(|meta| meta.archived_at.is_none() && in_scope(meta))))
-                && (!drafts_changed
-                    || drafts.eq(state.listed_drafts().filter(|meta| in_scope(meta))))
+                    .filter(|meta| meta.archived_at.is_none())
+                    .filter(in_scope)))
+                && (!drafts_changed || drafts.eq(state.listed_drafts().filter(in_scope)))
+        };
+        let emit_events = |topic: &Topic, events: Vec<ServerEvent>, cx: &mut HostCx| {
+            for event in events {
+                cx.emit_domain(topic.clone(), event);
+            }
         };
         if state.subscriptions.contains(&Topic::Index) {
             if !self.subscriptions.contains(&Topic::Index) {
                 self.index = state.index_snapshot();
+            } else if self.index.projects != state.projects || !lists(&self.index.sessions, None) {
+                let index = state.index_snapshot();
+                emit_events(
+                    &Topic::Index,
+                    index_changes(&self.index, &index, |s| state.baseline_summary(s)),
+                    cx,
+                );
+                self.index = index;
+            } else if summary_changed
+                || (residents_touched && !self.update_touched_activity(state, cx))
+            {
+                let summary = state.index_summary_for(None, &state.projects);
+                emit_events(
+                    &Topic::Index,
+                    index_summary_changes(&self.index.summary, &summary, |s| {
+                        state.baseline_summary(s)
+                    }),
+                    cx,
+                );
+                self.index.summary = summary;
             } else {
-                if self.index.projects != state.projects || !lists(&self.index.sessions, &|_| true)
-                {
-                    let index = state.index_snapshot();
-                    for event in index_changes(&self.index, &index, |summary| {
-                        state.baseline_summary(summary)
-                    }) {
-                        emit_replacement(Topic::Index, event, cx);
-                    }
-                    self.index = index;
-                } else if summary_changed
-                    || (residents_touched && !self.update_touched_activity(state, cx))
-                {
-                    let summary = state.build_index_summary();
-                    for event in index_summary_changes(&self.index.summary, &summary, |summary| {
-                        state.baseline_summary(summary)
-                    }) {
-                        emit_replacement(Topic::Index, event, cx);
-                    }
-                    self.index.summary = summary;
-                } else {
-                    #[cfg(debug_assertions)]
-                    assert_eq!(
-                        self.index.summary,
-                        state.build_index_summary(),
-                        "index summary inputs changed without a revision"
-                    );
-                }
+                #[cfg(debug_assertions)]
+                assert_eq!(
+                    self.index.summary,
+                    state.index_summary_for(None, &state.projects),
+                    "index summary inputs changed without a revision"
+                );
             }
         } else {
             if self.subscriptions.contains(&Topic::Index) {
@@ -145,11 +146,7 @@ impl DomainDiff {
                     .projects
                     .iter()
                     .eq(state.projects.iter().filter(|p| projects.contains(&p.id)))
-                && lists(&old.sessions, &|meta| {
-                    meta.project_id
-                        .as_deref()
-                        .is_some_and(|id| visible_projects.contains(id))
-                })
+                && lists(&old.sessions, Some(&visible_projects))
             {
                 if summary_changed
                     || residents_touched
@@ -159,38 +156,38 @@ impl DomainDiff {
                             .get(id)
                             .map_or(0, |archive| archive.revision)
                 {
-                    let summary = state.space_index_summary(id, &old.projects);
-                    for event in index_summary_changes(&old.summary, &summary, |summary| {
-                        state.baseline_summary(summary)
-                    }) {
-                        emit_replacement(topic.clone(), event, cx);
-                    }
+                    let summary = state.index_summary_for(Some(id), &old.projects);
+                    emit_events(
+                        &topic,
+                        index_summary_changes(&old.summary, &summary, |s| {
+                            state.baseline_summary(s)
+                        }),
+                        cx,
+                    );
                     old.summary = summary;
                 } else {
                     #[cfg(debug_assertions)]
                     assert_eq!(
                         old.summary,
-                        state.space_index_summary(id, &old.projects),
+                        state.index_summary_for(Some(id), &old.projects),
                         "scoped index summary inputs changed without a revision"
                     );
                 }
                 continue;
             }
-            let index = state.space_index_snapshot(id, projects);
+            let index = state.index_snapshot_for(Some((id, projects)));
             if let Some(old) = self.space_indexes.get(id) {
-                for event in index_changes(old, &index, |summary| state.baseline_summary(summary)) {
-                    emit_replacement(topic.clone(), event, cx);
-                }
+                emit_events(
+                    &topic,
+                    index_changes(old, &index, |s| state.baseline_summary(s)),
+                    cx,
+                );
             }
             self.space_indexes.insert(id.clone(), index);
         }
         if settings_changed {
             let settings = state.settings_snapshot();
-            emit_replacement(
-                Topic::Settings,
-                settings_change(&self.settings, &settings),
-                cx,
-            );
+            cx.emit_domain(Topic::Settings, settings_change(&self.settings, &settings));
             self.settings = settings;
         }
 
@@ -221,7 +218,7 @@ impl DomainDiff {
                     } else {
                         ServerEvent::ProvidersReplaced(providers.clone())
                     };
-                    emit_replacement(Topic::Providers, event, cx);
+                    cx.emit_domain(Topic::Providers, event);
                 }
                 self.providers = Some(providers);
             } else {
@@ -247,87 +244,61 @@ impl DomainDiff {
                 _ => None,
             })
             .collect();
-        for (id, status) in &git_status {
-            if self.subscriptions.contains(&Topic::GitStatus {
-                session_id: id.clone(),
-            }) && self.git_status.get(id) != Some(status)
-            {
-                emit_replacement(
-                    Topic::GitStatus {
-                        session_id: id.clone(),
-                    },
-                    ServerEvent::GitStatusReplaced(status.clone()),
-                    cx,
-                );
-            }
-        }
+        emit_changed_topics(
+            &self.subscriptions,
+            &mut self.git_status,
+            &git_status,
+            |id| Topic::GitStatus {
+                session_id: id.to_string(),
+            },
+            |topic, _, status| {
+                cx.emit_domain(topic, ServerEvent::GitStatusReplaced(status.clone()))
+            },
+        );
         self.git_status = git_status;
 
         let session_statuses = state.subscribed_session_status_snapshots();
-        let mut changed_ids: Vec<_> = session_statuses
-            .iter()
-            .filter_map(|(id, status)| {
-                (self.subscriptions.contains(&Topic::SessionStatus {
-                    session_id: id.clone(),
-                }) && self.session_statuses.get(id) != Some(status))
-                .then_some(id.as_str())
-            })
-            .collect();
-        changed_ids.sort_unstable();
-        for id in changed_ids {
-            let status = &session_statuses[id];
-            let usage_only = self.session_statuses.get_mut(id).is_some_and(|previous| {
-                previous.usage = status.usage;
-                previous.context_window = status.context_window;
-                previous == status
-            });
-            let event = if usage_only {
-                ServerEvent::SessionUsageChanged {
-                    usage: status.usage,
-                    context_window: status.context_window,
-                }
-            } else {
-                ServerEvent::SessionStatusReplaced(Box::new(status.clone()))
-            };
-            emit_replacement(
-                Topic::SessionStatus {
-                    session_id: id.to_string(),
-                },
-                event,
-                cx,
-            );
-        }
+        emit_changed_topics(
+            &self.subscriptions,
+            &mut self.session_statuses,
+            &session_statuses,
+            |id| Topic::SessionStatus {
+                session_id: id.to_string(),
+            },
+            |topic, previous, status| {
+                let usage_only = previous.is_some_and(|previous| {
+                    previous.usage = status.usage;
+                    previous.context_window = status.context_window;
+                    previous == status
+                });
+                let event = if usage_only {
+                    ServerEvent::SessionUsageChanged {
+                        usage: status.usage,
+                        context_window: status.context_window,
+                    }
+                } else {
+                    ServerEvent::SessionStatusReplaced(Box::new(status.clone()))
+                };
+                cx.emit_domain(topic, event);
+            },
+        );
         self.session_statuses = session_statuses;
         let session_plans = state.subscribed_session_plan_snapshots();
-        let mut changed_ids: Vec<_> = session_plans
-            .iter()
-            .filter_map(|(id, plan)| {
-                (self.subscriptions.contains(&Topic::SessionPlan {
-                    session_id: id.clone(),
-                }) && self.session_plans.get(id) != Some(plan))
-                .then_some(id.as_str())
-            })
-            .collect();
-        changed_ids.sort_unstable();
-        for id in changed_ids {
-            emit_replacement(
-                Topic::SessionPlan {
-                    session_id: id.to_string(),
-                },
-                ServerEvent::SessionPlanReplaced(session_plans[id].clone()),
-                cx,
-            );
-        }
+        emit_changed_topics(
+            &self.subscriptions,
+            &mut self.session_plans,
+            &session_plans,
+            |id| Topic::SessionPlan {
+                session_id: id.to_string(),
+            },
+            |topic, _, plan| cx.emit_domain(topic, ServerEvent::SessionPlanReplaced(plan.clone())),
+        );
         self.session_plans = session_plans;
         self.summary_revisions = summary_revisions;
         self.residents_seen = residents_seen;
         self.subscriptions.clone_from(&state.subscriptions);
     }
 
-    /// Bring the index summary up to date when only residents borrowed one
-    /// at a time moved: their activity and their ancestors' (whom a child
-    /// holds) is all such a change can reach. `false` when a touched thread
-    /// is not an unarchived stored one, which only a full rebuild places.
     fn update_touched_activity(&mut self, state: &AppState, cx: &mut HostCx) -> bool {
         let Some(activity) =
             state.touched_activity(state.residents.touched_since(self.residents_seen))
@@ -344,29 +315,24 @@ impl DomainDiff {
                     .iter()
                     .map(|(id, activity)| (id.clone(), activity.clone())),
             );
-            emit_replacement(
+            cx.emit_domain(
                 Topic::Index,
                 ServerEvent::IndexActivitiesChanged {
                     upserts,
                     removed: Vec::new(),
                 },
-                cx,
             );
         }
         #[cfg(debug_assertions)]
         assert_eq!(
             self.index.summary,
-            state.build_index_summary(),
+            state.index_summary_for(None, &state.projects),
             "a resident borrowed alone moved the index summary beyond its activity"
         );
         true
     }
 }
 
-/// The value each of `descriptors` runs at, and the ids of those whose value
-/// is only what Tcode sent. With no process, it is what a launch sends: the
-/// thread's choice, else the option's default. A running harness says itself
-/// for the options it reports, and until it has, those have no value here.
 fn running_options(
     session: &ActiveSession,
     descriptors: &[OptionDescriptor],
@@ -420,9 +386,6 @@ fn running_options(
     (running, unconfirmed)
 }
 
-/// The model the session runs, and whether that is only what Tcode sent: with
-/// no process, the thread's; else what the harness reported, nothing until it
-/// has, and what was sent when it reports none.
 fn running_model(session: &ActiveSession) -> (Option<String>, bool) {
     if matches!(session.runtime, Runtime::Idle) {
         return (session.meta.model.clone(), false);
@@ -431,6 +394,34 @@ fn running_model(session: &ActiveSession) -> (Option<String>, bool) {
         Some(Some(model)) => (Some(model.clone()), false),
         Some(None) => (session.live_model.clone(), true),
         None => (None, false),
+    }
+}
+
+fn in_projects(meta: &SessionMeta, projects: Option<&HashSet<&str>>) -> bool {
+    projects.is_none_or(|ids| {
+        meta.project_id
+            .as_deref()
+            .is_some_and(|id| ids.contains(id))
+    })
+}
+
+fn emit_changed_topics<V: PartialEq>(
+    previous_subs: &HashSet<Topic>,
+    old: &mut HashMap<String, V>,
+    new: &HashMap<String, V>,
+    topic: impl Fn(&str) -> Topic,
+    mut emit: impl FnMut(Topic, Option<&mut V>, &V),
+) {
+    let mut changed: Vec<_> = new
+        .iter()
+        .filter_map(|(id, val)| {
+            let key = topic(id);
+            (previous_subs.contains(&key) && old.get(id) != Some(val)).then_some((id.clone(), key))
+        })
+        .collect();
+    changed.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    for (id, topic) in changed {
+        emit(topic, old.get_mut(&id), &new[&id]);
     }
 }
 
@@ -454,9 +445,6 @@ fn index_changes(
             events.push(ServerEvent::IndexUpsertSession(Box::new(meta.clone())));
         }
     }
-    // A project goes before what it held: a client showing its draft, which
-    // is listed for being shown, then looks for what to show next among the
-    // projects that remain.
     for project in &old.projects {
         if !new_projects.contains(project.id.as_str()) {
             events.push(ServerEvent::IndexRemoveProject {
@@ -475,10 +463,6 @@ fn index_changes(
     events
 }
 
-/// What tells a subscriber of the change from `old` to `new`, both of every
-/// unarchived thread. Activity goes thread by thread, whichever threads the
-/// subscriber holds; the rest of a summary goes whole, as `baseline` cuts it
-/// to the index.
 fn index_summary_changes(
     old: &IndexSummary,
     new: &IndexSummary,
@@ -522,8 +506,6 @@ fn index_summary_changes(
     events
 }
 
-/// Visiting a thread changes only its visit time, so that alone crosses the
-/// wire rather than every setting.
 fn settings_change(old: &Settings, new: &Settings) -> ServerEvent {
     let only_visits = Settings {
         last_visited: new.last_visited.clone(),
@@ -545,15 +527,6 @@ fn settings_change(old: &Settings, new: &Settings) -> ServerEvent {
     )
 }
 
-fn emit_replacement(topic: Topic, event: ServerEvent, cx: &mut HostCx) {
-    cx.emit(HostEvent::Domain(EventEnvelope {
-        request_id: None,
-        topic,
-        event,
-    }));
-}
-
-// Borrowing the host state confines cached results to one immutable snapshot.
 pub(super) struct ActivityProjection<'a> {
     state: &'a AppState,
     children: &'a HashMap<String, Vec<usize>>,
@@ -569,8 +542,6 @@ impl<'a> ActivityProjection<'a> {
         }
     }
 
-    /// Whether a child of this thread holds it: one still runs, or a
-    /// dispatched one awaits its lead's settle.
     pub(super) fn children_hold(&self, parent_id: &str) -> bool {
         if let Some(holds) = self.holding.borrow().get(parent_id) {
             return *holds;
@@ -594,9 +565,6 @@ impl<'a> ActivityProjection<'a> {
         holds
     }
 
-    /// How many of this thread's agents run, and how many dispatched ones
-    /// finished and await its settle. A subagent of its harness's that runs
-    /// in the background (its spawn among `background`) is counted there.
     fn agents_of(&self, parent_id: &str, background: &[BackgroundTaskStatus]) -> (u32, u32) {
         let (mut running, mut unsettled) = (0, 0);
         for index in self.children.get(parent_id).into_iter().flatten() {
@@ -623,8 +591,6 @@ impl<'a> ActivityProjection<'a> {
         (running, unsettled)
     }
 
-    /// The execution and delivery of a child its lead started, here or on
-    /// another machine of the group; `None` for every other thread.
     pub(super) fn agent_status(&self, meta: &SessionMeta) -> Option<AgentStatus> {
         if !meta.has_lead() {
             return None;
@@ -638,11 +604,7 @@ impl<'a> ActivityProjection<'a> {
         let execution = if asking {
             AgentExecution::Waiting
         } else if resident.is_some_and(|session| {
-            session.turn_in_flight
-                || session.delivery_in_flight.is_some()
-                || (!session.queue.is_empty() && !session.queue_stranded())
-                || session.preparing_worktree
-                || matches!(session.runtime, Runtime::Starting { .. })
+            session.has_in_flight_work() || (!session.queue.is_empty() && !session.queue_stranded())
         }) {
             AgentExecution::Working
         } else if resident.is_some_and(|session| session.background_task_count > 0)
@@ -676,10 +638,7 @@ impl<'a> ActivityProjection<'a> {
             self.state.open_requests(&meta.id, session)
         });
         let working = resident.is_some_and(|session| {
-            session.preparing_worktree
-                || matches!(session.runtime, Runtime::Starting { .. })
-                || session.turn_in_flight
-                || session.delivery_in_flight.is_some()
+            session.has_in_flight_work()
                 || (meta.native_subagent.is_some() && session.timeline.turn_running)
                 || (!session.queue_stranded()
                     && session
@@ -697,7 +656,6 @@ impl<'a> ActivityProjection<'a> {
                 session.turn_in_flight && session.timeline.turn_retry.is_none()
             }),
             background: BackgroundActivity {
-                // A harness can hold its process for work it lists none of.
                 tasks: resident.map_or(0, |session| {
                     tasks.len().max(session.background_task_count) as u32
                 }),
@@ -743,8 +701,6 @@ impl<'a> ActivityProjection<'a> {
                 .and_then(|activity| activity.last_activity_at()),
             fork: AppState::session_fork_availability(meta, resident),
             agent: self.agent_status(meta),
-            // A log left with its turn open by a host that died folds to a
-            // running timeline nothing is running.
             latest_activity: resident
                 .filter(|_| working)
                 .and_then(|session| session.timeline.latest_activity()),
@@ -753,8 +709,6 @@ impl<'a> ActivityProjection<'a> {
 }
 
 impl AppState {
-    /// Every input of [`AppState::providers_status_snapshot`] apart from
-    /// the settings and the ACP flags, which are compared by value.
     fn providers_revisions(&self) -> [u64; 3] {
         [
             self.providers.revision(),
@@ -763,8 +717,6 @@ impl AppState {
         ]
     }
 
-    /// The activity entries of `touched` threads and their ancestors, or
-    /// `None` when one of them is not an unarchived stored thread.
     fn touched_activity<'a>(
         &self,
         touched: impl Iterator<Item = &'a str>,
@@ -804,27 +756,20 @@ impl AppState {
         ]
     }
 
-    /// Every unarchived thread with its summary: what the index topic's
-    /// changes are told from.
     pub fn index_snapshot(&self) -> IndexSnapshot {
-        self.index_snapshot_with_summary(self.build_index_summary())
+        self.index_snapshot_for(None)
     }
 
-    /// Whether the index carries the thread
-    /// ([`tcode_core::thread_sort::in_index`]).
     fn in_index(&self, meta: &SessionMeta) -> bool {
         tcode_core::thread_sort::in_index(meta, |id| self.sessions.by_id(id))
     }
 
-    /// `snapshot` as a subscriber's baseline: the threads of the index, and
-    /// of the summary what is theirs.
     fn index_baseline(&self, mut snapshot: IndexSnapshot) -> IndexSnapshot {
         snapshot.sessions.retain(|meta| self.in_index(meta));
         snapshot.summary = self.baseline_summary(snapshot.summary);
         snapshot
     }
 
-    /// Date `meta`'s project by it when the index leaves the thread out.
     fn note_outside_index(&self, summary: &mut IndexSummary, meta: &SessionMeta) {
         if let Some(project_id) = &meta.project_id
             && !self.in_index(meta)
@@ -837,8 +782,6 @@ impl AppState {
         }
     }
 
-    /// `summary` as the index carries it: of each thread, what is said of
-    /// the ones the index lists.
     fn baseline_summary(&self, mut summary: IndexSummary) -> IndexSummary {
         let drafts: HashSet<&str> = self.listed_drafts().map(|meta| meta.id.as_str()).collect();
         let carried = |id: &String| match self.sessions.by_id(id) {
@@ -850,8 +793,6 @@ impl AppState {
         summary
     }
 
-    /// Settled threads after `before`, the most recently settled first, with
-    /// what the index's summary would say of them.
     pub(crate) fn settled_sessions(
         &self,
         principal: &tcode_protocol::Principal,
@@ -871,7 +812,6 @@ impl AppState {
         self.session_page(settled)
     }
 
-    /// The settled threads `principal` lists.
     fn settled_roster<'a>(
         &'a self,
         principal: &'a tcode_protocol::Principal,
@@ -889,7 +829,6 @@ impl AppState {
             })
     }
 
-    /// The settled threads whose titles match `query`, the best first.
     pub(crate) fn find_settled_sessions(
         &self,
         principal: &tcode_protocol::Principal,
@@ -906,8 +845,6 @@ impl AppState {
         self.session_page(found.into_iter().map(|(_, meta)| meta).collect())
     }
 
-    /// The thread nobody started that `session_id` descends from, and every
-    /// unarchived thread that descends from it.
     pub(crate) fn thread_family(
         &self,
         principal: &tcode_protocol::Principal,
@@ -936,7 +873,6 @@ impl AppState {
         Some(self.session_page(family))
     }
 
-    /// The projects a principal is confined to; `None` is every project.
     fn principal_projects(principal: &tcode_protocol::Principal) -> Option<&Vec<String>> {
         match principal {
             tcode_protocol::Principal::Space { project_ids, .. } => Some(project_ids),
@@ -965,131 +901,54 @@ impl AppState {
         page
     }
 
-    fn index_snapshot_with_summary(&self, summary: IndexSummary) -> IndexSnapshot {
-        IndexSnapshot {
-            summary,
-            sessions: self
-                .sessions
-                .iter()
-                .filter(|meta| meta.archived_at.is_none())
-                .chain(self.listed_drafts())
-                .cloned()
-                .collect(),
-            projects: self.projects.clone(),
-        }
-    }
-
-    fn build_index_summary(&self) -> IndexSummary {
-        let activity = ActivityProjection::new(self);
-        let mut summary = IndexSummary {
-            title_generating: self.title_generating.keys().cloned().collect(),
-            archived_revision: self.archived_revision,
-            ..IndexSummary::default()
+    fn index_snapshot_for(&self, space: Option<(&str, &BTreeSet<String>)>) -> IndexSnapshot {
+        let projects = match space {
+            Some((_, ids)) => self.space_projects(ids),
+            None => self.projects.clone(),
         };
-        let sharing = std::cell::OnceCell::new();
-        for meta in &self.sessions {
-            if meta.archived_at.is_none() {
-                self.note_outside_index(&mut summary, meta);
-                if meta.is_settled()
-                    && tcode_core::thread_sort::in_roster(meta)
-                    && let Some(project_id) = &meta.project_id
-                {
-                    *summary
-                        .settled_counts
-                        .entry(project_id.clone())
-                        .or_default() += 1;
-                }
-                let resident = self.resident(&meta.id);
-                summary.activity.insert(
-                    meta.id.clone(),
-                    activity
-                        .session_activity(resident.map_or(meta, |session| &session.meta), resident),
-                );
-                if meta.worktree.is_some()
-                    && sharing
-                        .get_or_init(|| self.worktree_sharing())
-                        .is_shared(meta)
-                {
-                    summary.worktree_shared.insert(meta.id.clone());
-                }
-                continue;
-            }
-            if let Some(project_id) = &meta.project_id {
-                *summary
-                    .archived_counts
-                    .entry(project_id.clone())
-                    .or_default() += 1;
-            }
-        }
-        for id in self.residents.ids() {
-            let Some(session) = self.resident(id) else {
-                continue;
-            };
-            if session.meta.archived_at.is_none() && !summary.activity.contains_key(id) {
-                summary.activity.insert(
-                    id.to_owned(),
-                    activity.session_activity(&session.meta, Some(session)),
-                );
-                if session.meta.worktree.is_some()
-                    && sharing
-                        .get_or_init(|| self.worktree_sharing())
-                        .is_shared(&session.meta)
-                {
-                    summary.worktree_shared.insert(id.to_owned());
-                }
-            }
-        }
-        summary
-    }
-
-    fn space_projects(&self, ids: &BTreeSet<String>) -> Vec<Project> {
-        self.projects
-            .iter()
-            .filter(|p| ids.contains(&p.id))
-            .cloned()
-            .collect()
-    }
-
-    fn space_index_snapshot(&self, space_id: &str, ids: &BTreeSet<String>) -> IndexSnapshot {
-        let projects = self.space_projects(ids);
-        let summary = self.space_index_summary(space_id, &projects);
-        let ids: HashSet<_> = projects.iter().map(|p| p.id.as_str()).collect();
+        let summary = self.index_summary_for(space.map(|(id, _)| id), &projects);
+        let ids: Option<HashSet<&str>> =
+            space.map(|_| projects.iter().map(|p| p.id.as_str()).collect());
         let sessions = self
             .sessions
             .iter()
             .filter(|meta| meta.archived_at.is_none())
             .chain(self.listed_drafts())
-            .filter(|meta| {
-                meta.project_id
-                    .as_deref()
-                    .is_some_and(|id| ids.contains(id))
-            })
+            .filter(|meta| in_projects(meta, ids.as_ref()))
             .cloned()
             .collect();
         IndexSnapshot {
-            projects,
-            sessions,
             summary,
+            sessions,
+            projects,
         }
     }
 
-    fn space_index_summary(&self, space_id: &str, projects: &[Project]) -> IndexSummary {
+    fn index_summary_for(&self, space_id: Option<&str>, projects: &[Project]) -> IndexSummary {
         let activity = ActivityProjection::new(self);
-        let ids: HashSet<_> = projects.iter().map(|p| p.id.as_str()).collect();
-        let in_scope = |meta: &&SessionMeta| {
-            meta.project_id
-                .as_deref()
-                .is_some_and(|id| ids.contains(id))
+        let ids: Option<HashSet<&str>> =
+            space_id.map(|_| projects.iter().map(|p| p.id.as_str()).collect());
+        let in_scope = |meta: &SessionMeta| in_projects(meta, ids.as_ref());
+        let mut summary = IndexSummary {
+            title_generating: if space_id.is_none() {
+                self.title_generating.keys().cloned().collect()
+            } else {
+                Default::default()
+            },
+            archived_revision: space_id.map_or(self.archived_revision, |id| {
+                self.space_archives
+                    .get(id)
+                    .map_or(0, |archive| archive.revision)
+            }),
+            ..IndexSummary::default()
         };
-        let metas: Vec<_> = self.sessions.iter().filter(in_scope).collect();
+        let metas: Vec<_> = self.sessions.iter().filter(|meta| in_scope(meta)).collect();
         let residents: Vec<_> = self
             .residents
             .ids()
             .filter_map(|id| self.resident(id))
-            .filter(|s| in_scope(&&s.meta))
+            .filter(|session| in_scope(&session.meta))
             .collect();
-        let sharing = std::cell::OnceCell::new();
-        let mut summary = IndexSummary::default();
         for meta in &metas {
             if meta.archived_at.is_none() {
                 self.note_outside_index(&mut summary, meta);
@@ -1101,16 +960,18 @@ impl AppState {
             } else {
                 continue;
             };
-            *counts
-                .entry(meta.project_id.clone().expect("scoped project"))
-                .or_default() += 1;
+            if let Some(project_id) = &meta.project_id {
+                *counts.entry(project_id.clone()).or_default() += 1;
+            }
         }
+        let sharing = std::cell::OnceCell::new();
+        let mut seen = HashSet::with_capacity(metas.len() + residents.len());
         for meta in metas
             .iter()
             .copied()
-            .chain(residents.iter().map(|s| &s.meta))
+            .chain(residents.iter().map(|session| &session.meta))
         {
-            if meta.archived_at.is_some() {
+            if meta.archived_at.is_some() || !seen.insert(meta.id.as_str()) {
                 continue;
             }
             let resident = self.resident(&meta.id);
@@ -1118,7 +979,7 @@ impl AppState {
                 meta.id.clone(),
                 activity.session_activity(resident.map_or(meta, |s| &s.meta), resident),
             );
-            if self.title_generating.contains_key(&meta.id) {
+            if space_id.is_some() && self.title_generating.contains_key(&meta.id) {
                 summary.title_generating.insert(meta.id.clone());
             }
             if meta.worktree.is_some()
@@ -1136,11 +997,15 @@ impl AppState {
                 summary.worktree_shared.insert(meta.id.clone());
             }
         }
-        summary.archived_revision = self
-            .space_archives
-            .get(space_id)
-            .map_or(0, |archive| archive.revision);
         summary
+    }
+
+    fn space_projects(&self, ids: &BTreeSet<String>) -> Vec<Project> {
+        self.projects
+            .iter()
+            .filter(|p| ids.contains(&p.id))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn refresh_space_archives(&mut self) {
@@ -1149,7 +1014,7 @@ impl AppState {
         }
         self.space_archives_revision = Some(self.archived_revision);
         for (id, projects) in &self.space_scopes {
-            let mut archive = self.space_archived_snapshot(projects);
+            let mut archive = self.archived_sessions_for(Some(projects));
             if let Some(old) = self.space_archives.get(id) {
                 archive.revision = old.revision
                     + u64::from(
@@ -1188,33 +1053,23 @@ impl AppState {
                 .get(space_id)
                 .cloned()
                 .unwrap_or_else(|| {
-                    self.space_archived_snapshot(&project_ids.iter().cloned().collect())
+                    self.archived_sessions_for(Some(&project_ids.iter().cloned().collect()))
                 }),
         }
     }
 
-    fn space_archived_snapshot(&self, project_ids: &BTreeSet<String>) -> ArchivedSessions {
-        let projects = self.space_projects(project_ids);
-        let ids: HashSet<_> = projects.iter().map(|p| p.id.as_str()).collect();
-        let metas: Vec<_> = self
-            .sessions
-            .iter()
-            .filter(|meta| {
-                meta.project_id
-                    .as_deref()
-                    .is_some_and(|id| ids.contains(id))
-            })
-            .collect();
+    fn archived_sessions_for(&self, project_ids: Option<&BTreeSet<String>>) -> ArchivedSessions {
+        let projects = project_ids.map(|ids| self.space_projects(ids));
+        let ids: Option<HashSet<&str>> = projects
+            .as_ref()
+            .map(|projects| projects.iter().map(|p| p.id.as_str()).collect());
+        let in_scope = |meta: &SessionMeta| in_projects(meta, ids.as_ref());
+        let metas: Vec<_> = self.sessions.iter().filter(|meta| in_scope(meta)).collect();
         let residents = self
             .residents
             .ids()
             .filter_map(|id| self.resident(id))
-            .filter(|s| {
-                s.meta
-                    .project_id
-                    .as_deref()
-                    .is_some_and(|id| ids.contains(id))
-            });
+            .filter(|s| in_scope(&s.meta));
         let sharing = WorktreeSharing::new(metas.iter().copied().chain(residents.map(|s| &s.meta)));
         let mut sessions: Vec<_> = metas
             .into_iter()
@@ -1234,13 +1089,14 @@ impl AppState {
         ArchivedSessions {
             sessions,
             worktree_shared,
-            revision: 0,
+            revision: if project_ids.is_some() {
+                0
+            } else {
+                self.archived_revision
+            },
         }
     }
 
-    /// The profiles and models `policy` lets a space's members run.
-    /// A provider none of whose permission modes the policy allows is not
-    /// offered, nor is a profile the policy leaves no model of.
     pub(super) fn scoped_provider_choices(
         &self,
         policy: &tcode_protocol::SpacePolicy,
@@ -1259,8 +1115,6 @@ impl AppState {
                         let mut models = self.profile_models(&profile);
                         models.retain(|model| !profile.settings.hidden_models.contains(&model.id));
                         models.retain(|model| access.allows_model(Some(&model.id)));
-                        // A catalog not read yet still leaves a profile
-                        // granted with every model.
                         if models.is_empty() && !access.allows_model(None) {
                             return None;
                         }
@@ -1277,7 +1131,6 @@ impl AppState {
 
     fn scope_snapshot(&self, principal: &tcode_protocol::Principal) -> tcode_protocol::Scope {
         match principal {
-            // A machine never subscribes; a viewer sees what a full device sees.
             tcode_protocol::Principal::Full
             | tcode_protocol::Principal::Viewer { .. }
             | tcode_protocol::Principal::Machine { .. } => tcode_protocol::Scope::Full,
@@ -1298,24 +1151,7 @@ impl AppState {
     }
 
     pub fn archived_sessions(&self) -> ArchivedSessions {
-        let sharing = self.worktree_sharing();
-        let mut sessions: Vec<_> = self
-            .sessions
-            .iter()
-            .filter(|meta| meta.archived_at.is_some())
-            .cloned()
-            .collect();
-        sessions.sort_by_key(|meta| std::cmp::Reverse(meta.archived_at));
-        let worktree_shared = sessions
-            .iter()
-            .filter(|meta| sharing.is_shared(meta))
-            .map(|meta| meta.id.clone())
-            .collect();
-        ArchivedSessions {
-            sessions,
-            worktree_shared,
-            revision: self.archived_revision,
-        }
+        self.archived_sessions_for(None)
     }
 
     pub(super) fn archived_sharing_affected(&self, other: &SessionMeta) -> bool {
@@ -1358,9 +1194,6 @@ impl AppState {
         }
     }
 
-    /// Reconcile the deliberate local live-terminal handle registry after one
-    /// host mailbox turn. Only opaque `Arc<Terminal>` values cross this path;
-    /// layout and context data are emitted in `SessionStatus`.
     pub(crate) fn sync_terminal_handles(&self) {
         self.terminal_registry.replace_from(
             self.residents
@@ -1391,10 +1224,11 @@ impl AppState {
                 view_only: matches!(principal, tcode_protocol::Principal::Viewer { .. }),
             },
             Topic::SpaceIndex { space_id } => {
-                ServerEvent::IndexSnapshot(self.index_baseline(self.space_index_snapshot(
-                    space_id,
-                    self.space_scopes.get(space_id).unwrap_or(&BTreeSet::new()),
-                )))
+                let ids = self.space_scopes.get(space_id);
+                let empty = BTreeSet::new();
+                ServerEvent::IndexSnapshot(self.index_baseline(
+                    self.index_snapshot_for(Some((space_id, ids.unwrap_or(&empty)))),
+                ))
             }
             Topic::Index => ServerEvent::IndexSnapshot(self.index_baseline(self.index_snapshot())),
             Topic::Settings => ServerEvent::SettingsSnapshot(self.settings_snapshot()),
@@ -1408,7 +1242,6 @@ impl AppState {
             Topic::SessionPlan { session_id } => {
                 ServerEvent::SessionPlanReplaced(self.session_plan_snapshot(session_id)?)
             }
-            // Answered from the session's log by `reply_to_subscription`.
             Topic::SessionEvents { .. } => return None,
             Topic::CommandOutput { .. } => return None,
             Topic::RuntimeEvents => return None,
@@ -1421,16 +1254,12 @@ impl AppState {
             Topic::DevServers { session_id } => {
                 ServerEvent::DevServersReplaced(self.dev_servers_snapshot(session_id)?)
             }
-            // The transport that owns hosting answers it.
             Topic::Hosting => return None,
             Topic::StorageMigration => {
                 ServerEvent::StorageMigrationReplaced(self.storage_migration.clone())
             }
             Topic::DiskUsage => ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
             Topic::ProjectMoves => ServerEvent::ProjectMovesReplaced(self.project_moves_snapshot()),
-            // Retained latest-run status, so a client that subscribes after a
-            // fast completion still recovers the outcome. `None` means no run
-            // has ever started for this project.
             Topic::ExternalImport { project_id } => ServerEvent::ExternalImportStatusReplaced {
                 project_id: project_id.clone(),
                 status: self.external_imports.get(project_id).cloned(),
@@ -1465,8 +1294,6 @@ impl AppState {
         })
     }
 
-    /// The requests a session waits on. A provider shut down without a closing
-    /// record leaves them open in the timeline; only an in-flight turn waits.
     fn open_requests<'a>(
         &'a self,
         session_id: &str,
@@ -1475,7 +1302,6 @@ impl AppState {
         &'a [agent::ApprovalRequest],
         Option<&'a tcode_core::session::PendingUserInput>,
     ) {
-        // Not the turn: a background subagent asks between its parent's turns.
         if !matches!(session.runtime, Runtime::Live(_)) {
             return (&[], None);
         }
@@ -1485,8 +1311,6 @@ impl AppState {
         )
     }
 
-    /// What `lead_id`'s `tcode_control` children wait on now, in child id
-    /// order.
     fn child_requests(&self, lead_id: &str) -> Vec<tcode_protocol::ChildRequests> {
         let mut children: Vec<_> = self
             .residents
@@ -1539,10 +1363,6 @@ impl AppState {
         self.session_status_with_activity(session_id, &ActivityProjection::new(self))
     }
 
-    /// The active model's option descriptors: pushed over the wire by the
-    /// provider, or read from the provider's model catalog. Before a wire
-    /// provider goes live, fall back to the model's catalog descriptors so
-    /// drafts and idle threads expose per-model controls (such as effort).
     pub(super) fn model_option_descriptors(
         &self,
         session: &ActiveSession,
@@ -1566,7 +1386,6 @@ impl AppState {
         spec.map(|spec| spec.options.clone()).unwrap_or_default()
     }
 
-    /// The window a session's model runs at with no `contextWindow` selection.
     pub(super) fn default_context_window(&self, session_id: &str) -> Option<u64> {
         let session = self.resident(session_id)?;
         agent::context_window::selected(&self.model_option_descriptors(session), &[])
@@ -1584,17 +1403,8 @@ impl AppState {
             provider_option_descriptors.push(descriptor);
         }
         for descriptor in &session.provider_options {
-            let id = match descriptor {
-                OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
-            };
-            provider_option_descriptors.retain(|existing| match existing {
-                OptionDescriptor::Select {
-                    id: existing_id, ..
-                }
-                | OptionDescriptor::Boolean {
-                    id: existing_id, ..
-                } => existing_id != id,
-            });
+            let id = descriptor.id();
+            provider_option_descriptors.retain(|existing| existing.id() != id);
             provider_option_descriptors.push(descriptor.clone());
         }
         let (provider_option_selections, provider_option_unconfirmed) =
@@ -1609,8 +1419,6 @@ impl AppState {
             })
         });
         let (approvals, user_input) = self.open_requests(session_id, session);
-        // The provider reports the window it was launched with; a selection
-        // made since then caps the meter until the restart that applies it.
         let selected_window =
             agent::context_window::selected(&provider_option_descriptors, &meta.option_selections);
         let context_window = session
@@ -1694,8 +1502,6 @@ impl AppState {
             terminal_split_available: self.terminal_split_available(session),
             usage: session.timeline.usage,
             context_window,
-            // A provider shut down without a closing record leaves its turn
-            // running in the timeline; only an in-flight turn is live.
             running_turn: session
                 .turn_in_flight
                 .then(|| session.timeline.running_turn())
@@ -1766,9 +1572,6 @@ impl AppState {
             .sort_by_key(|meta| std::cmp::Reverse(meta.updated_at));
     }
 
-    /// Enqueue a FIFO barrier used by the application quit hook. The returned
-    /// receiver resolves only after every earlier store write has committed,
-    /// with the store failure that lost one if any did.
     pub fn store_write_barrier(
         &mut self,
         cx: &mut HostCx,
@@ -1779,8 +1582,6 @@ impl AppState {
     }
 }
 
-/// Cap single-line subagent previews in `SessionStatus` so large reports do not
-/// bloat every status push; the UI shows one elided line.
 const MAX_NATIVE_SUBAGENT_PREVIEW_CHARS: usize = 240;
 
 fn compact_preview(text: &str) -> Option<String> {

@@ -1,14 +1,7 @@
 use super::super::*;
 
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
+crate::tr_scope!("composer.");
 impl Composer {
-    /// Whether the trigger menu is shown and owns Enter/arrows. A `/` or `$`
-    /// token that matches nothing is ordinary text (a path, a shell variable,
-    /// a provider command Tcode does not know), so no menu opens for it and
-    /// Enter submits as usual; only the asynchronous `@` menu keeps an empty
-    /// or loading state.
     pub(in super::super) fn menu_visible(&self, cx: &App) -> bool {
         let Some(trigger) = self.active_trigger.as_ref() else {
             return false;
@@ -19,9 +12,6 @@ impl Composer {
         trigger.kind == TriggerKind::Path || !self.menu_rows(cx).0.is_empty()
     }
 
-    /// Recompute the active trigger from the input text + cursor, resetting the
-    /// highlight (and un-dismissing) when the trigger identity changes, and
-    /// lazily loading the workspace listing for `@`-mentions.
     pub(in super::super) fn recompute_trigger(&mut self, cx: &mut Context<Self>) {
         let (text, cursor) = {
             let state = self.input.read(cx);
@@ -38,8 +28,6 @@ impl Composer {
         }
         if let Some(trigger) = trigger.as_ref().filter(|t| t.kind == TriggerKind::Path) {
             self.ensure_workspace(cx);
-            // The menu's threads are the ones held; the settled ones the
-            // query names are not until the host is asked.
             if !trigger.query.is_empty()
                 && self.active_trigger.as_ref() != Some(trigger)
                 && self.reads_threads(cx)
@@ -53,8 +41,6 @@ impl Composer {
         self.active_trigger = trigger;
     }
 
-    /// Load the workspace file/folder listing for the active session cwd in the
-    /// background (gitignore-respected), the first time a mention menu opens.
     pub(in super::super) fn ensure_workspace(&mut self, cx: &mut Context<Self>) {
         let Some(cwd) = self.composer_state(cx).active_cwd.clone() else {
             return;
@@ -68,19 +54,13 @@ impl Composer {
         self.workspace_loading = true;
         let store = self.workspace_store.clone();
         let walked = store.update(cx, |store, cx| store.list_workspace_for(&session_id, cx));
-        cx.spawn(async move |this, cx| {
-            let walked = walked.await;
-            let _ = this.update(cx, |this, cx| {
-                this.workspace = Some((cwd, walked));
-                this.workspace_loading = false;
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_then(walked, move |this, walked, cx| {
+            this.workspace = Some((cwd, walked));
+            this.workspace_loading = false;
+            cx.notify();
+        });
     }
 
-    /// Build the rows for the currently active trigger menu, plus its empty-state
-    /// copy and whether it is still loading.
     pub(in super::super) fn menu_rows(&self, cx: &App) -> (Vec<MenuRow>, String, bool) {
         let Some(trigger) = self.active_trigger.as_ref() else {
             return (Vec::new(), String::new(), false);
@@ -88,15 +68,9 @@ impl Composer {
         match trigger.kind {
             TriggerKind::Path => {
                 let (entries, empty) = match self.workspace.as_ref().map(|(_, listed)| listed) {
-                    Some(Err(reason)) => (
-                        &[][..],
-                        crate::tr!("composer.files_failed", reason = reason).into_owned(),
-                    ),
-                    Some(Ok(listing)) => (
-                        listing.entries.as_slice(),
-                        crate::tr!("composer.no_files").into_owned(),
-                    ),
-                    None => (&[][..], crate::tr!("composer.no_files").into_owned()),
+                    Some(Err(reason)) => (&[][..], ts!("files_failed", reason = reason)),
+                    Some(Ok(listing)) => (listing.entries.as_slice(), ts!("no_files")),
+                    None => (&[][..], ts!("no_files")),
                 };
                 let threads = self.thread_rows(&trigger.query, cx);
                 let file_group = (!threads.is_empty()).then_some("composer.group_files");
@@ -118,8 +92,6 @@ impl Composer {
                 (rows, empty, loading)
             }
             TriggerKind::Skill => {
-                // Provider-native skills (Claude `skills` / Codex `skills/list`),
-                // fuzzily filtered by the `$` query with no item cap.
                 let composer = self.composer_state(cx);
                 let commands = &composer.provider_commands;
                 let rows =
@@ -166,17 +138,12 @@ impl Composer {
                     .filter(|(name, _, _)| fuzzy_score(&trigger.query, name).is_some())
                     .map(|(name, desc, accept)| MenuRow {
                         primary: format!("/{name}"),
-                        secondary: crate::tr!(desc, provider = harness).into_owned(),
+                        secondary: tr_s!(desc, provider = harness),
                         icon: MenuIcon::Command,
                         accept,
                         group: Some("composer.group_builtin"),
                     })
                     .collect();
-                // Provider-native slash commands (Claude `slash_commands`, which
-                // include its skills), shown after the built-in group, fuzzily
-                // filtered without truncation. The provider's own `compact` is
-                // what the built-in row runs, so it is not listed twice; nor is
-                // its own `goal`.
                 let commands = &composer.provider_commands;
                 rows.extend(
                     filter_provider_commands(
@@ -200,8 +167,6 @@ impl Composer {
         }
     }
 
-    /// Whether the thread's model is given `tcode_control`, which is what
-    /// reads a linked thread.
     fn reads_threads(&self, cx: &App) -> bool {
         self.session_id.as_deref().is_some_and(|session_id| {
             self.workspace_store
@@ -212,9 +177,6 @@ impl Composer {
         })
     }
 
-    /// Sidebar threads whose title matches an `@` query, for the "Threads"
-    /// group: offered once the query names something, to a thread whose
-    /// model is given `tcode_control`, which is what reads a linked thread.
     fn thread_rows(&self, query: &str, cx: &App) -> Vec<MenuRow> {
         let store = self.workspace_store.read(cx);
         let Some(session_id) = self.session_id.as_deref() else {
@@ -248,7 +210,6 @@ impl Composer {
             .collect()
     }
 
-    /// Replace the active trigger's text range in the input with `replacement`.
     pub(in super::super) fn replace_trigger(
         &mut self,
         replacement: &str,
@@ -265,7 +226,6 @@ impl Composer {
         });
     }
 
-    /// Accept the trigger-menu row at `index`.
     pub(in super::super) fn accept_menu(
         &mut self,
         index: usize,
@@ -301,8 +261,6 @@ impl Composer {
         cx.notify();
     }
 
-    /// What the `@`/`/`/`$` menu shows, `None` when no trigger is active (or
-    /// it was dismissed).
     pub(in super::super) fn trigger_menu(&self, cx: &App) -> Option<TriggerMenu> {
         if !self.menu_visible(cx) {
             return None;
@@ -318,8 +276,6 @@ impl Composer {
         })
     }
 
-    /// What the `@` menu says about its listing beyond the rows: that it
-    /// stopped at its limit, or which folders it could not read.
     fn workspace_note(&self) -> Option<String> {
         if self.active_trigger.as_ref()?.kind != TriggerKind::Path {
             return None;
@@ -327,23 +283,20 @@ impl Composer {
         let Some((_, Ok(listing))) = self.workspace.as_ref() else {
             return None;
         };
-        let truncated = listing.truncated.then(|| {
-            crate::tr!("composer.files_truncated", count = listing.entries.len()).into_owned()
-        });
+        let truncated = listing
+            .truncated
+            .then(|| ts!("files_truncated", count = listing.entries.len()));
         let unreadable = listing.unreadable.first().map(|reason| {
-            crate::tr!(
-                "composer.files_unreadable",
+            ts!(
+                "files_unreadable",
                 count = listing.unreadable.len(),
                 reason = reason
             )
-            .into_owned()
         });
         let note: Vec<String> = truncated.into_iter().chain(unreadable).collect();
         (!note.is_empty()).then(|| note.join("\n"))
     }
 
-    /// The floating `@`/`/`/`$` menu, rendered in-flow just above the composer
-    /// card.
     pub(in super::super) fn render_trigger_menu(
         &self,
         menu: &TriggerMenu,
@@ -364,20 +317,18 @@ impl Composer {
             .harness_name_for(self.session_id.as_deref(), cx);
         let list = if rows.is_empty() {
             let text: gpui::SharedString = if loading {
-                crate::tr!("composer.searching").into_owned().into()
+                t!("searching").into()
             } else {
                 empty_text.into()
             };
             let (motion, key) = (self.motion.clone(), self.motion_key("trigger-empty"));
             crate::motion::Sampled::new(move |window, cx| {
-                motion.cross_fade(key, text, CHANGE, window, cx, |text, _, cx| {
+                motion.cross_fade(key, text, window, cx, |text, _, cx| {
                     crate::material::empty_row(text.clone(), cx).into_any_element()
                 })
             })
             .into_any_element()
         } else {
-            // Group headers are not selectable: each opens the row that starts
-            // its group, so keyboard selection indexes `rows` directly.
             let mut last_group: Option<&'static str> = None;
             let headers: Vec<Option<&'static str>> = rows
                 .iter()
@@ -416,11 +367,14 @@ impl Composer {
                         v_flex()
                             .gap_0p5()
                             .when_some(headers[index], |col, group| {
-                                col.child(div().px_2().pt_1p5().pb_0p5().text_caption(cx).child(
-                                    crate::widgets::fade_text(
-                                        crate::tr!(group, provider = harness).into_owned(),
-                                    ),
-                                ))
+                                col.child(
+                                    div()
+                                        .px_2()
+                                        .pt_1p5()
+                                        .pb_0p5()
+                                        .text_caption(cx)
+                                        .child(fade_text(tr!(group, provider = harness))),
+                                )
                             })
                             .child(render_menu_row(
                                 &rows[index],
@@ -433,13 +387,8 @@ impl Composer {
                 }),
             )
             .reveal(Some(highlight))
-            // Each keystroke's results fold in and out as the rows that
-            // still match glide to their places.
             .keyed(keys, crate::motion::KEYSTROKE, leaving)
             .w_full()
-            // About ten rows before the list scrolls, so the menu never
-            // covers the conversation; no owner sizes an in-flow menu. The
-            // menu's border sits outside this cap.
             .max_h(px(286.))
             .p_1()
             .into_any_element()
@@ -449,7 +398,7 @@ impl Composer {
             .rounded(crate::material::radius_overlay(cx))
             .id("composer-trigger-menu")
             .role(Role::ListBox)
-            .aria_label(crate::tr!("composer.trigger_results"))
+            .aria_label(t!("trigger_results"))
             .w_full()
             .child(list)
             .when_some(note, |menu, note| {
@@ -459,12 +408,8 @@ impl Composer {
     }
 }
 
-/// What a trigger menu row is known by from one keystroke to the next.
 fn menu_row_key(row: &MenuRow) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (&row.primary, &row.secondary, row.group).hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&(&row.primary, &row.secondary, row.group))
 }
 
 fn render_menu_row(
@@ -482,19 +427,18 @@ fn render_menu_row(
         MenuIcon::Skill => Icon::empty().path("icons/ruler.svg"),
         MenuIcon::Thread => Icon::new(IconName::MessageSquare),
     };
-    let accessible_label = crate::tr!(
-        "composer.trigger_option",
+    let accessible_label = ts!(
+        "trigger_option",
         primary = row.primary.clone(),
         secondary = row.secondary.clone()
-    )
-    .into_owned();
-    crate::material::menu_item_frame(
+    );
+    kids!(crate::material::menu_item_frame(
         compact,
         crate::material::ItemFill::highlight(is_active, cx.theme().list_active),
         cx,
     )
     .id(("menu-row", index))
-    .debug_selector(move || format!("menu-row-{index}"))
+    .dbg(format!("menu-row-{index}"))
     .role(Role::ListBoxOption)
     .aria_label(accessible_label)
     .aria_selected(is_active)
@@ -503,23 +447,10 @@ fn render_menu_row(
     .w_full()
     .items_center()
     .text_body(compact, cx)
-    .cursor_pointer()
-    .child(icon.text_color(muted))
-    .child(
-        div()
-            .flex_none()
-            .child(crate::widgets::fade_text(row.primary.clone())),
-    )
-    .when(!row.secondary.is_empty(), |this| {
-        this.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+    .cursor_pointer(), icon.text_color(muted), div().flex_none().child(fade_text(row.primary.clone())), if !row.secondary.is_empty() => div()
+                .grow_clip()
                 .text_color(muted)
-                .child(crate::widgets::fade_text(row.secondary.clone())),
-        )
-    })
+                .child(fade_text(row.secondary.clone())))
     .on_mouse_move(cx.listener(move |this, _, _, cx| {
         if this.menu_highlight != index {
             this.menu_highlight = index;
@@ -531,8 +462,6 @@ fn render_menu_row(
     }))
 }
 
-/// What the trigger menu shows: kept while the menu folds away, so it leaves
-/// as it was.
 #[derive(Clone, PartialEq)]
 pub(in super::super) struct TriggerMenu {
     rows: Vec<MenuRow>,
@@ -545,52 +474,18 @@ pub(in super::super) struct TriggerMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::tests::LocalHostDriver;
+    use crate::test_client::LiveHost;
     use gpui::{TestAppContext, VisualTestContext, size};
 
-    /// A focused composer on a draft whose directory is `cwd`, and the host
-    /// that answers it.
     fn composer_window(
         cwd: std::path::PathBuf,
         cx: &mut TestAppContext,
-    ) -> (Entity<Composer>, LocalHostDriver, &mut VisualTestContext) {
-        cx.update(crate::test_client::init);
-        let host = tcode_runtime::pipe::spawn_host(
-            tcode_services::store::SessionStore::open_at(crate::store::tests::scratch_root(
-                "trigger-menu-test",
-            ))
-            .unwrap(),
-            tcode_runtime::pipe::HostServices::default(),
-        )
-        .unwrap();
-        let mut driver = LocalHostDriver::new(&host);
-        let link = driver.link.clone();
-        let tcode_protocol::CommandResponse::SessionId(Some(session_id)) = driver
-            .await_with_events(
-                cx,
-                link.command(tcode_protocol::Command::StartDraft {
-                    project_id: "trigger-menu".into(),
-                    cwd,
-                }),
-            )
-            .unwrap()
-        else {
-            panic!("the host starts a draft");
-        };
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                driver.link.clone(),
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        driver.wait_until(cx, "workspace baseline", |cx| {
-            store.read_with(cx, |store, _| store.baseline_ready())
-        });
+    ) -> (Entity<Composer>, LiveHost, &mut VisualTestContext) {
+        let mut live = LiveHost::new(cx, "trigger-menu-test", |_, _| {});
+        let session_id = live.start_draft(cx, "trigger-menu", cwd);
+        let store = live.store.clone();
         store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-        driver.wait_until(cx, "selected conversation", |cx| {
+        live.wait_until(cx, "selected conversation", |cx| {
             store.read_with(cx, |store, cx| {
                 store.baseline_ready()
                     && !store.chat_loading_for(store.sole_thread().as_deref(), cx)
@@ -602,11 +497,9 @@ mod tests {
         composer.update_in(cx, |composer, window, cx| {
             window.focus(&composer.input.read(cx).focus_handle(cx), cx);
         });
-        (composer, driver, cx)
+        (composer, live, cx)
     }
 
-    /// A `/` or `$` token that matches nothing is ordinary text: no menu opens,
-    /// so Enter submits it instead of accepting a row that does not exist.
     #[gpui::test]
     fn unmatched_command_and_skill_tokens_open_no_menu(cx: &mut TestAppContext) {
         let (_composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
@@ -623,15 +516,11 @@ mod tests {
         }
     }
 
-    /// Picking `/compact` from the menu writes the command into the input like
-    /// any other; only sending it compacts.
     #[gpui::test]
     fn picking_compact_inserts_the_command_without_running_it(cx: &mut TestAppContext) {
         let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
         cx.simulate_input("/comp");
         cx.update(|window, cx| _ = window.draw(cx));
-        // The action, not a simulated keystroke: the test driver types an
-        // unhandled Enter's `\n` into the input, which AppKit does not.
         cx.update(|window, cx| {
             window.dispatch_action(
                 Box::new(gpui_base::input::Enter {
@@ -646,8 +535,6 @@ mod tests {
         });
     }
 
-    /// Up and Down move the menu's highlight, not the input's caret, and
-    /// accepting takes the highlighted file.
     #[gpui::test]
     fn arrow_keys_move_the_highlighted_mention(cx: &mut TestAppContext) {
         let cwd = crate::store::tests::scratch_root("trigger-menu-files");
@@ -657,9 +544,10 @@ mod tests {
         }
         let (composer, mut host, cx) = composer_window(cwd.clone(), cx);
         cx.simulate_input("@file");
-        host.settle_until(cx, "the files of the thread's directory", |cx| {
-            cx.debug_bounds("menu-row-2").is_some()
-        });
+        host.driver
+            .settle_until(cx, "the files of the thread's directory", |cx| {
+                cx.debug_bounds("menu-row-2").is_some()
+            });
         cx.simulate_keystrokes("down down up");
         cx.update(|window, cx| {
             window.dispatch_action(

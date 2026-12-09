@@ -1,5 +1,3 @@
-//! Threads one machine of the group starts on another, and the replies that
-//! come back to the machine that started them.
 use control_mcp::ControlOp;
 use control_mcp::params::RunOp;
 use tcode_core::control::ControlScope;
@@ -10,21 +8,13 @@ use crate::app::control::{Answer, Caller, RemoteCaller};
 use crate::app::*;
 
 fn refused(message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: "refused".into(),
-        message: message.into(),
-    }
+    ProtocolError::new("refused", message)
 }
 
 fn failed(message: String) -> ProtocolError {
-    ProtocolError {
-        code: "control_failed".into(),
-        message,
-    }
+    ProtocolError::new("control_failed", message)
 }
 
-/// What another machine's thread brings about here is done under the host's authority and
-/// as an agent's, never the user's: it answers no approval and is no human activity.
 fn agent_cx(cx: &HostCx) -> HostCx {
     let mut cx = cx.clone();
     cx.principal = tcode_protocol::Principal::Full;
@@ -35,9 +25,6 @@ fn agent_cx(cx: &HostCx) -> HostCx {
 }
 
 impl AppState {
-    /// Run one `tcode_control` tool here for `caller`, a thread on `peer`. The transport
-    /// has let the request through this machine's switches; what a machine may ask is
-    /// decided here.
     pub(super) fn machine_control(
         &mut self,
         peer: &MachinePeer,
@@ -64,12 +51,11 @@ impl AppState {
             };
             let op = self.machine_may_ask(&caller, op)?;
             self.authorize_control(&caller, &op).map_err(failed)?;
-            // Decided above: the call runs as a thread's call here would.
             Ok(self.dispatch_control_op(&caller, op, &mut agent_cx(cx)))
         })();
         let answer = match answer {
             Ok(answer) => answer,
-            Err(error) => return cx.spawn_background(async move { Err(error) }),
+            Err(error) => return cx.ready(Err(error)),
         };
         cx.spawn_background(async move {
             let result = match answer {
@@ -80,10 +66,6 @@ impl AppState {
         })
     }
 
-    /// What a thread on another machine may ask of this one: listing projects and models,
-    /// starting threads, reading and writing to the threads its machine started here
-    /// (`open_to` confines the threads), and what a lead does for its own subagent.
-    /// The match names every tool, so one added later is refused until it is decided here.
     fn machine_may_ask(&self, caller: &Caller, op: ControlOp) -> Result<ControlOp, ProtocolError> {
         let name = op.tool_name();
         let not_for_machines = || {
@@ -93,7 +75,6 @@ impl AppState {
         };
         match op {
             ControlOp::ListThreads(mut params) => {
-                // A caller elsewhere has no project here.
                 params.scope.get_or_insert(ControlScope::Host);
                 Ok(ControlOp::ListThreads(params))
             }
@@ -146,7 +127,6 @@ impl AppState {
                 }
                 Ok(ControlOp::RespondApproval(params))
             }
-            // Settling is what a lead does with its own subagent once it accepts the result.
             ControlOp::UpdateThreads(params) => {
                 let own = params.changes.iter().all(|change| {
                     matches!(change.op, control_mcp::ThreadOp::Settle)
@@ -182,8 +162,6 @@ impl AppState {
         }
     }
 
-    /// A [`MachineRequest::Callback`] or [`MachineRequest::ReportTaken`]: the
-    /// answer to something this machine sent `peer`.
     pub(super) fn machine_reply(
         &mut self,
         peer: &MachinePeer,
@@ -222,13 +200,9 @@ impl AppState {
                 other.kind()
             ))),
         };
-        host_cx.spawn_background(async move { answer })
+        host_cx.ready(answer)
     }
 
-    /// `peer`'s lead took the report of `child_id`, a thread it started here: the report is
-    /// delivered. [`MachineRequest::ReportTaken`] does not say which report, so only one this
-    /// host has sent is taken; one kept from before a restart goes again first, and `peer`
-    /// answers that it took it.
     fn report_taken_by_lead(
         &mut self,
         peer: &MachinePeer,

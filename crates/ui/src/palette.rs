@@ -1,37 +1,15 @@
-//! Command palette with action, thread-title and message-content search.
-//!
-//! Rendered by [`crate::AppShell`] as a full-window overlay only while
-//! [`crate::WindowState::palette_mounted`] holds, over every host the window
-//! is open on. Sources:
-//! - Threads: fuzzy match over session titles (enter opens the thread).
-//! - Messages: debounced full-text search over persisted conversation events.
-//! - Actions: "New thread…" per project, "Open settings", "Toggle theme",
-//!   "Toggle diff panel".
-//!
-//! Title and action search use [`fuzzy_score`]; message search runs through
-//! each host. Threads and messages are listed host by host, never ranked
-//! across hosts.
-
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// How long a result takes to come into the list as the query changes.
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
-
-use crate::fuzzy::fuzzy_score;
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use agent::ProviderKind;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ListAlignment, ListState, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list,
-    prelude::FluentBuilder as _, px,
+    FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListState, Role, Subscription, Task, list,
 };
-use gpui_base::{h_flex, v_flex};
+use tcode_core::fuzzy::fuzzy_score;
 use tcode_protocol::{SessionContentHits, ThreadExportFormat};
 
 use crate::provider_card::profile_glyph;
@@ -40,17 +18,10 @@ use crate::store::{HostKey, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
 use crate::time::humanize_ago;
 use crate::window_state::{PickerFrom, WindowState};
 
-/// How many content hits a host is asked for at a time.
+crate::tr_scope!("palette.");
 const MESSAGE_HITS: u32 = 50;
-
-/// How long a surface drawn here takes to appear, and to leave.
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How far below the window's top the desktop palette hangs. See the host's
-/// note in [`CommandPalette`]'s render on why it does not use `overlay::Dialog`.
 const DESKTOP_TOP_OFFSET: f32 = 96.;
 
-/// A concrete action a palette row triggers.
 #[derive(Clone)]
 enum Action {
     NewThread {
@@ -75,14 +46,11 @@ enum Action {
         thread: ThreadKey,
         turn: Option<usize>,
     },
-    /// A pane command or layout, which the shell answers.
     Pane(Rc<dyn gpui::Action>),
-    /// List more of the host's content hits.
     MoreHits(HostKey),
 }
 
 impl Action {
-    /// The host whose state the row shows.
     fn host(&self) -> Option<&HostKey> {
         match self {
             Self::NewThread { host, .. }
@@ -102,33 +70,39 @@ impl Action {
     }
 }
 
-/// One rendered palette row.
 #[derive(Clone)]
 struct Item {
     icon: IconName,
     label: String,
-    /// Optional muted subtitle (e.g. a thread's project).
     subtitle: Option<String>,
-    /// Thread rows carry the glyph of the provider and profile they run on +
-    /// last-activity time (right side).
     provider: Option<(ProviderKind, Option<String>)>,
     updated_at: Option<u64>,
-    /// A project picker's row over several hosts: the host the place is on,
-    /// named after it.
     host_name: Option<String>,
-    /// The project picker's row for where it was opened from.
     current: bool,
     action: Action,
+}
+
+impl Item {
+    fn new(icon: IconName, label: String, action: Action) -> Self {
+        Self {
+            icon,
+            label,
+            subtitle: None,
+            provider: None,
+            updated_at: None,
+            host_name: None,
+            current: false,
+            action,
+        }
+    }
 }
 
 struct Group {
     label: String,
     items: Vec<Item>,
-    /// The host whose message hits the group lists.
     hits_of: Option<HostKey>,
 }
 
-/// A host the palette lists, and its subscription.
 struct PaletteHost {
     store: Entity<WorkspaceStore>,
     _subscription: Subscription,
@@ -136,19 +110,15 @@ struct PaletteHost {
 
 enum Row {
     Caption(String),
-    /// Index into [`Results::items`].
     Item(usize),
 }
 
-/// The grouped results flattened into list rows. Scroll frames reuse it; the
-/// query, content hits and store index rebuild it.
 struct Results {
     rows: Vec<Row>,
     items: Vec<Item>,
 }
 
 pub struct CommandPalette {
-    /// Every host the window is open on, in the window's order.
     hosts: Vec<PaletteHost>,
     window_state: Entity<WindowState>,
     query: Entity<InputState>,
@@ -158,27 +128,13 @@ pub struct CommandPalette {
     content_hits: HashMap<HostKey, SessionContentHits>,
     results: Option<Rc<Results>>,
     list_state: ListState,
-    /// The rows a search of the messages brought, by index, folding in
-    /// below what the query listed.
     arrived: crate::motion::list_rows::ListRows<(), ()>,
-    /// The hosts whose messages' hits for the query shown the next rebuild
-    /// brings.
     hits_arrived: Vec<HostKey>,
-    /// Moving the selection scrolls it into view gradually.
     list_scroll: crate::motion::ListScroll,
-    /// Whether [`Self::open`] has run since the palette last showed closed:
-    /// the host opens it on mount, and a palette reopened while it leaves is
-    /// still mounted, so it opens itself.
     opened: bool,
-    /// The project picker's next listing selects where it was opened from.
     select_current: bool,
-    /// The searches of the query shown; a new query drops them, and with
-    /// them any answer to an earlier one still on its way.
     _search_tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
-    /// The card's move between the centred card and the bottom sheet when
-    /// the window turns compact or wide, which draws the palette under
-    /// another parent.
     motion: crate::motion::owned::Owned,
 }
 
@@ -217,7 +173,7 @@ impl CommandPalette {
             content_hits: HashMap::new(),
             results: None,
             list_state: ListState::new(0, ListAlignment::Top, px(120.)),
-            arrived: crate::motion::list_rows::ListRows::over(ARRIVE),
+            arrived: crate::motion::list_rows::ListRows::over(STEP),
             hits_arrived: Vec::new(),
             list_scroll: Default::default(),
             opened: false,
@@ -227,8 +183,6 @@ impl CommandPalette {
         }
     }
 
-    /// List the hosts of `stores`, in that order. A host still listed keeps
-    /// its subscription and its messages' hits.
     pub(crate) fn set_stores(
         &mut self,
         stores: Vec<Entity<WorkspaceStore>>,
@@ -267,8 +221,6 @@ impl CommandPalette {
             .map(|listed| listed.store.clone())
     }
 
-    /// The store a command about the current pane acts on, with the pane's
-    /// thread there.
     fn current(&self, cx: &gpui::App) -> Option<(Entity<WorkspaceStore>, Option<String>)> {
         match crate::shell::current_thread(cx) {
             Some(thread) => Some((self.store_of(&thread.host, cx)?, Some(thread.session_id))),
@@ -276,9 +228,6 @@ impl CommandPalette {
         }
     }
 
-    /// Reset the palette as it opens. With `focus_query` the search input
-    /// takes focus; without it the overlay does, so Escape still closes the
-    /// palette but no software keyboard is raised.
     pub fn open(&mut self, focus_query: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.query.update(cx, |state, cx| {
             state.set_value(String::new(), window, cx);
@@ -290,19 +239,13 @@ impl CommandPalette {
             self.focus_handle.focus(window, cx);
         }
         self.selected = 0;
-        // Clearing the query does not report a change, so the searches of
-        // the last opening are dropped here.
         self.content_hits.clear();
         self._search_tasks.clear();
         self.invalidate_results(true, cx);
         self.opened = true;
-        // The project picker opens on where it was opened from, once its
-        // rows are listed: the shell opens the palette as it renders.
         self.select_current = self.window_state.read(cx).palette_picker.is_some();
     }
 
-    /// Debounce, then ask each host for content hits. The index, cache and
-    /// session metadata are host-owned.
     fn schedule_content_search(&mut self, cx: &mut Context<Self>) {
         self.content_hits.clear();
         self._search_tasks.clear();
@@ -324,7 +267,6 @@ impl CommandPalette {
         }
     }
 
-    /// Ask `store`'s host for `limit` content hits after `debounce`.
     fn search_host(
         store: Entity<WorkspaceStore>,
         query: String,
@@ -343,8 +285,6 @@ impl CommandPalette {
                     store.search_session_content(query, limit, cx),
                 )
             });
-            // The titles the host finds are listed when they come, whether
-            // or not its messages have.
             let listed = this.clone();
             cx.spawn(async move |cx| {
                 titles.await;
@@ -358,7 +298,6 @@ impl CommandPalette {
         })
     }
 
-    /// List `host`'s next [`MESSAGE_HITS`] content hits after the ones shown.
     fn more_hits(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         let Some(store) = self.store_of(host, cx) else {
             return;
@@ -386,8 +325,6 @@ impl CommandPalette {
         self.invalidate_results(false, cx);
     }
 
-    /// A new query starts the list at the top; a store or content-hit update
-    /// keeps the rows the user scrolled to.
     fn invalidate_results(&mut self, scroll_to_top: bool, cx: &mut Context<Self>) {
         self.results = None;
         if scroll_to_top {
@@ -401,8 +338,6 @@ impl CommandPalette {
         if let Some(results) = &self.results {
             return results.clone();
         }
-        // A host's messages' hits come after the rows a keystroke listed,
-        // and fold in under them; a keystroke replaces the rows at once.
         self.arrived.clear();
         let arrived = std::mem::take(&mut self.hits_arrived);
         let at = cx.background_executor().now();
@@ -410,7 +345,6 @@ impl CommandPalette {
         let mut items = Vec::new();
         for group in self.groups(window, cx) {
             let start = rows.len();
-            // The project picker's one list goes uncaptioned.
             if !group.label.is_empty() {
                 rows.push(Row::Caption(group.label));
             }
@@ -445,15 +379,12 @@ impl CommandPalette {
             .update(cx, |state, cx| state.close_palette(cx));
     }
 
-    /// Build the grouped result list for the current query. A leading `>`
-    /// restricts results to Actions.
     fn groups(&self, window: &Window, cx: &Context<Self>) -> Vec<Group> {
         let raw = self.query.read(cx).value().to_string();
         if let Some(from) = self.window_state.read(cx).palette_picker.clone() {
             return vec![self.picker_group(raw.trim(), &from, cx)];
         }
         let actions_only = raw.trim_start().starts_with('>');
-        // Strip the `>` prefix so the remainder still fuzzy-matches action labels.
         let query = if actions_only {
             raw.trim_start()
                 .trim_start_matches('>')
@@ -463,7 +394,6 @@ impl CommandPalette {
             raw
         };
         let several = crate::shell::several_hosts(cx);
-        // What a row names when the window is over several hosts.
         let on_host = |store: &WorkspaceStore| several.then(|| store.host_title());
         let hosts: Vec<&PaletteHost> = self
             .hosts
@@ -474,19 +404,7 @@ impl CommandPalette {
         let mut actions: Vec<(i32, Item)> = Vec::new();
         let mut push_action = |label: String, icon: IconName, action: Action| {
             if let Some(score) = fuzzy_score(&query, &label) {
-                actions.push((
-                    score,
-                    Item {
-                        icon,
-                        label,
-                        subtitle: None,
-                        provider: None,
-                        updated_at: None,
-                        host_name: None,
-                        current: false,
-                        action,
-                    },
-                ));
+                actions.push((score, Item::new(icon, label, action)));
             }
         };
         for host in &hosts {
@@ -496,8 +414,8 @@ impl CommandPalette {
             if store.may_operate() {
                 push_action(
                     match &named {
-                        Some(host) => crate::tr!("palette.quick_chat_on", host = host.clone()),
-                        None => crate::tr!("sidebar.quick_chat"),
+                        Some(host) => t!("quick_chat_on", host = host.clone()),
+                        None => tr!("sidebar.quick_chat"),
                     }
                     .into_owned(),
                     IconName::Plus,
@@ -507,12 +425,12 @@ impl CommandPalette {
             for project in store.projects().into_iter().filter(|_| !store.view_only()) {
                 push_action(
                     match &named {
-                        Some(host) => crate::tr!(
-                            "palette.new_thread_on",
+                        Some(host) => t!(
+                            "new_thread_on",
                             project = project.name.clone(),
                             host = host.clone()
                         ),
-                        None => crate::tr!("palette.new_thread", project = project.name.clone()),
+                        None => t!("new_thread", project = project.name.clone()),
                     }
                     .into_owned(),
                     IconName::Plus,
@@ -525,22 +443,14 @@ impl CommandPalette {
             }
         }
         push_action(
-            crate::tr!("palette.open_settings").into_owned(),
+            ts!("open_settings"),
             IconName::Settings,
             Action::OpenSettings,
         );
+        push_action(ts!("toggle_theme"), IconName::Moon, Action::ToggleTheme);
+        push_action(ts!("toggle_diff"), IconName::PanelRight, Action::ToggleDiff);
         push_action(
-            crate::tr!("palette.toggle_theme").into_owned(),
-            IconName::Moon,
-            Action::ToggleTheme,
-        );
-        push_action(
-            crate::tr!("palette.toggle_diff").into_owned(),
-            IconName::PanelRight,
-            Action::ToggleDiff,
-        );
-        push_action(
-            crate::tr!("palette.toggle_terminal").into_owned(),
+            ts!("toggle_terminal"),
             IconName::SquareTerminal,
             Action::ToggleTerminal,
         );
@@ -549,11 +459,7 @@ impl CommandPalette {
             .as_ref()
             .is_some_and(|(store, _)| store.read(cx).offers_preview())
         {
-            push_action(
-                crate::tr!("palette.open_preview").into_owned(),
-                IconName::Globe,
-                Action::OpenPreview,
-            );
+            push_action(ts!("open_preview"), IconName::Globe, Action::OpenPreview);
         }
         let pane = |action: Box<dyn gpui::Action>| Action::Pane(action.into());
         if let Some(panes) = crate::shell::pane_controls(window, cx) {
@@ -563,69 +469,65 @@ impl CommandPalette {
             };
             if panes.split_right {
                 push_action(
-                    crate::tr!("panes.split_right").into_owned(),
+                    tr_s!("panes.split_right"),
                     IconName::Columns2,
                     pane(Box::new(SplitRight)),
                 );
             }
             if panes.split_down {
                 push_action(
-                    crate::tr!("panes.split_down").into_owned(),
+                    tr_s!("panes.split_down"),
                     IconName::Rows2,
                     pane(Box::new(SplitDown)),
                 );
             }
             if panes.close {
                 push_action(
-                    crate::tr!("panes.close").into_owned(),
+                    tr_s!("panes.close"),
                     IconName::Close,
                     pane(Box::new(ClosePane)),
                 );
             }
             if panes.close_others {
                 push_action(
-                    crate::tr!("panes.close_others").into_owned(),
+                    tr_s!("panes.close_others"),
                     IconName::Close,
                     pane(Box::new(CloseOtherPanes)),
                 );
             }
             if panes.zoom {
                 let (label, icon) = if panes.zoomed {
-                    (crate::tr!("panes.unzoom"), IconName::Minimize2)
+                    (tr!("panes.unzoom"), IconName::Minimize2)
                 } else {
-                    (crate::tr!("panes.zoom"), IconName::Maximize2)
+                    (tr!("panes.zoom"), IconName::Maximize2)
                 };
                 push_action(label.into_owned(), icon, pane(Box::new(ZoomPane)));
             }
             if panes.zoom && !panes.zoomed {
                 let moves = [
                     (
-                        crate::tr!("panes.focus_left"),
+                        tr!("panes.focus_left"),
                         IconName::ArrowLeft,
                         FocusPane::Left,
                     ),
                     (
-                        crate::tr!("panes.focus_right"),
+                        tr!("panes.focus_right"),
                         IconName::ArrowRight,
                         FocusPane::Right,
                     ),
+                    (tr!("panes.focus_up"), IconName::ArrowUp, FocusPane::Up),
                     (
-                        crate::tr!("panes.focus_up"),
-                        IconName::ArrowUp,
-                        FocusPane::Up,
-                    ),
-                    (
-                        crate::tr!("panes.focus_down"),
+                        tr!("panes.focus_down"),
                         IconName::ArrowDown,
                         FocusPane::Down,
                     ),
                     (
-                        crate::tr!("panes.focus_next"),
+                        tr!("panes.focus_next"),
                         IconName::ChevronRight,
                         FocusPane::Next,
                     ),
                     (
-                        crate::tr!("panes.focus_previous"),
+                        tr!("panes.focus_previous"),
                         IconName::ChevronLeft,
                         FocusPane::Previous,
                     ),
@@ -657,8 +559,8 @@ impl CommandPalette {
             if store.may_operate() {
                 push_action(
                     match on_host(store) {
-                        Some(host) => crate::tr!("palette.check_updates_on", host = host),
-                        None => crate::tr!("palette.check_updates"),
+                        Some(host) => t!("check_updates_on", host = host),
+                        None => t!("check_updates"),
                     }
                     .into_owned(),
                     IconName::Inbox,
@@ -673,20 +575,14 @@ impl CommandPalette {
             let thread = store.thread_key(&meta.id);
             if meta.worktree.is_some() {
                 push_action(
-                    crate::tr!("palette.merge_worktree").into_owned(),
+                    ts!("merge_worktree"),
                     IconName::Inbox,
                     Action::MergeWorktree(thread.clone()),
                 );
             }
             for (label, format) in [
-                (
-                    crate::tr!("palette.export_jsonl").into_owned(),
-                    ThreadExportFormat::Jsonl,
-                ),
-                (
-                    crate::tr!("palette.export_markdown").into_owned(),
-                    ThreadExportFormat::Markdown,
-                ),
+                (ts!("export_jsonl"), ThreadExportFormat::Jsonl),
+                (ts!("export_markdown"), ThreadExportFormat::Markdown),
             ] {
                 push_action(
                     label,
@@ -704,7 +600,7 @@ impl CommandPalette {
         let mut groups = Vec::new();
         if !actions.is_empty() {
             groups.push(Group {
-                label: crate::tr!("palette.actions").into_owned(),
+                label: ts!("actions"),
                 items: actions.into_iter().map(|(_, i)| i).collect(),
                 hits_of: None,
             });
@@ -713,7 +609,6 @@ impl CommandPalette {
             return groups;
         }
 
-        // Threads (fuzzy over titles), each host's ranked on its own.
         for host in &hosts {
             let store = host.store.read(cx);
             let mut threads: Vec<(i32, Item)> = Vec::new();
@@ -723,17 +618,17 @@ impl CommandPalette {
                         threads.push((
                             score,
                             Item {
-                                icon: IconName::SquareTerminal,
-                                label: meta.title.clone(),
                                 subtitle: Some(crate::project_icon::label(&group.project)),
                                 provider: Some((meta.provider, meta.profile_id.clone())),
                                 updated_at: Some(meta.updated_at),
-                                host_name: None,
-                                current: false,
-                                action: Action::OpenThread {
-                                    thread: store.thread_key(&meta.id),
-                                    turn: None,
-                                },
+                                ..Item::new(
+                                    IconName::SquareTerminal,
+                                    meta.title.clone(),
+                                    Action::OpenThread {
+                                        thread: store.thread_key(&meta.id),
+                                        turn: None,
+                                    },
+                                )
                             },
                         ));
                     }
@@ -743,8 +638,8 @@ impl CommandPalette {
             if !threads.is_empty() {
                 groups.push(Group {
                     label: match on_host(store) {
-                        Some(host) => crate::tr!("palette.threads_on", host = host),
-                        None => crate::tr!("palette.threads"),
+                        Some(host) => t!("threads_on", host = host),
+                        None => t!("threads"),
                     }
                     .into_owned(),
                     items: threads.into_iter().map(|(_, i)| i).collect(),
@@ -762,15 +657,9 @@ impl CommandPalette {
             let Some(found) = self.content_hits.get(&key) else {
                 continue;
             };
-            // What the host could not search heads its hits, with no row
-            // to open.
             if !found.unreadable.is_empty() {
                 groups.push(Group {
-                    label: crate::tr!(
-                        "palette.messages_unreadable",
-                        reason = found.unreadable.join("; ")
-                    )
-                    .into_owned(),
+                    label: ts!("messages_unreadable", reason = found.unreadable.join("; ")),
                     items: Vec::new(),
                     hits_of: None,
                 });
@@ -785,36 +674,31 @@ impl CommandPalette {
                 .map(|hit| {
                     let meta = sessions.iter().find(|meta| meta.id == hit.session_id);
                     Item {
-                        icon: IconName::Search,
-                        label: hit.session_title.clone(),
                         subtitle: Some(hit.snippet.clone()),
                         provider: meta.map(|meta| (meta.provider, meta.profile_id.clone())),
                         updated_at: meta.map(|meta| meta.updated_at),
-                        host_name: None,
-                        current: false,
-                        action: Action::OpenThread {
-                            thread: store.thread_key(&hit.session_id),
-                            turn: Some(hit.turn),
-                        },
+                        ..Item::new(
+                            IconName::Search,
+                            hit.session_title.clone(),
+                            Action::OpenThread {
+                                thread: store.thread_key(&hit.session_id),
+                                turn: Some(hit.turn),
+                            },
+                        )
                     }
                 })
                 .collect();
             if found.truncated {
-                messages.push(Item {
-                    icon: IconName::Plus,
-                    label: crate::tr!("palette.more_messages").into_owned(),
-                    subtitle: None,
-                    provider: None,
-                    updated_at: None,
-                    host_name: None,
-                    current: false,
-                    action: Action::MoreHits(key.clone()),
-                });
+                messages.push(Item::new(
+                    IconName::Plus,
+                    ts!("more_messages"),
+                    Action::MoreHits(key.clone()),
+                ));
             }
             groups.push(Group {
                 label: match on_host(store) {
-                    Some(host) => crate::tr!("palette.messages_on", host = host),
-                    None => crate::tr!("palette.messages"),
+                    Some(host) => t!("messages_on", host = host),
+                    None => t!("messages"),
                 }
                 .into_owned(),
                 items: messages,
@@ -824,8 +708,6 @@ impl CommandPalette {
         groups
     }
 
-    /// The project picker's one list: every host's projects and its quick
-    /// threads alike, most recently active first, not grouped by host.
     fn picker_group(&self, query: &str, from: &PickerFrom, cx: &Context<Self>) -> Group {
         let several = crate::shell::several_hosts(cx);
         let mut items: Vec<Item> = Vec::new();
@@ -840,7 +722,6 @@ impl CommandPalette {
             let mut quick_seen = false;
             let mut push =
                 |label: String, project_id: Option<String>, last: Option<u64>, action| {
-                    // Over several hosts a host's name lists its places too.
                     let matches = fuzzy_score(query, &label).is_some()
                         || (several
                             && !query.is_empty()
@@ -849,14 +730,10 @@ impl CommandPalette {
                         return;
                     }
                     items.push(Item {
-                        icon: IconName::Folder,
-                        label,
-                        subtitle: None,
-                        provider: None,
                         updated_at: last,
                         host_name: several.then(|| host_name.clone()),
                         current: from.host == key && from.project_id == project_id,
-                        action,
+                        ..Item::new(IconName::Folder, label, action)
                     });
                 };
             for group in &groups {
@@ -883,17 +760,15 @@ impl CommandPalette {
                     );
                 }
             }
-            // A host with no quick thread yet still offers to start one.
             if !quick_seen {
                 push(
-                    crate::tr!("sidebar.quick_chat").into_owned(),
+                    tr_s!("sidebar.quick_chat"),
                     None,
                     None,
                     Action::QuickChat(key.clone()),
                 );
             }
         }
-        // Most recent first; what was never active after, by name.
         items.sort_by(|a, b| {
             b.updated_at
                 .cmp(&a.updated_at)
@@ -931,7 +806,6 @@ impl CommandPalette {
                 }
             }
             Action::OpenSettings => {
-                // open_settings also clears palette_open.
                 self.window_state
                     .update(cx, |state, cx| state.open_settings(cx));
             }
@@ -1054,12 +928,12 @@ impl CommandPalette {
             Row::Caption(label) => {
                 let caption = label.clone();
                 return div()
-                    .debug_selector(move || format!("palette-caption-{caption}"))
+                    .dbg(format!("palette-caption-{caption}"))
                     .px_2()
                     .pt_1()
                     .pb_1()
                     .text_caption(cx)
-                    .child(crate::widgets::fade_text(label.clone()))
+                    .child(fade_text(label.clone()))
                     .into_any_element();
             }
             Row::Item(index) => *index,
@@ -1077,8 +951,6 @@ impl CommandPalette {
             }
             _ => None,
         };
-        // Every result takes the two-line row, so the list's uniform height
-        // hint holds whether or not a result has a subtitle.
         let row = crate::material::selectable_row_two_line(
             h_flex().id(("palette-row", index)),
             is_sel,
@@ -1088,61 +960,60 @@ impl CommandPalette {
         div()
             .pb_1()
             .child(
-                row.debug_selector({
-                    let action = action.clone();
-                    let hosts = self.hosts.len();
-                    move || match &action {
+                kids!(
+                    row.dbg(match &action {
                         Action::NewThread {
                             host, project_id, ..
                         } => format!(
                             "palette-new-thread-{}",
-                            crate::sidebar::named(hosts, host, project_id)
+                            crate::sidebar::named(self.hosts.len(), host, project_id)
                         ),
                         _ => format!("palette-row-{index}"),
-                    }
-                })
-                .role(Role::ListBoxOption)
-                .aria_label(item.label.clone())
-                .aria_selected(is_sel)
-                .when(is_sel, |row| row.aria_active_descendant())
-                .flex_none()
-                .w_full()
-                .cursor_pointer()
-                .child(match (&item.action, &store) {
-                    (Action::NewThread { project_id, .. }, Some(store)) => store
-                        .read(cx)
-                        .project(project_id)
-                        .map(|project| {
-                            crate::project_icon::artwork(store.read(cx).image_host(), project, 16.)
+                    })
+                    .role(Role::ListBoxOption)
+                    .aria_label(item.label.clone())
+                    .aria_selected(is_sel)
+                    .when(is_sel, |row| row.aria_active_descendant())
+                    .flex_none()
+                    .w_full()
+                    .cursor_pointer(),
+                    match (&item.action, &store) {
+                        (Action::NewThread { project_id, .. }, Some(store)) => store
+                            .read(cx)
+                            .project(project_id)
+                            .map(|project| {
+                                crate::project_icon::artwork(
+                                    store.read(cx).image_host(),
+                                    project,
+                                    16.,
+                                )
                                 .into_any_element()
-                        })
-                        .unwrap_or_else(|| {
-                            Icon::new(item.icon.clone())
-                                .text_color(muted)
-                                .into_any_element()
-                        }),
-                    _ => Icon::new(item.icon.clone())
-                        .text_color(muted)
-                        .into_any_element(),
-                })
-                .child(
+                            })
+                            .unwrap_or_else(|| {
+                                Icon::new(item.icon.clone())
+                                    .text_color(muted)
+                                    .into_any_element()
+                            }),
+                        _ => Icon::new(item.icon.clone())
+                            .text_color(muted)
+                            .into_any_element(),
+                    },
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .child(
                             div()
                                 .text_body(compact, cx)
                                 .overflow_hidden()
-                                .child(crate::widgets::fade_text(item.label.clone())),
+                                .child(fade_text(item.label.clone())),
                         )
                         .when_some(item.subtitle.clone(), |this, sub| {
                             this.child(
                                 div()
                                     .text_secondary(compact, cx)
                                     .overflow_hidden()
-                                    .child(crate::widgets::fade_text(sub)),
+                                    .child(fade_text(sub)),
                             )
-                        }),
+                        })
                 )
                 .when_some(
                     item.provider.clone().zip(store),
@@ -1155,9 +1026,7 @@ impl CommandPalette {
                                 .text_secondary(compact, cx)
                                 .when_some(item.updated_at, |this, at| {
                                     let ago = store.read(cx).host_now_secs(cx).saturating_sub(at);
-                                    this.child(
-                                        div().child(crate::widgets::fade_text(humanize_ago(ago))),
-                                    )
+                                    this.child(div().child(fade_text(humanize_ago(ago))))
                                 })
                                 .child(profile_glyph(
                                     store.read(cx),
@@ -1184,9 +1053,6 @@ impl CommandPalette {
 }
 
 impl CommandPalette {
-    /// A row of the project picker: the place's icon and name, the host it is
-    /// on when there are several, when it was last active, and a check on
-    /// where the picker was opened from.
     fn render_picker_row(
         &self,
         index: usize,
@@ -1198,9 +1064,6 @@ impl CommandPalette {
     ) -> AnyElement {
         let is_sel = index == self.selected;
         let action = item.action.clone();
-        // The row centres its lines; the smaller ones are moved onto the
-        // name's baseline. Each line stands on its own font's baseline
-        // whatever it falls back to, so the font's own metrics give the move.
         let drop = {
             let theme = cx.theme();
             let typography = &theme.tokens.typography;
@@ -1222,12 +1085,11 @@ impl CommandPalette {
         let host = item.host_name.clone().map(|host| {
             div()
                 .flex_shrink(1.)
-                .min_w_0()
-                .overflow_hidden()
+                .clip_min()
                 .text_secondary(compact, cx)
                 .relative()
                 .top(drop)
-                .child(crate::widgets::fade_text(host))
+                .child(fade_text(host))
         });
         let ago = item.updated_at.zip(store.clone()).map(|(at, store)| {
             let ago = humanize_ago(store.read(cx).host_now_secs(cx).saturating_sub(at));
@@ -1236,14 +1098,12 @@ impl CommandPalette {
                 .text_secondary(compact, cx)
                 .relative()
                 .top(drop)
-                .child(crate::widgets::fade_text(ago))
+                .child(fade_text(ago))
         });
         let aria_label = match &item.host_name {
             Some(host) => format!("{} · {host}", item.label),
             None => item.label.clone(),
         };
-        // A quick thread's artwork is its glyph, whether or not the host has
-        // its project yet.
         let icon = match (&item.action, &store) {
             (Action::NewThread { project_id, .. }, Some(store)) => {
                 let store = store.read(cx);
@@ -1270,55 +1130,48 @@ impl CommandPalette {
         div()
             .pb_1()
             .child(
-                row.debug_selector({
-                    let action = action.clone();
-                    let hosts = self.hosts.len();
-                    move || match &action {
+                kids!(
+                    row.dbg(match &action {
                         Action::NewThread {
                             host, project_id, ..
                         } => format!(
                             "picker-project-{}",
-                            crate::sidebar::named(hosts, host, project_id)
+                            crate::sidebar::named(self.hosts.len(), host, project_id)
                         ),
                         Action::QuickChat(_) => "picker-quick".into(),
                         _ => format!("palette-row-{index}"),
-                    }
-                })
-                .role(Role::ListBoxOption)
-                .aria_label(aria_label)
-                .aria_selected(is_sel)
-                .when(is_sel, |row| row.aria_active_descendant())
-                .flex_none()
-                .w_full()
-                .gap_2()
-                .cursor_pointer()
-                .child(icon)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(gpui::relative(0.7))
-                                .overflow_hidden()
-                                .text_body(compact, cx)
-                                .when(item.current, |name| {
-                                    name.font_weight(gpui::FontWeight::MEDIUM)
-                                })
-                                .child(crate::widgets::fade_text(item.label.clone())),
+                    })
+                    .role(Role::ListBoxOption)
+                    .aria_label(aria_label)
+                    .aria_selected(is_sel)
+                    .when(is_sel, |row| row.aria_active_descendant())
+                    .flex_none()
+                    .w_full()
+                    .gap_2()
+                    .cursor_pointer(),
+                    icon,
+                    kids!(
+                        h_flex().grow_min().gap_2(),
+                        div()
+                            .flex_shrink_0()
+                            .max_w(gpui::relative(0.7))
+                            .overflow_hidden()
+                            .text_body(compact, cx)
+                            .when(item.current, |name| {
+                                name.font_weight(gpui::FontWeight::MEDIUM)
+                            })
+                            .child(fade_text(item.label.clone())),
+                        ..host
+                    ),
+                    ..ago,
+                    div().flex_none().w(px(16.)).when(item.current, |mark| {
+                        mark.dbg("picker-current").child(
+                            Icon::new(IconName::Check)
+                                .size(px(14.))
+                                .text_color(cx.theme().primary),
                         )
-                        .children(host),
+                    })
                 )
-                .children(ago)
-                .child(div().flex_none().w(px(16.)).when(item.current, |mark| {
-                    mark.debug_selector(|| "picker-current".into()).child(
-                        Icon::new(IconName::Check)
-                            .size(px(14.))
-                            .text_color(cx.theme().primary),
-                    )
-                }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.activate(action.clone(), window, cx);
                 })),
@@ -1340,26 +1193,21 @@ impl Render for CommandPalette {
         };
         if !open {
             self.opened = false;
-            // A leaving palette takes no keys.
             if self.focus_handle.contains_focused(window, cx) {
                 window.blur(cx);
             }
         } else if !self.opened {
             self.open(focus_query, window, cx);
         }
-        // The palette's own clock: the window turning compact or wide draws
-        // it under another parent, where an element's clock would bring an
-        // open palette in again from nothing.
-        let presence = self.motion.appear("presence", open, APPEAR, window, cx);
+        let presence = self.motion.appear("presence", open, window, cx);
         if !open && presence == 0. {
             if self.window_state.read(cx).palette_leaving() {
-                // Its host unmounts it once the window says it has left.
                 let state = self.window_state.clone();
                 window.defer(cx, move |_, cx| {
                     state.update(cx, |state, cx| state.palette_left(cx));
                 });
             }
-            return div().into_any_element();
+            return crate::empty();
         }
         let exiting = !open;
         let results = self.results(window, cx);
@@ -1369,7 +1217,6 @@ impl Render for CommandPalette {
             self.selected = selected;
             self.list_state.scroll_to_reveal_item(selected);
         }
-        // Rows are keyed by their index.
         for row in self.arrived.settle(window, cx) {
             let row = row as usize;
             if row < results.rows.len() {
@@ -1389,8 +1236,6 @@ impl Render for CommandPalette {
             window,
             cx,
         );
-        // A sheet stops a window strip short of the top; the desktop card hangs
-        // `DESKTOP_TOP_OFFSET` down and keeps a section gap clear below.
         let reserve = if compact {
             px(crate::window_caption::CAPTION_STRIP_HEIGHT)
         } else {
@@ -1398,75 +1243,64 @@ impl Render for CommandPalette {
         };
         let available = (viewport.height - insets.top - insets.bottom - reserve).max(px(0.));
         let height = px(crate::overlay::DIALOG_LIST_HEIGHT).min(available);
-        // The sheet reaches the screen's bottom edge, under the home
-        // indicator and behind the keyboard; what it holds stays above them.
         let pad = if compact { insets.bottom } else { px(0.) };
         let dismissal = self.outside_dismissal.clone();
 
         let body = if total == 0 {
-            crate::material::empty_row(crate::tr!("palette.no_matches"), cx)
-                .flex_1()
-                .min_h_0()
+            crate::material::empty_row(t!("no_matches"), cx)
+                .grow_min_h()
                 .into_any_element()
         } else {
             crate::scroll::page_viewport(
                 "palette-list-bounce",
                 &self.list_state,
-                div()
-                    .id("palette-list")
-                    .role(Role::ListBox)
-                    .aria_label(if picker {
-                        crate::tr!("palette.projects_results")
-                    } else {
-                        crate::tr!("palette.results")
-                    })
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .px(if compact {
-                        px(crate::material::COMPACT_PAGE_INSET)
-                    } else {
-                        cx.theme().tokens.spacing.sm
-                    })
-                    .py_2()
-                    .child(
-                        list(
-                            self.list_state.clone(),
-                            cx.processor(move |this, ix: usize, window, cx| {
-                                let row = this.render_row(
-                                    &results.rows[ix],
-                                    &results.items,
-                                    compact,
-                                    window,
-                                    cx,
-                                );
-                                this.arrived.around(ix as u64, cx).draw(
-                                    "palette-row",
-                                    ix as u64,
-                                    crate::motion::list_rows::Glide::Rest,
-                                    row,
-                                    |_, _| div().into_any_element(),
-                                    window,
-                                )
-                            }),
-                        )
-                        .size_full(),
+                kids!(
+                    div()
+                        .id("palette-list")
+                        .role(Role::ListBox)
+                        .aria_label(t_if!(picker, "projects_results", "results"))
+                        .grow_min_h()
+                        .relative()
+                        .px(if compact {
+                            px(crate::material::COMPACT_PAGE_INSET)
+                        } else {
+                            cx.theme().tokens.spacing.sm
+                        })
+                        .py_2(),
+                    list(
+                        self.list_state.clone(),
+                        cx.processor(move |this, ix: usize, window, cx| {
+                            let row = this.render_row(
+                                &results.rows[ix],
+                                &results.items,
+                                compact,
+                                window,
+                                cx,
+                            );
+                            this.arrived.around(ix as u64, cx).draw(
+                                "palette-row",
+                                ix as u64,
+                                crate::motion::list_rows::Glide::Rest,
+                                row,
+                                |_, _| crate::empty(),
+                                window,
+                            )
+                        }),
                     )
-                    // The rows' height and their bottom gap.
-                    .child(crate::scroll::list_height_hint(
+                    .size_full(),
+                    crate::scroll::list_height_hint(
                         &self.list_state,
                         px(if picker {
                             crate::material::selectable_row_height(compact)
                         } else {
                             crate::material::selectable_row_two_line_height(compact)
                         }) + cx.theme().tokens.spacing.xs,
-                    )),
+                    )
+                ),
             )
             .into_any_element()
         };
 
-        // Turning compact or wide, the card glides from where and as large
-        // as the other form drew it to the sheet or the card.
         let width = if compact {
             viewport.width
         } else {
@@ -1474,13 +1308,10 @@ impl Render for CommandPalette {
         };
         let glide = self.motion.glide_state("card-size");
         let size = glide.toward(u64::from(compact), gpui::size(width, height + pad), cx);
-        // The card is placed against the window, and its host lays the
-        // palette out in a different place in each layout.
         let reflow = self
             .motion
             .reflow("card-place", u64::from(compact))
             .in_window();
-        // The card is laid out at exactly this size.
         glide.painted_at(size, window);
         let surface = v_flex().h(size.height).pb(pad).overflow_hidden();
         let card = if compact {
@@ -1493,60 +1324,42 @@ impl Render for CommandPalette {
                 cx,
             )
         }
-        .child(
+        .child(kids!(
             crate::material::bar("palette-header", crate::material::Bar::Toolbar, compact, cx)
-                .items_center()
-                .child(Icon::new(IconName::Search).text_color(muted))
-                .child(
-                    div().flex_1().child(
-                        Input::new(&self.query)
-                            .placeholder(if picker {
-                                crate::tr!("palette.projects_placeholder")
-                            } else {
-                                crate::tr!("palette.placeholder")
-                            })
-                            .appearance(false),
-                    ),
-                ),
-        )
+                .items_center(),
+            Icon::new(IconName::Search).text_color(muted),
+            div().flex_1().child(
+                Input::new(&self.query)
+                    .placeholder(t_if!(picker, "projects_placeholder", "placeholder"))
+                    .appearance(false),
+            )
+        ))
         .child(body)
-        .when(!compact, |card| {
-            card.child(
+        .child_if(!compact, || {
+            kids!(
                 crate::material::bar("palette-footer", crate::material::Bar::Section, false, cx)
                     .items_center()
-                    .gap(cx.theme().tokens.spacing.md)
-                    .text_secondary(false, cx)
-                    .child(crate::widgets::fade_text(crate::tr!("palette.navigate")))
-                    .child(crate::widgets::fade_text(crate::tr!("palette.select")))
-                    .child(crate::widgets::fade_text(crate::tr!("palette.close")))
-                    .when(picker, |footer| {
-                        footer
-                            .child(div().flex_1())
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "palette.recent_first"
-                            )))
-                    }),
+                    .gap_md(cx)
+                    .text_secondary(false, cx),
+                fade_text(t!("navigate")),
+                fade_text(t!("select")),
+                fade_text(t!("close"))
             )
+            .when(picker, |footer| {
+                footer.spacer().child(fade_text(t!("recent_first")))
+            })
         });
 
         let card = card
-            .id("palette-card")
-            .debug_selector(|| "palette-card".into())
+            .id_dbg("palette-card")
             .occlude()
-            // The palette's own focus sits on the card, under the dialog
-            // host, so the list keys reach it from the host and from the
-            // query input alike.
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
-            // Pressing the card must not move query focus or arm text selection.
             .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
             });
         let palette = cx.entity();
-        // overlay::Dialog centres a form at h/10 and pads it; the palette owns
-        // its list viewport and anchors to the keyboard-safe edge, so it hosts
-        // itself on gpui-base's Sheet and Dialog.
         if compact {
             let close = palette.clone();
             let binding = crate::overlay::bind_sheet(
@@ -1578,8 +1391,7 @@ impl Render for CommandPalette {
                 })
                 .overlay(
                     div()
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .bg(crate::material::scrim(1. - progress, cx)),
                 )
                 .surface(
@@ -1594,27 +1406,20 @@ impl Render for CommandPalette {
                 );
             return reflow.render(sheet);
         }
-        // A leaving palette keeps the open one's element tree and is inert:
-        // not topmost, no Escape, no backdrop press, and an occluding scrim
-        // and a shield over the card keep the pointer from it.
         let card = card
             .relative()
             .top(crate::motion::lift(presence))
             .opacity(presence)
-            .when(exiting, |card| {
-                card.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .on_scroll(|_, _, cx| cx.stop_propagation()),
-                )
+            .child_if(exiting, || {
+                div()
+                    .fill_abs()
+                    .occlude()
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
             });
         let dialog = gpui_base::Dialog::new(cx)
             .layer(0, !exiting)
             .close_on_escape(!exiting)
             .close_on_backdrop_press(!exiting)
-            // gpui-base's backdrop parent dismisses but does not block; the scrim stops wheels without occluding it.
             .backdrop(
                 div()
                     .absolute()
@@ -1624,7 +1429,6 @@ impl Render for CommandPalette {
                     .on_scroll(|_, _, cx| cx.stop_propagation()),
             )
             .popup(reflow.part("card", card))
-            // Enter belongs to the query input, which runs the selected item.
             .on_ok(|_, _, _| false)
             .request_close(move |_, _, cx| {
                 dismissal.dismissed();
@@ -1656,8 +1460,6 @@ mod tests {
 
     impl PaletteHarness {
         fn new(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-            // A wide window draws the palette only on an attached
-            // workspace's Chat route.
             let window_state = cx.new(|cx| {
                 let mut state = WindowState::default();
                 state.enter_workspace(cx);
@@ -1684,14 +1486,7 @@ mod tests {
         }
     }
 
-    /// Draws a full frame. A frame that reuses any view keeps every debug
-    /// bound of the previous one, so a row scrolled away would still be found.
-    fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
-    }
+    use crate::test_frames::draw;
 
     fn dispatch_palette_key(
         palette: &Entity<CommandPalette>,
@@ -1710,18 +1505,13 @@ mod tests {
         });
     }
 
-    /// The project picker is one list over the host's projects and its
-    /// quick threads alike, most recently active first and the never active
-    /// last; it opens on where it was opened from, and Enter there starts a
-    /// draft in the place selected.
     #[gpui::test]
     fn the_project_picker_lists_places_by_activity_and_starts_the_chosen_one(
         cx: &mut TestAppContext,
     ) {
         use tcode_protocol::{EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic};
-        cx.update(crate::test_client::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
+        let (store, requests, incoming, _link, _pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         let project = |id: &str, quick: bool| {
             let mut project = tcode_core::project::Project::from_root(format!("/{id}").into());
             project.id = id.into();
@@ -1759,22 +1549,6 @@ mod tests {
                 ],
             })))
             .unwrap();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump_link = link.clone();
-        let _pump = cx.background_executor.spawn(async move {
-            pump_link.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
         let palette_store = store.clone();
         let (harness, cx) = cx.add_window_view(move |window, cx| {
             PaletteHarness::new(palette_store.clone(), window, cx)
@@ -1845,21 +1619,8 @@ mod tests {
     fn switching_language_relocalizes_the_query_placeholder(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-        cx.update(crate::test_client::init);
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+        let (store, _outgoing, _incoming, _link, _pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         let (harness, cx) =
             cx.add_window_view(move |window, cx| PaletteHarness::new(store, window, cx));
         let (palette, window_state) = harness.read_with(cx, |harness, _| {

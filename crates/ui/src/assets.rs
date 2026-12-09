@@ -1,8 +1,6 @@
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
-/// The interface's font where the platform has no system font to draw it in;
-/// see `theme::interface_font`.
 #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
 pub const DM_SANS: &[u8] = include_bytes!("../../../assets/fonts/DMSans[wght].ttf");
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -18,150 +16,47 @@ pub const LILEX_BOLD_ITALIC: &[u8] =
 pub const TERMINAL_SYMBOLS: &[u8] =
     include_bytes!("../../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf");
 
-/// Additional Tcode icons.
-const EXTRA_ICONS: &[(&str, &[u8])] = &[
-    (
-        "icons/image.svg",
-        include_bytes!("../../../assets/icons/image.svg"),
-    ),
-    (
-        "icons/folder-plus.svg",
-        include_bytes!("../../../assets/icons/folder-plus.svg"),
-    ),
-    (
-        "icons/lock.svg",
-        include_bytes!("../../../assets/icons/lock.svg"),
-    ),
-    (
-        "icons/pencil.svg",
-        include_bytes!("../../../assets/icons/pencil.svg"),
-    ),
-    (
-        "icons/box.svg",
-        include_bytes!("../../../assets/icons/box.svg"),
-    ),
-    (
-        "icons/puzzle.svg",
-        include_bytes!("../../../assets/icons/puzzle.svg"),
-    ),
-    (
-        "icons/users.svg",
-        include_bytes!("../../../assets/icons/users.svg"),
-    ),
-    // Forgejo's mark is shared by Gitea hosts.
-    (
-        "icons/forgejo.svg",
-        include_bytes!("../../../assets/icons/forgejo.svg"),
-    ),
-    // GitLab's mark, drawn in one colour (Simple Icons, CC0).
-    (
-        "icons/gitlab.svg",
-        include_bytes!("../../../assets/icons/gitlab.svg"),
-    ),
-    // Bitbucket's mark, drawn in one colour (Simple Icons, CC0).
-    (
-        "icons/bitbucket.svg",
-        include_bytes!("../../../assets/icons/bitbucket.svg"),
-    ),
-    // Azure DevOps' mark, drawn in one colour (Simple Icons 9.0.0, CC0; later releases dropped
-    // it).
-    (
-        "icons/azure-devops.svg",
-        include_bytes!("../../../assets/icons/azure-devops.svg"),
-    ),
-    (
-        "icons/ruler.svg",
-        include_bytes!("../../../assets/icons/ruler.svg"),
-    ),
-    (
-        "icons/download.svg",
-        include_bytes!("../../../assets/icons/download.svg"),
-    ),
-    (
-        "icons/git-branch.svg",
-        include_bytes!("../../../assets/icons/git-branch.svg"),
-    ),
-    (
-        "icons/rotate-ccw.svg",
-        include_bytes!("../../../assets/icons/rotate-ccw.svg"),
-    ),
-    (
-        "icons/zoom-in.svg",
-        include_bytes!("../../../assets/icons/zoom-in.svg"),
-    ),
-    (
-        "icons/zoom-out.svg",
-        include_bytes!("../../../assets/icons/zoom-out.svg"),
-    ),
-    (
-        "icons/maximize-2.svg",
-        include_bytes!("../../../assets/icons/maximize-2.svg"),
-    ),
-    (
-        "icons/minimize-2.svg",
-        include_bytes!("../../../assets/icons/minimize-2.svg"),
-    ),
-    (
-        "icons/openai.svg",
-        include_bytes!("../../../assets/icons/openai.svg"),
-    ),
-    (
-        "icons/claude.svg",
-        include_bytes!("../../../assets/icons/claude.svg"),
-    ),
-    (
-        "icons/pi.svg",
-        include_bytes!("../../../assets/icons/pi.svg"),
-    ),
-    (
-        "icons/opencode.svg",
-        include_bytes!("../../../assets/icons/opencode.svg"),
-    ),
-    (
-        "icons/cursor.svg",
-        include_bytes!("../../../assets/icons/cursor.svg"),
-    ),
-    (
-        "icons/grok.svg",
-        include_bytes!("../../../assets/icons/grok.svg"),
-    ),
-    (
-        "icons/antigravity.svg",
-        include_bytes!("../../../assets/icons/antigravity.svg"),
-    ),
-    (
-        "icons/wrench.svg",
-        include_bytes!("../../../assets/icons/wrench.svg"),
-    ),
-    (
-        "icons/sparkles.svg",
-        include_bytes!("../../../assets/icons/sparkles.svg"),
-    ),
-    (
-        "icons/zap.svg",
-        include_bytes!("../../../assets/icons/zap.svg"),
-    ),
-    (
-        "icons/zap-filled.svg",
-        include_bytes!("../../../assets/icons/zap-filled.svg"),
-    ),
-    (
-        "icons/zaps-filled.svg",
-        include_bytes!("../../../assets/icons/zaps-filled.svg"),
-    ),
-    ("icons/mic.svg", MIC_SVG.as_bytes()),
-    // Register compact-shell icons for native and browser clients.
-    ("icons/chevron-left.svg", CHEVRON_LEFT_SVG.as_bytes()),
-    ("icons/message-square.svg", MESSAGE_SQUARE_SVG.as_bytes()),
+macro_rules! include_icons {
+    ($($name:literal),* $(,)?) => {
+        &[
+            $(
+                (
+                    concat!("icons/", $name, ".svg"),
+                    include_bytes!(concat!("../../../assets/icons/", $name, ".svg")),
+                ),
+            )*
+            ("icons/message-square.svg", MESSAGE_SQUARE_SVG.as_bytes()),
+        ]
+    };
+}
+
+const EXTRA_ICONS: &[(&str, &[u8])] = include_icons![
+    "image",
+    "folder-plus",
+    "box",
+    "forgejo",
+    "gitlab",
+    "bitbucket",
+    "azure-devops",
+    "ruler",
+    "download",
+    "git-branch",
+    "openai",
+    "claude",
+    "pi",
+    "opencode",
+    "cursor",
+    "grok",
+    "antigravity",
+    "wrench",
+    "sparkles",
+    "zap",
+    "zap-filled",
+    "zaps-filled",
 ];
 
-const CHEVRON_LEFT_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>"#;
 const MESSAGE_SQUARE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6l-4 4V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>"#;
 
-/// Lucide microphone icon.
-const MIC_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-mic"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>"#;
-
-/// Synchronously bundled app fonts and icons.
 pub struct Assets;
 
 impl AssetSource for Assets {

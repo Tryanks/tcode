@@ -1,19 +1,19 @@
-//! Provider model presentation with core-owned semantics and localized copy.
-
 pub use tcode_core::provider_models::{ModelCapability, ResolvedModel, SlugError, validate_slug};
+
+crate::tr_scope!("providers.");
 
 pub fn model_capability_label(capability: ModelCapability) -> String {
     match capability {
-        ModelCapability::FastMode => crate::tr!("providers.models.cap_fast").into_owned(),
-        ModelCapability::Thinking => crate::tr!("providers.models.cap_thinking").into_owned(),
-        ModelCapability::Reasoning => crate::tr!("providers.models.cap_reasoning").into_owned(),
+        ModelCapability::FastMode => ts!("models.cap_fast"),
+        ModelCapability::Thinking => ts!("models.cap_thinking"),
+        ModelCapability::Reasoning => ts!("models.cap_reasoning"),
     }
 }
 
 pub fn slug_error_message(error: &SlugError) -> String {
     match error {
-        SlugError::Empty => crate::tr!("providers.models.err_empty").into_owned(),
-        SlugError::AlreadyBuiltIn => crate::tr!("providers.models.err_builtin").into_owned(),
-        SlugError::AlreadySaved => crate::tr!("providers.models.err_saved").into_owned(),
+        SlugError::Empty => ts!("models.err_empty"),
+        SlugError::AlreadyBuiltIn => ts!("models.err_builtin"),
+        SlugError::AlreadySaved => ts!("models.err_saved"),
     }
 }

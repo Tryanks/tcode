@@ -1,7 +1,99 @@
 use super::*;
 
+macro_rules! on_action {
+    ($( $name:ident ($act:ty) |$this:ident, $a:ident, $w:ident, $cx:ident| $body:expr );* $(;)?) => {
+        $(
+            pub(super) fn $name(&mut self, $a: &$act, $w: &mut Window, $cx: &mut Context<Self>) {
+                #[allow(unused_variables)]
+                let $this = self;
+                $body
+            }
+        )*
+    };
+}
+
+macro_rules! on_store_action {
+    ($( $name:ident ($act:ty $(, .$field:ident)*) |$store:ident, $this:ident, $a:ident, $w:ident, $cx:ident| $body:expr );* $(;)?) => {
+        $(
+            pub(super) fn $name(&mut self, $a: &$act, $w: &mut Window, $cx: &mut Context<Self>) {
+                if let Some($store) = self.store_of(&$a.0 $(.$field)*) {
+                    #[allow(unused_variables)]
+                    let $this = self;
+                    $body
+                }
+            }
+        )*
+    };
+}
+
 impl SessionsSidebar {
-    /// Prompt for a directory, then create a project rooted there on `host`.
+    on_action! {
+        on_add_project(AddProject) |this, a, w, cx| this.add_project(&a.0, w, cx);
+        on_host_settings(HostSettings) |this, a, _w, cx| {
+            let host = a.0.clone();
+            this.window_state.update(cx, |s, cx| s.open_settings_on(host, cx));
+        };
+        on_manage_hosts(ManageHosts) |this, _a, _w, cx| {
+            this.window_state.update(cx, |s, cx| s.go(Destination::Hosts, cx));
+        };
+        on_leave_host(LeaveHost) |this, a, w, cx| {
+            let req = cx.global::<crate::remote::ClientAttachment>().requester();
+            req(crate::remote::HostRequest::Leave(a.0.clone()), w, cx);
+        };
+        on_copy_id(ThreadCopyId) |this, a, _w, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.0.session_id.clone()));
+        };
+        on_export_jsonl(ThreadExportJsonl) |this, a, w, cx| this.prompt_export(&a.0, ThreadExportFormat::Jsonl, w, cx);
+        on_export_markdown(ThreadExportMarkdown) |this, a, w, cx| this.prompt_export(&a.0, ThreadExportFormat::Markdown, w, cx);
+        on_settle(ThreadSettle) |this, a, w, cx| this.settle_thread(&a.0, w, cx);
+        on_archive(ThreadArchive) |this, a, w, cx| {
+            let title = this.thread_title(&a.0, cx).unwrap_or_default();
+            this.archive_thread(&a.0, &title, w, cx);
+        };
+        on_delete(ThreadDelete) |this, a, w, cx| {
+            let title = this.thread_title(&a.0, cx).unwrap_or_default();
+            this.delete_thread(&a.0, &title, w, cx);
+        };
+        on_new_space_and_share(spaces::NewSpaceAndShare) |this, a, w, cx| {
+            if let Some(share) = this.share_target(&a.0, Some(&a.1), cx) {
+                spaces::new_space_and_share(share.spaces, share.project_id, share.project_name, w, cx);
+            }
+        };
+    }
+
+    on_store_action! {
+        on_sort_projects(SortProjects) |store, _this, _a, _w, cx| store.update(cx, |s, cx| s.cycle_project_sort(cx));
+        on_link_pull_request(ThreadLinkPullRequest, .host) |store, _this, a, w, cx| crate::pull_requests::open_link_dialog(store, a.0.session_id.clone(), w, cx);
+        on_regenerate_title(ThreadRegenerateTitle, .host) |store, _this, a, _w, cx| store.update(cx, |s, _| s.regenerate_session_title(a.0.session_id.clone()));
+        on_stop_title(ThreadStopTitle, .host) |store, _this, a, _w, cx| store.update(cx, |s, _| s.cancel_title_generation(a.0.session_id.clone()));
+        on_move_to_project(ThreadMoveToProject, .host) |store, _this, a, w, cx| crate::move_thread_dialog::open(store, a.0.session_id.clone(), w, cx);
+        on_merge_worktree(ThreadMergeWorktree, .host) |store, _this, a, _w, cx| store.update(cx, |s, _| s.merge_worktree(a.0.session_id.clone()));
+        on_mark_unread(ThreadMarkUnread, .host) |store, _this, a, _w, cx| {
+            let id = a.0.session_id.clone();
+            store.update(cx, |s, cx| s.mark_session_unread(id, cx));
+        };
+        on_auto_settle(ThreadAutoSettle, .host) |store, _this, a, _w, cx| store.update(cx, |s, _| s.set_auto_settle(a.0.session_id.clone(), a.1));
+        on_follow_up(ThreadFollowUp, .host) |store, _this, a, _w, cx| store.update(cx, |s, _| s.set_follow_up(a.0.session_id.clone(), a.1));
+        on_park(ThreadPark, .host) |store, _this, a, _w, cx| store.update(cx, |s, _| s.set_parked(a.0.session_id.clone(), a.1));
+        on_make_active(ThreadMakeActive, .host) |store, _this, a, _w, cx| store.update(cx, |s, _| s.make_session_active(a.0.session_id.clone()));
+        on_project_thread_rules(ProjectThreadRules, .host) |store, _this, a, w, cx| {
+            if let Some(p) = store.read(cx).project(&a.0.project_id).cloned() {
+                crate::settings_page::thread_behavior::open_project_rules(store, p, w, cx);
+            }
+        };
+        on_change_project_icon(ChangeProjectIcon, .host) |store, _this, a, w, cx| {
+            let project = store.read(cx).project(&a.0.project_id).cloned();
+            if let Some(p) = project { crate::project_icon::open(store, p, w, cx); }
+        };
+        on_change_project_root(ChangeProjectRoot, .host) |store, _this, a, w, cx| crate::change_project_root_dialog::open(store, a.0.project_id.clone(), w, cx);
+        on_move_project_to_machine(MoveProjectToMachine, .host) |store, _this, a, w, cx| crate::move_project_dialog::open(store, a.0.project_id.clone(), w, cx);
+        on_project_reveal(ProjectReveal, .host) |store, _this, a, _w, cx| {
+            if let Some(root) = store.read(cx).project_root(&a.0.project_id) {
+                cx.reveal_path(&root);
+            }
+        };
+    }
+
     pub(super) fn add_project(
         &mut self,
         host: &HostKey,
@@ -41,61 +133,6 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    pub(super) fn on_add_project(
-        &mut self,
-        action: &AddProject,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.add_project(&action.0, window, cx);
-    }
-
-    pub(super) fn on_sort_projects(
-        &mut self,
-        action: &SortProjects,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0) {
-            store.update(cx, |store, cx| store.cycle_project_sort(cx));
-        }
-    }
-
-    pub(super) fn on_leave_host(
-        &mut self,
-        action: &LeaveHost,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let request = cx.global::<crate::remote::ClientAttachment>().requester();
-        request(
-            crate::remote::HostRequest::Leave(action.0.clone()),
-            window,
-            cx,
-        );
-    }
-
-    pub(super) fn on_host_settings(
-        &mut self,
-        action: &HostSettings,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let host = action.0.clone();
-        self.window_state
-            .update(cx, |state, cx| state.open_settings_on(host, cx));
-    }
-
-    pub(super) fn on_manage_hosts(
-        &mut self,
-        _: &ManageHosts,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.window_state
-            .update(cx, |state, cx| state.go(Destination::Hosts, cx));
-    }
-
     pub(super) fn toggle_host(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         let collapsed = DevicePreferences::host_collapsed(host, cx);
         DevicePreferences::set_host_collapsed(host, !collapsed, cx);
@@ -103,25 +140,12 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    /// Open `host`'s section, which the window just brought in.
     pub(crate) fn reveal_host(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         if DevicePreferences::host_collapsed(host, cx) {
             self.toggle_host(host, cx);
         }
     }
 
-    pub(super) fn on_link_pull_request(
-        &mut self,
-        action: &ThreadLinkPullRequest,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            crate::pull_requests::open_link_dialog(store, action.0.session_id.clone(), window, cx);
-        }
-    }
-
-    /// `thread`'s title, as its host lists it.
     pub(super) fn thread_title(&self, thread: &ThreadKey, cx: &App) -> Option<String> {
         let store = self.store_of(&thread.host)?;
         store
@@ -163,32 +187,6 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    pub(super) fn on_regenerate_title(
-        &mut self,
-        action: &ThreadRegenerateTitle,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            store.update(cx, |store, _| {
-                store.regenerate_session_title(action.0.session_id.clone());
-            });
-        }
-    }
-
-    pub(super) fn on_stop_title(
-        &mut self,
-        action: &ThreadStopTitle,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            store.update(cx, |store, _| {
-                store.cancel_title_generation(action.0.session_id.clone());
-            });
-        }
-    }
-
     pub(super) fn on_fork(
         &mut self,
         action: &ThreadFork,
@@ -202,30 +200,6 @@ impl SessionsSidebar {
         crate::chat::confirm_fork(crate::chat::ForkOf::Thread, window, cx, move |cx| {
             store.update(cx, |store, cx| store.fork_thread(id.clone(), cx));
         });
-    }
-
-    pub(super) fn on_move_to_project(
-        &mut self,
-        action: &ThreadMoveToProject,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            crate::move_thread_dialog::open(store, action.0.session_id.clone(), window, cx);
-        }
-    }
-
-    pub(super) fn on_merge_worktree(
-        &mut self,
-        action: &ThreadMergeWorktree,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            store.update(cx, |store, _cx| {
-                store.merge_worktree(action.0.session_id.clone());
-            });
-        }
     }
 
     pub(super) fn commit_rename(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -243,20 +217,6 @@ impl SessionsSidebar {
     pub(super) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
         if self.renaming.take().is_some() {
             cx.notify();
-        }
-    }
-
-    pub(super) fn on_mark_unread(
-        &mut self,
-        action: &ThreadMarkUnread,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            let id = action.0.session_id.clone();
-            store.update(cx, |store, cx| {
-                store.mark_session_unread(id, cx);
-            });
         }
     }
 
@@ -278,15 +238,6 @@ impl SessionsSidebar {
             let path = meta.cwd.to_string_lossy().into_owned();
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(path));
         }
-    }
-
-    pub(super) fn on_copy_id(
-        &mut self,
-        action: &ThreadCopyId,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(action.0.session_id.clone()));
     }
 
     pub(super) fn prompt_export(
@@ -316,58 +267,6 @@ impl SessionsSidebar {
         );
     }
 
-    pub(super) fn on_export_jsonl(
-        &mut self,
-        action: &ThreadExportJsonl,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.prompt_export(&action.0, ThreadExportFormat::Jsonl, window, cx);
-    }
-
-    pub(super) fn on_export_markdown(
-        &mut self,
-        action: &ThreadExportMarkdown,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.prompt_export(&action.0, ThreadExportFormat::Markdown, window, cx);
-    }
-
-    pub(super) fn on_auto_settle(
-        &mut self,
-        action: &ThreadAutoSettle,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            store.update(cx, |store, _| {
-                store.set_auto_settle(action.0.session_id.clone(), action.1)
-            });
-        }
-    }
-
-    pub(super) fn on_follow_up(
-        &mut self,
-        action: &ThreadFollowUp,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            store.update(cx, |store, _| {
-                store.set_follow_up(action.0.session_id.clone(), action.1)
-            });
-        }
-    }
-
-    pub(super) fn on_park(&mut self, action: &ThreadPark, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            store.update(cx, |store, _| {
-                store.set_parked(action.0.session_id.clone(), action.1)
-            });
-        }
-    }
-
     pub(super) fn on_stop_watches(
         &mut self,
         action: &ThreadStopWatches,
@@ -383,16 +282,6 @@ impl SessionsSidebar {
         }
     }
 
-    pub(super) fn on_settle(
-        &mut self,
-        action: &ThreadSettle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.settle_thread(&action.0, window, cx);
-    }
-
-    /// Settle a thread; its undo also restores a pin it loses.
     pub(super) fn settle_thread(
         &mut self,
         thread: &ThreadKey,
@@ -427,8 +316,6 @@ impl SessionsSidebar {
         );
     }
 
-    /// Send `commands` to `host` in order and stop at the first refusal;
-    /// once every one is accepted, offer `undo` in the shared toast.
     pub(super) fn perform_lifecycle(
         &mut self,
         host: &HostKey,
@@ -481,7 +368,7 @@ impl SessionsSidebar {
                         }
                         cx.notify();
                         let message = if settling && error.code == "thread_busy" {
-                            crate::tr!("sidebar.settle_refused").into_owned()
+                            tr_s!("sidebar.settle_refused")
                         } else {
                             error.message
                         };
@@ -549,23 +436,23 @@ impl SessionsSidebar {
         }
         let count = undo.entries.len();
         let named = if undo.harnesses.is_empty() {
-            crate::tr!("providers.harness.unnamed").into_owned()
+            tr_s!("providers.harness.unnamed")
         } else {
             crate::i18n::join_list(&undo.harnesses)
         };
         let title = match (kind, count) {
-            (UndoKind::DiscardDraft, 1) => crate::tr!("sidebar.undo_draft_deleted_one"),
+            (UndoKind::DiscardDraft, 1) => tr!("sidebar.undo_draft_deleted_one"),
             (UndoKind::DiscardDraft, _) => {
-                crate::tr!("sidebar.undo_draft_deleted", count = count)
+                tr!("sidebar.undo_draft_deleted", count = count)
             }
-            (UndoKind::Settle, 1) => crate::tr!("sidebar.undo_settled_one", harness = named),
-            (UndoKind::Unpin, 1) => crate::tr!("sidebar.undo_unpinned_one"),
-            (UndoKind::Archive, 1) => crate::tr!("sidebar.undo_archived_one"),
+            (UndoKind::Settle, 1) => tr!("sidebar.undo_settled_one", harness = named),
+            (UndoKind::Unpin, 1) => tr!("sidebar.undo_unpinned_one"),
+            (UndoKind::Archive, 1) => tr!("sidebar.undo_archived_one"),
             (UndoKind::Settle, _) => {
-                crate::tr!("sidebar.undo_settled", count = count, harnesses = named)
+                tr!("sidebar.undo_settled", count = count, harnesses = named)
             }
-            (UndoKind::Unpin, _) => crate::tr!("sidebar.undo_unpinned", count = count),
-            (UndoKind::Archive, _) => crate::tr!("sidebar.undo_archived", count = count),
+            (UndoKind::Unpin, _) => tr!("sidebar.undo_unpinned", count = count),
+            (UndoKind::Archive, _) => tr!("sidebar.undo_archived", count = count),
         }
         .into_owned();
         let weak = cx.entity().downgrade();
@@ -577,11 +464,10 @@ impl SessionsSidebar {
                     let weak = weak.clone();
                     let button = Button::new("undo-thread-lifecycle")
                         .small()
-                        .label(crate::tr!("sidebar.undo"))
+                        .label(tr!("sidebar.undo"))
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |this, cx| this.undo_lifecycle(window, cx));
                         });
-                    // The phone pill has no keyboard to hint at.
                     if crate::window_seam::window_is_compact(window, cx) {
                         button.ghost()
                     } else {
@@ -625,11 +511,8 @@ impl SessionsSidebar {
                     };
                     if let Err(error) = request.await {
                         let _ = cx.update(|window, cx| {
-                            window.push_notification(
-                                Notification::error(crate::tr!(
-                                    "sidebar.undo_failed",
-                                    reason = error.message
-                                )),
+                            window.notify_error(
+                                tr!("sidebar.undo_failed", reason = error.message),
                                 cx,
                             )
                         });
@@ -644,41 +527,6 @@ impl SessionsSidebar {
         .detach();
     }
 
-    pub(super) fn on_make_active(
-        &mut self,
-        action: &ThreadMakeActive,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            store.update(cx, |store, _| {
-                store.make_session_active(action.0.session_id.clone())
-            });
-        }
-    }
-
-    pub(super) fn on_archive(
-        &mut self,
-        action: &ThreadArchive,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = self.thread_title(&action.0, cx).unwrap_or_default();
-        self.archive_thread(&action.0, &title, window, cx);
-    }
-
-    pub(super) fn on_delete(
-        &mut self,
-        action: &ThreadDelete,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = self.thread_title(&action.0, cx).unwrap_or_default();
-        self.delete_thread(&action.0, &title, window, cx);
-    }
-
-    /// Delete a draft at once: nothing is asked, and the deletion can be
-    /// taken back while its notice shows.
     pub(super) fn discard_draft(
         &mut self,
         thread: &ThreadKey,
@@ -709,20 +557,6 @@ impl SessionsSidebar {
         );
     }
 
-    pub(super) fn on_project_thread_rules(
-        &mut self,
-        action: &ProjectThreadRules,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(store) = self.store_of(&action.0.host) else {
-            return;
-        };
-        if let Some(project) = store.read(cx).project(&action.0.project_id).cloned() {
-            crate::settings_page::thread_behavior::open_project_rules(store, project, window, cx);
-        }
-    }
-
     pub(super) fn on_project_archive_all(
         &mut self,
         action: &ProjectArchiveAll,
@@ -746,19 +580,13 @@ impl SessionsSidebar {
             return;
         }
         let count = session_ids.len();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let session_ids = session_ids.clone();
-            alert
-                .title(crate::tr!("sidebar.archive_all_title"))
-                .description(crate::tr!("sidebar.archive_all_description", count = count))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_text(crate::tr!("sidebar.archive_all_action"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                tr!("sidebar.archive_all_title"),
+                tr!("sidebar.archive_all_description", count = count),
+                tr!("sidebar.archive_all_action"),
+                move |window, cx| {
                     let requests: Vec<_> = session_ids
                         .iter()
                         .map(|session_id| {
@@ -772,8 +600,6 @@ impl SessionsSidebar {
                             })
                         })
                         .collect();
-                    // The host refuses a thread it will not archive (one still running);
-                    // each distinct reason is shown once, with how many it kept.
                     window
                         .spawn(cx, async move |cx| {
                             let mut refused: Vec<(String, usize)> = Vec::new();
@@ -791,7 +617,7 @@ impl SessionsSidebar {
                             let _ = cx.update(|window, cx| {
                                 for (reason, count) in refused {
                                     window.push_notification(
-                                        Notification::warning(crate::tr!(
+                                        Notification::warning(tr!(
                                             "sidebar.archive_all_refused",
                                             count = count,
                                             reason = reason
@@ -803,23 +629,9 @@ impl SessionsSidebar {
                         })
                         .detach();
                     true
-                })
-        });
-    }
-
-    pub(super) fn on_change_project_icon(
-        &mut self,
-        action: &ChangeProjectIcon,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(store) = self.store_of(&action.0.host) else {
-            return;
-        };
-        let project = store.read(cx).project(&action.0.project_id).cloned();
-        if let Some(project) = project {
-            crate::project_icon::open(store, project, window, cx);
-        }
+                },
+            ),
+        );
     }
 
     pub(super) fn on_project_delete(
@@ -833,8 +645,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// A project's share items, where its machine has spaces this client
-    /// may manage.
     pub(super) fn share_target(
         &self,
         host: &HostKey,
@@ -852,8 +662,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// The badge of a project shared in a space; it fades in as the
-    /// project is shared and out as it stops being.
     pub(super) fn shared_badge(
         &self,
         project: &ProjectKey,
@@ -866,14 +674,13 @@ impl SessionsSidebar {
             .map(|spaces| spaces.read(cx).sharing(&project.project_id))
             .filter(|names| !names.is_empty());
         let name = self.name(&project.host, &project.project_id);
-        let shown = crate::motion::shown(
-            SharedString::from(format!("shared-badge-{name}")),
+        crate::motion::fade_opt(
+            ss!("shared-badge-{name}"),
             names,
-            SHOW,
             window,
             cx,
-        )?;
-        Some(shown.fade(spaces::shared_badge(&name, &shown.value, cx)))
+            |names, _, cx| spaces::shared_badge(&name, names, cx).into_any_element(),
+        )
     }
 
     pub(super) fn on_toggle_share(
@@ -882,7 +689,6 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A space is one machine's: the host whose spaces hold it.
         let stores: Vec<_> = self.hosts.iter().map(|host| host.store.clone()).collect();
         let spaces = stores.iter().find_map(|store| {
             spaces::for_store(store, cx).filter(|spaces| {
@@ -898,60 +704,6 @@ impl SessionsSidebar {
         }
     }
 
-    pub(super) fn on_new_space_and_share(
-        &mut self,
-        action: &spaces::NewSpaceAndShare,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(share) = self.share_target(&action.0, Some(&action.1), cx) {
-            spaces::new_space_and_share(
-                share.spaces,
-                share.project_id,
-                share.project_name,
-                window,
-                cx,
-            );
-        }
-    }
-
-    pub(super) fn on_change_project_root(
-        &mut self,
-        action: &ChangeProjectRoot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            crate::change_project_root_dialog::open(store, action.0.project_id.clone(), window, cx);
-        }
-    }
-
-    pub(super) fn on_move_project_to_machine(
-        &mut self,
-        action: &MoveProjectToMachine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(store) = self.store_of(&action.0.host) {
-            crate::move_project_dialog::open(store, action.0.project_id.clone(), window, cx);
-        }
-    }
-
-    pub(super) fn on_project_reveal(
-        &mut self,
-        action: &ProjectReveal,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(root) = self
-            .store_of(&action.0.host)
-            .and_then(|store| store.read(cx).project_root(&action.0.project_id))
-        {
-            cx.reveal_path(&root);
-        }
-    }
-
-    /// Archive a thread, honoring the delete-confirmation setting.
     pub(super) fn archive_thread(
         &mut self,
         thread: &ThreadKey,
@@ -983,31 +735,23 @@ impl SessionsSidebar {
         }
         let title = title.to_string();
         let thread = thread.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let sidebar = sidebar.clone();
-            let thread = thread.clone();
-            alert
-                .title(crate::tr!("sidebar.archive_title"))
-                .description(crate::tr!("sidebar.archive_description", title = title))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_text(crate::tr!("sidebar.archive_action"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                tr!("sidebar.archive_title"),
+                tr!("sidebar.archive_description", title = title),
+                tr!("sidebar.archive_action"),
+                move |window, cx| {
                     let _ = sidebar.update(cx, |this, cx| {
                         let (archive, undo) = commands(&thread.session_id);
                         this.perform_lifecycle(&thread.host, archive, undo, window, cx)
                     });
                     true
-                })
-        });
+                },
+            ),
+        );
     }
 
-    /// Permanently delete a thread and every thread under it: an optional
-    /// confirm, then (when it orphans a worktree) a second "remove the worktree
-    /// too?" prompt.
     pub(super) fn delete_thread(
         &mut self,
         thread: &ThreadKey,
@@ -1037,7 +781,7 @@ impl SessionsSidebar {
             store,
             session_id,
             title.to_string(),
-            crate::tr!("sidebar.delete_action").into(),
+            tr!("sidebar.delete_action").into(),
             window,
             cx,
         );

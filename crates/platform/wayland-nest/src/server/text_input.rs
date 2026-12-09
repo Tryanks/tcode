@@ -1,12 +1,3 @@
-//! `zwp_text_input_v3`, with the host as the input method: text the host's
-//! input method composes or commits goes to the text field the client
-//! enabled, and that field's caret goes back to the host to place its
-//! candidates.
-//!
-//! smithay's `TextInputManagerState` relays to a `zwp_input_method_v2`
-//! client and drops every request while none is bound, so the nest serves
-//! the protocol itself.
-
 use smithay::reexports::wayland_protocols::wp::text_input::zv3::server::{
     zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
     zwp_text_input_v3::{self, ZwpTextInputV3},
@@ -25,19 +16,14 @@ use crate::{Caret, Event, ViewId};
 #[derive(Default)]
 pub(super) struct TextInputs {
     instances: Vec<Instance>,
-    /// The surface with keyboard focus, which text inputs of its client
-    /// have entered.
     focus: Option<WlSurface>,
-    /// What the host was last told, so it hears only changes.
     reported: Option<(ViewId, Option<Caret>)>,
 }
 
 struct Instance {
     resource: ZwpTextInputV3,
-    /// Commits so far; `done` echoes it.
     serial: u32,
     enabled: bool,
-    /// The caret, relative to the focused surface.
     cursor: Option<Rectangle<i32, Logical>>,
     pending_enabled: Option<bool>,
     pending_cursor: Option<Rectangle<i32, Logical>>,
@@ -72,7 +58,6 @@ fn client_of(surface: &WlSurface) -> Option<ClientId> {
 }
 
 impl State {
-    /// Moves text input to the surface that now has keyboard focus.
     pub(super) fn focus_text_input(&mut self, focused: Option<&WlSurface>) {
         if self.text_inputs.focus.as_ref() == focused {
             return;
@@ -97,7 +82,6 @@ impl State {
         self.report_text_input();
     }
 
-    /// Inserts `text` in the enabled text field, ending any composition.
     pub(super) fn commit_text(&mut self, text: String) {
         self.with_enabled(|instance| {
             instance.resource.commit_string(Some(text.clone()));
@@ -105,8 +89,6 @@ impl State {
         });
     }
 
-    /// Shows `text` as the enabled text field's composition; empty text
-    /// ends it.
     pub(super) fn compose_text(&mut self, text: String, cursor: Option<(usize, usize)>) {
         let (begin, end) = cursor
             .and_then(|(begin, end)| Some((i32::try_from(begin).ok()?, i32::try_from(end).ok()?)))
@@ -134,7 +116,6 @@ impl State {
         }
     }
 
-    /// Tells the host where the focused view's text field draws its caret.
     fn report_text_input(&mut self) {
         let focus = self.text_inputs.focus.clone();
         let view = focus.as_ref().and_then(|surface| {
@@ -254,7 +235,6 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
             zwp_text_input_v3::Request::Commit => {
                 instance.serial = instance.serial.wrapping_add(1);
                 match instance.pending_enabled.take() {
-                    // Enabling starts from a fresh state.
                     Some(true) => {
                         instance.enabled = true;
                         instance.cursor = None;
@@ -267,9 +247,6 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
                 }
                 state.report_text_input();
             }
-            // Surrounding text, its change cause and the content type are
-            // for an input method that edits around the caret; the host's
-            // input method only composes and commits.
             _ => {}
         }
     }

@@ -1,29 +1,13 @@
 use super::*;
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The height of the activity shown while a page of history loads.
 const HISTORY_ACTIVITY_HEIGHT: f32 = 24.;
 
 impl TimelineView {
-    /// The timeline's virtual list: one element per [`TimelineRow`], each
-    /// drawn in the centred content column with the rhythm around it.
     pub(in crate::chat) fn render_timeline_list(
         &mut self,
         cwd: &Path,
         cx: &mut Context<Self>,
     ) -> gpui::List {
-        // Group entries by turn and render each turn section into the centered
-        // content column. The column fills the available width up to
-        // `CONTENT_MAX_WIDTH`; horizontal padding lives on the centering wrapper
-        // (below) so the column shrinks gracefully — never clipping — when the
-        // diff panel narrows the chat region.
-        // The newest user / assistant message: their action rows stay visible
-        // (hover is not the only way to reach Copy / native rewind).
         let (last_user_id, last_assistant_id) = self
             .workspace_store
             .read(cx)
@@ -43,10 +27,7 @@ impl TimelineView {
         });
         let item_count = self.rows.len();
         let item_cwd = cwd.to_path_buf();
-        // Read before the list lays out, which holds its state.
         let following = self.list_state.is_following_tail();
-        // Where the reservation's activity stands: amid the screen while the
-        // reader is in the reservation, at its foot once the held turns show.
         let reservation = self.history_placeholder_height;
         let activity_top = {
             let top = self.list_state.logical_scroll_top();
@@ -64,10 +45,8 @@ impl TimelineView {
             self.list_state.clone(),
             cx.processor(move |this, index: usize, window, cx| {
                 let Some(row) = this.rows.get(index).cloned() else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
-                // The trailer's turn span comes from the timeline, not its
-                // rows: a pending steer after a message belongs to no row.
                 let own_range = match &row.part {
                     RowPart::WorkLogHeader { run } => run.clone(),
                     _ => row.entry_range.clone(),
@@ -92,7 +71,7 @@ impl TimelineView {
                     },
                     cx,
                 ) else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let now = cx.background_executor().now();
                 let (above, below) = this.rows_motion.leaving(row.identity, now);
@@ -105,15 +84,12 @@ impl TimelineView {
                 if !above.is_empty() || !below.is_empty() {
                     window.request_animation_frame();
                 }
-                // A Work Log part keeps the Work Log's rhythm as it folds.
                 let rem = gpui::rems(0.25).to_pixels(window.rem_size());
                 let mut fold = |(key, left): (u64, LeftRow),
                                 progress: f32,
                                 above: bool,
                                 window: &mut Window,
                                 cx: &mut Context<Self>| {
-                    // Drawn from what it was, under its own keys, so what it
-                    // draws keeps clear of a row that shows it now.
                     let motion = this.motion.clone();
                     this.motion = motion.scope(format!("leaving-{key}"));
                     let content = this
@@ -155,15 +131,9 @@ impl TimelineView {
                 let entering = moving
                     .then(|| this.rows_motion.entering(row.identity, now))
                     .flatten();
-                // What arrives in place of a row, or between two, opens its
-                // own room; what arrives at the end takes the end's padding
-                // from the row above.
                 let opening = entering
                     .filter(|(arrival, _)| arrival.arrival != Arrival::Appended)
                     .map_or(1., |(_, progress)| progress);
-                // A row that opens its turn brings the turn's trailer with it,
-                // the gap above it open; otherwise the trailer was on screen,
-                // and moves down to it as the row opens.
                 let (trailer_glide, trailer_gap) = match entering {
                     Some((arrival, progress)) if arrival.note => (Glide::Enter(progress), 1.),
                     _ => (Glide::Rest, opening),
@@ -187,14 +157,10 @@ impl TimelineView {
                         .then(|| this.rows_motion.entering(row.identity, now))
                         .flatten()
                 };
-                // The reader follows the reveal: the row opens with its text,
-                // and nothing stands below the text yet to show.
                 let revealing = (moving && following)
                     .then(|| own.last().and_then(|entry| this.md_states.get(&entry.id)))
                     .flatten()
                     .and_then(|md| md.state.read(cx).unrevealed(now));
-                // The row below took the end's padding from this one; this
-                // one gives it up as that one rises.
                 let below_arrival = this
                     .rows
                     .get(index + 1)
@@ -204,11 +170,6 @@ impl TimelineView {
                 if entering.is_some() || below_arrival.is_some() {
                     window.request_animation_frame();
                 }
-                // The followed end of a running turn glides, and so does the
-                // end the row now rising below took over from: the record that
-                // brings a row often reshapes the one before it, as prose ends
-                // a run of tool calls. So does a row still revealing, whatever
-                // came after it or ended its turn.
                 let glide = match entering {
                     Some((_, progress)) => Glide::Enter(progress),
                     None if revealing.is_some()
@@ -224,12 +185,10 @@ impl TimelineView {
                     None => Glide::Rest,
                 };
                 let padding = below_arrival.unwrap_or(1.) * opening;
-                // The rhythm below a row is set by the row after it.
                 let strip = this.layout.strip;
                 let edge_below = |next: Option<&TimelineRow>| match next {
                     None => px(TIMELINE_EDGE_PADDING) + strip,
                     Some(next) if next.turn != row.turn => px(TURN_GAP),
-                    // An expanded Work Log's parts keep the Work Log's own rhythm.
                     Some(next)
                         if matches!(next.part, RowPart::WorkLogActivity | RowPart::WorkLogLive) =>
                     {
@@ -243,9 +202,6 @@ impl TimelineView {
                         .map(|(_, progress)| progress)
                 };
                 let mut edge = edge_below(this.rows.get(index + 1));
-                // A row inserted below this one changes the rhythm it ends
-                // with; the change goes as fast as the row opens, so what was
-                // on screen does not move.
                 if let Some(progress) = this.rows.get(index + 1).and_then(inserted) {
                     let before = edge_below(
                         this.rows[index + 1..]
@@ -265,8 +221,6 @@ impl TimelineView {
                     )
                     .owned(&this.motion)
                 });
-                // The turn the reader jumped to is marked, and the mark
-                // fades in and out.
                 let highlighted = highlighted_turn == Some(row.turn);
                 let highlight = cx.theme().list_active;
                 let highlight = this.motion.transition(
@@ -276,7 +230,6 @@ impl TimelineView {
                     } else {
                         highlight.opacity(0.)
                     },
-                    GLIDE,
                     window,
                     cx,
                 );
@@ -286,24 +239,17 @@ impl TimelineView {
                             .workspace_store
                             .read(cx)
                             .history_loading_for(this.session_id.as_deref());
-                        this.motion.shown(
-                            "history-activity",
-                            loading.then_some(()),
-                            SHOW,
-                            window,
-                            cx,
-                        )
+                        this.motion
+                            .shown("history-activity", loading.then_some(()), window, cx)
                     })
                     .flatten();
-                // Atop the thread's timeline, once: the records this build
-                // cannot read.
                 let unreadable = (index == 0)
                     .then(|| this.compose_unreadable_banner(row.turn, cx))
                     .flatten();
                 let painted = this.painted_rows.clone();
                 let (left, right) = this.column_insets(cx);
                 let overhang = this.layout.overhang;
-                v_flex()
+                kids!(v_flex()
                     .id(("timeline-row", row.identity))
                     .debug_selector(move || format!("timeline-row-{index}"))
                     .on_prepaint(move |_, _, _| {
@@ -318,8 +264,6 @@ impl TimelineView {
                     .items_center()
                     .pl(left)
                     .pr(right)
-                    // The mark spans the body, not the list's overhang past
-                    // it, which the pane may clip.
                     .when(highlight.a > 0., |item| {
                         item.child(
                             div()
@@ -332,23 +276,13 @@ impl TimelineView {
                                 .bg(highlight),
                         )
                     })
-                    // A press inside the mark lets it go, and still does what
-                    // it does: it selects, follows a link, presses a button.
-                    // A drag that selects starts with that press.
                     .when(highlighted, |item| {
                         item.capture_any_mouse_down(
                             cx.listener(|this, _, _, cx| this.dismiss_highlight(cx)),
                         )
                     })
                     .when(index == 0, |item| item.pt(px(TIMELINE_EDGE_PADDING)))
-                    .pb(padding * edge)
-                    // `min_w_0`: a turn holds nowrap content (diff rows, command
-                    // output). Without it this flex item grows to that content
-                    // and the column runs past the page inset instead of
-                    // scrolling inside it.
-                    .when(index == 0 && reservation > px(0.), |item| {
-                        item.child(
-                            div()
+                    .pb(padding * edge), if index == 0 && reservation > px(0.) => div()
                                 .w_full()
                                 .h(reservation)
                                 .flex_none()
@@ -361,54 +295,34 @@ impl TimelineView {
                                             .top(activity_top)
                                             .w_full()
                                             .h(px(HISTORY_ACTIVITY_HEIGHT))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
+                                            .center()
                                             .child(
                                                 crate::widgets::spinner::Spinner::new()
                                                     .xsmall()
                                                     .color(cx.theme().muted_foreground),
                                             ),
                                     )
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
+                                })), kids!(div()
+                            .full_min()
                             .max_w(px(CONTENT_MAX_WIDTH))
                             .flex()
-                            .flex_col()
-                            .children(
-                                unreadable
-                                    .map(|banner| div().w_full().pb(px(SEGMENT_GAP)).child(banner)),
-                            )
-                            .children(above)
-                            .child(
-                                RowGlide::new(
+                            .flex_col(), ..unreadable
+                                    .map(|banner| div().w_full().pb(px(SEGMENT_GAP)).child(banner)), ..above, RowGlide::new(
                                     ("timeline-row-glide", row.identity),
                                     glide,
                                     rendered.content,
                                 )
                                 .withheld(revealing.map_or(px(0.), |(height, _)| height))
-                                .owned(&this.motion),
-                            )
-                            .children(below)
-                            .children(trailer),
-                    )
+                                .owned(&this.motion), ..below, ..trailer))
                     .into_any_element()
             }),
         )
         .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
     }
 }
 
 impl TimelineView {
-    /// The phone's "new thread" empty state: which project the thread
-    /// starts in, and which provider/model the first message reaches.
     pub(super) fn render_compact_draft_empty(
         &self,
         cwd: &std::path::Path,
@@ -446,35 +360,29 @@ impl TimelineView {
             .unwrap_or_default();
         crate::material::empty_state(
             Icon::empty().path("icons/message-square.svg"),
-            crate::tr!("mobile.draft_empty_title", project = project),
-            crate::tr!("mobile.draft_empty_body", model = model),
+            tr!("mobile.draft_empty_title", project = project),
+            tr!("mobile.draft_empty_body", model = model),
             cx,
         )
         .into_any_element()
     }
 
-    /// The jump to the latest row, rising in while the reader is away from
-    /// it and sinking out once they are back.
     pub(super) fn render_scroll_pill(
         &self,
         shown: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let shown =
-            self.motion
-                .shown("scroll-to-end-pill", shown.then_some(()), SHOW, window, cx)?;
-        // Absolute positioning ignores mx_auto without pinned horizontal
-        // insets; span the region and center with flex instead, clear of
-        // the side rail as the column is.
+        let shown = self
+            .motion
+            .shown("scroll-to-end-pill", shown.then_some(()), window, cx)?;
         let pill = floating_backing(crate::material::radius_button(cx), cx).child(
             Button::new("scroll-to-end")
                 .motion(&self.motion)
-                .debug_selector(|| "scroll-to-end".into())
-                .outline()
-                .small()
+                .dbg("scroll-to-end")
+                .outline_sm()
                 .icon(IconName::ChevronDown)
-                .label(crate::tr!("chat.scroll_end"))
+                .label(tr!("chat.scroll_end"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.list_scroll.scroll_to(
                         &this.list_state,
@@ -509,7 +417,6 @@ mod tests {
     };
     use tcode_core::session::TurnMeta;
 
-    /// Four turns; the last ran a command and answered with a link.
     fn turns() -> Timeline {
         let mut timeline = synthetic_markdown_timeline(3);
         timeline.turns.push(TurnMeta::default());
@@ -527,7 +434,6 @@ mod tests {
         timeline
     }
 
-    /// The chat beside another pane, as the shell's dock lays them out.
     struct Panes {
         chat: Entity<ChatView>,
         other: FocusHandle,
@@ -566,17 +472,14 @@ mod tests {
             other: cx.focus_handle(),
         });
         cx.simulate_resize(size(px(1_224.), px(900.)));
-        // The app's window is active: an inactive one holds no focus path.
         cx.update(|window, _| window.activate_window());
         draw_settled(cx);
-        // The shell gives the keyboard to the composer of the thread it opens.
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
         draw_settled(cx);
         (threads, panes, cx)
     }
 
-    /// Jump as the palette does, to a turn of the thread on screen.
     fn jump(threads: &TwoThreads, turn: usize, cx: &mut VisualTestContext) {
         let thread = threads.first.clone();
         threads.store.update(cx, |store, cx| {
@@ -608,9 +511,6 @@ mod tests {
         draw_settled(cx);
     }
 
-    /// The mark stays on the turn jumped to, however long the reader reads
-    /// and wherever else they click; a press inside it lets it go and still
-    /// does what it does there.
     #[gpui::test]
     fn a_press_inside_the_jumped_to_turn_lets_its_mark_go(cx: &mut TestAppContext) {
         let (threads, panes, cx) = open(cx);
@@ -628,7 +528,6 @@ mod tests {
             "time or a click on another turn let the mark go"
         );
 
-        // The answer is the last message painted, so its block is this one.
         let link = cx
             .debug_bounds("markdown-block-0")
             .expect("the answer's link");
@@ -659,7 +558,6 @@ mod tests {
             "a click on the work log kept the mark"
         );
 
-        // A drag inside selects, and lets the mark go as it starts.
         jump(&threads, 3, cx);
         let (start, end) = (
             point(link.left() + px(80.), link.center().y),
@@ -686,9 +584,6 @@ mod tests {
         threads.shutdown(cx);
     }
 
-    /// The keyboard rests in the composer while the reader reads the turn
-    /// jumped to; putting it to use there, or taking it out of the chat,
-    /// lets the mark go, and so does showing another thread.
     #[gpui::test]
     fn the_jumped_to_turn_mark_goes_when_the_keyboard_is_used(cx: &mut TestAppContext) {
         let (mut threads, panes, cx) = open(cx);
@@ -703,7 +598,6 @@ mod tests {
             None,
             "typing in the composer kept the mark"
         );
-        // A key the field binds to an action is typing too.
         jump(&threads, 3, cx);
         cx.simulate_keystrokes("backspace");
         draw_settled(cx);
@@ -750,7 +644,6 @@ mod tests {
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3));
-        // Opening the terminal hands it the keyboard, inside the chat view.
         let first = threads.first.clone();
         threads.store.update(cx, |store, cx| {
             store.toggle_terminal_panel_for(first, cx);
@@ -780,54 +673,12 @@ mod tests {
         threads.shutdown(cx);
     }
 
-    /// A page of history read in above the turn jumped to leaves the mark on
-    /// that turn, not on the turn now at its place in the held window.
     #[gpui::test]
     fn the_mark_stays_on_its_turn_as_history_is_read_in_above(cx: &mut TestAppContext) {
-        use crate::test_frames::draw;
-
-        // Answers of several paragraphs: the window fills its screens with
-        // a few turns, and pages of two turns are left to read in above.
-        let events = (0..20)
-            .flat_map(|turn| {
-                [
-                    agent::AgentEvent::TurnStarted {
-                        turn_id: turn.to_string(),
-                    },
-                    user_event(&format!("user-{turn}"), &format!("Question {turn}")),
-                    answer_event(
-                        &format!("answer-{turn}"),
-                        &format!("Answer {turn}, one paragraph of several.\n\n").repeat(8),
-                    ),
-                    agent::AgentEvent::TurnCompleted {
-                        turn_id: turn.to_string(),
-                        status: agent::TurnStatus::Completed,
-                        usage: None,
-                    },
-                ]
-            })
-            .collect();
-        let mut thread = ScriptedThread::new(cx, events, 4 * 16, false);
+        let mut thread = ScriptedThread::new(cx, qa_turns(20, 8), 4 * 16, false);
         let store = thread.store.clone();
         let (view, cx) = thread.open(cx);
-        // A frame as the display draws it, then the page it asked for.
-        let frame = |thread: &mut ScriptedThread, cx: &mut VisualTestContext| -> Option<u64> {
-            cx.run_until_parked();
-            draw(cx);
-            cx.update(|window, cx| {
-                window.simulate_next_frame(cx);
-            });
-            cx.run_until_parked();
-            let before = thread.answer_page(8)?;
-            cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_millis(250));
-            Some(before)
-        };
-        let settle = |thread: &mut ScriptedThread, cx: &mut VisualTestContext| {
-            let pages = std::iter::from_fn(|| frame(thread, cx)).take(100).count();
-            assert!(pages < 100, "the prefetch settles");
-        };
-        settle(&mut thread, cx);
+        thread.settle_pages(cx);
         let first_held = |cx: &mut VisualTestContext| {
             store.read_with(cx, |store, _| store.absolute_turn_for(Some(THREAD), 0))
         };
@@ -840,7 +691,7 @@ mod tests {
             view.read_with(cx, |chat, _| chat.timeline())
                 .read_with(cx, |chat, _| chat.highlighted_turn)
         };
-        settle(&mut thread, cx);
+        thread.settle_pages(cx);
         assert!(
             first_held(cx) + 1 < turn,
             "no page was read in above the turn"

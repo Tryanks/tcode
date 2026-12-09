@@ -8,19 +8,18 @@
 //! [`gesture`](super::gesture) as well: it moves only for a gesture that is
 //! open or its own, and keeps its own gesture at its ends. Remove it with
 //! [`gesture`](super::gesture).
+use crate::ui_prelude::*;
 
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, Axis, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, IsZero as _,
-    LayoutId, OngoingScroll, Pixels, Position, ScrollEvent, Style, Window, px, relative,
+    Axis, Bounds, ContentMask, Element, GlobalElementId, Hitbox, IsZero as _, LayoutId,
+    OngoingScroll, Position, ScrollEvent, Style, relative,
 };
 use gpui_base::{OngoingScrollExt as _, ScrollbarHandle};
 
 use super::gesture::{self, AreaKey, Turn};
 
-/// Covers its parent, which must also hold the viewport `handle` scrolls,
-/// as a sibling painted before it.
 pub(crate) struct AreaMask<H: ScrollbarHandle + Clone> {
     axis: Axis,
     id: ElementId,
@@ -29,7 +28,6 @@ pub(crate) struct AreaMask<H: ScrollbarHandle + Clone> {
 }
 
 impl<H: ScrollbarHandle + Clone> AreaMask<H> {
-    /// `id` keeps the mask's gesture, and its axis lock, from frame to frame.
     pub(crate) fn new(axis: Axis, handle: &H, id: impl Into<ElementId>) -> Self {
         Self {
             axis,
@@ -39,9 +37,6 @@ impl<H: ScrollbarHandle + Clone> AreaMask<H> {
         }
     }
 
-    /// A horizontal mask that also moves for a mouse wheel's notches, which have the one
-    /// axis: sideways while it has room that way, and not at all at its end, where the
-    /// notch goes on to what is around it.
     pub(crate) fn wheel_sideways(mut self, wheel_sideways: bool) -> Self {
         self.wheel_sideways = wheel_sideways;
         self
@@ -49,20 +44,17 @@ impl<H: ScrollbarHandle + Clone> AreaMask<H> {
 }
 
 impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
-    type RequestLayoutState = ();
-    type PrepaintState = Hitbox;
-
-    fn id(&self) -> Option<ElementId> {
-        let axis = match self.axis {
-            Axis::Horizontal => "horizontal",
-            Axis::Vertical => "vertical",
-        };
-        Some((self.id.clone(), axis).into())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(
+        (),
+        Hitbox,
+        this => Some((
+            this.id.clone(),
+            match this.axis {
+                Axis::Horizontal => "horizontal",
+                Axis::Vertical => "vertical",
+            },
+        ).into())
+    );
 
     fn request_layout(
         &mut self,
@@ -71,8 +63,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        // Pinned to the parent's top-left corner whatever its layout, rather
-        // than left where a column or a row would stack it.
         let mut style = Style {
             position: Position::Absolute,
             flex_grow: 1.0,
@@ -133,10 +123,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
         );
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                // In the capture phase: the scrollers around a viewport
-                // (`gpui::list`, a page's bounce) take a packet as it is
-                // captured or as soon as it bubbles. `should_handle_scroll`
-                // keeps an occluded mask inert, under a dialog or a menu.
                 if !(phase.capture() && hitbox.should_handle_scroll(window)) {
                     return;
                 }
@@ -145,15 +131,11 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
                     return;
                 }
                 let mut delta = event.delta.pixel_delta(line_height);
-                // Lock the gesture to the axis it started on, so a diagonal
-                // swipe cannot flip which mask takes it from one packet to the
-                // next. Line deltas carry no touch phase.
                 if event.delta.precise() {
                     ongoing
                         .borrow_mut()
                         .lock_axis(&mut delta, event.touch_phase);
                 }
-                // One axis at a time: a trackpad reports both.
                 if !delta.x.is_zero() && !delta.y.is_zero() {
                     if delta.x.abs() > delta.y.abs() {
                         delta.y = px(0.);
@@ -173,15 +155,9 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
                     offset.x = (current + delta.y).clamp(-max, px(0.));
                     offset.x != current
                 } else if horizontal {
-                    // `set_offset` does not clamp (the viewport clamps as it
-                    // lays out), so a sideways packet is taken even at an
-                    // edge rather than handed to the page.
                     offset.x += delta.x;
                     offset != handle.offset()
                 } else {
-                    // The current offset is clamped too: a packet that bubbled
-                    // to the viewport's own listener can leave the offset past
-                    // the edge until the next layout, which would read as room.
                     let max = (handle.content_size().height - handle.viewport_bounds().size.height)
                         .max(px(0.));
                     let current = offset.y.clamp(-max, px(0.));

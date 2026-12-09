@@ -1,21 +1,12 @@
-//! The read window: the file and the lines read, numbered and highlighted
-//! as the file's language, or the image read.
-
 use crate::scroll::AutoscrollTarget as _;
+use crate::ui_prelude::*;
 use std::sync::Arc;
 
 use agent::ToolFamily;
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::StyledText;
 
 use super::window::{Argument, Header, Verb};
-use super::{Bound, Call, ToolCtx, ToolView, copy, output_section, thumbnails};
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
+use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section, thumbnails};
 
 const MAX_OPEN_LINES: usize = 1_000;
 
@@ -42,8 +33,6 @@ struct Read<'a> {
 }
 
 impl Read<'_> {
-    /// The lines read, numbered from the line the harness said the read
-    /// began at.
     fn lines<'o>(&self, output: &'o str) -> Vec<(Option<u64>, &'o str)> {
         output
             .lines()
@@ -52,16 +41,13 @@ impl Read<'_> {
             .collect()
     }
 
-    /// The lines read, when the harness said where the read began.
     fn range(&self, call: &Call<'_>) -> Option<String> {
         let first = self.first_line?;
         let output = call
             .output
             .filter(|_| call.status == agent::ItemStatus::Completed)?;
         let count = output.lines().count() as u64;
-        (count > 0).then(|| {
-            crate::tr!("tools.line_range", first = first, last = first + count - 1).into_owned()
-        })
+        (count > 0).then(|| tr_s!("tools.line_range", first = first, last = first + count - 1))
     }
 }
 
@@ -93,12 +79,11 @@ impl ToolView for Read<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(&mut items, "chat.copy_path", self.path);
-        if let Some(output) = call.output {
-            copy(&mut items, "tools.copy_content", output);
-        }
-        items
+        copy_pairs(
+            [("chat.copy_path", self.path)]
+                .into_iter()
+                .chain(call.output.map(|output| ("tools.copy_content", output))),
+        )
     }
 
     fn path(&self) -> Option<&str> {
@@ -106,15 +91,11 @@ impl ToolView for Read<'_> {
     }
 }
 
-/// The lines a read window shows, numbered and highlighted.
 struct ShownLines {
     highlighted: Arc<crate::highlight::HighlightedSource>,
     numbers: SharedString,
-    /// More lines than the first few, so the window folds them.
     folds: bool,
-    /// The lines the window leaves out.
     hidden: usize,
-    /// Opened, the lines past the most it shows.
     beyond: Option<usize>,
 }
 
@@ -127,12 +108,10 @@ impl ShownLines {
     ) -> Self {
         let total = lines.len();
         let limit = Bound::HEAD.head;
-        // Hiding two lines behind a control saves nothing.
         let folds = total > limit + 2;
         let shown = if !folds {
             lines
         } else if open {
-            // Opened, a read lays out at most this many lines every frame.
             &lines[..total.min(MAX_OPEN_LINES)]
         } else {
             &lines[..limit]
@@ -163,9 +142,6 @@ impl ShownLines {
     }
 }
 
-/// Lines of a file beside their numbers, highlighted as the file's language:
-/// the first lines, then all of them in a capped scroll once asked for; and
-/// the harness's note after them.
 fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
     let key = format!("tool-text-{}-content", call.id());
     let open = ctx.is_open(&key);
@@ -186,42 +162,29 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     let cx = ctx.app();
     let theme = cx.theme();
     let mono = theme.mono_font_family.clone();
-    let block = h_flex()
+    let block = kids!(h_flex()
         .id(SharedString::from(key.clone()))
-        .w_full()
-        .min_w_0()
+        .full_min()
         .items_start()
         .gap_3()
         .font_family(mono)
         .text_token(&theme.tokens.typography.xs)
-        .when(open, |block| block.max_h(px(360.)).overflow_y_scroll())
-        .when(read.first_line.is_some(), |block| {
-            block.child(
-                div()
+        .when(open, |block| block.max_h(px(360.)).overflow_y_scroll()), if read.first_line.is_some() => div()
                     .flex_none()
                     .text_right()
                     .text_color(theme.muted_foreground)
                     .whitespace_nowrap()
-                    .child(numbers.clone()),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                    .child(numbers.clone()), div()
+                .grow_clip()
                 .whitespace_nowrap()
                 .text_color(theme.foreground)
                 .child(
                     StyledText::new(highlighted.source().clone())
                         .with_highlights(highlighted.runs().cloned()),
-                ),
-        )
+                ))
         .autoscroll_target();
     let beyond = beyond.map(|count| {
-        div()
-            .text_secondary(false, cx)
-            .child(crate::tr!("tools.lines_not_shown", count = count).into_owned())
+        crate::typography::secondary(tr!("tools.lines_not_shown", count = count), false, cx)
             .into_any_element()
     });
     let note = read.note.map(|note| {
@@ -233,17 +196,17 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     });
     let control = folds.then(|| {
         let label = if open {
-            crate::tr!("tools.show_less")
+            tr!("tools.show_less")
         } else {
-            crate::tr!("tools.more_lines", count = hidden)
+            tr!("tools.more_lines", count = hidden)
         }
         .into_owned();
         let on_click = ctx.toggle(call.entry, key.clone());
         let selector = format!("{key}-more");
         h_flex()
-            .child(div().debug_selector(move || selector.clone()).child(
+            .child(div().dbg(selector).child(
                 super::super::components::changed_files::quiet_control(
-                    SharedString::from(format!("{key}-more")),
+                    ss!("{key}-more"),
                     label.into(),
                     on_click,
                     ctx.app(),
@@ -252,14 +215,12 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
             .into_any_element()
     });
     let selector = key.clone();
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_1()
-        .debug_selector(move || selector.clone())
-        .child(block)
-        .children(beyond)
-        .children(control)
-        .children(note)
-        .into_any_element()
+    kids!(
+        v_flex().full_min().gap_1().dbg(selector),
+        block,
+        ..beyond,
+        ..control,
+        ..note
+    )
+    .into_any_element()
 }

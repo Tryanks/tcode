@@ -4,15 +4,14 @@
 use std::collections::BTreeSet;
 
 pub use agent::ControlAction;
-use serde::{Deserialize, Serialize};
 
-/// Which projects a listing or a search covers. `Project` is the calling thread's own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ControlScope {
-    Project,
-    Projects(Vec<String>),
-    Host,
+crate::serde_types! {
+    /// Which projects a listing or a search covers. `Project` is the calling thread's own.
+    pub enum ControlScope @eq @schema @snake {
+        Project,
+        Projects(Vec<String>),
+        Host,
+    }
 }
 
 impl ControlScope {
@@ -28,16 +27,16 @@ impl ControlScope {
     }
 }
 
-/// The account profiles and models something may run: a space's members, or the threads
-/// `tcode_control` starts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum AgentScope {
-    /// Every enabled account profile and model, including ones added later.
-    #[default]
-    Every,
-    /// Only these profiles; one added later is not among them.
-    Only(Vec<AgentGrant>),
+crate::serde_types! {
+    /// The account profiles and models something may run: a space's members, or the threads
+    /// `tcode_control` starts.
+    pub enum AgentScope @default @eq @tag("type", "content") {
+        /// Every enabled account profile and model, including ones added later.
+        #[default]
+        Every,
+        /// Only these profiles; one added later is not among them.
+        Only(Vec<AgentGrant>),
+    }
 }
 
 impl AgentScope {
@@ -57,22 +56,20 @@ impl AgentScope {
     }
 }
 
-/// One account profile an [`AgentScope`] holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentGrant {
-    pub profile_id: String,
-    pub models: ModelGrant,
-    /// For the ACP profile, the registry ids of the agents the scope holds.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub acp_agents: Vec<String>,
-}
+crate::serde_types! {
+    /// One account profile an [`AgentScope`] holds.
+    pub struct AgentGrant @eq {
+        profile_id: String,
+        models: ModelGrant,
+        /// For the ACP profile, the registry ids of the agents the scope holds.
+        ? acp_agents: Vec<String>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum ModelGrant {
-    /// Every model the profile offers, including ones it offers later.
-    Every,
-    Only(Vec<String>),
+    pub enum ModelGrant @eq @tag("type", "content") {
+        /// Every model the profile offers, including ones it offers later.
+        Every,
+        Only(Vec<String>),
+    }
 }
 
 /// What [`AgentScope::agent`] found for one profile.
@@ -105,26 +102,17 @@ impl AgentAccess<'_> {
     }
 }
 
-/// Whether a thread's model is given `tcode_control`, and which accounts and models the
-/// threads it starts may run. What it then does with it is the harness's to allow or ask
-/// about, as with any other tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ControlSettings {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "AgentScope::is_every")]
-    pub agents: AgentScope,
-    /// Whether this machine's threads may start threads on the other machines of its group.
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub machines: bool,
-}
-
-fn is_true(value: &bool) -> bool {
-    *value
-}
-
-const fn default_true() -> bool {
-    true
+crate::serde_types! {
+    /// Whether a thread's model is given `tcode_control`, and which accounts and models the
+    /// threads it starts may run. What it then does with it is the harness's to allow or ask
+    /// about, as with any other tool.
+    pub struct ControlSettings @eq {
+        + enabled: bool,
+        #[serde(default, skip_serializing_if = "AgentScope::is_every")]
+        agents: AgentScope,
+        /// Whether this machine's threads may start threads on the other machines of its group.
+        ! machines: bool,
+    }
 }
 
 impl Default for ControlSettings {
@@ -143,14 +131,14 @@ impl ControlSettings {
     }
 }
 
-/// How far Tcode goes on its own with settlement.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SettlementAutomation {
-    Off,
-    Suggest,
-    #[default]
-    ExplicitSignals,
+crate::serde_types! {
+    /// How far Tcode goes on its own with settlement.
+    pub enum SettlementAutomation @copy @default @eq @snake {
+        Off,
+        Suggest,
+        #[default]
+        ExplicitSignals,
+    }
 }
 
 impl SettlementAutomation {
@@ -159,148 +147,115 @@ impl SettlementAutomation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FollowUp {
-    /// Unix seconds.
-    pub since: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
+crate::serde_types! {
+    pub struct FollowUp @eq {
+        /// Unix seconds.
+        since: u64,
+        ? note: Option<String>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SelfSettleWhen {
-    EndOfTurn,
-    PrMerged { url: String },
-    PrClosed { url: String },
-}
+    pub enum SelfSettleWhen @eq @schema @snake {
+        EndOfTurn,
+        PrMerged { url: String },
+        PrClosed { url: String },
+    }
 
-/// The user's consent, quoted, for the thread to settle itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SelfSettleGrant {
-    pub when: SelfSettleWhen,
-    pub consent_quote: String,
-    /// Unix seconds.
-    pub granted_at: u64,
-}
+    /// The user's consent, quoted, for the thread to settle itself.
+    pub struct SelfSettleGrant @eq {
+        when: SelfSettleWhen,
+        consent_quote: String,
+        /// Unix seconds.
+        granted_at: u64,
+    }
 
-/// The thread and idempotency key that started this thread through `start_thread`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StartedBy {
-    pub thread_id: String,
-    pub request_id: String,
-    /// The machine of the group `thread_id` is on, when it is not this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
-}
+    /// The thread and idempotency key that started this thread through `start_thread`.
+    pub struct StartedBy @eq {
+        thread_id: String,
+        request_id: String,
+        /// The machine of the group `thread_id` is on, when it is not this one.
+        ? machine: Option<String>,
+    }
 
-/// The thread on another machine of the group that started this one as its subagent. This
-/// thread is an ordinary root thread here; only its report goes back.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoteParent {
-    pub machine: String,
-    pub thread_id: String,
-    pub title: String,
-}
+    /// The thread on another machine of the group that started this one as its subagent. This
+    /// thread is an ordinary root thread here; only its report goes back.
+    pub struct RemoteParent @eq {
+        machine: String,
+        thread_id: String,
+        title: String,
+    }
 
-/// A thread this thread started on another machine of the group: a reference and its last
-/// known state, never its content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoteChild {
-    pub machine: String,
-    pub thread_id: String,
-    pub title: String,
-    pub request_id: String,
-    /// Started as a subagent, which owes a report.
-    pub subagent: bool,
-    pub state: RemoteChildState,
-    /// Unix seconds of the last change to `state`.
-    pub updated_at: u64,
-    /// What this machine still has to tell the other one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending: Option<RemoteChildOp>,
-    /// The id of the child's report the lead's harness took last, so the same report sent
-    /// again is known as taken.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub report_taken: Option<String>,
-    /// The other machine has not yet heard that `report_taken` was taken, and keeps the
-    /// report until it does.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub report_taken_unsent: bool,
-}
+    /// A thread this thread started on another machine of the group: a reference and its last
+    /// known state, never its content.
+    pub struct RemoteChild @eq {
+        machine: String,
+        thread_id: String,
+        title: String,
+        request_id: String,
+        /// Started as a subagent, which owes a report.
+        subagent: bool,
+        state: RemoteChildState,
+        /// Unix seconds of the last change to `state`.
+        updated_at: u64,
+        /// What this machine still has to tell the other one.
+        ? pending: Option<RemoteChildOp>,
+        /// The id of the child's report the lead's harness took last, so the same report sent
+        /// again is known as taken.
+        ? report_taken: Option<String>,
+        /// The other machine has not yet heard that `report_taken` was taken, and keeps the
+        /// report until it does.
+        ? report_taken_unsent: bool,
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RemoteChildState {
-    Running,
-    Reported,
-    Failed,
-    Cancelled,
-    /// Its lead settled it.
-    Settled,
-    /// The machine left the group.
-    MachineLeft,
-}
+    pub enum RemoteChildState @copy @eq @snake {
+        Running,
+        Reported,
+        Failed,
+        Cancelled,
+        /// Its lead settled it.
+        Settled,
+        /// The machine left the group.
+        MachineLeft,
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RemoteChildOp {
-    Interrupt,
-    Cancel,
-    Settle,
-}
+    pub enum RemoteChildOp @copy @eq @snake {
+        Interrupt,
+        Cancel,
+        Settle,
+    }
 
-/// A wake a thread on another machine of the group asked for on this thread's events, kept
-/// on this thread. It fires once, and its firing is kept until that machine has it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoteWatch {
-    pub id: String,
-    pub machine: String,
-    /// The watching thread, on `machine`.
-    pub thread_id: String,
-    pub events: BTreeSet<WatchEvent>,
-    /// The message its firing sends, until `machine` has it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fired: Option<String>,
-}
+    /// A wake a thread on another machine of the group asked for on this thread's events, kept
+    /// on this thread. It fires once, and its firing is kept until that machine has it.
+    pub struct RemoteWatch @eq {
+        id: String,
+        machine: String,
+        /// The watching thread, on `machine`.
+        thread_id: String,
+        events: BTreeSet<WatchEvent>,
+        /// The message its firing sends, until `machine` has it.
+        ? fired: Option<String>,
+    }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum WatchEvent {
-    Idle,
-    TurnCompleted,
-    NeedsInput,
-    NeedsApproval,
-    Settled,
-    PrChanged,
-}
+    pub enum WatchEvent @copy @eq @ord @hash @schema @snake {
+        Idle,
+        TurnCompleted,
+        NeedsInput,
+        NeedsApproval,
+        Settled,
+        PrChanged,
+    }
 
-/// A wake the caller asked for on other threads' events. Each thread in it wakes the caller
-/// once and then leaves it, so a watch nobody cancels cannot keep waking a thread for good.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ControlWatch {
-    pub id: String,
-    pub thread_ids: Vec<String>,
-    pub events: BTreeSet<WatchEvent>,
-    /// The space whose member's turn asked for it: what it wakes runs under
-    /// that space's policy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub space: Option<String>,
-    /// The machine of the group `thread_ids` are on, when it is not this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
+    /// A wake the caller asked for on other threads' events. Each thread in it wakes the caller
+    /// once and then leaves it, so a watch nobody cancels cannot keep waking a thread for good.
+    pub struct ControlWatch @eq {
+        id: String,
+        thread_ids: Vec<String>,
+        events: BTreeSet<WatchEvent>,
+        /// The space whose member's turn asked for it: what it wakes runs under
+        /// that space's policy.
+        ? space: Option<String>,
+        /// The machine of the group `thread_ids` are on, when it is not this one.
+        ? machine: Option<String>,
+    }
 }
 
 /// The semantic keys a [`ControlAction`] records, shared by the host that writes them and the
@@ -392,12 +347,13 @@ pub mod action {
     pub const CREATE_PROJECT: &str = "create_project";
 }
 
-/// One `tcode_control` write, as Settings → Control lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ControlActivityEntry {
-    pub target_thread_id: String,
-    pub target_title: String,
-    /// Unix milliseconds.
-    pub at: u64,
-    pub action: ControlAction,
+crate::serde_types! {
+    /// One `tcode_control` write, as Settings → Control lists it.
+    pub struct ControlActivityEntry @eq {
+        target_thread_id: String,
+        target_title: String,
+        /// Unix milliseconds.
+        at: u64,
+        action: ControlAction,
+    }
 }

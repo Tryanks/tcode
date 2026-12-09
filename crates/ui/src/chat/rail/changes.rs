@@ -1,21 +1,13 @@
-//! What the latest finished turn that changed files changed.
-
-use std::cell::{Cell, RefCell};
+use crate::ui_prelude::*;
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use agent::{ChangeCompleteness, FileChange};
-use gpui::{AnyElement, App, Context, SharedString, Window};
 
 use super::RailView;
 use crate::chat::components::changed_files::{ClickHandler, changed_file_rows};
 use crate::chat::model::ChangeTotals;
 
-/// How long the files of one turn take to cross-fade into a later turn's.
-const CHANGE: Duration = Duration::from_millis(200);
-
-/// The thread's latest finished turn that changed files, by its index among
-/// the turns held.
 fn latest(rail: &RailView, cx: &App) -> Option<usize> {
     rail.workspace_store
         .read(cx)
@@ -35,36 +27,24 @@ fn latest(rail: &RailView, cx: &App) -> Option<usize> {
         .flatten()
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     latest(rail, cx).is_some()
 }
 
-/// A turn's changes as the card last copied them, with the turn. The rail
-/// forgets it whenever the thread's entries change ([`forget`]).
 type HeldChanges = Rc<RefCell<Option<(usize, Rc<[FileChange]>)>>>;
 
-/// A turn's changed-line totals, with the turn; forgotten as
-/// [`HeldChanges`] is.
 type Totals = Rc<RefCell<Option<(usize, ChangeTotals)>>>;
 
 const HELD: &str = "rail-changes-held";
 const TOTALS: &str = "rail-changes-totals";
 
-/// Drop what the card copied and counted from the thread's entries, which
-/// have changed or are another thread's.
 pub(super) fn forget(rail: &RailView) {
     rail.motion.forget(HELD);
     rail.motion.forget(TOTALS);
 }
 
-/// The line the card's header shows beside its title: which turn it is and
-/// how long ago it finished, how many files it changed, whether that is all
-/// it changed, and how many lines it added and removed.
 pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     let turn = latest(rail, cx)?;
-    // Counting lines reads every diff, so it is done once per turn and set
-    // of diffs rather than every frame the header is drawn.
     let totals = rail.motion.keep::<Totals>(TOTALS);
     let store = rail.workspace_store.read(cx);
     let session = rail.session_id.as_deref();
@@ -93,24 +73,21 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
             cx,
         )
         .flatten()?;
-    let mut parts = vec![
-        crate::tr!(
-            "diff.turn",
-            count = store.absolute_turn_for(session, turn) + 1
-        )
-        .into_owned(),
-    ];
+    let mut parts = vec![tr_s!(
+        "diff.turn",
+        count = store.absolute_turn_for(session, turn) + 1
+    )];
     parts
         .extend(ended.map(|ms| {
             crate::time::humanize_ago(store.host_now_secs(cx).saturating_sub(ms / 1000))
         }));
     let mut files = match files {
-        1 => crate::tr!("diff.files_changed_one"),
-        count => crate::tr!("diff.files_changed", count = count),
+        1 => tr!("diff.files_changed_one"),
+        count => tr!("diff.files_changed", count = count),
     }
     .into_owned();
     if partial {
-        files = format!("{files} {}", crate::tr!("chat.changed_files_partial"));
+        files = format!("{files} {}", tr!("chat.changed_files_partial"));
     }
     parts.push(files);
     parts.push(format!("+{} −{}", sums.added, sums.deleted));
@@ -118,31 +95,21 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     Some(parts.join(" · ").into())
 }
 
-/// What the card shows below its header, laid out at the rail's width: the
-/// turn's changed files one row each, each opening its diff. A later turn's
-/// files cross-fade over an earlier one's; a card that leaves shows the turn
-/// it last showed.
 pub(super) fn body(
     rail: &RailView,
     window: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail
+    let turn = rail
         .motion
-        .keep::<Rc<Cell<Option<usize>>>>("rail-changes-turn");
-    if let Some(turn) = latest(rail, cx) {
-        last.set(Some(turn));
-    }
-    let turn = last.get()?;
+        .keep_last("rail-changes-turn", latest(rail, cx))?;
     let motion = rail.motion.scope("rail-changes");
     Some(
         rail.motion
-            .cross_fade("rail-changes", turn, CHANGE, window, cx, |&turn, _, cx| {
+            .cross_fade("rail-changes", turn, window, cx, |&turn, _, cx| {
                 let (changes, cwd) = {
                     let store = rail.workspace_store.read(cx);
                     let session = rail.session_id.as_deref();
-                    // The card is drawn every frame, so the turn's changes,
-                    // diffs and all, are copied out only when they change.
                     let held = rail.motion.keep::<HeldChanges>(HELD);
                     let changes = store
                         .with_entries_for(

@@ -1,6 +1,5 @@
 use tcode_protocol::{HostMessage, MAX_LINE_BYTES, QueryResponse, encode_line};
 
-/// Process-local capabilities and resource limits selected by the host adapter.
 #[derive(Clone, Copy, Debug)]
 pub struct AttachmentPolicy {
     pub read_budget: Option<u64>,
@@ -40,7 +39,6 @@ impl AttachmentPolicy {
         };
         let envelope = encode_line(&empty).unwrap().len();
         Self {
-            // Reserve the largest reply id and base64's four bytes per three.
             read_budget: Some((MAX_LINE_BYTES.saturating_sub(envelope) / 4 * 3) as u64),
             bulk_stream: true,
             transfers: Some(TransferLimits {
@@ -55,8 +53,6 @@ impl AttachmentPolicy {
         }
     }
 
-    /// The longest line this connection carries: a network connection closes
-    /// on a longer one; an in-process connection has no limit.
     pub fn line_limit(self) -> Option<usize> {
         match self.queue {
             QueuePolicy::Disconnect { max_line_bytes, .. } => Some(max_line_bytes),
@@ -72,13 +68,11 @@ impl AttachmentPolicy {
     }
 }
 
-/// Trusted ingress metadata is carried outside the serialized client message.
 pub struct AttachmentMessage {
     pub line: String,
     pub policy: AttachmentPolicy,
 }
 
-/// A process-local sender bound to its attachment's policy at construction.
 #[derive(Clone)]
 pub struct AttachmentSender {
     sender: async_channel::Sender<AttachmentMessage>,

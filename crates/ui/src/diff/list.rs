@@ -1,62 +1,33 @@
-//! The diff list both diff views draw: file headers, gaps, unified and split code rows and
-//! the line selection. A view supplies its files and the parts that differ through
-//! [`DiffListHost`]; the rows themselves are drawn here only.
-
-use crate::widgets::TooltipTrigger as _;
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
-/// How long a diff row takes to come in, or to fold away as it leaves.
-const ROWS_IN: std::time::Duration = std::time::Duration::from_millis(200);
-
-use crate::icon::{Icon, IconName};
 use crate::material;
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
 use crate::workspace_walk::relativize_to_workspace;
 use agent::FileChangeKind;
 use gpui::{
-    Action, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, canvas, div, list,
-    prelude::FluentBuilder as _, px,
+    ClipboardItem, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, StyledText, canvas, list,
 };
-use gpui_base::{InteractiveElementExt as _, StyledExt as _, h_flex, v_flex};
-use serde::Deserialize;
+use gpui_base::{InteractiveElementExt as _, StyledExt as _};
 use tcode_core::session::ReviewSide;
 
 use super::model::{ExpandDir, FileNotice, PairedRow, RenderedFile, display_columns};
 use super::parse::RowKind;
 use super::rows::{DisplayRow as DiffListItem, expand, project_file};
 use crate::motion::list_rows::{Arrival, Attach, Glide, ListRows, RowGlide, changes};
+crate::tr_scope!("diff.");
 
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
+crate::actions!(tcode_diff @copy => pub(crate) enum DiffSelectionMenu { CopyLines, AddComment });
 
-/// How long a surface drawn here takes to appear, and to leave.
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// A code row's context-menu action on the line selection.
-#[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_diff, no_json)]
-pub(crate) enum DiffSelectionMenu {
-    CopyLines,
-    AddComment,
-}
-
-/// How a file sits in the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum FileLayout {
     #[default]
     Rows,
-    /// Collapsed by the reader: the header alone.
     Header,
-    /// No rows to draw: the header and the view's notice.
     Notice,
 }
 
@@ -112,7 +83,6 @@ pub(crate) struct LineSelection {
     pub(crate) end_index: usize,
 }
 
-/// Rendered files laid out as list items for both the unified and the split view.
 pub(crate) struct DiffList {
     pub(crate) files: Vec<RenderedFile>,
     layouts: Vec<FileLayout>,
@@ -121,19 +91,13 @@ pub(crate) struct DiffList {
     width_candidates: Vec<String>,
     pub(crate) unified_list: ListState,
     pub(crate) split_list: ListState,
-    /// A scroll to a file on its way, in each list.
     unified_scroll: crate::motion::ListScroll,
     split_scroll: crate::motion::ListScroll,
-    /// Rows coming into and going out of each list.
     unified_motion: RowMotion,
     split_motion: RowMotion,
     pub(crate) selection: Option<LineSelection>,
-    /// Whether line numbers are being dragged over to select their lines, in
-    /// the split list or the unified one.
     line_drag: Option<bool>,
-    /// Scrolls the list while that drag is past its top or bottom.
     drag_scroll: gpui_base::AutoScroll,
-    /// The viewport that scrolls the rows sideways; a file header spans it and stays in it.
     horizontal: ScrollHandle,
     focus: FocusHandle,
 }
@@ -172,10 +136,6 @@ impl DiffList {
         self.relayout();
     }
 
-    /// Lays the files out again after the reader changed what they show (a
-    /// file collapsed or expanded, a gap expanded) or more files came: rows
-    /// that came in where the reader looks open their room, and rows that
-    /// went while in view fold away, on the next frame.
     pub(crate) fn relayout(&mut self) {
         let items = build_list_items_with(&self.files, &self.layouts);
         self.width_candidates = width_candidates(&self.files);
@@ -198,10 +158,6 @@ impl DiffList {
         self.remap_selection();
     }
 
-    /// Shows newer files in place of these with the reader kept on the same file and line.
-    /// Rows are identified by index, so an unchanged index can hold different text: unlike
-    /// [`Self::relayout`], no measured row is kept, and the gap expansions of the old text
-    /// are dropped.
     pub(crate) fn replace_files(&mut self, files: Vec<RenderedFile>) {
         let anchors = [
             row_anchor(&self.files, &self.unified_items, &self.unified_list),
@@ -285,7 +241,6 @@ impl DiffList {
         self.split_list.remeasure();
     }
 
-    /// Scrolls both lists so the file's header is at the top, gliding there.
     pub(crate) fn scroll_to_file(&self, file: usize, cx: &App) {
         for split in [false, true] {
             let items = if split {
@@ -302,7 +257,6 @@ impl DiffList {
         }
     }
 
-    /// Scrolls the unified or the split list so row `index` is at the top, gliding there.
     pub(crate) fn glide_to(&self, split: bool, index: usize, cx: &App) {
         let (list, scroll) = self.scrolled(split);
         scroll.scroll_to(
@@ -331,7 +285,6 @@ impl DiffList {
         }
     }
 
-    /// The file whose rows are at the top of the viewport.
     pub(crate) fn top_file(&self, split: bool) -> Option<usize> {
         let (items, state) = if split {
             (&self.split_items, &self.split_list)
@@ -374,10 +327,6 @@ impl DiffList {
         self.remeasure();
     }
 
-    /// One frame of a line drag held past the list's top or bottom: the
-    /// selection reaches the line at that edge as last laid out (rows
-    /// scrolled in this frame are not measured yet), and the list scrolls
-    /// `delta` on.
     fn drag_scroll_tick(&mut self, split: bool, delta: gpui::Pixels) {
         let Some(pointer) = self.drag_scroll.last_drag_position else {
             return;
@@ -389,8 +338,6 @@ impl DiffList {
         }
     }
 
-    /// The line on the selection's file and side in the row at `y`, clamped
-    /// into the list's viewport.
     fn selected_side_line_at(
         &self,
         split: bool,
@@ -435,7 +382,6 @@ impl DiffList {
         self.drag_scroll.stop();
     }
 
-    /// The selected rows' text, without diff markers, in file order.
     pub(crate) fn selected_lines(&self) -> String {
         let Some(selection) = &self.selection else {
             return String::new();
@@ -459,17 +405,14 @@ impl DiffList {
     }
 }
 
-/// What a gap row offers.
 pub(crate) enum GapState {
     Expandable,
     Loading,
-    /// Not expandable, with the reason as a tooltip when there is one.
     Fixed(Option<String>),
 }
 
 pub(crate) type FileMenu = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
-/// The parts of the list a diff view decides.
 pub(crate) trait DiffListHost: Sized + 'static {
     fn diff_list(&self) -> Option<&DiffList>;
     fn diff_list_mut(&mut self) -> Option<&mut DiffList>;
@@ -489,7 +432,6 @@ pub(crate) trait DiffListHost: Sized + 'static {
             GapState::Fixed(None)
         }
     }
-    /// The header's path; by default the rendered path.
     fn header_title(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
         let path = self
             .diff_list()
@@ -497,12 +439,11 @@ pub(crate) trait DiffListHost: Sized + 'static {
             .map(|file| file.path.clone())
             .unwrap_or_default();
         div()
-            .min_w_0()
-            .overflow_hidden()
+            .clip_min()
             .text_body(false, cx)
             .font_medium()
-            .text_color(cx.theme().foreground)
-            .child(crate::widgets::fade_text(path))
+            .fg(cx)
+            .child(fade_text(path))
             .into_any_element()
     }
     fn header_leading(&self, _file: usize, _cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -514,9 +455,7 @@ pub(crate) trait DiffListHost: Sized + 'static {
     fn header_trailing(&self, _file: usize, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
     }
-    /// A click on the header's empty area.
     fn header_clicked(&mut self, _file: usize, _cx: &mut Context<Self>) {}
-    /// Rows drawn under the code row ending on these lines.
     fn row_extras(
         &self,
         _file: usize,
@@ -532,22 +471,17 @@ pub(crate) trait DiffListHost: Sized + 'static {
             .and_then(|list| list.files.get(file))
             .and_then(|file| file.notice);
         let message = match notice {
-            Some(FileNotice::Binary) => crate::tr!("diff.binary"),
-            Some(FileNotice::Empty) => crate::tr!("diff.empty_file"),
-            _ => crate::tr!("diff.no_text"),
+            Some(FileNotice::Binary) => t!("binary"),
+            Some(FileNotice::Empty) => t!("empty_file"),
+            _ => t!("no_text"),
         };
         render_notice(message.into_owned(), cx).into_any_element()
     }
-    /// Whether the selection menu offers a comment on the selected lines, enabled or not, and
-    /// under what label.
     fn review_comment_menu(&self, _cx: &App) -> Option<(bool, gpui::SharedString)> {
         None
     }
 }
 
-/// The row under the last selected line that starts a comment on the selection; the Diff tab's
-/// comment for the agent and Files' review comment are both started from it. `disabled` names
-/// why it cannot be started now.
 pub(crate) fn selection_row(
     id: &'static str,
     label: gpui::SharedString,
@@ -561,8 +495,7 @@ pub(crate) fn selection_row(
         .font_family(cx.theme().font_family.clone())
         .child(
             Button::new(id)
-                .ghost()
-                .small()
+                .ghost_sm()
                 .label(label)
                 .disabled(disabled.is_some())
                 .when_some(disabled, |button, reason| button.tooltip(reason))
@@ -571,7 +504,6 @@ pub(crate) fn selection_row(
         .into_any_element()
 }
 
-/// The scrolling list of files, horizontally scrollable when lines do not wrap.
 pub(crate) fn render_list<H: DiffListHost>(
     host: &H,
     id: &'static str,
@@ -580,32 +512,21 @@ pub(crate) fn render_list<H: DiffListHost>(
     window: &mut Window,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    // The unified and the split list each keep their layer (and their own
-    // list), so switching the layout cross-fades one into the other; the
-    // list left takes no keyboard or scroll while it fades.
-    let fade = crate::motion::CrossFade::new(
-        gpui::SharedString::from(format!("{id}-layout")),
-        usize::from(split),
-        2,
-        CHANGE,
-        window,
-        cx,
-    );
-    let layers: Vec<(usize, AnyElement)> = [false, true]
-        .into_iter()
-        .filter(|shown| fade.shows(usize::from(*shown)))
-        .map(|shown| {
-            let list = render_layout(host, id, shown, wrap, shown != split, window, cx);
-            (
-                usize::from(shown),
-                v_flex().size_full().child(list).into_any_element(),
-            )
-        })
-        .collect();
-    fade.fill()
-        .render(layers)
-        .flex_1()
-        .min_h_0()
+    crate::motion::CrossFade::binary(ss!("{id}-layout"), split, window, cx)
+        .fill()
+        .render_pair(
+            window,
+            cx,
+            |window, cx| {
+                let list = render_layout(host, id, false, wrap, split, window, cx);
+                v_flex().size_full().child(list).into_any_element()
+            },
+            |window, cx| {
+                let list = render_layout(host, id, true, wrap, !split, window, cx);
+                v_flex().size_full().child(list).into_any_element()
+            },
+        )
+        .grow_min_h()
         .w_full()
         .into_any_element()
 }
@@ -620,7 +541,7 @@ fn render_layout<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let Some(diff) = host.diff_list() else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let (list_state, scroll) = diff.scrolled(split);
     let list_state = list_state.clone();
@@ -635,83 +556,62 @@ fn render_layout<H: DiffListHost>(
     let shown = (horizontal.bounds().size.width, horizontal.offset().x);
     let entity = cx.entity();
     let drag_host = entity.clone();
-    // Base's VirtualList requires known item sizes; wrapping and review annotations
-    // have dynamic heights, as in GPUI Kit's diff, so GPUI's measured list owns them.
-    // A resize of the viewport puts every row at its new height at once.
     let scope = u64::from(f32::from(shown.0).to_bits());
     let mut rows = list(list_state.clone(), move |index, window, cx| {
         entity.update(cx, |host, cx| {
             render_item(host, index, split, wrap, scope, window, cx)
         })
     })
-    .flex_1()
-    .min_h_0()
+    .grow_min_h()
     .h_full();
     if wrap {
         rows = rows.w_full();
     } else {
         rows = rows.min_w(content_width);
     }
-    // Do not let this horizontal overflow container translate ordinary
-    // vertical wheel input into horizontal movement. The event can then
-    // bubble to the List's vertical scroll handler; explicit horizontal
-    // wheel/trackpad deltas (or Shift-wheel) still scroll this viewport.
-    let viewport = div()
-        .id(id)
-        .text_size(cx.theme().tokens.typography.mono_md.size)
-        .font_family(cx.theme().mono_font_family.clone())
-        .debug_selector(move || id.into())
-        .key_context("TcodeDiff")
-        .when(!leaving, |list| list.track_focus(&diff.focus))
-        .on_action(cx.listener(|host, _: &gpui_base::input::Copy, _, cx| {
-            if let Some(list) = host.diff_list()
-                && list.selection.is_some()
-            {
-                cx.write_to_clipboard(ClipboardItem::new_string(list.selected_lines()));
-            } else {
-                cx.propagate();
-            }
-        }))
-        .flex_1()
-        .min_h_0()
-        .overflow_x_scroll()
-        .when(!leaving, |list| list.track_scroll(&diff.horizontal))
-        .lock_scroll_axis()
-        .child(crate::scroll::page_viewport(
-            "diff-body-bounce",
-            &list_state,
-            rows,
-        ))
-        // Draws again once the viewport's width or offset settles elsewhere than the headers
-        // were placed for.
-        .child(
-            canvas(
-                move |_, window, _| {
-                    if (horizontal.bounds().size.width, horizontal.offset().x) != shown {
-                        window.request_animation_frame();
-                    }
-                },
-                move |_, _, window, _| listen_for_line_drag(drag_host, split, window),
-            )
-            .absolute()
-            .inset_0(),
-        );
+    let viewport = kids!(
+        div()
+            .id(id)
+            .text_size(cx.theme().tokens.typography.mono_md.size)
+            .mono(cx)
+            .dbg(id)
+            .key_context("TcodeDiff")
+            .when(!leaving, |list| list.track_focus(&diff.focus))
+            .on_action(cx.listener(|host, _: &gpui_base::input::Copy, _, cx| {
+                if let Some(list) = host.diff_list()
+                    && list.selection.is_some()
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(list.selected_lines()));
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .grow_min_h()
+            .overflow_x_scroll()
+            .when(!leaving, |list| list.track_scroll(&diff.horizontal))
+            .lock_scroll_axis(),
+        crate::scroll::page_viewport("diff-body-bounce", &list_state, rows,),
+        canvas(
+            move |_, window, _| {
+                if (horizontal.bounds().size.width, horizontal.offset().x) != shown {
+                    window.request_animation_frame();
+                }
+            },
+            move |_, _, window, _| listen_for_line_drag(drag_host, split, window),
+        )
+        .fill_abs()
+    );
     crate::scroll::report_room(&diff.horizontal, viewport).into_any_element()
 }
 
-/// A drag from a line number selects down to the line level with the pointer
-/// wherever it is, scrolls the list while held past its top or bottom, inside
-/// the window or not, and ends wherever the button comes up. An element's own
-/// listeners would hear the pointer only while it is over that element.
 fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &mut Window) {
     let dragging = move |host: &Entity<H>, cx: &App| {
         host.read(cx)
             .diff_list()
             .is_some_and(|list| list.line_drag == Some(split))
     };
-    window.on_mouse_event({
-        let host = host.clone();
-        move |event: &MouseMoveEvent, phase, _, cx| {
+    window.on_mouse_event(
+        clone_move!(host => move |event: &MouseMoveEvent, phase, _, cx| {
             if !phase.capture() || !dragging(&host, cx) {
                 return;
             }
@@ -744,8 +644,8 @@ fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &
                         }
                     });
             });
-        }
-    });
+        }),
+    );
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase.capture() && event.button == MouseButton::Left && dragging(&host, cx) {
             host.update(cx, |host, _| {
@@ -757,10 +657,8 @@ fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &
     });
 }
 
-/// The row at the top of a list, by what it shows rather than by its index.
 struct RowAnchor {
     path: String,
-    /// The code row's old and new line; none for a file's header.
     lines: Option<(Option<u32>, Option<u32>)>,
     offset: gpui::Pixels,
     item_ix: usize,
@@ -788,7 +686,6 @@ fn row_anchor(
     let (lines, offset) = match item {
         DiffListItem::Header(_) => (None, top.offset_in_item),
         DiffListItem::Code { .. } => (code_lines(file, item), top.offset_in_item),
-        // A hunk, gap or notice row is re-found by the first line under it.
         _ => (
             items[top.item_ix..]
                 .iter()
@@ -828,7 +725,6 @@ impl RowAnchor {
         let Some((old, new)) = self.lines else {
             return at(header, self.offset);
         };
-        // Compare on the side the anchor has: the new line, or the old one for a removed line.
         let key = |lines: (Option<u32>, Option<u32>)| if new.is_some() { lines.1 } else { lines.0 };
         let Some(wanted) = new.or(old) else {
             return at(header, px(0.));
@@ -858,7 +754,6 @@ pub(crate) fn reconcile_rows<T: PartialEq>(state: &ListState, old: &[T], new: &[
     if prefix == old.len() && prefix == new.len() {
         state.remeasure_items(0..new.len());
     } else {
-        // Splicing only the changed interval retains measured rows and their exact scroll offset.
         state.splice(prefix..old.len() - suffix, new.len() - prefix - suffix);
     }
 }
@@ -935,7 +830,7 @@ fn render_item<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let Some(diff) = host.diff_list() else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let items = if split {
         &diff.split_items
@@ -943,14 +838,11 @@ fn render_item<H: DiffListHost>(
         &diff.unified_items
     };
     let Some(item) = items.get(index) else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let motion = diff.motion(split);
     let key = motion.keys.get(index).copied().unwrap_or_default();
     let (content, extras) = render_row(host, item, split, wrap, Some((key, scope)), cx);
-    // The lines wrapping or unwrapping, and something coming under a line
-    // or going, change the row's height; it glides to the new one. At rest
-    // it is laid out as itself, so a list of rows at rest costs what it did.
     let around = motion.rows.borrow().around(key, cx);
     around.draw(
         "diff-row",
@@ -964,10 +856,6 @@ fn render_item<H: DiffListHost>(
     )
 }
 
-/// One row of the list as `item` describes it, and whether something is
-/// drawn under its line. `glide` names the row (its key, and the viewport's
-/// scope) when what is under a line (comments, editors) glides to each new
-/// height it takes.
 fn render_row<H: DiffListHost>(
     host: &H,
     item: &DiffListItem,
@@ -977,7 +865,7 @@ fn render_row<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> (AnyElement, bool) {
     let Some(diff) = host.diff_list() else {
-        return (div().into_any_element(), false);
+        return (crate::empty(), false);
     };
     let row = match item {
         DiffListItem::Header(file) => render_file_header(host, *file, cx),
@@ -1033,9 +921,6 @@ fn render_row<H: DiffListHost>(
             if extras.is_empty() {
                 return (rendered, false);
             }
-            // What is under a line changes height on its own (an editor in
-            // place of a button, a card's text): measured apart from the
-            // list, only while there is something there, it glides.
             let extras = v_flex().w_full().children(extras);
             let extras = match glide {
                 Some((key, scope)) => {
@@ -1045,11 +930,7 @@ fn render_row<H: DiffListHost>(
                 None => extras.into_any_element(),
             };
             return (
-                v_flex()
-                    .w_full()
-                    .child(rendered)
-                    .child(extras)
-                    .into_any_element(),
+                kids!(v_flex().w_full(), rendered, extras).into_any_element(),
                 true,
             );
         }
@@ -1057,15 +938,9 @@ fn render_row<H: DiffListHost>(
     (row, false)
 }
 
-/// The rows of one of the list's views coming and going, by row key.
-///
-/// A row is known by what it shows, not its index: a file's header by its
-/// path, a code row by its lines, a gap by the gap it was cut from, so a
-/// relayout that shifts the rows still knows which came and which went.
 struct RowMotion {
     keys: Vec<u64>,
     rows: std::cell::RefCell<ListRows<(), DiffListItem>>,
-    /// What the last relayout brought and took, for the next frame to stamp.
     pending: std::cell::RefCell<Option<Pending>>,
 }
 
@@ -1073,14 +948,11 @@ impl RowMotion {
     fn new(files: &[RenderedFile], items: &[DiffListItem]) -> Self {
         Self {
             keys: row_keys(files, items, &[], &[]),
-            rows: std::cell::RefCell::new(ListRows::over(ROWS_IN)),
+            rows: std::cell::RefCell::new(ListRows::over(STEP)),
             pending: Default::default(),
         }
     }
 
-    /// The rows are about to be `new` in place of `old`, which `list` still
-    /// lays out: note the rows that come in where the reader looks and those
-    /// that go while in view.
     fn change(
         &mut self,
         files: &[RenderedFile],
@@ -1096,8 +968,6 @@ impl RowMotion {
                 bounds.top() < viewport.bottom() && bounds.bottom() >= viewport.top()
             })
         };
-        // As many arrivals as the view showed rows, from the top of the view:
-        // past them a file that opens is in place at once, out of view.
         let shown = (top.item_ix..old.len())
             .take_while(|index| in_view(*index))
             .count();
@@ -1118,8 +988,6 @@ impl RowMotion {
         self.keys = keys;
     }
 
-    /// Stamps what the last relayout brought and took, now; and lets go of
-    /// what has come in and gone.
     fn stamp(&self, list: &ListState, window: &mut Window, cx: &App) {
         let now = cx.background_executor().now();
         if let Some((arrived, left)) = self.pending.borrow_mut().take()
@@ -1139,11 +1007,8 @@ impl RowMotion {
     }
 }
 
-/// What a relayout brought (by key) and took (by key, with what it was and
-/// the row it folds against).
 type Pending = (Vec<u64>, Vec<(u64, DiffListItem, Attach)>);
 
-/// The keys of `items`; a gap cut from one of `old`'s gaps keeps its key.
 fn row_keys(
     files: &[RenderedFile],
     items: &[DiffListItem],
@@ -1184,10 +1049,7 @@ fn row_keys(
 }
 
 fn row_key(name: impl std::hash::Hash) -> u64 {
-    use std::hash::Hasher as _;
-    let mut hasher = std::hash::DefaultHasher::new();
-    name.hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&name)
 }
 
 pub(crate) fn kind_rail(kind: FileChangeKind, cx: &App) -> Option<Hsla> {
@@ -1205,15 +1067,15 @@ fn render_file_header<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let Some(file) = host.diff_list().and_then(|list| list.files.get(file_index)) else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let (kind, added, removed) = (file.kind, file.added, file.removed);
     let muted = cx.theme().muted_foreground;
     let kind_label = match kind {
-        FileChangeKind::Create => Some((crate::tr!("diff.created"), cx.theme().success_foreground)),
-        FileChangeKind::Delete => Some((crate::tr!("diff.deleted"), cx.theme().danger_foreground)),
-        FileChangeKind::Rename => Some((crate::tr!("diff.renamed"), cx.theme().info_foreground)),
-        FileChangeKind::Changed => Some((crate::tr!("diff.changed"), muted)),
+        FileChangeKind::Create => Some((t!("created"), cx.theme().success_foreground)),
+        FileChangeKind::Delete => Some((t!("deleted"), cx.theme().danger_foreground)),
+        FileChangeKind::Rename => Some((t!("renamed"), cx.theme().info_foreground)),
+        FileChangeKind::Changed => Some((t!("changed"), muted)),
         FileChangeKind::Modify => None,
     };
     let (viewport_width, scrolled) = host.diff_list().map_or((px(0.), px(0.)), |list| {
@@ -1223,68 +1085,55 @@ fn render_file_header<H: DiffListHost>(
         )
     });
     let menu = host.file_menu(file_index, cx);
-    let header = material::card_secondary(cx)
-        .flex_row()
-        .id(("diff-file-header", file_index))
-        // A header spans what the list shows and moves with it, not with its lines, so the path,
-        // the counts and the menu stay in view however far a long line reaches.
-        .map(|header| {
-            if viewport_width > px(0.) {
-                header.w(viewport_width).ml(scrolled)
-            } else {
-                header.min_w_full()
-            }
-        })
-        .items_center()
-        .relative()
-        // The change kind's accent rail; no owner draws an accent edge on a card.
-        .when_some(kind_rail(kind, cx), |this, color| {
-            this.child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(2.))
-                    .rounded_full()
-                    .bg(color),
-            )
-        })
-        .font_family(cx.theme().font_family.clone())
-        .children(host.header_leading(file_index, cx))
-        .child(Icon::new(IconName::File).text_color(muted))
-        .child(host.header_title(file_index, cx))
+    let header = kids!(
+        kids!(
+            material::card_secondary(cx)
+                .flex_row()
+                .id(("diff-file-header", file_index))
+                .map(|header| {
+                    if viewport_width > px(0.) {
+                        header.w(viewport_width).ml(scrolled)
+                    } else {
+                        header.min_w_full()
+                    }
+                })
+                .items_center()
+                .relative()
+                .when_some(kind_rail(kind, cx), |this, color| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(6.))
+                            .bottom(px(6.))
+                            .w(px(2.))
+                            .rounded_full()
+                            .bg(color),
+                    )
+                })
+                .font_family(cx.theme().font_family.clone()),
+            ..host.header_leading(file_index, cx),
+            Icon::new(IconName::File).text_color(muted),
+            host.header_title(file_index, cx)
+        )
         .when_some(kind_label, |this, (label, foreground)| {
             this.child(
                 div()
                     .flex_none()
                     .text_secondary(false, cx)
                     .text_color(foreground)
-                    .child(crate::widgets::fade_text(label)),
+                    .child(fade_text(label)),
             )
         })
         .children(host.header_note(file_index, cx))
-        .child(div().flex_1())
-        .children(added.zip(removed).map(|(added, removed)| {
-            h_flex()
-                .flex_none()
-                .gap_2()
-                .text_meta_mono(false, cx)
-                .child(
-                    div()
-                        .text_color(cx.theme().success)
-                        .child(format!("+{added}")),
-                )
-                .child(
-                    div()
-                        .text_color(cx.theme().danger)
-                        .child(format!("-{removed}")),
-                )
-        }))
-        .children(host.header_trailing(file_index, cx))
-        .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
-        .context_menu(move |popup, window, cx| (menu)(popup, window, cx));
-    // A list item is laid out as its own root, so the header's offset is a margin inside it.
+        .spacer(),
+        ..added
+            .zip(removed)
+            .map(|(added, removed)| super::line_stats(added, removed, false, false, cx)),
+        ..host.header_trailing(file_index, cx)
+    )
+    .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
+    .context_menu(move |popup, window, cx| (menu)(popup, window, cx));
     div().min_w_full().child(header).into_any_element()
 }
 
@@ -1298,31 +1147,23 @@ fn render_gap<H: DiffListHost>(
 ) -> AnyElement {
     let row = h_flex()
         .min_w_full()
-        // A fold row is as tall as its small expand controls; no row owner
-        // is this dense.
         .h(px(24.))
         .px_3()
         .items_center()
         .bg(cx.theme().muted)
         .text_secondary(false, cx)
         .font_family(cx.theme().font_family.clone());
-    let label = crate::tr!("diff.unmodified_lines", count = count);
+    let label = t!("unmodified_lines", count = count);
     match host.gap_state(file_index, expandable) {
         GapState::Expandable => {}
         GapState::Loading => {
-            // The Loading line fades in where the expand controls were clicked.
-            let id = gpui::SharedString::from(format!(
-                "diff-gap-loading-{file_index}-{}",
-                new_lines.start
-            ));
+            let id = ss!("diff-gap-loading-{file_index}-{}", new_lines.start);
             return row
                 .child(crate::motion::Sampled::new(move |window, cx| {
-                    let shown = crate::motion::appear(id, true, APPEAR, window, cx).progress;
+                    let shown = crate::motion::appear(id, true, window, cx).progress;
                     div()
                         .opacity(shown)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "pull_requests.files.loading_lines"
-                        )))
+                        .child(fade_text(tr!("pull_requests.files.loading_lines")))
                         .into_any_element()
                 }))
                 .into_any_element();
@@ -1333,12 +1174,8 @@ fn render_gap<H: DiffListHost>(
                 .child(
                     div()
                         .id(("diff-gap-fixed", file_index * 100_000 + start as usize))
-                        .child(crate::widgets::fade_text(label))
-                        .when_some(reason, |this, reason| {
-                            this.with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(reason.clone())
-                            })
-                        }),
+                        .child(fade_text(label))
+                        .when_some(reason, |this, reason| this.with_text_tooltip(reason)),
                 )
                 .into_any_element();
         }
@@ -1346,53 +1183,43 @@ fn render_gap<H: DiffListHost>(
     let start = new_lines.start;
     let up_lines = new_lines.clone();
     let all_lines = new_lines.clone();
-    row.gap_1()
-        .child(
-            Button::new(format!("diff-gap-up-{file_index}-{start}"))
-                .ghost()
-                .small()
-                .compact()
-                .icon(IconName::ChevronUp)
-                .tooltip(crate::tr!("diff.expand_gap_up"))
-                .on_click(cx.listener(move |host, _, _, cx| {
-                    host.expand_gap(file_index, up_lines.clone(), ExpandDir::Up, cx);
-                })),
-        )
-        .child(
-            Button::new(format!("diff-gap-all-{file_index}-{start}"))
-                .ghost()
-                .small()
-                .compact()
-                .label(label)
-                .tooltip(crate::tr!("diff.expand_gap_all"))
-                .on_click(cx.listener(move |host, _, _, cx| {
-                    host.expand_gap(file_index, all_lines.clone(), ExpandDir::All, cx);
-                })),
-        )
-        .child(
-            Button::new(format!("diff-gap-down-{file_index}-{start}"))
-                .ghost()
-                .small()
-                .compact()
-                .icon(IconName::ChevronDown)
-                .tooltip(crate::tr!("diff.expand_gap_down"))
-                .on_click(cx.listener(move |host, _, _, cx| {
-                    host.expand_gap(file_index, new_lines.clone(), ExpandDir::Down, cx);
-                })),
-        )
-        .into_any_element()
+    kids!(
+        row.gap_1(),
+        Button::new(format!("diff-gap-up-{file_index}-{start}"))
+            .ghost_sm_compact()
+            .icon(IconName::ChevronUp)
+            .tooltip(t!("expand_gap_up"))
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.expand_gap(file_index, up_lines.clone(), ExpandDir::Up, cx);
+            })),
+        Button::new(format!("diff-gap-all-{file_index}-{start}"))
+            .ghost_sm_compact()
+            .label(label)
+            .tooltip(t!("expand_gap_all"))
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.expand_gap(file_index, all_lines.clone(), ExpandDir::All, cx);
+            })),
+        Button::new(format!("diff-gap-down-{file_index}-{start}"))
+            .ghost_sm_compact()
+            .icon(IconName::ChevronDown)
+            .tooltip(t!("expand_gap_down"))
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.expand_gap(file_index, new_lines.clone(), ExpandDir::Down, cx);
+            }))
+    )
+    .into_any_element()
 }
 
-/// A notice is prose, not code: it wraps inside the panel instead of running off the right
-/// edge with the sentence cut in half.
 pub(crate) fn render_notice(message: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
-    material::notice(cx.theme().warning, cx)
-        .items_start()
-        .text_token(&cx.theme().tokens.typography.xs)
-        .text_color(cx.theme().warning_foreground)
-        .font_family(cx.theme().font_family.clone())
-        .child(div().flex_none().child(Icon::new(IconName::TriangleAlert)))
-        .child(div().flex_1().min_w_0().child(message.into()))
+    kids!(
+        material::notice(cx.theme().warning, cx)
+            .items_start()
+            .text_xs_tok(cx)
+            .text_color(cx.theme().warning_foreground)
+            .font_family(cx.theme().font_family.clone()),
+        div().flex_none().child(Icon::new(IconName::TriangleAlert)),
+        div().grow_min().child(message.into())
+    )
 }
 
 fn render_split_row<H: DiffListHost>(
@@ -1408,7 +1235,7 @@ fn render_split_row<H: DiffListHost>(
         .is_some_and(|(left, right)| file.all_rows[left].text == file.all_rows[right].text);
     let cell = |row_index: Option<usize>, side: ReviewSide, cx: &mut Context<H>| {
         let Some(index) = row_index else {
-            return div().flex_1().min_w_0().min_h(px(18.)).into_any_element();
+            return div().grow_min().min_h(px(18.)).into_any_element();
         };
         render_code_row(
             host,
@@ -1424,13 +1251,13 @@ fn render_split_row<H: DiffListHost>(
             cx,
         )
     };
-    h_flex()
-        .w_full()
-        .items_stretch()
-        .child(cell(pair.left, ReviewSide::Old, cx))
-        .child(div().w_px().bg(cx.theme().border.opacity(0.)))
-        .child(cell(pair.right, ReviewSide::New, cx))
-        .into_any_element()
+    kids!(
+        h_flex().w_full().items_stretch(),
+        cell(pair.left, ReviewSide::Old, cx),
+        div().w_px().bg(cx.theme().border.opacity(0.)),
+        cell(pair.right, ReviewSide::New, cx)
+    )
+    .into_any_element()
 }
 
 fn render_code_row<H: DiffListHost>(
@@ -1467,15 +1294,16 @@ fn render_code_row<H: DiffListHost>(
             ReviewSide::New => "new",
         };
         div()
-            .debug_selector(move || format!("diff-line-{side_name}-{path}-{}", line.unwrap_or(0)))
+            .dbg(format!(
+                "diff-line-{side_name}-{path}-{}",
+                line.unwrap_or(0)
+            ))
             .flex_none()
             .w(px(if split { 42. } else { 44. }))
             .px_1()
             .text_right()
-            // A five-digit line number overflows the split gutter at `xs`, so
-            // the gutter keeps the denser size.
             .text_size(px(11.))
-            .text_color(cx.theme().muted_foreground)
+            .muted_fg(cx)
             .child(line.map(|value| value.to_string()).unwrap_or_default())
             .cursor_pointer()
             .when_some(line, |gutter, line| {
@@ -1501,7 +1329,7 @@ fn render_code_row<H: DiffListHost>(
     let code = div()
         .flex_1()
         .px_2()
-        .text_color(cx.theme().foreground)
+        .fg(cx)
         .child(StyledText::new(text.clone()).with_highlights(runs.iter().cloned()))
         .when(split || wrap, |code| code.min_w_0())
         .when(!wrap, |code| code.whitespace_nowrap());
@@ -1510,14 +1338,15 @@ fn render_code_row<H: DiffListHost>(
         .items_start()
         .when_some(bg, |cell, color| cell.bg(color));
     if let Some(side) = split_side {
-        cell = cell.flex_1().min_w_0().child(gutter(side, cx));
+        cell = cell.grow_min().child(gutter(side, cx));
     } else {
-        cell = cell
-            .w_full()
-            .border_l_2()
-            .border_color(accent.unwrap_or(gpui::transparent_black()))
-            .child(gutter(ReviewSide::Old, cx))
-            .child(gutter(ReviewSide::New, cx));
+        cell = kids!(
+            cell.w_full()
+                .border_l_2()
+                .border_color(accent.unwrap_or(gpui::transparent_black())),
+            gutter(ReviewSide::Old, cx),
+            gutter(ReviewSide::New, cx)
+        );
     }
     let copy_side = split_side.unwrap_or(if row.kind == RowKind::Removed {
         ReviewSide::Old
@@ -1533,13 +1362,10 @@ fn render_code_row<H: DiffListHost>(
     cell.child(code)
         .context_menu(move |menu, _, _| {
             let menu = menu
-                .menu(
-                    crate::tr!("diff.copy_line").into_owned(),
-                    Box::new(CopyText(line.clone())),
-                )
+                .menu(ts!("copy_line"), CopyText(line.clone()))
                 .menu_with_enable(
-                    crate::tr!("diff.copy_selected_lines").into_owned(),
-                    Box::new(DiffSelectionMenu::CopyLines),
+                    ts!("copy_selected_lines"),
+                    DiffSelectionMenu::CopyLines,
                     selected_here,
                 );
             let Some((enabled, label)) = review_comment.clone() else {
@@ -1547,7 +1373,7 @@ fn render_code_row<H: DiffListHost>(
             };
             menu.separator().menu_with_enable(
                 label,
-                Box::new(DiffSelectionMenu::AddComment),
+                DiffSelectionMenu::AddComment,
                 selected_here && enabled,
             )
         })
@@ -1614,8 +1440,6 @@ mod tests {
         }
     }
 
-    /// Changed files, unified, with a card under the second line of the
-    /// file `card` names.
     struct Reviewed {
         list: DiffList,
         card: Option<usize>,
@@ -1679,8 +1503,6 @@ mod tests {
         )
     }
 
-    /// The row at the top of the view stays where the reader has it while a
-    /// row above the view or below it in the view glides to a new height.
     #[gpui::test]
     fn the_row_the_reader_is_at_stays_put_when_a_card_opens_above_or_below(
         cx: &mut TestAppContext,

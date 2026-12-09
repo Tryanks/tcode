@@ -1,14 +1,3 @@
-//! The ACP agent registry (the marketplace's data layer).
-//!
-//! The official index lives at `cdn.agentclientprotocol.com` and lists every
-//! agent that speaks the Agent Client Protocol, with a launch recipe per
-//! platform. We mirror zed: fetch it, cache it in the app data dir with a
-//! one-hour TTL, and fall back to the cache (however stale) when offline.
-//!
-//! ACP entries for CLIs tcode already drives natively are never surfaced. The
-//! filter is [`agent::HIDDEN_ACP_AGENT_IDS`] and it is enforced in
-//! [`visible_agents`].
-
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -20,16 +9,12 @@ use serde::{Deserialize, Serialize};
 
 pub use tcode_core::acp::InstalledAcpAgent as InstalledAgent;
 
-/// The official index (the same URL zed fetches).
 pub const REGISTRY_URL: &str =
     "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
-/// How long a cached index stays fresh.
 pub const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 
-/// Where downloaded agents are installed, under the app data dir.
 const INSTALL_DIR: &str = "acp-agents";
-
 const CACHE_FILE: &str = "acp-registry.json";
 
 #[derive(Debug)]
@@ -38,7 +23,6 @@ pub enum RegistryError {
     Parse(String),
     Install(String),
     Io(std::io::Error),
-    /// The user stopped the install.
     Cancelled,
 }
 
@@ -83,27 +67,22 @@ pub struct RegistryAgent {
     pub version: String,
     #[serde(default)]
     pub description: String,
-    /// Icon URL (an SVG on the same CDN).
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
     pub distribution: Distribution,
 }
 
-/// The launch recipes an agent publishes. `uvx` exists in the index but we (like
-/// zed) do not run Python agents, so it is not deserialized.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Distribution {
     #[serde(default)]
     pub npx: Option<NpxDistribution>,
-    /// Keyed by `{darwin,linux,windows}-{aarch64,x86_64}`.
     #[serde(default)]
     pub binary: BTreeMap<String, BinaryDistribution>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NpxDistribution {
-    /// `name@version`, passed to `npm exec`.
     pub package: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -113,9 +92,7 @@ pub struct NpxDistribution {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BinaryDistribution {
-    /// Download URL: a `.tar.gz` / `.zip`, or a bare executable.
     pub archive: String,
-    /// The command inside the extracted tree (`./bin/agent`), or `node`.
     pub cmd: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -123,15 +100,12 @@ pub struct BinaryDistribution {
     pub env: BTreeMap<String, String>,
 }
 
-/// The cache envelope: the index plus when we fetched it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedRegistry {
     fetched_at: u64,
     registry: Registry,
 }
 
-/// The agents the marketplace may show: everything except adapters over our own
-/// native CLIs.
 pub fn visible_agents(registry: &Registry) -> Vec<&RegistryAgent> {
     registry
         .agents
@@ -140,30 +114,22 @@ pub fn visible_agents(registry: &Registry) -> Vec<&RegistryAgent> {
         .collect()
 }
 
-/// The registry's platform key for the host we are running on.
 pub fn platform_key() -> String {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
         "windows" => "windows",
         other => other,
     };
-    // `x86_64` / `aarch64` are already the registry's own spellings.
     let arch = std::env::consts::ARCH;
     format!("{os}-{arch}")
 }
 
-/// How an agent will be launched on this platform once installed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Recipe {
-    /// No install step: npm resolves the package at launch.
     Npx(NpxDistribution),
-    /// Needs a download + extract first (see [`install`]).
     Binary(BinaryDistribution),
 }
 
-/// Resolve the recipe for `platform`. A binary distribution wins whenever this
-/// platform has one (native start-up beats an `npm exec` round-trip); npx is the
-/// fallback. `None` = this agent cannot run here.
 pub fn resolve_recipe(agent: &RegistryAgent, platform: &str) -> Option<Recipe> {
     if let Some(binary) = agent.distribution.binary.get(platform) {
         return Some(Recipe::Binary(binary.clone()));
@@ -181,30 +147,20 @@ fn cache_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CACHE_FILE)
 }
 
-/// The cached index, whatever its age (`None` when there is no readable cache).
+fn read_cache(data_dir: &Path) -> Option<CachedRegistry> {
+    crate::fs_tree::read_json(&cache_path(data_dir)).ok()
+}
+
 pub fn cached(data_dir: &Path) -> Option<Registry> {
-    let bytes = std::fs::read(cache_path(data_dir)).ok()?;
-    serde_json::from_slice::<CachedRegistry>(&bytes)
-        .ok()
-        .map(|cached| cached.registry)
+    read_cache(data_dir).map(|cached| cached.registry)
 }
 
-/// Whether the cache is younger than [`CACHE_TTL`].
 pub fn cache_is_fresh(data_dir: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(cache_path(data_dir)) else {
-        return false;
-    };
-    let Ok(cached) = serde_json::from_slice::<CachedRegistry>(&bytes) else {
-        return false;
-    };
-    tcode_core::project::now_secs().saturating_sub(cached.fetched_at) < CACHE_TTL.as_secs()
+    read_cache(data_dir).is_some_and(|cached| {
+        tcode_core::project::now_secs().saturating_sub(cached.fetched_at) < CACHE_TTL.as_secs()
+    })
 }
 
-/// The registry, served from cache while fresh and re-fetched otherwise.
-///
-/// Offline with a stale cache still yields the cache: a marketplace that
-/// remembers what it saw last week is strictly better than an empty one.
-/// Blocking — call it from `smol::unblock`.
 pub fn load(data_dir: &Path) -> Result<Registry, RegistryError> {
     if cache_is_fresh(data_dir)
         && let Some(registry) = cached(data_dir)
@@ -234,12 +190,9 @@ fn write_cache(data_dir: &Path, registry: &Registry) -> std::io::Result<()> {
         fetched_at: tcode_core::project::now_secs(),
         registry: registry.clone(),
     };
-    let tmp = cache_path(data_dir).with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&cached)?)?;
-    std::fs::rename(tmp, cache_path(data_dir))
+    crate::fs_tree::write_json_atomic(&cache_path(data_dir), &cached, false)
 }
 
-/// Fetch and parse the index. Blocking.
 pub fn fetch() -> Result<Registry, RegistryError> {
     let body = http_get(REGISTRY_URL)?;
     parse(&body)
@@ -265,7 +218,6 @@ fn http_get(url: &str) -> Result<Vec<u8>, RegistryError> {
     Ok(bytes)
 }
 
-/// Where an agent's files live: `<data>/acp-agents/<id>/<version>/`.
 pub fn install_dir(data_dir: &Path, id: &str, version: &str) -> PathBuf {
     data_dir
         .join(INSTALL_DIR)
@@ -277,13 +229,6 @@ pub fn install_dir(data_dir: &Path, id: &str, version: &str) -> PathBuf {
         })
 }
 
-/// Install `agent` for this platform.
-///
-/// npx recipes install nothing (npm resolves the package on first launch);
-/// binary recipes are downloaded, extracted, and made executable. The
-/// download runs until it ends or `cancelled` is set, which stops it before
-/// anything is written.
-/// Blocking — call it from `smol::unblock`.
 pub fn install(
     agent: &RegistryAgent,
     data_dir: &Path,
@@ -306,8 +251,6 @@ pub fn install(
         Recipe::Binary(binary) => {
             let bytes = download(&binary.archive, cancelled)?;
             let dir = install_dir(data_dir, &agent.id, &agent.version);
-            // A fresh install every time: a half-extracted tree from a failed
-            // attempt must not be mistaken for a good one.
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir)?;
             extract(&binary.archive, &bytes, &dir)?;
@@ -318,7 +261,6 @@ pub fn install(
                     args: binary.args.clone(),
                     env: pairs(&binary.env),
                 },
-                // `node ./dist/index.js` style: node comes from PATH.
                 Command::OnPath(name) => AcpLaunch::Custom {
                     command: name,
                     args: binary.args.clone(),
@@ -340,7 +282,6 @@ pub fn install(
     })
 }
 
-/// Remove an installed agent's files (a no-op for npx recipes).
 pub fn uninstall(data_dir: &Path, id: &str) -> std::io::Result<()> {
     let dir = data_dir.join(INSTALL_DIR).join(id);
     if dir.exists() {
@@ -378,9 +319,6 @@ fn download(url: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, RegistryError>
     Ok(bytes)
 }
 
-/// Unpack an archive into `dir`, by the URL's extension. A URL that is not an
-/// archive at all (some agents publish a bare executable) is written as the
-/// binary itself.
 fn extract(url: &str, bytes: &[u8], dir: &Path) -> Result<(), RegistryError> {
     let name = url
         .split('?')
@@ -408,7 +346,6 @@ fn extract(url: &str, bytes: &[u8], dir: &Path) -> Result<(), RegistryError> {
         zip.extract(dir)
             .map_err(|err| RegistryError::Install(format!("could not unpack {name}: {err}")))?;
     } else {
-        // A bare executable (`sigit-linux-amd64`, `agent.exe`, …).
         let path = dir.join(name);
         std::fs::write(&path, bytes)?;
         make_executable(&path)?;
@@ -417,17 +354,10 @@ fn extract(url: &str, bytes: &[u8], dir: &Path) -> Result<(), RegistryError> {
 }
 
 enum Command {
-    /// An absolute path inside the extracted tree.
     Path(PathBuf),
-    /// A bare program name resolved from PATH at launch (`node`).
     OnPath(String),
 }
 
-/// Resolve the recipe's `cmd` against the extracted tree.
-///
-/// The registry's contract (and zed's) is that `cmd` is either a `./`-relative
-/// path inside the archive or the literal `node`; anything else would let the
-/// index run an arbitrary program off the user's machine, so it is refused.
 fn resolve_cmd(dir: &Path, cmd: &str) -> Result<Command, RegistryError> {
     if cmd == "node" {
         return Ok(Command::OnPath("node".to_string()));
@@ -478,11 +408,20 @@ fn make_executable(_path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// The real thing, against the live CDN: fetch the index, then download +
-    /// extract a binary distribution for this platform and check the resolved
-    /// command actually exists and is executable. Network-bound, so it is
-    /// `#[ignore]`d by default:
-    /// `cargo test -p tcode-services installs_a_real_agent -- --ignored`
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(tag: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("tcode-acp-{tag}-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(dir)
+    }
+
     #[test]
     #[ignore = "hits the network"]
     fn installs_a_real_agent_from_the_live_registry() {
@@ -492,14 +431,13 @@ mod tests {
         let platform = platform_key();
         let agent = visible_agents(&registry)
             .into_iter()
-            .find(|agent| agent.distribution.binary.contains_key(&platform))
+            .find(|a| a.distribution.binary.contains_key(&platform))
             .expect("some visible agent must ship a binary for this platform")
             .clone();
 
-        let dir = std::env::temp_dir().join(format!("tcode-acp-live-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = temp("live");
         let installed =
-            install(&agent, &dir, &AtomicBool::new(false)).expect("install must succeed");
+            install(&agent, &dir.0, &AtomicBool::new(false)).expect("install must succeed");
         assert_eq!(installed.id, agent.id);
         match &installed.launch {
             AcpLaunch::Binary { command, .. } => {
@@ -507,59 +445,48 @@ mod tests {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt as _;
-                    let mode = std::fs::metadata(command).unwrap().permissions().mode();
-                    assert!(mode & 0o111 != 0, "the agent binary must be executable");
+                    assert!(std::fs::metadata(command).unwrap().permissions().mode() & 0o111 != 0);
                 }
             }
             AcpLaunch::Custom { command, .. } => assert_eq!(command, "node"),
             other => panic!("expected a binary install, got {other:?}"),
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// `cmd` may only point inside the archive (or be `node`): the index must
-    /// not be able to make us run an arbitrary program from the user's disk.
     #[test]
     fn cmd_may_not_escape_the_archive() {
-        let dir = std::env::temp_dir().join(format!("tcode-acp-cmd-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(resolve_cmd(&dir, "/bin/sh").is_err());
-        assert!(resolve_cmd(&dir, "../../../bin/sh").is_err());
-        assert!(resolve_cmd(&dir, "./").is_err());
+        let dir = temp("cmd");
+        for bad in ["/bin/sh", "../../../bin/sh", "./"] {
+            assert!(resolve_cmd(&dir.0, bad).is_err(), "{bad}");
+        }
         #[cfg(windows)]
-        for command in [
+        for cmd in [
             r"C:\Windows\System32\cmd.exe",
             r"C:cmd.exe",
             r"\\server\share\agent.exe",
         ] {
-            assert!(resolve_cmd(&dir, command).is_err(), "{command}");
+            assert!(resolve_cmd(&dir.0, cmd).is_err(), "{cmd}");
         }
-        assert!(matches!(
-            resolve_cmd(&dir, "node"),
-            Ok(Command::OnPath(name)) if name == "node"
-        ));
+        assert!(matches!(resolve_cmd(&dir.0, "node"), Ok(Command::OnPath(n)) if n == "node"));
 
-        std::fs::write(dir.join("agent"), "#!/bin/sh\n").unwrap();
-        match resolve_cmd(&dir, "./agent") {
-            Ok(Command::Path(path)) => assert_eq!(path, dir.join("agent")),
-            other => panic!(
-                "expected a path inside the archive, got {:?}",
-                other.is_err()
-            ),
+        std::fs::write(dir.0.join("agent"), "#!/bin/sh\n").unwrap();
+        match resolve_cmd(&dir.0, "./agent") {
+            Ok(Command::Path(p)) => assert_eq!(p, dir.0.join("agent")),
+            other => panic!("expected path inside archive, got {:?}", other.is_err()),
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::{PermissionsExt as _, symlink};
-            let outside = dir.with_extension("outside");
+            let outside = dir.0.with_extension("outside");
             std::fs::write(&outside, b"outside executable").unwrap();
             std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o600)).unwrap();
-            symlink("agent", dir.join("local-link")).unwrap();
+            symlink("agent", dir.0.join("local-link")).unwrap();
             assert!(
-                matches!(resolve_cmd(&dir, "./local-link"), Ok(Command::Path(path)) if path == dir.join("local-link"))
+                matches!(resolve_cmd(&dir.0, "./local-link"), Ok(Command::Path(p)) if p == dir.0.join("local-link"))
             );
-            symlink(&outside, dir.join("escape")).unwrap();
+            symlink(&outside, dir.0.join("escape")).unwrap();
             assert!(
-                resolve_cmd(&dir, "./escape").is_err(),
+                resolve_cmd(&dir.0, "./escape").is_err(),
                 "symlink escaped archive"
             );
             assert_eq!(
@@ -568,17 +495,11 @@ mod tests {
             );
             std::fs::remove_file(outside).unwrap();
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A tar.gz install end to end (no network): extract, resolve, make runnable.
     #[test]
     fn a_tar_gz_archive_extracts_and_resolves_its_command() {
-        let dir = std::env::temp_dir().join(format!("tcode-acp-tar-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        // Build a tar.gz holding `./bin/agent`.
+        let dir = temp("tar");
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
             flate2::Compression::fast(),
@@ -592,20 +513,18 @@ mod tests {
             .unwrap();
         let bytes = tar.into_inner().unwrap().finish().unwrap();
 
-        extract("https://example.test/agent-1.0.tar.gz", &bytes, &dir).unwrap();
-        assert!(dir.join("bin/agent").exists());
-        match resolve_cmd(&dir, "./bin/agent") {
+        extract("https://example.test/agent-1.0.tar.gz", &bytes, &dir.0).unwrap();
+        assert!(dir.0.join("bin/agent").exists());
+        match resolve_cmd(&dir.0, "./bin/agent") {
             Ok(Command::Path(path)) => {
-                assert_eq!(path, dir.join("bin/agent"));
+                assert_eq!(path, dir.0.join("bin/agent"));
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt as _;
-                    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-                    assert!(mode & 0o111 != 0, "the agent binary must be executable");
+                    assert!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o111 != 0);
                 }
             }
-            other => panic!("expected the extracted binary, got {:?}", other.is_err()),
+            other => panic!("expected extracted binary, got {:?}", other.is_err()),
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

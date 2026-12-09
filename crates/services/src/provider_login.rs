@@ -1,6 +1,3 @@
-//! A harness CLI's own account sign-in and sign-out (`claude auth login`,
-//! `codex login --device-auth`, …), run for one profile's config directory.
-
 use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
@@ -11,22 +8,14 @@ use smol::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 
 use crate::provider_probe::provider_command;
 
-/// What a running sign-in has reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginEvent {
-    /// The sign-in page the CLI printed; reported once.
     Url(String),
-    /// The one-time code the CLI printed for the user to enter on the
-    /// sign-in page; reported once.
     DeviceCode(String),
-    /// The CLI prompts for the code the sign-in page shows.
     AwaitingCode,
-    /// The CLI exited; an error carries its last words or exit status.
     Finished(Result<(), String>),
 }
 
-/// Controls a running login. Dropping it, like [`LoginHandle::cancel`], kills
-/// the CLI.
 pub struct LoginHandle {
     codes: smol::channel::Sender<String>,
 }
@@ -41,7 +30,6 @@ impl LoginHandle {
     }
 }
 
-/// The CLI's side of a login; [`LoginRun::next`] drives it.
 pub struct LoginRun {
     child: Child,
     exit: future::Boxed<std::io::Result<ExitStatus>>,
@@ -56,7 +44,6 @@ pub struct LoginRun {
     finished: bool,
 }
 
-/// Spawn the harness's sign-in with the profile's environment.
 pub fn start_login(
     provider: ProviderKind,
     binary: &Path,
@@ -98,12 +85,9 @@ enum Step {
     Exited(std::io::Result<ExitStatus>),
 }
 
-/// How long output the CLI wrote before exiting is still read; a process it
-/// started may hold its pipes open long after.
 const DRAIN: Duration = Duration::from_secs(1);
 
 impl LoginRun {
-    /// The next event; `None` after [`LoginEvent::Finished`].
     pub async fn next(&mut self) -> Option<LoginEvent> {
         loop {
             if let Some(event) = self.pending.pop_front() {
@@ -206,7 +190,6 @@ impl LoginRun {
     }
 }
 
-/// The next chunk of a stream, `None` at its end; a closed stream never yields.
 async fn read_chunk(stream: &mut Option<impl futures_lite::AsyncRead + Unpin>) -> Option<Vec<u8>> {
     let Some(stream) = stream else {
         return future::pending().await;
@@ -218,12 +201,8 @@ async fn read_chunk(stream: &mut Option<impl futures_lite::AsyncRead + Unpin>) -
     }
 }
 
-/// The sign-in's stdout, read as it arrives.
 #[derive(Default)]
 struct LoginOutput {
-    /// [`agent::HarnessFacts::login_code_prompt`]. It may have no trailing
-    /// newline, so it is matched in the accumulated output rather than per
-    /// line.
     code_prompt: Option<&'static str>,
     text: Vec<u8>,
     url_seen: bool,
@@ -234,7 +213,6 @@ struct LoginOutput {
 impl LoginOutput {
     fn feed(&mut self, chunk: &[u8]) -> Vec<LoginEvent> {
         self.text.extend_from_slice(chunk);
-        // Codex colors its output even into a pipe.
         let text = agent::strip_ansi(&String::from_utf8_lossy(&self.text));
         let mut events = Vec::new();
         let complete = text.rfind('\n').map_or("", |end| &text[..end]);
@@ -268,8 +246,6 @@ impl LoginOutput {
     }
 }
 
-/// A device-authorization code on a line of its own: groups of uppercase
-/// letters and digits joined by hyphens, as `3JP6-MXLMX`.
 fn is_device_code(line: &str) -> bool {
     let groups: Vec<&str> = line.split('-').collect();
     groups.len() >= 2
@@ -281,8 +257,6 @@ fn is_device_code(line: &str) -> bool {
         })
 }
 
-/// The last non-empty line, without the code prompt that precedes it on the
-/// same line.
 fn last_line(output: &[u8], code_prompt: Option<&str>) -> Option<String> {
     let text = agent::strip_ansi(&String::from_utf8_lossy(output));
     text.lines()
@@ -297,7 +271,6 @@ fn last_line(output: &[u8], code_prompt: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Sign the profile out through the harness's CLI.
 pub async fn logout(
     provider: ProviderKind,
     binary: &Path,

@@ -1,16 +1,7 @@
-use crate::widgets::TooltipTrigger as _;
-use crate::{theme::ActiveTheme as _, widgets::Tooltip};
-use gpui::{
-    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
-};
+use crate::ui_prelude::*;
+use gpui::{RenderOnce, StyleRefinement};
 use gpui_base::StyledExt as _;
-use gpui_base::motion::{Transition, transition};
 use gpui_base::{SwitchThumb, SwitchTrack};
-use std::rc::Rc;
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Switch {
@@ -37,36 +28,11 @@ impl Switch {
             tooltip: None,
         }
     }
-    pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
-        self
-    }
-    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
-        self
-    }
-    pub fn on_click(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
-    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(tooltip.into());
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
+    crate::builders!(val => pub checked(bool), pub disabled(bool));
+    crate::builders!(into into => pub label(impl Into<SharedString>), pub aria_label(impl Into<SharedString>), pub tooltip(impl Into<SharedString>));
+    crate::builders!(rc => pub on_click(impl Fn(&bool, &mut Window, &mut App) + 'static));
 }
-impl Styled for Switch {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Switch => style);
 
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -76,36 +42,28 @@ impl RenderOnce for Switch {
         let checked_bg = cx.theme().primary;
         let unchecked_bg = cx.theme().muted;
         let thumb_bg = cx.theme().background;
-        let settle = || Transition::new(GLIDE);
-        let track_bg = transition(
+        let track_bg = crate::motion::step(
             (self.id.clone(), "track-bg"),
             if checked { checked_bg } else { unchecked_bg },
-            settle(),
             window,
             cx,
         );
-        let thumb_left = transition(
+        let thumb_left = crate::motion::step(
             (self.id.clone(), "thumb-left"),
             if checked {
                 width - thumb - inset * 2
             } else {
                 px(0.)
             },
-            settle(),
             window,
             cx,
         );
-        let opacity = transition(
+        let opacity = crate::motion::step(
             (self.id.clone(), "dim"),
             if self.disabled { 0.5 } else { 1. },
-            settle(),
             window,
             cx,
         );
-        // gpui-base's Switch keeps its own focus handle, leaving only GPUI's
-        // `focus_visible`, which switches at once, to show the keyboard's
-        // focus: it is handed this handle instead, and the ring fades in and
-        // out over the track (`motion::focus_ring`).
         let focus = crate::motion::focus_ring::handle(&self.id, window, cx);
         gpui_base::Switch::new(self.id.clone())
             .track_focus(&focus)
@@ -143,9 +101,7 @@ impl RenderOnce for Switch {
                             .bg(thumb_bg)
                             .left(thumb_left),
                     )
-                    .when_some(self.tooltip, |this, text| {
-                        this.with_tooltip(move |_, _| Tooltip::new(text.clone()))
-                    }),
+                    .when_some(self.tooltip, |this, text| this.with_text_tooltip(text)),
                 &focus,
                 crate::motion::focus_ring::corners(height),
                 cx,

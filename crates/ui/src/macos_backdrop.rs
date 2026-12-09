@@ -6,8 +6,9 @@
 //! `Transparent` and the system glass goes underneath instead. The glass
 //! carries its own tint, honours Reduce Transparency and the Liquid Glass
 //! slider, and follows the appearance it is given.
+use crate::ui_prelude::*;
 
-use gpui::{App, Global, Window};
+use gpui::Global;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::{

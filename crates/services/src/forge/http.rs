@@ -1,7 +1,3 @@
-//! What every host reached over its own HTTP API does alike: how a sent write's answer reads,
-//! a write made of several requests, media read with the host's credential, and a host CLI
-//! asked for a stored login.
-
 use super::{ForgeError, ForgeErrorKind};
 use std::{
     collections::BTreeMap,
@@ -15,8 +11,6 @@ use tcode_protocol::{
 
 const DEADLINE: Duration = Duration::from_secs(60);
 
-/// The answer to a write that was sent. Without an answer, or with a server failure, the host
-/// may have applied it; a refusal or a rate limit says it did not.
 pub(crate) fn answered<T>(result: Result<T, ForgeError>) -> Outcome {
     match result {
         Ok(_) => Outcome::Applied,
@@ -28,11 +22,8 @@ pub(crate) fn answered<T>(result: Result<T, ForgeError>) -> Outcome {
     }
 }
 
-/// One request of a write made of several, and the names it covers.
 pub(crate) type Step<'a> = (Vec<String>, Box<dyn FnOnce() -> Outcome + 'a>);
 
-/// Sends the steps in order until one is not applied; when some went through before it, the
-/// answer is [`Outcome::Partial`] by the names each covers.
 pub(crate) fn in_order(steps: Vec<Step<'_>>) -> Outcome {
     let mut applied = Vec::new();
     let mut steps = steps.into_iter();
@@ -57,9 +48,6 @@ pub(crate) fn in_order(steps: Vec<Step<'_>>) -> Outcome {
     Outcome::Applied
 }
 
-/// The client a host's API is reached with. An answer of any status comes back to be read,
-/// a redirect included: following one, or refusing to, is the caller's, because the caller
-/// knows where its credential may go and ureq's own rule compares hosts without their ports.
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -69,8 +57,6 @@ pub(crate) fn agent() -> ureq::Agent {
         .new_agent()
 }
 
-/// Sends `request` once, with `body` when there is one, and gives the host's answer. The
-/// deadline runs from the name lookup to the last byte read of the answer's body.
 pub(crate) fn send(
     agent: &ureq::Agent,
     request: ureq::http::request::Builder,
@@ -88,8 +74,6 @@ pub(crate) fn send(
             .build();
         agent.run(request)
     }
-    // Given no body, ureq sends a POST, PUT or PATCH an empty chunked one; an empty slice
-    // makes it `Content-Length: 0`.
     let carries = matches!(
         request.method_ref().map(ureq::http::Method::as_str),
         Some("POST" | "PUT" | "PATCH")
@@ -101,8 +85,6 @@ pub(crate) fn send(
     }
 }
 
-/// The headers of an answer whose values are text, by lowercase name; a repeated one is its
-/// first.
 pub(crate) fn headers<Map: FromIterator<(String, String)>>(
     answer: &ureq::http::Response<ureq::Body>,
 ) -> Map {
@@ -118,7 +100,6 @@ pub(crate) fn headers<Map: FromIterator<(String, String)>>(
         .collect()
 }
 
-/// A header of an answer, when its value is text.
 pub(crate) fn text<'a>(
     answer: &'a ureq::http::Response<ureq::Body>,
     name: &str,
@@ -126,39 +107,86 @@ pub(crate) fn text<'a>(
     answer.headers().get(name)?.to_str().ok()
 }
 
-/// Whether two URLs are one origin: scheme, host and port. A token goes nowhere else, so a
-/// redirect to another port of the same host never carries it.
 pub(crate) fn same_origin(left: &url::Url, right: &url::Url) -> bool {
     left.scheme() == right.scheme()
         && left.host_str() == right.host_str()
         && left.port_or_known_default() == right.port_or_known_default()
 }
 
-/// Media on a host's own server, read with `authorization` as its Authorization header. A
-/// redirect may lead to object storage that authorizes with its own signature, which never
-/// sees the credential. `host` names the host in error descriptions.
-pub(crate) fn media(
+pub(crate) enum MediaError {
+    NotFound,
+    TooLarge,
+    UnsupportedMedia,
+    Deadline,
+    Status(u16),
+    Unreadable,
+    Redirect,
+}
+
+pub(crate) fn media_type(value: &str) -> Option<String> {
+    let value = value.split(';').next()?.trim().to_ascii_lowercase();
+    let (kind, subtype) = value.split_once('/')?;
+    (matches!(kind, "image" | "video" | "audio")
+        && !subtype.is_empty()
+        && subtype
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^.+-_".contains(&byte)))
+    .then_some(value)
+}
+
+pub(crate) fn type_from_name(url: &url::Url) -> Option<&'static str> {
+    let name = url.path_segments()?.next_back()?.to_ascii_lowercase();
+    Some(match name.rsplit_once('.')?.1 {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "tif" | "tiff" => "image/tiff",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        _ => return None,
+    })
+}
+
+pub(crate) fn check_image_bounds(mime: &str, bytes: &[u8]) -> Result<(), MediaError> {
+    if mime != "image/svg+xml" {
+        image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(|reader| reader.into_dimensions().ok())
+            .ok_or(MediaError::UnsupportedMedia)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn fetch_media<'a>(
     agent: &ureq::Agent,
     url: &url::Url,
-    authorization: Option<&str>,
+    timeout: Duration,
+    max_content_length: Option<u64>,
+    authorize: impl Fn(&url::Url) -> Option<&'a str>,
     validator: Option<&str>,
-    host: &str,
-) -> Result<PullRequestMedia, ForgeError> {
-    use crate::github::media;
-    let error = |kind, what: &str| ForgeError {
-        kind,
-        description: format!("{host} media {what}"),
-    };
-    let failed = || error(ForgeErrorKind::Uncertain, "unreadable");
+) -> Result<PullRequestMedia, MediaError> {
     let started = Instant::now();
     let mut target = url.clone();
     let mut response = None;
-    for _ in 0..=3 {
-        let remaining = DEADLINE.saturating_sub(started.elapsed());
+    for hop in 0..=3 {
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(MediaError::Deadline);
+        }
         let mut request = ureq::http::Request::get(target.as_str())
             .header("User-Agent", "tcode")
             .header("Accept-Encoding", "identity");
-        if let Some(authorization) = authorization.filter(|_| same_origin(&target, url)) {
+        if let Some(authorization) = authorize(&target) {
             request = request.header("Authorization", authorization);
         }
         if let Some(validator) = validator {
@@ -169,25 +197,29 @@ pub(crate) fn media(
             };
             request = request.header(header, validator);
         }
-        let answer = send(agent, request, None, remaining).map_err(|_| failed())?;
-        let status = answer.status().as_u16();
-        if status == 404 {
-            return Err(error(ForgeErrorKind::NotFound, "not found"));
+        let answer = send(agent, request, None, remaining).map_err(|_| {
+            if started.elapsed() >= timeout {
+                MediaError::Deadline
+            } else {
+                MediaError::Unreadable
+            }
+        })?;
+        match answer.status().as_u16() {
+            404 => return Err(MediaError::NotFound),
+            status @ 400.. => return Err(MediaError::Status(status)),
+            300..=303 | 305..=399 => {
+                target = text(&answer, "location")
+                    .and_then(|location| target.join(location).ok())
+                    .filter(|next| next.scheme() == "https" && hop < 3)
+                    .ok_or(MediaError::Redirect)?;
+            }
+            _ => {
+                response = Some(answer);
+                break;
+            }
         }
-        if status >= 400 {
-            return Err(failed());
-        }
-        if (300..400).contains(&status) && status != 304 {
-            target = text(&answer, "location")
-                .and_then(|location| target.join(location).ok())
-                .filter(|next| next.scheme() == "https")
-                .ok_or_else(failed)?;
-            continue;
-        }
-        response = Some(answer);
-        break;
     }
-    let response = response.ok_or_else(failed)?;
+    let response = response.ok_or(MediaError::Redirect)?;
     let expires_at = (SystemTime::now() + Duration::from_secs(3600))
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -196,12 +228,19 @@ pub(crate) fn media(
         return Ok(PullRequestMedia::NotModified { expires_at });
     }
     let mime = text(&response, "content-type")
-        .and_then(media::media_type)
-        .or_else(|| media::type_from_name(&target).map(str::to_owned))
-        .or_else(|| media::type_from_name(url).map(str::to_owned))
-        .ok_or_else(|| error(ForgeErrorKind::UnsupportedMedia, "is not media"))?;
+        .and_then(media_type)
+        .or_else(|| type_from_name(&target).map(str::to_owned))
+        .or_else(|| type_from_name(url).map(str::to_owned))
+        .ok_or(MediaError::UnsupportedMedia)?;
     if !mime.starts_with("image/") {
         return Ok(PullRequestMedia::External { mime });
+    }
+    if let Some(max_len) = max_content_length {
+        let declared =
+            text(&response, "content-length").and_then(|value| value.parse::<u64>().ok());
+        if declared.is_some_and(|length| length > max_len) {
+            return Err(MediaError::TooLarge);
+        }
     }
     let validator = text(&response, "etag")
         .or_else(|| text(&response, "last-modified"))
@@ -213,11 +252,17 @@ pub(crate) fn media(
         .into_reader()
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| failed())?;
+        .map_err(|_| {
+            if started.elapsed() >= timeout {
+                MediaError::Deadline
+            } else {
+                MediaError::Unreadable
+            }
+        })?;
     if bytes.len() > limit {
-        return Err(error(ForgeErrorKind::TooLarge, "too large"));
+        return Err(MediaError::TooLarge);
     }
-    media::bounded(&mime, &bytes)?;
+    check_image_bounds(&mime, &bytes)?;
     Ok(PullRequestMedia::Image {
         bytes,
         mime,
@@ -226,12 +271,39 @@ pub(crate) fn media(
     })
 }
 
-/// Why a host CLI gave no answer.
+pub(crate) fn media(
+    agent: &ureq::Agent,
+    url: &url::Url,
+    authorization: Option<&str>,
+    validator: Option<&str>,
+    host: &str,
+) -> Result<PullRequestMedia, ForgeError> {
+    let error = |kind, what: &str| ForgeError {
+        kind,
+        description: format!("{host} media {what}"),
+    };
+    fetch_media(
+        agent,
+        url,
+        DEADLINE,
+        None,
+        |target| authorization.filter(|_| same_origin(target, url)),
+        validator,
+    )
+    .map_err(|failure| match failure {
+        MediaError::NotFound => error(ForgeErrorKind::NotFound, "not found"),
+        MediaError::TooLarge => error(ForgeErrorKind::TooLarge, "too large"),
+        MediaError::UnsupportedMedia => error(ForgeErrorKind::UnsupportedMedia, "is not media"),
+        MediaError::Deadline
+        | MediaError::Status(_)
+        | MediaError::Unreadable
+        | MediaError::Redirect => error(ForgeErrorKind::Uncertain, "unreadable"),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CliFailure {
-    /// It ran and exited unsuccessfully, rather than failing to run or to answer.
     pub(crate) exited: bool,
-    /// What it wrote to stderr, trimmed, or why it could not be run.
     pub(crate) said: String,
 }
 
@@ -243,7 +315,6 @@ impl CliFailure {
         }
     }
 
-    /// The failure as `tool`'s, in its own words.
     pub(crate) fn error(self, tool: &str) -> ForgeError {
         ForgeError {
             kind: ForgeErrorKind::CliFailed { tool: tool.into() },
@@ -256,9 +327,6 @@ impl CliFailure {
     }
 }
 
-/// A host CLI's output, given `input` on stdin, in the launch environment without `remove`,
-/// which the CLI would prefer over its stored login. A failure when it does not answer within
-/// ten seconds, or, with `success`, when it exits unsuccessfully.
 pub(crate) fn run_cli(
     program: PathBuf,
     args: &[&str],
@@ -338,7 +406,6 @@ pub(crate) fn run_cli(
 mod tests {
     use super::same_origin;
 
-    /// A CLI that fails is its exit and its own words on stderr, not an absent answer.
     #[cfg(unix)]
     #[test]
     fn a_failing_cli_is_what_it_said() {
@@ -361,7 +428,6 @@ mod tests {
         );
     }
 
-    /// An upload's redirect keeps the token only on the server's own origin.
     #[test]
     fn a_redirect_off_the_servers_origin_drops_the_token() {
         let url = |value: &str| url::Url::parse(value).unwrap();

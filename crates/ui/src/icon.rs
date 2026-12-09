@@ -4,7 +4,6 @@ use gpui::{
     Svg, Transformation, Window, prelude::FluentBuilder as _, svg,
 };
 
-/// Types implementing this trait can automatically be converted to [`Icon`].
 pub trait IconNamed {
     fn path(self) -> SharedString;
 }
@@ -29,10 +28,6 @@ impl RenderOnce for IconName {
     }
 }
 
-/// Tcode's SVG icon primitive.
-///
-/// An icon with no explicit size takes the current font size, so an icon next
-/// to text is sized by that text's token; call sites do not size inline icons.
 #[derive(IntoElement)]
 pub struct Icon {
     base: Svg,
@@ -77,7 +72,6 @@ impl Icon {
         Self::default().path(name.path())
     }
 
-    /// The SVG this icon draws.
     pub(crate) fn glyph(&self) -> &SharedString {
         &self.path
     }

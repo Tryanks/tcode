@@ -1,42 +1,22 @@
-//! Commit dialog with a changed-files list, include/exclude checkboxes, the
-//! current branch, a default-branch safeguard banner, and a commit-message
-//! textarea pre-filled by AI generation (with a regenerate button).
-
+use crate::ui_prelude::*;
 use std::collections::HashSet;
 
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Textarea, TextareaState};
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
-use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Task, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
-
+use gpui::Task;
 use tcode_core::git::{GitAction, GitFileEntry, feature_branch_name, included_paths};
 
-use crate::overlay::{Notification, OverlayExt as _};
 use crate::store::WorkspaceStore;
 
 pub struct CommitDialog {
     store: Entity<WorkspaceStore>,
-    /// The thread the dialog commits in.
     session_id: String,
     message: Entity<TextareaState>,
     files: Vec<GitFileEntry>,
-    /// User-*excluded* (unchecked) paths — kept out of the commit via pathspec.
     excluded: HashSet<String>,
     branch: Option<String>,
     on_default_branch: bool,
-    /// git's own error when it could not read the status.
     status_error: Option<String>,
-    /// Safeguard: create a `tcode/<slug>` feature branch and commit there.
     create_feature_branch: bool,
     action: GitAction,
     generating: bool,
@@ -61,7 +41,7 @@ impl CommitDialog {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
-                .placeholder(crate::tr!("git.commit.message_placeholder"))
+                .placeholder(tr!("git.commit.message_placeholder"))
         });
         let mut this = Self {
             store,
@@ -81,7 +61,6 @@ impl CommitDialog {
         this
     }
 
-    /// The checked-file subset staged for the commit (`None` = all files).
     fn included(&self) -> Option<Vec<String>> {
         included_paths(&self.files, &self.excluded)
     }
@@ -95,7 +74,6 @@ impl CommitDialog {
         cx.notify();
     }
 
-    /// (Re)generate the commit message via the current provider (headless).
     fn regenerate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.generating {
             return;
@@ -115,7 +93,7 @@ impl CommitDialog {
                     Ok(text) => {
                         message.update(cx, |state, cx| state.set_value(text, window, cx));
                     }
-                    Err(error) => window.push_notification(Notification::error(error), cx),
+                    Err(error) => window.notify_error(error, cx),
                 }
                 cx.notify();
             });
@@ -123,8 +101,6 @@ impl CommitDialog {
         cx.notify();
     }
 
-    /// Confirm the commit; an empty message starts regeneration instead.
-    /// Returns whether the dialog should close.
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let message = self.message.read(cx).value().trim().to_string();
         if message.is_empty() {
@@ -157,11 +133,11 @@ impl CommitDialog {
                     .next()
                     .unwrap_or("update"),
             );
-            return crate::tr!("git.commit.confirm_feature", branch = branch).into_owned();
+            return tr_s!("git.commit.confirm_feature", branch = branch);
         }
         match self.action {
-            GitAction::CommitPush => crate::tr!("git.commit.confirm_push").into_owned(),
-            _ => crate::tr!("git.commit.confirm").into_owned(),
+            GitAction::CommitPush => tr_s!("git.commit.confirm_push"),
+            _ => tr_s!("git.commit.confirm"),
         }
     }
 
@@ -174,115 +150,74 @@ impl CommitDialog {
         let included = !self.excluded.contains(&file.path);
         let path = file.path.clone();
         let path_for_toggle = file.path.clone();
-        h_flex()
+        kids!(h_flex()
             .w_full()
             .py_1()
             .px_1()
             .gap_2()
-            .items_center()
-            .child(
-                Checkbox::new(("commit-file", index))
+            .items_center(), Checkbox::new(("commit-file", index))
                     .checked(included)
                     .on_click(cx.listener(move |dialog, _checked: &bool, _window, cx| {
                         dialog.toggle_file(&path_for_toggle, cx);
-                    })),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_code(cx)
-                    .child(crate::widgets::fade_text(path)),
-            )
-            .when(file.insertions > 0, |this| {
-                this.child(
-                    div()
+                    })), div().grow_clip().text_code(cx).child(fade_text(path)), if file.insertions > 0 => div()
                         .flex_none()
                         .text_secondary(false, cx)
                         .text_color(cx.theme().success)
-                        .child(format!("+{}", file.insertions)),
-                )
-            })
-            .when(file.deletions > 0, |this| {
-                this.child(
-                    div()
+                        .child(format!("+{}", file.insertions)), if file.deletions > 0 => div()
                         .flex_none()
                         .text_secondary(false, cx)
                         .text_color(cx.theme().danger)
-                        .child(format!("-{}", file.deletions)),
-                )
-            })
+                        .child(format!("-{}", file.deletions)))
     }
 }
 
 impl Render for CommitDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The message: a change the field's height follows.
-        let message_key = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            self.message.read(cx).value().hash(&mut hasher);
-            hasher.finish()
-        };
+        let message_key = crate::hash_key(&self.message.read(cx).value());
         let muted = cx.theme().muted_foreground;
 
         let branch_label = self
             .branch
             .clone()
-            .unwrap_or_else(|| crate::tr!("git.commit.detached").into_owned());
-        let branch_row = h_flex()
-            .w_full()
-            .gap_1p5()
-            .items_center()
-            .text_secondary(false, cx)
-            .child(Icon::empty().path("icons/git-branch.svg"))
-            .child(crate::widgets::fade_text(crate::tr!("git.commit.branch")))
-            .child(
-                div()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(cx.theme().foreground)
-                    .child(crate::widgets::fade_text(branch_label)),
-            );
+            .unwrap_or_else(|| tr_s!("git.commit.detached"));
+        let branch_row = kids!(
+            h_flex()
+                .w_full()
+                .gap_1p5()
+                .items_center()
+                .text_secondary(false, cx),
+            Icon::empty().path("icons/git-branch.svg"),
+            fade_text(tr!("git.commit.branch")),
+            div().mono(cx).fg(cx).child(fade_text(branch_label))
+        );
 
         let mut body = v_flex().w_full().gap_3().child(branch_row);
 
         if self.on_default_branch {
             let create = self.create_feature_branch;
-            body = body.child(
-                crate::material::notice(cx.theme().warning, cx).child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(cx.theme().tokens.spacing.sm)
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .text_title(cx)
-                                .text_color(cx.theme().warning)
-                                .child(Icon::new(IconName::TriangleAlert))
-                                .child(crate::widgets::fade_text(crate::tr!(
-                                    "git.commit.default_warning_title"
-                                ))),
-                        )
-                        .child(
-                            div()
-                                .text_body(false, cx)
-                                .text_color(muted)
-                                .child(crate::tr!("git.commit.default_warning_body")),
-                        )
-                        .child(
-                            Checkbox::new("commit-feature-branch")
-                                .checked(create)
-                                .label(crate::tr!("git.commit.create_feature_branch").into_owned())
-                                .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
-                                    dialog.create_feature_branch = *checked;
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-            );
+            body = body.child(crate::material::notice(cx.theme().warning, cx).child(kids!(
+                    v_flex().grow_min().gap_sm(cx),
+                    kids!(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .text_title(cx)
+                            .text_color(cx.theme().warning),
+                        Icon::new(IconName::TriangleAlert),
+                        fade_text(tr!("git.commit.default_warning_title"))
+                    ),
+                    div()
+                        .text_body(false, cx)
+                        .text_color(muted)
+                        .child(tr!("git.commit.default_warning_body")),
+                    Checkbox::new("commit-feature-branch")
+                        .checked(create)
+                        .label(tr!("git.commit.create_feature_branch"))
+                        .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
+                            dialog.create_feature_branch = *checked;
+                            cx.notify();
+                        }))
+                )));
         }
 
         let files_header =
@@ -290,18 +225,14 @@ impl Render for CommitDialog {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(
-                    div()
-                        .text_caption(cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "git.commit.files_count",
-                            count = self.files.len()
-                        ))),
-                );
+                .child(crate::typography::caption(
+                    fade_text(tr!("git.commit.files_count", count = self.files.len())),
+                    cx,
+                ));
         let file_list = if let Some(error) = &self.status_error {
             crate::material::empty_row(error.clone(), cx).into_any_element()
         } else if self.files.is_empty() {
-            crate::material::empty_row(crate::tr!("git.commit.no_changes"), cx).into_any_element()
+            crate::material::empty_row(tr!("git.commit.no_changes"), cx).into_any_element()
         } else {
             crate::scroll::VirtualList::uniform(
                 "commit-files",
@@ -319,71 +250,54 @@ impl Render for CommitDialog {
                 }),
             )
             .w_full()
-            // The list scrolls inside the dialog after a handful of rows so the
-            // message field stays on screen; no owner sizes a list in a form.
             .max_h(px(180.))
             .into_any_element()
         };
-        body = body.child(
-            v_flex().w_full().gap_1().child(files_header).child(
-                div()
-                    .w_full()
-                    .rounded(crate::material::radius_input(cx))
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .pt_1()
-                    .px_1()
-                    // The last file row carries its gap.
-                    .pb(if self.files.is_empty() {
-                        cx.theme().tokens.spacing.xs
-                    } else {
-                        cx.theme().tokens.spacing.xxs
-                    })
-                    .child(file_list),
-            ),
-        );
-
-        let message_header = h_flex()
-            .w_full()
-            .justify_between()
-            .items_center()
-            .child(
-                div()
-                    .text_caption(cx)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "git.commit.message_label"
-                    ))),
-            )
-            .child(
-                Button::new("commit-regenerate")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Undo)
-                    .label(if self.generating {
-                        crate::tr!("git.commit.generating")
-                    } else {
-                        crate::tr!("git.commit.regenerate")
-                    })
-                    .disabled(self.generating)
-                    .on_click(cx.listener(|dialog, _, window, cx| {
-                        dialog.regenerate(window, cx);
-                    })),
-            );
-        body = body.child(
-            v_flex()
+        body = body.child(kids!(
+            v_flex().w_full().gap_1(),
+            files_header,
+            div()
                 .w_full()
-                .gap_1()
-                .child(message_header)
-                // The field grows to a generated message, and shrinks as it
-                // is cut, gliding; what is below it moves along.
-                .child(
-                    crate::motion::SizeGlide::new(
-                        &crate::motion::GlideState::keyed("commit-message-glide", window, cx),
-                        Textarea::new(&self.message),
-                    )
-                    .on_change(message_key),
-                ),
+                .rounded(crate::material::radius_input(cx))
+                .border_1()
+                .border_color(cx.theme().border)
+                .pt_1()
+                .px_1()
+                .pb(if self.files.is_empty() {
+                    cx.theme().tokens.spacing.xs
+                } else {
+                    cx.theme().tokens.spacing.xxs
+                })
+                .child(file_list)
+        ));
+
+        let message_header = kids!(
+            h_flex().w_full().justify_between().items_center(),
+            crate::typography::caption(fade_text(tr!("git.commit.message_label")), cx,),
+            Button::new("commit-regenerate")
+                .ghost_xs()
+                .icon(IconName::Undo)
+                .label(if self.generating {
+                    tr!("git.commit.generating")
+                } else {
+                    tr!("git.commit.regenerate")
+                })
+                .disabled(self.generating)
+                .on_click(cx.listener(|dialog, _, window, cx| {
+                    dialog.regenerate(window, cx);
+                }))
         );
+        body = body.child(kids!(
+            v_flex().w_full().gap_1(),
+            message_header,
+            crate::motion::glide_keyed(
+                "commit-message-glide",
+                message_key,
+                Textarea::new(&self.message),
+                window,
+                cx,
+            )
+        ));
 
         body
     }

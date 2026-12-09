@@ -1,7 +1,3 @@
-//! Reading a thread's content for `tcode_control`: its outline, bounded reads by anchor,
-//! search inside one output and a file's edit history, all over the committed log and
-//! never touching the thread itself.
-
 use super::*;
 use control_mcp::{FileHistoryParams, OutlineParams, ReadParams, SearchInItemParams, parse_anchor};
 use serde::Serialize;
@@ -10,8 +6,6 @@ use tcode_services::thread_index::{self, IndexedLog, OutlineLevel, ReadSelection
 
 const READ_DEFAULT_BYTES: usize = 32 * 1024;
 const CONTEXT_LINES_DEFAULT: usize = 2;
-/// The first hit is shown whatever its size, so its context and lines are bounded: minified
-/// output would otherwise put a megabyte line into one answer.
 const CONTEXT_LINES_MAX: usize = 10;
 const HIT_LINE_BYTES: usize = 1024;
 
@@ -19,12 +13,6 @@ fn anchor(thread_id: &str, position: u64) -> String {
     format!("{thread_id}#{position}")
 }
 
-fn to_json<T: Serialize>(value: &T) -> Result<serde_json::Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
-}
-
-/// `build(budget)` with the budget lowered until its answer fits `cap` bytes of JSON: the
-/// services layer budgets text, and anchors, fences and JSON escaping add to it.
 fn fit<T: Serialize>(cap: usize, budget: usize, mut build: impl FnMut(usize) -> T) -> T {
     let mut budget = budget.min(cap);
     let mut answer = build(budget);
@@ -43,126 +31,27 @@ fn join_notes(notes: Vec<String>) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join("; "))
 }
 
-#[derive(Serialize)]
-struct ThreadOutline<'a> {
-    thread_id: &'a str,
-    title: &'a str,
-    as_of: String,
-    note: String,
-    #[serde(flatten)]
-    outline: thread_index::Outline,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    lifecycle: &'a [LifecycleMarker],
-    lineage: &'a Lineage,
+control_dtos! {
+    struct ThreadOutline<'a> {
+        thread_id: &'a str, title: &'a str, as_of: String, note: String,
+        #[serde(flatten)] outline: thread_index::Outline,
+        ~lifecycle: &'a [LifecycleMarker], lineage: &'a Lineage,
+    }
+    struct LifecycleMarker { kind: &'static str, at: u64, ?after: String }
+    struct Lineage { ?parent: String, *children: String, !fork_pending_start: bool, ?forked_from: String, ?started_by: String }
+    struct ReadAnswer { as_of: Vec<AsOf>, entries: Vec<ReadEntry>, redacted: usize, ?omitted: String }
+    struct AsOf { thread_id: String, position: u64 }
+    struct ReadEntry { anchor: String, turn: usize, kind: &'static str, ?ts: u64, text: String, ?truncated: Truncation }
+    struct Truncation { total_bytes: usize, offset: usize, shown_head_bytes: usize, shown_tail_bytes: usize, ?cursor: String }
+    struct SearchInItemAnswer { anchor: String, as_of_position: u64, total_lines: usize, hits: Vec<LineHit>, redacted: usize, ?omitted: String }
+    struct LineHit { line_no: usize, excerpt: String }
+    struct FileHistoryAnswer {
+        thread_id: String, path: String, ?project_root: PathBuf, cwd: PathBuf,
+        as_of_position: u64, edits: Vec<FileEdit>, redacted: usize, ?omitted: String,
+    }
+    struct FileEdit { anchor: String, turn: usize, path: String, kind: agent::FileChangeKind, status: agent::ItemStatus, ?ts: u64, ?diff_head: String }
 }
 
-/// What the thread's metadata knows and its log does not record.
-#[derive(Serialize)]
-struct LifecycleMarker {
-    kind: &'static str,
-    /// Unix seconds.
-    at: u64,
-    /// The last entry recorded before it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    after: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Lineage {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    children: Vec<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    fork_pending_start: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    forked_from: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    started_by: Option<String>,
-}
-
-#[derive(Serialize)]
-struct ReadAnswer {
-    as_of: Vec<AsOf>,
-    entries: Vec<ReadEntry>,
-    redacted: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted: Option<String>,
-}
-
-#[derive(Serialize)]
-struct AsOf {
-    thread_id: String,
-    position: u64,
-}
-
-#[derive(Serialize)]
-struct ReadEntry {
-    anchor: String,
-    turn: usize,
-    kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ts: Option<u64>,
-    text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    truncated: Option<Truncation>,
-}
-
-#[derive(Serialize)]
-struct Truncation {
-    total_bytes: usize,
-    offset: usize,
-    shown_head_bytes: usize,
-    shown_tail_bytes: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cursor: Option<String>,
-}
-
-#[derive(Serialize)]
-struct SearchInItemAnswer {
-    anchor: String,
-    as_of_position: u64,
-    total_lines: usize,
-    hits: Vec<LineHit>,
-    redacted: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted: Option<String>,
-}
-
-#[derive(Serialize)]
-struct LineHit {
-    line_no: usize,
-    excerpt: String,
-}
-
-#[derive(Serialize)]
-struct FileHistoryAnswer {
-    thread_id: String,
-    path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project_root: Option<PathBuf>,
-    cwd: PathBuf,
-    as_of_position: u64,
-    edits: Vec<FileEdit>,
-    redacted: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted: Option<String>,
-}
-
-#[derive(Serialize)]
-struct FileEdit {
-    anchor: String,
-    turn: usize,
-    path: String,
-    kind: agent::FileChangeKind,
-    status: agent::ItemStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ts: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    diff_head: Option<String>,
-}
-
-/// Which entries of one thread a read selects.
 struct ThreadSelection {
     thread_id: String,
     selection: ReadSelection,
@@ -172,7 +61,6 @@ fn invalid_anchor(text: &str) -> String {
     format!("invalid anchor {text:?}: expected <thread_id>#<position>")
 }
 
-/// The read's selection per thread, in the order the caller named them.
 fn read_selections(params: &ReadParams) -> Result<Vec<ThreadSelection>, String> {
     let given = [
         params.anchors.is_some(),
@@ -247,7 +135,6 @@ fn read_selections(params: &ReadParams) -> Result<Vec<ThreadSelection>, String> 
     }])
 }
 
-/// The full output of the tool call or command recorded at `position`.
 fn item_output(log: &IndexedLog, position: u64) -> Option<&str> {
     log.entries()
         .filter(|(at, _)| *at == position)
@@ -268,7 +155,6 @@ fn cut_line(line: &str) -> String {
     format!("{} [… {} bytes]", &line[..end], line.len() - end)
 }
 
-/// Anchors in an outline are positions; the caller gets them as `<thread>#<position>`.
 fn qualify_anchors(value: &mut serde_json::Value, thread_id: &str) {
     match value {
         serde_json::Value::Object(map) => {
@@ -294,16 +180,12 @@ fn qualify_anchors(value: &mut serde_json::Value, thread_id: &str) {
     }
 }
 
-/// The indexed logs a content call reads: built on the host thread when the host holds every
-/// one of them, else read from the store and built off it, since a long cold thread takes
-/// long enough to read and fold to stall every client.
 enum Logs {
     Ready(Vec<IndexedLog>),
     Reading(HostTask<Result<Vec<IndexedLog>, String>>),
 }
 
 impl Logs {
-    /// The answer `build` makes from the logs, on the host thread or off it.
     fn answer(
         self,
         cx: &HostCx,
@@ -319,10 +201,6 @@ impl Logs {
 }
 
 impl AppState {
-    /// The threads' committed logs as of now, indexed by position: the resident log when the
-    /// host holds one (it has every record accepted for the thread), else the store's rows
-    /// once every queued write has committed. Nothing about the threads changes: no provider
-    /// is started, no activity, read mark or residency moves.
     fn indexed_logs(&mut self, thread_ids: &[&str], cx: &mut HostCx) -> Logs {
         let resident: Vec<Option<EventLog>> = thread_ids
             .iter()
@@ -336,11 +214,7 @@ impl AppState {
         let store = self.store.clone();
         let host_cx = cx.clone();
         Logs::Reading(cx.spawn_background(async move {
-            match barrier.recv().await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(error),
-                Err(_) => return Err("the session store writer has stopped".into()),
-            }
+            crate::host::await_barrier(barrier, "the session store writer has stopped").await?;
             host_cx
                 .unblock(move || {
                     thread_ids
@@ -361,30 +235,20 @@ impl AppState {
         }))
     }
 
-    /// The turn a cited anchor opens at, read from the index that gave the anchor its
-    /// position.
-    pub(crate) fn thread_anchor_turn(
+    fn read_indexed_turn_query(
         &mut self,
         thread_id: &str,
-        position: u64,
+        error_code: &'static str,
         cx: &mut HostCx,
+        map: impl FnOnce(&IndexedLog) -> tcode_protocol::QueryResponse + Send + 'static,
     ) -> HostTask<Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>> {
-        let turn = move |logs: &[IndexedLog]| {
-            tcode_protocol::QueryResponse::ThreadAnchorTurn(
-                logs[0]
-                    .entries()
-                    .filter(|(at, _)| *at <= position)
-                    .max_by_key(|(at, _)| *at)
-                    .map(|(_, entry)| entry.turn),
-            )
-        };
         let logs = self.indexed_logs(&[thread_id], cx);
         cx.spawn_background(async move {
             match logs {
-                Logs::Ready(logs) => Ok(turn(&logs)),
-                Logs::Reading(task) => task.await.map(|logs| turn(&logs)).map_err(|message| {
+                Logs::Ready(logs) => Ok(map(&logs[0])),
+                Logs::Reading(task) => task.await.map(|logs| map(&logs[0])).map_err(|message| {
                     tcode_protocol::ProtocolError {
-                        code: "thread_anchor_unreadable".into(),
+                        code: error_code.into(),
                         message,
                     }
                 }),
@@ -392,28 +256,31 @@ impl AppState {
         })
     }
 
-    /// The marks of every turn of the thread the user spoke in.
+    pub(crate) fn thread_anchor_turn(
+        &mut self,
+        thread_id: &str,
+        position: u64,
+        cx: &mut HostCx,
+    ) -> HostTask<Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>> {
+        self.read_indexed_turn_query(thread_id, "thread_anchor_unreadable", cx, move |log| {
+            tcode_protocol::QueryResponse::ThreadAnchorTurn(
+                log.entries()
+                    .filter(|(at, _)| *at <= position)
+                    .max_by_key(|(at, _)| *at)
+                    .map(|(_, entry)| entry.turn),
+            )
+        })
+    }
+
     pub(crate) fn thread_turn_marks(
         &mut self,
         thread_id: &str,
         cx: &mut HostCx,
     ) -> HostTask<Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>> {
-        let marks = |logs: &[IndexedLog]| {
+        self.read_indexed_turn_query(thread_id, "thread_turn_marks_unreadable", cx, |log| {
             tcode_protocol::QueryResponse::ThreadTurnMarks(tcode_core::turn_marks::turn_marks(
-                logs[0].timeline(),
+                log.timeline(),
             ))
-        };
-        let logs = self.indexed_logs(&[thread_id], cx);
-        cx.spawn_background(async move {
-            match logs {
-                Logs::Ready(logs) => Ok(marks(&logs)),
-                Logs::Reading(task) => task.await.map(|logs| marks(&logs)).map_err(|message| {
-                    tcode_protocol::ProtocolError {
-                        code: "thread_turn_marks_unreadable".into(),
-                        message,
-                    }
-                }),
-            }
         })
     }
 
@@ -448,12 +315,7 @@ impl AppState {
         };
         let lineage = Lineage {
             parent: meta.parent_session_id.clone(),
-            children: self
-                .sessions
-                .iter()
-                .filter(|child| child.parent_session_id.as_deref() == Some(meta.id.as_str()))
-                .map(|child| child.id.clone())
-                .collect(),
+            children: self.child_session_ids(&meta.id),
             fork_pending_start: meta.pending_fork.is_some(),
             forked_from: meta
                 .fork_origin
@@ -579,7 +441,6 @@ impl AppState {
     }
 }
 
-/// The entries `selections` pick out of `logs`, within `max_bytes`.
 fn read_answer(
     selections: &[ThreadSelection],
     logs: &[IndexedLog],
@@ -641,7 +502,6 @@ fn read_answer(
     })
 }
 
-/// The lines of the output recorded at `position` that match the query, with context.
 fn search_in_item(
     log: &IndexedLog,
     position: u64,
@@ -701,7 +561,6 @@ fn search_in_item(
     })
 }
 
-/// The edits `log` records to `path`, newest kept when the budget runs out.
 fn file_history(
     log: &IndexedLog,
     meta: &SessionMeta,

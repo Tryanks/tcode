@@ -1,9 +1,6 @@
-use super::{
-    Credential, CredentialError, Credentials,
-    graphql::Document,
-    normalize_host,
-    quota::{Ledger, number},
-};
+use super::{Credential, CredentialError, Credentials, graphql::Document, normalize_host};
+use crate::forge::rate_limit::{RateLimits, header_u64};
+use agent::JsonValueExt as _;
 use std::{
     collections::BTreeMap,
     io::Read as _,
@@ -12,37 +9,25 @@ use std::{
 };
 
 pub type Headers = BTreeMap<String, String>;
-/// Every request ends by this deadline; only diff and file reads ask for more than the default.
 pub const DEADLINE_CAP: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitHubError {
     Credential(CredentialError),
-    Paused {
-        retry_at: SystemTime,
-    },
-    RateLimited {
-        status: u16,
-        retry_at: SystemTime,
-    },
+    Paused { retry_at: SystemTime },
+    RateLimited { status: u16, retry_at: SystemTime },
     Unauthorized,
     NotFound,
-    Response {
-        status: u16,
-        messages: Vec<String>,
-    },
+    Response { status: u16, messages: Vec<String> },
     Request,
     Deadline,
     BodyTooLarge,
     InvalidResponse,
-    /// A read Tcode refuses before any request: an invalid revision, path or media URL.
     InvalidInput,
-    /// Media whose type is not an image, video or audio, or an image that does not decode.
     UnsupportedMedia,
 }
 impl std::fmt::Display for GitHubError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Server messages may echo request values; keep the display safe for generic logging.
         let reason = match self {
             Self::Credential(error) => return error.fmt(f),
             Self::Response { status, .. } => return write!(f, "GitHub response failed ({status})"),
@@ -72,7 +57,6 @@ pub enum Authentication {
     #[default]
     Automatic,
     Pinned(Credential),
-    /// A separate ledger scope, so unauthenticated quota never mixes with a credential's.
     Anonymous,
 }
 
@@ -82,7 +66,6 @@ pub struct RequestOptions {
     pub interactive: bool,
     pub operation: &'static str,
     pub timeout: Duration,
-    /// The most of a body read; a longer one is cut and marked truncated. `None` reads it whole.
     pub body_limit: Option<usize>,
 }
 impl Default for RequestOptions {
@@ -102,10 +85,7 @@ pub struct RestRequest<'a> {
     pub path: &'a str,
     pub body: Option<&'a serde_json::Value>,
     pub if_none_match: Option<&'a str>,
-    /// Replaces the JSON media type, for representations such as a raw diff or file.
     pub accept: Option<&'a str>,
-    /// Error statuses whose body the caller reads as an answer, such as a conflict naming what it
-    /// conflicts with.
     pub answers: &'a [u16],
 }
 impl<'a> RestRequest<'a> {
@@ -126,7 +106,6 @@ pub struct Response {
     pub status: u16,
     pub headers: Headers,
     pub body: Vec<u8>,
-    /// REST exposes bounded bytes; structured consumers must reject a cut response.
     pub truncated: bool,
 }
 impl Response {
@@ -165,7 +144,7 @@ pub struct GitHubApi {
     credentials: Arc<Credentials>,
     pub(super) agent: ureq::Agent,
     pub(super) gate: Gate,
-    ledger: Mutex<Ledger>,
+    ledger: Mutex<RateLimits>,
 }
 
 impl GitHubApi {
@@ -174,7 +153,7 @@ impl GitHubApi {
             credentials,
             agent: crate::forge::http::agent(),
             gate: Gate::default(),
-            ledger: Mutex::new(Ledger::default()),
+            ledger: Mutex::default(),
         })
     }
 
@@ -200,10 +179,6 @@ impl GitHubApi {
         self.graphql_answer(host, document, false, options)
     }
 
-    /// A GraphQL answer whose `data` stands beside its `errors`, for the caller to read field by
-    /// field: the GraphQL specification ("Response", "Errors") lets a field fail on its own,
-    /// with an error naming its `path` and the rest of `data` still answered. An answer
-    /// without `data` fails as [`Self::graphql`] does.
     pub fn graphql_partial(
         &self,
         host: &str,
@@ -237,8 +212,6 @@ impl GitHubApi {
         )
     }
 
-    /// Whose `token` is on the host, and which of the scopes Tcode needs a classic token
-    /// lacks. A fine-grained token names no scopes, so none are missing.
     pub fn whose(&self, host: &str, token: &str) -> crate::forge::account::Whose {
         use tcode_core::settings::TokenCheck;
         let host = normalize_host(host).map_err(|_| TokenCheck::Unreachable { status: None })?;
@@ -275,7 +248,6 @@ impl GitHubApi {
         ))
     }
 
-    /// Learns whose the saved or environment token in use is, when that is not yet known.
     pub fn identify(&self, host: &str) {
         if let Ok(credential) = self.credentials.get(host) {
             self.credentials
@@ -306,15 +278,18 @@ impl GitHubApi {
         let scope = credential
             .as_ref()
             .map_or("anonymous", |credential| &credential.fingerprint);
-        // Callers run this inside HostCx::unblock, so a dropped waiter leaves the job, and
-        // its permit, alive until the request's deadline, name lookup included.
         let _permit = self.gate.acquire();
-        let lease = self.ledger.lock().unwrap().admit(
-            &host,
-            scope,
-            if graphql.is_some() { "graphql" } else { "core" },
-            options.interactive,
-        )?;
+        let lease = self
+            .ledger
+            .lock()
+            .unwrap()
+            .admit_resource(
+                &host,
+                scope,
+                if graphql.is_some() { "graphql" } else { "core" },
+                options.interactive,
+            )
+            .map_err(|retry_at| GitHubError::Paused { retry_at })?;
         let host = host.as_str();
         let public = host == "github.com";
         let residency = host.ends_with(".ghe.com");
@@ -352,8 +327,6 @@ impl GitHubApi {
             .body
             .map(|body| serde_json::to_vec(body).map_err(|_| GitHubError::InvalidResponse))
             .transpose()?;
-        // Past the deadline ureq answers with its own timeout, from the call or wrapped in
-        // the error of a body read.
         let failed = |error: ureq::Error| {
             if matches!(error, ureq::Error::Timeout(_)) || started.elapsed() >= timeout {
                 GitHubError::Deadline
@@ -372,15 +345,12 @@ impl GitHubApi {
             input.path.split('?').next().unwrap_or("/"),
             options.operation,
             status,
-            number(&headers, "x-ratelimit-limit"),
-            number(&headers, "x-ratelimit-remaining"),
-            number(&headers, "x-ratelimit-reset"),
+            header_u64(&headers, "x-ratelimit-limit"),
+            header_u64(&headers, "x-ratelimit-remaining"),
+            header_u64(&headers, "x-ratelimit-reset"),
             graphql.map(super::digest).unwrap_or_default()
         );
         let mut body = Vec::new();
-        // A 304 has no message body, even when GitHub includes the cached
-        // representation's Content-Encoding. Reading it asks ureq to decode an empty gzip
-        // stream, which fails.
         if status != 304 {
             response
                 .into_body()
@@ -397,48 +367,43 @@ impl GitHubApi {
         let unparsed = parsed.is_none();
         let parsed = parsed.unwrap_or_default();
         let errors = graphql
-            .and_then(|_| parsed.get("errors").and_then(|errors| errors.as_array()))
+            .and_then(|_| parsed.array_at("errors"))
             .filter(|errors| !errors.is_empty());
         let types: Vec<_> = errors
             .into_iter()
             .flatten()
-            .filter_map(|error| error.get("type").and_then(|kind| kind.as_str()))
+            .filter_map(|error| error.str_at("type"))
             .collect();
         let messages: Vec<String> = errors
             .into_iter()
             .flatten()
-            .filter_map(|error| {
-                error
-                    .get("message")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_owned)
-            })
+            .filter_map(|error| error.str_owned("message"))
             .collect();
+        let exhausted = headers
+            .get("x-ratelimit-remaining")
+            .is_some_and(|value| value == "0");
         let limited = status == 429
             || types.contains(&"RATE_LIMITED")
-            || (errors.is_some()
-                && headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|value| value == "0"))
+            || (errors.is_some() && exhausted)
             || messages.iter().any(|message| {
                 let message = message.to_ascii_lowercase();
                 message.contains("rate limit exceeded")
                     || message.contains("rate limit already exceeded")
             })
             || (status == 403
-                && (headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|value| value == "0")
+                && (exhausted
                     || headers.contains_key("retry-after")
                     || String::from_utf8_lossy(&body)
                         .to_ascii_lowercase()
                         .contains("rate limit")));
         if limited {
-            let retry_at = self
-                .ledger
-                .lock()
-                .unwrap()
-                .refused(host, scope, lease, &headers);
+            let retry_at = self.ledger.lock().unwrap().refused_from_headers(
+                host,
+                scope,
+                lease,
+                headers.get("retry-after").map(String::as_str),
+                headers.get("x-ratelimit-reset").map(String::as_str),
+            );
             return Err(GitHubError::RateLimited { status, retry_at });
         }
         if status == 401 {
@@ -448,14 +413,13 @@ impl GitHubApi {
             self.credentials.invalidate(host);
             return Err(GitHubError::Unauthorized);
         }
-        let partial = partial && parsed.get("data").is_some_and(|data| data.is_object());
+        let partial = partial && parsed["data"].is_object();
         if status == 404
-            || !partial
-                && errors.is_some_and(|errors| {
-                    errors.iter().all(|error| {
-                        error.get("type").and_then(|value| value.as_str()) == Some("NOT_FOUND")
-                    })
-                })
+            || (!partial
+                && errors.is_some()
+                && !types.is_empty()
+                && types.iter().all(|kind| *kind == "NOT_FOUND")
+                && types.len() == errors.map_or(0, Vec::len))
         {
             return Err(GitHubError::NotFound);
         }
@@ -483,38 +447,25 @@ impl GitHubApi {
                 truncated,
             });
         }
-        let mut messages = parsed
-            .get("message")
-            .and_then(|value| value.as_str())
-            .map(|message| vec![message.to_owned()])
-            .unwrap_or_default();
-        for error in parsed
-            .get("errors")
-            .and_then(|errors| errors.as_array())
-            .into_iter()
-            .flatten()
-        {
-            if let Some(message) = error
-                .as_str()
-                .or_else(|| error.get("message").and_then(|value| value.as_str()))
-            {
-                messages.push(message.to_owned());
-            } else if let (Some(field), Some(code)) = (
-                error.get("field").and_then(|value| value.as_str()),
-                error.get("code").and_then(|value| value.as_str()),
-            ) {
-                messages.push(format!("{field} {code}"));
+        let messages = if unparsed {
+            crate::forge::unparsed(&body)
+        } else {
+            let mut out: Vec<String> = parsed.str_owned("message").into_iter().collect();
+            for error in parsed.arr_slice("errors") {
+                if let Some(msg) = error.as_str().or_else(|| error.str_at("message")) {
+                    out.push(msg.to_owned());
+                } else if let (Some(field), Some(code)) =
+                    (error.str_at("field"), error.str_at("code"))
+                {
+                    out.push(format!("{field} {code}"));
+                }
             }
-        }
-        if unparsed {
-            messages = crate::forge::unparsed(&body);
-        }
+            out
+        };
         Err(GitHubError::Response { status, messages })
     }
 }
 
-/// Where the host's REST API is: api.github.com for github.com, `api.` before a data-residency
-/// host, and `/api/v3` on an Enterprise Server.
 fn api_root(host: &str) -> String {
     if host == "github.com" {
         "https://api.github.com".to_owned()

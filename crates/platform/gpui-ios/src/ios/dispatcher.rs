@@ -1,5 +1,3 @@
-//! GCD-backed GPUI task dispatcher.
-
 use gpui::{PlatformDispatcher, Priority, RunnableVariant};
 use std::{ffi::c_void, ptr::NonNull, time::Duration};
 
@@ -33,6 +31,10 @@ fn main_queue() -> DispatchQueue {
     std::ptr::addr_of!(_dispatch_main_q).cast_mut().cast()
 }
 
+fn context(runnable: RunnableVariant) -> *mut c_void {
+    runnable.into_raw().as_ptr().cast()
+}
+
 fn gcd_priority(priority: Priority) -> i64 {
     match priority {
         Priority::RealtimeAudio => {
@@ -53,7 +55,7 @@ impl PlatformDispatcher for IosDispatcher {
     }
 
     fn dispatch(&self, runnable: RunnableVariant, priority: Priority) {
-        let context = runnable.into_raw().as_ptr().cast::<c_void>();
+        let context = context(runnable);
         unsafe {
             dispatch_async_f(
                 dispatch_get_global_queue(gcd_priority(priority), 0),
@@ -64,14 +66,11 @@ impl PlatformDispatcher for IosDispatcher {
     }
 
     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, _priority: Priority) {
-        let context = runnable.into_raw().as_ptr().cast::<c_void>();
-        unsafe {
-            dispatch_async_f(main_queue(), context, Some(run_runnable));
-        }
+        unsafe { dispatch_async_f(main_queue(), context(runnable), Some(run_runnable)) }
     }
 
     fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
-        let context = runnable.into_raw().as_ptr().cast::<c_void>();
+        let context = context(runnable);
         let nanoseconds = i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX);
         unsafe {
             let when = dispatch_time(DISPATCH_TIME_NOW, nanoseconds);

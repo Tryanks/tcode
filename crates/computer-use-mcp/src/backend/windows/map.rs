@@ -14,8 +14,6 @@ const VK_CONTROL: u16 = 0x11;
 const VK_MENU: u16 = 0x12;
 const VK_LWIN: u16 = 0x5B;
 
-/// One window message for `PostMessageW`, built without touching the system
-/// cursor or the global input stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PostedMessage {
     pub(super) message: u32,
@@ -24,7 +22,7 @@ pub(super) struct PostedMessage {
 }
 
 impl PostedMessage {
-    fn new(message: u32, wparam: usize, lparam: isize) -> Self {
+    pub(super) fn new(message: u32, wparam: usize, lparam: isize) -> Self {
         Self {
             message,
             wparam,
@@ -33,15 +31,12 @@ impl PostedMessage {
     }
 }
 
-/// `MAKELPARAM` of a client- or screen-coordinate point; each coordinate is a
-/// signed 16-bit word, so points left of or above the origin stay negative.
 pub(super) fn point_lparam((x, y): (i32, i32)) -> isize {
     let low = u32::from(x as i16 as u16);
     let high = u32::from(y as i16 as u16);
     ((high << 16) | low) as i32 as isize
 }
 
-/// (down, up, double-click, `MK_*` key-state flag) for a button.
 fn button_messages(button: MouseButton) -> (u32, u32, u32, usize) {
     match button {
         MouseButton::Left => (0x0201, 0x0202, 0x0203, 0x0001),
@@ -50,10 +45,6 @@ fn button_messages(button: MouseButton) -> (u32, u32, u32, usize) {
     }
 }
 
-/// A hover followed by `click_count` presses at one client point. Windows
-/// turns a second press into a double-click message only for window classes
-/// with `CS_DBLCLKS`, so a posted sequence does the same; a third press is a
-/// plain press again.
 pub(super) fn click_messages(
     client: (i32, i32),
     button: MouseButton,
@@ -79,8 +70,6 @@ pub(super) fn hover_message(client: (i32, i32)) -> PostedMessage {
     PostedMessage::new(WM_MOUSEMOVE, 0, point_lparam(client))
 }
 
-/// A press at the first client point, moves holding the button through the
-/// rest, and the release at the last.
 pub(super) fn drag_messages(path: &[(i32, i32)], button: MouseButton) -> Vec<PostedMessage> {
     let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
         return Vec::new();
@@ -99,8 +88,6 @@ pub(super) fn drag_messages(path: &[(i32, i32)], button: MouseButton) -> Vec<Pos
     messages
 }
 
-/// Wheel messages carry screen coordinates. A positive `y` scrolls up and a
-/// positive `x` scrolls right, in wheel units of 120 per notch.
 pub(super) fn wheel_messages(screen: (i32, i32), x: f64, y: f64) -> Vec<PostedMessage> {
     let lparam = point_lparam(screen);
     let delta = |value: f64| {
@@ -119,13 +106,6 @@ pub(super) fn wheel_messages(screen: (i32, i32), x: f64, y: f64) -> Vec<PostedMe
     messages
 }
 
-/// The key messages a physical chord produces: modifiers down in order, the
-/// key down and up, and modifiers up in reverse. While Alt is held without
-/// Ctrl they are the `WM_SYS*` variants with the context bit set.
-/// `scan_code` maps a virtual key to its scan code.
-///
-/// Posting leaves the target thread's key state untouched, so an application
-/// that reads modifiers with `GetKeyState` sees the key alone.
 pub(super) fn key_messages(
     chord: KeyChord,
     scan_code: impl Fn(u16) -> u32,
@@ -174,8 +154,6 @@ fn is_extended_key(key: u16) -> bool {
     matches!(key, 0x21..=0x28 | 0x2D | 0x2E | VK_LWIN)
 }
 
-/// One `WM_CHAR` per UTF-16 unit, so characters outside the BMP arrive as
-/// their surrogate pair. A line break is the carriage return Enter types.
 pub(super) fn char_messages(text: &str) -> Vec<PostedMessage> {
     text.replace("\r\n", "\r")
         .replace('\n', "\r")
@@ -189,15 +167,18 @@ mod tests {
     use super::*;
     use crate::backend::KeyModifiers;
 
+    fn triples(messages: Vec<PostedMessage>) -> Vec<(u32, usize, isize)> {
+        messages
+            .into_iter()
+            .map(|message| (message.message, message.wparam, message.lparam))
+            .collect()
+    }
+
     #[test]
     fn posted_clicks_follow_the_window_class_double_click_rule() {
         let lparam = point_lparam((30, 40));
-        let messages = |button, count, double| {
-            click_messages((30, 40), button, count, double)
-                .into_iter()
-                .map(|message| (message.message, message.wparam, message.lparam))
-                .collect::<Vec<_>>()
-        };
+        let messages =
+            |button, count, double| triples(click_messages((30, 40), button, count, double));
         assert_eq!(
             messages(MouseButton::Left, 2, true),
             vec![
@@ -232,12 +213,8 @@ mod tests {
     #[test]
     fn posted_drags_hold_the_button_from_first_point_to_last() {
         let path = [(0, 0), (10, 5), (20, 10)];
-        let messages: Vec<_> = drag_messages(&path, MouseButton::Left)
-            .into_iter()
-            .map(|message| (message.message, message.wparam, message.lparam))
-            .collect();
         assert_eq!(
-            messages,
+            triples(drag_messages(&path, MouseButton::Left)),
             vec![
                 (0x0200, 0, point_lparam((0, 0))),
                 (0x0201, 1, point_lparam((0, 0))),

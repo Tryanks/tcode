@@ -3,8 +3,6 @@
 // Modified for Tcode client sessions and native capture.
 
 //! Windows dictation adapted from gpui-component 0.7.1 (Apache-2.0).
-//! WinRT owns capture and requires the online speech privacy setting.
-//! The caller must initialize a COM apartment; the desktop GPUI platform does.
 
 use async_channel::{Receiver, Sender, unbounded};
 use std::{
@@ -23,32 +21,26 @@ use windows::{
         SpeechRecognizer as WinSpeechRecognizer,
     },
     Win32::Foundation::E_ACCESSDENIED,
-    core::{HRESULT, HSTRING, Ref},
+    core::{HRESULT, HSTRING, Ref, RuntimeType},
 };
 
 use super::{SpeechError, SpeechEvent, SpeechRecognizer, SpeechSession};
 type SpeechSink = Sender<SpeechEvent>;
 
-/// `SPERR_SPEECH_PRIVACY_POLICY_NOT_ACCEPTED`: "Online speech recognition" is
-/// turned off in the privacy settings, which dictation requires.
 const PRIVACY_POLICY_NOT_ACCEPTED: HRESULT = HRESULT(0x80045509_u32 as i32);
-/// `MF_E_NO_CAPTURE_DEVICES_AVAILABLE`.
 const NO_CAPTURE_DEVICES: HRESULT = HRESULT(0xC00DABE0_u32 as i32);
-/// Ten minutes, in the 100 ns ticks of a `TimeSpan`.
 const AUTO_STOP_SILENCE: TimeSpan = TimeSpan {
     Duration: 10 * 60 * 10_000_000,
 };
 
 pub struct SystemRecognizer {
-    /// The dictation language, or `None` when the requested one is malformed or
-    /// has no speech pack installed.
     language: Option<Language>,
     separator: &'static str,
 }
 
 impl SystemRecognizer {
     pub fn new(locale: &str) -> Self {
-        let language = supported_language(Some(locale))
+        let language = supported_language(locale)
             .inspect_err(|error| log::warn!("speech: no dictation language: {error:#}"))
             .ok()
             .flatten();
@@ -77,8 +69,6 @@ impl SpeechRecognizer for SystemRecognizer {
         let continuous = recognizer
             .ContinuousRecognitionSession()
             .map_err(speech_error)?;
-        // The user ends dictation; a pause to think must not end it for them
-        // and drop what they say next.
         if let Err(error) = continuous.SetAutoStopSilenceTimeout(AUTO_STOP_SILENCE) {
             log::warn!("speech: could not extend the silence timeout: {error}");
         }
@@ -106,42 +96,32 @@ impl SpeechRecognizer for SystemRecognizer {
 
         session.hypothesis_token = Some(
             recognizer
-                .HypothesisGenerated(&TypedEventHandler::new({
-                    let messages = messages.clone();
-                    move |_, args: Ref<SpeechRecognitionHypothesisGeneratedEventArgs>| {
-                        if let Some(args) = args.as_ref() {
-                            let text = args.Hypothesis()?.Text()?;
-                            _ = messages.try_send(Message::Hypothesis(text));
-                        }
-                        Ok(())
-                    }
-                }))
+                .HypothesisGenerated(&forward(
+                    &messages,
+                    |args: &SpeechRecognitionHypothesisGeneratedEventArgs| {
+                        Ok(Message::Hypothesis(args.Hypothesis()?.Text()?))
+                    },
+                ))
                 .map_err(speech_error)?,
         );
         session.result_token = Some(
             continuous
-                .ResultGenerated(&TypedEventHandler::new({
-                    let messages = messages.clone();
-                    move |_, args: Ref<SpeechContinuousRecognitionResultGeneratedEventArgs>| {
-                        if let Some(args) = args.as_ref() {
-                            _ = messages.try_send(Message::Result(args.Result()?));
-                        }
-                        Ok(())
-                    }
-                }))
+                .ResultGenerated(&forward(
+                    &messages,
+                    |args: &SpeechContinuousRecognitionResultGeneratedEventArgs| {
+                        Ok(Message::Result(args.Result()?))
+                    },
+                ))
                 .map_err(speech_error)?,
         );
         session.completed_token = Some(
             continuous
-                .Completed(&TypedEventHandler::new({
-                    let messages = messages.clone();
-                    move |_, args: Ref<SpeechContinuousRecognitionCompletedEventArgs>| {
-                        if let Some(args) = args.as_ref() {
-                            _ = messages.try_send(Message::Completed(args.Status()?));
-                        }
-                        Ok(())
-                    }
-                }))
+                .Completed(&forward(
+                    &messages,
+                    |args: &SpeechContinuousRecognitionCompletedEventArgs| {
+                        Ok(Message::Completed(args.Status()?))
+                    },
+                ))
                 .map_err(speech_error)?,
         );
 
@@ -157,12 +137,23 @@ impl SpeechRecognizer for SystemRecognizer {
     }
 }
 
-/// What the WinRT threads and [`Session::finish`] tell the dictation task.
+fn forward<S: RuntimeType + 'static, A: RuntimeType + 'static>(
+    messages: &Sender<Message>,
+    read: impl Fn(&A) -> windows::core::Result<Message> + Send + 'static,
+) -> TypedEventHandler<S, A> {
+    let messages = messages.clone();
+    TypedEventHandler::new(move |_, args: Ref<A>| {
+        if let Some(args) = args.as_ref() {
+            _ = messages.try_send(read(args)?);
+        }
+        Ok(())
+    })
+}
+
 enum Message {
     Hypothesis(HSTRING),
     Result(SpeechRecognitionResult),
     Completed(SpeechRecognitionResultStatus),
-    /// The user stopped talking.
     Finish,
 }
 
@@ -200,8 +191,6 @@ impl Drop for Session {
             _ = self.continuous.RemoveCompleted(token);
         }
 
-        // Close the recognizer once the cancellation lands, or right away when
-        // there is nothing to cancel.
         let recognizer = self.recognizer.clone();
         let closed = self.continuous.CancelAsync().and_then(|action| {
             action.when(move |_| {
@@ -214,8 +203,6 @@ impl Drop for Session {
     }
 }
 
-/// Compile the dictation constraint, start the continuous session and report
-/// its results to `sink` until it completes.
 async fn dictate(
     recognizer: &WinSpeechRecognizer,
     continuous: &SpeechContinuousRecognitionSession,
@@ -240,7 +227,6 @@ async fn dictate(
     _ = sink.try_send(SpeechEvent::Ready);
 
     let mut separator_due = false;
-    // What a failed stop found already waiting, handled before more is read.
     let mut queued = std::collections::VecDeque::new();
     loop {
         let message = match queued.pop_front() {
@@ -265,7 +251,6 @@ async fn dictate(
             }
             Message::Completed(status) => {
                 return match status {
-                    // Stopped, cancelled, or ended by the silence timeout.
                     SpeechRecognitionResultStatus::Success
                     | SpeechRecognitionResultStatus::UserCanceled
                     | SpeechRecognitionResultStatus::TimeoutExceeded => {
@@ -275,16 +260,11 @@ async fn dictate(
                     status => Err(status_error(status)),
                 };
             }
-            // Stopping flushes the last phrase, then completes the session.
             Message::Finish => {
                 let stopped = match continuous.StopAsync() {
                     Ok(stop) => stop.await,
                     Err(error) => Err(error),
                 };
-                // The session may have ended by itself, e.g. after the silence
-                // timeout, with its `Completed` still queued behind this; stopping
-                // it then fails, and that queued event ends the session instead.
-                // Without one, nothing else will end it, and the failure does.
                 if let Err(error) = stopped {
                     queued.extend(std::iter::from_fn(|| messages.try_recv().ok()));
                     if !queued
@@ -300,9 +280,6 @@ async fn dictate(
     Ok(())
 }
 
-/// The text of a recognized phrase, unless it is empty. A phrase the
-/// recognizer rated `Rejected` is kept: a draft an agent reads is better
-/// rough than missing what was said.
 fn phrase_text(result: &SpeechRecognitionResult) -> Option<HSTRING> {
     if result.Status().ok()? != SpeechRecognitionResultStatus::Success {
         return None;
@@ -310,7 +287,6 @@ fn phrase_text(result: &SpeechRecognitionResult) -> Option<HSTRING> {
     Some(result.Text().ok()?).filter(|text| !text.is_empty())
 }
 
-/// `text` preceded by `separator` once a phrase has been committed.
 fn joined(separator_due: bool, separator: &str, text: &HSTRING) -> String {
     let text = text.to_string_lossy();
     if separator_due {
@@ -320,13 +296,9 @@ fn joined(separator_due: bool, separator: &str, text: &HSTRING) -> String {
     }
 }
 
-/// What goes between two phrases, which dictation returns without surrounding
-/// whitespace: a space, except in languages written without spaces between
-/// words (Chinese, Japanese, Thai, Lao, Khmer, Burmese).
 fn phrase_separator(tag: &str) -> &'static str {
     let primary = tag.split('-').next().unwrap_or_default();
-    let unspaced = ["zh", "yue", "ja", "th", "lo", "km", "my"];
-    if unspaced
+    if ["zh", "yue", "ja", "th", "lo", "km", "my"]
         .iter()
         .any(|lang| primary.eq_ignore_ascii_case(lang))
     {
@@ -336,22 +308,14 @@ fn phrase_separator(tag: &str) -> &'static str {
     }
 }
 
-/// The language to dictate `locale` (or, without one, the system's speech
-/// language) in, if a speech pack supports it.
-///
-/// A bare language such as `en` falls back to the first supported region.
-fn supported_language(locale: Option<&str>) -> windows::core::Result<Option<Language>> {
-    let requested = match locale {
-        Some(locale) => {
-            let tag = HSTRING::from(locale);
-            if !Language::IsWellFormed(&tag)? {
-                return Ok(None);
-            }
-            Language::CreateLanguage(&tag)?
-        }
-        None => WinSpeechRecognizer::SystemSpeechLanguage()?,
-    };
-    let requested = requested.LanguageTag()?.to_string_lossy();
+fn supported_language(locale: &str) -> windows::core::Result<Option<Language>> {
+    let tag = HSTRING::from(locale);
+    if !Language::IsWellFormed(&tag)? {
+        return Ok(None);
+    }
+    let requested = Language::CreateLanguage(&tag)?
+        .LanguageTag()?
+        .to_string_lossy();
     let region_prefix = format!("{requested}-");
 
     let mut fallback = None;
@@ -393,18 +357,14 @@ fn status_error(status: SpeechRecognitionResultStatus) -> SpeechError {
     }
 }
 
-// WinRT captures internally; a shared WASAPI stream supplies the mic glow.
 fn microphone_levels(sink: SpeechSink) -> Result<cpal::Stream, SpeechError> {
     use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
     let device = cpal::default_host()
         .default_input_device()
         .ok_or(SpeechError::NoInputDevice)?;
-    let supported = device
-        .default_input_config()
-        .map_err(|error| SpeechError::Input(error.to_string()))?;
+    let supported = device.default_input_config().map_err(input_error)?;
     let sample_format = supported.sample_format();
     let config = supported.into();
-    // The formats WASAPI reports for a shared-mode mix format.
     let stream = match sample_format {
         cpal::SampleFormat::F32 => level_stream::<f32>(&device, config, sink),
         cpal::SampleFormat::F64 => level_stream::<f64>(&device, config, sink),
@@ -417,10 +377,12 @@ fn microphone_levels(sink: SpeechSink) -> Result<cpal::Stream, SpeechError> {
             "unsupported sample format {other}"
         ))),
     }?;
-    stream
-        .play()
-        .map_err(|error| SpeechError::Input(error.to_string()))?;
+    stream.play().map_err(input_error)?;
     Ok(stream)
+}
+
+fn input_error(error: impl std::fmt::Display) -> SpeechError {
+    SpeechError::Input(error.to_string())
 }
 
 fn level_stream<T>(
@@ -452,13 +414,13 @@ where
                 }
             },
             move |error| {
-                _ = errors.try_send(SpeechEvent::Error(SpeechError::Input(error.to_string())));
+                _ = errors.try_send(SpeechEvent::Error(input_error(error)));
             },
             None,
         )
         .map_err(|error| match error.kind() {
             cpal::ErrorKind::DeviceNotAvailable => SpeechError::NoInputDevice,
             cpal::ErrorKind::PermissionDenied => SpeechError::PermissionDenied,
-            _ => SpeechError::Input(error.to_string()),
+            _ => input_error(error),
         })
 }

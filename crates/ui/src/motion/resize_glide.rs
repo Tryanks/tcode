@@ -1,31 +1,21 @@
-//! A gpui-base resizable group's panels gliding to the sizes a change of
-//! which panels it shows gives them.
-
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{cell::Cell, ops::Range, rc::Rc};
 
-use gpui::{
-    AnyElement, App, Axis, ElementId, Entity, IntoElement, ParentElement as _, Pixels, Size,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
-};
+use gpui::{Axis, Size};
 use gpui_base::{
     ElementExt as _, ResizableState,
     motion::{Presence, PresencePhase},
 };
 
-/// How long a resized surface takes to glide to its new size.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// What one panel of a group is once the layout rests.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Panel {
-    /// `None` for a panel that takes what the others leave.
     size: Option<Pixels>,
     shown: bool,
     kept: bool,
 }
 
 impl Panel {
-    /// A panel the group holds at `size`.
     pub(crate) fn sized(size: Pixels, shown: bool) -> Self {
         Self {
             size: Some(size),
@@ -34,7 +24,6 @@ impl Panel {
         }
     }
 
-    /// A panel that takes what the others leave.
     pub(crate) fn flex(shown: bool) -> Self {
         Self {
             size: None,
@@ -43,82 +32,37 @@ impl Panel {
         }
     }
 
-    /// Keep the panel in the group while it is not shown, at nothing, and
-    /// its size in the group's state at nothing with it: for a panel before
-    /// others, whose place the state's sizes are indexed by. A panel left
-    /// out of the group would leave its last size in the state, and the
-    /// state counts it against the container.
     pub(crate) fn kept(mut self) -> Self {
         self.kept = true;
         self
     }
 }
 
-/// A resizable group's panels gliding to their new sizes when the group
-/// starts or stops showing one of them: a panel opening grows out of
-/// nothing, a closing one stays mounted while it shrinks to nothing, and the
-/// panels that take what the others leave follow. Owned by the view that
-/// renders the group and sampled in its render, once per frame, before the
-/// group is built.
-///
-/// gpui-base's `h_resizable`/`v_resizable` keep panel sizes in
-/// [`ResizableState`] and have no size transition: a panel mounted into a
-/// group, or taken out, snaps; this goes once they glide. The glide never writes the state while it
-/// runs, so a drag or a restore the owner makes meanwhile is not fought;
-/// it pins each sized panel's `size_range` to the glide's size for the
-/// frame instead, the one constraint the panel lets its caller set that
-/// overrides the state's size, and lets the panels that take the rest go
-/// down to nothing. On the frame a change lands, the glide's last or, when
-/// it does not glide, the change's own, it pins the targets and has the
-/// group measure every panel afresh from that layout, so the next frame,
-/// unpinned, draws the same layout, and a drag starts from it.
-///
-/// Only a change of which panels are shown glides; a size that changes
-/// while they stay the same (a window resize, a drag) is followed at once,
-/// and a glide under way turns toward it.
-///
-/// The chat column's dock glides its splits with [`crate::panes::Glides`]
-/// instead: its slots take no `size_range` from the caller, so that one
-/// writes the sizes into the dock's tree on every frame.
 pub(crate) struct ResizeGlide {
     id: ElementId,
     axis: Axis,
     slots: Vec<Slot>,
     glide: Option<Glide>,
     generation: u64,
-    /// The scene of the surface the group lays out: a new one's panels
-    /// land where it puts them, as the group's first frame does.
     scene: super::InScene,
 }
 
 #[derive(Default)]
 struct Slot {
     shown: bool,
-    /// The size the panel's content was drawn at, recorded by
-    /// [`ResizeFrame::hold`]; both sides, so a group that turns to the other
-    /// axis knows where its panels start.
     drawn: Rc<Cell<Option<Size<Pixels>>>>,
 }
 
 struct Glide {
     generation: u64,
     from: Vec<Pixels>,
-    /// `None` for a panel that takes what the others leave.
     to: Vec<Option<Pixels>>,
-    /// Each panel's widest size over the glide. A panel growing out of
-    /// nothing or shrinking into it has its content laid out at that and
-    /// clipped, so it slides in or out whole.
     widest: Vec<Pixels>,
-    /// Whether the panel is shown at both ends of the glide. Its content is
-    /// laid out at the size it is drawn at on every frame: it has no edge to
-    /// slide from, and held at its widest it would jump to its new layout at
-    /// one end.
     follows: Vec<bool>,
     mounted: Vec<bool>,
     now: Vec<Pixels>,
 }
 
-/// One frame of a [`ResizeGlide`], for building the group.
 pub(crate) struct ResizeFrame {
     axis: Axis,
     pins: Vec<Pin>,
@@ -131,8 +75,6 @@ enum Pin {
         shown: bool,
         kept: bool,
     },
-    /// `end`: the panel is before the first one that takes the rest, so its
-    /// content keeps to its far edge and slides in and out with it.
     Sized {
         size: Pixels,
         hold: Pixels,
@@ -144,8 +86,6 @@ enum Pin {
 }
 
 impl ResizeGlide {
-    /// The glide of a group along `axis`, named `id` among the window's
-    /// transitions.
     pub(crate) fn new(id: impl Into<ElementId>, axis: Axis) -> Self {
         Self {
             id: id.into(),
@@ -157,15 +97,11 @@ impl ResizeGlide {
         }
     }
 
-    /// The group of a surface in `epoch`'s scene.
     pub(crate) fn in_scene(mut self, epoch: &super::Epoch) -> Self {
         self.scene = super::InScene::new(epoch);
         self
     }
 
-    /// Lay the group out along `axis` from now on. A glide under way lands;
-    /// the sizes its panels were last drawn at are kept, so a change of
-    /// which panels show on the frame it turns glides along the new axis.
     pub(crate) fn turn(&mut self, axis: Axis) {
         if self.axis != axis {
             self.axis = axis;
@@ -173,17 +109,11 @@ impl ResizeGlide {
         }
     }
 
-    /// Forget the group's layout: its next frame lands where it is, as the
-    /// group's first does.
     pub(crate) fn reset(&mut self) {
         self.slots.clear();
         self.glide = None;
     }
 
-    /// This frame's layout for the group, whose state is `state`, showing
-    /// `panels` in order. A change of which panels are shown glides
-    /// when `animate`, and lands at once otherwise; the first frame never
-    /// glides, nor does one whose shown panels have not all been drawn.
     pub(crate) fn sample(
         &mut self,
         panels: &[Panel],
@@ -253,7 +183,7 @@ impl ResizeGlide {
             ),
             true,
         )
-        .transition(gpui_base::motion::Transition::new(GLIDE))
+        .transition(gpui_base::motion::Transition::new(STEP))
         .sample(window, cx);
         let landed = sample.phase == PresencePhase::Present;
         let progress = if landed { 1. } else { sample.progress };
@@ -369,8 +299,6 @@ impl ResizeGlide {
 }
 
 impl ResizeFrame {
-    /// Whether panel `ix` is in the group this frame: shown, or still
-    /// gliding out.
     pub(crate) fn mounted(&self, ix: usize) -> bool {
         match self.pins.get(ix) {
             Some(Pin::Rest { shown, kept }) => *shown || *kept,
@@ -379,7 +307,6 @@ impl ResizeFrame {
         }
     }
 
-    /// The size panel `ix` is held at while the group glides.
     pub(crate) fn size(&self, ix: usize) -> Option<Pixels> {
         match self.pins.get(ix) {
             Some(Pin::Sized { size, .. }) => Some(*size),
@@ -387,7 +314,6 @@ impl ResizeFrame {
         }
     }
 
-    /// Whether panel `ix`'s content is drawn this frame: shown, or gliding.
     pub(crate) fn shows(&self, ix: usize) -> bool {
         match self.pins.get(ix) {
             Some(Pin::Rest { shown, .. }) => *shown,
@@ -396,8 +322,6 @@ impl ResizeFrame {
         }
     }
 
-    /// The `size_range` panel `ix` is given this frame, for the range it has
-    /// at rest.
     pub(crate) fn range(&self, ix: usize, rest: Range<Pixels>) -> Range<Pixels> {
         match self.pins.get(ix) {
             Some(Pin::Sized { size, .. }) => *size..*size,
@@ -410,12 +334,7 @@ impl ResizeFrame {
         }
     }
 
-    /// Panel `ix`'s content: while the group glides, laid out at the size
-    /// it is drawn at when it is shown at both ends, and otherwise at its
-    /// widest, clipped to the panel and kept to the edge it slides in from;
-    /// measured, so a glide knows where it starts. Always the same elements,
-    /// so the content keeps what it holds by its place in the tree.
-    pub(crate) fn hold(&self, ix: usize, content: impl IntoElement) -> AnyElement {
+    pub(crate) fn hold(&self, ix: usize, content: impl IntoElement) -> impl IntoElement {
         let (hold, end) = match self.pins.get(ix) {
             Some(Pin::Sized { hold, end, .. }) => (Some(*hold), *end),
             Some(Pin::Flex { hold }) => (*hold, false),
@@ -443,7 +362,6 @@ impl ResizeFrame {
                     drawn.set(Some(bounds.size));
                 }
             })
-            .into_any_element()
     }
 }
 
@@ -454,23 +372,10 @@ fn along(size: Size<Pixels>, axis: Axis) -> Pixels {
     }
 }
 
-/// Have the group measure every panel's size from this frame's layout, as
-/// it does on its first frame: for a frame that lands a change of which
-/// panels show, before the group is built.
-///
-/// gpui-base takes a panel's size into the state only from the panel's
-/// first measured bounds, and a panel joining the group leaves the others'
-/// sizes as they were; a drag then starts from those sizes rather than
-/// from the bounds. A panel that joined at its full size would leave its
-/// neighbour's size from before it was there, and the first drag would
-/// move the edge by that difference.
 fn lay_out_afresh(state: &Entity<ResizableState>, cx: &mut App) {
     state.update(cx, |state, _| state.clear());
 }
 
-/// Bring the group's state into line with `panels` after this frame's
-/// prepaint, which records the ranges this frame gives them: every kept panel
-/// not shown at nothing. A glide that `landed` draws the next frame, unpinned.
 fn settle(
     state: &Entity<ResizableState>,
     panels: &[Panel],

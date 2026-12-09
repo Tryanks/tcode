@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use agent::JsonValueExt as _;
 use serde_json::Value;
 
 use super::{
@@ -16,8 +17,6 @@ struct DesktopMeta {
     last_active_ms: Option<u64>,
 }
 
-/// The external threads under `roots`, grouped by directory, and every path
-/// the scan could not read.
 pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> ExternalHistory {
     let mut unreadable = Vec::new();
     let desktop = roots
@@ -54,25 +53,19 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
             let Ok(value) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            // Subagent/workflow transcripts share the session's cwd but are not
-            // conversations of their own.
-            if value.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            if value.flag("isSidechain") {
                 head = None;
                 break;
             }
-            let Some(cwd) = value.get("cwd").and_then(Value::as_str) else {
+            let Some(cwd) = value.str_at("cwd") else {
                 continue;
             };
             let id = value
-                .get("sessionId")
-                .and_then(Value::as_str)
+                .str_at("sessionId")
                 .or_else(|| path.file_stem().and_then(|name| name.to_str()))
                 .unwrap_or_default()
                 .to_string();
-            let entrypoint = value
-                .get("entrypoint")
-                .and_then(Value::as_str)
-                .map(str::to_string);
+            let entrypoint = value.str_at("entrypoint").map(str::to_string);
             head = Some((
                 PathBuf::from(cwd),
                 id,
@@ -84,13 +77,9 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
         let Some((cwd, id, entrypoint, head_ts)) = head else {
             continue;
         };
-        // A session copied into a second profile's directory is listed once.
         if !claude_ids.insert(id.clone()) {
             continue;
         }
-        // `entrypoint` is the CLAUDE_CODE_ENTRYPOINT the session ran under:
-        // T3 Code sets "t3-code"; the Agent SDKs set "sdk-ts", "sdk-py" and
-        // "sdk-cli" for any application built on them.
         let joined = desktop.get(&id);
         let source = if joined.is_some() {
             SourceTool::ClaudeDesktop
@@ -117,9 +106,6 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
         ));
     }
 
-    // `thread/revert` gives a thread a new rollout under the same thread id,
-    // and Codex reads the one whose name is newest
-    // (`find_thread_path_by_id_from_filenames`, `rollout/src/list.rs`).
     let mut codex = HashMap::<String, ((String, String), PathBuf, ExternalThread)>::new();
     for (profile_id, root) in &roots.codex_session_roots {
         let files = collect_files(root, &super::codex::is_read_rollout, &mut unreadable);
@@ -134,18 +120,12 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
                     continue;
                 }
             };
-            // Codex reads a rollout's thread from the session_meta it starts
-            // with; one without it cannot be resumed there either.
             let value = serde_json::from_str::<Value>(&line)
                 .ok()
-                .filter(|value| value.get("type").and_then(Value::as_str) == Some("session_meta"));
+                .filter(|value| value.str_at("type") == Some("session_meta"));
             let payload = value.as_ref().and_then(|value| value.get("payload"));
-            let head = payload.and_then(|payload| {
-                Some((
-                    payload.get("id").and_then(Value::as_str)?,
-                    payload.get("cwd").and_then(Value::as_str)?,
-                ))
-            });
+            let head =
+                payload.and_then(|payload| Some((payload.str_at("id")?, payload.str_at("cwd")?)));
             let (Some(value), Some(payload), Some((id, cwd))) = (&value, payload, head) else {
                 unreadable.push(format!(
                     "{}: does not start with a session_meta naming its thread and directory",
@@ -153,15 +133,8 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
                 ));
                 continue;
             };
-            let originator = payload.get("originator").and_then(Value::as_str);
-            // A thread attached to another, a side chat, is not in Codex's
-            // thread list: it is listed only under its parent
-            // (`build_thread_item`, `rollout/src/list.rs`, and the state
-            // database's lists, `state/src/runtime/threads.rs`, at
-            // `rust-v0.167.0`).
-            if originator == Some("tcode")
-                || payload.get("attached_thread").and_then(Value::as_bool) == Some(true)
-            {
+            let originator = payload.str_at("originator");
+            if originator == Some("tcode") || payload.flag("attached_thread") {
                 continue;
             }
             let newest = super::codex::rollout_name(&path)
@@ -197,8 +170,6 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
     for (cwd, thread) in found {
         groups.entry(cwd).or_default().push(thread);
     }
-    // Filesystem checks run once per directory, not per thread: each one can
-    // block on a slow or unreachable mount.
     let excluded: Vec<_> = exclude_roots
         .iter()
         .map(|root| root.canonicalize().unwrap_or_else(|_| root.clone()))
@@ -228,9 +199,6 @@ pub(super) fn unreadable_path(path: &Path, error: &std::io::Error) -> String {
     format!("{}: {error}", path.display())
 }
 
-/// Session transcripts live directly under `projects/<slug>/` — one `.jsonl`
-/// per session. Deeper trees (`<session-id>/subagents/**`, `workflows/**`) hold
-/// sidechain material, so recursing would surface non-threads.
 fn claude_session_files(projects_root: &Path, unreadable: &mut Vec<String>) -> Vec<PathBuf> {
     let slugs = match std::fs::read_dir(projects_root) {
         Ok(slugs) => slugs,
@@ -285,17 +253,14 @@ fn desktop_metadata(root: &Path, unreadable: &mut Vec<String>) -> HashMap<String
         let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        let Some(id) = value.get("cliSessionId").and_then(Value::as_str) else {
+        let Some(id) = value.str_at("cliSessionId") else {
             continue;
         };
         metadata.insert(
             id.to_string(),
             DesktopMeta {
-                title: value
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                last_active_ms: value.get("lastActivityAt").and_then(Value::as_u64),
+                title: value.str_at("title").map(str::to_string),
+                last_active_ms: value.u64_at("lastActivityAt"),
             },
         );
     }

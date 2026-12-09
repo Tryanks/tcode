@@ -1,5 +1,3 @@
-//! GitHub behind the pull request host boundary.
-
 use super::{
     CredentialError, Fresh, GitHubApi, GitHubError, pull_request_reads::PullRequestReads,
     pull_request_watch as watch, pull_requests::PullRequests, repository,
@@ -9,11 +7,7 @@ use crate::forge::{
     Anchoring, Fingerprint, Forge, ForgeError, ForgeErrorKind, MergeSubmission, Moved, Repository,
     StackRebase, Summary, Tails,
 };
-use std::{
-    collections::BTreeMap,
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 use tcode_core::{
     pull_request::{
         GITHUB, HostTerms, PullRequestKey, PullRequestMergeMethod, PullRequestReviewDraftComment,
@@ -25,8 +19,8 @@ use tcode_core::{
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestCapabilities,
-    PullRequestFiles, PullRequestMedia, PullRequestRead, PullRequestReadResponse,
-    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestStackHead,
+    PullRequestFiles, PullRequestRead, PullRequestReadResponse, PullRequestRejection as Rejection,
+    PullRequestReviewVerdict, PullRequestStackHead,
 };
 
 pub struct GitHub {
@@ -195,22 +189,13 @@ impl Forge for GitHub {
                 reads.action_state(key)?,
                 PullRequestReadResponse::ActionState,
             ),
-            // Read for one confirmation and never kept: the write reads it again.
             PullRequestRead::StackState { rebase } => (
                 PullRequestReadResponse::StackState(reads.stack_state(key, rebase)?),
                 SystemTime::now(),
             ),
             PullRequestRead::Media { url, validator } => {
                 let media = reads.media(key, &url, validator.as_deref())?;
-                let expires_at = match &media {
-                    PullRequestMedia::Image { expires_at, .. }
-                    | PullRequestMedia::NotModified { expires_at } => {
-                        UNIX_EPOCH + Duration::from_secs(*expires_at)
-                    }
-                    PullRequestMedia::External { .. } | PullRequestMedia::Unsupported => {
-                        SystemTime::now()
-                    }
-                };
+                let expires_at = crate::forge::rest::media_expiry(&media);
                 (PullRequestReadResponse::Media(media), expires_at)
             }
         })

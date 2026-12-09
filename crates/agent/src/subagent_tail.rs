@@ -1,32 +1,25 @@
-//! Polling reader and canonical mapper for Claude subagent transcript JSONL.
-
+use crate::JsonValueExt as _;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::claude::{ToolItem, is_agent_tool, is_handback_note, spawned_subagent};
+use crate::process::JsonlTailer;
 use crate::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
 
 enum ChildTool {
     Call(ToolItem),
-    /// An `Agent` call inside the subagent: a nested subagent whose own
-    /// transcript arrives keyed by this tool_use id.
     Subagent {
         content: ItemContent,
         background: bool,
     },
 }
 
-/// Stateful mapper for one subagent transcript. Tool calls are retained until
-/// their matching result arrives so completion snapshots keep the original input.
 pub(crate) struct TranscriptMapper {
     parent_id: String,
     tools: HashMap<String, ChildTool>,
     next_user_id: u64,
-    /// Latest model/effort seen on an assistant record, until taken.
     model: Option<(Option<String>, Option<String>)>,
 }
 
@@ -47,7 +40,7 @@ impl TranscriptMapper {
         if let Some(seen) = model_and_effort(value) {
             self.model = Some(seen);
         }
-        match value.get("type").and_then(Value::as_str) {
+        match value.str_at("type") {
             Some("assistant") => self.map_assistant(value),
             Some("user") => self.map_user(value),
             _ => Vec::new(),
@@ -55,7 +48,7 @@ impl TranscriptMapper {
     }
 
     fn map_assistant(&mut self, value: &Value) -> Vec<AgentEvent> {
-        let Some(blocks) = value.pointer("/message/content").and_then(Value::as_array) else {
+        let Some(blocks) = value.arr_ptr("/message/content") else {
             return Vec::new();
         };
         let message_id = value
@@ -65,12 +58,9 @@ impl TranscriptMapper {
             .unwrap_or("assistant");
         let mut events = Vec::new();
         for (index, block) in blocks.iter().enumerate() {
-            match block.get("type").and_then(Value::as_str) {
+            match block.str_at("type") {
                 Some("text") => {
-                    let text = block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let text = block.str_at("text").unwrap_or_default();
                     if !text.is_empty() {
                         events.push(AgentEvent::ItemCompleted(self.item(
                             format!("{message_id}:{index}"),
@@ -95,21 +85,14 @@ impl TranscriptMapper {
                     }
                 }
                 Some("tool_use") => {
-                    let Some(id) = block.get("id").and_then(Value::as_str) else {
+                    let Some(id) = block.str_at("id") else {
                         continue;
                     };
-                    let name = block
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("tool")
-                        .to_owned();
+                    let name = block.str_at("name").unwrap_or("tool").to_owned();
                     let input = block.get("input").cloned().unwrap_or(Value::Null);
                     if is_agent_tool(&name.to_lowercase()) {
                         let content = spawned_subagent(&input);
-                        let background = input
-                            .get("run_in_background")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
+                        let background = input.bool_at("run_in_background").unwrap_or(false);
                         self.tools.insert(
                             id.to_owned(),
                             ChildTool::Subagent {
@@ -134,90 +117,75 @@ impl TranscriptMapper {
         let Some(content) = value.pointer("/message/content") else {
             return Vec::new();
         };
-        let blocks: Vec<&Value> = match content.as_array() {
-            Some(blocks) => blocks.iter().collect(),
-            None => vec![content],
-        };
         let mut events = Vec::new();
-        for block in blocks {
-            if let Some(text) = block.as_str().or_else(|| {
-                (block.get("type").and_then(Value::as_str) == Some("text"))
-                    .then(|| block.get("text").and_then(Value::as_str))
-                    .flatten()
-            }) {
-                if is_user_noise(text) || crate::claude::is_interruption_marker(text) {
-                    continue;
-                }
-                self.next_user_id += 1;
-                events.push(AgentEvent::ItemCompleted(self.item(
-                    format!("user-{}", self.next_user_id),
-                    ItemContent::UserMessage {
-                        text: text.into(),
-                        attachments: Vec::new(),
-                    },
-                )));
-                continue;
-            }
-            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
-                continue;
-            }
-            let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(tool) = self.tools.remove(id) else {
-                continue;
-            };
-            match tool {
-                ChildTool::Call(call) => {
-                    let result = value
-                        .get("tool_use_result")
-                        .or_else(|| value.get("toolUseResult"));
-                    events.push(AgentEvent::ItemCompleted(
-                        self.item(id, call.finished(block, result)),
-                    ));
-                }
-                ChildTool::Subagent {
-                    content,
-                    background,
-                } => {
-                    let failed = block
-                        .get("is_error")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let output = content_text(block.get("content"));
-                    let status = if failed {
-                        ItemStatus::Failed
-                    } else {
-                        ItemStatus::Completed
-                    };
-                    // A background launch only acknowledges the spawn; the
-                    // nested subagent settles through its own task_notification.
-                    if background || launch_acknowledged(value, &output) {
+        for block in crate::claude::content_blocks(content) {
+            match block {
+                crate::claude::UserBlock::Text(text) => {
+                    if is_user_noise(text) || crate::claude::is_interruption_marker(text) {
                         continue;
                     }
-                    let ItemContent::Subagent {
-                        agent_type,
-                        description,
-                        model,
-                        effort,
-                        ..
-                    } = content
+                    self.next_user_id += 1;
+                    events.push(AgentEvent::ItemCompleted(self.item(
+                        format!("user-{}", self.next_user_id),
+                        ItemContent::UserMessage {
+                            text: text.into(),
+                            attachments: Vec::new(),
+                        },
+                    )));
+                }
+                crate::claude::UserBlock::ToolResult { id, block } => {
+                    let Some(tool) = (!id.is_empty()).then(|| self.tools.remove(id)).flatten()
                     else {
                         continue;
                     };
-                    let summary =
-                        (!output.trim().is_empty() && !is_handback_note(&output)).then_some(output);
-                    events.push(AgentEvent::ItemCompleted(self.nested_subagent(
-                        id,
-                        ItemContent::Subagent {
-                            agent_type,
-                            description,
-                            status,
-                            summary,
-                            model,
-                            effort,
-                        },
-                    )));
+                    match tool {
+                        ChildTool::Call(call) => {
+                            let result = value
+                                .get("tool_use_result")
+                                .or_else(|| value.get("toolUseResult"));
+                            events.push(AgentEvent::ItemCompleted(
+                                self.item(id, call.finished(block, result)),
+                            ));
+                        }
+                        ChildTool::Subagent {
+                            content,
+                            background,
+                        } => {
+                            let failed = block.bool_at("is_error").unwrap_or(false);
+                            let output = content_text(block.get("content"));
+                            let status = if failed {
+                                ItemStatus::Failed
+                            } else {
+                                ItemStatus::Completed
+                            };
+                            if background || launch_acknowledged(value, &output) {
+                                continue;
+                            }
+                            let ItemContent::Subagent {
+                                agent_type,
+                                description,
+                                model,
+                                effort,
+                                ..
+                            } = content
+                            else {
+                                continue;
+                            };
+                            let summary = (!output.trim().is_empty() && !is_handback_note(&output))
+                                .then_some(output);
+                            events.push(AgentEvent::ItemCompleted(self.nested_subagent(
+                                id,
+                                ItemContent::Subagent {
+                                    agent_type,
+                                    description,
+                                    status,
+                                    summary,
+                                    model,
+                                    effort,
+                                },
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -225,27 +193,18 @@ impl TranscriptMapper {
     }
 
     fn item(&self, raw_id: impl std::fmt::Display, content: ItemContent) -> ThreadItem {
-        ThreadItem {
-            id: format!("{}:{raw_id}", self.parent_id),
-            parent_item_id: Some(self.parent_id.clone()),
+        ThreadItem::child(
+            format!("{}:{raw_id}", self.parent_id),
+            Some(self.parent_id.clone()),
             content,
-        }
+        )
     }
 
-    /// A nested spawn keeps its bare tool_use id: the grandchild's transcript
-    /// lines name it as their `parent_tool_use_id`.
     fn nested_subagent(&self, tool_use_id: &str, content: ItemContent) -> ThreadItem {
-        ThreadItem {
-            id: tool_use_id.to_owned(),
-            parent_item_id: Some(self.parent_id.clone()),
-            content,
-        }
+        ThreadItem::child(tool_use_id, Some(self.parent_id.clone()), content)
     }
 }
 
-/// Whether a nested Agent result only reports an asynchronous launch. Claude
-/// writes `toolUseResult.status` for top-level agents but omits it from
-/// subagent transcripts, where the acknowledgement text is the only marker.
 fn launch_acknowledged(value: &Value, output: &str) -> bool {
     ["/tool_use_result/status", "/toolUseResult/status"]
         .iter()
@@ -253,51 +212,28 @@ fn launch_acknowledged(value: &Value, output: &str) -> bool {
         || output.starts_with("Async agent launched successfully")
 }
 
-/// Incremental reader used both by the polling task and deterministic tests.
 pub(crate) struct TailReader {
-    path: PathBuf,
-    offset: u64,
+    tail: JsonlTailer,
     mapper: TranscriptMapper,
 }
 
 impl TailReader {
     pub(crate) fn new(path: PathBuf, parent_id: impl Into<String>) -> Self {
         Self {
-            path,
-            offset: 0,
+            tail: JsonlTailer::new(path),
             mapper: TranscriptMapper::new(parent_id),
         }
     }
 
-    /// Model/effort observed since the last call, if any record carried them.
     pub(crate) fn take_model(&mut self) -> Option<(Option<String>, Option<String>)> {
         self.mapper.model.take()
     }
 
     pub(crate) fn read_appended(&mut self) -> std::io::Result<Vec<AgentEvent>> {
-        let mut file = File::open(&self.path)?;
-        if file.metadata()?.len() < self.offset {
-            self.offset = 0;
-        }
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut reader = BufReader::new(file);
         let mut events = Vec::new();
-        loop {
-            let start = self.offset;
-            let mut line = String::new();
-            let bytes = reader.read_line(&mut line)?;
-            if bytes == 0 {
-                break;
-            }
-            if !line.ends_with('\n') {
-                self.offset = start;
-                break;
-            }
-            self.offset += bytes as u64;
-            if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                events.extend(self.mapper.map_value(&value));
-            }
-        }
+        self.tail.read_json::<Value>(|value| {
+            events.extend(self.mapper.map_value(&value));
+        })?;
         Ok(events)
     }
 }
@@ -313,10 +249,9 @@ pub(crate) fn read_subagent_spawn(
         .into_iter()
         .find(|path| path.file_name().is_some_and(|file| file == name.as_str()))?;
     let meta: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    Some(ThreadItem {
-        id: meta.get("toolUseId")?.as_str()?.to_owned(),
-        parent_item_id: None,
-        content: ItemContent::Subagent {
+    Some(ThreadItem::new(
+        meta.get("toolUseId")?.as_str()?,
+        ItemContent::Subagent {
             agent_type: meta.get("agentType")?.as_str()?.to_owned(),
             description: meta.get("description")?.as_str()?.to_owned(),
             status: ItemStatus::Completed,
@@ -324,7 +259,7 @@ pub(crate) fn read_subagent_spawn(
             model: None,
             effort: None,
         },
-    })
+    ))
 }
 
 pub(crate) fn find_transcript(
@@ -345,7 +280,7 @@ pub(crate) fn find_transcript(
         let Ok(meta) = serde_json::from_str::<Value>(&meta) else {
             continue;
         };
-        if meta.get("toolUseId").and_then(Value::as_str) == Some(tool_use_id) {
+        if meta.str_at("toolUseId") == Some(tool_use_id) {
             let transcript = path.with_file_name(
                 path.file_name()
                     .and_then(|name| name.to_str())?
@@ -359,11 +294,6 @@ pub(crate) fn find_transcript(
     None
 }
 
-/// Every subagent's `.meta.json` in a session. Claude Code 2.1.322 writes
-/// a subagent's transcript to `<session>/subagents/agent-<id>.jsonl`, or
-/// under the subdirectory it records for the agent
-/// (`agentTranscriptSubdirs`, `workflows/<run>` for a workflow's agents),
-/// and its metadata beside it as `agent-<id>.meta.json`.
 fn subagent_metas(session_dir: &Path) -> Vec<PathBuf> {
     fn visit(dir: &Path, metas: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -406,10 +336,8 @@ fn find_named_dir(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     None
 }
 
-/// `(model, effort)` from an assistant record: `message.model` and the
-/// top-level `effort` that Claude writes to transcripts.
 pub(crate) fn model_and_effort(value: &Value) -> Option<(Option<String>, Option<String>)> {
-    if value.get("type").and_then(Value::as_str) != Some("assistant") {
+    if value.str_at("type") != Some("assistant") {
         return None;
     }
     let text = |value: Option<&Value>| {
@@ -425,11 +353,11 @@ pub(crate) fn model_and_effort(value: &Value) -> Option<(Option<String>, Option<
 
 fn should_skip(value: &Value) -> bool {
     matches!(
-        value.get("type").and_then(Value::as_str),
+        value.str_at("type"),
         Some("queue-operation" | "summary" | "file-history-snapshot")
     ) || value.get("attachment").is_some()
-        || value.get("isMeta").and_then(Value::as_bool) == Some(true)
-        || value.get("isSynthetic").and_then(Value::as_bool) == Some(true)
+        || value.flag("isMeta")
+        || value.flag("isSynthetic")
 }
 
 fn is_user_noise(text: &str) -> bool {
@@ -449,7 +377,7 @@ fn content_text(value: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(blocks)) => blocks
             .iter()
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .filter_map(|block| block.str_at("text"))
             .collect::<Vec<_>>()
             .join("\n"),
         Some(value) => value.to_string(),
@@ -459,6 +387,7 @@ fn content_text(value: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
     use std::io::Write;
 
     use super::*;
@@ -505,10 +434,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    /// A workflow's agent, which Claude Code 2.1.322 writes under
-    /// `<session>/subagents/workflows/<run>/` (its transcript path is
-    /// `subagents/<recorded subdir>/agent-<id>.jsonl`, the metadata the same
-    /// path ending `.meta.json`), is found by the tool call that spawned it.
     #[test]
     fn a_transcript_in_a_subagents_subdirectory_is_found() {
         let claude_dir =
@@ -533,9 +458,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(claude_dir);
     }
 
-    /// Claude's Read of an image yields the image block and then a synthetic
-    /// user text with the display scale; the child shows the image on its
-    /// tool call and nothing as a user message.
     #[test]
     fn image_read_shows_the_image_and_not_the_synthetic_scale_note() {
         let mut mapper = TranscriptMapper::new("spawn-1");

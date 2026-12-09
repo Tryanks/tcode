@@ -7,19 +7,16 @@ impl AppState {
         self.host_generation += 1;
         let generation = self.host_generation;
         let forge = self.forge.clone();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let status = host_cx.unblock(move || forge.credential_status()).await;
-            host_cx.enqueue(move |state, _| {
+        cx.unblock_then(
+            move || forge.credential_status(),
+            move |state, status, _| {
                 if generation == state.host_generation {
                     state.settings.source_control.status = status;
                 }
-            });
-        });
+            },
+        );
     }
 
-    /// A client looking at the hosts: besides what each reports, learn whose the saved or
-    /// environment token of each is when that is not yet known, which asks the host.
     pub fn identify_host_credentials(&mut self, cx: &HostCx) {
         self.refresh_host_credentials(cx);
         let mut hosts: Vec<String> = self
@@ -49,7 +46,6 @@ impl AppState {
         });
     }
 
-    /// Threads that connect from now on read the configured hosts in their tool descriptions.
     pub(super) fn name_pull_request_hosts(&self) {
         if let Some(names) = &self.mcp.pull_request_hosts {
             names.set(tcode_core::pull_request::host_names(
@@ -72,7 +68,6 @@ impl AppState {
         })
     }
 
-    /// Saves the token only when the host takes it, recording whose it is.
     pub fn verify_host_token(
         &mut self,
         host: String,
@@ -86,12 +81,10 @@ impl AppState {
             .map(|email| email.trim().to_owned())
             .filter(|email| !email.is_empty());
         if token.is_empty() {
-            return cx.spawn_background(async {
-                Err(ProtocolError {
-                    code: "invalid_token".into(),
-                    message: "The token is empty.".into(),
-                })
-            });
+            return cx.ready(Err(ProtocolError::new(
+                "invalid_token",
+                "The token is empty.",
+            )));
         }
         let forge = self.forge.clone();
         let (asked_host, asked_token, asked_email) = (host.clone(), token.clone(), email.clone());
@@ -114,8 +107,6 @@ impl AppState {
         })
     }
 
-    /// Writes (`Some`) or clears the host's token; `accepted` records that the host took it,
-    /// signed in as the login when it said.
     fn save_host_token(
         &mut self,
         host: String,
@@ -126,12 +117,10 @@ impl AppState {
     ) -> HostTask<Result<(), ProtocolError>> {
         let host = host.trim().to_ascii_lowercase();
         let Some(kind) = self.settings.source_control.kind(&host) else {
-            return cx.spawn_background(async {
-                Err(ProtocolError {
-                    code: "unknown_host_kind".into(),
-                    message: "Choose what kind of host this is before giving it a token.".into(),
-                })
-            });
+            return cx.ready(Err(ProtocolError::new(
+                "unknown_host_kind",
+                "Choose what kind of host this is before giving it a token.",
+            )));
         };
         let (completion, receiver) = smol::channel::bounded(1);
         self.enqueue_store_write(
@@ -151,10 +140,7 @@ impl AppState {
                 .recv()
                 .await
                 .map_err(|_| closed())?
-                .map_err(|error| ProtocolError {
-                    code: "settings_write_failed".into(),
-                    message: error,
-                })?;
+                .map_err(|error| ProtocolError::new("settings_write_failed", error))?;
             host_cx.enqueue(move |state, cx| {
                 state.forge.forget_credential(&host);
                 state.refresh_host_credentials(cx);
@@ -165,8 +151,5 @@ impl AppState {
 }
 
 fn closed() -> ProtocolError {
-    ProtocolError {
-        code: "store_closed".into(),
-        message: "The settings writer stopped.".into(),
-    }
+    ProtocolError::new("store_closed", "The settings writer stopped.")
 }

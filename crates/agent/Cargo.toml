@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 default = ["process"]
+test-support = []
 process = [
     "dep:agent-client-protocol",
     "dep:chrono",
@@ -55,17 +56,3 @@ windows = { version = "=0.62.2", features = [
 
 [dev-dependencies]
 env_logger = "0.11"
-
-[[example]]
-name = "probe"
-required-features = ["process"]
-
-[[test]]
-name = "acp_settings"
-required-features = ["process"]
-harness = false
-
-[[test]]
-name = "acp_wire"
-required-features = ["process"]
-harness = false

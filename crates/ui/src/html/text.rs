@@ -1,18 +1,10 @@
-//! The text of a visual: the runs a frame paints, numbered in the order
-//! they are drawn, which is the order the page reads in. The conversation's
-//! selection takes its ends and what it copies from them.
-//!
-//! What is drawn but is not the page's text takes no part: a list's marker,
-//! a `::before`, the value of a form control, and the text inside an
-//! `<svg>`, which is drawn as a picture.
-
+use crate::ui_prelude::*;
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, CursorStyle, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, Pixels, SharedString, StyledText, TextLayout,
-    Window,
+    Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
+    InspectorElementId, LayoutId, StyledText, TextLayout,
 };
 
 use crate::markdown::nodes::TextPosition;
@@ -20,27 +12,21 @@ use crate::markdown::selection::{
     EntryText, Membership, PaintedRun, PaintedRuns, RunOrigin, paint_selected,
 };
 
-/// What comes between a run and the one before it in the same line of
-/// inline boxes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Lead {
     #[default]
     Nothing,
-    /// A `<br>`.
     Break,
 }
 
 struct Segment {
     text: SharedString,
-    /// The table row and the cell of it the run is in.
     row: Option<u32>,
     cell: Option<u32>,
-    /// The line of inline boxes the run is one of.
     flow: Option<u32>,
     lead: Lead,
 }
 
-/// The text a visual draws, by the positions its runs are painted at.
 #[derive(Default)]
 pub(crate) struct PageText {
     segments: Vec<Segment>,
@@ -55,8 +41,6 @@ fn position(segment: usize, offset: usize) -> TextPosition {
 }
 
 impl EntryText for PageText {
-    /// Runs on their own lines, the cells of a table row separated by tabs,
-    /// and the boxes of one line joined as the page spaces them.
     fn text_between(&self, start: &TextPosition, end: &TextPosition) -> String {
         let mut text = String::new();
         let mut before: Option<&Segment> = None;
@@ -116,15 +100,12 @@ impl EntryText for PageText {
     }
 }
 
-/// Where a visual's text is selected: the document it is an entry of, and
-/// the runs it paints there.
 #[derive(Clone)]
 pub(super) struct Selecting {
     pub(super) membership: Membership,
     pub(super) runs: PaintedRuns,
 }
 
-/// Takes the runs of a frame as it is built, in the order they are drawn.
 #[derive(Default)]
 pub(super) struct TextSink {
     pub(super) text: PageText,
@@ -133,13 +114,10 @@ pub(super) struct TextSink {
     cell: Option<u32>,
     flow: Option<u32>,
     lead: Lead,
-    /// Inside a link, whose pointer the text leaves as it is.
     link: bool,
     scopes: u32,
 }
 
-/// The part of a page a [`TextSink`] is in, to be given back to
-/// [`TextSink::leave`].
 pub(super) struct Scope {
     row: Option<u32>,
     cell: Option<u32>,
@@ -168,21 +146,18 @@ impl TextSink {
         )
     }
 
-    /// A table row begins.
     pub(super) fn enter_row(&mut self) -> Scope {
         let (outer, id) = self.scope();
         (self.row, self.cell, self.flow) = (Some(id), None, None);
         outer
     }
 
-    /// A cell of the row begins.
     pub(super) fn enter_cell(&mut self) -> Scope {
         let (outer, id) = self.scope();
         (self.cell, self.flow) = (Some(id), None);
         outer
     }
 
-    /// A line of inline boxes begins, unless it is inside one already.
     pub(super) fn enter_flow(&mut self) -> Scope {
         let (outer, id) = self.scope();
         if self.flow.is_none() {
@@ -203,13 +178,10 @@ impl TextSink {
             (outer.row, outer.cell, outer.flow, outer.link);
     }
 
-    /// The page breaks the line between the box before and the next.
     pub(super) fn line_break(&mut self) {
         self.lead = Lead::Break;
     }
 
-    /// The next run of the page: `text`, styled apart from its box over
-    /// `highlights`.
     pub(super) fn run(
         &mut self,
         text: String,
@@ -244,28 +216,17 @@ impl TextSink {
     }
 }
 
-/// A run of a visual's text, which the selection its visual is in selects.
 pub(super) struct Run {
     text: SharedString,
     styled: StyledText,
     layout: TextLayout,
     selecting: Option<(Selecting, RunOrigin)>,
     ibeam: bool,
-    /// The part of the text selected, as of prepaint.
     selected: Option<Range<usize>>,
 }
 
 impl Element for Run {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Hitbox>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<Hitbox>);
 
     fn request_layout(
         &mut self,

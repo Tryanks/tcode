@@ -1,21 +1,12 @@
-//! The question window: questions the agent put to the user as a call, each
-//! with the options it offered and the answer it got back.
-
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{AskedQuestion, ToolFamily};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui_base::StyledExt as _;
 
 use super::window::{Argument, Chip, Header, Verb};
-use super::{Call, ToolCtx, ToolView, copy};
+use super::{Call, ToolCtx, ToolView, copy_pairs};
 use crate::chat::model::one_line;
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
     let Some(ToolFamily::Question { questions }) = call.family else {
@@ -33,9 +24,10 @@ impl ToolView for Ask<'_> {
         let questions = self.questions;
         Header::new(IconName::CircleQuestionMark, Verb("ask"))
             .argument(Argument::plain(one_line(&questions[0].question)))
-            .chip((questions.len() > 1).then(|| {
-                Chip::Count(crate::tr!("tools.questions", count = questions.len()).into_owned())
-            }))
+            .chip(
+                (questions.len() > 1)
+                    .then(|| Chip::Count(tr_s!("tools.questions", count = questions.len()))),
+            )
     }
 
     fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
@@ -45,13 +37,10 @@ impl ToolView for Ask<'_> {
             let chosen = &question.answers;
             let options = question.options.iter().map(|choice| {
                 let picked = chosen.contains(&choice.label);
-                h_flex()
-                    .w_full()
-                    .min_w_0()
+                kids!(h_flex()
+                    .full_min()
                     .gap_2()
-                    .items_start()
-                    .child(
-                        div().flex_none().pt_0p5().child(
+                    .items_start(), div().flex_none().pt_0p5().child(
                             Icon::new(if picked {
                                 IconName::CircleCheck
                             } else {
@@ -62,32 +51,19 @@ impl ToolView for Ask<'_> {
                             } else {
                                 theme.muted_foreground
                             }),
-                        ),
-                    )
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .child(
-                                div()
+                        ), kids!(v_flex()
+                            .min_w_0(), div()
                                     .text_color(if picked {
                                         theme.foreground
                                     } else {
                                         theme.muted_foreground
                                     })
                                     .when(picked, |label| label.font_medium())
-                                    .child(choice.label.clone()),
-                            )
-                            .when(!choice.description.is_empty(), |column| {
-                                column.child(
-                                    div()
+                                    .child(choice.label.clone()), if !choice.description.is_empty() => div()
                                         .text_color(theme.muted_foreground)
                                         .whitespace_normal()
-                                        .child(choice.description.clone()),
-                                )
-                            }),
-                    )
+                                        .child(choice.description.clone())))
             });
-            // An answer in the user's own words matches no option.
             let typed = chosen.iter().filter(|answer| {
                 !question
                     .options
@@ -95,34 +71,26 @@ impl ToolView for Ask<'_> {
                     .any(|choice| &choice.label == *answer)
             });
             let selector = format!("tool-question-{}-{index}", call.id());
-            v_flex()
-                .w_full()
-                .min_w_0()
+            kids!(v_flex()
+                .full_min()
                 .gap_1()
-                .debug_selector(move || selector.clone())
-                .child(
-                    div()
+                .dbg(selector), div()
                         .font_medium()
                         .text_color(theme.foreground)
                         .whitespace_normal()
-                        .child(question.question.clone()),
-                )
-                .children(options)
-                .children(typed.map(|answer| {
+                        .child(question.question.clone()), ..options, ..typed.map(|answer| {
                     div()
                         .text_color(theme.foreground)
-                        .child(crate::tr!("tools.answered", answer = answer).into_owned())
+                        .child(tr!("tools.answered", answer = answer))
                 }))
                 .into_any_element()
         });
         let questions = v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_3()
             .text_secondary(false, cx)
             .children(questions)
             .into_any_element();
-        // What the harness gave back, which the answers were read from.
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())
@@ -131,19 +99,15 @@ impl ToolView for Ask<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
         let questions = self
             .questions
             .iter()
             .map(|question| question.question.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        copy(&mut items, "chat.copy_text", &questions);
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("chat.copy_text", questions.as_str()),
+            ("chat.copy_output", call.output.unwrap_or_default()),
+        ])
     }
 }

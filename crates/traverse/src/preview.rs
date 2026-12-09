@@ -1,9 +1,3 @@
-//! Browser-owned local endpoints that stand in for services on the paired
-//! machine. Each accepted loopback connection becomes one Preview tunnel on
-//! the attachment's Traverse connection: the machine dials the requested
-//! `host:port` itself, so a dev server bound to its loopback is reachable and
-//! nothing here rewrites page URLs. Listeners and their connections run on
-//! the Traverse runtime and end when their owner is dropped.
 use std::{
     collections::HashMap,
     io,
@@ -29,9 +23,6 @@ use crate::{
     runtime::runtime,
 };
 
-/// One attachment's paired machine and the tunnels to it. Updating it
-/// retains browser loopback addresses and history and retires connections
-/// made for the old address.
 #[derive(Clone)]
 pub struct PreviewEndpoint {
     current: Arc<Mutex<PreviewConnection>>,
@@ -56,7 +47,6 @@ impl PreviewConnection {
         }
     }
 
-    /// Open a tunnel to `host:port`, wording a failure for the panel.
     async fn tunnel(&self, host: &str, port: u16) -> io::Result<Tunnel> {
         let target = StreamTarget::Tcp {
             host: host.to_owned(),
@@ -82,9 +72,6 @@ impl PreviewConnection {
     }
 }
 
-/// The loopback bridge address a native browser engine is configured with.
-/// The paired connection itself is the authority; the bridge asks for no
-/// proxy credentials.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxyEntry {
     pub origin: String,
@@ -97,7 +84,6 @@ impl PreviewEndpoint {
         }
     }
 
-    /// Called after the main connection has authenticated the machine again.
     pub fn update(&self, host: &PairedHost) -> Result<(), String> {
         let mut current = self.current.lock().unwrap();
         if host.host_id != current.host.host_id {
@@ -106,8 +92,6 @@ impl PreviewEndpoint {
         if current.host == *host {
             return Ok(());
         }
-        // Closing a channel wakes every receiver; sending one message would
-        // retire only one of several browser connections sharing this entry.
         current.retired.close();
         *current = PreviewConnection::new(host, current.tunnels.clone());
         Ok(())
@@ -118,8 +102,6 @@ impl PreviewEndpoint {
     }
 }
 
-/// A runtime task that ends with its handle, as do the tasks it spawned
-/// into its own [`JoinSet`].
 struct Task(tokio::task::JoinHandle<()>);
 
 impl Task {
@@ -134,9 +116,6 @@ impl Drop for Task {
     }
 }
 
-/// Accept on `listener` until dropped, running `serve` for each connection
-/// against the endpoint's connection at accept time and until that
-/// connection is retired.
 fn accept_loop<F, Fut>(listener: TcpListener, host: PreviewEndpoint, serve: F) -> Task
 where
     F: Fn(TcpStream, PreviewConnection) -> Fut + Send + 'static,
@@ -170,8 +149,6 @@ struct Route {
     _listeners: Vec<Task>,
 }
 
-/// One browser's mapping identity and local socket lifetime. Public/LAN URLs
-/// remain direct on the viewer. This is not a general browser-network proxy.
 pub struct PreviewRoutes {
     host: PreviewEndpoint,
     routes: HashMap<String, Route>,
@@ -194,8 +171,6 @@ impl PreviewRoutes {
         }
     }
 
-    /// Explicit user/tool intent always names a remote endpoint, even when its
-    /// port happens to equal an already allocated viewing port.
     pub fn navigate(&mut self, intent: &str) -> Result<String, String> {
         *self.error.lock().unwrap() = None;
         self.current = Some(intent.into());
@@ -206,8 +181,6 @@ impl PreviewRoutes {
         result
     }
 
-    /// Native reentry/history can already contain a mapped URL. Only this
-    /// entry point recognizes viewing endpoints before resolving a new target.
     pub fn navigation(&mut self, actual: &str) -> Result<String, String> {
         if self.route_for_actual(actual).is_some() {
             *self.error.lock().unwrap() = None;
@@ -229,14 +202,10 @@ impl PreviewRoutes {
             return actual.into();
         };
         let mut url = Url::parse(actual).unwrap();
-        // A TCP route can be reused under another scheme, whose default port
-        // need not match the scheme that first allocated it.
         let _ = url.set_port(route.remote.port_or_known_default());
         url.into()
     }
 
-    /// No allocation: external browsers may use only a live route. Its URL
-    /// stops working when this browser slot is closed.
     pub fn external_url(&self, logical: &str) -> Option<String> {
         let mut url = Url::parse(logical).ok()?;
         if !loopback(&url) {
@@ -320,7 +289,6 @@ impl PreviewRoutes {
         .then(|| message.clone())
     }
 
-    /// The owning UI consumes wakeups; error details remain in this owner.
     pub fn changes(&self) -> async_channel::Receiver<()> {
         self.changes.clone()
     }
@@ -353,8 +321,6 @@ fn bind_loopback(url: &Url) -> io::Result<Vec<std::net::TcpListener>> {
             0,
         ))?]);
     }
-    // WebKit may resolve localhost to either family. Reserve both at one
-    // kernel-selected port; retry only a collision on the second reservation.
     for _ in 0..8 {
         let v4 = std::net::TcpListener::bind("127.0.0.1:0")?;
         match std::net::TcpListener::bind(("::1", v4.local_addr()?.port())) {
@@ -369,10 +335,6 @@ fn bind_loopback(url: &Url) -> io::Result<Vec<std::net::TcpListener>> {
     ))
 }
 
-/// Carry one mapped browser connection to `destination` (`host:port`, the
-/// host possibly bracketed) over a tunnel. Bytes are copied verbatim in both
-/// directions with half-close preserved; once the tunnel is open, browser
-/// cancellation and peer shutdown are WebKit's to report, not a route error.
 async fn forward(
     socket: TcpStream,
     connection: &PreviewConnection,
@@ -391,9 +353,6 @@ fn split_authority(authority: &str) -> Option<(&str, u16)> {
     Some((host.trim_matches(['[', ']']), port.parse().ok()?))
 }
 
-/// Copy bytes both ways until both directions have ended. The browser's
-/// write shutdown finishes the tunnel; the tunnel's end shuts down the
-/// browser socket's write half.
 async fn pipe<R, W>(mut browser_read: R, mut browser_write: W, tunnel: Tunnel) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -416,7 +375,6 @@ where
     .map(|_| ())
 }
 
-/// Copy up to `limit` bytes from a runtime socket into a tunnel's write half.
 async fn copy_to_tunnel<R, W>(reader: &mut R, writer: &mut W, limit: u64) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -438,7 +396,6 @@ where
     Ok(())
 }
 
-/// Copy a tunnel's read half into a runtime socket until the tunnel ends.
 async fn copy_from_tunnel<R, W>(reader: &mut R, writer: &mut W) -> io::Result<()>
 where
     R: futures_lite::AsyncRead + Unpin,
@@ -454,11 +411,6 @@ where
     }
 }
 
-/// Attachment-owned loopback HTTP proxy for browser engines that need an
-/// OS proxy address. `CONNECT host:port` and absolute-form requests each
-/// open one tunnel to `host:port`; HTTPS stays an opaque byte stream. One
-/// request per connection: pipelined bytes never reach the machine.
-/// Dropping the proxy cancels its listener and all accepted connections.
 pub struct NativeProxy {
     origin: String,
     _listener: Task,
@@ -487,7 +439,6 @@ impl NativeProxy {
         &self.origin
     }
 
-    /// What the browser engine is configured with.
     pub fn entry(&self) -> ProxyEntry {
         ProxyEntry {
             origin: self.origin.clone(),
@@ -495,7 +446,6 @@ impl NativeProxy {
     }
 }
 
-/// Hop-by-hop headers the proxy consumes rather than forwards.
 fn hop_by_hop(name: &str, nominated: &str) -> bool {
     matches!(
         name,
@@ -512,19 +462,27 @@ fn hop_by_hop(name: &str, nominated: &str) -> bool {
 }
 
 async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result<()> {
+    async fn reject_proxy<W: AsyncWrite + Unpin>(
+        write: &mut W,
+        status: &str,
+        body: &[u8],
+        error: io::Error,
+    ) -> io::Error {
+        let _ = response(write, status, "text/plain", body).await;
+        error
+    }
     let (browser_read, mut browser_write) = browser.into_split();
     let mut browser_read = BufReader::new(browser_read);
     let request = match read_request(&mut browser_read).await {
         Ok(request) => request,
         Err(error) => {
-            response(
+            return Err(reject_proxy(
                 &mut browser_write,
                 "400 Bad Request",
-                "text/plain",
                 b"malformed request",
+                error,
             )
-            .await?;
-            return Err(error);
+            .await);
         }
     };
     let connect = request.method == "CONNECT";
@@ -542,17 +500,13 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
             && (!connect || (target.path() == "/" && target.query().is_none()))
     });
     let Some(target) = target else {
-        response(
+        return Err(reject_proxy(
             &mut browser_write,
             "400 Bad Request",
-            "text/plain",
             b"expected CONNECT host:port or an absolute-form request",
+            io::Error::new(io::ErrorKind::InvalidData, "invalid proxy target"),
         )
-        .await?;
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid proxy target",
-        ));
+        .await);
     };
     let chunked = request.headers.get("transfer-encoding").map(String::as_str);
     let length = request
@@ -566,17 +520,13 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
         || (chunked.is_some() && request.headers.contains_key("content-length"))
         || (request.headers.contains_key("content-length") && length.is_none())
     {
-        response(
+        return Err(reject_proxy(
             &mut browser_write,
             "400 Bad Request",
-            "text/plain",
             b"ambiguous request framing",
+            io::Error::new(io::ErrorKind::InvalidData, "ambiguous request framing"),
         )
-        .await?;
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "ambiguous request framing",
-        ));
+        .await);
     }
     let upgrade = request
         .headers
@@ -587,14 +537,10 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
     let tunnel = match connection.tunnel(host, port).await {
         Ok(tunnel) => tunnel,
         Err(error) => {
-            response(
-                &mut browser_write,
-                "502 Bad Gateway",
-                "text/plain",
-                error.to_string().as_bytes(),
-            )
-            .await?;
-            return Err(error);
+            let msg = error.to_string();
+            return Err(
+                reject_proxy(&mut browser_write, "502 Bad Gateway", msg.as_bytes(), error).await,
+            );
         }
     };
     let Tunnel {
@@ -616,16 +562,10 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
     tokio::select! {
         result = async {
             upload(&mut browser_read, &mut write, length.unwrap_or(0), chunked.is_some()).await?;
-            // One request per connection: whatever the browser pipelines
-            // after the body is never forwarded.
             std::future::pending::<io::Result<()>>().await
         } => result?,
         result = copy_from_tunnel(&mut read, &mut browser_write) => result?,
     }
-    // Finish with FIN, not RST: dropping the socket while pipelined bytes
-    // sit unread resets the connection, and Windows discards the
-    // already-sent response on reset. Discard what the browser sent until
-    // it closes.
     browser_write.shutdown().await?;
     let _ = tokio::time::timeout(Duration::from_secs(1), async {
         let mut sink = [0; 1024];
@@ -636,15 +576,9 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
     Ok(())
 }
 
-/// The request head as the origin sees it: origin-form target, its own
-/// `Host`, one request per connection, and no proxy hop-by-hop headers.
 fn origin_form(request: &Request, target: &Url, upgrade: bool) -> String {
     let path = &target[url::Position::BeforePath..url::Position::AfterQuery];
-    let authority = format!(
-        "{}:{}",
-        target.host_str().unwrap(),
-        target.port_or_known_default().unwrap()
-    );
+    let authority = authority(target).unwrap();
     let connection = if upgrade { "Upgrade" } else { "close" };
     let mut head = format!(
         "{} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: {connection}\r\n",
@@ -667,8 +601,6 @@ fn origin_form(request: &Request, target: &Url, upgrade: bool) -> String {
     head
 }
 
-/// Forward exactly the declared body: `length` bytes, or chunks re-framed
-/// so trailers and anything after the last chunk stay behind.
 async fn upload<R, W>(reader: &mut R, writer: &mut W, length: u64, chunked: bool) -> io::Result<()>
 where
     R: AsyncBufRead + Unpin,

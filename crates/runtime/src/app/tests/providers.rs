@@ -1,60 +1,42 @@
 use super::*;
 
-/// A harness that describes its own controls takes back the ones it no
-/// longer lists: they leave the thread's controls, what it runs at, and what
-/// the user asked for.
 #[test]
 fn provider_config_options_remove_retired_wire_controls() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-provider-config-retirement");
-    stored_thread(
-        &store,
+    let (_store, state, _providers, provider) = played_thread(
+        cx,
+        "tcode-provider-config-retirement",
         "config-session",
         ProviderKind::Grok,
-        &store.root().join("thread"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &store);
-    let provider = first_turn(&state, cx, &providers, "config-session", 0);
     provider.play([AgentEvent::ProviderOptions {
-        descriptors: vec![OptionDescriptor::Boolean {
-            id: "thinking".into(),
-            label: "Thinking".into(),
-            default_value: true,
-            role: Default::default(),
-            apply: Default::default(),
-            recommended: None,
-            permissive: None,
-        }],
-        selections: vec![OptionSelection {
-            id: "thinking".into(),
-            value: serde_json::json!(true),
-        }],
+        descriptors: vec![ev::bool_opt(
+            "thinking",
+            "Thinking",
+            true,
+            Default::default(),
+        )],
+        selections: vec![ev::select("thinking", true)],
     }]);
-    cx.run_until_seen(|view| {
-        view.status("config-session")
+    cx.run_until_seen(|v| {
+        v.status("config-session")
             .provider_option_descriptors
             .iter()
-            .any(|descriptor| matches!(descriptor, OptionDescriptor::Boolean { id, .. } if id == "thinking"))
+            .any(|d| matches!(d, OptionDescriptor::Boolean { id, .. } if id == "thinking"))
     });
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "config-session".into(),
-                id: "thinking".into(),
-                value: Some(serde_json::json!(false)),
-            },
-        )
-        .unwrap();
+    set_option(
+        &state,
+        cx,
+        "config-session",
+        "thinking",
+        serde_json::json!(false),
+    );
     let offered = cx.seen().status("config-session").clone();
-    let thinking = |selections: &[OptionSelection]| {
-        selections
-            .iter()
-            .any(|selection| selection.id == "thinking")
-    };
-    assert!(thinking(&offered.provider_option_selections));
-    assert!(thinking(&offered.provider_option_requested_selections));
+    let has_thinking = |sels: &[OptionSelection]| sels.iter().any(|s| s.id == "thinking");
+    assert!(
+        has_thinking(&offered.provider_option_selections)
+            && has_thinking(&offered.provider_option_requested_selections)
+    );
     provider.play([AgentEvent::ProviderOptions {
         descriptors: Vec::new(),
         selections: Vec::new(),
@@ -65,17 +47,14 @@ fn provider_config_options_remove_retired_wire_controls() {
         !removed
             .provider_option_descriptors
             .iter()
-            .any(|descriptor| {
-                matches!(descriptor, OptionDescriptor::Boolean { id, .. } if id == "thinking")
-            })
+            .any(|d| matches!(d, OptionDescriptor::Boolean { id, .. } if id == "thinking"))
     );
-    assert!(!thinking(&removed.provider_option_selections));
-    assert!(!thinking(&removed.provider_option_requested_selections));
+    assert!(
+        !has_thinking(&removed.provider_option_selections)
+            && !has_thinking(&removed.provider_option_requested_selections)
+    );
 }
 
-/// A permission the user picks is asked of the running harness, or waits for
-/// its restart where the harness takes one only at launch, and shows as
-/// asked for, not as in force, until the harness says it is.
 #[test]
 fn native_permission_selection_stays_pending_until_provider_confirmation() {
     let cx = &mut TestAppContext::default();
@@ -84,29 +63,29 @@ fn native_permission_selection_stays_pending_until_provider_confirmation() {
         (
             ProviderKind::ClaudeCode,
             "permissionMode",
-            serde_json::json!("default"),
-            serde_json::json!("auto"),
+            "default",
+            "auto",
             false,
         ),
         (
             ProviderKind::Codex,
             "permissions",
-            serde_json::json!("ask"),
-            serde_json::json!("full_access"),
+            "ask",
+            "full_access",
             false,
         ),
         (
             ProviderKind::OpenCode,
             "permission_mode",
-            serde_json::json!("normal"),
-            serde_json::json!("auto"),
+            "normal",
+            "auto",
             false,
         ),
         (
             ProviderKind::Grok,
             "permissionMode",
-            serde_json::json!("default"),
-            serde_json::json!("auto"),
+            "default",
+            "auto",
             true,
         ),
     ];
@@ -119,68 +98,44 @@ fn native_permission_selection_stays_pending_until_provider_confirmation() {
         let session_id = format!("permission-{provider:?}");
         let session_id = session_id.as_str();
         let played = first_turn(&state, cx, &providers, session_id, n);
-        let confirmed = |value| AgentEvent::ProviderOptions {
+        let (initial_val, req_val) = (serde_json::json!(initial), serde_json::json!(requested));
+        let confirmed = |val: serde_json::Value| AgentEvent::ProviderOptions {
             descriptors: vec![permission_control(provider).unwrap()],
-            selections: vec![OptionSelection {
-                id: id.into(),
-                value,
-            }],
+            selections: vec![ev::select(id, val)],
         };
-        let value_of = |selections: &[OptionSelection]| {
-            selections
-                .iter()
-                .find(|selection| selection.id == id)
-                .map(|selection| selection.value.clone())
-        };
-        played.play([confirmed(initial.clone())]);
+        let value_of =
+            |sels: &[OptionSelection]| sels.iter().find(|s| s.id == id).map(|s| s.value.clone());
+        played.play([confirmed(initial_val.clone())]);
         played.fence(cx, session_id);
-        // What a launch asks of the harness for the thread's permission went
-        // before it said what it runs at.
-        while let Ok(command) = next_command(&played.commands) {
-            assert!(
-                matches!(command, SessionCommand::SetOption { .. }),
-                "{command:?}"
-            );
+        while let Ok(cmd) = next_command(&played.commands) {
+            assert!(matches!(cmd, SessionCommand::SetOption { .. }), "{cmd:?}");
         }
         assert!(!cx.seen().status(session_id).options_pending_restart);
-        state
-            .command(
-                cx,
-                Command::SetActiveOption {
-                    session_id: session_id.into(),
-                    id: id.into(),
-                    value: Some(requested.clone()),
-                },
-            )
-            .unwrap();
+        set_option(&state, cx, session_id, id, req_val.clone());
         if restart {
             assert!(next_command(&played.commands).is_err());
         } else {
-            assert!(matches!(
-                played.next_command(cx),
-                SessionCommand::SetOption { id: sent_id, value } if sent_id == id && value == requested
-            ));
+            assert!(
+                matches!(played.next_command(cx), SessionCommand::SetOption { id: sid, value } if sid == id && value == req_val)
+            );
         }
-        played.play([confirmed(initial.clone())]);
+        played.play([confirmed(initial_val.clone())]);
         played.fence(cx, session_id);
         let pending = cx.seen().status(session_id);
         assert_eq!(
             value_of(&pending.provider_option_selections),
-            Some(initial.clone())
+            Some(initial_val)
         );
         assert_eq!(
             value_of(&pending.provider_option_requested_selections),
-            Some(requested.clone())
+            Some(req_val.clone())
         );
         assert_eq!(pending.options_pending_restart, restart);
         if !restart {
-            played.play([confirmed(requested.clone())]);
+            played.play([confirmed(req_val.clone())]);
             played.fence(cx, session_id);
             let applied = cx.seen().status(session_id);
-            assert_eq!(
-                value_of(&applied.provider_option_selections),
-                Some(requested.clone())
-            );
+            assert_eq!(value_of(&applied.provider_option_selections), Some(req_val));
             assert_eq!(
                 applied.provider_option_requested_selections,
                 applied.provider_option_selections
@@ -189,10 +144,74 @@ fn native_permission_selection_stays_pending_until_provider_confirmation() {
         }
         assert!(next_command(&played.commands).is_err());
     }
+
+    let cx = &mut TestAppContext::default();
+    let (_ag_store, state, _providers, ag) = played_thread(
+        cx,
+        "tcode-antigravity-full-access",
+        "ag",
+        ProviderKind::Antigravity,
+    );
+    let confirmed = |val: &str| AgentEvent::ProviderOptions {
+        descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
+        selections: vec![ev::select("mode", val)],
+    };
+    let mode_of = |sels: &[OptionSelection]| {
+        sels.iter()
+            .find(|s| s.id == "mode")
+            .map(|s| s.value.clone())
+    };
+    ag.play([confirmed("default")]);
+    ag.fence(cx, "ag");
+    while next_command(&ag.commands).is_ok() {}
+    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
+    assert!(
+        matches!(ag.next_command(cx), SessionCommand::SetOption { id, value } if id == "mode" && value == serde_json::json!("auto"))
+    );
+    ag.play([confirmed("auto")]);
+    ag.fence(cx, "ag");
+    assert!(!cx.seen().status("ag").options_pending_restart);
+
+    set_option(&state, cx, "ag", "mode", serde_json::json!("full-access"));
+    assert!(next_command(&ag.commands).is_err());
+    ag.play([confirmed("auto")]);
+    ag.fence(cx, "ag");
+    let entering = cx.seen().status("ag").clone();
+    assert_eq!(
+        (
+            mode_of(&entering.provider_option_selections),
+            mode_of(&entering.provider_option_requested_selections),
+            entering.options_pending_restart,
+        ),
+        (
+            Some(serde_json::json!("auto")),
+            Some(serde_json::json!("full-access")),
+            true,
+        )
+    );
+    ag.play([confirmed("full-access")]);
+    ag.fence(cx, "ag");
+    assert!(!cx.seen().status("ag").options_pending_restart);
+
+    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
+    assert!(next_command(&ag.commands).is_err());
+    ag.play([confirmed("full-access")]);
+    ag.fence(cx, "ag");
+    let leaving = cx.seen().status("ag").clone();
+    assert_eq!(
+        (
+            mode_of(&leaving.provider_option_selections),
+            mode_of(&leaving.provider_option_requested_selections),
+            leaving.options_pending_restart,
+        ),
+        (
+            Some(serde_json::json!("full-access")),
+            Some(serde_json::json!("auto")),
+            true,
+        )
+    );
 }
 
-/// A message sent after the user chose another context window, while the
-/// harness still runs at the old one, says so as it goes out.
 #[test]
 fn queued_message_stamps_live_context_window_change() {
     let cx = &mut TestAppContext::default();
@@ -202,29 +221,23 @@ fn queued_message_stamps_live_context_window_change() {
         "thread",
         ProviderKind::ClaudeCode,
         &store.root().join("thread"),
-        |meta| {
-            meta.model = Some("claude-opus-5".into());
-            meta.option_selections.push(OptionSelection {
-                id: agent::context_window::OPTION_ID.into(),
-                value: serde_json::json!("1m"),
-            });
+        |m| {
+            m.model = Some("claude-opus-5".into());
+            m.option_selections
+                .push(ev::select(agent::context_window::OPTION_ID, "1m"));
         },
     );
     let (state, providers) = played_host(cx, &store);
     let provider = first_turn(&state, cx, &providers, "thread", 0);
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "thread".into(),
-                id: agent::context_window::OPTION_ID.into(),
-                value: Some(serde_json::json!(500_000)),
-            },
-        )
-        .unwrap();
+    set_option(
+        &state,
+        cx,
+        "thread",
+        agent::context_window::OPTION_ID,
+        serde_json::json!(500_000),
+    );
     state.send(cx, "thread", "queued");
     provider.play([completed_turn("turn")]);
-    // Claude Code takes the new window where it runs.
     assert!(matches!(
         provider.next_command(cx),
         SessionCommand::ApplySettings { .. }
@@ -233,14 +246,13 @@ fn queued_message_stamps_live_context_window_change() {
     let (delivery_id, text) = provider.next_turn(cx);
     assert_eq!(text, "queued");
     provider.play([AgentEvent::TurnAccepted { delivery_id }]);
-    cx.run_until_seen(|view| {
-        has_record(view, "thread", |event| {
-            matches!(event, AgentEvent::ContextWindowChanged { window: 500_000 })
+    cx.run_until_seen(|v| {
+        has_record(v, "thread", |e| {
+            matches!(e, AgentEvent::ContextWindowChanged { window: 500_000 })
         })
     });
 }
 
-/// Stopping everything stops every harness running, shown or not.
 #[test]
 fn shutdown_all_notifies_active_and_parked_live_providers() {
     let cx = &mut TestAppContext::default();
@@ -262,26 +274,20 @@ fn shutdown_all_notifies_active_and_parked_live_providers() {
     let (state, providers) = played_host(cx, &test_store);
     let mut played = Vec::new();
     for (n, (id, _)) in threads.into_iter().enumerate() {
-        let provider = first_turn(&state, cx, &providers, id, n);
-        provider.play([completed_turn("turn")]);
-        cx.run_until_seen(|view| view.status(id).running_turn.is_none());
+        let p = first_turn(&state, cx, &providers, id, n);
+        p.play([completed_turn("turn")]);
+        cx.run_until_seen(|v| v.status(id).running_turn.is_none());
         if id != "viewed" {
             state.leave(cx, id);
         }
-        played.push(provider);
+        played.push(p);
     }
-    state.command(cx, Command::ShutdownAllAndFlush).unwrap();
-    for provider in &played {
-        assert!(matches!(
-            provider.next_command(cx),
-            SessionCommand::Shutdown
-        ));
+    state.cmd_ok(cx, Command::ShutdownAllAndFlush);
+    for p in &played {
+        assert!(matches!(p.next_command(cx), SessionCommand::Shutdown));
     }
 }
 
-/// A provider start the user gave up on, landing before or after the start
-/// that replaced it, is shut down and delivers nothing; the current start
-/// takes what waited for it, once.
 #[test]
 fn startup_generation_rejects_stale_same_session_attempt() {
     for stale_after_live in [false, true] {
@@ -299,15 +305,12 @@ fn startup_generation_rejects_stale_same_session_attempt() {
         state.open(cx, "same-session");
         state.send(cx, "same-session", "first message");
         let stale = providers.started(cx, 0);
-        // The user gives up on the start, and sends again.
-        state
-            .command(
-                cx,
-                Command::ForceTerminate {
-                    session_id: "same-session".into(),
-                },
-            )
-            .unwrap();
+        state.cmd_ok(
+            cx,
+            Command::ForceTerminate {
+                session_id: "same-session".into(),
+            },
+        );
         state.send(cx, "same-session", "second message");
         let current = providers.started(cx, 1);
         if stale_after_live {
@@ -324,17 +327,10 @@ fn startup_generation_rejects_stale_same_session_attempt() {
         let delivery_id = cx.seen().status("same-session").delivery_in_flight.unwrap();
         current.play([AgentEvent::TurnAccepted { delivery_id }]);
         current.fence(cx, "same-session");
-        assert!(next_command(&stale.commands).is_err());
-        assert!(
-            next_command(&current.commands).is_err(),
-            "stale completion must not restart or duplicate current delivery"
-        );
+        assert!(next_command(&stale.commands).is_err() && next_command(&current.commands).is_err());
     }
 }
 
-/// A message the harness had not taken when its process closed waits, and
-/// goes once to the process that resumes the thread; taking it twice records
-/// it once.
 #[test]
 fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
     let cx = &mut TestAppContext::default();
@@ -347,49 +343,35 @@ fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
         |_| {},
     );
     let (state, providers) = played_host(cx, &test_store);
-    // The preceding model turn has completed, but Claude still owns a
-    // background process. This is the idle-send window from the repro.
     let first = first_turn(&state, cx, &providers, "thread", 0);
     first.play([
         AgentEvent::BackgroundTasksChanged { count: 1 },
         completed_turn("turn"),
     ]);
-    cx.run_until_seen(|view| view.status("thread").running_turn.is_none());
+    cx.run_until_seen(|v| v.status("thread").running_turn.is_none());
     state.send(cx, "thread", "survive the eof race");
     let (delivery_id, submitted) = first.next_turn(cx);
     let delivered = |cx: &TestAppContext| {
-        cx.seen()
-            .records("thread")
-            .iter()
-            .filter(|record| {
-                matches!(
-                    &record.event,
-                    AgentEvent::ItemCompleted(ThreadItem {
-                        content: ItemContent::UserMessage { text, .. },
-                        ..
-                    }) if text == "survive the eof race"
-                )
-            })
-            .count()
+        cx.seen().records("thread").iter().filter(|r| matches!(
+            &r.event,
+            AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::UserMessage { text, .. }, .. }) if text == "survive the eof race"
+        )).count()
     };
     assert_eq!(delivered(cx), 0);
 
-    // EOF wins before the first actor writes, so no TurnAccepted exists.
     first.play([AgentEvent::SessionClosed {
         reason: Some("claude closed stdout".into()),
     }]);
-    cx.run_until_seen(|view| {
-        has_record(view, "thread", |event| {
-            matches!(event, AgentEvent::SessionClosed { .. })
+    cx.run_until_seen(|v| {
+        has_record(v, "thread", |e| {
+            matches!(e, AgentEvent::SessionClosed { .. })
         })
     });
-    // Coming back to the thread resumes it.
     state.leave(cx, "thread");
     state.open(cx, "thread");
     let resumed = providers.started(cx, 1);
     let (retried, text) = resumed.next_turn(cx);
     assert_eq!((retried, text), (delivery_id, submitted));
-    // A duplicate acceptance cannot remove or persist anything twice.
     resumed.play([
         AgentEvent::TurnAccepted {
             delivery_id: retried,
@@ -402,8 +384,6 @@ fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
     assert_eq!(delivered(cx), 1);
 }
 
-/// The model a harness says it started on becomes the thread's, and the
-/// next message goes to that process without restarting it for the "change".
 #[test]
 fn inferred_startup_model_updates_live_model_without_restart() {
     let cx = &mut TestAppContext::default();
@@ -421,34 +401,24 @@ fn inferred_startup_model_updates_live_model_without_restart() {
     let provider = providers.started(cx, 0);
     provider.play([AgentEvent::SessionStarted {
         provider_session_id: "provider-session".into(),
-        resume: agent::ResumeCursor(serde_json::json!({
-            "session_id": "provider-session"
-        })),
+        resume: agent::ResumeCursor(serde_json::json!({ "session_id": "provider-session" })),
         model: Some("claude-sonnet-4-6".into()),
     }]);
     let (delivery_id, _) = provider.next_turn(cx);
     provider.play([
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "turn".into(),
-        },
+        ev::turn_started("turn"),
         completed_turn("turn"),
     ]);
-    cx.run_until_seen(|view| has_record(view, "model-sync", is_turn_end));
+    cx.run_until_seen(|v| has_record(v, "model-sync", is_turn_end));
     assert_eq!(
         cx.seen().status("model-sync").requested_model.as_deref(),
         Some("claude-sonnet-4-6")
     );
     state.send(cx, "model-sync", "second message");
-    assert_eq!(
-        provider.next_turn(cx).1,
-        "second message",
-        "phantom restart sent Shutdown"
-    );
+    assert_eq!(provider.next_turn(cx).1, "second message");
 }
 
-/// Coming back to a thread whose harness waits idle takes the same process
-/// up again, and is no activity of the thread's.
 #[test]
 fn select_session_readopts_idle_resident_without_changing_recency_or_shutdown() {
     let cx = &mut TestAppContext::default();
@@ -464,17 +434,13 @@ fn select_session_readopts_idle_resident_without_changing_recency_or_shutdown() 
     state.subscribe(cx, Topic::Index);
     let provider = first_turn(&state, cx, &providers, "idle-resident", 0);
     provider.play([completed_turn("turn")]);
-    cx.run_until_seen(|view| view.status("idle-resident").running_turn.is_none());
+    cx.run_until_seen(|v| v.status("idle-resident").running_turn.is_none());
     let updated_at = cx.seen().session("idle-resident").unwrap().updated_at;
-    // The thread was last active a minute ago.
     cx.clock.advance(Duration::from_secs(60));
     state.leave(cx, "idle-resident");
     state.open(cx, "idle-resident");
     provider.fence(cx, "idle-resident");
-    assert!(
-        next_command(&provider.commands).is_err(),
-        "re-adoption sent Shutdown"
-    );
+    assert!(next_command(&provider.commands).is_err());
     assert_eq!(providers.count(), 1);
     assert_eq!(
         cx.seen().session("idle-resident").unwrap().updated_at,
@@ -485,83 +451,60 @@ fn select_session_readopts_idle_resident_without_changing_recency_or_shutdown() 
             .load_index()
             .unwrap()
             .into_iter()
-            .find(|meta| meta.id == "idle-resident")
+            .find(|m| m.id == "idle-resident")
             .unwrap()
             .updated_at,
         updated_at
     );
 }
 
-/// A harness left idle in a thread nobody shows is stopped once the grace a
-/// harness is kept for has passed since its turn ended, however the thread
-/// was left and come back to meanwhile.
 #[test]
-fn idle_grace_runs_from_the_last_turn_end_whether_viewed_or_parked() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-idle-grace-turn-end-test");
-    stored_thread(
-        &test_store,
-        "idle-resident",
-        ProviderKind::ClaudeCode,
-        &test_store.root().join("thread"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &test_store);
-    let provider = first_turn(&state, cx, &providers, "idle-resident", 0);
-    provider.play([completed_turn("turn")]);
-    cx.run_until_seen(|view| view.status("idle-resident").running_turn.is_none());
-    // Leaving the thread a minute later does not start the grace again.
-    cx.clock.advance(Duration::from_secs(60));
-    state.leave(cx, "idle-resident");
-    cx.clock
-        .advance(RESIDENT_IDLE_GRACE - Duration::from_secs(60));
-    assert!(matches!(
-        provider.next_command(cx),
-        SessionCommand::Shutdown
-    ));
+fn idle_grace_runs_from_the_last_turn_end_and_resets_on_another_turn() {
+    for second_turn in [false, true] {
+        let cx = &mut TestAppContext::default();
+        let (_store, state, _providers, provider) = played_thread(
+            cx,
+            &format!("tcode-idle-grace-{second_turn}"),
+            "idle-resident",
+            ProviderKind::ClaudeCode,
+        );
+        provider.play([completed_turn("turn")]);
+        cx.run_until_seen(|v| v.status("idle-resident").running_turn.is_none());
+        cx.clock.advance(Duration::from_secs(60));
+        if second_turn {
+            state.send(cx, "idle-resident", "again");
+            provider.start_turn(cx, "second");
+            provider.play([completed_turn("second")]);
+            cx.run_until_seen(|v| {
+                has_record(
+                    v,
+                    "idle-resident",
+                    |e| matches!(e, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "second"),
+                )
+            });
+        }
+        state.leave(cx, "idle-resident");
+        cx.clock
+            .advance(RESIDENT_IDLE_GRACE - Duration::from_secs(60));
+        if second_turn {
+            cx.run_until_parked();
+            assert!(next_command(&provider.commands).is_err());
+            cx.clock.advance(Duration::from_secs(60));
+        }
+        assert!(matches!(
+            provider.next_command(cx),
+            SessionCommand::Shutdown
+        ));
+    }
 }
 
-/// A harness left idle is stopped once the grace has passed since its last
-/// turn ended, not its first.
-#[test]
-fn a_later_turn_end_starts_the_idle_grace_again() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-idle-grace-second-turn-test");
-    stored_thread(
-        &test_store,
-        "idle-resident",
-        ProviderKind::ClaudeCode,
-        &test_store.root().join("thread"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &test_store);
-    let provider = first_turn(&state, cx, &providers, "idle-resident", 0);
-    provider.play([completed_turn("turn")]);
-    cx.run_until_seen(|view| view.status("idle-resident").running_turn.is_none());
-    cx.clock.advance(Duration::from_secs(60));
-    state.send(cx, "idle-resident", "again");
-    provider.start_turn(cx, "second");
-    provider.play([completed_turn("second")]);
-    cx.run_until_seen(|view| has_record(view, "idle-resident", |event| {
-        matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "second")
-    }));
-    state.leave(cx, "idle-resident");
-    cx.clock.advance(RESIDENT_IDLE_GRACE);
-    assert!(matches!(
-        provider.next_command(cx),
-        SessionCommand::Shutdown
-    ));
-}
-
-/// The host keeps a bounded number of idle harnesses for threads nobody
-/// shows: leaving one more stops the one left longest ago, and only that one.
 #[test]
 fn resident_idle_lru_evicts_only_oldest_provider() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-idle-resident-lru-test");
-    let ids = (0..=MAX_IDLE_RESIDENTS)
-        .map(|index| format!("resident-{index}"))
-        .collect::<Vec<_>>();
+    let ids: Vec<_> = (0..=MAX_IDLE_RESIDENTS)
+        .map(|i| format!("resident-{i}"))
+        .collect();
     for id in &ids {
         stored_thread(
             &test_store,
@@ -574,27 +517,22 @@ fn resident_idle_lru_evicts_only_oldest_provider() {
     let (state, providers) = played_host(cx, &test_store);
     let mut played = Vec::new();
     for (n, id) in ids.iter().enumerate() {
-        let provider = first_turn(&state, cx, &providers, id, n);
-        provider.play([completed_turn("turn")]);
-        cx.run_until_seen(|view| view.status(id).running_turn.is_none());
+        let p = first_turn(&state, cx, &providers, id, n);
+        p.play([completed_turn("turn")]);
+        cx.run_until_seen(|v| v.status(id).running_turn.is_none());
         cx.clock.advance(Duration::from_secs(1));
         state.leave(cx, id);
-        played.push(provider);
+        played.push(p);
     }
     assert!(matches!(
         next_command(&played[0].commands),
         Ok(SessionCommand::Shutdown)
     ));
-    for provider in &played[1..] {
-        assert!(
-            next_command(&provider.commands).is_err(),
-            "non-LRU resident was shut down"
-        );
+    for p in &played[1..] {
+        assert!(next_command(&p.commands).is_err());
     }
 }
 
-/// A new thread starts at what its project names, else at what its Harness
-/// names, else at the permission Tcode recommends for that Harness.
 #[test]
 fn a_new_threads_permission_is_its_projects_then_its_harness_then_the_recommended() {
     let store = TestStore::new("tcode-permission-default");
@@ -603,9 +541,9 @@ fn a_new_threads_permission_is_its_projects_then_its_harness_then_the_recommende
     configured
         .permission_defaults
         .insert("claude".into(), "default".into());
-    for project in [&plain, &configured] {
-        fs::create_dir_all(&project.root).unwrap();
-        store.upsert_project(project).unwrap();
+    for p in [&plain, &configured] {
+        fs::create_dir_all(&p.root).unwrap();
+        store.upsert_project(p).unwrap();
     }
     let cx = &mut TestAppContext::default();
     let (state, _) = played_host(cx, &store);
@@ -614,143 +552,112 @@ fn a_new_threads_permission_is_its_projects_then_its_harness_then_the_recommende
         (&plain, Some("acceptEdits"), "acceptEdits"),
         (&configured, Some("acceptEdits"), "default"),
     ] {
-        state
-            .command(
-                cx,
-                Command::UpdateProfileSettings {
-                    profile_id: "claude".into(),
-                    patch: ProfileSettingsPatch::SetDefaultPermission(harness.map(Into::into)),
-                },
-            )
-            .unwrap();
-        let CommandResponse::SessionId(Some(id)) = state
-            .command(
-                cx,
-                Command::StartDraft {
-                    project_id: project.id.clone(),
-                    cwd: project.root.join(expected),
-                },
-            )
-            .unwrap()
-        else {
-            panic!("draft response")
+        state.cmd_ok(
+            cx,
+            Command::UpdateProfileSettings {
+                profile_id: "claude".into(),
+                patch: ProfileSettingsPatch::SetDefaultPermission(harness.map(Into::into)),
+            },
+        );
+        let CommandResponse::SessionId(Some(id)) = state.cmd_ok(
+            cx,
+            Command::StartDraft {
+                project_id: project.id.clone(),
+                cwd: project.root.join(expected),
+            },
+        ) else {
+            panic!("draft response");
         };
         state.open(cx, &id);
-        let status = cx.seen().status(&id);
-        assert_eq!(status.provider, ProviderKind::ClaudeCode);
+        let s = cx.seen().status(&id);
+        assert_eq!(s.provider, ProviderKind::ClaudeCode);
         assert_eq!(
-            status
-                .provider_option_requested_selections
+            s.provider_option_requested_selections
                 .iter()
-                .find(|selection| selection.id == "permissionMode")
-                .map(|selection| selection.value.as_str()),
+                .find(|o| o.id == "permissionMode")
+                .map(|o| o.value.as_str()),
             Some(Some(expected))
         );
     }
 }
 
-/// While a harness runs, an option it reports runs at what it reported and
-/// at nothing until it has, never at its default; one it does not report runs
-/// at what Tcode sent, and says so. What it reports leaves the thread's own
-/// choice as it was.
 #[test]
 fn a_running_harness_options_are_what_it_reported_or_what_was_sent() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-confirmed-options");
-    let chosen = |id: &str, value: serde_json::Value| OptionSelection {
-        id: id.into(),
-        value,
-    };
     let value = |status: &SessionStatus, id: &str| {
         status
             .provider_option_selections
             .iter()
-            .find(|selection| selection.id == id)
-            .map(|selection| selection.value.clone())
+            .find(|s| s.id == id)
+            .map(|s| s.value.clone())
     };
     stored_thread(
         &store,
         "confirmed",
         ProviderKind::ClaudeCode,
         &store.root().join("thread"),
-        |meta| {
-            meta.option_selections = vec![
-                chosen(agent::EFFORT_OPTION_ID, serde_json::json!("high")),
-                chosen("thinking", serde_json::json!(true)),
+        |m| {
+            m.option_selections = vec![
+                ev::select(agent::EFFORT_OPTION_ID, "high"),
+                ev::select("thinking", true),
             ];
         },
     );
     let (state, providers) = played_host(cx, &store);
     let provider = first_turn(&state, cx, &providers, "confirmed", 0);
-    {
-        let level = |value: &str| agent::SelectOption {
-            value: value.into(),
-            label: value.into(),
-            description: None,
-            unavailable: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
-        };
-        provider.play([AgentEvent::ProviderOptions {
-            descriptors: vec![
-                OptionDescriptor::Select {
-                    id: agent::EFFORT_OPTION_ID.into(),
-                    label: "Effort".into(),
-                    options: vec![level("medium"), level("high")],
-                    default_value: Some("medium".into()),
-                    role: agent::OptionRole::Effort,
-                    apply: Default::default(),
-                    recommended: None,
-                    permissive: None,
-                    minimum: None,
-                },
-                OptionDescriptor::Boolean {
-                    id: "thinking".into(),
-                    label: "Thinking".into(),
-                    default_value: false,
-                    role: agent::OptionRole::Thinking,
-                    apply: Default::default(),
-                    recommended: None,
-                    permissive: None,
-                },
-            ],
-            selections: Vec::new(),
-        }]);
-        provider.fence(cx, "confirmed");
-        let before = cx.seen().status("confirmed").clone();
-        assert_eq!(value(&before, agent::EFFORT_OPTION_ID), None);
-        assert_eq!(value(&before, "thinking"), Some(serde_json::json!(true)));
-        assert_eq!(before.provider_option_unconfirmed, ["thinking"]);
-        assert_eq!(before.running_model, None);
+    provider.play([AgentEvent::ProviderOptions {
+        descriptors: vec![
+            OptionDescriptor::Select {
+                id: agent::EFFORT_OPTION_ID.into(),
+                label: "Effort".into(),
+                options: ["medium", "high"]
+                    .into_iter()
+                    .map(|v| agent::SelectOption::new(v, v))
+                    .collect(),
+                default_value: Some("medium".into()),
+                role: agent::OptionRole::Effort,
+                apply: Default::default(),
+                recommended: None,
+                permissive: None,
+                minimum: None,
+            },
+            ev::bool_opt("thinking", "Thinking", false, agent::OptionRole::Thinking),
+        ],
+        selections: Vec::new(),
+    }]);
+    provider.fence(cx, "confirmed");
+    let before = cx.seen().status("confirmed").clone();
+    assert_eq!(value(&before, agent::EFFORT_OPTION_ID), None);
+    assert_eq!(value(&before, "thinking"), Some(serde_json::json!(true)));
+    assert_eq!(before.provider_option_unconfirmed, ["thinking"]);
+    assert_eq!(before.running_model, None);
 
-        provider.play([
-            AgentEvent::ProviderOptions {
-                descriptors: Vec::new(),
-                selections: vec![chosen(agent::EFFORT_OPTION_ID, serde_json::json!("medium"))],
-            },
-            AgentEvent::SessionModel {
-                model: "claude-test".into(),
-            },
-        ]);
-        provider.fence(cx, "confirmed");
-        let after = cx.seen().status("confirmed").clone();
-        assert_eq!(
-            value(&after, agent::EFFORT_OPTION_ID),
-            Some(serde_json::json!("medium"))
-        );
-        assert_eq!(
-            after.provider_option_requested_selections[0],
-            chosen(agent::EFFORT_OPTION_ID, serde_json::json!("high"))
-        );
-        assert_eq!(after.running_model.as_deref(), Some("claude-test"));
-    }
+    provider.play([
+        AgentEvent::ProviderOptions {
+            descriptors: Vec::new(),
+            selections: vec![ev::select(
+                agent::EFFORT_OPTION_ID,
+                serde_json::json!("medium"),
+            )],
+        },
+        AgentEvent::SessionModel {
+            model: "claude-test".into(),
+        },
+    ]);
+    provider.fence(cx, "confirmed");
+    let after = cx.seen().status("confirmed").clone();
+    assert_eq!(
+        value(&after, agent::EFFORT_OPTION_ID),
+        Some(serde_json::json!("medium"))
+    );
+    assert_eq!(
+        after.provider_option_requested_selections[0],
+        ev::select(agent::EFFORT_OPTION_ID, serde_json::json!("high"))
+    );
+    assert_eq!(after.running_model.as_deref(), Some("claude-test"));
 }
 
-/// A `$skill` the provider also exposes as a slash command (Claude) goes out
-/// as that command; a skill-only mention (Codex) and an unknown `$word` are
-/// sent as typed.
 #[test]
 fn skill_mentions_use_the_providers_native_invocation() {
     let command = |name: &str, kind| ProviderCommand {
@@ -780,118 +687,6 @@ fn skill_mentions_use_the_providers_native_invocation() {
     }
 }
 
-/// Antigravity switches its four ACP wire modes live, while entering or
-/// leaving launch-only `full-access` (`--dangerously-skip-permissions`) waits
-/// for a session restart without letting wire `ProviderOptions` clobber the
-/// pending choice.
-#[test]
-fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-antigravity-full-access");
-    stored_thread(
-        &store,
-        "ag",
-        ProviderKind::Antigravity,
-        &store.root().join("ag"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &store);
-    let played = first_turn(&state, cx, &providers, "ag", 0);
-    let confirmed = |value: serde_json::Value| AgentEvent::ProviderOptions {
-        descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
-        selections: vec![OptionSelection {
-            id: "mode".into(),
-            value,
-        }],
-    };
-    let value_of = |selections: &[OptionSelection]| {
-        selections
-            .iter()
-            .find(|selection| selection.id == "mode")
-            .map(|selection| selection.value.clone())
-    };
-
-    played.play([confirmed(serde_json::json!("default"))]);
-    played.fence(cx, "ag");
-    while next_command(&played.commands).is_ok() {}
-    assert!(!cx.seen().status("ag").options_pending_restart);
-
-    // Wire mode switch (`default` -> `auto`) goes live via `SetOption`.
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "ag".into(),
-                id: "mode".into(),
-                value: Some(serde_json::json!("auto")),
-            },
-        )
-        .unwrap();
-    assert!(matches!(
-        played.next_command(cx),
-        SessionCommand::SetOption { id, value } if id == "mode" && value == serde_json::json!("auto")
-    ));
-    played.play([confirmed(serde_json::json!("auto"))]);
-    played.fence(cx, "ag");
-    assert!(!cx.seen().status("ag").options_pending_restart);
-
-    // Entering `full-access` does not send `SetOption` and marks restart pending,
-    // even if another wire `ProviderOptions` arrives before restart.
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "ag".into(),
-                id: "mode".into(),
-                value: Some(serde_json::json!("full-access")),
-            },
-        )
-        .unwrap();
-    assert!(next_command(&played.commands).is_err());
-    played.play([confirmed(serde_json::json!("auto"))]);
-    played.fence(cx, "ag");
-    let entering = cx.seen().status("ag").clone();
-    assert_eq!(
-        value_of(&entering.provider_option_selections),
-        Some(serde_json::json!("auto"))
-    );
-    assert_eq!(
-        value_of(&entering.provider_option_requested_selections),
-        Some(serde_json::json!("full-access"))
-    );
-    assert!(entering.options_pending_restart);
-
-    // Once running in `full-access`, leaving it for `auto` also requires a
-    // restart and does not send `SetOption`.
-    played.play([confirmed(serde_json::json!("full-access"))]);
-    played.fence(cx, "ag");
-    assert!(!cx.seen().status("ag").options_pending_restart);
-
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "ag".into(),
-                id: "mode".into(),
-                value: Some(serde_json::json!("auto")),
-            },
-        )
-        .unwrap();
-    assert!(next_command(&played.commands).is_err());
-    played.play([confirmed(serde_json::json!("full-access"))]);
-    played.fence(cx, "ag");
-    let leaving = cx.seen().status("ag").clone();
-    assert_eq!(
-        value_of(&leaving.provider_option_selections),
-        Some(serde_json::json!("full-access"))
-    );
-    assert_eq!(
-        value_of(&leaving.provider_option_requested_selections),
-        Some(serde_json::json!("auto"))
-    );
-    assert!(leaving.options_pending_restart);
-}
-
 /// Starting Antigravity in launch-only `full-access` via extra CLI launch args
 /// (`--dangerously-skip-permissions`) when the thread had no explicit mode
 /// selection adopts `full-access` without flagging a restart or restarting on
@@ -899,23 +694,16 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
 #[test]
 fn antigravity_launch_arg_full_access_does_not_flag_restart() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-antigravity-launch-arg-full-access");
-    stored_thread(
-        &store,
+    let (_store, state, _providers, played) = played_thread(
+        cx,
+        "tcode-antigravity-launch-arg-full-access",
         "ag",
         ProviderKind::Antigravity,
-        &store.root().join("ag"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &store);
-    let played = first_turn(&state, cx, &providers, "ag", 0);
     played.play([
         AgentEvent::ProviderOptions {
             descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
-            selections: vec![OptionSelection {
-                id: "mode".into(),
-                value: serde_json::json!("full-access"),
-            }],
+            selections: vec![ev::select("mode", "full-access")],
         },
         completed_turn("turn"),
     ]);
@@ -924,21 +712,17 @@ fn antigravity_launch_arg_full_access_does_not_flag_restart() {
 
     let status = cx.seen().status("ag").clone();
     assert!(!status.options_pending_restart);
+    fn mode_of(sels: &[OptionSelection]) -> Option<&serde_json::Value> {
+        sels.iter().find(|s| s.id == "mode").map(|s| &s.value)
+    }
+    let full_access = serde_json::json!("full-access");
     assert_eq!(
-        status
-            .provider_option_selections
-            .iter()
-            .find(|selection| selection.id == "mode")
-            .map(|selection| &selection.value),
-        Some(&serde_json::json!("full-access"))
+        mode_of(&status.provider_option_selections),
+        Some(&full_access)
     );
     assert_eq!(
-        status
-            .provider_option_requested_selections
-            .iter()
-            .find(|selection| selection.id == "mode")
-            .map(|selection| &selection.value),
-        Some(&serde_json::json!("full-access"))
+        mode_of(&status.provider_option_requested_selections),
+        Some(&full_access)
     );
 
     // Follow-up turn runs directly on the live process without restarting.
@@ -957,10 +741,6 @@ fn antigravity_launch_arg_full_access_does_not_flag_restart() {
     );
 }
 
-/// Before an Antigravity process starts, a draft exposes the selected (or
-/// default) model's catalog options, drops them on a model that lacks them,
-/// passes the chosen effort when the first turn starts, and yields to the
-/// live process's wire `ProviderOptions` once running.
 #[test]
 fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
     let cx = &mut TestAppContext::default();
@@ -981,16 +761,7 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
                         label: "Thinking Level".into(),
                         options: ["low", "high", "xhigh"]
                             .into_iter()
-                            .map(|value| agent::SelectOption {
-                                value: value.into(),
-                                label: value.into(),
-                                description: None,
-                                unavailable: None,
-                                speed: None,
-                                summary: None,
-                                approval: None,
-                                apply: None,
-                            })
+                            .map(|v| agent::SelectOption::new(v, v))
                             .collect(),
                         default_value: Some("high".into()),
                         role: agent::OptionRole::Effort,
@@ -1000,126 +771,65 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
                         minimum: None,
                     }],
                 },
-                agent::ModelSpec {
-                    id: "model-plain".into(),
-                    display_name: "Plain Model".into(),
-                    is_default: false,
-                    options: Vec::new(),
-                },
+                ev::model_spec("model-plain", false),
             ],
         )
         .unwrap();
 
     let (state, providers) = played_host(cx, &store);
-    let CommandResponse::SessionId(Some(draft)) = state
-        .command(
-            cx,
-            Command::StartDraft {
-                project_id: project.id.clone(),
-                cwd: project.root.clone(),
-            },
-        )
-        .unwrap()
-    else {
-        panic!("expected a draft");
-    };
+    let draft = extract!(
+        state.cmd_ok(cx, Command::StartDraft { project_id: project.id, cwd: project.root }),
+        CommandResponse::SessionId(Some(draft)) => draft
+    );
     state.open(cx, &draft);
-
-    let has_effort = |status: &SessionStatus| {
-        status.provider_option_descriptors.iter().any(|descriptor| {
-            matches!(
-                descriptor,
-                OptionDescriptor::Select {
-                    id,
-                    role: agent::OptionRole::Effort,
-                    ..
-                } if id == agent::EFFORT_OPTION_ID
-            )
-        })
+    let has_effort = |s: &SessionStatus| {
+        s.provider_option_descriptors.iter().any(|d| matches!(d, OptionDescriptor::Select { id, role: agent::OptionRole::Effort, .. } if id == agent::EFFORT_OPTION_ID))
+    };
+    let set_model = |cx: &mut TestAppContext, m: Option<&str>| {
+        state
+            .set_model(cx, &draft, ProviderKind::Antigravity, m, None)
+            .unwrap()
     };
 
-    // Selecting Antigravity with no explicit model uses the default model's options.
-    state
-        .command(
-            cx,
-            Command::SetActiveModel {
-                session_id: draft.clone(),
-                provider: ProviderKind::Antigravity,
-                model: None,
-                profile_id: None,
-            },
-        )
-        .unwrap();
+    set_model(cx, None);
     let default_status = cx.seen().status(&draft);
     assert!(has_effort(default_status));
     assert!(
         default_status
             .provider_option_selections
             .iter()
-            .any(|selection| selection.id == agent::EFFORT_OPTION_ID
-                && selection.value == serde_json::json!("high"))
+            .any(|s| s.id == agent::EFFORT_OPTION_ID && s.value == "high")
     );
 
-    // Switching to a model without thought_level hides the effort selector.
-    state
-        .command(
-            cx,
-            Command::SetActiveModel {
-                session_id: draft.clone(),
-                provider: ProviderKind::Antigravity,
-                model: Some("model-plain".into()),
-                profile_id: None,
-            },
-        )
-        .unwrap();
+    set_model(cx, Some("model-plain"));
     assert!(!has_effort(cx.seen().status(&draft)));
 
-    // Switching back restores it, and selecting a level passes it to launch.
-    state
-        .command(
-            cx,
-            Command::SetActiveModel {
-                session_id: draft.clone(),
-                provider: ProviderKind::Antigravity,
-                model: Some("model-thinking".into()),
-                profile_id: None,
-            },
-        )
-        .unwrap();
+    set_model(cx, Some("model-thinking"));
     assert!(has_effort(cx.seen().status(&draft)));
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: draft.clone(),
-                id: agent::EFFORT_OPTION_ID.into(),
-                value: Some(serde_json::json!("xhigh")),
-            },
-        )
-        .unwrap();
+    set_option(
+        &state,
+        cx,
+        &draft,
+        agent::EFFORT_OPTION_ID,
+        serde_json::json!("xhigh"),
+    );
 
     let played = first_turn(&state, cx, &providers, &draft, 0);
-    assert!(played.options.option_selections.contains(&OptionSelection {
-        id: agent::EFFORT_OPTION_ID.into(),
-        value: serde_json::json!("xhigh"),
-    }));
+    assert!(
+        played
+            .options
+            .option_selections
+            .contains(&ev::select(agent::EFFORT_OPTION_ID, "xhigh"))
+    );
 
-    // Once live, wire ProviderOptions are authoritative even if they omit effort.
     played.play([AgentEvent::ProviderOptions {
         descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
-        selections: vec![OptionSelection {
-            id: "mode".into(),
-            value: serde_json::json!("default"),
-        }],
+        selections: vec![ev::select("mode", "default")],
     }]);
     played.fence(cx, &draft);
     assert!(!has_effort(cx.seen().status(&draft)));
 }
 
-/// A harness's models are the ones its own account sees. A running session
-/// of that account reports them and the next thread's picker has them, kept
-/// for the next start, with no harness started to ask. A session of another
-/// account of the harness says nothing about them.
 #[test]
 fn the_models_a_session_reports_become_its_harnesss() {
     let cx = &mut TestAppContext::default();
@@ -1132,12 +842,12 @@ fn the_models_a_session_reports_become_its_harnesss() {
             settings: ProviderSettings::default(),
         },
     );
-    tcode_services::settings::SettingsStore::new(store.root().clone())
+    SettingsStore::new(store.root().clone())
         .save(&settings)
         .unwrap();
     let cwd = store.root().join("thread");
-    stored_thread(&store, "theirs", ProviderKind::Codex, &cwd, |meta| {
-        meta.profile_id = Some("work".into());
+    stored_thread(&store, "theirs", ProviderKind::Codex, &cwd, |m| {
+        m.profile_id = Some("work".into())
     });
     stored_thread(&store, "ours", ProviderKind::Codex, &cwd, |_| {});
     let (state, providers) = played_host(cx, &store);
@@ -1168,8 +878,8 @@ fn the_models_a_session_reports_become_its_harnesss() {
     ours.play([AgentEvent::ProviderModels {
         models: models("our-model"),
     }]);
-    cx.run_until_seen(|view| {
-        view.providers().model_catalogs.get(&ProviderKind::Codex) == Some(&models("our-model"))
+    cx.run_until_seen(|v| {
+        v.providers().model_catalogs.get(&ProviderKind::Codex) == Some(&models("our-model"))
     });
     assert_eq!(store.load_models(ProviderKind::Codex), models("our-model"));
 }

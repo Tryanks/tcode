@@ -1,66 +1,43 @@
 use agent::{PluginInstallation, PluginSource};
-use gpui::{TestAppContext, VisualTestContext, size};
-use tcode_core::project::Project;
+use gpui::{TestAppContext, VisualTestContext};
 use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings};
-use tcode_protocol::{
-    ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage, IndexSnapshot,
-    ProvidersStatus, ServerEvent, Topic, decode_client_line, encode_line,
-};
+use tcode_protocol::{Command, CommandResponse, ProvidersStatus, ServerEvent, Topic};
 
 use super::*;
 use crate::settings_page::SettingsPage;
-use crate::store::WorkspaceAttachment;
+use crate::test_client::{ScriptedHost, project_at};
+use crate::test_frames::{click_draw, draw_settled, draw_ticks, resize};
 
-/// The project as the host names it: a path on the host, which this
-/// client never reads.
 const ROOT: &str = "/host/work/tcode";
 
-struct Host {
-    outgoing: async_channel::Receiver<String>,
-    incoming: async_channel::Sender<String>,
-    store: Entity<WorkspaceStore>,
-    _pump: gpui::Task<()>,
+fn replicate(
+    host: &ScriptedHost,
+    catalogs: Vec<ProviderPluginCatalog>,
+    cx: &mut VisualTestContext,
+) {
+    host.push(Topic::Providers, providers(catalogs));
+    cx.run_until_parked();
+    draw(cx);
 }
 
-impl Host {
-    fn replicate(&self, catalogs: Vec<ProviderPluginCatalog>, cx: &mut VisualTestContext) {
-        send(&self.incoming, Topic::Providers, providers(catalogs));
+fn take_commands(host: &ScriptedHost, cx: &mut VisualTestContext) -> Vec<Command> {
+    let mut commands = Vec::new();
+    loop {
         cx.run_until_parked();
-        draw(cx);
-    }
-
-    /// Play the host: acknowledge every command and return them.
-    fn commands(&self, cx: &mut VisualTestContext) -> Vec<Command> {
-        let mut commands = Vec::new();
-        loop {
-            cx.run_until_parked();
-            let Ok(line) = self.outgoing.try_recv() else {
-                break;
-            };
-            let Ok(message) = decode_client_line(&line) else {
-                continue;
-            };
-            if let ClientPayload::Command(command) = message.payload {
-                commands.push(command);
-                self.incoming
-                    .try_send(
-                        encode_line(&HostMessage::Ack {
-                            id: message.id,
-                            result: Ok(CommandResponse::Unit),
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
-            }
+        let batch = host.commands();
+        if batch.is_empty() {
+            return commands;
         }
-        commands
+        for (id, command) in batch {
+            commands.push(command);
+            host.ack(id, Ok(CommandResponse::Unit));
+        }
     }
 }
 
 fn providers(plugins: Vec<ProviderPluginCatalog>) -> ServerEvent {
     ServerEvent::ProvidersReplaced(ProvidersStatus {
         plugins,
-        // Every native harness, as a host describes it.
         harnesses: ProviderKind::NATIVE
             .into_iter()
             .map(tcode_protocol::HarnessDescription::native)
@@ -69,21 +46,6 @@ fn providers(plugins: Vec<ProviderPluginCatalog>) -> ServerEvent {
     })
 }
 
-fn send(incoming: &async_channel::Sender<String>, topic: Topic, event: ServerEvent) {
-    incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic,
-                event,
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-}
-
-/// Two Claude Code accounts, the built-in `claude` and `user`, with
-/// the project last worked in.
 fn settings() -> Settings {
     let mut settings = Settings {
         last_project_id: Some("tcode".into()),
@@ -100,18 +62,6 @@ fn settings() -> Settings {
         },
     );
     settings
-}
-
-fn project() -> Project {
-    Project {
-        id: "tcode".into(),
-        name: "tcode".into(),
-        root: ROOT.into(),
-        quick_chat: false,
-        icon_path: None,
-        permission_defaults: Default::default(),
-        created_at: 0,
-    }
 }
 
 fn entry(id: &str, actions: Vec<PluginAction>) -> ProviderPluginEntry {
@@ -175,10 +125,6 @@ fn catalog(
 const USER: PluginScope = PluginScope::User;
 const PROJECT: PluginScope = PluginScope::Project;
 
-/// What the host listed for the two accounts. `alpha` is installed in
-/// both, on in `claude` and off in `user`; `delta` only in `claude`,
-/// from a marketplace `user` lacks; `beta` is enabled by the project
-/// and only `claude` has its files; `gamma` is offered to both.
 fn catalogs() -> Vec<ProviderPluginCatalog> {
     let alpha = |on: bool| {
         installed(
@@ -239,114 +185,59 @@ fn catalogs() -> Vec<ProviderPluginCatalog> {
     ]
 }
 
-/// Open Settings → Plugins the way navigation does, on a client attached
-/// to a remote host whose replicated state holds `settings`, one project
-/// and `catalogs`.
 fn open_plugins(
     settings: Settings,
     catalogs: Vec<ProviderPluginCatalog>,
     cx: &mut TestAppContext,
-) -> (Host, &mut VisualTestContext) {
-    cx.update(crate::test_client::init);
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    send(
-        &incoming,
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(settings),
+) -> (ScriptedHost, &mut VisualTestContext) {
+    let host = ScriptedHost::remote("studio", "Studio", cx);
+    host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
+    host.seed_index(
+        vec![project_at("tcode", std::path::Path::new(ROOT))],
+        Vec::new(),
     );
-    send(
-        &incoming,
-        Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            summary: Default::default(),
-            sessions: Vec::new(),
-            projects: vec![project()],
-        }),
-    );
-    send(&incoming, Topic::Providers, providers(catalogs));
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            WorkspaceAttachment::Remote {
-                host_id: "studio".into(),
-                host_name: "Studio".into(),
-            },
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    let host = Host {
-        outgoing,
-        incoming,
-        store,
-        _pump: pump,
-    };
+    host.push(Topic::Providers, providers(catalogs));
     let window_state = cx.new(|_| WindowState::default());
     let page_store = host.store.clone();
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let page = cx.new(|cx| {
+    let (_, cx) = crate::test_client::add_root_view(cx, |window, cx| {
+        cx.new(|cx| {
             let mut page = SettingsPage::new(page_store, window_state, window, cx);
             page.open_section("plugins", cx);
             page
-        });
-        gpui_base::Root::new(page, window, cx)
+        })
     });
-    cx.simulate_resize(size(px(1400.), px(1600.)));
+    resize(cx, 1400., 1600.);
     cx.run_until_parked();
     draw(cx);
     (host, cx)
 }
 
 fn draw(cx: &mut VisualTestContext) {
-    for _ in 0..2 {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
-    }
+    draw_ticks(cx, 2);
 }
 
 fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn"));
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    click_draw(cx, selector);
     draw(cx);
 }
 
-/// Accounts are columns: each account's switch shows and changes that
-/// account's own scope; a cell an account's listing has nothing for draws
-/// no control. The project's plugin has one switch, run through an
-/// account that offers it, and the account without its files can install
-/// them. Every listing and change names the host's project path.
 #[gpui::test]
 fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContext) {
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
-    let listed: Vec<(String, Option<PathBuf>)> = host
-        .commands(cx)
+    let listed: Vec<(String, Option<PathBuf>)> = take_commands(&host, cx)
         .into_iter()
         .filter_map(|command| match command {
             Command::RefreshProviderPlugins { profile_id, cwd } => Some((profile_id, cwd)),
             _ => None,
         })
         .collect();
-    for wanted in [
+    for (profile, cwd) in [
         ("claude", None),
         ("claude", Some(ROOT)),
         ("user", None),
         ("user", Some(ROOT)),
     ] {
-        let wanted = (wanted.0.to_string(), wanted.1.map(PathBuf::from));
+        let wanted = (profile.to_string(), cwd.map(PathBuf::from));
         assert!(listed.contains(&wanted), "{wanted:?} in {listed:?}");
     }
 
@@ -364,7 +255,6 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
     for absent in [
         "plugin-switch-user-delta@other",
         "plugin-install-user-delta@other",
-        // Offered but installed nowhere: it is browsed, not listed.
         "plugin-row-user-gamma@mkt",
     ] {
         assert!(cx.debug_bounds(absent).is_none(), "{absent}");
@@ -373,8 +263,7 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
     click("plugin-switch-user-alpha@mkt", cx);
     click("plugin-project-switch-project-beta@mkt", cx);
     click("plugin-ready-install-user-beta@mkt", cx);
-    let changes: Vec<Command> = host
-        .commands(cx)
+    let changes: Vec<Command> = take_commands(&host, cx)
         .into_iter()
         .filter(|command| !matches!(command, Command::RefreshProviderPlugins { .. }))
         .collect();
@@ -386,39 +275,37 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
                 entry_id: "alpha@mkt".into(),
                 scope: USER,
                 enabled: true,
-                cwd: None,
+                cwd: None
             },
             Command::SetProviderPluginEnabled {
                 profile_id: "claude".into(),
                 entry_id: "beta@mkt".into(),
                 scope: PROJECT,
                 enabled: false,
-                cwd: Some(ROOT.into()),
+                cwd: Some(ROOT.into())
             },
             Command::InstallProviderPlugin {
                 profile_id: "user".into(),
                 entry_id: "beta@mkt".into(),
                 scope: PROJECT,
-                cwd: Some(ROOT.into()),
+                cwd: Some(ROOT.into())
             },
         ]
     );
 }
 
-/// Installing ticks one account and shows the command it runs there;
-/// confirming installs where ticked and nowhere else.
 #[gpui::test]
 fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
-    host.commands(cx);
+    take_commands(&host, cx);
     click("plugins-browse", cx);
     click("plugin-install-open-gamma@mkt", cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert!(cx.debug_bounds("plugin-install-command-claude").is_some());
     assert!(cx.debug_bounds("plugin-install-command-user").is_none());
     click("plugin-install-confirm", cx);
-    let installs = |host: &Host, cx: &mut VisualTestContext| -> Vec<String> {
-        host.commands(cx)
+    let installs = |host: &ScriptedHost, cx: &mut VisualTestContext| -> Vec<String> {
+        take_commands(host, cx)
             .into_iter()
             .filter_map(|command| match command {
                 Command::InstallProviderPlugin {
@@ -433,17 +320,15 @@ fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     };
     assert_eq!(installs(&host, cx), ["claude"]);
 
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     click("plugin-install-open-gamma@mkt", cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     click("plugin-install-account-user", cx);
     assert!(cx.debug_bounds("plugin-install-command-user").is_some());
     click("plugin-install-confirm", cx);
     assert_eq!(installs(&host, cx), ["claude", "user"]);
 }
 
-/// A marketplace removal waits on the person: the dialog lists what it
-/// uninstalls, and Remove answers exactly that challenge, once.
 #[gpui::test]
 fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestAppContext) {
     let mut pending = catalogs();
@@ -465,11 +350,10 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
         cx.debug_bounds("plugin-challenge-uninstall-beta@mkt")
             .is_some()
     );
-    host.commands(cx);
+    take_commands(&host, cx);
 
     click("plugin-challenge-accept", cx);
-    let answers: Vec<Command> = host
-        .commands(cx)
+    let answers: Vec<Command> = take_commands(&host, cx)
         .into_iter()
         .filter(|command| matches!(command, Command::ResolvePluginChallenge { .. }))
         .collect();
@@ -480,8 +364,6 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
             accept: true
         }]
     );
-    // The replica still shows the challenge until the host has acted on
-    // the answer; the person is not asked again meanwhile.
-    host.replicate(pending, cx);
+    replicate(&host, pending, cx);
     assert!(cx.debug_bounds("plugin-challenge-accept").is_none());
 }

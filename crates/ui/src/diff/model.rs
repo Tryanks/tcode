@@ -64,7 +64,6 @@ pub struct PairedRow {
 pub struct RenderedFile {
     pub path: String,
     pub kind: FileChangeKind,
-    /// `None` where no count is known, as for a binary file.
     pub added: Option<u64>,
     pub removed: Option<u64>,
     pub all_rows: Vec<RenderedRow>,
@@ -252,7 +251,6 @@ fn strip_one_trailing_newline(text: &str) -> &str {
 }
 
 fn join_reconstructed_lines(lines: &[String], template: &str) -> String {
-    // No lines is an empty text, not one blank line: a new file's old side.
     if lines.is_empty() {
         return String::new();
     }
@@ -513,7 +511,6 @@ fn build_from_patch(
                 new_cursor += 1;
             }
         }
-        // Missing source between hunks may end a string or comment.
         let old_styles = highlight::highlight_source(&old_source, lang, theme);
         let new_styles = highlight::highlight_source(&new_source, lang, theme);
         let start = all_rows.len();
@@ -565,7 +562,6 @@ fn apply_word_highlights(file: &mut RenderedFile, colors: &DiffColors) {
         }
         let old_text = &file.all_rows[old].text;
         let new_text = &file.all_rows[new].text;
-        // Bound the work for generated/minified source; whole-line colors still show the change.
         if old_text.len() > 1000 || new_text.len() > 1000 {
             continue;
         }
@@ -739,30 +735,36 @@ mod tests {
     use super::super::rows::{DisplayRow, expand, project_file};
     use super::*;
 
-    fn render(old: &str, new: &str) -> RenderedFile {
+    fn make(
+        old_text: Option<&str>,
+        new_text: Option<&str>,
+        patch: Option<&str>,
+        ignore_whitespace: bool,
+        show_invisibles: bool,
+    ) -> RenderedFile {
         build_file(
             &FileDiffInput {
                 path: "example.rs",
                 kind: FileChangeKind::Modify,
-                old_text: Some(old),
-                new_text: Some(new),
-                patch: None,
-                ignore_whitespace: false,
-                show_invisibles: false,
+                old_text,
+                new_text,
+                patch,
+                ignore_whitespace,
+                show_invisibles,
             },
             "example.rs".into(),
             "rust",
             &HighlightTheme::dark(gpui::white()),
-            &colors(),
+            &DiffColors {
+                added_word_bg: gpui::hsla(0.3, 0.8, 0.5, 0.3),
+                removed_word_bg: gpui::hsla(0., 0.8, 0.5, 0.28),
+            },
             &HighlightStyle::default(),
         )
     }
 
-    fn colors() -> DiffColors {
-        DiffColors {
-            added_word_bg: gpui::hsla(0.3, 0.8, 0.5, 0.3),
-            removed_word_bg: gpui::hsla(0., 0.8, 0.5, 0.28),
-        }
+    fn render(old: &str, new: &str) -> RenderedFile {
+        make(Some(old), Some(new), None, false, false)
     }
 
     fn visible_new(file: &RenderedFile) -> Vec<u32> {
@@ -866,22 +868,7 @@ mod tests {
             "diff --git a/old.rs b/new.rs\nsimilarity index 100%\nrename from old.rs\nrename to new.rs\n",
             "diff --git a/script b/script\nold mode 100644\nnew mode 100755\n",
         ] {
-            let file = build_file(
-                &FileDiffInput {
-                    path: "new.rs",
-                    kind: FileChangeKind::Modify,
-                    old_text: None,
-                    new_text: None,
-                    patch: Some(patch),
-                    ignore_whitespace: false,
-                    show_invisibles: false,
-                },
-                "new.rs".into(),
-                "rust",
-                &HighlightTheme::dark(gpui::white()),
-                &colors(),
-                &HighlightStyle::default(),
-            );
+            let file = make(None, None, Some(patch), false, false);
             assert_eq!(file.notice, Some(FileNotice::Unavailable));
             assert!(file.all_rows.is_empty());
         }
@@ -889,23 +876,12 @@ mod tests {
 
     #[test]
     fn unavailable_patch_context_never_pairs_changes_across_hunks() {
-        let file = build_file(
-            &FileDiffInput {
-                path: "example.rs",
-                kind: FileChangeKind::Modify,
-                old_text: None,
-                new_text: None,
-                patch: Some(
-                    "@@ -10 +10,0 @@ first\n-old value\n@@ -30,0 +30 @@ second\n+new value\n",
-                ),
-                ignore_whitespace: false,
-                show_invisibles: false,
-            },
-            "example.rs".into(),
-            "rust",
-            &HighlightTheme::dark(gpui::white()),
-            &colors(),
-            &HighlightStyle::default(),
+        let file = make(
+            None,
+            None,
+            Some("@@ -10 +10,0 @@ first\n-old value\n@@ -30,0 +30 @@ second\n+new value\n"),
+            false,
+            false,
         );
         let mut rows = Vec::new();
         project_file(&mut rows, 0, &file, true);
@@ -935,21 +911,12 @@ mod tests {
 
     #[test]
     fn whitespace_options_preserve_the_source_for_copy_and_review() {
-        let file = build_file(
-            &FileDiffInput {
-                path: "example.rs",
-                kind: FileChangeKind::Modify,
-                old_text: Some("let 名 = 1;\n"),
-                new_text: Some("let  名\t=1;\n"),
-                patch: None,
-                ignore_whitespace: true,
-                show_invisibles: true,
-            },
-            "example.rs".into(),
-            "rust",
-            &HighlightTheme::dark(gpui::white()),
-            &colors(),
-            &HighlightStyle::default(),
+        let file = make(
+            Some("let 名 = 1;\n"),
+            Some("let  名\t=1;\n"),
+            None,
+            true,
+            true,
         );
         assert_eq!((file.added, file.removed), (Some(0), Some(0)));
         let row = &file.all_rows[0];

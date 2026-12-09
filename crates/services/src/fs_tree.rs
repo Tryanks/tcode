@@ -1,19 +1,11 @@
-//! Moving and copying directory trees without following links.
-//!
-//! A move is a rename where the filesystem allows one. Across filesystems the
-//! tree is copied, every file synced, and only then is the source deleted; a
-//! failed copy is discarded and the source kept.
-
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
 pub const CHUNK_BYTES: usize = 8 << 20;
 
-/// Called with the bytes written after each chunk; an error stops the copy.
 pub type OnBytes<'a> = dyn FnMut(u64) -> io::Result<()> + 'a;
 
-/// Move `source` to `destination`, which must not exist and whose parent must.
 pub fn move_tree(source: &Path, destination: &Path) -> io::Result<()> {
     if fs::symlink_metadata(destination).is_ok() {
         return Err(io::Error::new(
@@ -40,7 +32,6 @@ pub fn move_tree(source: &Path, destination: &Path) -> io::Result<()> {
     remove_if_present(source)
 }
 
-/// Copy `source` to `destination`, which must not exist, syncing every file.
 pub fn copy_tree(source: &Path, destination: &Path, on_bytes: &mut OnBytes) -> io::Result<()> {
     let metadata = fs::symlink_metadata(source)?;
     let kind = metadata.file_type();
@@ -87,7 +78,6 @@ fn copy_file(source: &Path, destination: &Path, on_bytes: &mut OnBytes) -> io::R
     writer.sync_all()
 }
 
-/// Bytes of every file under `path`, not following links.
 pub fn tree_size(path: &Path) -> io::Result<u64> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() {
@@ -104,7 +94,27 @@ pub fn tree_size(path: &Path) -> io::Result<u64> {
     Ok(total)
 }
 
-/// Delete a file, link or directory tree, without following links.
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
+    serde_json::from_slice(&fs::read(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+pub fn write_json_atomic<T: serde::Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+    pretty: bool,
+) -> io::Result<()> {
+    let data = if pretty {
+        serde_json::to_vec_pretty(value)
+    } else {
+        serde_json::to_vec(value)
+    }
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, data)?;
+    fs::rename(tmp, path)
+}
+
 pub fn remove_if_present(path: &Path) -> io::Result<()> {
     let result = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => {
@@ -119,7 +129,6 @@ pub fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Flush a directory's entries to disk, where the platform allows opening one.
 pub fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -132,8 +141,6 @@ pub fn sync_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Unix removes an entry only from a writable directory, and a profile
-/// home's Go module cache keeps its directories read-only.
 #[cfg(unix)]
 fn make_removable(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -151,8 +158,6 @@ fn make_removable(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// std's Windows `remove_dir_all` deletes with POSIX semantics, which ignore
-/// the read-only attribute on NTFS.
 #[cfg(not(unix))]
 fn make_removable(_dir: &Path) -> io::Result<()> {
     Ok(())
@@ -163,7 +168,6 @@ fn symlink(_source: &Path, target: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-/// Windows distinguishes links to directories from links to files.
 #[cfg(windows)]
 fn symlink(source: &Path, target: &Path, link: &Path) -> io::Result<()> {
     if fs::metadata(source).is_ok_and(|metadata| metadata.is_dir()) {

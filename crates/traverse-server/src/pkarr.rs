@@ -1,7 +1,3 @@
-//! The pkarr store: `PUT`/`GET /pkarr/<z32 endpoint id>` with signed packets
-//! as `iroh::address_lookup::pkarr` sends them (relay payload = signature,
-//! timestamp, DNS packet), kept in one redb file and dropped when they are
-//! not refreshed for `pkarr.eviction`.
 use std::{
     collections::HashMap,
     io,
@@ -24,13 +20,10 @@ use iroh_dns::pkarr::SignedPacket;
 use iroh_metrics::{Counter, MetricsGroup};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 
-/// The relay payload is the signed packet without its 32-byte public key.
 pub const MAX_PAYLOAD_BYTES: usize = SignedPacket::MAX_BYTES - 32;
-/// Value layout: 8 bytes big-endian refresh time (unix seconds) + payload.
 const RECORDS: TableDefinition<&[u8; 32], &[u8]> = TableDefinition::new("records");
 const CACHE_CONTROL: &str = "public, max-age=300";
 
-/// The socket peer of the request, set by the connection handler.
 #[derive(Debug, Clone, Copy)]
 pub struct PeerAddr(pub SocketAddr);
 
@@ -82,8 +75,6 @@ impl Store {
         Ok(Self { db })
     }
 
-    /// Stores `packet` unless the stored one is at least as recent; `now` is
-    /// the refresh time eviction counts from.
     pub fn put(&self, packet: &SignedPacket, now: u64) -> Result<(), PutError> {
         let key = packet.public_key();
         let txn = self.db.begin_write().map_err(io_error)?;
@@ -106,7 +97,6 @@ impl Store {
         Ok(())
     }
 
-    /// The stored relay payload for `key`.
     pub fn get(&self, key: &PublicKey) -> io::Result<Option<Vec<u8>>> {
         let txn = self.db.begin_read().map_err(io_error)?;
         let table = txn.open_table(RECORDS).map_err(io_error)?;
@@ -116,7 +106,6 @@ impl Store {
             .map(|value| value.value()[8..].to_vec()))
     }
 
-    /// Removes records last refreshed before `now - max_age`; returns how many.
     pub fn evict(&self, now: u64, max_age: Duration) -> io::Result<usize> {
         let cutoff = now.saturating_sub(max_age.as_secs());
         let mut removed = 0;
@@ -139,9 +128,6 @@ impl Store {
     }
 }
 
-/// A token bucket per client address: `burst` tokens, refilled at
-/// `per_second`. Idle buckets are dropped once the table grows past
-/// `PRUNE_ABOVE` entries.
 pub struct RateLimiter {
     per_second: f64,
     burst: f64,
@@ -208,8 +194,6 @@ pub fn unix_now() -> u64 {
         .as_secs()
 }
 
-/// The first `X-Forwarded-For` address when the proxy is trusted, else the
-/// socket peer.
 pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trust_forwarded_for: bool) -> IpAddr {
     if trust_forwarded_for
         && let Some(forwarded) = headers.get("x-forwarded-for")
@@ -222,7 +206,6 @@ pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trust_forwarded_for: boo
     peer.ip()
 }
 
-/// `/pkarr/{key}` and `/{key}` (the pkarr relay specification's root form).
 pub fn router(service: Arc<PkarrService>) -> Router {
     Router::new()
         .route(
@@ -387,7 +370,6 @@ mod tests {
         assert_eq!(store.evict(6_000, Duration::from_secs(2_000)).unwrap(), 1);
         assert!(store.get(&stale.public()).unwrap().is_none());
         assert!(store.get(&fresh.public()).unwrap().is_some());
-        // A refresh with a newer packet resets the clock.
         store.put(&packet(&fresh, "c"), 9_000).unwrap();
         assert_eq!(store.evict(10_000, Duration::from_secs(2_000)).unwrap(), 0);
         drop(store);
@@ -405,7 +387,6 @@ mod tests {
         }
         assert!(!limiter.allow_at(a, start));
         assert!(limiter.allow_at(b, start));
-        // Half a second refills two tokens.
         let later = start + Duration::from_millis(500);
         assert!(limiter.allow_at(a, later));
         assert!(limiter.allow_at(a, later));

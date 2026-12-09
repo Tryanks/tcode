@@ -1,27 +1,11 @@
-use crate::widgets::TooltipTrigger as _;
 use crate::{
-    icon::{Icon, IconName, IconNamed as _},
-    overlay::{Notification, NotificationType, OverlayExt as _},
-    scroll::ScrollableElement as _,
-    sizing::Sizable as _,
-    store::{TopicKind, WorkspaceStore, observe_store_topics},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{
-        button::{Button, ButtonVariants as _},
-        input::{Input, InputEvent, InputState},
-        menu::{ContextMenuExt as _, CopyText, DropdownMenu as _, OpenUrl, PopupMenu},
-    },
-    window_state::WindowState,
+    icon::IconNamed as _, overlay::Notification, overlay::NotificationType, store::TopicKind,
+    store::WorkspaceStore, store::observe_store_topics, widgets::input::Input,
+    widgets::input::InputEvent, widgets::input::InputState, widgets::menu::ContextMenuExt as _,
+    widgets::menu::CopyText, widgets::menu::DropdownMenu as _, widgets::menu::OpenUrl,
+    widgets::menu::PopupMenu, window_state::WindowState,
 };
-use gpui::{
-    Action, Anchor, AnyElement, App, AppContext as _, Context, Entity, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
-use serde::Deserialize;
+use gpui::{Anchor, Hsla, ScrollHandle, Subscription};
 use tcode_core::{
     pull_request::{
         self, ChecksState, HostTerms, Mergeability, PullRequestBadgeState, PullRequestKey,
@@ -31,7 +15,7 @@ use tcode_core::{
     pull_request_watch::{WatchChangeKind, WatchNotice},
     ui::RightTab,
 };
-use tcode_protocol::Command;
+use tcode_protocol::{Command, PullRequestReviewState};
 
 mod compose;
 mod conversation;
@@ -42,30 +26,36 @@ mod meta;
 mod review;
 mod stack;
 
+use crate::ui_prelude::*;
 pub use detail::PullRequestView;
 pub use stack::present_result as present_stack_result;
+crate::tr_scope!("pull_requests.");
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-#[derive(Action, Clone, PartialEq, Deserialize)]
-#[action(namespace=tcode_pull_requests,no_json)]
-pub struct LinkUrl(pub String);
+crate::actions!(tcode_pull_requests @partial => pub struct LinkUrl(pub String););
 gpui::actions!(
     tcode_pull_requests,
     [OpenLinkDialog, OpenSourceControl, ShowAgentTools]
 );
 
-/// The glyph, colour and locale key a pull request's state shows in.
+pub(super) fn short(head: &str) -> String {
+    head.chars().take(7).collect()
+}
+
+pub(super) fn review_verdict_icon(
+    verdict: Option<PullRequestReviewState>,
+    muted: Hsla,
+    cx: &App,
+) -> (IconName, Hsla) {
+    match verdict {
+        Some(PullRequestReviewState::Approved) => (IconName::BadgeCheck, cx.theme().success),
+        Some(PullRequestReviewState::ChangesRequested) => {
+            (IconName::MessageSquareWarning, cx.theme().danger)
+        }
+        Some(_) => (IconName::MessageSquare, muted),
+        None => (IconName::CircleDot, muted),
+    }
+}
+
 pub(crate) fn appearance(state: PullRequestBadgeState, cx: &App) -> (IconName, Hsla, &'static str) {
     match state {
         PullRequestBadgeState::Open => (
@@ -106,7 +96,6 @@ fn row_state(
         (snapshot, _) => PullRequestBadgeState::of(snapshot),
     }
 }
-/// The glyph, colour and locale key a pull request's checks rollup shows in.
 pub(crate) fn checks_appearance(checks: ChecksState, cx: &App) -> (IconName, Hsla, &'static str) {
     match checks {
         ChecksState::Passing => (
@@ -126,7 +115,6 @@ pub(crate) fn checks_appearance(checks: ChecksState, cx: &App) -> (IconName, Hsl
         ),
     }
 }
-/// The glyph, colour and locale key a pull request's review decision shows in.
 pub(crate) fn review_appearance(
     review: ReviewDecision,
     cx: &App,
@@ -149,7 +137,6 @@ pub(crate) fn review_appearance(
         ),
     }
 }
-/// Opens `key` in thread `id`'s Pull requests tab, with that thread shown.
 pub(crate) fn open_in_thread(
     store: &mut WorkspaceStore,
     id: &str,
@@ -172,31 +159,14 @@ pub fn badge_label(links: &[ThreadPullRequestLink], cx: &App) -> Option<String> 
     let number = single_number(links)?;
     let label = format!("{label}_lower");
     let label = if stacked {
-        crate::tr!(
-            "pull_requests.badge_stack",
-            count = count.to_string(),
-            state = crate::tr!(&label)
-        )
-        .into_owned()
+        ts!("badge_stack", count = count, state = tr!(&label))
     } else if count > 1 {
-        crate::tr!(
-            "pull_requests.badge_several",
-            count = count.to_string(),
-            state = crate::tr!(&label)
-        )
-        .into_owned()
+        ts!("badge_several", count = count, state = tr!(&label))
     } else {
-        crate::tr!(
-            "pull_requests.badge_single",
-            number = number.to_string(),
-            state = crate::tr!(&label)
-        )
-        .into_owned()
+        ts!("badge_single", number = number, state = tr!(&label))
     };
     Some(label)
 }
-/// `quiet`, the number alone in the muted text of the line it is on, without
-/// its state's glyph and colour.
 pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<AnyElement> {
     let (state, count, stacked) = pull_request::badge(links)?;
     let (glyph, color, _) = appearance(state, cx);
@@ -219,63 +189,53 @@ pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<A
                     "tnum".into(),
                     1,
                 )])))
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(text)
                 .into_any_element(),
         );
     }
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            // A merge or a close recolours the badge where it stands.
-            let color = gpui_base::motion::transition(
-                "pull-request-badge-color",
-                color,
-                gpui_base::motion::Transition::new(GLIDE),
-                window,
-                cx,
-            );
-            h_flex()
-                .id("pull-request-badge")
-                .aria_label(label)
-                .flex_none()
-                .items_center()
-                .gap(cx.theme().tokens.spacing.xxs)
-                .text_token(&cx.theme().tokens.typography.xs)
-                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                    "tnum".into(),
-                    1,
-                )])))
-                .text_color(color)
-                .child(Icon::new(if stacked { IconName::Layers } else { glyph }))
-                .child(text)
-                .into_any_element()
+            let color = crate::motion::step("pull-request-badge-color", color, window, cx);
+            kids!(
+                h_flex()
+                    .id("pull-request-badge")
+                    .aria_label(label)
+                    .flex_none()
+                    .items_center()
+                    .gap_xxs(cx)
+                    .text_xs_tok(cx)
+                    .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+                        "tnum".into(),
+                        1,
+                    )])))
+                    .text_color(color),
+                Icon::new(if stacked { IconName::Layers } else { glyph }),
+                text
+            )
+            .into_any_element()
         })
         .into_any_element(),
     )
 }
-/// The visible linked pull requests as the thread's chip names them: up to two by number in
-/// link order, each in its own state's glyph and color, a number linked or unlinked widening
-/// in or narrowing away; more than two as their count. The chip opens the list either way, so
-/// a longer row of numbers would only take the room.
 pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> {
     let label = badge_label(links, cx)?;
     let visible = links.iter().filter(|link| link.visible()).count();
     if visible > 2 {
         return Some(
-            h_flex()
-                .id("pull-request-numbers")
-                .debug_selector(|| "pull-request-count".into())
-                .aria_label(label)
-                .flex_none()
-                .items_center()
-                .gap(cx.theme().tokens.spacing.xxs)
-                .text_token(&cx.theme().tokens.typography.xs)
-                .child(Icon::new(IconName::GitPullRequest))
-                .child(
-                    crate::tr!("pull_requests.linked_count", count = visible.to_string())
-                        .into_owned(),
-                )
-                .into_any_element(),
+            kids!(
+                h_flex()
+                    .id("pull-request-numbers")
+                    .dbg("pull-request-count")
+                    .aria_label(label)
+                    .flex_none()
+                    .items_center()
+                    .gap_xxs(cx)
+                    .text_xs_tok(cx),
+                Icon::new(IconName::GitPullRequest),
+                t!("linked_count", count = visible)
+            )
+            .into_any_element(),
         );
     }
     let spacing = &cx.theme().tokens.spacing;
@@ -289,43 +249,38 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                 appearance(PullRequestBadgeState::of(link.snapshot.as_ref()), cx);
             let number = link.key.number;
             (
-                SharedString::from(format!(
-                    "{}/{}#{number}",
-                    link.key.host, link.key.repository
-                )),
+                ss!("{}/{}#{number}", link.key.host, link.key.repository),
                 (number, glyph, color),
             )
         })
         .collect();
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            // Each number carries the gap before it, so the gap goes with it; the row starts a
-            // gap early so the first one sits at its start.
             let chips = crate::motion::keyed_across(
                 "pull-request-numbers",
                 chips,
-                ROWS,
                 window,
                 cx,
                 |_, (number, glyph, color), window, cx| {
                     let number = *number;
-                    let color = gpui_base::motion::transition(
-                        SharedString::from(format!("pull-request-number-{number}")),
+                    let color = crate::motion::step(
+                        ss!("pull-request-number-{number}"),
                         *color,
-                        gpui_base::motion::Transition::new(GLIDE),
                         window,
                         cx,
                     );
-                    h_flex()
-                        .flex_none()
-                        .pl(gap)
-                        .items_center()
-                        .gap(inner)
-                        .text_color(color)
-                        .debug_selector(move || format!("pull-request-number-{number}"))
-                        .child(Icon::new(glyph.clone()))
-                        .child(format!("#{number}"))
-                        .into_any_element()
+                    kids!(
+                        h_flex()
+                            .flex_none()
+                            .pl(gap)
+                            .items_center()
+                            .gap(inner)
+                            .text_color(color)
+                            .dbg(format!("pull-request-number-{number}")),
+                        Icon::new(glyph.clone()),
+                        format!("#{number}")
+                    )
+                    .into_any_element()
                 },
             );
             div()
@@ -361,7 +316,7 @@ pub fn sidebar_badge(
     let hover_links = links.to_vec();
     let hover_store = store.clone();
     let hover_id = id.clone();
-    let trigger = Button::new(SharedString::from(format!("pr-badge-{id}")))
+    let trigger = Button::new(ss!("pr-badge-{id}"))
         .text()
         .aria_label(badge_label(links, cx).unwrap_or_default())
         .cursor_pointer()
@@ -387,12 +342,8 @@ pub fn sidebar_badge(
                     .id("pr-mini-list")
                     .w(px(320.))
                     .gap(spacing.xxs)
-                    .text_token(&cx.theme().tokens.typography.xs)
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::widgets::fade_text(crate::tr!("pull_requests.title"))),
-                    );
+                    .text_xs_tok(cx)
+                    .child(crate::typography::caption(fade_text(t!("title")), cx));
                 let ordered: Vec<_> = pull_request::groups(&hover_links)
                     .into_iter()
                     .flat_map(|group| {
@@ -416,10 +367,7 @@ pub fn sidebar_badge(
                                     &link.key,
                                     link.snapshot.as_ref(),
                                     if depth == 0 {
-                                        caption.map(|caption| {
-                                            crate::tr!(caption, count = count.to_string())
-                                                .into_owned()
-                                        })
+                                        caption.map(|caption| tr_s!(caption, count = count))
                                     } else {
                                         None
                                     },
@@ -430,61 +378,44 @@ pub fn sidebar_badge(
                 for (index, (depth, key, snapshot, caption)) in ordered.iter().take(8).enumerate() {
                     let (glyph, color, _) = appearance(row_state(*snapshot, None), cx);
                     let (store, id, open) = (hover_store.clone(), hover_id.clone(), (*key).clone());
-                    // The pointer over a row fills it gradually.
                     let (fill, on_hover) = crate::motion::hover_fill(
                         crate::motion::Clock::Element,
-                        SharedString::from(format!("pr-mini-row-{index}")),
+                        ss!("pr-mini-row-{index}"),
                         list_hover.opacity(0.),
                         list_hover,
                         &crate::material::HOVER.into(),
                         window,
                         cx,
                     );
-                    // A hover-card miniature is denser than any list owner's row, and
-                    // no row owner carries a tree indent.
-                    rows =
-                        rows.child(
-                            h_flex()
-                                .id(index)
-                                .h(px(24.))
-                                .pl(spacing.md * depth.min(&3).to_owned() as f32)
-                                .gap(spacing.sm)
-                                .items_center()
-                                .cursor_pointer()
-                                .bg(fill)
-                                .on_hover(on_hover)
-                                .on_click(move |_, _, cx| {
-                                    store.update(cx, |store, cx| {
-                                        open_in_thread(store, &id, open.clone(), cx)
-                                    });
-                                })
-                                .child(Icon::new(glyph).text_color(color))
-                                .child(div().child(format!("#{}", key.number)))
-                                .child(div().flex_1().min_w_0().overflow_hidden().child(
-                                    crate::widgets::fade_text(snapshot.map_or_else(
-                                        || key.repository.clone(),
-                                        |s| s.title.clone(),
-                                    )),
-                                ))
-                                .children(caption.clone().map(|caption| {
-                                    div()
-                                        .text_secondary(false, cx)
-                                        .child(crate::widgets::fade_text(caption))
-                                })),
-                        );
+                    rows = rows.child(kids!(
+                        h_flex()
+                            .id(index)
+                            .h(px(24.))
+                            .pl(spacing.md * depth.min(&3).to_owned() as f32)
+                            .gap(spacing.sm)
+                            .items_center()
+                            .cursor_pointer()
+                            .bg(fill)
+                            .on_hover(on_hover)
+                            .on_click(update_cb!(store => |store, cx| {
+                                open_in_thread(store, &id, open.clone(), cx)
+                            })),
+                        Icon::new(glyph).text_color(color),
+                        div().child(format!("#{}", key.number)),
+                        div().grow_clip().child(fade_text(
+                            snapshot.map_or_else(|| key.repository.clone(), |s| s.title.clone(),),
+                        )),
+                        ..caption.clone().map(|caption| {
+                            crate::typography::secondary(fade_text(caption), false, cx)
+                        })
+                    ));
                 }
                 if ordered.len() > 8 {
-                    rows = rows.child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::widgets::fade_text(
-                                crate::tr!(
-                                    "pull_requests.more",
-                                    count = (ordered.len() - 8).to_string()
-                                )
-                                .into_owned(),
-                            )),
-                    );
+                    rows = rows.child(crate::typography::secondary(
+                        fade_text(t!("more", count = (ordered.len() - 8).to_string())),
+                        false,
+                        cx,
+                    ));
                 }
                 rows
             })
@@ -492,8 +423,6 @@ pub fn sidebar_badge(
     )
 }
 
-/// The pull request's page as the host names it: the thread's link to it, or the layer of a
-/// native stack it was opened from.
 pub(super) fn page_url(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> Option<String> {
     links
         .iter()
@@ -509,7 +438,6 @@ pub(super) fn page_url(links: &[ThreadPullRequestLink], key: &PullRequestKey) ->
         })
 }
 
-/// What a watch message reports, localized and joined for its notice and transcript row.
 pub fn watch_notice_kinds(notice: &WatchNotice) -> String {
     let parts: Vec<_> = match notice {
         WatchNotice::Update { kinds, stopped } => kinds
@@ -526,10 +454,9 @@ pub fn watch_notice_kinds(notice: &WatchNotice) -> String {
         WatchNotice::Merged => vec!["pull_requests.kind_merged"],
         WatchNotice::Unreadable => vec!["pull_requests.kind_unreadable"],
     };
-    crate::i18n::join_list(parts.into_iter().map(|key| crate::tr!(key)))
+    crate::i18n::join_list(parts.into_iter().map(|key| tr!(key)))
 }
 
-/// The toast a watch's wake or end raises: its kind and message.
 pub fn watch_notice_toast(number: u64, notice: &WatchNotice) -> (NotificationType, String) {
     let number = number.to_string();
     match notice {
@@ -552,34 +479,28 @@ pub fn watch_notice_toast(number: u64, notice: &WatchNotice) -> (NotificationTyp
             } else {
                 NotificationType::Info
             },
-            crate::tr!(
-                "pull_requests.watch_update",
+            ts!(
+                "watch_update",
                 number = number,
                 kinds = watch_notice_kinds(notice)
-            )
-            .into_owned(),
+            ),
         ),
         WatchNotice::Update { stopped: true, .. } => (
             NotificationType::Info,
-            crate::tr!("pull_requests.watch_comment_limit", number = number).into_owned(),
+            ts!("watch_comment_limit", number = number),
         ),
-        WatchNotice::Closed => (
-            NotificationType::Info,
-            crate::tr!("pull_requests.watch_closed", number = number).into_owned(),
-        ),
+        WatchNotice::Closed => (NotificationType::Info, ts!("watch_closed", number = number)),
         WatchNotice::Merged => (
             NotificationType::Success,
-            crate::tr!("pull_requests.watch_merged", number = number).into_owned(),
+            ts!("watch_merged", number = number),
         ),
         WatchNotice::Unreadable => (
             NotificationType::Error,
-            crate::tr!("pull_requests.watch_unreadable", number = number).into_owned(),
+            ts!("watch_unreadable", number = number),
         ),
     }
 }
 
-/// What made the thread show the row's pull request; a row without a link is a layer of a
-/// stack.
 fn source(link: Option<&ThreadPullRequestLink>) -> &'static str {
     match link.map(|link| link.source) {
         Some(PullRequestSource::Manual) => "pull_requests.source_manual",
@@ -590,26 +511,21 @@ fn source(link: Option<&ThreadPullRequestLink>) -> &'static str {
         None => "pull_requests.source_not_linked",
     }
 }
-/// The number's tooltip: what made the thread show the pull request, and when the thread linked
-/// it where it did. A dismissed link and a stack layer carry no time.
 fn number_tooltip(link: Option<&ThreadPullRequestLink>, host_now: u64) -> String {
-    let source = crate::tr!(source(link)).into_owned();
+    let source = tr_s!(source(link));
     match link.and_then(|link| link.linked_at) {
-        Some(linked_at) => crate::tr!(
-            "pull_requests.number_tooltip",
+        Some(linked_at) => ts!(
+            "number_tooltip",
             source = source,
             ago = crate::time::humanize_ago(host_now.saturating_sub(linked_at))
-        )
-        .into_owned(),
+        ),
         None => source,
     }
 }
 
-/// When a rate limit lifts, as the notices say it: ahead, or soon once its time has passed by
-/// the host's clock, which reads `now` (unix seconds).
 pub(super) fn resumes(retry_at: u64, now: u64) -> String {
     if retry_at <= now {
-        crate::tr!("pull_requests.notice_soon").into_owned()
+        ts!("notice_soon")
     } else {
         crate::time::humanize_in(retry_at - now)
     }
@@ -618,42 +534,45 @@ pub(super) fn resumes(retry_at: u64, now: u64) -> String {
 fn sync_error(link: &ThreadPullRequestLink, host_name: &str, host_now: u64) -> String {
     match link.sync_error.as_ref() {
         Some(PullRequestSyncError::NoCredential | PullRequestSyncError::HostDisabled) => {
-            crate::tr!(
-                "pull_requests.notice_no_credential",
-                host = link.key.host.clone()
-            )
-            .into_owned()
+            ts!("notice_no_credential", host = link.key.host.clone())
         }
-        Some(PullRequestSyncError::RateLimited { retry_at }) => crate::tr!(
-            "pull_requests.notice_rate_limited",
+        Some(PullRequestSyncError::RateLimited { retry_at }) => ts!(
+            "notice_rate_limited",
             host_name = host_name,
             when = resumes(*retry_at, host_now)
-        )
-        .into_owned(),
-        Some(PullRequestSyncError::NotFound) => crate::tr!(
-            "pull_requests.error_not_found",
+        ),
+        Some(PullRequestSyncError::NotFound) => ts!(
+            "error_not_found",
             reference = format!("#{}", link.key.number)
-        )
-        .into_owned(),
+        ),
         Some(PullRequestSyncError::Failed) => {
-            crate::tr!("pull_requests.notice_failed").into_owned()
+            ts!("notice_failed")
         }
-        None => crate::tr!("pull_requests.waiting_for_host", host_name = host_name).into_owned(),
+        None => ts!("waiting_for_host", host_name = host_name),
     }
 }
-#[derive(Action, Clone, PartialEq, Deserialize)]
-#[action(namespace=tcode_pull_requests,no_json)]
-struct ChangeLink {
-    key: PullRequestKey,
-    url: String,
-    linking: bool,
-}
+crate::actions!(tcode_pull_requests @partial =>
+    struct ChangeLink { key: PullRequestKey, url: String, linking: bool }
+    struct ChangeWatch { key: PullRequestKey, watching: bool }
+);
 
-#[derive(Action, Clone, PartialEq, Deserialize)]
-#[action(namespace=tcode_pull_requests,no_json)]
-struct ChangeWatch {
-    key: PullRequestKey,
-    watching: bool,
+fn spawn_command_toast(
+    store: &Entity<WorkspaceStore>,
+    command: Command,
+    notify: fn(String) -> Notification,
+    message: impl FnOnce(tcode_protocol::ProtocolError) -> String + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let task = store.update(cx, |store, cx| store.command(command, cx));
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(error) = task.await {
+                let text = message(error);
+                _ = cx.update(|window, cx| window.push_notification(notify(text), cx));
+            }
+        })
+        .detach();
 }
 
 fn change_watch<T: 'static>(
@@ -667,36 +586,19 @@ fn change_watch<T: 'static>(
         return;
     };
     let number = action.key.number;
-    let task = store.update(cx, |store, cx| {
-        store.command(
-            Command::WatchPullRequest {
-                session_id,
-                key: action.key.clone(),
-                watching: action.watching,
-            },
-            cx,
-        )
-    });
-    cx.spawn_in(window, async move |_, cx| {
-        if let Err(error) = task.await {
-            _ = cx.update(|window, cx| {
-                window.push_notification(
-                    Notification::warning(
-                        crate::tr!(
-                            "pull_requests.watch_failed",
-                            number = number.to_string(),
-                            reason = error.message
-                        )
-                        .into_owned(),
-                    ),
-                    cx,
-                )
-            });
-        }
-    })
-    .detach();
+    spawn_command_toast(
+        store,
+        Command::WatchPullRequest {
+            session_id,
+            key: action.key.clone(),
+            watching: action.watching,
+        },
+        Notification::warning,
+        move |error| ts!("watch_failed", number = number, reason = error.message),
+        window,
+        cx,
+    );
 }
-/// Pauses or resumes every watch of `session_id`'s thread.
 fn set_watches_paused(
     store: &Entity<WorkspaceStore>,
     session_id: String,
@@ -704,27 +606,14 @@ fn set_watches_paused(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let task = store.update(cx, |store, cx| {
-        store.command(
-            Command::SetPullRequestWatchesPaused { session_id, paused },
-            cx,
-        )
-    });
-    window
-        .spawn(cx, async move |cx| {
-            if let Err(error) = task.await {
-                _ = cx.update(|window, cx| {
-                    window.push_notification(
-                        Notification::warning(
-                            crate::tr!("pull_requests.monitoring_failed", reason = error.message)
-                                .into_owned(),
-                        ),
-                        cx,
-                    )
-                });
-            }
-        })
-        .detach();
+    spawn_command_toast(
+        store,
+        Command::SetPullRequestWatchesPaused { session_id, paused },
+        Notification::warning,
+        |error| ts!("monitoring_failed", reason = error.message),
+        window,
+        cx,
+    );
 }
 fn change_link<T: 'static>(
     store: &Entity<WorkspaceStore>,
@@ -747,25 +636,16 @@ fn change_link<T: 'static>(
             key: action.key.clone(),
         }
     };
-    let task = store.update(cx, |store, cx| store.command(command, cx));
-    cx.spawn_in(window, async move |_, cx| {
-        if let Err(error) = task.await {
-            _ = cx.update(|window, cx| {
-                window.push_notification(
-                    Notification::error(
-                        crate::tr!("pull_requests.update_failed", reason = error.message)
-                            .into_owned(),
-                    ),
-                    cx,
-                )
-            });
-        }
-    })
-    .detach();
+    spawn_command_toast(
+        store,
+        command,
+        Notification::error,
+        |error| ts!("update_failed", reason = error.message),
+        window,
+        cx,
+    );
 }
 
-/// What Tcode says about the pull request host at `host`, by the kind settings give it; a host
-/// of no kind Tcode knows goes by its own name.
 pub(crate) fn host_terms(store: &WorkspaceStore, host: &str) -> &'static HostTerms {
     store.settings().source_control.kind(host).map_or(
         &tcode_core::pull_request::UNKNOWN,
@@ -773,18 +653,14 @@ pub(crate) fn host_terms(store: &WorkspaceStore, host: &str) -> &'static HostTer
     )
 }
 
-/// The pull request host at `host` as a person reads it.
 pub(crate) fn host_name(store: &WorkspaceStore, host: &str) -> String {
     host_terms(store, host).display_name(host)
 }
 
-/// A host kind's name in keys: `github`, `forgejo`, `gitea`, `azure_devops`.
 pub(crate) fn host_key(terms: &HostTerms) -> String {
     terms.name.to_ascii_lowercase().replace(' ', "_")
 }
 
-/// What a pull request is called on one host, which differs by kind and locale (a GitLab
-/// merge request): `pr` in running text, `title` at the start of a sentence or label.
 #[derive(Clone)]
 pub(crate) struct Noun {
     pub(crate) pr: String,
@@ -795,19 +671,16 @@ impl Noun {
     pub(crate) fn of(terms: &HostTerms) -> Self {
         let key = host_key(terms);
         Self {
-            pr: crate::tr!(&format!("pull_requests.noun.{key}")).into_owned(),
-            title: crate::tr!(&format!("pull_requests.noun_title.{key}")).into_owned(),
+            pr: tr_s!(&format!("pull_requests.noun.{key}")),
+            title: tr_s!(&format!("pull_requests.noun_title.{key}")),
         }
     }
 
-    /// The pull request host at `host`'s noun.
     pub(crate) fn at(store: &WorkspaceStore, host: &str) -> Self {
         Self::of(host_terms(store, host))
     }
 }
 
-/// The row's menu: Open on the host, Copy link, the watch, what can become of the pull request,
-/// and the link condition.
 type RowMenu = std::rc::Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
 fn row_menu(
@@ -820,7 +693,6 @@ fn row_menu(
 ) -> RowMenu {
     let visible = link.is_some_and(|link| link.visible());
     let watched = link.is_some_and(|link| link.visible() && link.watch.is_some());
-    // A merged pull request cannot reopen; a saved closed one may have.
     let can_watch = visible
         && !watched
         && watchable
@@ -836,15 +708,11 @@ fn row_menu(
     std::rc::Rc::new(
         move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
             menu.menu_with_icon(
-                crate::tr!("pull_requests.open_on_host", host_name = &host_name).into_owned(),
+                ts!("open_on_host", host_name = &host_name),
                 IconName::ExternalLink,
-                Box::new(OpenUrl(url.clone())),
+                OpenUrl(url.clone()),
             )
-            .menu_with_icon(
-                crate::tr!("pull_requests.copy_link").into_owned(),
-                IconName::Copy,
-                Box::new(CopyText(url.clone())),
-            )
+            .menu_with_icon(ts!("copy_link"), IconName::Copy, CopyText(url.clone()))
             .when(watched || can_watch, |menu| {
                 let (label, icon) = if watched {
                     ("pull_requests.stop_watching", IconName::EyeOff)
@@ -852,38 +720,35 @@ fn row_menu(
                     ("pull_requests.watch", IconName::Eye)
                 };
                 menu.menu_with_icon(
-                    crate::tr!(label).into_owned(),
+                    tr_s!(label),
                     icon,
-                    Box::new(ChangeWatch {
+                    ChangeWatch {
                         key: key.clone(),
                         watching: !watched,
-                    }),
+                    },
                 )
             })
             .when_some(offer(cx), |menu, offer| offer.menu(menu))
             .separator()
             .menu_with_icon(
-                crate::tr!(if action.linking {
+                tr_s!(if action.linking {
                     "pull_requests.relink"
                 } else if source_is_stack {
                     "pull_requests.dismiss"
                 } else {
                     "pull_requests.unlink"
-                })
-                .into_owned(),
+                }),
                 if action.linking {
                     IconName::Link
                 } else {
                     IconName::Unlink
                 },
-                Box::new(action.clone()),
+                action.clone(),
             )
         },
     )
 }
 
-/// Opens a pull request of `session`'s thread here: inside the tab in a wide window, as a page
-/// over the thread on a phone.
 pub(crate) fn open_pull_request(
     store: &Entity<WorkspaceStore>,
     window_state: &Entity<WindowState>,
@@ -903,17 +768,13 @@ pub(crate) fn open_pull_request(
     }
 }
 
-/// One entry of the pull request list, kept as what it shows so one that leaves is drawn as
-/// it was.
 #[derive(Clone)]
 enum ListEntry {
-    /// Why a host's pull requests cannot sync.
     Notice {
         host: String,
         text: String,
         credential: bool,
     },
-    /// A stack's caption above its layers.
     Caption {
         stack: pull_request::PullRequestStack,
         operation: Option<pull_request::PullRequestStackOperation>,
@@ -938,7 +799,6 @@ struct PullRequestRow<'a> {
     state: Option<PullRequestState>,
     position: Option<(usize, usize)>,
     depth: usize,
-    /// The thread may start a watch: not settled, archived or a subagent.
     watchable: bool,
 }
 pub struct PullRequestsPanel {
@@ -946,18 +806,12 @@ pub struct PullRequestsPanel {
     session_id: Option<String>,
     window_state: Entity<WindowState>,
     scroll: ScrollHandle,
-    /// The watched row whose eye the pointer is over, which then shows what a click does.
     eye_hovered: Option<PullRequestKey>,
-    /// The row the pointer is over, whose menu button shows in place of its time.
     hover: crate::motion::ListHover,
     agent_tools_open: bool,
-    /// The agent tools section's height closed, which its share glides from.
     agent_tools_closed: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
-    /// The panel's motion that must carry on when the window draws the
-    /// panel under another parent: as it turns compact or wide.
     motion: crate::motion::owned::Owned,
     detail: Entity<PullRequestView>,
-    /// The pull request the thread had open when last drawn.
     shown: Option<PullRequestKey>,
     _subscriptions: [Subscription; 3],
 }
@@ -971,7 +825,6 @@ impl PullRequestsPanel {
         let subscriptions = [
             observe_store_topics(&store, &[TopicKind::Index, TopicKind::SessionStatus], cx),
             cx.observe(&window_state, |_, _, cx| cx.notify()),
-            // Opening or leaving a pull request is client state, not a host topic.
             cx.observe(&store, |this: &mut Self, store, cx| {
                 let open = this
                     .session_id
@@ -1000,7 +853,6 @@ impl PullRequestsPanel {
         }
     }
 
-    /// Show the pull requests of `session_id`'s thread, or none.
     pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         if self.session_id != session_id {
             self.session_id = session_id;
@@ -1008,8 +860,6 @@ impl PullRequestsPanel {
         }
     }
 
-    /// Keep the panel's motion in `scene`, its host's: what the host shows
-    /// is what the panel shows.
     pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch, cx: &mut App) {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
         self.hover = crate::motion::ListHover::new(crate::material::HOVER).in_scene(scene);
@@ -1017,12 +867,10 @@ impl PullRequestsPanel {
             .update(cx, |detail, _| detail.share_scene(scene));
     }
 
-    /// Let go of the pull requests' rendered pages ([`PullRequestView::release`]).
     pub(crate) fn release(&mut self, cx: &mut App) {
         self.detail.update(cx, |detail, _| detail.release());
     }
 
-    /// The pull request view this list opens into.
     pub fn detail(&self) -> Entity<PullRequestView> {
         self.detail.clone()
     }
@@ -1032,8 +880,6 @@ impl PullRequestsPanel {
     fn change_link(&mut self, action: &ChangeLink, window: &mut Window, cx: &mut Context<Self>) {
         change_link(&self.store, self.session_id.clone(), action, window, cx);
     }
-    /// A list row offers what its link shows, as its menu opens; the host reads the rest
-    /// before it writes.
     fn offer(&self, key: &PullRequestKey) -> impl Fn(&App) -> Option<lifecycle::Offer> + 'static {
         let (store, detail, key) = (self.store.clone(), self.detail.clone(), key.clone());
         let session = self.session_id.clone();
@@ -1104,45 +950,32 @@ impl PullRequestsPanel {
             row_state(link.and_then(|link| link.snapshot.as_ref()), state),
             cx,
         );
-        let row_id = SharedString::from(format!(
-            "pr-row-{}-{}-{}",
-            key.host, key.repository, key.number
-        ));
+        let row_id = ss!("pr-row-{}-{}-{}", key.host, key.repository, key.number);
         let row_key = gpui::ElementId::from(row_id.clone());
         let color = if visible {
             color
         } else {
             cx.theme().muted_foreground
         };
-        let source = crate::tr!(source(link)).into_owned();
+        let source = tr_s!(source(link));
         let title: String = snapshot.map(|s| s.title.clone()).unwrap_or_else(|| {
             branch
                 .map(str::to_owned)
                 .unwrap_or_else(|| key.repository.clone())
         });
-        let layer = position.map(|(index, count)| {
-            crate::tr!(
-                "pull_requests.layer_position",
-                index = index.to_string(),
-                count = count.to_string()
-            )
-            .into_owned()
-        });
+        let layer =
+            position.map(|(index, count)| ts!("layer_position", index = index, count = count));
         let dot = || div().flex_none().child("·");
-        // The layer and the diff stat never give way; the parts before them do.
         let tail_layer = |line: gpui::Div, layer: Option<String>| {
             line.when_some(layer, |line, layer| {
-                line.child(dot())
-                    .child(div().flex_none().child(crate::widgets::fade_text(layer)))
+                kids!(line, dot(), div().flex_none().child(fade_text(layer)))
             })
         };
         let mut detail = vec![source.clone()];
-        // The line a row shows before its first sync, which the synced line cross-fades over.
         let mut placeholder = None;
         let line_two = if let Some(snapshot) = snapshot {
             let author = snapshot.author.as_ref().map(|author| author.login.clone());
             let branches = format!("{} → {}", snapshot.head_branch, snapshot.base_branch);
-            // A host that counts no lines shows no stat rather than zeros.
             let stat = snapshot
                 .additions
                 .zip(snapshot.deletions)
@@ -1174,76 +1007,52 @@ impl PullRequestsPanel {
                 );
                 None
             } else {
-                detail.push(crate::tr!(&format!("{state_label}_lower")).into_owned());
+                detail.push(tr_s!(&format!("{state_label}_lower")));
                 layer.clone()
             };
             let lead = detail.join(" · ");
             placeholder = Some(lead.clone());
             detail.extend(layer.clone());
-            let line = h_flex()
+            let line = kids!(h_flex()
                 .gap_1()
                 .items_center()
-                .min_w_0()
-                .overflow_hidden()
-                .when(
-                    link.is_some_and(|link| link.source == PullRequestSource::Dismissed),
-                    |line| line.child(Icon::new(IconName::Unlink)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(lead)),
-                );
+                .clip_min(), if link.is_some_and(|link| link.source == PullRequestSource::Dismissed) => Icon::new(IconName::Unlink), fade_box(lead));
             tail_layer(line, layer).into_any_element()
         };
         let detail = detail.join(" · ");
         let title_text = title.clone();
-        // The first sync cross-fades the synced line over the placeholder line before it.
         let mut synced = Some(line_two);
         let line_two = crate::motion::cross_fade(
             (row_key.clone(), "line"),
             placeholder.clone(),
-            CHANGE,
             window,
             cx,
             |shown, _, _| match shown {
-                _ if *shown == placeholder => {
-                    synced.take().unwrap_or_else(|| div().into_any_element())
-                }
-                Some(lead) => div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(lead.clone()))
-                    .into_any_element(),
-                None => div().into_any_element(),
+                _ if *shown == placeholder => synced.take().unwrap_or_else(crate::empty),
+                Some(lead) => fade_box(lead.clone()).into_any_element(),
+                None => crate::empty(),
             },
         );
         let title = crate::motion::cross_fade(
             (row_key.clone(), "title"),
             (title.clone(), snapshot.is_none()),
-            CHANGE,
             window,
             cx,
             |(title, mono), _, cx| {
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .when(*mono, |title| {
-                        title.font_family(cx.theme().mono_font_family.clone())
-                    })
-                    .child(crate::widgets::fade_text(title.clone()))
+                    .clip_min()
+                    .when(*mono, |title| title.mono(cx))
+                    .child(fade_text(title.clone()))
                     .into_any_element()
             },
         );
-        let title_color = gpui_base::motion::transition(
+        let title_color = crate::motion::step(
             (row_key.clone(), "title-color"),
             if visible {
                 cx.theme().foreground
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
@@ -1255,15 +1064,10 @@ impl PullRequestsPanel {
             watchable,
             self.offer(&key),
         );
-        // Each signal carries the gap before it, so one that comes or goes widens in or narrows
-        // away with its gap and the title gives or takes the room as it does.
         let mut signals = h_flex().flex_none().ml(gpui::rems(-0.25)).items_center();
-        // The eye leads while the pull request is open or not yet read; the host ends the watch
-        // once it merges or closes.
-        let eye = crate::motion::shown(
+        let eye = crate::motion::shown_if(
             (row_key.clone(), "eye"),
-            (watched && snapshot.is_none_or(|s| s.state == PullRequestState::Open)).then_some(()),
-            SHOW,
+            watched && snapshot.is_none_or(|s| s.state == PullRequestState::Open),
             window,
             cx,
         );
@@ -1271,8 +1075,6 @@ impl PullRequestsPanel {
             signals = signals.child(self.eye_signal(&eye, &key, &row_key, compact, window, cx));
         }
         signals = snapshot_signals(signals, &row_key, snapshot, window, cx);
-        // The stack's view of the row: a layer below that blocks merging it, and the stack's
-        // write running over it.
         let (blocker, running) = {
             let store = self.store.read(cx);
             let session = self.session_id.as_deref();
@@ -1285,8 +1087,7 @@ impl PullRequestsPanel {
                 .map(|operation| stack::chip_words(operation, store.host_now_secs(cx), cx));
             (stack::row_blocker(links, &key), running)
         };
-        if let Some(kept) =
-            crate::motion::shown((row_key.clone(), "blocker"), blocker, SHOW, window, cx)
+        if let Some(kept) = crate::motion::shown((row_key.clone(), "blocker"), blocker, window, cx)
         {
             let blocker = kept.value.clone();
             signals = signals.child(
@@ -1294,37 +1095,22 @@ impl PullRequestsPanel {
                     div().pl_1().child(
                         div()
                             .id("pr-signal-blocked")
-                            .child(
-                                Icon::new(IconName::Lock).text_color(cx.theme().muted_foreground),
-                            )
-                            .with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(blocker.clone())
-                            }),
+                            .child(crate::muted_icon(IconName::Lock, cx))
+                            .with_text_tooltip(blocker),
                     ),
                 ),
             );
         }
-        // A merge, a close or an unlink recolours the row where it stands.
-        let glyph = crate::motion::status_icon(
-            (row_key.clone(), "state"),
-            glyph,
-            color,
-            CHANGE,
-            window,
-            cx,
-        );
-        let draft = crate::motion::shown(
+        let glyph =
+            crate::motion::status_icon((row_key.clone(), "state"), glyph, color, window, cx);
+        let draft = crate::motion::shown_if(
             (row_key.clone(), "draft"),
-            snapshot
-                .is_some_and(|snapshot| {
-                    snapshot.is_draft && snapshot.state == PullRequestState::Open
-                })
-                .then_some(()),
-            SHOW,
+            snapshot.is_some_and(|snapshot| {
+                snapshot.is_draft && snapshot.state == PullRequestState::Open
+            }),
             window,
             cx,
         );
-        // The running write takes the relative time's place, and gives it back.
         let trailing = (!compact).then(|| match running {
             Some((icon, color, _, tooltip)) => (Some((icon.path(), color, tooltip)), None),
             None => (
@@ -1342,12 +1128,12 @@ impl PullRequestsPanel {
                     }),
             ),
         });
-        // The pointer over the row, or focus on the menu button, fades the button in over
-        // the trailing signal.
-        let menu_id = gpui::ElementId::from(SharedString::from(format!(
+        let menu_id = gpui::ElementId::from(ss!(
             "pr-menu-{}-{}-{}",
-            key.host, key.repository, key.number
-        )));
+            key.host,
+            key.repository,
+            key.number
+        ));
         let (menu_focus, menu_focused) =
             crate::motion::focus_ring::focus_reveal(&menu_id, false, window, cx);
         let menu_shown =
@@ -1356,7 +1142,6 @@ impl PullRequestsPanel {
             crate::motion::cross_fade(
                 (row_key.clone(), "trailing"),
                 trailing,
-                CHANGE,
                 window,
                 cx,
                 |(running, updated), _, cx| match running {
@@ -1365,9 +1150,7 @@ impl PullRequestsPanel {
                         div()
                             .id("pr-signal-operation")
                             .child(Icon::empty().path(icon.clone()).text_color(*color))
-                            .with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(tooltip.clone())
-                            })
+                            .with_text_tooltip(tooltip)
                             .into_any_element()
                     }
                     None => div()
@@ -1377,48 +1160,30 @@ impl PullRequestsPanel {
                 },
             )
         });
-        let label = SharedString::from(format!("#{} {}", key.number, title_text));
+        let label = ss!("#{} {}", key.number, title_text);
         let spacing = &cx.theme().tokens.spacing;
         let inset = if compact {
             px(crate::material::COMPACT_PAGE_INSET)
         } else {
             px(crate::material::CARD_INSET)
         };
-        let row = crate::material::panel_row(row_id.clone(), label, compact, cx)
+        let row = kids!(crate::material::panel_row(row_id.clone(), label, compact, cx)
             .on_hover(self.hover.on_hover(row_id.clone()))
             .min_w_0()
-            // `panel_row` has no tree indent: a stacked layer steps in one level per depth.
             .pl(inset + spacing.lg * depth.min(3) as f32)
             .items_start()
             .cursor_pointer()
-            .on_click({
-                let store = self.store.clone();
-                let window_state = self.window_state.clone();
-                let session = self.session_id.clone();
-                let key = key.clone();
-                move |_, window, cx| {
+            .on_click(clone_move!(store = self.store, window_state = self.window_state, session = self.session_id, key => move |_, window, cx| {
                     if let Some(session) = session.clone() {
                         open_pull_request(&store, &window_state, session, key.clone(), window, cx);
                     }
-                }
-            })
-            .when(depth > 0, |row| {
-                row.child(div().w(px(1.)).h(spacing.xl).bg(cx.theme().border))
-            })
-            .child(div().text_body(compact, cx).child(glyph))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(spacing.xxs)
-                    .child(
-                        h_flex()
+                })), if depth > 0 => div().w(px(1.)).h(spacing.xl).bg(cx.theme().border), crate::typography::body(glyph, compact, cx), kids!(v_flex()
+                    .grow_min()
+                    .gap(spacing.xxs), kids!(h_flex()
                             .gap(spacing.sm)
-                            .items_center()
-                            .child(
-                                div()
+                            .items_center(), div()
                                     .text_meta_mono(compact, cx)
-                                    .text_color(cx.theme().foreground)
+                                    .fg(cx)
                                     .id("pr-number")
                                     .with_tooltip({
                                         let label = number_tooltip(
@@ -1429,91 +1194,46 @@ impl PullRequestsPanel {
                                             crate::widgets::tooltip::Tooltip::new(label.clone())
                                         }
                                     })
-                                    .child(format!("#{}", key.number)),
-                            )
-                            .child(
-                                div()
+                                    .child(format!("#{}", key.number)), div()
                                     .relative()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
+                                    .grow_clip()
                                     .text_body(compact, cx)
                                     .text_color(title_color)
-                                    .child(title),
-                            )
+                                    .child(title))
                             .when_some(draft, |row, draft| {
                                 row.child(draft.fold_across_gap(
                                     spacing.sm,
-                                    div().text_secondary(false, cx).child(
-                                        crate::widgets::fade_text(crate::tr!(
-                                            "pull_requests.draft"
-                                        )),
-                                    ),
+                                    crate::typography::secondary(fade_text(t!("draft")), false, cx),
                                 ))
                             })
-                            .child(signals),
-                    )
-                    .child(
-                        div()
+                            .child(signals), div()
                             .id("pr-detail")
                             .relative()
                             .min_w_0()
                             .text_secondary(compact, cx)
-                            .with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(detail.clone())
-                            })
-                            .child(line_two),
-                    ),
-            )
-            .child(
-                div()
+                            .with_text_tooltip(detail)
+                            .child(line_two)), kids!(div()
                     .relative()
                     .flex_none()
-                    // The desktop slot holds the relative time under the hover-revealed menu
-                    // button; no owner sizes that overlay.
-                    .when(!compact, |slot| slot.min_w(px(36.)).min_h(spacing.xl))
-                    .children(trailing.map(|trailing| {
+                    .when(!compact, |slot| slot.min_w(px(36.)).min_h(spacing.xl)), ..trailing.map(|trailing| {
                         div()
                             .opacity(1. - menu_shown.unwrap_or_default())
                             .child(trailing)
-                    }))
-                    .child(
-                        Button::new(menu_id)
+                    }), Button::new(menu_id)
                             .track_focus(&menu_focus)
-                            .ghost()
-                            .small()
-                            .compact()
+                            .ghost_sm_compact()
                             .icon(IconName::Ellipsis)
-                            .aria_label(
-                                crate::tr!(
-                                    "pull_requests.actions_for",
-                                    number = key.number.to_string()
-                                )
-                                .into_owned(),
-                            )
-                            .tooltip(
-                                crate::tr!(
-                                    "pull_requests.actions_for",
-                                    number = key.number.to_string()
-                                )
-                                .into_owned(),
-                            )
+                            .aria_tooltip(t!("actions_for", number = key.number))
                             .when_some(menu_shown, |button, shown| {
                                 button.absolute().right_0().top_0().opacity(shown)
                             })
-                            .dropdown_menu({
-                                let menu = menu.clone();
-                                move |state, window, cx| (menu)(state, window, cx)
-                            })
-                            .touch(compact),
-                    ),
-            );
+                            .dropdown_menu(clone_move!(menu => move |state, window, cx| (menu)(state, window, cx)))
+                            .touch(compact)));
 
         row.context_menu(move |state, window, cx| (menu)(state, window, cx))
             .touch(compact)
             .into_any_element()
     }
-    /// The eye of a watched row, which stops the watch where a pointer can reach it.
     fn eye_signal(
         &self,
         eye: &crate::motion::Shown<()>,
@@ -1529,28 +1249,23 @@ impl PullRequestsPanel {
             .as_deref()
             .and_then(|id| store.thread_meta(id))
             .is_some_and(|meta| meta.pull_request_watches_paused);
-        let tooltip = crate::tr!(if paused {
+        let tooltip = tr_s!(if paused {
             "pull_requests.watching_paused_tooltip"
         } else {
             "pull_requests.watching_tooltip"
-        })
-        .into_owned();
-        let eye_color = gpui_base::motion::transition(
+        });
+        let eye_color = crate::motion::step(
             (row_key.clone(), "eye-color"),
             if self.eye_hovered.as_ref() == Some(key) {
                 cx.theme().foreground
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
         eye.fold_across(div().pl_1().child(if compact {
-            // A glyph is below touch size: the more menu stops the watch on a phone.
-            Icon::new(IconName::Eye)
-                .text_color(cx.theme().muted_foreground)
-                .into_any_element()
+            crate::muted_icon(IconName::Eye, cx).into_any_element()
         } else {
             let hovered = self.eye_hovered.as_ref() == Some(key);
             let hover_key = key.clone();
@@ -1558,46 +1273,35 @@ impl PullRequestsPanel {
                 key: key.clone(),
                 watching: false,
             };
-            Button::new(SharedString::from(format!(
-                "pr-eye-{}-{}-{}",
-                key.host, key.repository, key.number
-            )))
-            .ghost()
-            .xsmall()
-            .icon(
-                Icon::new(if hovered {
-                    IconName::EyeOff
-                } else {
-                    IconName::Eye
-                })
-                .text_color(eye_color),
-            )
-            .aria_label(
-                crate::tr!(
-                    "pull_requests.stop_watching_number",
-                    number = key.number.to_string()
+            Button::new(ss!("pr-eye-{}-{}-{}", key.host, key.repository, key.number))
+                .ghost_xs()
+                .icon(
+                    Icon::new(if hovered {
+                        IconName::EyeOff
+                    } else {
+                        IconName::Eye
+                    })
+                    .text_color(eye_color),
                 )
-                .into_owned(),
-            )
-            .tooltip(tooltip)
-            .on_hover(crate::motion::pointer_hover(cx.listener(
-                move |this, hovered: &bool, _, cx| {
-                    let key = hovered.then(|| hover_key.clone());
-                    if this.eye_hovered != key {
-                        this.eye_hovered = key;
-                        cx.notify();
-                    }
-                },
-            )))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                window.dispatch_action(Box::new(stop.clone()), cx);
-            })
-            .into_any_element()
+                .aria_label(t!("stop_watching_number", number = key.number))
+                .tooltip(tooltip)
+                .on_hover(crate::motion::pointer_hover(cx.listener(
+                    move |this, hovered: &bool, _, cx| {
+                        let key = hovered.then(|| hover_key.clone());
+                        if this.eye_hovered != key {
+                            this.eye_hovered = key;
+                            cx.notify();
+                        }
+                    },
+                )))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.dispatch_action(Box::new(stop.clone()), cx);
+                })
+                .into_any_element()
         }))
     }
 }
-/// The second line of a row whose pull request has synced.
 fn synced_line(
     source: String,
     author: Option<String>,
@@ -1607,8 +1311,6 @@ fn synced_line(
     compact: bool,
     cx: &App,
 ) -> AnyElement {
-    // Spacing is each part's leading margin, so a part that gives way takes its
-    // separator and its spacing with it.
     let sep = || div().flex_none().ml_1().child("·");
     let mono = cx.theme().mono_font_family.clone();
     let typography = &cx.theme().tokens.typography;
@@ -1619,83 +1321,63 @@ fn synced_line(
     };
     h_flex()
         .items_center()
-        .min_w_0()
-        .overflow_hidden()
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(source)),
-        )
-        // The author gives way first, whole: a line too narrow for it wraps it onto
-        // a second line this one-line box clips. The box is exactly one line of
-        // line 2's text tall; stretching
-        // it to the row would not do, as a stretched box takes its wrapped content's
-        // two lines. gpui has no setter for a shrink value, hence the reach into the
-        // style.
+        .clip_min()
+        .child(fade_box(source))
         .when_some(author, |line, author| {
-            line.child(
+            line.child(kids!(
                 h_flex()
                     .flex_wrap()
                     .h(line_height)
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .map(|mut group| {
                         group.style().flex_shrink = Some(10000.);
                         group
-                    })
-                    // An empty first item, so the author wraps rather than overflows.
-                    .child(div().h_full())
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .child(sep())
-                            .child(div().ml_1().child(crate::widgets::fade_text(author))),
-                    ),
-            )
+                    }),
+                div().h_full(),
+                kids!(
+                    h_flex().flex_none(),
+                    sep(),
+                    div().ml_1().child(fade_text(author))
+                )
+            ))
         })
-        // gpui-base has no middle truncation; the row tooltip holds the full pair.
         .child(
             div()
-                .min_w_0()
-                .overflow_hidden()
+                .clip_min()
                 .map(|mut branches| {
                     branches.style().flex_shrink = Some(100.);
                     branches
                 })
                 .font_family(mono.clone())
-                .child(crate::widgets::fade_text(format!(" · {branches}"))),
+                .child(fade_text(format!(" · {branches}"))),
         )
         .when_some(layer, |line, layer| {
-            line.child(sep()).child(
-                div()
-                    .flex_none()
-                    .ml_1()
-                    .child(crate::widgets::fade_text(layer)),
+            kids!(
+                line,
+                sep(),
+                div().flex_none().ml_1().child(fade_text(layer))
             )
         })
         .when_some(stat, |line, (additions, deletions)| {
-            line.child(sep())
-                .child(
-                    div()
-                        .flex_none()
-                        .ml_1()
-                        .font_family(mono.clone())
-                        .text_color(cx.theme().success)
-                        .child(additions),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .ml_1()
-                        .font_family(mono)
-                        .text_color(cx.theme().danger)
-                        .child(crate::widgets::fade_text(deletions)),
-                )
+            kids!(
+                line,
+                sep(),
+                div()
+                    .flex_none()
+                    .ml_1()
+                    .font_family(mono.clone())
+                    .text_color(cx.theme().success)
+                    .child(additions),
+                div()
+                    .flex_none()
+                    .ml_1()
+                    .font_family(mono)
+                    .text_color(cx.theme().danger)
+                    .child(fade_text(deletions))
+            )
         })
         .into_any_element()
 }
-/// The checks, review and conflict signals of an open pull request.
 fn snapshot_signals(
     mut signals: gpui::Div,
     row_key: &gpui::ElementId,
@@ -1707,7 +1389,6 @@ fn snapshot_signals(
     if let Some(check) = crate::motion::shown(
         (row_key.clone(), "checks"),
         open_snapshot.and_then(|s| s.checks_state),
-        SHOW,
         window,
         cx,
     ) {
@@ -1721,13 +1402,10 @@ fn snapshot_signals(
                             (row_key.clone(), "checks-icon"),
                             icon,
                             color,
-                            CHANGE,
                             window,
                             cx,
                         ))
-                        .with_tooltip(move |_, _| {
-                            crate::widgets::tooltip::Tooltip::new(crate::tr!(label).into_owned())
-                        }),
+                        .with_text_tooltip(tr!(label)),
                 ),
             ),
         );
@@ -1735,7 +1413,6 @@ fn snapshot_signals(
     if let Some(review) = crate::motion::shown(
         (row_key.clone(), "review"),
         open_snapshot.and_then(|s| s.review_decision),
-        SHOW,
         window,
         cx,
     ) {
@@ -1749,13 +1426,10 @@ fn snapshot_signals(
                             (row_key.clone(), "review-icon"),
                             icon,
                             color,
-                            CHANGE,
                             window,
                             cx,
                         ))
-                        .with_tooltip(move |_, _| {
-                            crate::widgets::tooltip::Tooltip::new(crate::tr!(label).into_owned())
-                        }),
+                        .with_text_tooltip(tr!(label)),
                 ),
             ),
         );
@@ -1765,7 +1439,6 @@ fn snapshot_signals(
         open_snapshot
             .filter(|s| s.mergeability == Mergeability::Conflicting)
             .map(|s| s.base_branch.clone()),
-        SHOW,
         window,
         cx,
     ) {
@@ -1776,105 +1449,66 @@ fn snapshot_signals(
                     div()
                         .id("pr-conflict")
                         .child(Icon::new(IconName::GitMergeConflict).text_color(cx.theme().warning))
-                        .with_tooltip(move |_, _| {
-                            crate::widgets::tooltip::Tooltip::new(
-                                crate::tr!("pull_requests.conflict", base = base.clone())
-                                    .into_owned(),
-                            )
-                        }),
+                        .with_text_tooltip(t!("conflict", base = base.clone())),
                 ),
             ),
         );
     }
     signals
 }
-/// Every tool and text Tcode injects into a thread's provider, grouped by the
-/// server that offers it.
 pub(crate) fn agent_sees_body(
     tools: &tcode_protocol::InjectedTools,
     id: &str,
     cx: &App,
 ) -> gpui::Div {
     let muted = cx.theme().muted_foreground;
-    let caption = |text: String| {
-        div()
-            .text_caption(cx)
-            .child(crate::widgets::fade_text(text))
-    };
+    let caption = |text: String| crate::typography::caption(fade_text(text), cx);
     let tool = |(name, description): &(String, String)| {
-        v_flex()
-            .gap_0p5()
-            .child(
-                div()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(name.clone()),
-            )
-            .child(div().text_color(muted).child(description.clone()))
+        kids!(
+            v_flex().gap_0p5(),
+            div().mono(cx).child(name.clone()),
+            div().text_color(muted).child(description.clone())
+        )
     };
     let mut body = v_flex()
-        .gap(cx.theme().tokens.spacing.sm)
-        .text_token(&cx.theme().tokens.typography.xs)
-        .child(caption(
-            crate::tr!("pull_requests.agent_tools").into_owned(),
-        ));
+        .gap_sm(cx)
+        .text_xs_tok(cx)
+        .child(caption(ts!("agent_tools")));
     let listed: usize = tools.servers.iter().map(|server| server.tools).sum();
     if listed == tools.tools.len() {
         let mut rest = tools.tools.as_slice();
         for server in &tools.servers {
             let (own, next) = rest.split_at(server.tools);
             rest = next;
-            body = body
-                .child(
-                    div()
-                        .pt(cx.theme().tokens.spacing.xs)
-                        .text_caption(cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "pull_requests.agent_tools_server",
-                            name = server.name.as_str()
-                        ))),
-                )
-                .children(own.iter().map(tool));
+            body = kids!(
+                body,
+                div()
+                    .pt(cx.theme().tokens.spacing.xs)
+                    .text_caption(cx)
+                    .child(fade_text(t!(
+                        "agent_tools_server",
+                        name = server.name.as_str()
+                    ))),
+                ..own.iter().map(tool)
+            );
         }
     } else {
         body = body.children(tools.tools.iter().map(tool));
     }
-    // What the host reports changes while it is read: the not-attached note
-    // and the instructions fold in and out where they are, by channel.
     let attached = tools.attached;
     let instructions = tools.instructions.clone();
     let id = id.to_owned();
     body.child(crate::motion::Sampled::new(move |window, cx| {
-        let caption = |text: String, cx: &App| {
-            div()
-                .text_caption(cx)
-                .child(crate::widgets::fade_text(text))
-        };
-        let not_attached = crate::motion::shown(
-            SharedString::from(format!("{id}-not-attached")),
-            (!attached).then_some(()),
-            SHOW,
+        let caption = |text: String, cx: &App| crate::typography::caption(fade_text(text), cx);
+        let not_attached = crate::motion::shown_if(ss!("{id}-not-attached"), !attached, window, cx)
+            .map(|shown| shown.fold(caption(ts!("agent_not_attached"), cx)));
+        let heading = crate::motion::fold_if(
+            ss!("{id}-instructions-caption"),
+            !instructions.is_empty(),
             window,
             cx,
-        )
-        .map(|shown| {
-            shown.fold(caption(
-                crate::tr!("pull_requests.agent_not_attached").into_owned(),
-                cx,
-            ))
-        });
-        let heading = crate::motion::shown(
-            SharedString::from(format!("{id}-instructions-caption")),
-            (!instructions.is_empty()).then_some(()),
-            SHOW,
-            window,
-            cx,
-        )
-        .map(|shown| {
-            shown.fold(caption(
-                crate::tr!("pull_requests.agent_instructions").into_owned(),
-                cx,
-            ))
-        });
+            |_, cx| caption(ts!("agent_instructions"), cx),
+        );
         let mut seen = std::collections::HashMap::<String, usize>::new();
         let items: Vec<(SharedString, (usize, tcode_protocol::InjectedInstructions))> =
             instructions
@@ -1884,17 +1518,13 @@ pub(crate) fn agent_sees_body(
                     let channel = format!("{:?}", injected.channel);
                     let count = seen.entry(channel.clone()).or_default();
                     *count += 1;
-                    (
-                        SharedString::from(format!("{channel}-{count}")),
-                        (index, injected.clone()),
-                    )
+                    (ss!("{channel}-{count}"), (index, injected.clone()))
                 })
                 .collect();
         let id = id.clone();
         let rows = crate::motion::keyed(
-            SharedString::from(format!("{id}-instructions")),
+            ss!("{id}-instructions"),
             items,
-            ROWS,
             window,
             cx,
             move |_, (index, injected), _, cx| {
@@ -1902,57 +1532,47 @@ pub(crate) fn agent_sees_body(
                 use tcode_protocol::InjectedChannel;
                 let channel = match &injected.channel {
                     InjectedChannel::Linking(InstructionChannel::SessionAppend) => {
-                        crate::tr!("pull_requests.channel_system").into_owned()
+                        ts!("channel_system")
                     }
                     InjectedChannel::Linking(InstructionChannel::DeveloperContext) => {
-                        crate::tr!("pull_requests.channel_developer_context").into_owned()
+                        ts!("channel_developer_context")
                     }
                     InjectedChannel::Linking(
                         InstructionChannel::PerPromptUserBlock | InstructionChannel::None,
-                    ) => crate::tr!("pull_requests.channel_per_turn_block").into_owned(),
+                    ) => ts!("channel_per_turn_block"),
                     InjectedChannel::Collaboration(InstructionChannel::SessionAppend) => {
-                        crate::tr!("collaborations.channel_system").into_owned()
+                        tr_s!("collaborations.channel_system")
                     }
                     InjectedChannel::Collaboration(InstructionChannel::DeveloperContext) => {
-                        crate::tr!("collaborations.channel_developer_context").into_owned()
+                        tr_s!("collaborations.channel_developer_context")
                     }
                     InjectedChannel::Collaboration(
                         InstructionChannel::PerPromptUserBlock | InstructionChannel::None,
-                    ) => crate::tr!("collaborations.channel_per_turn_block").into_owned(),
+                    ) => tr_s!("collaborations.channel_per_turn_block"),
                     InjectedChannel::McpServer(name) => {
-                        crate::tr!("pull_requests.channel_mcp_server", name = name).into_owned()
+                        ts!("channel_mcp_server", name = name)
                     }
                     InjectedChannel::DeveloperInstructions => {
-                        crate::tr!("pull_requests.channel_developer_instructions").into_owned()
+                        ts!("channel_developer_instructions")
                     }
                 };
-                v_flex()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::widgets::fade_text(channel)),
-                    )
-                    .child(crate::chat::components::disclosure::disclosure_body(
+                kids!(
+                    v_flex().gap_0p5(),
+                    crate::typography::caption(fade_text(channel), cx),
+                    crate::chat::components::disclosure::disclosure_body(
                         &format!("{id}-instructions-{index}"),
                         &injected.text,
                         cx,
-                    ))
-                    .into_any_element()
+                    )
+                )
+                .into_any_element()
             },
         )
-        .render(v_flex().gap(cx.theme().tokens.spacing.sm));
-        v_flex()
-            .gap(cx.theme().tokens.spacing.sm)
-            .children(not_attached)
-            .children(heading)
-            .child(rows)
-            .into_any_element()
+        .render(v_flex().gap_sm(cx));
+        kids!(v_flex().gap_sm(cx), ..not_attached, ..heading, rows).into_any_element()
     }))
 }
 
-/// `session_id`'s [`agent_sees_body`] in a dialog, for a thread with no pull
-/// request panel to hold it.
 pub(crate) fn open_agent_sees(
     store: Entity<WorkspaceStore>,
     session_id: Option<String>,
@@ -1960,12 +1580,7 @@ pub(crate) fn open_agent_sees(
     cx: &mut App,
 ) {
     let view = cx.new(|cx| AgentSees::new(store, session_id, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        let view = view.clone();
-        dialog
-            .title(crate::tr!("pull_requests.agent_sees").into_owned())
-            .content(move |content, _, _| content.child(view.clone()))
-    });
+    window.open_entity_dialog(cx, view, |d, _, _, _| d.title(ts!("agent_sees")));
 }
 
 struct AgentSees {
@@ -2006,7 +1621,6 @@ impl Render for AgentSees {
 }
 
 impl PullRequestsPanel {
-    /// What the host injects into this thread's provider, before any call.
     fn agent_tools(
         &self,
         tools: &tcode_protocol::InjectedTools,
@@ -2014,42 +1628,32 @@ impl PullRequestsPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.agent_tools_open;
-        let label = crate::tr!("pull_requests.agent_sees").into_owned();
-        let header = crate::material::accessible_clickable(
-            h_flex(),
-            "pr-agent-tools",
-            gpui::Role::Button,
-            label.clone(),
-            cx,
+        let label = ts!("agent_sees");
+        let header = kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                "pr-agent-tools",
+                gpui::Role::Button,
+                label.clone(),
+                cx,
+            )
+            .aria_expanded(open)
+            .gap_xs(cx)
+            .items_center()
+            .text_secondary(false, cx)
+            .cursor_pointer(),
+            Icon::new(IconName::Bot),
+            fade_text(label)
         )
-        .aria_expanded(open)
-        .gap(cx.theme().tokens.spacing.xs)
-        .items_center()
-        .text_secondary(false, cx)
-        .cursor_pointer()
-        .child(Icon::new(IconName::Bot))
-        .child(crate::widgets::fade_text(label))
         .on_click(cx.listener(|this, _, _, cx| {
             this.agent_tools_open = !this.agent_tools_open;
             cx.notify();
         }));
         let body = agent_sees_body(tools, "pr-agent", cx).pt(cx.theme().tokens.spacing.xs);
-        // Open in the side panel, the list takes a flex share (basis 0) and scrolls in it: at
-        // its content height it would push the panel past its bounds. The bottom sheet
-        // scrolls its own content, so there the list keeps its natural height.
         let fill = open && !self.window_state.read(cx).compact;
-        // The share glides: from the section's closed height (its header
-        // and inset, measured each frame) to an even share of the column
-        // with the list above it, and back. gpui-base has no flex-share
-        // glide and `SizeGlide` glides content sizes, so the basis and the
-        // grow are interpolated here.
-        // The window turning compact moves the panel into a bottom sheet,
-        // where the list keeps its natural height; the share glides there
-        // under the new parent too.
         let share = self.motion.transition(
             "pr-agent-tools-share",
             if fill { 1f32 } else { 0. },
-            GLIDE,
             window,
             cx,
         );
@@ -2059,41 +1663,39 @@ impl PullRequestsPanel {
         let header = gpui_base::ElementExt::on_prepaint(header, move |bounds, _, _| {
             measured.set(bounds.size.height + inset);
         });
-        v_flex()
-            .map(|section| {
-                if share >= 1. {
-                    section.flex_1().min_h_0()
-                } else if share <= 0. {
-                    section.flex_none()
-                } else {
-                    section
-                        .flex_basis(closed * (1. - share))
-                        .flex_grow(share)
-                        .flex_shrink(share)
-                        .min_h_0()
-                }
-            })
-            .px(px(crate::material::CARD_INSET))
-            .py(cx.theme().tokens.spacing.sm)
-            .child(header)
-            .child(
-                div()
-                    .id("pr-agent-tools-scroll")
-                    .when(share > 0., |list| list.flex_1().min_h_0())
-                    .child(
-                        crate::widgets::Collapsible::new("pr-agent-tools-body", open)
-                            .motion(&self.motion)
-                            .content(body),
-                    )
-                    .overflow_y_scroll_area(),
-            )
-            .into_any_element()
+        kids!(
+            v_flex()
+                .map(|section| {
+                    if share >= 1. {
+                        section.grow_min_h()
+                    } else if share <= 0. {
+                        section.flex_none()
+                    } else {
+                        section
+                            .flex_basis(closed * (1. - share))
+                            .flex_grow(share)
+                            .flex_shrink(share)
+                            .min_h_0()
+                    }
+                })
+                .px(px(crate::material::CARD_INSET))
+                .py(cx.theme().tokens.spacing.sm),
+            header,
+            div()
+                .id("pr-agent-tools-scroll")
+                .when(share > 0., |list| list.grow_min_h())
+                .child(
+                    crate::widgets::Collapsible::new("pr-agent-tools-body", open)
+                        .motion(&self.motion)
+                        .content(body),
+                )
+                .overflow_y_scroll_area()
+        )
+        .into_any_element()
     }
 }
 impl Render for PullRequestsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Level two: the pull request the thread opened, in the wide layout's tab, pushed over
-        // the list and popped back off it. The phone's page is the shell's.
         let open = (!self.window_state.read(cx).compact)
             .then(|| {
                 let session = self.session_id.clone()?;
@@ -2106,7 +1708,7 @@ impl Render for PullRequestsPanel {
             self.detail
                 .update(cx, |detail, cx| detail.show(session, key, cx));
         }
-        let page = crate::motion::shown("pr-detail-page", opened.then_some(()), SHOW, window, cx);
+        let page = crate::motion::shown_if("pr-detail-page", opened, window, cx);
         let Some(page) = page else {
             return self.list(window, cx);
         };
@@ -2117,33 +1719,27 @@ impl Render for PullRequestsPanel {
                 .into_any_element();
         }
         let progress = page.progress();
-        div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(gpui::relative(-0.25 * progress))
-                    .right(gpui::relative(0.25 * progress))
-                    .child(self.list(window, cx)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(gpui::relative(1. - progress))
-                    .right(gpui::relative(progress - 1.))
-                    .opacity(if page.leaving() { 1. } else { progress })
-                    .bg(crate::material::content_surface(cx))
-                    .child(self.detail.clone()),
-            )
-            // Neither page takes input while one slides over the other.
-            .child(div().absolute().inset_0().occlude())
-            .into_any_element()
+        kids!(
+            div().relative().size_full().overflow_hidden(),
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(gpui::relative(-0.25 * progress))
+                .right(gpui::relative(0.25 * progress))
+                .child(self.list(window, cx)),
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(gpui::relative(1. - progress))
+                .right(gpui::relative(progress - 1.))
+                .opacity(if page.leaving() { 1. } else { progress })
+                .bg(crate::material::content_surface(cx))
+                .child(self.detail.clone()),
+            div().fill_abs().occlude()
+        )
+        .into_any_element()
     }
 }
 
@@ -2178,14 +1774,10 @@ impl PullRequestsPanel {
             .and_then(|status| status.injected_tools.clone());
         let compact = self.window_state.read(cx).compact;
         let entries = list_entries(&links, &operations, store, cx);
-        // A row, caption or notice that comes or goes folds in or away carrying the gap above
-        // it, and one whose place changes (a reorder, a pull request joining a stack) glides
-        // there; the list starts a gap early so the first one sits at its top.
         let this = &*self;
         let entries = crate::motion::keyed(
             "pull-request-entries",
             entries,
-            ROWS,
             window,
             cx,
             |_, entry, window, cx| {
@@ -2194,22 +1786,15 @@ impl PullRequestsPanel {
                         host,
                         text,
                         credential,
-                    } => crate::material::card(cx)
+                    } => kids!(crate::material::card(cx)
                         .flex_row()
                         .items_center()
-                        .text_token(&cx.theme().tokens.typography.xs)
-                        .child(div().flex_1().child(text.clone()))
-                        .when(*credential, |notice| {
-                            notice.child(
-                                Button::new(SharedString::from(format!("pr-settings-{host}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .label(crate::tr!("pull_requests.open_settings"))
+                        .text_xs_tok(cx), div().flex_1().child(text.clone()), if *credential => Button::new(ss!("pr-settings-{host}"))
+                                    .ghost_xs()
+                                    .label(t!("open_settings"))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(Box::new(OpenSourceControl), cx)
-                                    }),
-                            )
-                        })
+                                    }))
                         .into_any_element(),
                     ListEntry::Caption {
                         stack,
@@ -2247,27 +1832,19 @@ impl PullRequestsPanel {
                         cx,
                     ),
                 };
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .pt_1()
-                    .child(entry)
-                    .into_any_element()
+                div().full_min().pt_1().child(entry).into_any_element()
             },
         );
         let rows = div()
             .id("pull-request-rows")
-            .w_full()
-            .min_w_0()
-            .child(entries.render(v_flex().w_full().min_w_0().mt(gpui::rems(-0.25))));
+            .full_min()
+            .child(entries.render(v_flex().full_min().mt(gpui::rems(-0.25))));
         let agent_tools = agent_tools.map(|tools| self.agent_tools(&tools, window, cx));
         let count = links.iter().filter(|link| link.visible()).count();
-        // Monitoring pauses and resumes for the whole thread, beside the watches it governs.
         let monitoring = crate::motion::shown(
             "pr-monitoring-shown",
             (!read_only && watchable && tcode_core::pull_request::watched(&links).next().is_some())
                 .then_some(watches_paused),
-            SHOW,
             window,
             cx,
         )
@@ -2275,15 +1852,14 @@ impl PullRequestsPanel {
             let paused = kept.value;
             let store = self.store.clone();
             let session = session.clone();
-            let button = Button::new("pr-monitoring")
-                .debug_selector(|| "pr-monitoring".into())
+            let button = Button::new_dbg("pr-monitoring")
                 .ghost()
                 .icon(if paused {
                     IconName::Play
                 } else {
                     IconName::Pause
                 })
-                .label(crate::tr!(if paused {
+                .label(tr!(if paused {
                     "pull_requests.resume_monitoring"
                 } else {
                     "pull_requests.pause_monitoring"
@@ -2299,116 +1875,60 @@ impl PullRequestsPanel {
             let store = self.store.clone();
             let session = session.clone();
             Button::new(id)
-                .outline()
-                .small()
+                .outline_sm()
                 .icon(IconName::Plus)
-                .label(crate::tr!("pull_requests.link_menu"))
+                .label(t!("link_menu"))
                 .on_click(move |_, window, cx| {
                     if let Some(id) = &session {
                         open_link_dialog(store.clone(), id.clone(), window, cx);
                     }
                 })
         };
-        // The first link cross-fades the list over the empty state.
-        let emptied = gpui_base::motion::transition(
-            "pr-empty",
-            if count == 0 { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
-            window,
-            cx,
-        );
+        let emptied = crate::motion::step("pr-empty", if count == 0 { 1. } else { 0. }, window, cx);
         let empty_state = |cx: &App| {
             crate::material::empty_state(
                 Icon::new(IconName::GitPullRequest),
-                crate::tr!("pull_requests.empty_title").into_owned(),
-                crate::tr!("pull_requests.empty_desc").into_owned(),
+                ts!("empty_title"),
+                ts!("empty_desc"),
                 cx,
             )
         };
-        let was_empty = (count > 0 && emptied > 0.).then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .opacity(emptied)
-                .child(empty_state(cx))
-        });
+        let was_empty = (count > 0 && emptied > 0.)
+            .then(|| div().fill_abs().opacity(emptied).child(empty_state(cx)));
         if count == 0 {
             let empty = empty_state(cx).opacity(emptied).when(!read_only, |empty| {
                 empty.child(div().pt_1().child(link_button("link-pr-empty")))
             });
-            return v_flex()
-                .size_full()
-                .on_action(cx.listener(Self::change_link))
-                .on_action(cx.listener(Self::change_watch))
-                .on_action(cx.listener(Self::run_lifecycle))
-                .child(rows.p_2())
-                .child(empty)
-                .children(agent_tools)
+            return kids!(on_actions!(
+                v_flex().size_full(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
+            ), rows.p_2(), empty, ..agent_tools)
                 .into_any_element();
         }
         let summary = self.summary(&links, count, cx);
         let summary = div().flex_1().text_secondary(compact, cx).child(summary);
         if compact {
-            // The bottom sheet scrolls its own content, so the list keeps its natural height.
-            return v_flex()
-                .relative()
-                .w_full()
-                .gap_3()
-                .children(was_empty)
-                .on_action(cx.listener(Self::change_link))
-                .on_action(cx.listener(Self::change_watch))
-                .on_action(cx.listener(Self::run_lifecycle))
-                .child(rows)
-                .child(summary)
-                .children(agent_tools)
-                .children(monitoring.map(|(kept, button)| kept.fold(button.outline().w_full())))
-                .when(!read_only, |sheet| {
-                    sheet.child(link_button("link-pr").w_full())
-                })
-                .into_any_element();
+            return kids!(on_actions!(
+                v_flex().relative().w_full().gap_3().children(was_empty), cx =>
+                Self::change_link, Self::change_watch, Self::run_lifecycle
+            ), rows, summary, ..agent_tools, ..monitoring.map(|(kept, button)| kept.fold(button.outline().w_full())), if !read_only => link_button("link-pr").w_full())
+            .into_any_element();
         }
-        v_flex()
-            .size_full()
-            .min_w_0()
-            .on_action(cx.listener(Self::change_link))
-            .on_action(cx.listener(Self::change_watch))
-            .on_action(cx.listener(Self::run_lifecycle))
-            .child(
-                div()
+        kids!(on_actions!(
+            v_flex().size_full().min_w_0(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
+        ), kids!(div()
                     .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
+                    .grow_min_h(), div()
                             .id("pr-scroll")
                             .size_full()
                             .opacity(1. - emptied)
                             .child(rows.p_2())
                             .overflow_y_scroll_area()
-                            .track_scroll(&self.scroll),
-                    )
-                    .children(was_empty),
-            )
-            .children(agent_tools)
-            .child(
-                crate::material::bar("pr-footer", crate::material::Bar::Toolbar, false, cx)
+                            .track_scroll(&self.scroll), ..was_empty), ..agent_tools, kids!(crate::material::bar("pr-footer", crate::material::Bar::Toolbar, false, cx)
                     .items_center()
                     .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(summary)
-                    .children(monitoring.map(|(kept, button)| kept.fade(button.xsmall())))
-                    .when(!read_only, |footer| {
-                        footer.child(
-                            link_button("link-pr")
-                                .ghost()
-                                .xsmall()
-                                .label(crate::tr!("pull_requests.link_short")),
-                        )
-                    }),
-            )
+                    .border_color(cx.theme().border), summary, ..monitoring.map(|(kept, button)| kept.fade(button.xsmall())), if !read_only => link_button("link-pr").ghost_xs().label(t!("link_short"))))
             .into_any_element()
     }
-    /// How many pull requests are open and linked, and how long ago the newest sync was.
     fn summary(&self, links: &[ThreadPullRequestLink], count: usize, cx: &App) -> String {
         let open = links
             .iter()
@@ -2422,8 +1942,8 @@ impl PullRequestsPanel {
             .count();
         let mut summary = format!(
             "{} · {}",
-            crate::tr!("pull_requests.summary_open", count = open.to_string()),
-            crate::tr!("pull_requests.summary_linked", count = count.to_string())
+            t!("summary_open", count = open),
+            t!("summary_linked", count = count)
         );
         if let Some(synced) = links
             .iter()
@@ -2432,8 +1952,8 @@ impl PullRequestsPanel {
         {
             summary.push_str(&format!(
                 " · {}",
-                crate::tr!(
-                    "pull_requests.summary_synced",
+                t!(
+                    "summary_synced",
                     ago = crate::time::humanize_ago(
                         self.store.read(cx).host_now_secs(cx).saturating_sub(synced)
                     )
@@ -2443,7 +1963,6 @@ impl PullRequestsPanel {
         summary
     }
 }
-/// The notices, captions and rows the list shows, in order, each under its key.
 fn list_entries(
     links: &[ThreadPullRequestLink],
     operations: &[pull_request::PullRequestStackOperation],
@@ -2451,7 +1970,6 @@ fn list_entries(
     cx: &App,
 ) -> Vec<(SharedString, ListEntry)> {
     let mut entries: Vec<(SharedString, ListEntry)> = Vec::new();
-    // One notice per host whose pull requests cannot sync, in the order the links name them.
     let mut hosts = Vec::new();
     for link in links {
         if !hosts.contains(&link.key.host) {
@@ -2480,7 +1998,7 @@ fn list_entries(
             });
         if let Some((text, credential)) = notice {
             entries.push((
-                SharedString::from(format!("notice-{host}")),
+                ss!("notice-{host}"),
                 ListEntry::Notice {
                     host,
                     text,
@@ -2490,22 +2008,19 @@ fn list_entries(
         }
     }
     let shared: std::rc::Rc<[ThreadPullRequestLink]> = links.into();
-    let row_key = |key: &PullRequestKey| {
-        SharedString::from(format!(
-            "row-{}/{}#{}",
-            key.host, key.repository, key.number
-        ))
-    };
+    let row_key = |key: &PullRequestKey| ss!("row-{}/{}#{}", key.host, key.repository, key.number);
     for group in pull_request::groups(links) {
         if let Some(stack) = group.stack {
             let anchor = group.links[0];
             let operation =
                 tcode_core::pull_request::stack_operation(operations, links, &anchor.key).cloned();
             entries.push((
-                SharedString::from(format!(
+                ss!(
                     "stack-{}/{}#{}",
-                    anchor.key.host, anchor.key.repository, anchor.key.number
-                )),
+                    anchor.key.host,
+                    anchor.key.repository,
+                    anchor.key.number
+                ),
                 ListEntry::Caption {
                     stack: stack.clone(),
                     operation,
@@ -2567,7 +2082,7 @@ impl LinkDialog {
         }
         let reference = self.input.read(cx).value().to_string();
         if reference.trim().is_empty() {
-            self.error = Some(crate::tr!("pull_requests.error_blank").into_owned());
+            self.error = Some(ts!("error_blank"));
             cx.notify();
             return;
         }
@@ -2583,83 +2098,67 @@ impl LinkDialog {
                 cx,
             )
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.pending = false;
-                match result {
-                    Ok(_) => window.close_dialog(cx),
-                    Err(error) => {
-                        this.error = Some(match error.code.as_str() {
-                            "pull_request_invalid_reference" => {
-                                crate::tr!("pull_requests.error_unrecognized").into_owned()
-                            }
-                            "pull_request_no_repository" => {
-                                crate::tr!("pull_requests.error_no_repository").into_owned()
-                            }
-                            _ => crate::tr!("pull_requests.link_failed", reason = error.message)
-                                .into_owned(),
-                        });
-                        cx.notify();
-                    }
+        cx.spawn_in_then(window, task, |this, result, window, cx| {
+            this.pending = false;
+            match result {
+                Ok(_) => window.close_dialog(cx),
+                Err(error) => {
+                    this.error = Some(match error.code.as_str() {
+                        "pull_request_invalid_reference" => {
+                            ts!("error_unrecognized")
+                        }
+                        "pull_request_no_repository" => {
+                            ts!("error_no_repository")
+                        }
+                        _ => ts!("link_failed", reason = error.message),
+                    });
+                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            }
+        });
     }
 }
 impl Render for LinkDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let error = crate::motion::shown("pr-link-error", self.error.clone(), SHOW, window, cx);
+        let error = crate::motion::shown("pr-link-error", self.error.clone(), window, cx);
         let description = match self.store.read(cx).github_repository(&self.id, cx) {
             Some(repository) => {
-                crate::tr!("pull_requests.dialog_desc_repo", repository = repository)
+                t!("dialog_desc_repo", repository = repository)
             }
-            None => crate::tr!("pull_requests.dialog_desc_url"),
+            None => t!("dialog_desc_url"),
         };
-        v_flex()
-            .gap_3()
-            .child(
-                div()
-                    .text_body(false, cx)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(description.into_owned()),
+        kids!(
+            v_flex().gap_3(),
+            div()
+                .text_body(false, cx)
+                .muted_fg(cx)
+                .child(description.into_owned()),
+            Input::new(&self.input).disabled(self.pending),
+            div()
+                .min_h(cx.theme().tokens.typography.xs.line_height)
+                .text_xs_tok(cx)
+                .text_color(cx.theme().danger)
+                .when_some(error, |slot, error| {
+                    slot.child(error.fade(error.value.clone()))
+                }),
+            kids!(
+                h_flex().gap_2().justify_end(),
+                Button::new("pr-cancel")
+                    .outline_sm()
+                    .disabled(self.pending)
+                    .label(tr!("sidebar.cancel"))
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                Button::new("pr-link")
+                    .primary_sm()
+                    .disabled(self.pending || self.input.read(cx).value().trim().is_empty())
+                    .label(tr!(if self.pending {
+                        "pull_requests.dialog_linking"
+                    } else {
+                        "pull_requests.dialog_link"
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
             )
-            .child(Input::new(&self.input).disabled(self.pending))
-            .child(
-                div()
-                    .min_h(cx.theme().tokens.typography.xs.line_height)
-                    .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(cx.theme().danger)
-                    .when_some(error, |slot, error| {
-                        slot.child(error.fade(error.value.clone()))
-                    }),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("pr-cancel")
-                            .outline()
-                            .small()
-                            .disabled(self.pending)
-                            .label(crate::tr!("sidebar.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("pr-link")
-                            .primary()
-                            .small()
-                            .disabled(self.pending || self.input.read(cx).value().trim().is_empty())
-                            .label(crate::tr!(if self.pending {
-                                "pull_requests.dialog_linking"
-                            } else {
-                                "pull_requests.dialog_link"
-                            }))
-                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                    ),
-            )
+        )
     }
 }
 pub fn open_link_dialog(
@@ -2668,9 +2167,7 @@ pub fn open_link_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder(crate::tr!("pull_requests.dialog_placeholder"))
-    });
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("dialog_placeholder")));
     let dialog = cx.new(|cx| {
         let subscription = cx.subscribe_in(
             &input,
@@ -2693,17 +2190,7 @@ pub fn open_link_dialog(
             _subscription: subscription,
         }
     });
-    window.open_dialog(cx, move |base, _, cx| {
-        base.title(crate::tr!("pull_requests.dialog_title").into_owned())
-            .keyboard(!dialog.read(cx).pending)
-            .close_button(!dialog.read(cx).pending)
-            .overlay_closable(!dialog.read(cx).pending)
-            .footer(crate::overlay::DialogActions::new())
-            .content({
-                let dialog = dialog.clone();
-                move |content, _, _| content.child(dialog.clone())
-            })
-    });
+    window.open_locked_dialog(cx, dialog, |d| d.pending, |_| ts!("dialog_title"));
     input.update(cx, |input, cx| input.focus(window, cx));
 }
 
@@ -2711,8 +2198,6 @@ pub fn open_link_dialog(
 mod tests {
     use super::*;
 
-    /// A dismissed link keeps no time (`tcode_core::pull_request::unlink_pull_request` clears it); its
-    /// number said it was linked some fifty years ago, the epoch.
     #[gpui::test]
     fn a_dismissed_number_names_no_link_time(_cx: &mut gpui::TestAppContext) {
         let link = ThreadPullRequestLink {

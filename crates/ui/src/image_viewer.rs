@@ -1,64 +1,28 @@
-//! The window-level image viewer: one image on a host-filling dialog, zoomed
-//! and panned by wheel, trackpad, pinch, drag, touch, keyboard and a toolbar.
-//! Shared by the composer's pending strip, sent-message thumbnails, Markdown
-//! images and image-link badges.
-
-use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
+use crate::motion::Instant;
+use crate::motion::STEP;
+use crate::store::{ImageHost, images::HostImages};
+use crate::ui_prelude::*;
 use gpui::{
-    App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, ImageSource,
-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement as _, PinchEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
-    Size, StatefulInteractiveElement as _, Styled as _, TouchPhase, Window, actions, div, img,
-    point, prelude::FluentBuilder as _, px, size,
+    Bounds, ClickEvent, FocusHandle, ImageSource, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, PinchEvent, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, actions, img,
+    point, size,
 };
 use gpui_base::motion::{Interpolate, Transition, transition};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::time::Duration;
 
-use crate::icon::IconName;
-use crate::overlay::OverlayExt as _;
-use crate::sizing::Sizable as _;
-use crate::store::{ImageHost, images::HostImages};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
+crate::tr_scope!("image_viewer.");
 actions!(image_viewer, [ZoomIn, ZoomOut, ZoomToFit, ActualSize]);
 
 const CONTEXT: &str = "ImageViewer";
-
-/// Zoom gained by one wheel notch, one key press or one toolbar press.
 const ZOOM_STEP: f32 = 1.25;
-/// What one wheel notch reports when a wheel reports pixels, as browsers do.
 const WHEEL_NOTCH: Pixels = px(100.);
-/// The pixel delta that zooms by a factor of e when a pinch arrives as a
-/// Control-wheel, the encoding browsers give trackpad pinches.
 const PINCH_PIXELS: Pixels = px(100.);
-/// A pan's momentum carries no touch phase; scrolls arriving closer together
-/// than this after the pan's fingers lifted still belong to it.
 const MOMENTUM_GAP: Duration = Duration::from_millis(100);
-/// Zoom relative to the fitted size past which zooming stops. The image's
-/// own size stays reachable even when that lies further out.
 const MAX_ZOOM: f32 = 8.;
-/// What one wheel line is worth when a line delta pans.
 const WHEEL_LINE: Pixels = px(20.);
-/// Pointer travel before a press is a drag rather than the click it began as.
 const DRAG_SLOP: Pixels = px(4.);
 const STAGE_MARGIN: Pixels = px(16.);
 
-/// What the stage shows while it has no image to show.
 #[derive(Clone, PartialEq)]
 enum Placeholder {
     Message(SharedString),
@@ -119,8 +83,6 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// Open `source` in the viewer on the window's dialog stack, where it
-/// inherits Escape dismissal and focus restoration.
 pub(crate) fn open(
     source: impl Into<ViewerSource>,
     title: impl Into<SharedString>,
@@ -151,17 +113,12 @@ pub(crate) fn open(
         dialog
             .fill()
             .close_button(false)
-            .on_close(move |_, _, cx| {
-                closing.update(cx, |viewer, cx| viewer.cancel_original(cx));
-            })
+            .on_close(update_cb!(closing => |viewer, cx| viewer.cancel_original(cx)))
             .child(viewer.clone())
     });
     focus.focus(window, cx);
 }
 
-/// What an image draws when it has no preview to show; the viewer it still opens reads the
-/// original. `caption` names the action on tiles large enough for text, and `framed` gives
-/// the placeholder its own surface where nothing behind the image draws one.
 pub(crate) fn unpreviewed(
     caption: bool,
     framed: bool,
@@ -171,8 +128,7 @@ pub(crate) fn unpreviewed(
     let surface = framed.then(|| (cx.theme().muted, crate::material::radius_card(cx)));
     let caption_text = cx.theme().tokens.typography.xs;
     let spacing_xs = cx.theme().tokens.spacing.xs;
-    let caption =
-        caption.then(|| SharedString::from(crate::tr!("markdown.open_image").into_owned()));
+    let caption = caption.then(|| SharedString::from(tr_s!("markdown.open_image")));
     move || {
         gpui_base::v_flex()
             .size_full()
@@ -195,8 +151,6 @@ pub(crate) fn unpreviewed(
     }
 }
 
-/// Where the image sits: its zoom relative to the fitted size, where 1 fits
-/// the stage, and the pan of its centre from the stage centre.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
     zoom: f32,
@@ -222,17 +176,12 @@ impl Interpolate for Placement {
     }
 }
 
-/// A scroll gesture delimited by touch phases: a trackpad, or fingers on a
-/// touch screen.
 #[derive(Clone, Copy)]
 enum Pan {
     Touching,
-    /// The fingers lifted at this instant, or the momentum after it last moved.
     Coasting(Instant),
 }
 
-/// A primary press on the stage, kept until the click it completes reads it
-/// or a release elsewhere ends it.
 struct Drag {
     origin: Point<Pixels>,
     last: Point<Pixels>,
@@ -246,23 +195,14 @@ pub(crate) struct ImageViewer {
     placement: Placement,
     drag: Option<Drag>,
     pan: Option<Pan>,
-    /// Keys, buttons and double-clicks glide to their placement; wheel,
-    /// pinch and drag track the pointer.
     animate: bool,
-    /// The last frame's geometry, so pointer input resolves against what was
-    /// drawn: the stage is the whole dialog host, the frame is the area a
-    /// fitted image fills, and `natural` is the decoded image's own size, or
-    /// the original's while a preview stands in for it.
     stage: Bounds<Pixels>,
     frame: Size<Pixels>,
     natural: Option<Size<Pixels>>,
-    /// The original's size as its metadata names it, before its bytes arrive.
     original_size: Option<Size<Pixels>>,
     failed: bool,
     target: Option<(ImageHost, tcode_protocol::OriginalTarget)>,
     remote_progress: bool,
-    /// The preview the original replaced, and when: it stays under the
-    /// original while the original fades in over it.
     replaced: Option<(ImageSource, Instant)>,
     original_state: Option<OriginalState>,
     transfer: Option<gpui::Task<()>>,
@@ -308,9 +248,7 @@ impl ImageViewer {
             return;
         };
         let Some(host) = HostImages::link(host, cx) else {
-            self.original_state = Some(OriginalState::Failed(
-                crate::tr!("image_viewer.load_failed").into_owned().into(),
-            ));
+            self.original_state = Some(OriginalState::Failed(t!("load_failed").into()));
             return;
         };
         self.remote_progress = host.is_remote();
@@ -388,9 +326,6 @@ impl ImageViewer {
         }));
     }
 
-    /// The scale at which the image fits the frame. A smaller image is shown
-    /// at its own size rather than enlarged, except a preview of an original
-    /// whose size is not known yet, which stands in at the frame's size.
     fn fit_scale(&self) -> Option<f32> {
         let natural = self.natural?;
         if natural.width <= Pixels::ZERO
@@ -412,7 +347,6 @@ impl ImageViewer {
         )
     }
 
-    /// The zoom that shows the image at its own size.
     fn actual_zoom(&self) -> f32 {
         self.fit_scale().map_or(1., |fit| 1. / fit)
     }
@@ -432,8 +366,6 @@ impl ImageViewer {
         })
     }
 
-    /// The zoom kept in range, and the image kept covering the stage on each
-    /// axis where it is larger and centred on each where it is not.
     fn clamped(&self, placement: Placement) -> Placement {
         let zoom = placement.zoom.clamp(1., self.max_zoom());
         let centred = Placement {
@@ -467,8 +399,6 @@ impl ImageViewer {
         cx.notify();
     }
 
-    /// Zoom to `zoom` keeping the image point under `anchor` where it is,
-    /// as far as the clamp allows.
     fn zoom_to(&mut self, zoom: f32, anchor: Point<Pixels>, animate: bool, cx: &mut Context<Self>) {
         let zoom = zoom.clamp(1., self.max_zoom());
         let ratio = zoom / self.placement.zoom;
@@ -494,8 +424,6 @@ impl ImageViewer {
         );
     }
 
-    /// A double-click or double-tap: back to the fit when zoomed, otherwise
-    /// in to the image's own size, or twice the fit when that is nearer.
     fn toggle_zoom(&mut self, anchor: Point<Pixels>, cx: &mut Context<Self>) {
         let zoom = if self.placement.zoom > 1. {
             1.
@@ -549,9 +477,6 @@ impl ImageViewer {
         }
     }
 
-    /// A trackpad or touch pan moves the image; any other scroll is a wheel,
-    /// and zooms about the pointer, as does a scroll with Control or the
-    /// platform modifier held, as browsers do.
     fn scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         self.pan = match (event.touch_phase, self.pan) {
@@ -607,8 +532,6 @@ impl Render for ImageViewer {
             origin: Point::default(),
             size: viewport,
         };
-        // The frame is centred on the stage, so the band the toolbar takes
-        // above it is mirrored below.
         let band = insets.top.max(insets.bottom)
             + px(crate::material::bar_height(
                 crate::material::Bar::Strip,
@@ -622,7 +545,7 @@ impl Render for ImageViewer {
         self.decode(window, cx);
         self.placement = self.clamped(self.placement);
         let policy = if self.animate {
-            gpui_base::motion::Transition::new(GLIDE)
+            gpui_base::motion::Transition::new(STEP)
         } else {
             Transition::new(Duration::ZERO)
         };
@@ -635,19 +558,16 @@ impl Render for ImageViewer {
         let pannable = self.pannable();
         let muted = cx.theme().muted_foreground;
 
-        // The image fades in once it has decoded, over what stood in for it.
-        let arrived = transition(
+        let arrived = crate::motion::step(
             "image-viewer-arrived",
             if image.is_some() { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
             window,
             cx,
         );
-        // The original fades in over the preview it replaces, in its place.
         let now = cx.background_executor().now();
         let swapped = match &self.replaced {
             Some((_, at)) if !cx.reduce_motion() => {
-                crate::motion::Curve::new(GLIDE).progress(now.saturating_duration_since(*at))
+                crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(*at))
             }
             _ => 1.,
         };
@@ -667,10 +587,8 @@ impl Render for ImageViewer {
             {
                 Placeholder::Message(match &self.original_state {
                     Some(OriginalState::Failed(message)) => message.clone(),
-                    Some(OriginalState::Cancelled) => {
-                        crate::tr!("image_viewer.cancelled").into_owned().into()
-                    }
-                    _ => crate::tr!("image_viewer.load_failed").into_owned().into(),
+                    Some(OriginalState::Cancelled) => t!("cancelled").into(),
+                    _ => t!("load_failed").into(),
                 })
             } else if self.target.is_none() || self.remote_progress {
                 Placeholder::Loading
@@ -678,15 +596,11 @@ impl Render for ImageViewer {
                 Placeholder::Glyph
             }
         });
-        let placeholder =
-            crate::motion::shown("image-viewer-placeholder", placeholder, SHOW, window, cx);
+        let placeholder = crate::motion::shown("image-viewer-placeholder", placeholder, window, cx);
         let stage = div()
             .id("image-viewer-stage")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
+            .fill_abs()
+            .center()
             .occlude()
             .when(pannable, |el| el.cursor_grab())
             .on_mouse_down(
@@ -713,7 +627,7 @@ impl Render for ImageViewer {
                 el.child(
                     img(self.source.clone())
                         .id("image-viewer-content")
-                        .debug_selector(|| "image-viewer-image".into())
+                        .dbg("image-viewer-image")
                         .absolute()
                         .left(bounds.origin.x)
                         .top(bounds.origin.y)
@@ -727,7 +641,6 @@ impl Render for ImageViewer {
                 placeholder.fade(crate::motion::cross_fade(
                     "image-viewer-placeholder-state",
                     state,
-                    CHANGE,
                     window,
                     cx,
                     move |state, _, cx| match state {
@@ -748,7 +661,7 @@ impl Render for ImageViewer {
             crate::material::toolbar_icon_button(
                 "image-viewer-fit",
                 IconName::Minimize2,
-                crate::tr!("image_viewer.fit").into_owned(),
+                ts!("fit"),
                 compact,
             )
             .on_click(cx.listener(|this, _, _, cx| this.set_placement(Placement::FIT, true, cx)))
@@ -756,7 +669,7 @@ impl Render for ImageViewer {
             crate::material::toolbar_icon_button(
                 "image-viewer-actual-size",
                 IconName::Maximize2,
-                crate::tr!("image_viewer.actual_size").into_owned(),
+                ts!("actual_size"),
                 compact,
             )
             .disabled(self.actual_zoom() <= 1.)
@@ -778,48 +691,40 @@ impl Render for ImageViewer {
         let transfer = crate::motion::shown(
             "image-viewer-transfer",
             show_transfer.then(|| self.original_state.clone()).flatten(),
-            SHOW,
             window,
             cx,
         );
         let transfer_controls = transfer.map(|transfer| {
             let panel = crate::material::overlay_contour(div(), cx)
                 .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(cx.theme().tokens.spacing.sm)
+                .center()
+                .gap_sm(cx)
                 .p(cx.theme().tokens.spacing.sm)
                 .rounded(crate::material::radius_overlay(cx))
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .occlude()
                 .map(|panel| match &transfer.value {
-                    OriginalState::Loading { received, total } => panel
-                        .child(
-                            div()
-                                .text_secondary(false, cx)
-                                .child(crate::widgets::fade_text(match total {
-                                    Some(total) => crate::tr!(
-                                        "image_viewer.progress",
-                                        received = received.to_string(),
-                                        total = total.to_string()
-                                    )
-                                    .into_owned(),
-                                    None => crate::tr!("image_viewer.connecting").into_owned(),
-                                })),
-                        )
-                        .child(
-                            Button::new("image-viewer-cancel")
-                                .secondary()
-                                .small()
-                                .label(crate::tr!("image_viewer.cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_original(cx))),
+                    OriginalState::Loading { received, total } => kids!(
+                        panel,
+                        crate::typography::secondary(
+                            fade_text(match total {
+                                Some(total) => ts!("progress", received = received, total = total),
+                                None => ts!("connecting"),
+                            }),
+                            false,
+                            cx,
                         ),
+                        Button::new("image-viewer-cancel")
+                            .secondary()
+                            .small()
+                            .label(t!("cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_original(cx)))
+                    ),
                     OriginalState::Cancelled | OriginalState::Failed(_) => panel.child(
                         Button::new("image-viewer-retry")
                             .secondary()
                             .small()
-                            .label(crate::tr!("image_viewer.retry"))
+                            .label(t!("retry"))
                             .on_click(cx.listener(|this, _, _, cx| this.start_original(cx))),
                     ),
                     OriginalState::Complete => panel,
@@ -835,58 +740,51 @@ impl Render for ImageViewer {
         });
 
         let traffic_lights = crate::window_caption::traffic_light_inset(window, cx);
-        let bar = crate::material::bar_divider_below(
-            crate::material::bar(
-                "image-viewer-toolbar",
-                crate::material::Bar::Strip,
-                compact,
+        let bar = kids!(
+            crate::material::bar_divider_below(
+                crate::material::bar(
+                    "image-viewer-toolbar",
+                    crate::material::Bar::Strip,
+                    compact,
+                    cx,
+                ),
                 cx,
-            ),
-            cx,
-        )
-        .when(traffic_lights > Pixels::ZERO, |bar| bar.pl(traffic_lights))
-        .bg(cx.theme().popover)
-        .child(crate::material::bar_title(self.title.clone(), cx))
-        .child(
+            )
+            .when(traffic_lights > Pixels::ZERO, |bar| bar.pl(traffic_lights))
+            .bg(cx.theme().popover),
+            crate::material::bar_title(self.title.clone(), cx),
             crate::material::toolbar_icon_button(
                 "image-viewer-zoom-out",
                 IconName::ZoomOut,
-                crate::tr!("image_viewer.zoom_out").into_owned(),
+                ts!("zoom_out"),
                 compact,
             )
             .disabled(!zoomed)
             .on_click(cx.listener(|this, _, _, cx| this.step(1. / ZOOM_STEP, cx))),
-        )
-        .child(
-            // Fixed so the zoom controls hold still as the percentage changes.
             div()
                 .w(px(48.))
                 .text_center()
                 .text_secondary(false, cx)
                 .children(percent),
-        )
-        .child(
             crate::material::toolbar_icon_button(
                 "image-viewer-zoom-in",
                 IconName::ZoomIn,
-                crate::tr!("image_viewer.zoom_in").into_owned(),
+                ts!("zoom_in"),
                 compact,
             )
             .disabled(self.placement.zoom >= self.max_zoom())
             .on_click(cx.listener(|this, _, _, cx| this.step(ZOOM_STEP, cx))),
-        )
-        .child(fit_or_actual)
-        .child(
+            fit_or_actual,
             crate::material::toolbar_icon_button(
                 "image-viewer-close",
                 IconName::Close,
-                crate::tr!("image_viewer.close").into_owned(),
+                ts!("close"),
                 compact,
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.cancel_original(cx);
                 window.close_dialog(cx);
-            })),
+            }))
         );
         let toolbar = div()
             .absolute()
@@ -896,25 +794,27 @@ impl Render for ImageViewer {
             .occlude()
             .child(bar);
 
-        div()
-            .id("image-viewer")
-            .track_focus(&self.focus_handle)
-            .key_context(CONTEXT)
-            .size_full()
-            .relative()
-            .overflow_hidden()
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.step(ZOOM_STEP, cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.step(1. / ZOOM_STEP, cx)))
-            .on_action(cx.listener(|this, _: &ZoomToFit, _, cx| {
-                this.set_placement(Placement::FIT, true, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ActualSize, _, cx| {
-                let zoom = this.actual_zoom();
-                this.zoom_to(zoom, this.stage.center(), true, cx);
-            }))
-            .child(stage)
-            .child(toolbar)
-            .children(transfer_controls)
+        kids!(
+            div()
+                .id("image-viewer")
+                .track_focus(&self.focus_handle)
+                .key_context(CONTEXT)
+                .size_full()
+                .relative()
+                .overflow_hidden()
+                .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.step(ZOOM_STEP, cx)))
+                .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.step(1. / ZOOM_STEP, cx)))
+                .on_action(cx.listener(|this, _: &ZoomToFit, _, cx| {
+                    this.set_placement(Placement::FIT, true, cx)
+                }))
+                .on_action(cx.listener(|this, _: &ActualSize, _, cx| {
+                    let zoom = this.actual_zoom();
+                    this.zoom_to(zoom, this.stage.center(), true, cx);
+                })),
+            stage,
+            toolbar,
+            ..transfer_controls
+        )
     }
 }
 
@@ -923,24 +823,14 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::test_frames::draw;
     use gpui::{RenderImage, TestAppContext, VisualTestContext};
     use image::{Frame, ImageBuffer, Rgba};
-
-    struct Body;
-
-    impl Render for Body {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full()
-        }
-    }
 
     fn open_viewer(cx: &mut TestAppContext, width: u32, height: u32) -> &mut VisualTestContext {
         cx.update(crate::test_client::init);
         cx.update(init);
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let body = cx.new(|_| Body);
-            gpui_base::Root::new(body, window, cx)
-        });
+        let (_, cx) = crate::test_client::open_empty_root(cx);
         cx.simulate_resize(size(px(800.), px(600.)));
         let frame = Frame::new(ImageBuffer::from_pixel(width, height, Rgba([0, 0, 0, 255])));
         let image = Arc::new(RenderImage::new(vec![frame]));
@@ -949,22 +839,11 @@ mod tests {
         cx
     }
 
-    fn draw(cx: &mut VisualTestContext) {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
-    }
-
     fn image(cx: &mut VisualTestContext) -> Bounds<Pixels> {
         cx.debug_bounds("image-viewer-image")
             .expect("the viewer shows its image")
     }
 
-    /// An original's bytes replace its preview: the decoded original, smaller
-    /// than the frame, is shown at its own size, which neither the preview at
-    /// its own size nor the preview standing in at the frame's size has.
     #[gpui::test]
     fn a_delivered_original_replaces_its_preview(cx: &mut TestAppContext) {
         use tcode_client::original::{
@@ -1044,8 +923,6 @@ mod tests {
         crate::test_frames::draw_settled(cx);
         assert!(cx.debug_bounds("image-viewer-image").is_none());
 
-        // Contract: Escape cancels an in-flight original even while a dialog
-        // frame still holds the viewer's callbacks.
         use tcode_client::original::{
             OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader,
         };

@@ -45,7 +45,6 @@ impl From<WindowAppearance> for ThemeMode {
     }
 }
 
-/// The application-owned visual values used directly by tcode render code.
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub accent: Hsla,
@@ -63,12 +62,8 @@ pub struct Theme {
     pub link: Hsla,
     pub list_active: Hsla,
     pub list_hover: Hsla,
-    /// A merged pull request.
     pub merged: Hsla,
     pub mode: ThemeMode,
-    /// How far this palette is from the light theme toward the dark one: 0
-    /// or 1 at rest, in between while the theme glides from one mode to the
-    /// other. See [`Theme::by_mode`].
     pub darkness: f32,
     pub mono_font_family: SharedString,
     pub muted: Hsla,
@@ -95,7 +90,6 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Connection severity shared by the sidebar and attached machine row.
     pub(crate) fn connection_color(&self, state: &tcode_client::ConnectionState) -> Hsla {
         match state {
             tcode_client::ConnectionState::Connected { .. }
@@ -105,16 +99,10 @@ impl Theme {
         }
     }
 
-    /// The composer's fast-mode bolt when fast mode is on. Deliberately not a
-    /// theme token: one electric amber that reads on both light and dark
-    /// surfaces, so the state is recognisable regardless of the active theme.
     pub(crate) fn fast_mode_accent(&self) -> Hsla {
         gpui::rgb(0xF5A524).into()
     }
 
-    /// The effort slider's fill and label at the highest reasoning level.
-    /// Deliberately not a theme token, for the same reason as
-    /// [`Self::fast_mode_accent`].
     pub(crate) fn max_effort_accent(&self) -> Hsla {
         gpui::rgb(0x924FF7).into()
     }
@@ -123,9 +111,6 @@ impl Theme {
         &self.theme_name
     }
 
-    /// A colour the code picks by mode rather than reading from a token:
-    /// `light` in the light theme, `dark` in the dark one, and the mix the
-    /// palette has reached while the theme glides between them.
     pub(crate) fn by_mode(&self, light: Hsla, dark: Hsla) -> Hsla {
         glide::mix(light, dark, self.darkness)
     }
@@ -170,7 +155,6 @@ struct ThemeConfig {
     mode: String,
     #[serde(rename = "font.family")]
     font_family: String,
-    /// Absent, the platform's monospace family gpui-base defaults to.
     #[serde(rename = "mono_font.family", default)]
     mono_font_family: Option<String>,
     colors: HashMap<String, String>,
@@ -314,9 +298,6 @@ impl TryFrom<ThemeConfig> for Theme {
     }
 }
 
-/// Tcode's corner radii: chips, badges and inline code at `sm`; controls,
-/// buttons, inputs and code blocks at `md`; overlays at `lg`; the phone's
-/// sheet at `xl`.
 fn radius_scale() -> RadiusTokens {
     let mut radius = RadiusTokens::default();
     radius.none = px(0.);
@@ -359,15 +340,10 @@ fn type_scale(sans: SharedString, mono: SharedString) -> TypographyTokens {
     typography
 }
 
-/// Initialize gpui-base behavior and tcode's application-owned theme.
 pub fn init(cx: &mut App) {
     init_with_json(TCODE_THEME, cx);
 }
 
-/// Initialize from a caller-supplied copy of the embedded theme.
-///
-/// The desktop app uses this to flatten its translucent canvas colors when
-/// the platform window is opaque.
 pub fn init_with_json(theme_json: &str, cx: &mut App) {
     gpui_base::init(cx);
     crate::overlay::init(cx);
@@ -379,7 +355,6 @@ pub fn init_with_json(theme_json: &str, cx: &mut App) {
     change_mode(ThemeMode::Light, None, cx);
 }
 
-/// Switch to `mode` at once. A glide under way stops where it is replaced.
 pub fn change_mode(mode: ThemeMode, window: Option<&mut Window>, cx: &mut App) {
     glide::stop(cx);
     install(themes(mode, cx), cx);
@@ -390,12 +365,10 @@ pub fn change_mode(mode: ThemeMode, window: Option<&mut Window>, cx: &mut App) {
     }
 }
 
-/// The parsed theme for `mode`.
 fn themes(mode: ThemeMode, cx: &App) -> Theme {
     palette(mode, cx).clone()
 }
 
-/// `mode`'s palette at rest: the one a glide toward `mode` ends on.
 pub(crate) fn palette(mode: ThemeMode, cx: &App) -> &Theme {
     match mode {
         ThemeMode::Light => &cx.global::<Themes>().light,
@@ -403,8 +376,6 @@ pub(crate) fn palette(mode: ThemeMode, cx: &App) -> &Theme {
     }
 }
 
-/// Make `theme` the one every view reads: Tcode's own and gpui-base's, built
-/// from it.
 fn install(theme: Theme, cx: &mut App) {
     let look = crate::widgets::scrollbar::Look::of(&theme);
     let mut base_theme = gpui_base::Theme::default();
@@ -420,9 +391,6 @@ fn install(theme: Theme, cx: &mut App) {
     };
     base_theme.scrollbar = ScrollbarTheme::new()
         .with_mode(mode)
-        // gpui-base ships no scrollbar motion; this is the one gpui-kit's
-        // styled layer projects onto it (gpui-component's `scrollbar_motion`),
-        // which keeps it private.
         .with_motion(
             ScrollbarMotion::default()
                 .with_enter(Duration::from_millis(300))
@@ -454,8 +422,6 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
     change_mode(appearance.into(), window, cx);
 }
 
-/// Apply a settings theme mode to the live window (shared with the palette's
-/// "Toggle theme" action), its colours gliding to the new palette.
 pub(crate) fn apply_theme(mode: crate::settings::ThemeMode, window: &mut Window, cx: &mut App) {
     let mode = match mode {
         crate::settings::ThemeMode::Light => ThemeMode::Light,
@@ -465,18 +431,6 @@ pub(crate) fn apply_theme(mode: crate::settings::ThemeMode, window: &mut Window,
     glide_mode(mode, window, cx);
 }
 
-/// The family the interface is drawn in. The theme asks for the system's font
-/// by GPUI's name for it. macOS, iOS and Windows have one that is always
-/// there. Elsewhere the name is the DM Sans the client carries:
-///
-/// - a browser tab's canvas reaches no system font;
-/// - on Linux gpui-fast 0.1.16 takes the name to be IBM Plex Sans, and where
-///   that is not installed the first of its fallbacks to be found is the
-///   embedded monospace Lilex;
-/// - on Android it is Roboto as read from `/system/fonts`, and a device
-///   without a family of that name has none of GPUI's fallbacks either; GPUI
-///   then draws with a font that already resolved, and panics when the
-///   interface font is the first it is asked for.
 fn interface_font(family: String) -> String {
     #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
     if family == ".SystemUIFont" {

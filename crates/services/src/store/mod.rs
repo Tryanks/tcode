@@ -1,33 +1,3 @@
-//! Persistence for tcode threads.
-//!
-//! Projects, thread metadata and every thread's event log live in one Turso
-//! database, `tcode.db`, in the data dir ([`data_dir`]):
-//!   * `projects` and `sessions` hold each [`Project`] / [`SessionMeta`] as the
-//!     JSON serde produces for it.
-//!   * `threads` gives every thread a key; `events` holds each thread's log
-//!     as one row per line, keyed by the thread's key and the line's position
-//!     ([`rows`]). A row's canonical bytes are a `{ ts, event }` record, or
-//!     whatever a migrated or imported log contained, with its `\n`; it is
-//!     stored compressed, with its base64 images in files under `blobs/`
-//!     ([`codec`], [`blobs`]). Positions only grow, and a gap is a row that
-//!     held nothing a fold needs: a turn-changes snapshot that a later one
-//!     supersedes is kept without its diffs
-//!     ([`tcode_core::session::TurnSnapshots`]), and the streamed deltas an
-//!     item's completion repeats are not kept at all
-//!     ([`tcode_core::session::ItemStreams`]).
-//!   * `turn_index` holds append-maintained turn boundaries.
-//!   * `kept_worktrees` holds the path of every worktree whose thread was
-//!     deleted with the worktree kept.
-//!
-//! An older build's `tcode.db` is moved into this layout in the background,
-//! a thread at a time, while the store serves ([`source`], [`moving`]).
-//!
-//! Model and command caches stay as JSON files beside it.
-//!
-//! Replay accepts timestamped records and legacy bare [`AgentEvent`] lines,
-//! reads any other row as it is stored ([`read_row`]), then folds
-//! [`StoredEvent`]s into a [`tcode_core::session::Timeline`].
-
 mod activity;
 mod blobs;
 mod codec;
@@ -64,28 +34,18 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use agent::{AgentEvent, ModelSpec, ProviderCommand, ProviderKind};
+use codec::{Encoder, Mode};
+use db::{Broken, Db, SCHEMA_VERSION, blob, integer, is_broken};
+use rows::{Storage, Stored};
 use serde::{Deserialize, Serialize};
-
 use tcode_core::project::{IndexFile, Project, SessionMeta};
 use tcode_core::session::{Author, StoredEvent, SupersededStream};
 
-use codec::{Decoder, Encoder, Mode};
-use db::{Broken, Db, SCHEMA_VERSION, blob, integer, is_broken};
-use rows::{Storage, Stored};
-
 const DATA_DIR_ENV: &str = "TCODE_DATA_DIR";
 const DB_FILE: &str = "tcode.db";
-/// Held with an OS file lock for as long as a host owns the data dir, which
-/// covers the migration as well as the open database. It is never deleted:
-/// unlinking a lock file while another process waits on it would let two
-/// owners in.
 const LOCK_FILE: &str = "tcode.lock";
-/// A macOS permission relaunch starts the new instance while the old one is
-/// still closing its store.
 const RELAUNCH_WAIT: Duration = Duration::from_secs(15);
 
-/// On-disk envelope wrapping each event with its record time. Kept private:
-/// callers deal in [`StoredEvent`] (which tolerates the legacy bare form).
 #[derive(Serialize, Deserialize)]
 struct EventEnvelope {
     #[serde(default)]
@@ -96,9 +56,6 @@ struct EventEnvelope {
     event: AgentEvent,
 }
 
-/// Stamped on every item row, as `file_diff_version` is on every file
-/// change: the releases from v0.2.1 to v0.4.0 open this database and convert
-/// a row without them from an older shape.
 const ITEM_VERSION: u8 = 1;
 
 #[derive(Serialize)]
@@ -146,12 +103,8 @@ impl<'a> EventEnvelopeRef<'a> {
     }
 }
 
-/// Which installation a cached command list belongs to. Native commands
-/// depend on the provider's home (its plugins, skills and settings), so two
-/// profiles with different homes never seed each other's menus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandsCacheKey {
-    /// `home` is the profile's home override; `None` is the CLI's default.
     Native {
         provider: ProviderKind,
         home: Option<PathBuf>,
@@ -162,7 +115,6 @@ pub enum CommandsCacheKey {
 }
 
 impl CommandsCacheKey {
-    /// `None` for an ACP session without an agent id.
     pub fn new(
         provider: ProviderKind,
         home: Option<PathBuf>,
@@ -177,20 +129,15 @@ impl CommandsCacheKey {
     }
 }
 
-/// 64-bit FNV-1a: a short, stable file-name segment for a home path.
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })
 }
 
-/// Cheap, cloneable handle to the data directory. Every handle for the same
-/// directory in this process shares one database, writer and lifecycle.
 #[derive(Clone)]
 pub struct SessionStore {
     root: PathBuf,
-    /// An older build's data dir that moves into `root` before the store
-    /// opens ([`SessionStore::migrate`]).
     previous: Option<PathBuf>,
     shared: Arc<Shared>,
 }
@@ -204,16 +151,10 @@ impl std::fmt::Debug for SessionStore {
     }
 }
 
-/// Whether the entry `name` directly inside a data dir belongs to the thread
-/// store: its database and the files beside it, an older build's database
-/// while its threads move, and the blobs cut out of stored rows.
 pub fn holds_conversations(name: &std::ffi::OsStr) -> bool {
     name == blobs::DIR || name.to_str().is_some_and(|name| name.starts_with(DB_FILE))
 }
 
-/// The data dir: `TCODE_DATA_DIR` when it is set — a throwaway profile (its
-/// own sessions, settings and installed ACP agents) for demos and screenshots —
-/// else `~/.tcode` on every platform.
 pub fn data_dir() -> io::Result<PathBuf> {
     if let Some(dir) = std::env::var_os(DATA_DIR_ENV).filter(|dir| !dir.is_empty()) {
         return Ok(PathBuf::from(dir));
@@ -233,30 +174,18 @@ pub fn data_dir() -> io::Result<PathBuf> {
 
 struct Shared {
     state: Mutex<State>,
-    /// Signalled whenever an operation finishes, for [`SessionStore::close`].
     idle: Condvar,
-    /// Per-session event-log generation, advanced after every committed
-    /// change to that log; see [`SessionStore::event_generation`].
     generations: Mutex<HashMap<String, u64>>,
     next_generation: AtomicU64,
 }
 
 enum State {
-    /// Opened on first use, so a handle that only needs the directory (a
-    /// subcommand, a settings file) never takes the data dir.
     Unopened,
-    /// The data dir is owned, for a migration and then the database, but the
-    /// database is not open yet.
     Owned(File),
-    /// [`SessionStore::migrate`] holds the ownership lock while it runs.
     Migrating,
     Open(Live),
-    /// [`SessionStore::close`] is waiting for in-flight operations.
     Closing(Live),
     Closed,
-    /// A panic or an unrecoverable connection: nothing is served again, and
-    /// the ownership lock stays held while any handle remains, so no other
-    /// process opens a database this one may have left mid-operation.
     Failed {
         reason: String,
         _ownership: Option<File>,
@@ -269,13 +198,8 @@ struct Live {
     in_flight: usize,
 }
 
-/// Every open handle by canonical data dir, so a second
-/// [`SessionStore::open_at`] in one process shares the first one's database
-/// instead of contending for its locks.
 static STORES: LazyLock<Mutex<HashMap<PathBuf, Weak<Shared>>>> = LazyLock::new(Default::default);
 
-/// One change to the store. [`SessionStore::apply`] commits a sequence of them
-/// in a single transaction.
 #[derive(Debug, Clone)]
 pub struct Mutation(Op);
 
@@ -286,7 +210,6 @@ enum Op {
         line: Vec<u8>,
         projection: Option<(String, Vec<u8>)>,
         record: Box<StoredEvent>,
-        /// `None` when no fold followed the log up to this record.
         streams: Option<Option<SupersededStream<u64>>>,
     },
     ReplaceEventLog {
@@ -303,7 +226,6 @@ enum Op {
     RemoveSession(String),
     RemoveProject(String),
     KeepWorktree(PathBuf),
-    /// A thread's log replaced by the lines of a staged file.
     ImportEventLog {
         session_id: String,
         path: PathBuf,
@@ -311,7 +233,6 @@ enum Op {
     Move(MoveOp),
 }
 
-/// A change to what the store keeps of moving projects ([`moves`]).
 #[derive(Debug, Clone)]
 enum MoveOp {
     PutRecord { id: String, body: Vec<u8> },
@@ -322,14 +243,10 @@ enum MoveOp {
 }
 
 impl Mutation {
-    /// Append one event, wrapped in a timestamped envelope
-    /// (`{"ts": <unix_ms>, "event": {…}}`).
     pub fn append_event(session_id: &str, ts: u64, event: &AgentEvent) -> io::Result<Self> {
         Self::append_authored_event(session_id, ts, event, None, None, |_| None)
     }
 
-    /// `project` returns a derived body using the same policy/version as
-    /// [`LogRead::visit_projected_rows`]; it never replaces the canonical event.
     pub fn append_authored_event(
         session_id: &str,
         ts: u64,
@@ -357,9 +274,6 @@ impl Mutation {
         }))
     }
 
-    /// An append whose log a fold followed up to it, with the deltas the fold
-    /// found it supersedes: they leave the log in the same transaction. An
-    /// append no fold followed leaves its thread to the compaction pass.
     pub fn superseding(mut self, superseded: Option<SupersededStream<u64>>) -> Self {
         if let Op::AppendEvent { streams, .. } = &mut self.0 {
             *streams = Some(superseded);
@@ -367,7 +281,6 @@ impl Mutation {
         self
     }
 
-    /// Replace a session's whole native event log with `bytes`, kept exactly.
     pub fn replace_event_log(session_id: &str, bytes: Vec<u8>) -> Self {
         Self(Op::ReplaceEventLog {
             session_id: session_id.to_owned(),
@@ -375,8 +288,6 @@ impl Mutation {
         })
     }
 
-    /// Give `dst` a copy of `src`'s event log. A missing source is an empty
-    /// transcript.
     pub fn clone_events(src: &str, dst: &str) -> Self {
         Self(Op::CloneEvents {
             src: src.to_owned(),
@@ -385,7 +296,6 @@ impl Mutation {
         })
     }
 
-    /// Give `dst` the rows of `src`'s log up to `bound`.
     pub fn clone_events_to(src: &str, dst: &str, bound: CloneBound) -> Self {
         Self(Op::CloneEvents {
             src: src.to_owned(),
@@ -394,35 +304,26 @@ impl Mutation {
         })
     }
 
-    /// Insert or replace a meta (by id).
     pub fn upsert_meta(meta: SessionMeta) -> Self {
         Self(Op::UpsertMeta(Box::new(meta)))
     }
 
-    /// Insert or replace a project; its previous managed icon is removed once
-    /// the change has committed.
     pub fn upsert_project(project: Project) -> Self {
         Self(Op::UpsertProject(Box::new(project)))
     }
 
-    /// Remove a session's meta and its event log.
     pub fn remove_session(id: &str) -> Self {
         Self(Op::RemoveSession(id.to_owned()))
     }
 
-    /// Remove a project; its managed icon is removed once the change has
-    /// committed. Sessions are removed separately.
     pub fn remove_project(id: &str) -> Self {
         Self(Op::RemoveProject(id.to_owned()))
     }
 
-    /// Record that the worktree at `path` outlives its deleted thread.
     pub fn keep_worktree(path: &Path) -> Self {
         Self(Op::KeepWorktree(path.to_owned()))
     }
 
-    /// Replace a session's whole event log with the lines of the file at
-    /// `path`, kept exactly and read as the transaction commits.
     pub fn import_event_log(session_id: &str, path: &Path) -> Self {
         Self(Op::ImportEventLog {
             session_id: session_id.to_owned(),
@@ -430,7 +331,6 @@ impl Mutation {
         })
     }
 
-    /// Keep `body` as the journal record of the move `id` leaving this machine.
     pub fn put_move_record(id: &str, body: Vec<u8>) -> Self {
         Self(Op::Move(MoveOp::PutRecord {
             id: id.to_owned(),
@@ -438,13 +338,10 @@ impl Mutation {
         }))
     }
 
-    /// The move `id` leaving this machine has ended.
     pub fn remove_move_record(id: &str) -> Self {
         Self(Op::Move(MoveOp::RemoveRecord(id.to_owned())))
     }
 
-    /// The move `id` arrived here as `project_id`; a second arrival of it fails
-    /// the transaction.
     pub fn record_move_in(id: &str, project_id: &str) -> Self {
         Self(Op::Move(MoveOp::Arrived {
             id: id.to_owned(),
@@ -452,7 +349,6 @@ impl Mutation {
         }))
     }
 
-    /// The thread `id` moved to `machine`.
     pub fn redirect_thread(id: &str, machine: &str) -> Self {
         Self(Op::Move(MoveOp::Redirect {
             id: id.to_owned(),
@@ -460,12 +356,10 @@ impl Mutation {
         }))
     }
 
-    /// The thread `id` is here again.
     pub fn clear_redirect(id: &str) -> Self {
         Self(Op::Move(MoveOp::ClearRedirect(id.to_owned())))
     }
 
-    /// Approximate bytes this change writes, for bounding a batch.
     pub fn payload_len(&self) -> usize {
         match &self.0 {
             Op::AppendEvent {
@@ -476,7 +370,6 @@ impl Mutation {
         }
     }
 
-    /// The session whose event log this change rewrites, if any.
     fn event_log(&self) -> Option<&str> {
         match &self.0 {
             Op::AppendEvent { session_id, .. }
@@ -493,12 +386,28 @@ impl Mutation {
     }
 }
 
+fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn wait_recover<'a, T>(condvar: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+    condvar
+        .wait(guard)
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn catch_store<R>(context: &str, body: impl FnOnce() -> R) -> Result<R, String> {
+    catch_unwind(AssertUnwindSafe(body)).map_err(|panic| {
+        format!(
+            "session store panicked {context}: {}",
+            panic_message(panic.as_ref())
+        )
+    })
+}
+
 impl SessionStore {
-    /// A host's store: in `root` when one is given (`tcode-headless
-    /// --data-dir`), else in [`data_dir`]. An older build's data dir moves in
-    /// first, from `LEGACY_TCODE_DATA_DIR` when it is set, else — unless the
-    /// data dir was chosen explicitly — from the platform data dir an older
-    /// build used; see [`SessionStore::needs_migration`].
     pub fn open_host(root: Option<PathBuf>) -> io::Result<Self> {
         let explicit =
             root.is_some() || std::env::var_os(DATA_DIR_ENV).is_some_and(|dir| !dir.is_empty());
@@ -511,15 +420,10 @@ impl SessionStore {
         Ok(store)
     }
 
-    /// A handle to `root`, created if needed, that never moves an older data
-    /// dir in. The database is not opened until [`SessionStore::open`] or the
-    /// first operation that needs it.
     pub fn open_at(root: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
         let key = fs::canonicalize(&root)?;
-        let mut stores = STORES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stores = lock_recover(&STORES);
         stores.retain(|_, shared| shared.strong_count() > 0);
         let shared = match stores.get(&key).and_then(Weak::upgrade) {
             Some(shared) if !shared.finished() => shared,
@@ -545,20 +449,10 @@ impl SessionStore {
         &self.root
     }
 
-    /// Take ownership of the data dir and open its database now. A data dir
-    /// that still needs migrating ([`SessionStore::needs_migration`]) is
-    /// refused. Fails with
-    /// [`io::ErrorKind::ResourceBusy`] while another host owns the directory.
     pub fn open(&self) -> io::Result<()> {
         self.run("open", |_| Ok(()))
     }
 
-    /// Take ownership of the data dir, keeping it for the database opened
-    /// later, and say whether [`SessionStore::migrate`] must prepare it before
-    /// the store opens: an older build's data dir is still to move in, or the
-    /// data dir holds the JSON index or JSONL logs of an older build that must
-    /// move into `tcode.db`. Fails with [`io::ErrorKind::ResourceBusy`] while
-    /// another host owns the directory.
     pub fn needs_migration(&self) -> io::Result<bool> {
         let mut state = self.shared.lock_state()?;
         match &*state {
@@ -570,9 +464,6 @@ impl SessionStore {
         Ok(relocate::needed(&self.root, self.previous.as_deref())? || migrate::needed(&self.root)?)
     }
 
-    /// The older data dir still to move into this one, without taking
-    /// ownership: whatever is written to the data dir before the move would
-    /// stop it with a collision.
     pub fn pending_relocation(&self) -> io::Result<Option<&Path>> {
         Ok(match self.previous.as_deref() {
             Some(previous) if relocate::needed(&self.root, Some(previous))? => Some(previous),
@@ -580,16 +471,6 @@ impl SessionStore {
         })
     }
 
-    /// Prepare the data dir under its ownership lock, which the store keeps
-    /// for the database afterwards: first move an older build's data dir in
-    /// ([`MigrationPhase::Relocating`]), then migrate an older build's JSON
-    /// index and JSONL logs into `tcode.db`. `progress` is called after every
-    /// entry moved, every chunk of about 8 MiB copied or imported, and every
-    /// log; `cancel` is checked at the same points and between phases until
-    /// the migrated database is complete. A cancelled move keeps the entries
-    /// it moved and is continued by the next start; a cancelled migration
-    /// removes its staging files and changes nothing else, and a later one
-    /// starts over.
     pub fn migrate(
         &self,
         mut progress: impl FnMut(MigrationProgress),
@@ -617,24 +498,22 @@ impl SessionStore {
                 }
             }
         };
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            match relocate::run(&self.root, self.previous.as_deref(), &mut progress, cancel)? {
-                Migration::Cancelled => Ok(Migration::Cancelled),
-                Migration::Completed => migrate::run(&self.root, &mut progress, cancel),
-            }
-        }));
+        let outcome =
+            catch_store(
+                &format!("while migrating {}", self.root.display()),
+                || match relocate::run(&self.root, self.previous.as_deref(), &mut progress, cancel)?
+                {
+                    Migration::Cancelled => Ok(Migration::Cancelled),
+                    Migration::Completed => migrate::run(&self.root, &mut progress, cancel),
+                },
+            );
         let mut state = self.shared.lock_state()?;
         let result = match outcome {
             Ok(result) => {
                 *state = State::Owned(ownership);
                 result
             }
-            Err(panic) => {
-                let reason = format!(
-                    "session store panicked while migrating {}: {}",
-                    self.root.display(),
-                    panic_message(panic.as_ref())
-                );
+            Err(reason) => {
                 log::error!("{reason}");
                 *state = State::Failed {
                     reason: reason.clone(),
@@ -647,22 +526,10 @@ impl SessionStore {
         result
     }
 
-    /// Whether the store stopped serving after a panic or a broken connection.
     pub fn is_failed(&self) -> bool {
-        matches!(
-            *self
-                .shared
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            State::Failed { .. }
-        )
+        matches!(*lock_recover(&self.shared.state), State::Failed { .. })
     }
 
-    /// Wait for every in-flight operation and a running migration, checkpoint
-    /// the WAL into the main file and release the database and the data dir.
-    /// Every handle of this store fails afterwards; a store that already
-    /// failed is not checkpointed.
     pub fn close(&self) -> io::Result<()> {
         let mut state = self.shared.lock_state()?;
         loop {
@@ -671,11 +538,7 @@ impl SessionStore {
                 State::Owned(ownership) => return ownership.unlock(),
                 State::Migrating => {
                     *state = State::Migrating;
-                    state = self
-                        .shared
-                        .idle
-                        .wait(state)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state = wait_recover(&self.shared.idle, state);
                 }
                 State::Open(live) => {
                     live.db.cancel_reads();
@@ -683,31 +546,20 @@ impl SessionStore {
                 }
                 State::Closing(live) if live.in_flight > 0 => {
                     *state = State::Closing(live);
-                    state = self
-                        .shared
-                        .idle
-                        .wait(state)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state = wait_recover(&self.shared.idle, state);
                 }
                 State::Closing(live) => {
                     let Live { db, ownership, .. } = live;
                     db.close_readers();
                     let result = match Arc::try_unwrap(db) {
-                        Ok(storage) => {
-                            catch_unwind(AssertUnwindSafe(|| storage.into_db().checkpoint()))
-                                .unwrap_or_else(|panic| {
-                                    Err(io::Error::other(format!(
-                                        "session store panicked during the closing checkpoint: {}",
-                                        panic_message(panic.as_ref())
-                                    )))
-                                })
-                        }
+                        Ok(storage) => catch_store("during the closing checkpoint", || {
+                            storage.into_db().checkpoint()
+                        })
+                        .unwrap_or_else(|reason| Err(io::Error::other(reason))),
                         Err(_) => Err(io::Error::other(
                             "session store is still referenced after its last operation",
                         )),
                     };
-                    // A concurrently launching child can inherit the lock descriptor
-                    // until exec. Closing our copy alone leaves that child holding it.
                     let result = result.and(ownership.unlock());
                     drop(ownership);
                     return result;
@@ -721,16 +573,13 @@ impl SessionStore {
         }
     }
 
-    /// Run `body` against the open database. A panic inside it (Turso asserts
-    /// its invariants by panicking) becomes an error naming `operation` and
-    /// fails the store for every handle.
     fn run<R>(
         &self,
         operation: &str,
         body: impl FnOnce(&Storage) -> io::Result<R>,
     ) -> io::Result<R> {
         let db = self.acquire(operation)?;
-        let outcome = catch_unwind(AssertUnwindSafe(|| body(&db)));
+        let outcome = catch_store(&format!("during {operation}"), || body(&db));
         drop(db);
         let result = match outcome {
             Ok(Err(error)) if is_broken(&error) => {
@@ -738,11 +587,7 @@ impl SessionStore {
                 Err(error)
             }
             Ok(result) => result,
-            Err(panic) => {
-                let reason = format!(
-                    "session store panicked during {operation}: {}",
-                    panic_message(panic.as_ref())
-                );
+            Err(reason) => {
                 log::error!("{reason}");
                 self.shared.fail(reason.clone());
                 Err(io::Error::other(reason))
@@ -750,6 +595,22 @@ impl SessionStore {
         };
         self.shared.release();
         result
+    }
+
+    fn read<R>(
+        &self,
+        operation: &str,
+        body: impl FnOnce(&Storage, &turso::Connection) -> io::Result<R>,
+    ) -> io::Result<R> {
+        self.run(operation, |st| st.read(body))
+    }
+
+    fn write<R>(
+        &self,
+        operation: &str,
+        body: impl FnOnce(&Storage, &turso::Connection) -> io::Result<R>,
+    ) -> io::Result<R> {
+        self.run(operation, |st| st.write(body))
     }
 
     fn acquire(&self, operation: &str) -> io::Result<Arc<Storage>> {
@@ -763,18 +624,12 @@ impl SessionStore {
             }
         };
         if let Some(ownership) = ownership {
-            // Dropping the ownership on failure lets the next attempt start over.
-            match catch_unwind(AssertUnwindSafe(|| {
+            match catch_store(&format!("while opening {}", self.root.display()), || {
                 open_live(&self.root, self.previous.as_deref(), ownership)
-            })) {
+            }) {
                 Ok(Ok(live)) => *state = State::Open(live),
                 Ok(Err(error)) => return Err(error),
-                Err(panic) => {
-                    let reason = format!(
-                        "session store panicked while opening {}: {}",
-                        self.root.display(),
-                        panic_message(panic.as_ref())
-                    );
+                Err(reason) => {
                     log::error!("{reason}");
                     *state = State::Failed {
                         reason: reason.clone(),
@@ -793,35 +648,31 @@ impl SessionStore {
         }
     }
 
-    /// Commit `mutations` in one transaction, then run their deferred side
-    /// effects. Either every change is committed or none is.
     pub fn apply(&self, mutations: &[Mutation]) -> io::Result<()> {
         if mutations.is_empty() {
             return Ok(());
         }
-        let icons = self.run("write", |st| {
-            st.write(|st, connection| {
-                let codec = st.codec();
-                let mut encoder = codec.encoder()?;
-                let mut icons = Vec::new();
-                let mut indices = turn_index::Batch::new();
-                for mutation in mutations {
-                    if !matches!(mutation.0, Op::AppendEvent { .. }) {
-                        turn_index::flush(st, connection, &indices)?;
-                        indices.clear();
-                    }
-                    apply_op(
-                        st,
-                        connection,
-                        &mut encoder,
-                        &mutation.0,
-                        &mut icons,
-                        &mut indices,
-                    )?;
+        let icons = self.write("write", |st, connection| {
+            let codec = st.codec();
+            let mut encoder = codec.encoder()?;
+            let mut icons = Vec::new();
+            let mut indices = turn_index::Batch::new();
+            for mutation in mutations {
+                if !matches!(mutation.0, Op::AppendEvent { .. }) {
+                    turn_index::flush(st, connection, &indices)?;
+                    indices.clear();
                 }
-                turn_index::flush(st, connection, &indices)?;
-                Ok(icons)
-            })
+                apply_op(
+                    st,
+                    connection,
+                    &mut encoder,
+                    &mutation.0,
+                    &mut icons,
+                    &mut indices,
+                )?;
+            }
+            turn_index::flush(st, connection, &indices)?;
+            Ok(icons)
         })?;
         self.advance_event_generations(mutations.iter().filter_map(Mutation::event_log));
         for icon in icons {
@@ -831,90 +682,54 @@ impl SessionStore {
     }
 
     fn advance_event_generations<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
-        let mut generations = self
-            .shared
-            .generations
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut generations = lock_recover(&self.shared.generations);
         for id in ids {
             let generation = self.shared.next_generation.fetch_add(1, Ordering::Relaxed);
             generations.insert(id.to_owned(), generation);
         }
     }
 
-    /// A value that changes whenever a committed write changes `id`'s event
-    /// log through this store, so a cache of something derived from the log
-    /// can tell it is stale. 0 means unchanged since the store was opened.
     pub fn event_generation(&self, id: &str) -> u64 {
-        self.shared
-            .generations
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock_recover(&self.shared.generations)
             .get(id)
             .copied()
             .unwrap_or(0)
     }
 
-    /// Read a native event log back as the exact bytes it holds.
     pub fn read_event_log(&self, id: &str) -> io::Result<Vec<u8>> {
-        self.run("read event log", |st| {
-            st.read(|st, connection| {
-                let mut bytes = Vec::new();
-                let Some(thread) = rows::thread(st, connection, id)? else {
-                    return Ok(bytes);
-                };
-                let codec = st.codec();
-                let mut decoder = codec.decoder();
-                rows::visit(
-                    st,
-                    connection,
-                    &thread,
-                    0..u64::MAX,
-                    false,
-                    |position, row| {
-                        bytes.extend(canonical(st, &mut decoder, &row, id, position)?);
-                        Ok(true)
-                    },
-                )?;
-                Ok(bytes)
-            })
+        self.read("read event log", |st, connection| {
+            let mut bytes = Vec::new();
+            let Some(thread) = rows::thread(st, connection, id)? else {
+                return Ok(bytes);
+            };
+            rows::visit_decoded(
+                st,
+                connection,
+                &thread,
+                0..u64::MAX,
+                Mode::Full,
+                |position, decoded| {
+                    bytes.extend(canonical_decoded(decoded, id, position));
+                    Ok(true)
+                },
+            )?;
+            Ok(bytes)
         })
     }
 
     fn models_path(&self, provider: ProviderKind) -> PathBuf {
-        let name = match provider {
-            ProviderKind::Codex => "codex",
-            ProviderKind::ClaudeCode => "claude",
-            ProviderKind::Pi => "pi",
-            ProviderKind::OpenCode => "opencode",
-            ProviderKind::Cursor => "cursor",
-            ProviderKind::Grok => "grok",
-            ProviderKind::Antigravity => "antigravity",
-            // ACP agents publish their models over the wire at session start
-            // (`AgentEvent::ProviderOptions`), so there is no catalog to cache.
-            ProviderKind::Acp => "acp",
-        };
-        self.root.join(format!("models-{name}.json"))
+        self.root
+            .join(format!("models-{}.json", provider_slug(provider)))
     }
 
     fn commands_path(&self, key: &CommandsCacheKey) -> PathBuf {
         let name = match key {
             CommandsCacheKey::Native { provider, home } => {
-                let provider = match provider {
-                    ProviderKind::Codex => "codex",
-                    ProviderKind::ClaudeCode => "claude",
-                    ProviderKind::Pi => "pi",
-                    ProviderKind::OpenCode => "opencode",
-                    ProviderKind::Cursor => "cursor",
-                    ProviderKind::Grok => "grok",
-                    ProviderKind::Antigravity => "antigravity",
-                    ProviderKind::Acp => "acp",
-                };
                 let home = home.as_deref().map_or_else(
                     || "default".to_string(),
                     |home| format!("{:016x}", fnv1a(home.as_os_str().as_encoded_bytes())),
                 );
-                format!("{provider}-{home}")
+                format!("{}-{home}", provider_slug(*provider))
             }
             CommandsCacheKey::Acp { agent_id } => format!("acp-{}", acp_file_key(agent_id)),
         };
@@ -926,114 +741,65 @@ impl SessionStore {
             .join(format!("acp-catalog-{}.json", acp_file_key(agent_id)))
     }
 
-    /// What ACP agent `agent_id` offered a new session when last probed;
-    /// `None` when it never was or the file is unreadable.
     pub fn load_acp_catalog(&self, agent_id: &str) -> Option<agent::AcpCatalog> {
-        let bytes = fs::read(self.acp_catalog_path(agent_id)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        crate::fs_tree::read_json(&self.acp_catalog_path(agent_id)).ok()
     }
 
-    /// Persist what ACP agent `agent_id` offered a new session.
     pub fn save_acp_catalog(&self, agent_id: &str, catalog: &agent::AcpCatalog) -> io::Result<()> {
-        let path = self.acp_catalog_path(agent_id);
-        let tmp = path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(catalog).map_err(invalid_data)?;
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)
+        crate::fs_tree::write_json_atomic(&self.acp_catalog_path(agent_id), catalog, true)
     }
 
-    /// Forget an uninstalled ACP agent's catalog.
     pub fn remove_acp_catalog(&self, agent_id: &str) -> io::Result<()> {
-        match fs::remove_file(self.acp_catalog_path(agent_id)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        crate::fs_tree::remove_if_present(&self.acp_catalog_path(agent_id))
     }
 
-    /// Load the last-fetched model catalog for `provider` so the picker is
-    /// instant offline. Empty when never fetched / unreadable.
     pub fn load_models(&self, provider: ProviderKind) -> Vec<ModelSpec> {
-        let Ok(bytes) = fs::read(self.models_path(provider)) else {
-            return Vec::new();
-        };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        crate::fs_tree::read_json(&self.models_path(provider)).unwrap_or_default()
     }
 
-    /// Persist the freshly fetched model catalog for `provider`.
     pub fn save_models(&self, provider: ProviderKind, models: &[ModelSpec]) -> io::Result<()> {
-        let path = self.models_path(provider);
-        let tmp = path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(models).map_err(invalid_data)?;
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)
+        crate::fs_tree::write_json_atomic(&self.models_path(provider), models, true)
     }
 
-    /// Load the most recently reported command/skill list for one native
-    /// installation or ACP agent. Empty when missing or unreadable.
     pub fn load_commands(&self, key: &CommandsCacheKey) -> Vec<ProviderCommand> {
-        let Ok(bytes) = fs::read(self.commands_path(key)) else {
-            return Vec::new();
-        };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        crate::fs_tree::read_json(&self.commands_path(key)).unwrap_or_default()
     }
 
-    /// Atomically persist the complete command/skill list reported by one
-    /// native installation or ACP agent. Empty lists are meaningful: they
-    /// replace a stale non-empty cache.
     pub fn save_commands(
         &self,
         key: &CommandsCacheKey,
         commands: &[ProviderCommand],
     ) -> io::Result<()> {
-        let path = self.commands_path(key);
-        let tmp = path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(commands).map_err(invalid_data)?;
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)
+        crate::fs_tree::write_json_atomic(&self.commands_path(key), commands, true)
     }
 
-    /// Forget a cached command list after the installation changed under it.
     pub fn invalidate_commands(&self, key: &CommandsCacheKey) -> io::Result<()> {
-        match fs::remove_file(self.commands_path(key)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        crate::fs_tree::remove_if_present(&self.commands_path(key))
     }
 
-    /// Load every project and session, in the order they were first stored.
-    /// A row this build cannot decode is skipped with a warning and left in
-    /// the database untouched.
     pub fn read_file(&self) -> io::Result<IndexFile> {
-        self.run("read index", |st| {
-            st.read(|st, connection| {
-                // One read transaction, so projects and sessions come from the
-                // same snapshot.
-                st.execute(connection, "BEGIN", ())?;
-                let file = read_index(st, connection);
-                st.execute(connection, "COMMIT", ())?;
-                file
-            })
+        self.read("read index", |st, connection| {
+            st.execute(connection, "BEGIN", ())?;
+            let file = read_index(st, connection);
+            st.execute(connection, "COMMIT", ())?;
+            file
         })
     }
 
-    /// Load the session index (newest first).
     pub fn load_index(&self) -> io::Result<Vec<SessionMeta>> {
         let mut metas = self.read_file()?.sessions;
         metas.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
         Ok(metas)
     }
 
-    /// Insert or replace a meta in the index (by id).
     pub fn upsert_meta(&self, meta: &SessionMeta) -> io::Result<()> {
         self.apply(&[Mutation::upsert_meta(meta.clone())])
     }
 
-    /// Insert or replace a project, then remove its previous managed icon.
     pub fn upsert_project(&self, project: &Project) -> io::Result<()> {
         self.apply(&[Mutation::upsert_project(project.clone())])
     }
 
-    /// Remove a project and its managed icon. Sessions are removed separately.
     pub fn remove_project(&self, id: &str) -> io::Result<()> {
         self.apply(&[Mutation::remove_project(id)])
     }
@@ -1041,130 +807,88 @@ impl SessionStore {
     fn remove_project_icon(&self, path: Option<PathBuf>) {
         if let Some(path) = path
             && path.parent() == Some(self.root.join("project-icons").as_path())
-            && let Err(error) = fs::remove_file(&path)
-            && error.kind() != io::ErrorKind::NotFound
+            && let Err(error) = crate::fs_tree::remove_if_present(&path)
         {
             log::warn!("could not remove project icon {}: {error}", path.display());
         }
     }
 
-    /// Append one event to the session's log, wrapped in a timestamped
-    /// envelope (`{"ts": <unix_ms>, "event": {…}}`).
     pub fn append_event(&self, id: &str, ts: u64, event: &AgentEvent) -> io::Result<()> {
         self.apply(&[Mutation::append_event(id, ts, event)?])
     }
 
-    /// Read every persisted record of a session ([`read_row`]).
     pub fn read_events(&self, id: &str) -> io::Result<Vec<StoredEvent>> {
         self.read_log(id).map(|log| log.records)
     }
 
-    /// [`SessionStore::read_events`] with the stored row each record came
-    /// from and what the read skipped.
     pub fn read_log(&self, id: &str) -> io::Result<EventLog> {
         self.read_log_until(id, u64::MAX)
     }
 
-    /// [`SessionStore::read_log`] of the rows before position `end` alone:
-    /// what the log held when [`SessionStore::next_row`] returned `end`, since
-    /// rows are only ever appended.
     pub fn read_log_until(&self, id: &str, end: u64) -> io::Result<EventLog> {
         self.read_rows(id, 0..end)
     }
 
-    /// The records of the rows at `positions` of a session's log, without
-    /// reading the rest of it.
     pub fn read_rows(&self, id: &str, positions: std::ops::Range<u64>) -> io::Result<EventLog> {
-        self.run("read events", |st| {
-            st.read(|st, connection| {
-                let mut log = EventLog::default();
-                let Some(thread) = rows::thread(st, connection, id)? else {
-                    return Ok(log);
-                };
-                let codec = st.codec();
-                let mut decoder = codec.decoder();
-                rows::visit(
-                    st,
-                    connection,
-                    &thread,
-                    positions,
-                    false,
-                    |position, row| {
-                        log.next_row = position + 1;
-                        let line = canonical(st, &mut decoder, &row, id, position)?;
-                        if let Some(record) = read_row(&line) {
-                            log.records.push(record);
-                            log.rows.push(position);
-                        }
-                        Ok(true)
-                    },
-                )?;
-                Ok(log)
-            })
+        self.read("read events", |st, connection| {
+            let mut log = EventLog::default();
+            let Some(thread) = rows::thread(st, connection, id)? else {
+                return Ok(log);
+            };
+            rows::visit_decoded(
+                st,
+                connection,
+                &thread,
+                positions,
+                Mode::Full,
+                |position, decoded| {
+                    log.next_row = position + 1;
+                    let line = canonical_decoded(decoded, id, position);
+                    if let Some(record) = read_row(&line) {
+                        log.records.push(record);
+                        log.rows.push(position);
+                    }
+                    Ok(true)
+                },
+            )?;
+            Ok(log)
         })
     }
 
-    /// Remove a session from the index and delete its event log.
     pub fn remove_session(&self, id: &str) -> io::Result<()> {
         self.apply(&[Mutation::remove_session(id)])
     }
 
-    /// Every worktree recorded by [`Mutation::keep_worktree`].
     pub fn kept_worktrees(&self) -> io::Result<Vec<PathBuf>> {
-        self.run("read kept worktrees", |st| {
-            st.read(|st, connection| {
-                let mut paths = Vec::new();
-                st.query(connection, "SELECT path FROM kept_worktrees", (), |row| {
-                    paths.push(PathBuf::from(db::text(row, 0)?));
-                    Ok(())
-                })?;
-                Ok(paths)
+        self.read("read kept worktrees", |st, connection| {
+            st.query_vec(connection, "SELECT path FROM kept_worktrees", (), |row| {
+                Ok(PathBuf::from(db::text(row, 0)?))
             })
         })
     }
 }
 
-/// The canonical bytes of a row. A row whose images are missing reads
-/// without them and says so.
-fn canonical(
-    st: &Storage,
-    decoder: &mut Decoder<'_>,
-    row: &Stored,
-    id: &str,
-    position: u64,
-) -> io::Result<Vec<u8>> {
-    let decoded = st.decode(decoder, row, Mode::Full)?;
+fn canonical_decoded(decoded: codec::Decoded, id: &str, position: u64) -> Vec<u8> {
     if decoded.missing {
         log::warn!("event {position} of {id} names an image file that is missing or damaged");
     }
-    Ok(decoded.bytes)
+    decoded.bytes
 }
 
 impl Shared {
     fn lock_state(&self) -> io::Result<MutexGuard<'_, State>> {
-        // The state is replaced whole under the lock, so a poisoned guard
-        // still holds a consistent value.
-        Ok(self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()))
+        Ok(lock_recover(&self.state))
     }
 
     fn finished(&self) -> bool {
         matches!(
-            *self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            *lock_recover(&self.state),
             State::Closed | State::Failed { .. }
         )
     }
 
     fn release(&self) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = lock_recover(&self.state);
         if let State::Open(live) | State::Closing(live) = &mut *state {
             live.in_flight -= 1;
         }
@@ -1172,10 +896,7 @@ impl Shared {
     }
 
     fn fail(&self, reason: String) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = lock_recover(&self.state);
         let ownership = match std::mem::replace(&mut *state, State::Closed) {
             State::Open(live) | State::Closing(live) => Some(live.ownership),
             State::Owned(ownership) => Some(ownership),
@@ -1199,7 +920,6 @@ fn failed_error(state: &State) -> io::Error {
     )))
 }
 
-/// Why a store in `state` cannot `operation` now.
 fn unavailable(state: &State, operation: &str) -> io::Error {
     match state {
         State::Migrating => io::Error::new(
@@ -1222,9 +942,6 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "unknown panic".into())
 }
 
-/// Bring `tcode.db` up to date in the data dir `ownership` holds, and open it.
-/// A data dir an older one has still to move into is refused, as opening it
-/// would create the data that makes the move look done.
 fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Result<Live> {
     if let Some(previous) = previous
         && relocate::needed(root, Some(previous))?
@@ -1282,24 +999,13 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
     })
 }
 
-/// A session's event log as one read of its rows saw it.
 #[derive(Debug, Default)]
 pub struct EventLog {
     pub records: Vec<StoredEvent>,
-    /// The position of the row each record was read from.
     pub rows: Vec<u64>,
-    /// The position after the last row read.
     pub next_row: u64,
 }
 
-/// The record a row holds for every reader that folds it: what it decodes
-/// to, or else the row as it is stored ([`AgentEvent::UnreadableRecord`]),
-/// timed by its envelope's `ts` when it has one. `None` for a blank row.
-///
-/// A subagent's own item (one with a `parent_item_id`) is read as it is
-/// stored too: builds before v0.1.42 wrote them into the parent thread's log,
-/// and a subagent's items have lived in its own mirror thread since, so no
-/// fold takes them as the parent's.
 pub(crate) fn read_row(line: &[u8]) -> Option<StoredEvent> {
     match decode_row(line) {
         Ok(Some(record)) if subagent_item(&record.event) => Some(unreadable_row(line)),
@@ -1367,10 +1073,7 @@ fn acquire_ownership(root: &Path) -> io::Result<File> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(fs::TryLockError::Error(error)) => Err(error),
-        // Peek only: the marker is consumed by the host after it owns the data dir.
         Err(fs::TryLockError::WouldBlock) if crate::relaunch::pending(root) => {
-            // The lock is taken on a thread of its own so the wait can end; the
-            // start has no cancel entry yet, so the deadline stays.
             let (sender, receiver) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = sender.send(file.lock().map(|()| file));
@@ -1419,8 +1122,6 @@ fn read_index(db: &Db, connection: &turso::Connection) -> io::Result<IndexFile> 
     })
 }
 
-/// The raw segments of a native log: every line with its `\n`, and an
-/// unterminated last line as it is.
 fn segments(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     bytes.split_inclusive(|byte| *byte == b'\n')
 }
@@ -1451,8 +1152,6 @@ fn apply_op(
                     Stored::Old(bytes) => bytes.ends_with(b"\n"),
                 };
                 if !terminated {
-                    // A log imported without a final newline: terminate its
-                    // last line so the new record starts a line.
                     let codec = st.codec();
                     let mut decoder = codec.decoder();
                     let decoded = st.decode(&mut decoder, &row, Mode::Full)?;
@@ -1494,9 +1193,7 @@ fn apply_op(
             }
         }
         Op::ReplaceEventLog { session_id, bytes } => {
-            let thread = rows::ensure_thread(st, connection, session_id)?;
-            rows::clear(st, connection, &thread)?;
-            let thread = rows::ensure_thread(st, connection, session_id)?;
+            let thread = rows::reset_thread(st, connection, session_id)?;
             for (position, line) in segments(bytes).enumerate() {
                 rows::put(st, connection, encoder, &thread, position as u64, line)?;
             }
@@ -1505,9 +1202,7 @@ fn apply_op(
             turn_index::forget(st, connection, &thread)?;
         }
         Op::CloneEvents { src, dst, bound } => {
-            let target = rows::ensure_thread(st, connection, dst)?;
-            rows::clear(st, connection, &target)?;
-            let target = rows::ensure_thread(st, connection, dst)?;
+            let target = rows::reset_thread(st, connection, dst)?;
             let source = rows::thread(st, connection, src)?;
             let end = match (&source, bound) {
                 (Some(source), Some(bound)) => {
@@ -1527,15 +1222,11 @@ fn apply_op(
             }
         }
         Op::UpsertMeta(meta) => {
-            let mut previous_parent = None;
-            st.query(
+            let previous_parent = st.query_one(
                 connection,
                 "SELECT json_extract(body, '$.parent_session_id') IS NOT NULL FROM sessions WHERE id = ?1",
                 [meta.id.as_str()],
-                |row| {
-                    previous_parent = Some(integer(row, 0)? != 0);
-                    Ok(())
-                },
+                |row| Ok(integer(row, 0)? != 0),
             )?;
             let body = serde_json::to_vec(meta.as_ref()).map_err(invalid_data)?;
             st.execute(
@@ -1611,26 +1302,20 @@ fn stored_project(
     connection: &turso::Connection,
     id: &str,
 ) -> io::Result<Option<Project>> {
-    let mut project = None;
-    db.query(
-        connection,
-        "SELECT body FROM projects WHERE id = ?1",
-        (id,),
-        |row| {
-            project = serde_json::from_slice(&blob(row, 0)?).ok();
-            Ok(())
-        },
-    )?;
-    Ok(project)
+    Ok(db
+        .query_one(
+            connection,
+            "SELECT body FROM projects WHERE id = ?1",
+            (id,),
+            |row| Ok(serde_json::from_slice(&blob(row, 0)?).ok()),
+        )?
+        .flatten())
 }
 
 fn invalid_data(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-/// An ACP agent's id as a file name. Registry ids are external input and may
-/// contain path separators; hex keeps the name reversible and collision-free
-/// without letting an id escape the data directory.
 fn acp_file_key(agent_id: &str) -> String {
     agent_id
         .as_bytes()
@@ -1639,8 +1324,19 @@ fn acp_file_key(agent_id: &str) -> String {
         .collect()
 }
 
-/// One stored line: a timestamped envelope, or a bare event as builds before
-/// the envelope wrote it (with `ts == None`).
+fn provider_slug(provider: ProviderKind) -> &'static str {
+    match provider {
+        ProviderKind::Codex => "codex",
+        ProviderKind::ClaudeCode => "claude",
+        ProviderKind::Pi => "pi",
+        ProviderKind::OpenCode => "opencode",
+        ProviderKind::Cursor => "cursor",
+        ProviderKind::Grok => "grok",
+        ProviderKind::Antigravity => "antigravity",
+        ProviderKind::Acp => "acp",
+    }
+}
+
 pub(crate) fn parse_stored_line(line: &str) -> Result<StoredEvent, serde_json::Error> {
     Ok(match serde_json::from_str::<EventEnvelope>(line) {
         Ok(envelope) => StoredEvent {
@@ -1662,7 +1358,6 @@ pub(crate) fn parse_stored_line(line: &str) -> Result<StoredEvent, serde_json::E
 
 pub use tcode_core::project::now_secs;
 
-/// Current wall-clock time in unix milliseconds (used for event envelopes).
 pub fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

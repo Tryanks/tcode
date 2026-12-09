@@ -1,19 +1,31 @@
 use super::*;
+use crate::test_support::{TempDir, attachment as file, ev::select, j};
+use crate::{assert_any_ev, assert_ev, extract_ev};
 use serde_json::json;
 
 fn state() -> State {
     State::new(ProviderKind::Acp, PathBuf::from("/tmp/tcode-acp-test"))
 }
 
-fn update(json: Value) -> acp::SessionUpdate {
-    serde_json::from_value(json).expect("valid session/update payload")
+fn apply(state: &mut State, value: Value) -> Vec<AgentEvent> {
+    state.apply_update(serde_json::from_value(value).expect("valid session/update payload"))
 }
 
-/// An agent that never answers `initialize` (cline 3.0.39) holds its
-/// session's start until the session is stopped. The agent here is a
-/// process that reads its stdin and says nothing; it tells the test when
-/// `initialize` has reached it, so the stop lands on a start that is
-/// waiting for the answer.
+fn apply_s(state: &mut State, s: &str) -> Vec<AgentEvent> {
+    apply(state, j(s))
+}
+
+fn test_client(cwd: PathBuf) -> (Client, smol::channel::Receiver<AgentEvent>) {
+    let (events, received) = smol::channel::unbounded();
+    let (turn_tx, _turn_done) = smol::channel::unbounded();
+    let client = Client {
+        events,
+        state: Arc::new(Mutex::new(State::new(ProviderKind::Acp, cwd))),
+        turn_tx,
+    };
+    (client, received)
+}
+
 #[test]
 fn a_start_its_agent_never_answers_ends_when_the_session_stops() {
     use std::io::BufRead as _;
@@ -23,8 +35,7 @@ fn a_start_its_agent_never_answers_ends_when_the_session_stops() {
         "acp_session::tests::a_start_its_agent_never_answers_ends_when_the_session_stops";
     if let Ok(port) = std::env::var(ROLE) {
         let mut stdin = std::io::stdin().lock();
-        let mut initialize = String::new();
-        stdin.read_line(&mut initialize).unwrap();
+        stdin.read_line(&mut String::new()).unwrap();
         std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
         let _ = std::io::copy(&mut stdin, &mut std::io::sink());
         return;
@@ -33,15 +44,6 @@ fn a_start_its_agent_never_answers_ends_when_the_session_stops() {
     let port = asked.local_addr().unwrap().port().to_string();
     let processes = crate::SessionProcesses::default();
     let opts = SessionOptions {
-        cwd: std::env::temp_dir(),
-        model: None,
-        resume: None,
-        fork: None,
-        binary_path: None,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
-        launch_env: crate::LaunchEnv::default(),
-        extra_args: Vec::new(),
         acp: Some(crate::AcpAgent {
             id: "silent".into(),
             name: "Silent".into(),
@@ -51,11 +53,13 @@ fn a_start_its_agent_never_answers_ends_when_the_session_stops() {
                 env: vec![(ROLE.into(), port)],
             },
         }),
-        instructions: None,
         processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
+        ..SessionOptions::for_query(
+            std::env::temp_dir(),
+            None,
+            Default::default(),
+            Default::default(),
+        )
     };
     let start = smol::spawn(crate::start_session(ProviderKind::Acp, opts));
     asked.accept().unwrap();
@@ -70,30 +74,24 @@ fn prompt_acceptance_follows_the_complete_stdio_write() {
 
         let pending = Arc::new(Mutex::new(VecDeque::from([41])));
         let (events, received) = smol::channel::unbounded();
-        let inner = smol::io::Cursor::new(Vec::new());
-        let mut writer = ObservedWriter::new(inner, pending.clone(), events);
-
+        let mut writer = ObservedWriter::new(smol::io::Cursor::new(Vec::new()), pending, events);
         writer
-            .write_all(
-                br#"{"jsonrpc":"2.0","method":"initialize"}
-"#,
-            )
+            .write_all(br#"{"jsonrpc":"2.0","method":"initialize"}"#.as_slice())
             .await
             .unwrap();
         writer
-            .write_all(br#"{"jsonrpc":"2.0","method":"session/prompt"}"#)
+            .write_all(b"\n{\"jsonrpc\":\"2.0\",\"method\":\"session/prompt\"}")
             .await
             .unwrap();
         assert!(
             received.try_recv().is_err(),
             "an incomplete line must not ack"
         );
-
         writer.write_all(b"\n").await.unwrap();
-        assert!(matches!(
+        assert_ev!(
             received.recv().await.unwrap(),
             AgentEvent::TurnAccepted { delivery_id: 41 }
-        ));
+        );
     });
 }
 
@@ -123,128 +121,79 @@ fn streamed_text_keeps_block_identity_across_reasoning_and_ignores_user_echoes()
     ] {
         let mut id = None;
         for chunk in chunks {
-            let mut events = state
-                .apply_update(update(json!({
-                    "sessionUpdate": wire_kind, "content": {"type":"text", "text":chunk}
-                })))
-                .into_iter();
-            if let Some((previous_id, previous_kind, previous_text)) = previous.take() {
-                let Some(AgentEvent::ItemCompleted(item)) = events.next() else {
-                    panic!("changing text kind must complete the previous block");
-                };
-                assert_eq!(item.id, previous_id);
-                match (previous_kind, item.content) {
+            let mut events = apply(
+                &mut state,
+                json!({"sessionUpdate": wire_kind, "content": {"type":"text", "text":chunk}}),
+            )
+            .into_iter();
+            if let Some((prev_id, prev_kind, prev_text)) = previous.take() {
+                let item = extract_ev!(events.next().unwrap(), AgentEvent::ItemCompleted(i) => i);
+                assert_eq!(item.id, prev_id);
+                match (prev_kind, item.content) {
                     (DeltaKind::AssistantText, ItemContent::AssistantMessage { text, .. })
                     | (DeltaKind::ReasoningText, ItemContent::Reasoning { text }) => {
-                        assert_eq!(text, previous_text)
+                        assert_eq!(text, prev_text)
                     }
                     other => panic!("wrong completed block: {other:?}"),
                 }
             }
-            let Some(AgentEvent::Delta {
-                item_id,
-                kind: actual_kind,
-                text,
-            }) = events.next()
-            else {
-                panic!("text chunk must stream a delta");
-            };
-            assert_eq!(actual_kind, kind);
-            assert_eq!(text, chunk);
+            let (item_id, actual_kind, text) = extract_ev!(
+                events.next().unwrap(),
+                AgentEvent::Delta { item_id, kind, text } => (item_id, kind, text)
+            );
+            assert_eq!((actual_kind, text.as_str()), (kind, chunk));
             if let Some(id) = &id {
                 assert_eq!(&item_id, id);
             }
             id = Some(item_id);
             assert!(events.next().is_none());
-            assert!(state.apply_update(update(json!({
-                    "sessionUpdate":"user_message_chunk", "content":{"type":"text", "text":"prompt echo"}
-                }))).is_empty());
+            assert!(apply_s(&mut state, r#"{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"prompt echo"}}"#).is_empty());
         }
         previous = Some((id.unwrap(), kind, expected));
     }
     let (id, _, expected) = previous.unwrap();
-    assert!(matches!(state.flush_text().as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem { id: actual_id, content: ItemContent::AssistantMessage { text, .. }, .. })]
-                if actual_id == &id && text == expected));
+    assert_ev!(state.flush_text().as_slice(), [AgentEvent::ItemCompleted(ThreadItem { id: actual_id, content: ItemContent::AssistantMessage { text, .. }, .. })] if actual_id == &id && text == expected);
     assert!(state.flush_text().is_empty());
 }
 
 #[test]
 fn restarted_sessions_assign_distinct_text_block_ids() {
-    let emit = |wire_kind: &str, text: &str| {
-        let mut state = state();
-        let events = state.apply_update(update(json!({
-            "sessionUpdate": wire_kind,
-            "content": { "type": "text", "text": text }
-        })));
-        match events.as_slice() {
-            [AgentEvent::Delta { item_id, .. }] => item_id.clone(),
-            other => panic!("expected one delta, got {other:?}"),
-        }
-    };
+    let emit = |s: &str| extract_ev!(apply_s(&mut state(), s).as_slice(), [AgentEvent::Delta { item_id, .. }] => item_id.clone());
     assert_ne!(
-        emit("agent_thought_chunk", "First"),
-        emit("agent_thought_chunk", "Second")
+        emit(r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"First"}}"#),
+        emit(
+            r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Second"}}"#
+        ),
     );
     assert_ne!(
-        emit("agent_message_chunk", "First"),
-        emit("agent_message_chunk", "Second")
+        emit(r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"First"}}"#),
+        emit(
+            r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Second"}}"#
+        ),
     );
 }
 
 #[test]
 fn execute_tool_call_maps_to_a_command_execution() {
-    let mut state = state();
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "t1",
-        "title": "Run tests",
-        "kind": "execute",
-        "status": "in_progress",
-        "rawInput": { "command": "cargo test" }
-    })));
-    match &events[0] {
-        AgentEvent::ItemStarted(item) => {
-            assert_eq!(item.id, "t1");
-            match &item.content {
-                ItemContent::CommandExecution {
-                    command, status, ..
-                } => {
-                    assert_eq!(command, "cargo test");
-                    assert_eq!(*status, ItemStatus::InProgress);
-                }
-                other => panic!("expected CommandExecution, got {other:?}"),
-            }
-        }
-        other => panic!("expected ItemStarted, got {other:?}"),
-    }
+    let mut s = state();
+    let started = apply_s(
+        &mut s,
+        r#"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run tests","kind":"execute","status":"in_progress","rawInput":{"command":"cargo test"}}"#,
+    );
+    let item = extract_ev!(&started[0], AgentEvent::ItemStarted(item) => item);
+    assert_eq!(item.id, "t1");
+    assert_ev!(item.content, ItemContent::CommandExecution { command, status: ItemStatus::InProgress, .. } if command == "cargo test");
 
-    // A partial patch merges into the merged state and completes the item.
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "t1",
-        "status": "completed",
-        "content": [{ "type": "content", "content": { "type": "text", "text": "ok" } }],
-        "rawOutput": { "exitCode": 0 }
-    })));
-    match &events[0] {
-        AgentEvent::ItemCompleted(item) => match &item.content {
-            ItemContent::CommandExecution {
-                command,
-                input: _,
-                output,
-                exit_code,
-                status,
-            } => {
-                assert_eq!(command, "cargo test", "rawInput must survive the patch");
-                assert_eq!(output, "ok");
-                assert_eq!(*exit_code, Some(0));
-                assert_eq!(*status, ItemStatus::Completed);
-            }
-            other => panic!("expected CommandExecution, got {other:?}"),
-        },
-        other => panic!("expected ItemCompleted, got {other:?}"),
-    }
+    let completed = apply_s(
+        &mut s,
+        r#"{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}],"rawOutput":{"exitCode":0}}"#,
+    );
+    assert_ev!(
+        &completed[0],
+        AgentEvent::ItemCompleted(ThreadItem {
+            content: ItemContent::CommandExecution { command, output, exit_code: Some(0), status: ItemStatus::Completed, .. }, ..
+        }) if command == "cargo test" && output == "ok"
+    );
 }
 
 #[test]
@@ -285,7 +234,6 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
             FileChangeKind::Rename,
             "--- a/file.rs\n+++ b/file.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
         ),
-        // The kind a call has when its agent names none (schema 1.18.0).
         (
             "other",
             Some("old\n"),
@@ -293,8 +241,6 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
             FileChangeKind::Modify,
             "--- a/file.rs\n+++ b/file.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
         ),
-        // Whole-file ACP diffs emit contextual hunks around each edit rather
-        // than starting from line 1 or merging distant edits into one rewrite.
         (
             "edit",
             Some(
@@ -302,77 +248,36 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
             ),
             "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nL10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19\nL20a\nL20b\nl21\nl22\n",
             FileChangeKind::Modify,
-            concat!(
-                "--- a/file.rs\n",
-                "+++ b/file.rs\n",
-                "@@ -7,7 +7,7 @@\n",
-                " l7\n",
-                " l8\n",
-                " l9\n",
-                "-l10\n",
-                "+L10\n",
-                " l11\n",
-                " l12\n",
-                " l13\n",
-                "@@ -17,6 +17,7 @@\n",
-                " l17\n",
-                " l18\n",
-                " l19\n",
-                "-l20\n",
-                "+L20a\n",
-                "+L20b\n",
-                " l21\n",
-                " l22\n",
-            ),
+            "--- a/file.rs\n+++ b/file.rs\n@@ -7,7 +7,7 @@\n l7\n l8\n l9\n-l10\n+L10\n l11\n l12\n l13\n@@ -17,6 +17,7 @@\n l17\n l18\n l19\n-l20\n+L20a\n+L20b\n l21\n l22\n",
         ),
     ] {
-        let events = state().apply_update(update(json!({
-            "sessionUpdate":"tool_call", "toolCallId":"file", "title":"Change file",
-            "kind":kind, "status":"completed",
-            "content":[{"type":"diff","path":"file.rs","oldText":old,"newText":new}]
-        })));
-        let [
-            AgentEvent::ItemCompleted(ThreadItem {
-                content:
-                    ItemContent::FileChange {
-                        changes, status, ..
-                    },
-                ..
-            }),
-        ] = events.as_slice()
-        else {
-            panic!("{kind}: expected file item, got {events:?}");
-        };
-        assert_eq!(*status, ItemStatus::Completed);
+        let events = apply(
+            &mut state(),
+            json!({"sessionUpdate":"tool_call","toolCallId":"file","title":"Change file","kind":kind,"status":"completed","content":[{"type":"diff","path":"file.rs","oldText":old,"newText":new}]}),
+        );
+        let (changes, status) = extract_ev!(events.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::FileChange { changes, status, .. }, .. })] => (changes, status));
         assert_eq!(
-            changes,
-            &[FileChange {
-                path: "file.rs".into(),
-                kind: operation,
-                diff: Some(diff.into())
-            }]
+            (*status, changes.as_slice()),
+            (
+                ItemStatus::Completed,
+                &[FileChange {
+                    path: "file.rs".into(),
+                    kind: operation,
+                    diff: Some(diff.into())
+                }][..]
+            )
         );
     }
-    // An edit's diff arrives once it is applied; until then it is the
-    // files its locations name.
     for (kind, operation) in [
         ("delete", FileChangeKind::Delete),
         ("move", FileChangeKind::Rename),
         ("edit", FileChangeKind::Modify),
     ] {
-        let events = state().apply_update(update(json!({
-            "sessionUpdate":"tool_call", "toolCallId":"file", "title":"Change file",
-            "kind":kind, "status":"completed", "locations":[{"path":"one.rs"},{"path":"two.rs"}]
-        })));
-        let [
-            AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::FileChange { changes, .. },
-                ..
-            }),
-        ] = events.as_slice()
-        else {
-            panic!("{kind}: expected file locations, got {events:?}");
-        };
+        let events = apply(
+            &mut state(),
+            json!({"sessionUpdate":"tool_call","toolCallId":"file","title":"Change file","kind":kind,"status":"completed","locations":[{"path":"one.rs"},{"path":"two.rs"}]}),
+        );
+        let changes = extract_ev!(events.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::FileChange { changes, .. }, .. })] => changes);
         assert_eq!(
             changes,
             &[
@@ -385,61 +290,44 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
                     path: "two.rs".into(),
                     kind: operation,
                     diff: None
-                },
+                }
             ]
         );
     }
-    let events = state().apply_update(update(json!({
-        "sessionUpdate":"tool_call", "toolCallId":"file", "title":"Opaque edit",
-        "kind":"edit", "status":"completed", "rawInput":{"path":"file.rs"}, "rawOutput":"done"
-    })));
-    assert!(
-        matches!(events.as_slice(), [AgentEvent::ItemCompleted(ThreadItem {
-            content:ItemContent::ToolCall {
-            image_reads: _, name, input, output:Some(output), status:ItemStatus::Completed,
-            .. }, ..
-        })] if name == "Opaque edit" && input == &json!({"path":"file.rs"}) && output == "done")
+    let opaque = apply_s(
+        &mut state(),
+        r#"{"sessionUpdate":"tool_call","toolCallId":"file","title":"Opaque edit","kind":"edit","status":"completed","rawInput":{"path":"file.rs"},"rawOutput":"done"}"#,
     );
+    assert_ev!(opaque.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { name, input, output: Some(output), status: ItemStatus::Completed, .. }, .. })] if name == "Opaque edit" && input == &j(r#"{"path":"file.rs"}"#) && output == "done");
 }
 
-/// ACP carries a tool's images as `image` content blocks: they become
-/// the item's images whatever the tool's kind, never text.
 #[test]
-fn image_content_blocks_become_image_reads() {
+fn tool_kinds_image_reads_and_locations_map() {
     for kind in ["read", "other"] {
         let mut mapper = state();
-        mapper.apply_update(update(json!({"sessionUpdate":"tool_call","toolCallId":"shot","title":"Screenshot","kind":kind,"status":"in_progress"})));
-        let events = mapper.apply_update(update(json!({"sessionUpdate":"tool_call_update","toolCallId":"shot","status":"completed","content":[
-                {"type":"content","content":{"type":"text","text":"captured"}},
-                {"type":"content","content":{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg=="}}
-            ]})));
-        let [
-            AgentEvent::ItemCompleted(ThreadItem {
-                content:
-                    ItemContent::ToolCall {
-                        image_reads,
-                        output,
-                        ..
-                    },
-                ..
-            }),
-        ] = &events[..]
-        else {
-            panic!("tool completion: {events:?}")
-        };
-        assert_eq!(output.as_deref(), Some("captured"), "{kind}");
-        assert_eq!(image_reads.len(), 1, "{kind}");
-        assert_eq!(image_reads[0].media_type, "image/png");
+        apply(
+            &mut mapper,
+            json!({"sessionUpdate":"tool_call","toolCallId":"shot","title":"Screenshot","kind":kind,"status":"in_progress"}),
+        );
+        let events = apply_s(
+            &mut mapper,
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"shot","status":"completed","content":[{"type":"content","content":{"type":"text","text":"captured"}},{"type":"content","content":{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg=="}}]}"#,
+        );
+        let (image_reads, output) = extract_ev!(&events[..], [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, output, .. }, .. })] => (image_reads, output));
+        assert_eq!(
+            (
+                output.as_deref(),
+                image_reads.len(),
+                image_reads[0].media_type.as_str()
+            ),
+            (Some("captured"), 1, "image/png"),
+            "{kind}"
+        );
     }
-}
 
-/// A `think` call is reasoning; every other kind without a card of its
-/// own is a tool card carrying its raw input and text output.
-#[test]
-fn other_tool_kinds_map_to_tool_cards_and_think_to_reasoning() {
     let card = ItemContent::ToolCall {
         name: "Read file".into(),
-        input: json!({ "path": "/repo/x.rs" }),
+        input: j(r#"{"path":"/repo/x.rs"}"#),
         output: Some("body".into()),
         status: ItemStatus::Completed,
         image_reads: Vec::new(),
@@ -455,48 +343,25 @@ fn other_tool_kinds_map_to_tool_cards_and_think_to_reasoning() {
             },
         ),
     ] {
-        let events = state().apply_update(update(json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": "t1",
-            "title": "Read file",
-            "kind": kind,
-            "status": "completed",
-            "rawInput": { "path": "/repo/x.rs" },
-            "content": [{ "type": "content", "content": { "type": "text", "text": "body" } }]
-        })));
-        match events.as_slice() {
-            [AgentEvent::ItemCompleted(item)] => assert_eq!(item.content, expected, "{kind}"),
-            other => panic!("{kind}: expected ItemCompleted, got {other:?}"),
-        }
+        let events = apply(
+            &mut state(),
+            json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read file","kind":kind,"status":"completed","rawInput":{"path":"/repo/x.rs"},"content":[{"type":"content","content":{"type":"text","text":"body"}}]}),
+        );
+        let item = extract_ev!(events.as_slice(), [AgentEvent::ItemCompleted(item)] => item);
+        assert_eq!(item.content, expected, "{kind}");
     }
-}
 
-/// A `read` call is a read of the file its location names, from the
-/// line it names (`ToolKind::Read`, `ToolCallLocation {path, line}` of
-/// agent-client-protocol-schema 1.18.0).
-#[test]
-fn a_read_is_the_file_and_line_it_locates() {
-    let events = state().apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "t1",
-        "title": "Read file",
-        "kind": "read",
-        "status": "completed",
-        "locations": [{ "path": "/repo/x.rs", "line": 12 }],
-        "content": [{ "type": "content", "content": { "type": "text", "text": "body" } }]
-    })));
-    let [AgentEvent::ItemCompleted(item)] = events.as_slice() else {
-        panic!("{events:?}");
-    };
-    let ItemContent::ToolCall { family, .. } = &item.content else {
-        panic!("{item:?}");
-    };
+    let events = apply_s(
+        &mut state(),
+        r#"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read file","kind":"read","status":"completed","locations":[{"path":"/repo/x.rs","line":12}],"content":[{"type":"content","content":{"type":"text","text":"body"}}]}"#,
+    );
+    let family = extract_ev!(events.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { family, .. }, .. })] => family);
     assert_eq!(
         family.as_deref(),
         Some(&ToolFamily::Read {
             path: "/repo/x.rs".into(),
             first_line: Some(12),
-            note: None,
+            note: None
         })
     );
 }
@@ -509,253 +374,157 @@ fn tool_updates_recover_missing_starts_and_preserve_status_and_input() {
         ("completed", ItemStatus::Completed),
         ("failed", ItemStatus::Failed),
     ] {
-        let mut state = state();
-        let events = state.apply_update(update(json!({
-            "sessionUpdate":"tool_call_update", "toolCallId":"late", "title":"Late tool",
-            "kind":"other", "status":"pending", "rawInput":{"path":"a.rs"}
-        })));
-        assert!(matches!(events.as_slice(), [AgentEvent::ItemStarted(_)]));
-        let events = state.apply_update(update(json!({
-            "sessionUpdate":"tool_call_update", "toolCallId":"late", "status":wire
-        })));
+        let mut s = state();
+        assert_ev!(apply_s(&mut s, r#"{"sessionUpdate":"tool_call_update","toolCallId":"late","title":"Late tool","kind":"other","status":"pending","rawInput":{"path":"a.rs"}}"#).as_slice(), [AgentEvent::ItemStarted(_)]);
+        let events = apply(
+            &mut s,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"late","status":wire}),
+        );
         let item = match events.as_slice() {
             [AgentEvent::ItemUpdated(item)] if expected == ItemStatus::InProgress => item,
             [AgentEvent::ItemCompleted(item)] if expected != ItemStatus::InProgress => item,
             other => panic!("{wire}: incorrect lifecycle event {other:?}"),
         };
-        assert!(
-            matches!(&item.content, ItemContent::ToolCall { name, input, status, .. }
-                if name == "Late tool" && input == &json!({"path":"a.rs"}) && *status == expected)
-        );
+        assert_ev!(&item.content, ItemContent::ToolCall { name, input, status, .. } if name == "Late tool" && input == &j(r#"{"path":"a.rs"}"#) && *status == expected);
     }
 }
 
 #[test]
-fn plan_update_preserves_turn_and_steps() {
-    let mut state = state();
-    state.turn = Some("turn-1".into());
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "plan",
-        "entries": [
-            { "content": "Read the code", "priority": "high", "status": "completed" },
-            { "content": "Write the fix", "priority": "medium", "status": "in_progress" }
-        ]
-    })));
-    match &events[0] {
-        AgentEvent::PlanUpdated {
-            turn_id,
-            steps,
-            explanation,
-        } => {
-            assert_eq!(turn_id.as_deref(), Some("turn-1"));
-            assert!(explanation.is_none());
-            assert_eq!(steps.len(), 2);
-            assert_eq!(steps[0].step, "Read the code");
-            assert_eq!(steps[0].status, PlanStepStatus::Completed);
-            assert_eq!(steps[1].status, PlanStepStatus::InProgress);
-        }
-        other => panic!("expected PlanUpdated, got {other:?}"),
-    }
-}
+fn plan_commands_and_usage_updates_map() {
+    let mut s = state();
+    s.turn = Some("turn-1".into());
+    let evs = apply_s(
+        &mut s,
+        r#"{"sessionUpdate":"plan","entries":[{"content":"Read the code","priority":"high","status":"completed"},{"content":"Write the fix","priority":"medium","status":"in_progress"}]}"#,
+    );
+    let (turn_id, steps, explanation) = extract_ev!(
+        &evs[0],
+        AgentEvent::PlanUpdated { turn_id, steps, explanation } => (turn_id, steps, explanation)
+    );
+    assert_eq!(
+        (
+            turn_id.as_deref(),
+            explanation.is_none(),
+            steps.len(),
+            steps[0].step.as_str(),
+            steps[0].status,
+            steps[1].status
+        ),
+        (
+            Some("turn-1"),
+            true,
+            2,
+            "Read the code",
+            PlanStepStatus::Completed,
+            PlanStepStatus::InProgress
+        )
+    );
 
-#[test]
-fn available_commands_become_provider_commands() {
-    let mut state = state();
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "available_commands_update",
-        "availableCommands": [
-            { "name": "review", "description": "Review the diff", "input": null }
-        ]
-    })));
-    match &events[0] {
-        AgentEvent::ProviderCommands { commands } => {
-            assert_eq!(commands[0].name, "review");
-            assert_eq!(commands[0].kind, ProviderCommandKind::Command);
-        }
-        other => panic!("expected ProviderCommands, got {other:?}"),
-    }
-}
+    let evs = apply_s(
+        &mut s,
+        r#"{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":"Review the diff","input":null}]}"#,
+    );
+    let commands = extract_ev!(&evs[0], AgentEvent::ProviderCommands { commands } => commands);
+    assert_eq!(
+        (commands[0].name.as_str(), commands[0].kind),
+        ("review", ProviderCommandKind::Command)
+    );
 
-#[test]
-fn usage_update_is_the_context_window() {
-    let mut state = state();
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "usage_update",
-        "used": 1200,
-        "size": 200000
-    })));
-    match &events[0] {
-        AgentEvent::TokenUsage(usage) => {
-            assert_eq!(usage.used_tokens, Some(1200));
-            assert_eq!(usage.context_window, Some(200_000));
-        }
-        other => panic!("expected TokenUsage, got {other:?}"),
-    }
+    let evs = apply_s(
+        &mut s,
+        r#"{"sessionUpdate":"usage_update","used":1200,"size":200000}"#,
+    );
+    let usage = extract_ev!(&evs[0], AgentEvent::TokenUsage(usage) => usage);
+    assert_eq!(
+        (usage.used_tokens, usage.context_window),
+        (Some(1200), Some(200_000))
+    );
 }
 
 #[test]
 fn modes_and_categorized_config_become_provider_options() {
-    let mut state = state();
-    let modes: acp::SessionModeState = serde_json::from_value(json!({
-        "currentModeId": "build",
-        "availableModes": [
-            { "id": "build", "name": "Build" },
-            { "id": "plan", "name": "Plan", "description": "Read-only" }
-        ]
-    }))
-    .unwrap();
-    let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
-        {
-            "id": "model",
-            "name": "Model",
-            "category": "model",
-            "type": "select",
-            "currentValue": "sonnet",
-            "options": [{ "value": "sonnet", "name": "Sonnet" }]
-        },
-        {
-            "id": "thought_level",
-            "name": "Thinking",
-            "category": "thought_level",
-            "type": "select",
-            "currentValue": "medium",
-            "options": [
-                { "value": "low", "name": "Low" },
-                { "value": "medium", "name": "Medium" }
-            ]
-        },
-        { "id": "web", "name": "Web search", "type": "boolean", "currentValue": true }
-    ]))
-    .unwrap();
-    // As `Setup::adopt` takes what the session started with.
-    state.ingest_modes(Some(&modes));
-    state.options.ingest(None, Some(&config));
+    let mut s = state();
+    let modes: acp::SessionModeState = serde_json::from_str(r#"{"currentModeId":"build","availableModes":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan","description":"Read-only"}]}"#).unwrap();
+    let config: Vec<acp::SessionConfigOption> = serde_json::from_str(r#"[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"sonnet","options":[{"value":"sonnet","name":"Sonnet"}]},{"id":"thought_level","name":"Thinking","category":"thought_level","type":"select","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"}]},{"id":"web","name":"Web search","type":"boolean","currentValue":true}]"#).unwrap();
+    s.ingest_modes(Some(&modes));
+    s.options.ingest(None, Some(&config));
 
-    let AgentEvent::ProviderOptions {
-        descriptors,
-        selections,
-    } = state.provider_options()
-    else {
-        unreachable!();
-    };
-    let ids: Vec<&str> = descriptors.iter().map(descriptor_id).collect();
+    let (descriptors, selections) = extract_ev!(s.provider_options(), AgentEvent::ProviderOptions { descriptors, selections } => (descriptors, selections));
     assert_eq!(
-        ids,
-        vec!["acp:mode", "acp:model", "reasoningEffort", "acp:cfg:web"]
+        descriptors
+            .iter()
+            .map(OptionDescriptor::id)
+            .collect::<Vec<_>>(),
+        ["acp:mode", "acp:model", "reasoningEffort", "acp:cfg:web"]
     );
-    assert!(matches!(
+    assert_ev!(
         &descriptors[3],
         OptionDescriptor::Boolean {
             default_value: true,
             ..
         }
-    ));
-    let selections: Vec<_> = selections
-        .iter()
-        .map(|selection| (selection.id.as_str(), selection.value.clone()))
-        .collect();
+    );
     assert_eq!(
-        selections,
+        selections
+            .iter()
+            .map(|s| (s.id.as_str(), s.value.clone()))
+            .collect::<Vec<_>>(),
         [
             ("acp:mode", json!("build")),
             ("acp:model", json!("sonnet")),
             ("reasoningEffort", json!("medium")),
-            ("acp:cfg:web", json!(true)),
+            ("acp:cfg:web", json!(true))
         ]
     );
 
-    // An agent-initiated mode switch re-publishes the options…
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "current_mode_update",
-        "currentModeId": "plan"
-    })));
-    match &events[0] {
-        AgentEvent::ProviderOptions { selections, .. } => {
-            assert_eq!(selections[0].value, json!("plan"));
-        }
-        other => panic!("expected ProviderOptions, got {other:?}"),
-    }
+    let evs = apply_s(
+        &mut s,
+        r#"{"sessionUpdate":"current_mode_update","currentModeId":"plan"}"#,
+    );
+    assert_eq!(
+        extract_ev!(&evs[0], AgentEvent::ProviderOptions { selections, .. } => &selections[0].value),
+        &json!("plan")
+    );
+    let evs = apply_s(
+        &mut s,
+        r#"{"sessionUpdate":"config_option_update","configOptions":[{"id":"web","name":"Web search","type":"boolean","currentValue":false}]}"#,
+    );
+    let sels = extract_ev!(&evs[0], AgentEvent::ProviderOptions { selections, .. } => selections);
+    assert_eq!(
+        sels.iter().find(|s| s.id == "acp:cfg:web").unwrap().value,
+        json!(false)
+    );
 
-    // …and so does a config-option push.
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "config_option_update",
-        "configOptions": [
-            { "id": "web", "name": "Web search", "type": "boolean", "currentValue": false }
-        ]
-    })));
-    match &events[0] {
-        AgentEvent::ProviderOptions { selections, .. } => {
-            let web = selections.iter().find(|s| s.id == "acp:cfg:web").unwrap();
-            assert_eq!(web.value, json!(false));
-        }
-        other => panic!("expected ProviderOptions, got {other:?}"),
-    }
-}
-
-/// A registry agent may answer `session/new` before it knows its models and
-/// push them in a `config_option_update` (ACP schema: `SessionConfigOption`
-/// of category `model`). The session reports them when they arrive, and not
-/// again while they stay the same.
-#[test]
-fn an_agents_models_are_reported_when_its_model_option_brings_them() {
-    let mut state = State::new(ProviderKind::Acp, PathBuf::from("/workspace"));
-    let pushed = || {
-        update(json!({
-            "sessionUpdate": "config_option_update",
-            "configOptions": [{
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "type": "select",
-                "currentValue": "sonnet",
-                "options": [
-                    { "value": "sonnet", "name": "Sonnet" },
-                    { "value": "opus", "name": "Opus" }
-                ]
-            }]
-        }))
-    };
+    let mut fresh = State::new(ProviderKind::Acp, PathBuf::from("/workspace"));
+    let model_push = r#"{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"sonnet","options":[{"value":"sonnet","name":"Sonnet"},{"value":"opus","name":"Opus"}]}]}"#;
     let reported = |events: Vec<AgentEvent>| {
-        events.into_iter().find_map(|event| match event {
+        events.into_iter().find_map(|e| match e {
             AgentEvent::ProviderModels { models } => Some(
                 models
                     .into_iter()
-                    .map(|model| (model.id, model.display_name, model.is_default))
+                    .map(|m| (m.id, m.display_name, m.is_default))
                     .collect::<Vec<_>>(),
             ),
             _ => None,
         })
     };
     assert_eq!(
-        reported(state.apply_update(pushed())),
+        reported(apply_s(&mut fresh, model_push)),
         Some(vec![
             ("sonnet".into(), "Sonnet".into(), true),
-            ("opus".into(), "Opus".into(), false),
+            ("opus".into(), "Opus".into(), false)
         ])
     );
-    assert_eq!(reported(state.apply_update(pushed())), None);
+    assert_eq!(reported(apply_s(&mut fresh, model_push)), None);
 }
 
-/// An ACP agent's mode, from `modes` or a config option of category `mode`,
-/// says what runs without asking, so the composer's permission control
-/// carries it. Cursor and Grok have a permission control of their own,
-/// chosen at launch, and keep their mode among the model's traits.
 #[test]
 fn a_mode_is_the_permission_control_of_a_provider_without_one() {
-    let modes: acp::SessionModeState = serde_json::from_value(json!({
-        "currentModeId": "default",
-        "availableModes": [{ "id": "default", "name": "Default" }]
-    }))
+    let modes: acp::SessionModeState = serde_json::from_str(
+        r#"{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"}]}"#,
+    )
     .unwrap();
-    let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([{
-        "id": "approvals",
-        "name": "Approvals",
-        "category": "mode",
-        "type": "select",
-        "currentValue": "ask",
-        "options": [{ "value": "ask", "name": "Ask" }]
-    }]))
-    .unwrap();
+    let config: Vec<acp::SessionConfigOption> = serde_json::from_str(r#"[{"id":"approvals","name":"Approvals","category":"mode","type":"select","currentValue":"ask","options":[{"value":"ask","name":"Ask"}]}]"#).unwrap();
     for (provider, expected_id, role) in [
         (
             ProviderKind::Acp,
@@ -778,32 +547,26 @@ fn a_mode_is_the_permission_control_of_a_provider_without_one() {
             let mut state = State::new(provider, PathBuf::from("/workspace"));
             state.ingest_modes(modes);
             state.options.ingest(None, config);
-            let AgentEvent::ProviderOptions { descriptors, .. } = state.provider_options() else {
-                unreachable!();
-            };
-            let [OptionDescriptor::Select { id, role: got, .. }] = descriptors.as_slice() else {
-                panic!("one mode select, got {descriptors:?}");
-            };
-            assert_eq!((id.as_str(), *got), (expected_id, role), "{provider:?}");
+            let descriptors = extract_ev!(state.provider_options(), AgentEvent::ProviderOptions { descriptors, .. } => descriptors);
+            let (id, got) = extract_ev!(descriptors.as_slice(), [OptionDescriptor::Select { id, role: got, .. }] => (id, *got));
+            assert_eq!((id.as_str(), got), (expected_id, role), "{provider:?}");
         }
     }
 }
 
-/// Grok 1.0.46 asking to run a command, and Tcode's answer when the
-/// person allowed it once, as recorded (`tests/fixtures/grok/README.md`).
 #[test]
 fn permission_request_carries_the_agents_own_options() {
     let recorded: Vec<Value> = include_str!("../../tests/fixtures/grok/resumed_turn.jsonl")
         .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap()["message"].take())
+        .map(|line| j(line)["message"].take())
         .collect();
     let asked = recorded
         .iter()
-        .position(|message| message["method"] == "session/request_permission")
+        .position(|m| m["method"] == "session/request_permission")
         .unwrap();
     let answered = recorded[asked..]
         .iter()
-        .find(|message| message["id"] == recorded[asked]["id"] && message.get("result").is_some())
+        .find(|m| m["id"] == recorded[asked]["id"] && m.get("result").is_some())
         .unwrap();
     let request: acp::RequestPermissionRequest =
         serde_json::from_value(recorded[asked]["params"].clone()).unwrap();
@@ -813,24 +576,18 @@ fn permission_request_carries_the_agents_own_options() {
         &request.tool_call,
         &request.options,
     );
-    match &approval.kind {
-        ApprovalKind::ExecCommand { command, .. } => {
-            assert_eq!(command, "for i in 1 2 3; do echo line$i; sleep 1; done")
-        }
-        other => panic!("expected ExecCommand, got {other:?}"),
-    }
-    let options: Vec<_> = approval
-        .options
-        .iter()
-        .map(|option| (option.id.as_str(), option.kind))
-        .collect();
+    assert_ev!(&approval.kind, ApprovalKind::ExecCommand { command, .. } if command == "for i in 1 2 3; do echo line$i; sleep 1; done");
     assert_eq!(
-        options,
+        approval
+            .options
+            .iter()
+            .map(|o| (o.id.as_str(), o.kind))
+            .collect::<Vec<_>>(),
         [
             ("always-allow", ApprovalOptionKind::AllowAlways),
             ("allow-once", ApprovalOptionKind::AllowOnce),
             ("reject-once", ApprovalOptionKind::RejectOnce),
-            ("reject-always", ApprovalOptionKind::RejectAlways),
+            ("reject-always", ApprovalOptionKind::RejectAlways)
         ]
     );
     assert_eq!(approval.options[1].label, "Yes, proceed");
@@ -842,44 +599,27 @@ fn permission_request_carries_the_agents_own_options() {
         .unwrap(),
     );
     assert_eq!(serde_json::to_value(&response).unwrap(), answered["result"]);
-    assert!(matches!(
+    assert_ev!(
         approval_outcome(&ApprovalDecision::Cancel, &approval.options),
         Some(acp::RequestPermissionOutcome::Cancelled)
-    ));
+    );
 }
 
-/// `fs/write_text_file` (ACP schema 1.18.0, `WriteTextFileRequest`) names
-/// no tool call. gemini-cli 0.68.0 writes through it from inside an
-/// `edit` call that locates the file, and completes the call with a
-/// `diff` for a file it modified but only the text "Created …" for one it
-/// created (`zedIntegration`'s `runTool`, `EditToolInvocation.execute`).
 #[test]
 fn a_file_written_for_a_call_is_that_calls_change_once() {
-    let cwd = std::env::temp_dir().join(format!("tcode-acp-write-{}", uuid::Uuid::new_v4()));
-    let path = cwd.join("notes/todo.md");
+    let dir = TempDir::new("tcode-acp-write");
+    let path = dir.path().join("notes/todo.md");
     let shown = path.to_string_lossy().into_owned();
-    let call = |id: &str| {
-        update(json!({
-            "sessionUpdate":"tool_call", "toolCallId":id, "title":"Edit todo.md",
-            "kind":"edit", "status":"in_progress", "locations":[{"path":path}]
-        }))
-    };
+    let call = |id: &str| json!({"sessionUpdate":"tool_call","toolCallId":id,"title":"Edit todo.md","kind":"edit","status":"in_progress","locations":[{"path":path}]});
     let changes = |event: AgentEvent| match event {
-        AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item) => match item.content {
+        AgentEvent::ItemUpdated(i) | AgentEvent::ItemCompleted(i) => match i.content {
             ItemContent::FileChange { changes, .. } => changes,
             other => panic!("expected a file change, got {other:?}"),
         },
         other => panic!("expected the call's item, got {other:?}"),
     };
     smol::block_on(async {
-        let (events, received) = smol::channel::unbounded();
-        let (turn_tx, _turn_done) = smol::channel::unbounded();
-        let client = Client {
-            events,
-            state: Arc::new(Mutex::new(State::new(ProviderKind::Acp, cwd.clone()))),
-            turn_tx,
-        };
-        let apply = |update| client.state.lock_recover().apply_update(update);
+        let (client, received) = test_client(dir.path().to_path_buf());
         let write = async |text: &str| {
             client
                 .write_text_file(acp::WriteTextFileRequest::new("session-1", &path, text))
@@ -887,7 +627,7 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
                 .unwrap();
         };
 
-        apply(call("call-1"));
+        apply(&mut client.state.lock_recover(), call("call-1"));
         write("- buy milk\n").await;
         let created = [FileChange {
             path: shown.clone(),
@@ -897,58 +637,38 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
             )),
         }];
         assert_eq!(changes(received.try_recv().unwrap()), created);
-        let completed = apply(update(json!({
-            "sessionUpdate":"tool_call_update", "toolCallId":"call-1", "status":"completed",
-            "content":[{"type":"content","content":{"type":"text","text":"Created notes/todo.md"}}]
-        })));
+        let completed = apply_s(
+            &mut client.state.lock_recover(),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Created notes/todo.md"}}]}"#,
+        );
         assert_eq!(changes(completed.into_iter().next().unwrap()), created);
 
-        apply(call("call-2"));
+        apply(&mut client.state.lock_recover(), call("call-2"));
         write("- buy milk\n- call Ada\n").await;
-        let modified =
-            format!("--- a/{shown}\n+++ b/{shown}\n@@ -1,1 +1,2 @@\n - buy milk\n+- call Ada\n");
-        assert_eq!(
-            changes(received.try_recv().unwrap()),
-            [FileChange {
-                path: shown.clone(),
-                kind: FileChangeKind::Modify,
-                diff: Some(modified.clone()),
-            }]
+        let modified = [FileChange {
+            path: shown.clone(),
+            kind: FileChangeKind::Modify,
+            diff: Some(format!(
+                "--- a/{shown}\n+++ b/{shown}\n@@ -1,1 +1,2 @@\n - buy milk\n+- call Ada\n"
+            )),
+        }];
+        assert_eq!(changes(received.try_recv().unwrap()), modified);
+        let completed = apply(
+            &mut client.state.lock_recover(),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"completed","content":[{"type":"diff","path":path,"oldText":"- buy milk\n","newText":"- buy milk\n- call Ada\n"}]}),
         );
-        let completed = apply(update(json!({
-            "sessionUpdate":"tool_call_update", "toolCallId":"call-2", "status":"completed",
-            "content":[{"type":"diff","path":path,"oldText":"- buy milk\n","newText":"- buy milk\n- call Ada\n"}]
-        })));
         assert_eq!(
             changes(completed.into_iter().next().unwrap()),
-            [FileChange {
-                path: shown.clone(),
-                kind: FileChangeKind::Modify,
-                diff: Some(modified),
-            }],
+            modified,
             "the agent's own diff is the one account of the file"
         );
     });
-    let _ = std::fs::remove_dir_all(&cwd);
 }
 
-/// A permission request ends without the user in the two ways ACP
-/// (schema 1.18.0) has: Tcode answers `cancelled` on an interrupt, as
-/// `session/cancel` requires, and the agent withdraws it with
-/// `$/cancel_request`. Either way it is reported resolved.
 #[test]
 fn a_permission_request_ended_without_the_user_is_reported_resolved() {
     smol::block_on(async {
-        let (events, received) = smol::channel::unbounded();
-        let (turn_tx, _turn_done) = smol::channel::unbounded();
-        let client = Client {
-            events,
-            state: Arc::new(Mutex::new(State::new(
-                ProviderKind::Acp,
-                PathBuf::from("/workspace"),
-            ))),
-            turn_tx,
-        };
+        let (client, received) = test_client(PathBuf::from("/workspace"));
         let request = || {
             acp::RequestPermissionRequest::new(
                 "session-1",
@@ -970,12 +690,7 @@ fn a_permission_request_ended_without_the_user_is_reported_resolved() {
                 ],
             )
         };
-        let asked = async || {
-            let AgentEvent::ApprovalRequested(request) = received.recv().await.unwrap() else {
-                panic!("expected ApprovalRequested")
-            };
-            request.id
-        };
+        let asked = async || extract_ev!(received.recv().await.unwrap(), AgentEvent::ApprovalRequested(r) => r.id);
 
         let (answer, id) = future::zip(
             client.request_permission(request(), None, future::pending()),
@@ -986,15 +701,11 @@ fn a_permission_request_ended_without_the_user_is_reported_resolved() {
             },
         )
         .await;
-        assert!(matches!(
+        assert_ev!(
             answer.unwrap().outcome,
             acp::RequestPermissionOutcome::Cancelled
-        ));
-        assert!(matches!(
-            received.try_recv().unwrap(),
-            AgentEvent::ApprovalResolved { request_id, decision: ApprovalDecision::Cancel }
-                if request_id == id
-        ));
+        );
+        assert_ev!(received.try_recv().unwrap(), AgentEvent::ApprovalResolved { request_id, decision: ApprovalDecision::Cancel } if *request_id == id);
 
         let (withdraw, withdrawal) = smol::channel::bounded::<()>(1);
         let (answer, id) = future::zip(
@@ -1009,71 +720,29 @@ fn a_permission_request_ended_without_the_user_is_reported_resolved() {
         )
         .await;
         assert!(answer.is_err());
-        assert!(matches!(
-            received.try_recv().unwrap(),
-            AgentEvent::ApprovalResolved { request_id, decision: ApprovalDecision::Cancel }
-                if request_id == id
-        ));
+        assert_ev!(received.try_recv().unwrap(), AgentEvent::ApprovalResolved { request_id, decision: ApprovalDecision::Cancel } if *request_id == id);
     });
 }
 
 #[test]
 fn approvals_classify_by_tool_kind() {
     let build = |kind: &str| {
-        let tool: acp::ToolCallUpdate = serde_json::from_value(json!({
-            "toolCallId": "t",
-            "title": "Read config",
-            "kind": kind,
-            "rawInput": { "path": "a.rs" }
-        }))
+        let tool: acp::ToolCallUpdate = serde_json::from_value(
+            json!({"toolCallId":"t","title":"Read config","kind":kind,"rawInput":{"path":"a.rs"}}),
+        )
         .unwrap();
         approval_request("a1".into(), None, &tool, &[]).kind
     };
-    assert!(matches!(build("read"), ApprovalKind::FileRead { .. }));
-    assert!(matches!(build("other"), ApprovalKind::ToolUse { .. }));
+    assert_ev!(build("read"), ApprovalKind::FileRead { .. });
+    assert_ev!(build("other"), ApprovalKind::ToolUse { .. });
 
-    let edit: acp::ToolCallUpdate = serde_json::from_value(json!({
-        "toolCallId": "t",
-        "title": "Edit",
-        "kind": "edit",
-        "content": [{ "type": "diff", "path": "a.rs", "oldText": "a\n", "newText": "b\n" }]
-    }))
-    .unwrap();
-    match approval_request("a2".into(), None, &edit, &[]).kind {
-        ApprovalKind::FileChange { changes, .. } => assert_eq!(changes[0].path, "a.rs"),
-        other => panic!("expected FileChange, got {other:?}"),
-    }
+    let edit: acp::ToolCallUpdate = serde_json::from_str(r#"{"toolCallId":"t","title":"Edit","kind":"edit","content":[{"type":"diff","path":"a.rs","oldText":"a\n","newText":"b\n"}]}"#).unwrap();
+    let changes = extract_ev!(approval_request("a2".into(), None, &edit, &[]).kind, ApprovalKind::FileChange { changes, .. } => changes);
+    assert_eq!(changes[0].path, "a.rs");
 }
 
-#[test]
-fn stop_reasons_map_to_turn_status() {
-    assert_eq!(
-        stop_reason_status(acp::StopReason::EndTurn).0,
-        TurnStatus::Completed
-    );
-    assert_eq!(
-        stop_reason_status(acp::StopReason::Cancelled).0,
-        TurnStatus::Interrupted
-    );
-    let (status, message) = stop_reason_status(acp::StopReason::Refusal);
-    assert_eq!(status, TurnStatus::Failed);
-    assert!(message.is_some());
-    let (status, message) = stop_reason_status(acp::StopReason::MaxTokens);
-    assert_eq!(status, TurnStatus::Failed);
-    assert!(message.is_some());
-}
-
-/// Each attachment goes as the block the agent's `promptCapabilities` take it
-/// in, after the text; one it does not take reaches it as its path appended to
-/// the text.
 #[test]
 fn attachments_go_as_the_blocks_the_agent_takes_and_the_rest_as_paths() {
-    use base64::Engine as _;
-    let file = |media_type: &str, bytes: &str, path: &str| Attachment {
-        media_type: media_type.into(),
-        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        source_path: Some(path.into()),
-    };
     let attachments = [
         file("image/png", "png", "/up/a.png"),
         file("application/pdf", "%PDF-", "/up/b.pdf"),
@@ -1081,72 +750,73 @@ fn attachments_go_as_the_blocks_the_agent_takes_and_the_rest_as_paths() {
         file("audio/wav", "RIFF", "/up/c.wav"),
         file("application/zip", "PK", "/up/d.zip"),
     ];
-    let capabilities = |json: serde_json::Value| -> acp::PromptCapabilities {
-        serde_json::from_value(json).unwrap()
-    };
-
-    let all = capabilities(json!({ "image": true, "audio": true, "embeddedContext": true }));
-    let blocks = serde_json::to_value(prompt_blocks("hello", &attachments, &all, None)).unwrap();
-    assert_eq!(
-        blocks,
-        json!([
-            { "type": "text", "text": "hello\n\n/up/d.zip" },
-            { "type": "image", "mimeType": "image/png", "data": "cG5n" },
-            { "type": "resource", "resource": {
-                "uri": "file:///up/b.pdf", "mimeType": "application/pdf", "blob": "JVBERi0="
-            } },
-            { "type": "resource", "resource": {
-                "uri": "file:///up/my%20notes.txt", "mimeType": "text/plain", "text": "notes"
-            } },
-            { "type": "audio", "mimeType": "audio/wav", "data": "UklGRg==" },
-        ])
-    );
-
-    let images = capabilities(json!({ "image": true }));
-    let blocks = serde_json::to_value(prompt_blocks("hello", &attachments, &images, None)).unwrap();
-    assert_eq!(
-        blocks,
-        json!([
-            { "type": "text", "text": "hello\n\n/up/b.pdf\n/up/my notes.txt\n/up/c.wav\n/up/d.zip" },
-            { "type": "image", "mimeType": "image/png", "data": "cG5n" },
-        ])
-    );
+    for (caps, expected) in [
+        (
+            r#"{"image":true,"audio":true,"embeddedContext":true}"#,
+            r#"[{"type":"text","text":"hello\n\n/up/d.zip"},{"type":"image","mimeType":"image/png","data":"cG5n"},{"type":"resource","resource":{"uri":"file:///up/b.pdf","mimeType":"application/pdf","blob":"JVBERi0="}},{"type":"resource","resource":{"uri":"file:///up/my%20notes.txt","mimeType":"text/plain","text":"notes"}},{"type":"audio","mimeType":"audio/wav","data":"UklGRg=="}]"#,
+        ),
+        (
+            r#"{"image":true}"#,
+            r#"[{"type":"text","text":"hello\n\n/up/b.pdf\n/up/my notes.txt\n/up/c.wav\n/up/d.zip"},{"type":"image","mimeType":"image/png","data":"cG5n"}]"#,
+        ),
+    ] {
+        let caps: acp::PromptCapabilities = serde_json::from_str(caps).unwrap();
+        assert_eq!(
+            serde_json::to_value(prompt_blocks("hello", &attachments, &caps, None)).unwrap(),
+            j(expected)
+        );
+    }
 }
 
-/// Completed whole-file `Diff` notifications record writes in `WriteJournal`
-/// (whether delivered in a single-shot completed `tool_call` or via
-/// `tool_call_update`), while hunk diffs carrying line metadata are ignored.
 #[test]
 fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
-    let dir = std::env::temp_dir().join(format!("tcode-acp-journal-{}", uuid::Uuid::new_v4()));
-    let work = dir.join("work");
-    let journal_dir = dir.join("journal");
+    let dir = TempDir::new("tcode-acp-journal");
+    let (work, journal_dir) = (dir.path().join("work"), dir.path().join("journal"));
     std::fs::create_dir_all(&work).unwrap();
 
-    let mut state = State::new(ProviderKind::Antigravity, work.clone());
-    state.journal = Some(Arc::new(Mutex::new(WriteJournal::open(
+    let mut s = State::new(ProviderKind::Antigravity, work.clone());
+    s.journal = Some(Arc::new(Mutex::new(WriteJournal::open(
         journal_dir.clone(),
     ))));
-    state.checkpoint = Some("cp-1".into());
+    s.checkpoint = Some("cp-1".into());
 
-    // Single-shot completed `tool_call` editing an existing CRLF file.
-    let edited = work.join("note.txt");
+    let diff_call = |state: &mut State,
+                     event: &str,
+                     id: &str,
+                     title: &str,
+                     path: &Path,
+                     old: Option<&str>,
+                     new: &str,
+                     meta: Option<Value>| {
+        let mut diff = json!({"type":"diff","path":path,"oldText":old,"newText":new});
+        if let Some(m) = meta {
+            diff["_meta"] = m;
+        }
+        apply(
+            state,
+            json!({"sessionUpdate":event,"toolCallId":id,"title":title,"kind":"edit","status":"completed","content":[diff]}),
+        )
+    };
+
+    let (edited, created, hunk_file, mismatch_file) = (
+        work.join("note.txt"),
+        work.join("fresh.txt"),
+        work.join("hunk.txt"),
+        work.join("mismatch.txt"),
+    );
     std::fs::write(&edited, b"after\r\n").unwrap();
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "edit-1",
-        "title": "Edit note.txt",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": edited,
-            "oldText": "before\r\n",
-            "newText": "after\r\n"
-        }]
-    })));
-    assert!(matches!(
-        events.as_slice(),
+    assert_ev!(
+        diff_call(
+            &mut s,
+            "tool_call",
+            "edit-1",
+            "Edit note.txt",
+            &edited,
+            Some("before\r\n"),
+            "after\r\n",
+            None
+        )
+        .as_slice(),
         [AgentEvent::ItemCompleted(ThreadItem {
             content: ItemContent::FileChange {
                 status: ItemStatus::Completed,
@@ -1154,73 +824,51 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
             },
             ..
         })]
-    ));
+    );
 
-    // Two-step `tool_call` -> `tool_call_update(completed)` creating a file.
-    let created = work.join("fresh.txt");
     std::fs::write(&created, b"brand new\n").unwrap();
-    let started = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "create-1",
-        "title": "Write fresh.txt",
-        "kind": "edit",
-        "status": "in_progress"
-    })));
-    assert!(matches!(started.as_slice(), [AgentEvent::ItemStarted(_)]));
-    let completed = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "create-1",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": created,
-            "oldText": null,
-            "newText": "brand new\n"
-        }]
-    })));
-    assert!(matches!(
-        completed.as_slice(),
+    assert_ev!(apply_s(&mut s, r#"{"sessionUpdate":"tool_call","toolCallId":"create-1","title":"Write fresh.txt","kind":"edit","status":"in_progress"}"#).as_slice(), [AgentEvent::ItemStarted(_)]);
+    assert_ev!(
+        diff_call(
+            &mut s,
+            "tool_call_update",
+            "create-1",
+            "Write fresh.txt",
+            &created,
+            None,
+            "brand new\n",
+            None
+        )
+        .as_slice(),
         [AgentEvent::ItemCompleted(_)]
-    ));
+    );
 
-    // Hunk diffs with `_meta.old_line` and diffs whose `newText` does not match
-    // the file on disk are skipped by the journal so restore never truncates a
-    // file to a fragment.
-    let hunk_file = work.join("hunk.txt");
     std::fs::write(&hunk_file, b"untouched\n").unwrap();
-    let _ = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "hunk-1",
-        "title": "Patch hunk.txt",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": hunk_file,
-            "oldText": "old line\n",
-            "newText": "new line\n",
-            "_meta": { "old_line": 10, "new_line": 10 }
-        }]
-    })));
-    let mismatch_file = work.join("mismatch.txt");
+    diff_call(
+        &mut s,
+        "tool_call",
+        "hunk-1",
+        "Patch hunk.txt",
+        &hunk_file,
+        Some("old line\n"),
+        "new line\n",
+        Some(j(r#"{"old_line":10,"new_line":10}"#)),
+    );
+
     std::fs::write(&mismatch_file, b"line 1\nnew fragment\nline 3\n").unwrap();
-    let _ = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "mismatch-1",
-        "title": "Fragment diff",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": mismatch_file,
-            "oldText": "old fragment\n",
-            "newText": "new fragment\n"
-        }]
-    })));
+    diff_call(
+        &mut s,
+        "tool_call",
+        "mismatch-1",
+        "Fragment diff",
+        &mismatch_file,
+        Some("old fragment\n"),
+        "new fragment\n",
+        None,
+    );
 
     let preview = WriteJournal::preview(&journal_dir, &["cp-1".into()]);
-    assert_eq!(preview.files.files.len(), 2);
-    assert!(preview.conflicts.is_empty());
+    assert!((preview.files.files.len() == 2) && preview.conflicts.is_empty());
 
     WriteJournal::restore(&journal_dir, &["cp-1".into()]).unwrap();
     assert_eq!(std::fs::read(&edited).unwrap(), b"before\r\n");
@@ -1230,28 +878,11 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
         std::fs::read(&mismatch_file).unwrap(),
         b"line 1\nnew fragment\nline 3\n"
     );
-
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Antigravity appends its launch-only `full-access` permission choice to the
-/// wire `mode` descriptor, switches wire modes live, and pins `mode` to
-/// `full-access` when launched with `--dangerously-skip-permissions`.
 #[test]
 fn antigravity_mode_appends_full_access_and_honors_launch_override() {
-    let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([{
-        "id": "mode",
-        "name": "Mode",
-        "category": "mode",
-        "type": "select",
-        "currentValue": "default",
-        "options": [
-            { "value": "default", "name": "Default" },
-            { "value": "auto", "name": "Auto" },
-            { "value": "plan", "name": "Plan" }
-        ]
-    }]))
-    .unwrap();
+    let config: Vec<acp::SessionConfigOption> = serde_json::from_str(r#"[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"},{"value":"plan","name":"Plan"}]}]"#).unwrap();
 
     let mut registry = OptionRegistry::new(ProviderKind::Antigravity);
     registry.ingest(None, Some(&config));
@@ -1264,8 +895,395 @@ fn antigravity_mode_appends_full_access_and_honors_launch_override() {
     launched.ingest(None, Some(&config));
     assert_eq!(launched.value("mode"), Some(&json!("full-access")));
     assert!(launched.value_requires_restart("mode", &json!("default")));
-
-    // Wire mode updates do not clear the launch-flag override.
     launched.select("mode", json!("auto"));
     assert_eq!(launched.value("mode"), Some(&json!("full-access")));
+}
+
+struct WireDialect;
+
+impl Dialect for WireDialect {
+    fn name(&self) -> &str {
+        "wire"
+    }
+    fn launch(&self, _: &SessionOptions) -> Result<Launch, AgentError> {
+        unreachable!()
+    }
+    async fn establish(&self, setup: &Setup<'_>) -> Result<Established, AgentError> {
+        let mcp = setup.mcp_servers().await;
+        let new = setup
+            .connection
+            .send_request(acp::NewSessionRequest::new(setup.opts.cwd.clone()).mcp_servers(mcp))
+            .block_task()
+            .await
+            .map_err(|e| AgentError::Protocol(describe(&e)))?;
+        setup
+            .finalize_options(
+                &new.session_id,
+                setup.opts.model.as_deref(),
+                new.modes.as_ref(),
+                new.config_options,
+            )
+            .await;
+        Ok(Established {
+            resume: ResumeCursor(json!({"acp_session_id": new.session_id.0})),
+            session_id: new.session_id,
+            anew: false,
+        })
+    }
+    fn session_update(&self, state: &mut State, n: acp::SessionNotification) -> Vec<AgentEvent> {
+        state.apply_update(n.update)
+    }
+    fn turn_end(&self, state: &mut State, res: Result<acp::PromptResponse, sdk::Error>) -> TurnEnd {
+        let (status, message) = prompt_status(&res);
+        TurnEnd {
+            status,
+            message,
+            usage: merge_prompt_usage(state, res.as_ref().ok(), true),
+        }
+    }
+    fn owned_config_options(&self) -> &'static [&'static str] {
+        &[MODEL_OPTION_ID]
+    }
+}
+
+fn wire_config(model: &str, effort: &str, web_search: bool) -> Value {
+    json!([
+        {"id":"selected_model","name":"Model","category":"model","type":"select","currentValue":model,"options":[{"value":"model-a","name":"Model A"},{"value":"model-b","name":"Model B"}]},
+        {"id":"thought_level","name":"Thinking Level","category":"thought_level","type":"select","currentValue":effort,"options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]},
+        {"id":"web_search","name":"Web search","type":"boolean","currentValue":web_search}
+    ])
+}
+
+async fn run_wire_agent(mode: &'static str, mut io: smol::net::TcpStream, reqs: Sender<Value>) {
+    use smol::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    let (mut reader, mut line) = (BufReader::new(io.clone()), String::new());
+    let (mut model, mut effort, mut web_search) = ("model-a".to_string(), "low".to_string(), false);
+    while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+        let msg = j(&line);
+        line.clear();
+        let method = msg["method"].as_str().unwrap_or_default();
+        let _ = reqs
+            .send(json!({"method": method, "params": msg["params"]}))
+            .await;
+        let id = msg["id"].clone();
+        let reply = match method {
+            "initialize" => {
+                let (caps, name) = match mode {
+                    "agy" => (json!({}), "Antigravity ACP Server"),
+                    "http" => (json!({"mcpCapabilities":{"http":true}}), "Other"),
+                    _ => (json!({}), "Other"),
+                };
+                json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":name,"version":"1.0"}}})
+            }
+            "session/new" if mode == "settings" => {
+                json!({"jsonrpc":"2.0","id":id,"result":{"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"auto","name":"Auto"}]},"configOptions":wire_config(&model, &effort, web_search)}})
+            }
+            "session/new" => json!({"jsonrpc":"2.0","id":id,"result":{"sessionId":"s1"}}),
+            "session/set_config_option" => {
+                match (msg["params"]["configId"].as_str(), &msg["params"]["value"]) {
+                    (Some("selected_model"), Value::String(v))
+                        if v == "model-a" || v == "model-b" =>
+                    {
+                        model = v.clone();
+                        json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":wire_config(&model, &effort, web_search)}})
+                    }
+                    (Some("thought_level"), Value::String(v)) if v == "low" || v == "high" => {
+                        effort = v.clone();
+                        json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":wire_config(&model, &effort, web_search)}})
+                    }
+                    (Some("web_search"), Value::Bool(v)) => {
+                        web_search = *v;
+                        json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":wire_config(&model, &effort, web_search)}})
+                    }
+                    _ => {
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"invalid"}})
+                    }
+                }
+            }
+            _ => json!({"jsonrpc":"2.0","id":id,"result":{}}),
+        };
+        io.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        io.flush().await.unwrap();
+    }
+}
+
+fn with_wire_actor(
+    mode: &'static str,
+    model: Option<&str>,
+    option_selections: Vec<OptionSelection>,
+    mcp_servers: Vec<McpRegistration>,
+    f: impl AsyncFnOnce(Sender<SessionCommand>, Receiver<AgentEvent>, Receiver<Value>),
+) {
+    let exec = Rc::new(smol::LocalExecutor::new());
+    smol::block_on(exec.run(async {
+        let listener = smol::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let client_io = smol::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (agent_io, _) = listener.accept().await.unwrap();
+        let (reqs_tx, reqs_rx) = smol::channel::unbounded();
+        let _srv = exec.spawn(run_wire_agent(mode, agent_io, reqs_tx));
+        let ((cmd_tx, cmd_rx), (ev_tx, ev_rx), (ready_tx, ready_rx)) = (
+            smol::channel::unbounded(),
+            smol::channel::unbounded(),
+            smol::channel::bounded(1),
+        );
+        let dialect = Arc::new(WireDialect);
+        let mut opts = SessionOptions::for_query(
+            std::env::temp_dir(),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+        opts.model = model.map(str::to_owned);
+        opts.option_selections = option_selections;
+        opts.mcp_servers = mcp_servers;
+
+        let mut init_state = State::new(ProviderKind::Acp, opts.cwd.clone());
+        init_state.owned_options = dialect.owned_config_options();
+        let client = Client {
+            events: ev_tx.clone(),
+            state: Arc::new(Mutex::new(init_state)),
+            turn_tx: smol::channel::unbounded().0,
+        };
+        let (io_tx, io_rx) = smol::channel::bounded(1);
+        let pending = Arc::new(Mutex::new(VecDeque::new()));
+        let transport = sdk::ByteStreams::new(
+            ObservedWriter::new(client_io.clone(), pending.clone(), ev_tx.clone()),
+            client_io,
+        );
+        let actor_exec = exec.clone();
+        let actor = exec.spawn(async move {
+            let launch = Launch {
+                program: PathBuf::new(),
+                args: vec![],
+                env: vec![],
+                client_meta: None,
+            };
+            let (tail, started, (_ttx, tdone)) = (
+                Default::default(),
+                AtomicBool::new(false),
+                smol::channel::unbounded(),
+            );
+            let _ = sdk::Client
+                .v1()
+                .name("wire-test")
+                .connect_with(transport, async move |conn| {
+                    let res = connected_actor(
+                        &actor_exec,
+                        ProviderKind::Acp,
+                        conn,
+                        &dialect,
+                        &launch,
+                        &opts,
+                        &cmd_rx,
+                        &ev_tx,
+                        &ready_tx,
+                        &client,
+                        &tail,
+                        &io_rx,
+                        &_ttx,
+                        &tdone,
+                        &started,
+                        &pending,
+                    )
+                    .await;
+                    drop(io_tx);
+                    res
+                })
+                .await;
+        });
+        ready_rx.recv().await.unwrap().unwrap();
+        f(cmd_tx.clone(), ev_rx, reqs_rx).await;
+        let _ = cmd_tx.send(SessionCommand::Shutdown).await;
+        actor.await;
+    }));
+}
+
+#[test]
+fn session_new_sends_http_mcp_servers_by_capability_or_agent_info() {
+    let regs: Vec<_> = crate::test_support::sample_mcp_registrations()[..2].to_vec();
+    let offered = j(
+        r#"[{"type":"http","name":"tcode_preview","url":"http://p","headers":[{"name":"Authorization","value":"Bearer p"}]},{"type":"http","name":"tcode_control","url":"http://o","headers":[{"name":"Authorization","value":"Bearer o"}]}]"#,
+    );
+    for (mode, expected) in [
+        ("plain", json!([])),
+        ("agy", offered.clone()),
+        ("http", offered),
+    ] {
+        with_wire_actor(
+            mode,
+            None,
+            vec![],
+            regs.clone(),
+            async move |_, evs, reqs| {
+                let _init = reqs.recv().await.unwrap();
+                assert_eq!(
+                    reqs.recv().await.unwrap()["params"]["mcpServers"],
+                    expected,
+                    "mode {mode}"
+                );
+                if mode == "plain" {
+                    let collected: Vec<_> = std::iter::from_fn(|| evs.try_recv().ok()).collect();
+                    assert_any_ev!(collected, AgentEvent::McpServersNotAttached);
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn establish_and_live_settings_wire_protocol() {
+    let opts = vec![
+        select(crate::EFFORT_OPTION_ID, "high"),
+        select("acp:cfg:web_search", true),
+        select(crate::ACP_MODE_OPTION_ID, "auto"),
+    ];
+    with_wire_actor(
+        "settings",
+        Some("model-b"),
+        opts,
+        vec![],
+        async |_, evs, reqs| {
+            let reqs: Vec<_> = std::iter::from_fn(|| reqs.try_recv().ok()).collect();
+            assert_eq!(
+                reqs.iter()
+                    .map(|r| (
+                        r["method"].as_str().unwrap(),
+                        r["params"]["configId"]
+                            .as_str()
+                            .or(r["params"]["modeId"].as_str())
+                            .unwrap_or("")
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    ("initialize", ""),
+                    ("session/new", ""),
+                    ("session/set_config_option", "selected_model"),
+                    ("session/set_config_option", "thought_level"),
+                    ("session/set_config_option", "web_search"),
+                    ("session/set_mode", "auto")
+                ]
+            );
+            assert_eq!(
+                (
+                    &reqs[2]["params"]["value"],
+                    &reqs[3]["params"]["value"],
+                    &reqs[4]["params"]["value"]
+                ),
+                (&json!("model-b"), &json!("high"), &json!(true))
+            );
+            let events: Vec<_> = std::iter::from_fn(|| evs.try_recv().ok()).collect();
+            assert_any_ev!(events, AgentEvent::SessionStarted { model: Some(m), .. } if m == "model-b");
+            let (descs, sels) = events
+                .into_iter()
+                .find_map(|e| match e {
+                    AgentEvent::ProviderOptions {
+                        descriptors,
+                        selections,
+                    } => Some((descriptors, selections)),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(
+                descs
+                    .iter()
+                    .map(|d| match d {
+                        OptionDescriptor::Select { id, role, .. }
+                        | OptionDescriptor::Boolean { id, role, .. } => (id.as_str(), *role),
+                    })
+                    .collect::<Vec<_>>(),
+                [
+                    (crate::ACP_MODE_OPTION_ID, crate::OptionRole::Permission),
+                    (crate::EFFORT_OPTION_ID, crate::OptionRole::Effort),
+                    ("acp:cfg:web_search", crate::OptionRole::Model)
+                ]
+            );
+            assert!(!sels.iter().any(|s| s.id == "acp:model"));
+            assert_eq!(
+                sels.iter()
+                    .find(|s| s.id == crate::EFFORT_OPTION_ID)
+                    .map(|s| &s.value),
+                Some(&json!("high"))
+            );
+        },
+    );
+
+    with_wire_actor(
+        "settings",
+        Some("stale-model"),
+        vec![select(crate::EFFORT_OPTION_ID, "high")],
+        vec![],
+        async |_, evs, _| {
+            let events: Vec<_> = std::iter::from_fn(|| evs.try_recv().ok()).collect();
+            assert_any_ev!(events, AgentEvent::Warning { message } if message.contains("stale-model"));
+            assert_any_ev!(events, AgentEvent::SessionStarted { model: Some(m), .. } if m == "model-a");
+        },
+    );
+
+    with_wire_actor("settings", None, vec![], vec![], async |cmds, evs, reqs| {
+        while reqs.try_recv().is_ok() {}
+        while evs.try_recv().is_ok() {}
+        cmds.send(SessionCommand::ApplySettings {
+            model: Some("model-b".into()),
+            option_selections: vec![
+                select(crate::EFFORT_OPTION_ID, "high"),
+                select(crate::ACP_MODE_OPTION_ID, "auto"),
+            ],
+        })
+        .await
+        .unwrap();
+        let (mut saw_model, mut applied) = (None, None);
+        while applied.is_none() {
+            match evs.recv().await.unwrap() {
+                AgentEvent::SessionModel { model } => saw_model = Some(model),
+                AgentEvent::SettingsApplied { applied: a } => applied = Some(a),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            (saw_model.as_deref(), applied),
+            (Some("model-b"), Some(true))
+        );
+        let live: Vec<_> = (0..3).map(|_| reqs.try_recv().unwrap()).collect();
+        assert_eq!(
+            (
+                &live[0]["params"]["value"],
+                &live[1]["params"]["value"],
+                live[2]["method"].as_str()
+            ),
+            (&json!("model-b"), &json!("high"), Some("session/set_mode"))
+        );
+
+        cmds.send(SessionCommand::ApplySettings {
+            model: Some("stale-model".into()),
+            option_selections: vec![],
+        })
+        .await
+        .unwrap();
+        let (mut warned, mut rejected) = (false, None);
+        while rejected.is_none() {
+            match evs.recv().await.unwrap() {
+                AgentEvent::Warning { message } if message.contains("stale-model") => warned = true,
+                AgentEvent::SettingsApplied { applied } => rejected = Some(applied),
+                _ => {}
+            }
+        }
+        assert!(warned && rejected == Some(false));
+    });
+
+    assert_eq!(
+        prompt_status(&Ok(acp::PromptResponse::new(acp::StopReason::EndTurn))),
+        (TurnStatus::Completed, None)
+    );
+    assert_eq!(
+        prompt_status(&Err(sdk::Error::request_cancelled())),
+        (TurnStatus::Interrupted, None)
+    );
+    assert_eq!(
+        prompt_status(&Err(sdk::Error::invalid_params())),
+        (TurnStatus::Failed, Some("Invalid params".into()))
+    );
 }

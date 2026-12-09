@@ -1,6 +1,3 @@
-//! One tunnel on a `tcode/1` connection: for a Preview tunnel the machine
-//! side dials and pumps; the device side opens either kind and hands back a
-//! [`Tunnel`] whose halves are polled from whichever executor reads them.
 use std::{
     io,
     pin::Pin,
@@ -13,12 +10,8 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use crate::wire::{self, ClientLine, HostLine, LineReader};
 
-/// Stream error code for a tunnel that ended because its TCP side failed,
-/// as opposed to a clean end of stream.
 const RESET_BROKEN: u32 = 1;
 
-/// Dial `host:port`, answer, then copy bytes until both directions have
-/// ended or one side fails.
 pub(crate) async fn serve(
     mut send: SendStream,
     mut reader: LineReader,
@@ -56,14 +49,13 @@ pub(crate) async fn serve(
 }
 
 async fn connect_failed(mut send: SendStream, reason: &str) -> io::Result<()> {
-    wire::write_line(
+    wire::finish_line(
         &mut send,
         &HostLine::ConnectFailed {
             reason: reason.into(),
         },
     )
-    .await?;
-    send.finish().map_err(io::Error::other)
+    .await
 }
 
 async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
@@ -80,7 +72,6 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     }
 }
 
-/// Open a tunnel to `target` on `connection`. Must run on the runtime.
 pub(crate) async fn open(connection: &Connection, target: StreamTarget) -> io::Result<Tunnel> {
     let (mut send, recv) = connection
         .open_bi()
@@ -128,7 +119,6 @@ pub(crate) async fn open(connection: &Connection, target: StreamTarget) -> io::R
     }
 }
 
-/// The read half: bytes the line reader had already buffered, then the stream.
 struct TunnelRead {
     pending: Vec<u8>,
     consumed: usize,
@@ -158,8 +148,6 @@ impl futures_lite::AsyncRead for TunnelRead {
     }
 }
 
-/// The write half; closing it finishes the stream, which the machine turns
-/// into a write shutdown towards the service.
 struct TunnelWrite(SendStream);
 
 impl futures_lite::AsyncWrite for TunnelWrite {

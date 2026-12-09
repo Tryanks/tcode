@@ -1,85 +1,58 @@
 use std::cell::RefCell;
-use std::future::Future as _;
 
 use gpui::{TestAppContext, VisualTestContext};
 use tcode_protocol::{
-    ClientPayload, Command, EventEnvelope, GroupDeviceAccess, GroupInfo, GroupMachineInfo,
-    HostMessage, HostingState, MoveBlocker, ProjectMovePreview, Query, QueryResponse, ServerEvent,
-    Topic,
+    ClientPayload, Command, GroupDeviceAccess, GroupInfo, GroupMachineInfo, HostingState,
+    MoveBlocker, ProjectMovePreview, Query, QueryResponse, ServerEvent, Topic,
 };
 
 use super::*;
 use crate::store::WorkspaceAttachment;
+use crate::test_client::{ScriptedHost, open_empty_root, project_at};
+use crate::test_frames::{click_settled, draw_settled};
 
-struct Body;
-
-impl Render for Body {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full()
-    }
-}
-
-/// The machine that holds the project, answered by hand.
 struct Holder {
-    link: tcode_client::HostLink,
-    incoming: async_channel::Sender<String>,
-    outgoing: async_channel::Receiver<String>,
+    host: ScriptedHost,
     unanswered: RefCell<Vec<tcode_protocol::ClientMessage>>,
 }
 
 impl Holder {
-    fn send(&self, message: HostMessage, cx: &mut VisualTestContext) {
-        self.incoming
-            .try_send(tcode_protocol::encode_line(&message).unwrap())
-            .unwrap();
-        let mut pump = std::pin::pin!(self.link.pump());
-        let mut task = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(pump.as_mut().poll(&mut task).is_pending());
+    fn sync(&self, cx: &mut VisualTestContext) {
+        self.host.poll();
         cx.run_until_parked();
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
     }
 
     fn take(&self, mut wanted: impl FnMut(&ClientPayload) -> bool) -> Vec<(u64, ClientPayload)> {
         let mut unanswered = self.unanswered.borrow_mut();
-        unanswered.extend(
-            std::iter::from_fn(|| self.outgoing.try_recv().ok())
-                .map(|line| tcode_protocol::decode_client_line(&line).unwrap()),
-        );
+        unanswered.extend(self.host.drain_outgoing());
         let (taken, kept) = unanswered
             .drain(..)
             .partition::<Vec<_>, _>(|message| wanted(&message.payload));
         *unanswered = kept;
-        taken
-            .into_iter()
-            .map(|message| (message.id, message.payload))
-            .collect()
+        taken.into_iter().map(|m| (m.id, m.payload)).collect()
     }
 
     fn previews(&self) -> Vec<(u64, String)> {
-        self.take(|payload| {
-            matches!(
-                payload,
-                ClientPayload::Query(Query::ProjectMovePreview { .. })
-            )
-        })
-        .into_iter()
-        .map(|(id, payload)| match payload {
-            ClientPayload::Query(Query::ProjectMovePreview {
-                project_id,
-                machine,
-            }) => {
-                assert_eq!(project_id, "app");
-                (id, machine)
-            }
-            _ => unreachable!(),
-        })
-        .collect()
+        self.take(|p| matches!(p, ClientPayload::Query(Query::ProjectMovePreview { .. })))
+            .into_iter()
+            .map(|(id, p)| match p {
+                ClientPayload::Query(Query::ProjectMovePreview {
+                    project_id,
+                    machine,
+                }) => {
+                    assert_eq!(project_id, "app");
+                    (id, machine)
+                }
+                _ => unreachable!(),
+            })
+            .collect()
     }
 
     fn commands(&self) -> Vec<Command> {
-        self.take(|payload| matches!(payload, ClientPayload::Command(_)))
+        self.take(|p| matches!(p, ClientPayload::Command(_)))
             .into_iter()
-            .map(|(_, payload)| match payload {
+            .map(|(_, p)| match p {
                 ClientPayload::Command(command) => command,
                 _ => unreachable!(),
             })
@@ -87,13 +60,9 @@ impl Holder {
     }
 
     fn answer_preview(&self, id: u64, preview: ProjectMovePreview, cx: &mut VisualTestContext) {
-        self.send(
-            HostMessage::QueryResult {
-                id,
-                result: Ok(QueryResponse::ProjectMovePreview(preview)),
-            },
-            cx,
-        );
+        self.host
+            .reply_query(id, Ok(QueryResponse::ProjectMovePreview(preview)));
+        self.sync(cx);
     }
 }
 
@@ -124,105 +93,72 @@ fn preview(blockers: Vec<MoveBlocker>) -> ProjectMovePreview {
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is not drawn"));
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
+    click_settled(cx, selector);
 }
 
-/// A window over a store attached to the machine that holds the project
-/// "app".
 fn holder_window(
     cx: &mut TestAppContext,
 ) -> (Entity<WorkspaceStore>, Holder, &mut VisualTestContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| {
-        crate::test_client::init(cx);
         crate::shortcut::init(cx);
         cx.set_reduce_motion(true);
     });
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link.clone(),
-            WorkspaceAttachment::Remote {
-                host_id: "home".into(),
-                host_name: "Home".into(),
-            },
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, vec![], cx);
+    let store = host.store.clone();
     let holder = Holder {
-        link,
-        incoming,
-        outgoing,
+        host,
         unanswered: RefCell::default(),
     };
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let body = cx.new(|_| Body);
-        gpui_base::Root::new(body, window, cx)
-    });
-    holder.send(
-        HostMessage::Event(EventEnvelope {
-            request_id: None,
-            topic: Topic::Index,
-            event: ServerEvent::IndexUpsertProject(crate::store::tests::project_at(
-                "app",
-                std::path::Path::new("/home/me/app"),
-            )),
-        }),
-        cx,
+    let (_, cx) = open_empty_root(cx);
+    holder.host.push(
+        Topic::Index,
+        ServerEvent::IndexUpsertProject(project_at("app", std::path::Path::new("/home/me/app"))),
     );
+    holder.sync(cx);
     (store, holder, cx)
 }
 
-/// Move goes to the machine that holds the project with the place typed and
-/// the ignored files as the box was left, to the machine chosen last.
 #[gpui::test]
 fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mut TestAppContext) {
     let (store, holder, cx) = holder_window(cx);
     cx.update(|window, cx| open(store.clone(), "app".into(), window, cx));
-    crate::test_frames::draw_settled(cx);
-    holder.send(
-        HostMessage::Event(EventEnvelope {
-            request_id: None,
-            topic: Topic::Hosting,
-            event: ServerEvent::HostingReplaced(Box::new(HostingState {
-                created_space_id: None,
-                enabled: true,
-                expires_in_secs: 0,
-                host_id: "home".into(),
-                host_name: "Home".into(),
-                invite: None,
-                devices: Vec::new(),
-                spaces: Vec::new(),
-                traverse: Vec::new(),
-                group: Some(GroupInfo {
-                    id: "group".into(),
-                    name: "Desk".into(),
-                    machines: vec![
-                        machine("home", true, Some(true)),
-                        machine("studio", false, Some(true)),
-                        machine("lab", false, Some(true)),
-                        machine("laptop", false, Some(false)),
-                    ],
-                    declined: Vec::new(),
-                    accept_threads: true,
-                    accept_projects: true,
-                    device_access: GroupDeviceAccess::Operate,
-                }),
-            })),
-        }),
-        cx,
+    draw_settled(cx);
+    holder.host.push(
+        Topic::Hosting,
+        ServerEvent::HostingReplaced(Box::new(HostingState {
+            created_space_id: None,
+            enabled: true,
+            expires_in_secs: 0,
+            host_id: "home".into(),
+            host_name: "Home".into(),
+            invite: None,
+            devices: Vec::new(),
+            spaces: Vec::new(),
+            traverse: Vec::new(),
+            group: Some(GroupInfo {
+                id: "group".into(),
+                name: "Desk".into(),
+                machines: vec![
+                    machine("home", true, Some(true)),
+                    machine("studio", false, Some(true)),
+                    machine("lab", false, Some(true)),
+                    machine("laptop", false, Some(false)),
+                ],
+                declined: Vec::new(),
+                accept_threads: true,
+                accept_projects: true,
+                device_access: GroupDeviceAccess::Operate,
+            }),
+        })),
     );
+    holder.sync(cx);
     assert!(
         cx.debug_bounds("move-project-machine-home").is_none(),
         "the machine that holds the project is not a destination"
@@ -255,37 +191,28 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
     );
 }
 
-fn moving() -> tcode_protocol::ProjectMoveStatus {
-    tcode_protocol::ProjectMoveStatus {
-        move_id: "move".into(),
-        project_id: "app".into(),
-        machine: "lab".into(),
-        phase: tcode_protocol::MovePhase::SendingCode,
-        done: 1 << 20,
-        total: 4 << 20,
-        commit_unknown: false,
-        paused: None,
-    }
-}
-
-/// Cancelling a move asks first, inside the progress view; only the answer
-/// that confirms sends the cancel, and one that keeps the move sends nothing.
 #[gpui::test]
 fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view(cx: &mut TestAppContext) {
     let (store, holder, cx) = holder_window(cx);
-    holder.send(
-        HostMessage::Event(EventEnvelope {
-            request_id: None,
-            topic: Topic::ProjectMoves,
-            event: ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
-                moving: vec![moving()],
-                ended: Vec::new(),
-            }),
+    holder.host.push(
+        Topic::ProjectMoves,
+        ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
+            moving: vec![tcode_protocol::ProjectMoveStatus {
+                move_id: "move".into(),
+                project_id: "app".into(),
+                machine: "lab".into(),
+                phase: tcode_protocol::MovePhase::SendingCode,
+                done: 1 << 20,
+                total: 4 << 20,
+                commit_unknown: false,
+                paused: None,
+            }],
+            ended: Vec::new(),
         }),
-        cx,
     );
+    holder.sync(cx);
     cx.update(|window, cx| open(store.clone(), "app".into(), window, cx));
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     holder.commands();
 
     click(cx, "move-progress-cancel");

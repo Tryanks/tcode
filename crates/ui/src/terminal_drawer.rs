@@ -1,5 +1,14 @@
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
+use crate::motion::Instant;
+use crate::ui_prelude::*;
+use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
+use crate::widgets::tabs::{TabBar, TabItem};
+use gpui::{
+    Bounds, ClipboardItem, ContentMask, ExternalPaths, FocusHandle, Focusable, FontFeatures,
+    FontStyle, FontWeight, Hsla, InputHandler, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Point, Role, ScrollEvent, Task, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, canvas, fill, font, point, rgb, size,
+};
+use gpui_base::{ElementExt as _, h_resizable, resizable_panel, v_resizable};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -7,27 +16,6 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
-
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-    widgets::tabs::{TabBar, TabItem},
-};
-use gpui::{
-    Action, AnyElement, App, AppContext as _, Bounds, ClipboardItem, ContentMask, Context, Entity,
-    ExternalPaths, FocusHandle, Focusable, FontFeatures, FontStyle, FontWeight, Hsla, InputHandler,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent,
-    SharedString, Styled as _, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    canvas, div, fill, font, point, prelude::FluentBuilder as _, px, rgb, size,
-};
-use gpui_base::{ElementExt as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
 use tcode_protocol::terminal::{
     CellFlags, CellWidth, CursorShape, TerminalColor, TerminalMode as Mode,
     mappings::{self, GridPoint, Modifiers as TermModifiers, MouseButton as TermMouseButton},
@@ -45,12 +33,7 @@ use crate::{
 };
 use tcode_core::ui::{MAX_TERMINALS_PER_SESSION, TerminalSplitDirection};
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
+crate::tr_scope!("terminal.");
 pub(crate) const TERMINAL_FONT_SIZE: f32 = 13.;
 pub(crate) const TERMINAL_CELL_WIDTH: f32 = 7.83;
 pub(crate) const TERMINAL_CELL_HEIGHT: f32 = 17.;
@@ -182,8 +165,6 @@ impl SelectionDrag {
         was_selecting
     }
 
-    /// Whether the left button went down on `terminal_id` to select and is
-    /// still held.
     fn pressed_on(&self, terminal_id: u64) -> bool {
         self.mouse_down
             .is_some_and(|(mouse_id, _)| mouse_id == terminal_id)
@@ -201,47 +182,32 @@ impl SelectionDrag {
 
 pub(crate) const CONTEXT: &str = "Terminal";
 
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalCopy(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalPaste(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalSelectAll(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalClear(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalAddContext(u64);
+crate::actions!(tcode_terminal =>
+    struct TerminalCopy(u64);
+    struct TerminalPaste(u64);
+    struct TerminalSelectAll(u64);
+    struct TerminalClear(u64);
+    struct TerminalAddContext(u64);
+);
 
-/// A tab's context-menu action. Restart and the splits act on the active
-/// terminal, so the tab is activated first.
-#[derive(Action, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalTabMenu {
-    id: u64,
-    kind: TerminalTabMenuKind,
-}
+crate::actions!(tcode_terminal @copy =>
+    struct TerminalTabMenu {
+        id: u64,
+        kind: TerminalTabMenuKind,
+    }
+    enum TerminalOverflow {
+        SplitHorizontal,
+        SplitVertical,
+        Restart,
+        Close,
+    }
+);
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 enum TerminalTabMenuKind {
     Restart,
     SplitHorizontal,
     SplitVertical,
-    Close,
-}
-
-/// A drawer action that does not fit the compact toolbar row and lives in its
-/// overflow menu, which addresses items by action rather than by callback.
-#[derive(Action, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-enum TerminalOverflow {
-    SplitHorizontal,
-    SplitVertical,
-    Restart,
     Close,
 }
 
@@ -282,7 +248,6 @@ pub(crate) struct GridTextStyle {
 pub(crate) struct BatchedTextRun {
     pub(crate) start_col: usize,
     pub(crate) text: SharedString,
-    /// The number of non-spacer grid cells, matching Zed's batching model.
     cell_count: usize,
     pub(crate) style: GridTextStyle,
 }
@@ -314,7 +279,6 @@ struct CursorPaint {
 
 #[derive(Clone)]
 pub(crate) struct GridPaintData {
-    /// Each screen row's layout, top first.
     pub(crate) rows: Vec<Rc<RowPaintData>>,
     cursor: Option<CursorPaint>,
 }
@@ -338,7 +302,6 @@ struct CursorRowKey {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RowLayoutKey {
-    /// The selected column span on this row, if any.
     selection: Option<(usize, usize)>,
     hovered_link: Option<((usize, usize), (usize, usize))>,
     cursor: Option<CursorRowKey>,
@@ -365,36 +328,20 @@ struct TerminalGridCache {
 
 pub struct TerminalDrawer {
     workspace_store: Entity<WorkspaceStore>,
-    /// The thread whose terminals the drawer shows.
     session_id: Option<String>,
     focus_handle: FocusHandle,
     key_bar: Entity<TerminalKeyBar>,
     grid_bounds: Rc<RefCell<HashMap<u64, GridGeometry>>>,
-    /// The body's panes, one group whether or not the active terminal is
-    /// split, so its pane keeps its place as the second opens beside or
-    /// under it and closes again: one state for each way a split lies.
     split_states: [Entity<gpui_base::ResizableState>; 2],
-    /// Glides the second pane open and shut.
     split_glide: crate::motion::resize_glide::ResizeGlide,
-    /// The scene of the thread the drawer shows, which names the element
-    /// its content is drawn under: what it draws keeps its motion (a tab
-    /// folding in, the selection's glide, a control coming and going) in
-    /// element state keyed by that path, so another thread's starts at rest
-    /// rather than from where the last thread's namesakes were. The compact
-    /// window draws the drawer as a page of its own, outside its chat.
     scene: crate::motion::Epoch,
-    /// The split last shown, which a closing pane is drawn from and lies
-    /// along.
     last_split: Option<tcode_protocol::TerminalSplitStatus>,
-    /// The body's size when last laid out, which a new split halves.
     body_size: Rc<std::cell::Cell<gpui::Size<Pixels>>>,
     row_layout_cache: RefCell<HashMap<u64, TerminalGridCache>>,
     cell_width: f32,
     cell_height: f32,
     scroll_remainder: HashMap<u64, f32>,
     selection_drag: SelectionDrag,
-    /// Scrolls the scrollback while a selection is dragged past the grid's
-    /// top or bottom, held there or not.
     drag_scroll: gpui_base::AutoScroll,
     _focus_subscriptions: Vec<gpui::Subscription>,
     marked_text: Option<MarkedText>,
@@ -402,11 +349,8 @@ pub struct TerminalDrawer {
     hovered_link: Option<(u64, HyperlinkMatch)>,
     pressed_link: Option<(u64, String)>,
     last_link_hover: Option<Instant>,
-    /// Whether a blinking caret is in its shown half.
     cursor_phase: bool,
-    /// Whether a terminal drawn this render has a caret that blinks.
     caret_blinks: Cell<bool>,
-    /// Whether the drawer was drawn since the blink last turned.
     blink_drawn: bool,
     blink: Option<Task<()>>,
     terminal_focused: bool,
@@ -421,9 +365,6 @@ impl TerminalDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Bell and OSC 52 arrive with the grid delta rather than on a private
-        // event stream, so they are drained where the change lands, for the
-        // drawer's own terminals.
         let notice_observer = cx.subscribe_in(
             &workspace_store,
             window,
@@ -525,19 +466,15 @@ impl TerminalDrawer {
         }
     }
 
-    /// Show the terminals of `session_id`'s thread, or none.
     pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         if self.session_id != session_id {
             self.scene.show(session_id.as_deref());
             self.session_id = session_id;
-            // No split of the last thread's closes in this one's.
             self.last_split = None;
             cx.notify();
         }
     }
 
-    /// Keep the drawer's motion in `scene`, its host's: what the host shows
-    /// is what the drawer shows.
     pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch) {
         scene.show(self.session_id.as_deref());
         self.scene = scene.clone();
@@ -548,10 +485,6 @@ impl TerminalDrawer {
         self.current_size == Some((width, height))
     }
 
-    /// The drawer is laid out `width` by `height`: a height the thread does
-    /// not hold yet is the thread's, and the host's, from now on. Each render
-    /// hands the drawer the height the thread holds, which it does not send
-    /// back.
     pub fn resize(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
         if self.is_size(width, height) {
             return;
@@ -785,7 +718,6 @@ impl TerminalDrawer {
         });
     }
 
-    /// Apply the bell and OSC 52 notices carried by the latest grid deltas.
     fn drain_terminal_notices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let notices = self
             .workspace_store
@@ -807,9 +739,6 @@ impl TerminalDrawer {
                 self.bell_tabs.insert(terminal_id);
                 window.play_system_bell();
             }
-            // GPUI exposes the system clipboard but no primary-selection
-            // clipboard. macOS has no primary selection, and on other platforms
-            // substituting the system clipboard would be wrong.
             if let Some(clipboard) = clipboard.filter(|clipboard| !clipboard.selection) {
                 cx.write_to_clipboard(ClipboardItem::new_string(clipboard.text));
             }
@@ -845,9 +774,6 @@ impl TerminalDrawer {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
                 }
-                // Left unhandled, the key makes the browser fire its paste
-                // event, the only way a page receives the clipboard; it
-                // arrives through `TerminalInputHandler::paste`.
                 ClipboardShortcut::Paste if cfg!(target_family = "wasm") => return,
                 ClipboardShortcut::Paste => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
@@ -902,15 +828,11 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// Show the caret and start its blink over, as typing does.
     fn restart_blink(&mut self) {
         self.cursor_phase = true;
         self.blink = None;
     }
 
-    /// Blink the caret only while the drawer is drawn with a caret that
-    /// blinks: a tick that finds the drawer not drawn since the last one
-    /// ends the blink, and the next render starts it again.
     fn sync_blink(&mut self, cx: &mut Context<Self>) {
         let blinks = self.caret_blinks.replace(false);
         let Some(interval) = blink_interval(cx).filter(|_| blinks) else {
@@ -945,8 +867,6 @@ impl TerminalDrawer {
         }))
     }
 
-    /// The whole lines `pixels` of scrolling (positive toward the history)
-    /// come to with what earlier scrolls left over.
     fn whole_lines(&mut self, terminal_id: u64, pixels: f32) -> i32 {
         let remainder = self.scroll_remainder.entry(terminal_id).or_default();
         let total = *remainder + pixels;
@@ -1006,7 +926,7 @@ impl TerminalDrawer {
         state: &TerminalModel,
         register_input: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
         let palette = TerminalPalette {
             foreground: cx.theme().foreground,
             background: cx.theme().background,
@@ -1062,13 +982,8 @@ impl TerminalDrawer {
                             cell_height,
                         },
                     );
-                    // The pane's own listeners hear the pointer only while it
-                    // is over the pane; a selection being dragged follows it
-                    // past the pane and the window, and ends wherever the
-                    // button comes up.
-                    window.on_mouse_event({
-                        let drawer = drawer.clone();
-                        move |event: &MouseMoveEvent, phase, _, cx| {
+                    window.on_mouse_event(
+                        clone_move!(drawer => move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase.capture()
                                 && drawer.read(cx).selection_drag.pressed_on(terminal_id)
                             {
@@ -1076,11 +991,10 @@ impl TerminalDrawer {
                                     drawer.drag_selection(terminal_id, event, cx)
                                 });
                             }
-                        }
-                    });
-                    window.on_mouse_event({
-                        let drawer = drawer.clone();
-                        move |event: &MouseUpEvent, phase, _, cx| {
+                        }),
+                    );
+                    window.on_mouse_event(
+                        clone_move!(drawer => move |event: &MouseUpEvent, phase, _, cx| {
                             if phase.capture()
                                 && event.button == MouseButton::Left
                                 && drawer.read(cx).selection_drag.pressed_on(terminal_id)
@@ -1089,8 +1003,8 @@ impl TerminalDrawer {
                                     drawer.end_selection_drag(terminal_id, cx)
                                 });
                             }
-                        }
-                    });
+                        }),
+                    );
 
                     let cursor_bounds = paint_terminal_grid(
                         bounds,
@@ -1155,12 +1069,8 @@ impl TerminalDrawer {
                 });
             },
         )
-        // The pane is rarely an exact multiple of the cell metrics; it centers
-        // this canvas, so the sub-cell remainder is split evenly on both axes
-        // instead of accumulating at the right/bottom edge.
         .w(px(cols as f32 * cell_width))
         .h(px(rows as f32 * cell_height))
-        .into_any_element()
     }
 
     fn render_terminal(
@@ -1174,7 +1084,7 @@ impl TerminalDrawer {
             .iter()
             .find_map(|(id, terminal)| (*id == terminal_id).then_some(terminal))
         else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let register_input = active_id == Some(terminal_id);
 
@@ -1186,18 +1096,16 @@ impl TerminalDrawer {
         let mut grid = v_flex().child(self.render_grid(terminal_id, &model, register_input, cx));
         drop(model);
         terminal.model_mut().clear_damage();
-        // The exit line folds in under the grid.
         let status = exited.then(|| {
             exit_code
-                .map(|code| crate::tr!("terminal.exited_code", code = code).into_owned())
-                .unwrap_or_else(|| crate::tr!("terminal.exited").into_owned())
+                .map(|code| ts!("exited_code", code = code))
+                .unwrap_or_else(|| ts!("exited"))
         });
         let (cell_height, muted) = (self.cell_height, cx.theme().muted_foreground);
         grid = grid.child(crate::motion::Sampled::new(
             move |window, cx| match crate::motion::shown(
                 ("terminal-exited", terminal_id),
                 status,
-                SHOW,
                 window,
                 cx,
             ) {
@@ -1211,24 +1119,14 @@ impl TerminalDrawer {
             },
         ));
 
-        // The add-to-context button is a pure overlay: it must never affect the
-        // grid's geometry. Reserving space for it while a selection exists
-        // resized the PTY mid-drag — rows jumped and blank lines appeared.
         let link_hovered = self
             .hovered_link
             .as_ref()
             .is_some_and(|(id, _)| *id == terminal_id);
-        // PTY dimensions are deliberately NOT measured from this pane: its
-        // percentage height does not resolve against the flex-sized drawer
-        // body, so the pane hugs the grid's content height and any row count
-        // derived from it is self-referential (frozen at its current value).
-        // `render` measures the drawer body — which does track the real
-        // height — and resizes every pane's PTY from there.
-        div()
+        kids!(div()
             .id(("terminal-grid", terminal_id))
             .relative()
-            .size_full()
-            .min_h_0()
+            .full_min_h()
             .overflow_hidden()
             .p(px(PANE_PADDING))
             .items_center()
@@ -1288,16 +1186,11 @@ impl TerminalDrawer {
                     .collect::<Vec<_>>()
                     .join(" ");
                 this.paste_to_terminal(terminal_id, &format!(" {quoted} "), cx);
-            }))
-            .child(grid)
-            // The action on a selection fades in over the grid's corner as
-            // the selection is made, and out as it is cleared.
-            .child({
+            })), grid, {
                 let button = Button::new(("terminal-add-context", terminal_id))
                     .small()
-                    .label(crate::tr!("terminal.add_context"))
-                    .tooltip(format!("{} · {}", label, crate::tr!("terminal.selection")))
-                    // The terminal must keep the selection this action captures.
+                    .label(t!("add_context"))
+                    .tooltip(format!("{} · {}", label, t!("selection")))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
@@ -1308,10 +1201,9 @@ impl TerminalDrawer {
                         });
                     }));
                 crate::motion::Sampled::new(move |window, cx| {
-                    match crate::motion::shown(
+                    match crate::motion::shown_if(
                         ("terminal-add-context-shown", terminal_id),
-                        has_selection.then_some(()),
-                        SHOW,
+                        has_selection,
                         window,
                         cx,
                     ) {
@@ -1326,10 +1218,7 @@ impl TerminalDrawer {
                     }
                 })
             })
-            .context_menu({
-                let workspace_store = self.workspace_store.clone();
-                let session_id = self.session_id.clone();
-                move |menu, _window, cx| {
+            .context_menu(clone_move!(workspace_store = self.workspace_store, session_id = self.session_id => move |menu, _window, cx| {
                     let has_selection = workspace_store
                         .read(cx)
                         .with_terminal_workspace_for(
@@ -1344,34 +1233,22 @@ impl TerminalDrawer {
                         )
                         .unwrap_or(false);
                     menu.menu_with_enable(
-                        crate::tr!("terminal.copy").into_owned(),
-                        Box::new(TerminalCopy(terminal_id)),
+                        ts!("copy"),
+                        TerminalCopy(terminal_id),
                         has_selection,
                     )
-                    // A browser hands the clipboard only to its own paste
-                    // event, never to a menu the page draws.
                     .when(!cfg!(target_family = "wasm"), |menu| {
-                        menu.menu(
-                            crate::tr!("terminal.paste").into_owned(),
-                            Box::new(TerminalPaste(terminal_id)),
-                        )
+                        menu.menu(ts!("paste"), TerminalPaste(terminal_id))
                     })
-                    .menu(
-                        crate::tr!("terminal.select_all").into_owned(),
-                        Box::new(TerminalSelectAll(terminal_id)),
-                    )
-                    .menu(
-                        crate::tr!("terminal.clear").into_owned(),
-                        Box::new(TerminalClear(terminal_id)),
-                    )
+                    .menu(ts!("select_all"), TerminalSelectAll(terminal_id))
+                    .menu(ts!("clear"), TerminalClear(terminal_id))
                     .separator()
                     .menu_with_enable(
-                        crate::tr!("terminal.add_context").into_owned(),
-                        Box::new(TerminalAddContext(terminal_id)),
+                        ts!("add_context"),
+                        TerminalAddContext(terminal_id),
                         has_selection,
                     )
-                }
-            })
+                }))
             .into_any_element()
     }
 }
@@ -1386,8 +1263,6 @@ impl Render for TerminalDrawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.terminal_focused = self.focus_handle.is_focused(window);
 
-        // PTY dimensions and mouse hit-testing use the exact advance and
-        // vertical metrics of the same resolved face used by StyledText.
         let shaped_cell = window.text_system().shape_line(
             "MMMMMMMMMM".into(),
             px(TERMINAL_FONT_SIZE),
@@ -1450,62 +1325,50 @@ impl Render for TerminalDrawer {
         let header = self.render_toolbar(tab_strip, &tabs, active_id, compact, window, cx);
         let (body, state) = self.render_split_body(&terminals, active_id, active_split, window, cx);
 
-        let drawer = v_flex()
-            .id(self.scene.id("terminal-scene"))
-            .size_full()
-            .min_h_0()
-            .font_family(TERMINAL_FONT_FAMILY)
-            .text_size(px(TERMINAL_FONT_SIZE))
-            .on_action(cx.listener(Self::on_terminal_copy))
-            .on_action(cx.listener(Self::on_terminal_paste))
-            .on_action(cx.listener(Self::on_terminal_select_all))
-            .on_action(cx.listener(Self::on_terminal_clear))
-            .on_action(cx.listener(Self::on_terminal_add_context))
-            .on_action(cx.listener(Self::on_overflow))
-            .on_action(cx.listener(Self::on_tab_menu))
-            .child(header)
-            .child(
-                crate::material::accessible_clickable(
-                    div(),
-                    "terminal-content",
-                    Role::Terminal,
-                    crate::tr!("terminal.content"),
-                    cx,
-                )
-                .key_context(CONTEXT)
-                .track_focus(&self.focus_handle)
-                .on_key_down(cx.listener(Self::on_key_down))
-                // The grid is transparent; the terminal surface is opaque.
-                .bg(cx.theme().popover)
-                .flex_1()
-                .min_h_0()
-                // Resize every pane's PTY from this element's bounds. This is
-                // the innermost element whose laid-out height reliably tracks
-                // the drawer; the panes themselves hug their grid content
-                // (percentage heights fail to resolve below this point).
-                .on_prepaint(self.resize_panes_on_prepaint(active_id, active_split, &state))
-                .child(body),
+        let drawer = kids!(
+            crate::on_actions!(
+                v_flex()
+                    .id(self.scene.id("terminal-scene"))
+                    .full_min_h()
+                    .font_family(TERMINAL_FONT_FAMILY)
+                    .text_size(px(TERMINAL_FONT_SIZE)),
+                cx =>
+                Self::on_terminal_copy,
+                Self::on_terminal_paste,
+                Self::on_terminal_select_all,
+                Self::on_terminal_clear,
+                Self::on_terminal_add_context,
+                Self::on_overflow,
+                Self::on_tab_menu,
+            ),
+            header,
+            crate::material::accessible_clickable(
+                div(),
+                "terminal-content",
+                Role::Terminal,
+                t!("content"),
+                cx,
             )
-            // The key bar rises with the keyboard as the terminal takes focus
-            // and folds away with it.
-            .children(
-                crate::motion::shown(
-                    "terminal-key-bar-shown",
-                    should_show_terminal_key_bar(self.terminal_focused, cx).then_some(()),
-                    SHOW,
-                    window,
-                    cx,
-                )
-                .map(|shown| shown.fold(self.key_bar.clone())),
-            );
+            .key_context(CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .bg(cx.theme().popover)
+            .grow_min_h()
+            .on_prepaint(self.resize_panes_on_prepaint(active_id, active_split, &state))
+            .child(body),
+            ..crate::motion::shown_if(
+                "terminal-key-bar-shown",
+                should_show_terminal_key_bar(self.terminal_focused, cx),
+                window,
+                cx,
+            )
+            .map(|shown| shown.fold(self.key_bar.clone()))
+        );
         self.sync_blink(cx);
         drawer
     }
 }
 
-/// The glide of the drawer's split in `scene`.
-/// How long each half of a caret blink lasts, from the policy gpui-base's
-/// theme sets for every caret; `None` when carets stay shown.
 fn blink_interval(cx: &App) -> Option<Duration> {
     cx.try_global::<gpui_base::Theme>()
         .map(|theme| theme.cursor_blink)

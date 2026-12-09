@@ -1,9 +1,3 @@
-//! The page's text input stays with the nest when the session names another
-//! GTK input method module, as fcitx's and IBus's users set GTK_IM_MODULE.
-//! "ipa" stands in for theirs: GTK 3 ships it, and like theirs it neither
-//! speaks text-input-v3 nor passes the nest's keys through untouched.
-//!
-//! GTK initializes once per process, so this binary holds one test.
 #![cfg(target_os = "linux")]
 
 mod common;

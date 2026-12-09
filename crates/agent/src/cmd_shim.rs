@@ -1,40 +1,22 @@
-//! The `.cmd` launchers JavaScript package managers write for a package's
-//! bin on Windows: npm's `cmd-shim`, pnpm's `@zkochan/cmd-shim` and Yarn
-//! Classic's older one.
-//!
-//! Windows runs a `.cmd` only through `cmd.exe`, whose command line ends at
-//! a line break, so Rust refuses to pass such an argument to one. A shim
-//! only starts node on a script (or an executable) with its own arguments,
-//! so a recognised shim's target is started directly instead. Only the exact
-//! templates are recognised: any other launcher can do anything.
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// What a recognised shim starts, read from the shim's own text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CmdShim {
-    /// The target relative to the shim's directory, `\`-separated as the
-    /// shim writes it.
     pub target: String,
-    /// The shim runs the target with node: `node.exe` beside the shim, else
-    /// `node` from `PATH`. Otherwise it runs the target itself.
     pub node: bool,
     node_path: Option<NodePath>,
 }
 
-/// `NODE_PATH` as the shim sets it, `%~dp0` still unexpanded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum NodePath {
     Replace(String),
     Prepend(String),
 }
 
-/// The process a recognised shim would start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShimLaunch {
     pub program: PathBuf,
-    /// Arguments before the caller's own.
     pub args: Vec<OsString>,
     pub node_path: Option<OsString>,
 }
@@ -49,8 +31,6 @@ impl CmdShim {
         if let Some(body) = lines.strip_prefix(&NPM_HEADER) {
             return npm(body);
         }
-        // Yarn Classic's older cmd-shim sets NODE_PATH first and puts SETLOCAL
-        // inside the fallback branch.
         let (node_path, legacy) = match lines
             .first()
             .and_then(|line| line.strip_prefix("@SET NODE_PATH="))
@@ -87,9 +67,6 @@ impl CmdShim {
         Some(shim)
     }
 
-    /// The process this shim, at `shim`, would start, looking for node in
-    /// `path_dirs` when none is beside it. `None` when that is not a program
-    /// Windows starts by itself.
     fn launch_in(
         &self,
         shim: &Path,
@@ -107,7 +84,6 @@ impl CmdShim {
                 NodePath::Replace(paths) => OsString::from(expand(paths)),
                 NodePath::Prepend(paths) => {
                     let mut value = OsString::from(expand(paths));
-                    // `IF NOT DEFINED`: cmd treats an empty variable as undefined.
                     if let Some(existing) =
                         std::env::var_os("NODE_PATH").filter(|value| !value.is_empty())
                     {
@@ -135,9 +111,7 @@ impl CmdShim {
         let program = if beside.is_file() {
             beside
         } else {
-            // cmd.exe would look in the child's working directory first; that
-            // is the project, whose files must not decide what runs.
-            let extensions: Vec<_> = crate::path_extensions()
+            let extensions: Vec<_> = crate::path_extensions(std::env::var_os("PATHEXT").as_deref())
                 .into_iter()
                 .filter(|extension| !extension.eq_ignore_ascii_case(".js"))
                 .collect();
@@ -153,7 +127,6 @@ impl CmdShim {
     }
 }
 
-/// What `program` runs when it is a recognised shim.
 pub(crate) fn launch(program: &Path) -> Option<ShimLaunch> {
     if !program
         .extension()
@@ -238,7 +211,6 @@ fn pnpm_body(body: &[&str]) -> Option<CmdShim> {
     node_branches(body[1], body[4])
 }
 
-/// The two branches of `IF EXIST node.exe`, which must run the same target.
 fn node_branches(beside: &str, on_path: &str) -> Option<CmdShim> {
     let beside = invoked(beside.strip_prefix("\"%~dp0\\node.exe\"")?.trim(), "%~dp0")?;
     let on_path = invoked(on_path.strip_prefix("node ")?.trim(), "%~dp0")?;
@@ -257,7 +229,6 @@ fn direct(launch: &str, dir: &str) -> Option<CmdShim> {
     })
 }
 
-/// The target of `"<dir>\<target>" %*`.
 fn invoked<'a>(line: &'a str, dir: &str) -> Option<&'a str> {
     let rest = line
         .strip_prefix('"')?
@@ -267,7 +238,6 @@ fn invoked<'a>(line: &'a str, dir: &str) -> Option<&'a str> {
     (!target.is_empty() && !target.contains('%') && rest.trim() == "%*").then_some(target)
 }
 
-/// NODE_PATH entries with nothing cmd would expand or interpret besides `%~dp0`.
 fn plain(paths: &str) -> Option<&str> {
     (!paths
         .replace("%~dp0", "")
@@ -279,16 +249,10 @@ fn plain(paths: &str) -> Option<&str> {
 mod tests {
     use super::*;
 
-    // Written by npm's cmd-shim 8.0.0 (lib/index.js `writeShim_`) for
-    // `@anthropic-ai/claude-code`, whose bin starts `#!/usr/bin/env node`.
     const NPM_NODE: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
-    // The same template for a bin without a shebang.
     const NPM_DIRECT: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.exe\"   %*\r\n";
-    // pnpm's @zkochan/cmd-shim for a global package.
     const PNPM_NODE: &str = "@SETLOCAL\r\n@IF NOT DEFINED NODE_PATH (\r\n  @SET \"NODE_PATH=%~dp0\\global\\5\\node_modules\"\r\n) ELSE (\r\n  @SET \"NODE_PATH=%~dp0\\global\\5\\node_modules;%NODE_PATH%\"\r\n)\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\global\\5\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\global\\5\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n)\r\n";
-    // Yarn Classic's older cmd-shim.
     const YARN_NODE: &str = "@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\..\\global\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n) ELSE (\r\n  @SETLOCAL\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\..\\global\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n)";
-    // What npm installs for itself beside node.exe: not a cmd-shim.
     const NPM_OWN: &str = ":: Created by npm, please don't edit manually.\r\n@ECHO OFF\r\n\r\nSETLOCAL\r\n\r\nSET \"NODE_EXE=%~dp0\\node.exe\"\r\nIF NOT EXIST \"%NODE_EXE%\" (\r\n  SET \"NODE_EXE=node\"\r\n)\r\n\r\nSET \"NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js\"\r\nSET \"NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js\"\r\nFOR /F \"delims=\" %%F IN ('CALL \"%NODE_EXE%\" \"%NPM_PREFIX_JS%\"') DO (\r\n  SET \"NPM_PREFIX_NPM_CLI_JS=%%F\\node_modules\\npm\\bin\\npm-cli.js\"\r\n)\r\nIF EXIST \"%NPM_PREFIX_NPM_CLI_JS%\" (\r\n  SET \"NPM_CLI_JS=%NPM_PREFIX_NPM_CLI_JS%\"\r\n)\r\n\r\n\"%NODE_EXE%\" \"%NPM_CLI_JS%\" %*\r\n";
 
     fn scratch(tag: &str) -> PathBuf {
@@ -368,13 +332,9 @@ mod tests {
 
         let on_path = elsewhere.join(if cfg!(windows) { "node.exe" } else { "node" });
         executable(&on_path);
-        // Without an extension Windows would not start it; elsewhere `node`
-        // has none, so only Windows can tell the two apart.
         executable(&bin.join("node"));
         let found = parsed.launch_in(&shim, [bin.clone(), elsewhere.clone()]);
         if cfg!(windows) {
-            // PATHEXT names the extension, upper-case by default; the file
-            // system does not care.
             let found = found.unwrap();
             assert!(
                 found
@@ -438,8 +398,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The shim's program, started directly, receives every argument as
-    /// written: through `cmd.exe` one that spans lines cannot be passed.
     #[cfg(windows)]
     #[test]
     fn an_npm_shim_passes_an_argument_that_spans_lines() {
@@ -452,8 +410,6 @@ mod tests {
         let dir = scratch("spawn");
         let shim = dir.join("claude.cmd");
         std::fs::write(&shim, NPM_NODE).unwrap();
-        // The test binary stands in for node: run with `--exact` and its own
-        // name, it records what it was given.
         std::fs::copy(std::env::current_exe().unwrap(), dir.join("node.exe")).unwrap();
         let script = dir
             .join("node_modules")
@@ -486,9 +442,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A batch file that is not a shim still runs through `cmd.exe`, so a
-    /// provider start that would give it an argument spanning lines names the
-    /// launcher instead of failing in std's words.
     #[cfg(windows)]
     #[test]
     fn a_batch_launcher_that_is_not_a_shim_is_refused_an_argument_that_spans_lines() {

@@ -1,46 +1,29 @@
-//! Grok Build: `grok [--permission-mode M] agent [flags] stdio`, an ACP agent
-//! with xAI's `_x.ai/*` dialect.
-//!
-//! The protocol machinery is [`crate::acp_session`]; this module is Grok's
-//! dialect.
-
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use agent_client_protocol::{UntypedMessage, v1::schema as acp};
+use agent_client_protocol::v1::schema as acp;
 use serde_json::{Map, Value, json};
 
 use crate::acp_session::{
-    self, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe, is_auth_required,
-    prompt_status, stop_reason_status,
+    self, ConnectionExt as _, Dialect, Established, Launch, Session, Setup, State, TurnEnd,
+    describe, is_auth_required, prompt_status, stop_reason_status,
 };
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalOptionKind, Attachment, Compaction,
     ForkPoint, ItemContent, LaterHistory, LaunchEnv, ModelSpec, ProviderKind, ResumeCursor,
     RewindConflict, RewindConflictKind, RewindFailure, RewindFailureReason, RewindFile,
     RewindFiles, RewindMode, RewindPreview, RewindPreviewResult, SessionCommand, SessionHandle,
-    SessionOptions, TokenUsage, TurnStatus, UserInputOption, UserInputQuestion,
+    SessionOptions, TokenUsage, TurnStatus, UserInputQuestion,
 };
 
-/// The directory Grok launched with `launch_env` keeps its configuration and
-/// sessions in: `GROK_HOME`, else `~/.grok`.
 pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
-    launch_env
-        .child_path(ProviderKind::Grok, "GROK_HOME")
-        .or_else(|| {
-            launch_env
-                .child_home(ProviderKind::Grok)
-                .map(|home| home.join(".grok"))
-        })
+    launch_env.config_dir(ProviderKind::Grok, "GROK_HOME", ".grok")
 }
 
-/// The non-interactive auth method: it validates `XAI_API_KEY` (or the key in
-/// Grok's `config.toml`). The other advertised method signs in through a
-/// browser and is never driven from here.
 const API_KEY_AUTH_METHOD: &str = "xai.api_key";
-
 const ASK_USER_QUESTION: &str = "_x.ai/ask_user_question";
 const EXIT_PLAN_MODE: &str = "_x.ai/exit_plan_mode";
 const INTERJECT: &str = "_x.ai/interject";
@@ -55,36 +38,22 @@ const REWIND_EXECUTE: &str = "_x.ai/rewind/execute";
 
 pub(crate) mod plugins;
 
-/// Start (or resume, or fork) a Grok session.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     let grok = Grok::default();
     acp_session::start(ProviderKind::Grok, grok, opts).await
 }
 
-/// The models Grok's `initialize` advertises. Their options arrive over the
-/// wire once a session starts ([`crate::OptionDescriptors::Wire`]).
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
     processes: &crate::SessionProcesses,
 ) -> Result<Vec<ModelSpec>, AgentError> {
-    let opts = SessionOptions {
-        cwd: std::env::temp_dir(),
-        model: None,
-        resume: None,
-        fork: None,
+    let opts = SessionOptions::for_query(
+        std::env::temp_dir(),
         binary_path,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
         launch_env,
-        extra_args: Vec::new(),
-        acp: None,
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
+        processes.clone(),
+    );
     acp_session::query(
         ProviderKind::Grok,
         Grok::default(),
@@ -94,22 +63,17 @@ pub async fn list_models(
     .await
 }
 
-/// `initialize`'s `_meta.modelState`.
 fn catalog(init: &acp::InitializeResponse) -> Vec<ModelSpec> {
     let Some(state) = model_state(init) else {
         return Vec::new();
     };
-    let current = state.get("currentModelId").and_then(Value::as_str);
+    let current = state.str_at("currentModelId");
     available_models(state)
         .filter_map(|model| {
             let id = model.get("modelId")?.as_str()?;
             Some(ModelSpec {
                 id: id.to_string(),
-                display_name: model
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(id)
-                    .to_string(),
+                display_name: model.str_at("name").unwrap_or(id).to_string(),
                 is_default: Some(id) == current,
                 options: Vec::new(),
             })
@@ -122,57 +86,31 @@ fn model_state(init: &acp::InitializeResponse) -> Option<&Value> {
 }
 
 fn available_models(state: &Value) -> impl Iterator<Item = &Value> {
-    state
-        .get("availableModels")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    state.array_at("availableModels").into_iter().flatten()
 }
 
 #[derive(Default)]
 struct Grok {
-    /// Steers sent with `_x.ai/interject`, oldest first, until Grok echoes
-    /// them back as consumed.
     steers: Mutex<VecDeque<(String, String)>>,
     models: Mutex<Models>,
     activity: Mutex<Activity>,
     prompts: Mutex<Prompts>,
 }
 
-/// Grok's rewind points are its prompts, numbered from 0 in the order it
-/// runs them, its own included; rewinding to N keeps 0..N.
 #[derive(Default)]
 struct Prompts {
-    /// The index the next prompt Grok runs takes; unknown until the session
-    /// reported its points, and then no prompt is a target.
     next: Option<usize>,
-    /// What each prompt numbered here said, to check the number against the
-    /// point Grok lists for it before a rewind.
     texts: HashMap<usize, String>,
 }
 
-/// What Grok runs: its prompts, as `_x.ai/queue/changed` reports them, and
-/// its background tasks. Grok runs prompts one at a time and starts some
-/// itself: when a background task finishes it runs a prompt reporting it,
-/// which no `session/prompt` answers.
 #[derive(Default)]
 struct Activity {
-    /// Prompts the client queued, until they run.
     queued: HashSet<String>,
-    /// The running prompt the client sent.
     client: Option<String>,
-    /// The running prompt Grok started itself; its turn has its id.
     agent: Option<String>,
-    /// Shell tool calls whose command went on in the background, by the
-    /// task Grok runs it as. Grok answers such a call at once, streams its
-    /// later output as running updates and reports its end as the task's.
     backgrounded: HashMap<String, String>,
     background_tasks: usize,
-    /// The running background tasks as last listed.
     background_list: Vec<crate::BackgroundTask>,
-    /// A drop to no background tasks, withheld while a sent turn is open:
-    /// Grok follows that turn with one reporting the finished task, and the
-    /// runtime must not take the process for idle in between.
     drained: bool,
 }
 
@@ -182,27 +120,20 @@ impl Activity {
     }
 }
 
-/// What usage reporting needs to know about the session's models.
 #[derive(Default)]
 struct Models {
-    /// `totalContextTokens` by model id.
     windows: HashMap<String, u64>,
-    /// The model serving the session.
     current: Option<String>,
-    /// The latest model call's usage.
     last_call: Option<TokenUsage>,
 }
 
-/// One running task of Grok's `background_tasks` list, with the call that
-/// started it when Grok has said which (`backgrounded`, by task).
 fn background_task(
     task: &Value,
     backgrounded: &HashMap<String, String>,
 ) -> Option<crate::BackgroundTask> {
-    let id = task.get("task_id").and_then(Value::as_str)?;
+    let id = task.str_at("task_id")?;
     let started = task
-        .get("started_at")
-        .and_then(Value::as_str)
+        .str_at("started_at")
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .and_then(|at| u64::try_from(at.timestamp_millis()).ok());
     Some(crate::BackgroundTask {
@@ -212,7 +143,7 @@ fn background_task(
             .find_map(|key| task.get(key).and_then(Value::as_str))
             .unwrap_or(id)
             .to_owned(),
-        kind: match task.get("kind").and_then(Value::as_str) {
+        kind: match task.str_at("kind") {
             Some("bash" | "shell") => crate::BackgroundKind::Command,
             Some("agent" | "subagent") => crate::BackgroundKind::Agent,
             _ => crate::BackgroundKind::Other,
@@ -225,40 +156,30 @@ fn background_task(
 
 impl Grok {
     fn models(&self) -> MutexGuard<'_, Models> {
-        self.models
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.models.lock_recover()
     }
 
     fn activity(&self) -> MutexGuard<'_, Activity> {
-        self.activity
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.activity.lock_recover()
     }
 
-    /// A background task ended: the call that started it settles with the
-    /// task's output and exit code.
     fn task_completed(&self, state: &mut State, params: &Value) -> Vec<AgentEvent> {
         let Some(task) = params.pointer("/update/task_snapshot") else {
             return Vec::new();
         };
         let Some(call) = task
-            .get("task_id")
-            .and_then(Value::as_str)
+            .str_at("task_id")
             .and_then(|task_id| self.activity().backgrounded.remove(task_id))
         else {
             return Vec::new();
         };
-        let exit_code = task.get("exit_code").and_then(Value::as_i64);
+        let exit_code = task.i64_at("exit_code");
         let status = if exit_code == Some(0) {
             acp::ToolCallStatus::Completed
         } else {
             acp::ToolCallStatus::Failed
         };
-        let output = task
-            .get("output")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let output = task.str_at("output").unwrap_or_default();
         let mut update = acp::ToolCallUpdate::new(
             call,
             acp::ToolCallUpdateFields::new()
@@ -275,13 +196,9 @@ impl Grok {
     }
 
     fn steers(&self) -> MutexGuard<'_, VecDeque<(String, String)>> {
-        self.steers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.steers.lock_recover()
     }
 
-    /// One model call's `response_completed` usage, whose `input_tokens`
-    /// excludes the cached prompt.
     fn call_usage(&self, usage: &Value) -> TokenUsage {
         let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
         let prompt = count("input_tokens")
@@ -301,16 +218,13 @@ impl Grok {
         usage
     }
 
-    /// A turn's end as `turn_completed` reports it: its stop reason, and the
-    /// turn's usage on top of its last model call's.
     fn reported_turn_end(&self, update: &Value) -> TurnEnd {
-        let (status, message) = match update.get("stop_reason").and_then(Value::as_str) {
+        let (status, message) = match update.str_at("stop_reason") {
             Some("error") => (
                 TurnStatus::Failed,
                 Some(
                     update
-                        .get("agent_result")
-                        .and_then(Value::as_str)
+                        .str_at("agent_result")
                         .unwrap_or("Grok's turn failed")
                         .to_string(),
                 ),
@@ -328,7 +242,7 @@ impl Grok {
         let models = self.models();
         let usage = update.get("usage").map(|usage| TokenUsage {
             freshness: crate::ContextFreshness::Current,
-            turn_processed_tokens: usage.get("totalTokens").and_then(Value::as_u64),
+            turn_processed_tokens: usage.u64_at("totalTokens"),
             context_window: models.window(),
             ..models.last_call.unwrap_or_default()
         });
@@ -339,20 +253,14 @@ impl Grok {
         }
     }
 
-    /// A running prompt the client did not queue opens a turn of its own.
     fn queue_changed(&self, state: &mut State, params: &Value) -> Vec<AgentEvent> {
         let mut activity = self.activity();
-        for entry in params
-            .get("entries")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = entry.get("id").and_then(Value::as_str) {
+        for entry in params.array_at("entries").into_iter().flatten() {
+            if let Some(id) = entry.str_at("id") {
                 activity.queued.insert(id.to_string());
             }
         }
-        let Some(running) = params.get("runningPromptId").and_then(Value::as_str) else {
+        let Some(running) = params.str_at("runningPromptId") else {
             return Vec::new();
         };
         if [&activity.client, &activity.agent]
@@ -361,10 +269,7 @@ impl Grok {
         {
             return Vec::new();
         }
-        let text = params
-            .get("runningText")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let text = params.str_at("runningText").unwrap_or_default();
         if activity.queued.remove(running) {
             activity.client = Some(running.to_string());
             let index = self.number_prompt(text);
@@ -378,14 +283,10 @@ impl Grok {
                 .collect();
         }
         activity.agent = Some(running.to_string());
-        // A prompt Grok runs itself takes a number too; no message of the
-        // user's begins it, so it is no target.
         self.number_prompt(text);
         state.begin_agent_turn(running)
     }
 
-    /// The number of the prompt Grok has started running, once the session's
-    /// numbering is known.
     fn number_prompt(&self, text: &str) -> Option<usize> {
         let mut prompts = self.prompts();
         let index = prompts.next?;
@@ -394,7 +295,6 @@ impl Grok {
         Some(index)
     }
 
-    /// What rewinding to prompt `checkpoint_id` in `mode` would restore.
     async fn preview(
         &self,
         session: &Session,
@@ -407,8 +307,6 @@ impl Grok {
         dry_run(&response)
     }
 
-    /// Rewind to prompt `checkpoint_id`, stopping a running turn first as
-    /// Grok's `/rewind` does (it cancels, then lists the points).
     async fn execute(
         &self,
         session: &Session,
@@ -427,8 +325,6 @@ impl Grok {
         let response = execute_rewind(&session.connection, session_id, index, mode, true).await?;
         let rewound = rewound(&response, checkpoint_id, mode)?;
         if mode.includes_conversation() {
-            // The conversation now ends before prompt `index`, which the next
-            // prompt takes again.
             let mut prompts = self.prompts();
             prompts.next = Some(index);
             prompts.texts.retain(|number, _| *number < index);
@@ -436,8 +332,6 @@ impl Grok {
         Ok(rewound)
     }
 
-    /// Refuse a rewind whose number no longer names the prompt it was given
-    /// to: Grok lists no such point, or lists another prompt under it.
     async fn check_numbering(
         &self,
         session: &Session,
@@ -455,8 +349,6 @@ impl Grok {
         };
         let recorded = self.prompts().texts.get(&index).cloned();
         if let (Some(preview), Some(text)) = (preview, recorded) {
-            // The picker's preview: the prompt's first line, cut at 60
-            // characters with "...".
             let stem = preview.strip_suffix("...").unwrap_or(preview).trim();
             if !text.contains(stem) {
                 return Err(RewindFailure::new(
@@ -469,16 +361,11 @@ impl Grok {
     }
 
     fn prompts(&self) -> MutexGuard<'_, Prompts> {
-        self.prompts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.prompts.lock_recover()
     }
 
-    /// `turn_completed` ends the turn of the prompt it names, in order with
-    /// everything else Grok sends; a sent turn's later `session/prompt`
-    /// result then completes nothing.
     fn turn_completed(&self, state: &mut State, update: &Value) -> Vec<AgentEvent> {
-        let Some(prompt) = update.get("prompt_id").and_then(Value::as_str) else {
+        let Some(prompt) = update.str_at("prompt_id") else {
             return Vec::new();
         };
         let end = self.reported_turn_end(update);
@@ -498,12 +385,10 @@ impl Grok {
         Vec::new()
     }
 
-    /// The `session/prompt` result's `_meta`: the last model call's figures
-    /// (whose `totalTokens` is the context in use) and the turn's `usage`.
     fn turn_usage(&self, meta: &acp::Meta) -> TokenUsage {
         let count = |value: Option<&Value>| value.and_then(Value::as_u64);
         let mut models = self.models();
-        if let Some(model) = meta.get("modelId").and_then(Value::as_str) {
+        if let Some(model) = meta.str_at("modelId") {
             models.current = Some(model.to_string());
         }
         TokenUsage {
@@ -514,33 +399,27 @@ impl Grok {
             input_tokens: count(meta.get("inputTokens")),
             cached_input_tokens: count(meta.get("cachedReadTokens")),
             output_tokens: count(meta.get("outputTokens")),
-            // `/compact` reports 0: nothing has been measured since.
             used_tokens: count(meta.get("totalTokens")).filter(|tokens| *tokens > 0),
             context_window: models.window(),
             ..TokenUsage::default()
         }
     }
 
-    /// One `_x.ai/session_notification` update.
     fn session_notification(&self, state: &mut State, update: &Value) -> Vec<AgentEvent> {
         let count = |key: &str| update.get(key).and_then(Value::as_u64);
-        match update.get("sessionUpdate").and_then(Value::as_str) {
+        match update.str_at("sessionUpdate") {
             Some("response_completed") => update
                 .get("usage")
                 .map(|usage| vec![AgentEvent::TokenUsage(self.call_usage(usage))])
                 .unwrap_or_default(),
-            // A request that failed for good ends the turn, which reports it.
-            Some("retry_state")
-                if update.get("type").and_then(Value::as_str) == Some("retrying") =>
-            {
+            Some("retry_state") if update.str_at("type") == Some("retrying") => {
                 vec![AgentEvent::RequestRetry {
                     message: retry_message(update),
                 }]
             }
             Some("image_dropped") => {
                 let notes: Vec<&str> = update
-                    .get("notes")
-                    .and_then(Value::as_array)
+                    .array_at("notes")
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
@@ -555,11 +434,10 @@ impl Grok {
             Some("background_tasks") => {
                 let mut activity = self.activity();
                 let listed: Vec<crate::BackgroundTask> = update
-                    .get("tasks")
-                    .and_then(Value::as_array)
+                    .array_at("tasks")
                     .into_iter()
                     .flatten()
-                    .filter(|task| task.get("status").and_then(Value::as_str) == Some("running"))
+                    .filter(|task| task.str_at("status") == Some("running"))
                     .filter_map(|task| background_task(task, &activity.backgrounded))
                     .collect();
                 let running = listed.len();
@@ -596,7 +474,7 @@ impl Grok {
     }
 
     fn steer_accepted(&self, params: &Value) -> Vec<AgentEvent> {
-        let text = params.get("text").and_then(Value::as_str);
+        let text = params.str_at("text");
         let mut steers = self.steers();
         let Some(position) = steers
             .iter()
@@ -622,7 +500,6 @@ impl Dialect for Grok {
 
     fn launch(&self, opts: &SessionOptions) -> Result<Launch, AgentError> {
         let program = crate::resolve_binary(opts.binary_path.as_deref(), "grok")?;
-        // Live switching through x.ai/yolo_mode_changed is unverified.
         let permission_mode = opts
             .option_selections
             .iter()
@@ -665,20 +542,17 @@ impl Dialect for Grok {
                     Some((id.to_string(), window))
                 })
                 .collect();
-            models.current = opts.model.clone().or_else(|| {
-                state
-                    .get("currentModelId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            models.current = opts
+                .model
+                .clone()
+                .or_else(|| state.str_at("currentModelId").map(str::to_string));
         }
         let offers_api_key = setup.init.auth_methods.iter().any(|method| {
             matches!(method, acp::AuthMethod::Agent(method) if method.id.0.as_ref() == API_KEY_AUTH_METHOD)
         });
         let authenticated = if offers_api_key {
             connection
-                .send_request(acp::AuthenticateRequest::new(API_KEY_AUTH_METHOD))
-                .block_task()
+                .call(acp::AuthenticateRequest::new(API_KEY_AUTH_METHOD))
                 .await
                 .map(|_| ())
         } else {
@@ -695,11 +569,7 @@ impl Dialect for Grok {
         };
 
         let mcp_servers = setup.mcp_servers().await;
-        let resumed = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.str_field(&["session_id"]))
-            .map(str::to_string);
+        let resumed = setup.resume_id(&["session_id"]);
         let resumed_session = resumed.is_some();
         let (session_id, modes, config_options) = match resumed {
             Some(source) => {
@@ -713,11 +583,10 @@ impl Dialect for Grok {
                     None => source,
                 };
                 let resumed = connection
-                    .send_request(
+                    .call(
                         acp::ResumeSessionRequest::new(session_id.clone(), opts.cwd.clone())
                             .mcp_servers(mcp_servers),
                     )
-                    .block_task()
                     .await
                     .map_err(|err| {
                         if is_auth_required(&err) {
@@ -737,10 +606,7 @@ impl Dialect for Grok {
             }
             None => {
                 let created = connection
-                    .send_request(
-                        acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers),
-                    )
-                    .block_task()
+                    .call(acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers))
                     .await
                     .map_err(|err| {
                         if is_auth_required(&err) {
@@ -757,9 +623,6 @@ impl Dialect for Grok {
         };
 
         setup.adopt(modes.as_ref(), config_options.as_deref());
-        // The prompts a resumed or forked session already ran hold the numbers
-        // before the next one's. A Grok without rewind points leaves every
-        // turn without a restore point.
         let next = if resumed_session {
             rewind_points(connection, &session_id)
                 .await
@@ -781,8 +644,6 @@ impl Dialect for Grok {
         state: &mut State,
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent> {
-        // `session/load` replays history flagged as such; tcode's own log is
-        // the conversation of record.
         let replayed = notification
             .meta
             .as_ref()
@@ -798,9 +659,6 @@ impl Dialect for Grok {
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 let id = update.tool_call_id.0.as_ref();
                 if self.activity().backgrounded.values().any(|call| call == id) {
-                    // The call's own answer only says the task started, and
-                    // its output after that is the task's: it settles when
-                    // the task does.
                     let raw_type = update
                         .fields
                         .raw_output
@@ -860,11 +718,10 @@ impl Dialect for Grok {
         self.steers().push_back((text.clone(), request_id.clone()));
         let sent = session
             .connection
-            .send_request(UntypedMessage {
-                method: INTERJECT.into(),
-                params: json!({ "sessionId": session_id.0.to_string(), "text": text }),
-            })
-            .block_task()
+            .call_untyped(
+                INTERJECT,
+                json!({ "sessionId": session_id.0.to_string(), "text": text }),
+            )
             .await;
         if let Err(err) = sent {
             self.steers().retain(|(_, pending)| pending != &request_id);
@@ -876,8 +733,6 @@ impl Dialect for Grok {
         }
     }
 
-    /// Offered `fs/*` and `terminal/*`, Grok runs every read, write and
-    /// command through them instead of its own tools.
     fn client_services(&self) -> bool {
         false
     }
@@ -890,9 +745,6 @@ impl Dialect for Grok {
         matches!(method, ASK_USER_QUESTION | EXIT_PLAN_MODE)
     }
 
-    /// Grok's `/rewind`: `_x.ai/rewind/execute` to a prompt's number, with
-    /// `force: false` a dry run that lists the files it would restore and
-    /// those changed outside Grok since, and with `force: true` the rewind.
     async fn rewind(
         self: Arc<Self>,
         session: Session,
@@ -985,10 +837,8 @@ impl Dialect for Grok {
             QUEUE_CHANGED => self.queue_changed(state, &params),
             TASK_BACKGROUNDED => {
                 let (Some(call), Some(task)) = (
-                    params
-                        .pointer("/update/tool_call_id")
-                        .and_then(Value::as_str),
-                    params.pointer("/update/task_id").and_then(Value::as_str),
+                    params.str_ptr("/update/tool_call_id"),
+                    params.str_ptr("/update/task_id"),
                 ) else {
                     return Vec::new();
                 };
@@ -996,7 +846,6 @@ impl Dialect for Grok {
                 activity
                     .backgrounded
                     .insert(task.to_owned(), call.to_owned());
-                // A task listed before Grok said which call started it.
                 let listed = activity
                     .background_list
                     .iter_mut()
@@ -1027,7 +876,6 @@ impl Dialect for Grok {
     }
 }
 
-/// Grok fails a turn with `-32603 Internal error`, its own words in `data`.
 fn failure_message(err: &agent_client_protocol::Error) -> String {
     err.data
         .as_ref()
@@ -1038,19 +886,14 @@ fn failure_message(err: &agent_client_protocol::Error) -> String {
 
 fn retry_message(update: &Value) -> String {
     let reason = update
-        .get("reason")
-        .and_then(Value::as_str)
+        .str_at("reason")
         .unwrap_or("Grok's model request failed");
-    match (
-        update.get("attempt").and_then(Value::as_u64),
-        update.get("max_retries").and_then(Value::as_u64),
-    ) {
+    match (update.u64_at("attempt"), update.u64_at("max_retries")) {
         (Some(attempt), Some(max)) => format!("{reason} (retry {attempt} of {max})"),
         _ => reason.to_string(),
     }
 }
 
-/// Grok's shell tool resends the command's whole output with every update.
 struct ShellResult {
     item_id: String,
     output: String,
@@ -1073,10 +916,6 @@ impl ShellResult {
     }
 }
 
-/// Bring a `tool_call_update` into the shape the standard mapping renders
-/// faithfully. Grok's `rawOutput` is its typed tool result, not display text,
-/// so it must never become an item's output. Returns the shell result the
-/// mapped item shows instead.
 fn prepare_tool_update(update: &mut acp::ToolCallUpdate) -> Option<ShellResult> {
     let fields = &mut update.fields;
     let raw_type = fields
@@ -1090,7 +929,6 @@ fn prepare_tool_update(update: &mut acp::ToolCallUpdate) -> Option<ShellResult> 
                 fields.status,
                 Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
             );
-            // Running updates carry a placeholder exit code.
             let exit_code = fields
                 .raw_output
                 .as_ref()
@@ -1120,7 +958,6 @@ fn prepare_tool_update(update: &mut acp::ToolCallUpdate) -> Option<ShellResult> 
             }
             None
         }
-        // Before a command runs, its content is the model's description of it.
         None if fields.kind == Some(acp::ToolKind::Execute) => {
             fields.content = None;
             None
@@ -1142,10 +979,6 @@ fn text_of(content: &[acp::ToolCallContent]) -> String {
         .collect()
 }
 
-/// Fork `source` into a new Grok session in the same directory, up to the
-/// prompt `point` names when it names one. Unlike `_x.ai/rewind/execute`, the
-/// fork's `targetPromptIndex` keeps the prompt it names: a fork before a prompt
-/// names the one before it.
 async fn fork(
     connection: &acp_session::Connection,
     source: &str,
@@ -1153,11 +986,7 @@ async fn fork(
     opts: &SessionOptions,
 ) -> Result<String, AgentError> {
     let forked = connection
-        .send_request(UntypedMessage {
-            method: FORK.into(),
-            params: fork_params(source, point, opts)?,
-        })
-        .block_task()
+        .call_untyped(FORK, fork_params(source, point, opts)?)
         .await
         .map_err(|err| {
             AgentError::Provider(format!(
@@ -1166,14 +995,11 @@ async fn fork(
             ))
         })?;
     forked
-        .get("newSessionId")
-        .and_then(Value::as_str)
+        .str_at("newSessionId")
         .map(str::to_string)
         .ok_or_else(|| AgentError::Protocol(format!("Grok's fork returned no session: {forked}")))
 }
 
-/// `_x.ai/session/fork`'s params: `source` copied into the same directory,
-/// up to the prompt `point` names.
 fn fork_params(
     source: &str,
     point: &ForkPoint,
@@ -1191,31 +1017,25 @@ fn fork_params(
     Ok(params)
 }
 
-/// Grok's rewind points, `(prompt index, preview)`.
 async fn rewind_points(
     connection: &acp_session::Connection,
     session_id: &acp::SessionId,
 ) -> Result<Vec<(usize, Option<String>)>, agent_client_protocol::Error> {
     let response = connection
-        .send_request(UntypedMessage {
-            method: REWIND_POINTS.into(),
-            params: json!({ "sessionId": session_id.0.to_string() }),
-        })
-        .block_task()
+        .call_untyped(
+            REWIND_POINTS,
+            json!({ "sessionId": session_id.0.to_string() }),
+        )
         .await?;
     Ok(list(&response, "rewind_points")
         .filter_map(|point| {
             let index = point.get("prompt_index")?.as_u64()?;
-            let preview = point
-                .get("prompt_preview")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+            let preview = point.str_at("prompt_preview").map(str::to_owned);
             Some((usize::try_from(index).ok()?, preview))
         })
         .collect())
 }
 
-/// `_x.ai/rewind/execute` to before prompt `index`.
 async fn execute_rewind(
     connection: &acp_session::Connection,
     session_id: &acp::SessionId,
@@ -1229,21 +1049,19 @@ async fn execute_rewind(
         RewindMode::Files => "files_only",
     };
     connection
-        .send_request(UntypedMessage {
-            method: REWIND_EXECUTE.into(),
-            params: json!({
+        .call_untyped(
+            REWIND_EXECUTE,
+            json!({
                 "sessionId": session_id.0.to_string(),
                 "targetPromptIndex": index,
                 "force": force,
                 "mode": mode,
             }),
-        })
-        .block_task()
+        )
         .await
         .map_err(|err| RewindFailure::new(RewindFailureReason::Other, describe(&err)))
 }
 
-/// What a dry `_x.ai/rewind/execute` says a rewind would restore.
 fn dry_run(response: &Value) -> Result<RewindPreview, RewindFailure> {
     let conflicts: Vec<RewindConflict> = list(response, "conflicts")
         .filter_map(|conflict| {
@@ -1256,10 +1074,8 @@ fn dry_run(response: &Value) -> Result<RewindPreview, RewindFailure> {
             })
         })
         .collect();
-    // A dry run never succeeds; its error is a refusal unless it only
-    // names the conflicts it lists.
     if conflicts.is_empty()
-        && let Some(error) = response.get("error").and_then(Value::as_str)
+        && let Some(error) = response.str_at("error")
     {
         return Err(refusal(error));
     }
@@ -1281,17 +1097,13 @@ fn dry_run(response: &Value) -> Result<RewindPreview, RewindFailure> {
     })
 }
 
-/// What a forced `_x.ai/rewind/execute` to `checkpoint_id` restored.
 fn rewound(
     response: &Value,
     checkpoint_id: &str,
     mode: RewindMode,
 ) -> Result<AgentEvent, RewindFailure> {
-    if response.get("success").and_then(Value::as_bool) != Some(true) {
-        let error = response
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("Grok did not rewind");
+    if !response.flag("success") {
+        let error = response.str_at("error").unwrap_or("Grok did not rewind");
         return Err(if list(response, "conflicts").next().is_some() {
             RewindFailure::new(RewindFailureReason::Conflicts, error.to_owned())
         } else {
@@ -1302,8 +1114,7 @@ fn rewound(
         checkpoint_id: checkpoint_id.to_owned(),
         mode,
         prefill: response
-            .get("prompt_text")
-            .and_then(Value::as_str)
+            .str_at("prompt_text")
             .filter(|_| mode.includes_conversation())
             .map(str::to_owned),
         prefill_attachments: Vec::new(),
@@ -1337,7 +1148,6 @@ fn prompt_index(checkpoint_id: &str) -> Result<usize, RewindFailure> {
     })
 }
 
-/// A rewind Grok refused, in its words.
 fn refusal(error: &str) -> RewindFailure {
     let reason = if error.starts_with("Cannot rewind to prompt") {
         RewindFailureReason::TargetNotFound
@@ -1347,12 +1157,9 @@ fn refusal(error: &str) -> RewindFailure {
     RewindFailure::new(reason, error.to_owned())
 }
 
-/// The questions of an `_x.ai/ask_user_question` request. Grok keys answers
-/// by question text.
 fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_protocol::Error> {
     let questions = params
-        .get("questions")
-        .and_then(Value::as_array)
+        .array_at("questions")
         .ok_or_else(agent_client_protocol::Error::invalid_params)?;
     Ok(questions
         .iter()
@@ -1360,32 +1167,10 @@ fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_prot
             let text = question.get("question")?.as_str()?.to_string();
             Some(UserInputQuestion {
                 id: text.clone(),
-                header: question
-                    .get("header")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                header: question.str_at("header").unwrap_or_default().to_string(),
                 question: text,
-                options: question
-                    .get("options")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|option| {
-                        Some(UserInputOption {
-                            label: option.get("label")?.as_str()?.to_string(),
-                            description: option
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string(),
-                        })
-                    })
-                    .collect(),
-                multi_select: question
-                    .get("multiSelect")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                options: crate::tool_output::parse_user_input_options(question),
+                multi_select: question.flag("multiSelect"),
                 prefill: None,
                 optional: false,
             })
@@ -1393,7 +1178,6 @@ fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_prot
         .collect())
 }
 
-/// Grok takes every answer as a list of selected labels.
 fn answer_lists(answers: Map<String, Value>) -> Map<String, Value> {
     answers
         .into_iter()
@@ -1412,14 +1196,12 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::{ContextFreshness, FileChangeKind, ItemStatus, OptionSelection, ThreadItem};
+    use crate::{
+        ContextFreshness, FileChangeKind, ItemStatus, OptionSelection, ThreadItem, assert_any_ev,
+        assert_ev,
+    };
 
-    // Grok 1.0.46 sessions recorded on the wire in both directions
-    // (provenance: `tests/fixtures/grok/README.md`).
-    /// A resumed session under AutoAcceptEdits.
     const RESUMED_TURN: &str = include_str!("../tests/fixtures/grok/resumed_turn.jsonl");
-    /// A background task finishing during a sent turn, the turn Grok starts
-    /// to report it, then another sent turn.
     const AGENT_STARTED_TURN: &str =
         include_str!("../tests/fixtures/grok/agent_started_turn.jsonl");
 
@@ -1430,19 +1212,13 @@ mod tests {
         })
     }
 
-    /// The agent's side of a recording fed to Grok's dialect in wire order,
-    /// routed as the ACP session routes it: a `session/update` the schema
-    /// reads goes to `session_update`, every other notification to
-    /// `notification`. Each `session/prompt` the client sent opens a turn,
-    /// and its result settles that turn unless Grok's own `turn_completed`
-    /// already has. Grok's requests to the user are left out.
     fn replay(fixture: &str) -> Vec<AgentEvent> {
         let grok = Grok::default();
         let mut state = State::new(ProviderKind::Grok, std::env::temp_dir());
         let mut prompts = HashMap::new();
         let mut events = Vec::new();
         for (from_client, message) in records(fixture) {
-            let method = message.get("method").and_then(Value::as_str);
+            let method = message.str_at("method");
             if from_client {
                 if method == Some("session/prompt") {
                     let turn = format!("turn-{}", prompts.len() + 1);
@@ -1478,22 +1254,19 @@ mod tests {
         events
     }
 
-    /// The client's answer to the agent's request `method` in a recording.
     fn exchange(fixture: &str, method: &str) -> (Value, Value) {
-        let mut records = records(fixture);
-        let (_, request) = records
-            .find(|(from_client, message)| !from_client && message["method"] == method)
-            .unwrap_or_else(|| panic!("no {method} in the recording"));
-        let (_, answer) = records
-            .find(|(from_client, message)| *from_client && message["id"] == request["id"])
-            .unwrap();
-        (request["params"].clone(), answer["result"].clone())
+        let mut recs = records(fixture);
+        let (_, req) = recs
+            .find(|(from_client, m)| !from_client && m["method"] == method)
+            .unwrap_or_else(|| panic!("no {method} in recording"));
+        let (_, ans) = recs.find(|(fc, m)| *fc && m["id"] == req["id"]).unwrap();
+        (req["params"].clone(), ans["result"].clone())
     }
 
     fn command_outputs<'a>(events: &'a [AgentEvent], id: &str) -> Vec<(&'a str, Option<i32>)> {
         events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::ItemStarted(item)
                 | AgentEvent::ItemUpdated(item)
                 | AgentEvent::ItemCompleted(item)
@@ -1511,65 +1284,43 @@ mod tests {
             .collect()
     }
 
-    fn completed<'a>(events: &'a [AgentEvent], id: &str) -> &'a ItemContent {
-        events
-            .iter()
-            .find_map(|event| match event {
-                AgentEvent::ItemCompleted(ThreadItem {
-                    id: item, content, ..
-                }) if item == id => Some(content),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{id} never completed: {events:#?}"))
-    }
-
-    fn completed_last<'a>(events: &'a [AgentEvent], id: &str) -> &'a ItemContent {
-        events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                AgentEvent::ItemCompleted(ThreadItem {
-                    id: item, content, ..
-                }) if item == id => Some(content),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{id} never completed: {events:#?}"))
+    fn completed_ev<'a>(events: &'a [AgentEvent], id: &str, rev: bool) -> &'a ItemContent {
+        let pick = |e: &'a AgentEvent| match e {
+            AgentEvent::ItemCompleted(ThreadItem { id: i, content, .. }) if i == id => {
+                Some(content)
+            }
+            _ => None,
+        };
+        if rev {
+            events.iter().rev().find_map(pick)
+        } else {
+            events.iter().find_map(pick)
+        }
+        .unwrap_or_else(|| panic!("{id} never completed: {events:#?}"))
     }
 
     fn streamed(events: &[AgentEvent], id: &str) -> String {
         events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::Delta { item_id, text, .. } if item_id == id => Some(text.as_str()),
                 _ => None,
             })
             .collect()
     }
 
-    /// The fixtures' README records what Grok was launched with for the
-    /// recorded session.
     #[test]
     fn a_session_launches_grok_as_it_was_recorded() {
-        let opts = SessionOptions {
-            cwd: std::env::temp_dir(),
-            model: None,
-            resume: None,
-            fork: None,
-            binary_path: Some(PathBuf::from("/opt/grok/bin/grok")),
-            option_selections: vec![OptionSelection {
-                id: crate::EFFORT_OPTION_ID.into(),
-                value: json!("low"),
-            }],
-            mcp_servers: Vec::new(),
-            launch_env: LaunchEnv::default(),
-            extra_args: Vec::new(),
-            acp: None,
-            instructions: None,
-            processes: Default::default(),
-            clock: Default::default(),
-            worktrees: Vec::new(),
-            write_journal: None,
-        };
+        let mut opts = SessionOptions::for_query(
+            std::env::temp_dir(),
+            Some(PathBuf::from("/opt/grok/bin/grok")),
+            LaunchEnv::default(),
+            Default::default(),
+        );
+        opts.option_selections = vec![OptionSelection {
+            id: crate::EFFORT_OPTION_ID.into(),
+            value: json!("low"),
+        }];
         let launch = Grok::default().launch(&opts).unwrap();
         assert_eq!(launch.program, PathBuf::from("/opt/grok/bin/grok"));
         assert_eq!(
@@ -1588,26 +1339,21 @@ mod tests {
     #[test]
     fn recorded_resumed_turn_maps_to_the_canonical_stream() {
         let events = replay(RESUMED_TURN);
-
         let started = events
             .iter()
-            .position(|event| matches!(event, AgentEvent::TurnStarted { .. }))
+            .position(|e| matches!(e, AgentEvent::TurnStarted { .. }))
             .unwrap();
-        assert!(
-            !events[..started].iter().any(|event| matches!(
-                event,
-                AgentEvent::Delta { .. }
-                    | AgentEvent::ItemStarted(_)
-                    | AgentEvent::ItemUpdated(_)
-                    | AgentEvent::ItemCompleted(_)
-            )),
-            "a resumed session replays no history: {:#?}",
-            &events[..started]
-        );
+        assert!(!events[..started].iter().any(|e| matches!(
+            e,
+            AgentEvent::Delta { .. }
+                | AgentEvent::ItemStarted(_)
+                | AgentEvent::ItemUpdated(_)
+                | AgentEvent::ItemCompleted(_)
+        )));
 
         let thought_id = events
             .iter()
-            .find_map(|event| match event {
+            .find_map(|e| match e {
                 AgentEvent::ItemCompleted(ThreadItem {
                     id,
                     content: ItemContent::Reasoning { text },
@@ -1615,43 +1361,28 @@ mod tests {
                 }) if text == "Counting first." => Some(id.as_str()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("reasoning never completed: {events:#?}"));
+            .unwrap();
         assert_eq!(streamed(&events, thought_id), "Counting first.");
 
-        // Each shell update carries the whole output so far; the item shows
-        // it, never the command's description or Grok's typed result.
         let shell = command_outputs(&events, "call_33_1");
-        assert_eq!(
-            shell.last(),
-            Some(&("line1\nline2\nline3\n", Some(0))),
-            "{shell:?}"
-        );
+        assert_eq!(shell.last(), Some(&("line1\nline2\nline3\n", Some(0))));
         assert!(
             shell
                 .windows(2)
-                .all(|pair| pair[1].0.starts_with(pair[0].0) && pair[0].1.is_none()),
-            "{shell:?}"
+                .all(|p| p[1].0.starts_with(p[0].0) && p[0].1.is_none())
         );
-        assert!(shell.iter().any(|(output, _)| *output == "line1\n"));
+        assert!(shell.iter().any(|(o, _)| *o == "line1\n"));
         assert_eq!(
             command_outputs(&events, "call_34_0").last(),
             Some(&("", Some(0)))
         );
 
-        // The diff is the hunk Grok sent, placed at its `_meta` line.
-        assert!(matches!(completed(&events, "call_35_0"),
-            ItemContent::FileChange { changes, status: ItemStatus::Completed, .. }
-                if changes.len() == 1 && changes[0].kind == FileChangeKind::Modify
-                    && changes[0].path.ends_with("/in.txt")
-                    && changes[0].diff.as_deref() == Some(
-                        "--- a//private/tmp/grok-fixture/cwork/in.txt\n+++ b//private/tmp/grok-fixture/cwork/in.txt\n@@ -1,1 +1,1 @@\n-hello\n+bye\n")));
-        assert!(matches!(completed(&events, "call_37_0"),
-            ItemContent::ToolCall { name, output: Some(output), status: ItemStatus::Completed, .. }
-                if name == "tcode_probe/echo_upper" && output == "HELLO MCP"));
+        assert_ev!(completed_ev(&events, "call_35_0", false), ItemContent::FileChange { changes, status: ItemStatus::Completed, .. } if changes.len() == 1 && changes[0].kind == FileChangeKind::Modify && changes[0].path.ends_with("/in.txt") && changes[0].diff.as_deref() == Some("--- a//private/tmp/grok-fixture/cwork/in.txt\n+++ b//private/tmp/grok-fixture/cwork/in.txt\n@@ -1,1 +1,1 @@\n-hello\n+bye\n"));
+        assert_ev!(completed_ev(&events, "call_37_0", false), ItemContent::ToolCall { name, output: Some(output), status: ItemStatus::Completed, .. } if name == "tcode_probe/echo_upper" && output == "HELLO MCP");
 
         let reply_id = events
             .iter()
-            .find_map(|event| match event {
+            .find_map(|e| match e {
                 AgentEvent::ItemCompleted(ThreadItem {
                     id,
                     content: ItemContent::AssistantMessage { text, .. },
@@ -1659,77 +1390,75 @@ mod tests {
                 }) if text == "Counted, edited, asked and echoed." => Some(id.as_str()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("reply never completed: {events:#?}"));
+            .unwrap();
         assert_eq!(
             streamed(&events, reply_id),
             "Counted, edited, asked and echoed."
         );
+        assert_any_ev!(events, AgentEvent::TokenUsage(u) if u.used_tokens == Some(1234));
 
-        assert!(events.iter().any(|event| matches!(event,
-            AgentEvent::TokenUsage(usage) if usage.used_tokens == Some(1234))));
         let completions: Vec<_> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::TurnCompleted { status, usage, .. } => Some((*status, *usage)),
                 _ => None,
             })
             .collect();
-        assert_eq!(completions.len(), 1, "{completions:?}");
-        let (status, usage) = completions[0];
-        assert_eq!(status, TurnStatus::Completed);
-        let usage = usage.expect("the turn reports its usage");
-        assert_eq!(usage.freshness, ContextFreshness::Current);
-        assert_eq!(usage.turn_processed_tokens, Some(7404));
-        assert_eq!(usage.used_tokens, Some(1234));
+        assert_eq!(completions.len(), 1);
+        let usage = completions[0].1.expect("turn usage");
+        assert_eq!(
+            (
+                completions[0].0,
+                usage.freshness,
+                usage.turn_processed_tokens,
+                usage.used_tokens
+            ),
+            (
+                TurnStatus::Completed,
+                ContextFreshness::Current,
+                Some(7404),
+                Some(1234)
+            )
+        );
     }
 
-    /// Grok keys a question by its text and takes every answer as a list of
-    /// the chosen labels.
     #[test]
     fn a_recorded_question_is_asked_and_answered_in_grok_s_shape() {
         let (params, answered) = exchange(RESUMED_TURN, ASK_USER_QUESTION);
         let asked = questions(&params).unwrap();
-        let [question] = asked.as_slice() else {
-            panic!("{asked:?}");
-        };
-        assert_eq!(question.id, "Which greeting should I use?");
-        assert_eq!(question.question, "Which greeting should I use?");
+        assert_eq!(asked.len(), 1);
+        let q = &asked[0];
         assert_eq!(
-            question
-                .options
-                .iter()
-                .map(|option| (option.label.as_str(), option.description.as_str()))
-                .collect::<Vec<_>>(),
-            [("Hello", "Friendly"), ("Hi", "Short")]
+            (&*q.id, &*q.question, q.multi_select),
+            (
+                "Which greeting should I use?",
+                "Which greeting should I use?",
+                false
+            )
         );
-        assert!(!question.multi_select);
-        let mut answers = Map::new();
-        answers.insert(question.id.clone(), json!("Hello"));
+        let opts: Vec<_> = q
+            .options
+            .iter()
+            .map(|o| (o.label.as_str(), o.description.as_str()))
+            .collect();
+        assert_eq!(opts, [("Hello", "Friendly"), ("Hi", "Short")]);
+        let answers = Map::from_iter([(q.id.clone(), json!("Hello"))]);
         assert_eq!(Value::Object(answer_lists(answers)), answered["answers"]);
     }
 
-    /// Grok reports a background task that finished during a sent turn with
-    /// a turn of its own, which no `session/prompt` answers. It starts while
-    /// the sent turn's result is still on its way.
     #[test]
     fn a_turn_grok_starts_itself_runs_between_the_sent_turns() {
         let events = replay(AGENT_STARTED_TURN);
-
         let agent = "task-completed-00000000-0000-7000-8000-000000000083";
-        let at = |wanted: &dyn Fn(&AgentEvent) -> bool| {
-            events
-                .iter()
-                .position(wanted)
-                .unwrap_or_else(|| panic!("{events:#?}"))
-        };
+        let at = |f: &dyn Fn(&AgentEvent) -> bool| events.iter().position(f).unwrap();
         let lifecycle: Vec<(&str, &str, Option<u64>)> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::TurnStarted { turn_id } => Some(("started", turn_id.as_str(), None)),
                 AgentEvent::TurnCompleted { turn_id, usage, .. } => Some((
                     "completed",
                     turn_id.as_str(),
-                    usage.and_then(|usage| usage.turn_processed_tokens),
+                    usage.and_then(|u| u.turn_processed_tokens),
                 )),
                 _ => None,
             })
@@ -1746,155 +1475,78 @@ mod tests {
             ]
         );
 
-        let reply = at(&|event| {
-            matches!(event, AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::AssistantMessage { text, .. }, ..
-            }) if text == "The background task printed bgdone.")
-        });
-        let agent_started =
-            at(&|event| matches!(event, AgentEvent::TurnStarted { turn_id } if turn_id == agent));
-        let agent_completed = at(
-            &|event| matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == agent),
+        let reply = at(
+            &|e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::AssistantMessage { text, .. }, .. }) if text == "The background task printed bgdone."),
         );
+        let agent_started =
+            at(&|e| matches!(e, AgentEvent::TurnStarted { turn_id } if turn_id == agent));
+        let agent_completed =
+            at(&|e| matches!(e, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == agent));
         assert!(agent_started < reply && reply < agent_completed);
 
-        // The runtime must not take the process for idle before Grok's turn.
-        let sent_completed = at(
-            &|event| matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "turn-1"),
-        );
-        let drained = at(&|event| matches!(event, AgentEvent::BackgroundTasksChanged { count: 0 }));
-        assert!(sent_completed < drained, "{events:#?}");
+        let sent_completed =
+            at(&|e| matches!(e, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "turn-1"));
+        let drained = at(&|e| matches!(e, AgentEvent::BackgroundTasksChanged { count: 0 }));
+        assert!(sent_completed < drained);
 
-        // The backgrounded command's call returns at once, and its card runs
-        // in the background through its later output until the task ends.
-        let backgrounded = at(&|event| {
-            matches!(event, AgentEvent::ItemBackgrounded { item_id, parent_item_id: None }
-                if item_id == "call_68_0")
-        });
+        let backgrounded = at(
+            &|e| matches!(e, AgentEvent::ItemBackgrounded { item_id, parent_item_id: None } if item_id == "call_68_0"),
+        );
         let settled =
-            at(&|event| matches!(event, AgentEvent::ItemCompleted(item) if item.id == "call_68_0"));
-        assert!(backgrounded < settled, "{events:#?}");
-        let background = events
-            .iter()
-            .take(settled)
-            .filter(|event| {
-                matches!(event, AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item)
-                    if item.id == "call_68_0")
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            background.iter().all(|event| matches!(
-                event,
-                AgentEvent::ItemUpdated(ThreadItem {
-                    content: ItemContent::CommandExecution {
-                        status: ItemStatus::InProgress,
-                        ..
-                    },
-                    ..
-                })
-            )),
-            "{background:#?}"
-        );
-        assert!(matches!(completed_last(&events, "call_68_0"),
-            ItemContent::CommandExecution { output, exit_code: Some(0), status: ItemStatus::Completed, .. }
-                if output == "bgdone\n"));
+            at(&|e| matches!(e, AgentEvent::ItemCompleted(item) if item.id == "call_68_0"));
+        assert!(backgrounded < settled);
+        assert!(events[..settled].iter().filter(|e| matches!(e, AgentEvent::ItemUpdated(i) | AgentEvent::ItemCompleted(i) if i.id == "call_68_0")).all(|e| matches!(e, AgentEvent::ItemUpdated(ThreadItem { content: ItemContent::CommandExecution { status: ItemStatus::InProgress, .. }, .. }))));
+        assert_ev!(completed_ev(&events, "call_68_0", true), ItemContent::CommandExecution { output, exit_code: Some(0), status: ItemStatus::Completed, .. } if output == "bgdone\n");
 
-        // Grok lists the task with the call that started it and when it
-        // started, and lists none once it has ended.
-        let lists: Vec<&Vec<crate::BackgroundTask>> = events
+        let lists: Vec<_> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::BackgroundTaskList { tasks } => Some(tasks),
                 _ => None,
             })
             .collect();
-        assert!(
-            lists
-                .first()
-                .is_some_and(|tasks| matches!(tasks.as_slice(), [task]
-                if task.item_id.as_deref() == Some("call_68_0")
-                    && task.name == "sleep 1; echo bgdone"
-                    && task.kind == crate::BackgroundKind::Command
-                    && task.started_reported
-                    && task.started_at == 1_791_014_090_693)),
-            "{lists:#?}"
-        );
-        assert!(
-            lists.last().is_some_and(|tasks| tasks.is_empty()),
-            "{lists:#?}"
-        );
+        assert!(lists.first().is_some_and(|tasks| matches!(tasks.as_slice(), [task] if task.item_id.as_deref() == Some("call_68_0") && task.name == "sleep 1; echo bgdone" && task.kind == crate::BackgroundKind::Command && task.started_reported && task.started_at == 1_791_014_090_693)));
+        assert!(lists.last().is_some_and(|tasks| tasks.is_empty()));
     }
 
-    /// Grok's fork keeps the prompt it names, so a fork before prompt 3
-    /// names prompt 2. The params are the ones grok-build's
-    /// `xai-grok-shell/src/session/fork.rs` takes.
     #[test]
     fn a_fork_before_a_prompt_names_the_prompt_before_it() {
-        let opts = SessionOptions {
-            cwd: PathBuf::from("/home/user/project"),
-            model: None,
-            resume: None,
-            fork: None,
-            binary_path: None,
-            option_selections: Vec::new(),
-            mcp_servers: Vec::new(),
-            launch_env: LaunchEnv::default(),
-            extra_args: Vec::new(),
-            acp: None,
-            instructions: None,
-            processes: Default::default(),
-            clock: Default::default(),
-            worktrees: Vec::new(),
-            write_journal: None,
-        };
-        let before = |checkpoint_id: &str| ForkPoint::Before {
-            checkpoint_id: checkpoint_id.into(),
+        let opts = SessionOptions::for_query(
+            PathBuf::from("/home/user/project"),
+            None,
+            LaunchEnv::default(),
+            Default::default(),
+        );
+        let before = |id: &str| ForkPoint::Before {
+            checkpoint_id: id.into(),
         };
         assert_eq!(
             fork_params("source-session", &before("3"), &opts).unwrap(),
-            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project",
-                "newCwd": "/home/user/project", "targetPromptIndex": 2})
+            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project", "newCwd": "/home/user/project", "targetPromptIndex": 2})
         );
         assert_eq!(
             fork_params("source-session", &ForkPoint::Tail, &opts).unwrap(),
-            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project",
-                "newCwd": "/home/user/project"})
+            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project", "newCwd": "/home/user/project"})
         );
         assert!(fork_params("source-session", &before("0"), &opts).is_err());
     }
 
-    /// `_x.ai/rewind/execute` answers in the shapes of grok-build's
-    /// `xai-grok-shell/src/extensions/rewind.rs` and `session/acp_types.rs`:
-    /// a dry run lists the files a restore would change and those changed
-    /// outside Grok, and the rewind returns the prompt and the files it
-    /// restored.
     #[test]
     fn a_rewind_reads_grok_s_own_answers() {
-        let preview = dry_run(&json!({"success": false, "target_prompt_index": 1, "mode": "files_only",
-            "reverted_files": [], "clean_files": ["in.txt"],
-            "conflicts": [{"path": "notes.md", "conflict_type": "modified_externally"}],
-            "prompt_text": null, "error": "External modifications detected. Confirm to revert anyway."}))
-        .unwrap();
+        let preview = dry_run(&serde_json::from_str(r#"{"success":false,"target_prompt_index":1,"mode":"files_only","reverted_files":[],"clean_files":["in.txt"],"conflicts":[{"path":"notes.md","conflict_type":"modified_externally"}],"prompt_text":null,"error":"External modifications detected. Confirm to revert anyway."}"#).unwrap()).unwrap();
         assert_eq!(
             serde_json::to_value(preview).unwrap(),
-            json!({
-                "files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]},
-                "conflicts": [{"path": "notes.md", "kind": "modified_externally"}],
-            })
+            json!({"files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]}, "conflicts": [{"path": "notes.md", "kind": "modified_externally"}]})
         );
         let rewound = rewound(
-            &json!({"success": true, "target_prompt_index": 1, "mode": "all",
-                "reverted_files": ["in.txt", "notes.md"], "clean_files": [], "conflicts": [],
-                "prompt_text": "Count, edit, ask and echo", "error": null}),
+            &serde_json::from_str(r#"{"success":true,"target_prompt_index":1,"mode":"all","reverted_files":["in.txt","notes.md"],"clean_files":[],"conflicts":[],"prompt_text":"Count, edit, ask and echo","error":null}"#).unwrap(),
             "1",
             RewindMode::FilesAndConversation,
         )
         .unwrap();
         assert_eq!(
             serde_json::to_value(rewound).unwrap(),
-            json!({"type": "rewind_completed", "checkpoint_id": "1", "mode": "files_and_conversation",
-                "prefill": "Count, edit, ask and echo", "later_history": "truncated",
-                "files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]}})
+            json!({"type": "rewind_completed", "checkpoint_id": "1", "mode": "files_and_conversation", "prefill": "Count, edit, ask and echo", "later_history": "truncated", "files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]}})
         );
     }
 }

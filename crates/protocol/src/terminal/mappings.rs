@@ -1,8 +1,3 @@
-//! Classic xterm input encoders, kept independent of the UI framework.
-//!
-//! These are pure functions of the replicated mode bits, so a client encodes
-//! input without linking a terminal emulator.
-
 use super::{KeyboardModes, TerminalMode as Mode};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,6 +157,57 @@ pub fn key_bytes(
     legacy_key_bytes(key, modifiers, mode, option_as_meta)
 }
 
+fn modifier_code(modifiers: Modifiers, include_platform: bool) -> u8 {
+    1 + u8::from(modifiers.shift)
+        + 2 * u8::from(modifiers.alt)
+        + 4 * u8::from(modifiers.control)
+        + 8 * u8::from(include_platform && modifiers.platform)
+}
+
+enum SpecialKey {
+    Nav { ch: char, ss3: bool },
+    Tilde(u8),
+}
+
+fn special_key(key: &str) -> Option<SpecialKey> {
+    let nav = |ch, ss3| SpecialKey::Nav { ch, ss3 };
+    Some(match key {
+        "up" => nav('A', false),
+        "down" => nav('B', false),
+        "right" => nav('C', false),
+        "left" => nav('D', false),
+        "home" => nav('H', false),
+        "end" => nav('F', false),
+        "f1" => nav('P', true),
+        "f2" => nav('Q', true),
+        "f3" => nav('R', true),
+        "f4" => nav('S', true),
+        "insert" => SpecialKey::Tilde(2),
+        "delete" => SpecialKey::Tilde(3),
+        "pageup" => SpecialKey::Tilde(5),
+        "pagedown" => SpecialKey::Tilde(6),
+        _ => {
+            let n = key.strip_prefix('f')?.parse::<u8>().ok()?;
+            let code = [
+                15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33, 34,
+            ]
+            .get(usize::from(n.checked_sub(5)?))?;
+            SpecialKey::Tilde(*code)
+        }
+    })
+}
+
+fn named_control_code(key: &str) -> Option<u32> {
+    match key {
+        "tab" => Some(9),
+        "enter" => Some(13),
+        "escape" => Some(27),
+        "space" => Some(32),
+        "backspace" => Some(127),
+        _ => None,
+    }
+}
+
 fn kitty_key_bytes(key: &str, modifiers: Modifiers, mode: KeyboardModes) -> Option<Vec<u8>> {
     let kitty_sequence = mode.intersects(
         KeyboardModes::DISAMBIGUATE_ESC_CODES
@@ -176,11 +222,7 @@ fn kitty_key_bytes(key: &str, modifiers: Modifiers, mode: KeyboardModes) -> Opti
         .contains(KeyboardModes::REPORT_ASSOCIATED_TEXT)
         .then(|| associated_text(key, modifiers))
         .flatten();
-    let modifier = 1
-        + u8::from(modifiers.shift)
-        + 2 * u8::from(modifiers.alt)
-        + 4 * u8::from(modifiers.control)
-        + 8 * u8::from(modifiers.platform);
+    let modifier = modifier_code(modifiers, true);
     let has_modifiers = modifier != 1;
 
     let (payload, terminator) = kitty_functional_key(key)
@@ -193,8 +235,6 @@ fn kitty_key_bytes(key: &str, modifiers: Modifiers, mode: KeyboardModes) -> Opti
     if has_modifiers || associated_text.is_some() {
         sequence.push_str(&format!(";{modifier}"));
     }
-    // tcode currently receives presses only. Kitty's `:1` press suffix is
-    // optional, so REPORT_EVENT_TYPES does not change a press encoding.
     if let Some(text) = associated_text {
         sequence.push(';');
         let mut codepoints = text.chars().map(u32::from);
@@ -216,11 +256,7 @@ fn kitty_functional_key(key: &str) -> Option<(String, char)> {
     {
         return Some(((57_363 + number).to_string(), 'u'));
     }
-    // The names GPUI gives these keys: the DOM key value lowercased on the
-    // web, the xkb keysym name lowercased on Linux, and `menu` for the
-    // application key on Windows and Linux.
     let code = match key {
-        // Kitty deliberately differs from traditional terminfo for F3.
         "f3" => return Some(("13".to_string(), '~')),
         "scrolllock" | "scroll_lock" => 57_359,
         "printscreen" | "print" => 57_361,
@@ -245,53 +281,20 @@ fn kitty_functional_key(key: &str) -> Option<(String, char)> {
 
 fn kitty_legacy_functional_key(key: &str, explicit_one: bool) -> Option<(String, char)> {
     let one = if explicit_one { "1" } else { "" };
-    let (payload, terminator) = match key {
-        "pageup" => ("5", '~'),
-        "pagedown" => ("6", '~'),
-        "insert" => ("2", '~'),
-        "delete" => ("3", '~'),
-        "home" => (one, 'H'),
-        "end" => (one, 'F'),
-        "left" => (one, 'D'),
-        "right" => (one, 'C'),
-        "up" => (one, 'A'),
-        "down" => (one, 'B'),
-        "f1" => (one, 'P'),
-        "f2" => (one, 'Q'),
-        "f4" => (one, 'S'),
-        "f5" => ("15", '~'),
-        "f6" => ("17", '~'),
-        "f7" => ("18", '~'),
-        "f8" => ("19", '~'),
-        "f9" => ("20", '~'),
-        "f10" => ("21", '~'),
-        "f11" => ("23", '~'),
-        "f12" => ("24", '~'),
-        _ => return None,
-    };
-    Some((payload.to_string(), terminator))
+    match special_key(key)? {
+        SpecialKey::Nav { ch, .. } => Some((one.to_string(), ch)),
+        SpecialKey::Tilde(n) => Some((n.to_string(), '~')),
+    }
 }
 
 fn kitty_control_key(key: &str) -> Option<(String, char)> {
-    let code = match key {
-        "tab" => 9,
-        "enter" => 13,
-        "escape" => 27,
-        "space" => 32,
-        "backspace" => 127,
-        _ => return None,
-    };
-    Some((code.to_string(), 'u'))
+    Some((named_control_code(key)?.to_string(), 'u'))
 }
 
 fn kitty_all_key(key: &str, mode: KeyboardModes) -> Option<(String, char)> {
     if !mode.contains(KeyboardModes::REPORT_ALL_KEYS_AS_ESC) {
         return None;
     }
-    // Every platform reports Shift, Control, Alt, Command and Caps Lock as a
-    // modifier change, never as a key; these are the lock and modifier keys
-    // the web reports as keys. GPUI does not expose left/right key location,
-    // so they use kitty's left-side codes.
     let code = match key {
         "numlock" => 57_360,
         "super" => 57_444,
@@ -333,57 +336,29 @@ fn shifted_key(ch: char, shift: bool) -> (char, char) {
     if ch.is_ascii_alphabetic() {
         return (ch.to_ascii_lowercase(), ch.to_ascii_uppercase());
     }
-    const PAIRS: &[(char, char)] = &[
-        ('`', '~'),
-        ('1', '!'),
-        ('2', '@'),
-        ('3', '#'),
-        ('4', '$'),
-        ('5', '%'),
-        ('6', '^'),
-        ('7', '&'),
-        ('8', '*'),
-        ('9', '('),
-        ('0', ')'),
-        ('-', '_'),
-        ('=', '+'),
-        ('[', '{'),
-        (']', '}'),
-        ('\\', '|'),
-        (';', ':'),
-        ('\'', '"'),
-        (',', '<'),
-        ('.', '>'),
-        ('/', '?'),
-    ];
-    PAIRS
+    b"`~1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?"
+        .as_chunks::<2>()
+        .0
         .iter()
-        .find_map(|&(base, shifted)| (ch == base || ch == shifted).then_some((base, shifted)))
+        .find_map(|&[b, s]| {
+            let (base, shifted) = (b as char, s as char);
+            (ch == base || ch == shifted).then_some((base, shifted))
+        })
         .unwrap_or((ch, ch))
 }
 
 fn modify_other_keys_bytes(key: &str, modifiers: Modifiers, level: Option<u8>) -> Option<Vec<u8>> {
-    // Level 1's compatibility exception table is intentionally left to the
-    // legacy encoder. Level 2 has unambiguous semantics and covers the input
-    // values GPUI exposes without physical-key/location information.
     if level != Some(2)
         || !(modifiers.shift || modifiers.alt || modifiers.control || modifiers.platform)
     {
         return None;
     }
-    let codepoint = match key {
-        "enter" => 13,
-        "tab" => 9,
-        "backspace" => 127,
-        "escape" => 27,
-        "space" => 32,
-        _ => u32::from(shifted_key(single_printable_char(key)?, modifiers.shift).0),
-    };
-    let modifier = 1
-        + u8::from(modifiers.shift)
-        + 2 * u8::from(modifiers.alt)
-        + 4 * u8::from(modifiers.control)
-        + 8 * u8::from(modifiers.platform);
+    let codepoint = named_control_code(key).or_else(|| {
+        Some(u32::from(
+            shifted_key(single_printable_char(key)?, modifiers.shift).0,
+        ))
+    })?;
+    let modifier = modifier_code(modifiers, true);
     Some(format!("\x1b[27;{modifier};{codepoint}~").into_bytes())
 }
 
@@ -411,64 +386,20 @@ fn legacy_key_bytes(
         "backspace" if only(false, false, true) => Some("\x08"),
         "backspace" if only(false, true, false) => Some("\x1b\x7f"),
         "space" | "@" if only(false, false, true) => Some("\0"),
-        "home" if none => Some(if mode.contains(Mode::APP_CURSOR) {
-            "\x1bOH"
-        } else {
-            "\x1b[H"
-        }),
-        "end" if none => Some(if mode.contains(Mode::APP_CURSOR) {
-            "\x1bOF"
-        } else {
-            "\x1b[F"
-        }),
-        "up" if none => Some(if mode.contains(Mode::APP_CURSOR) {
-            "\x1bOA"
-        } else {
-            "\x1b[A"
-        }),
-        "down" if none => Some(if mode.contains(Mode::APP_CURSOR) {
-            "\x1bOB"
-        } else {
-            "\x1b[B"
-        }),
-        "right" if none => Some(if mode.contains(Mode::APP_CURSOR) {
-            "\x1bOC"
-        } else {
-            "\x1b[C"
-        }),
-        "left" if none => Some(if mode.contains(Mode::APP_CURSOR) {
-            "\x1bOD"
-        } else {
-            "\x1b[D"
-        }),
-        "insert" if none => Some("\x1b[2~"),
-        "delete" if none => Some("\x1b[3~"),
-        "pageup" if none => Some("\x1b[5~"),
-        "pagedown" if none => Some("\x1b[6~"),
-        "f1" if none => Some("\x1bOP"),
-        "f2" if none => Some("\x1bOQ"),
-        "f3" if none => Some("\x1bOR"),
-        "f4" if none => Some("\x1bOS"),
-        "f5" if none => Some("\x1b[15~"),
-        "f6" if none => Some("\x1b[17~"),
-        "f7" if none => Some("\x1b[18~"),
-        "f8" if none => Some("\x1b[19~"),
-        "f9" if none => Some("\x1b[20~"),
-        "f10" if none => Some("\x1b[21~"),
-        "f11" if none => Some("\x1b[23~"),
-        "f12" if none => Some("\x1b[24~"),
-        "f13" if none => Some("\x1b[25~"),
-        "f14" if none => Some("\x1b[26~"),
-        "f15" if none => Some("\x1b[28~"),
-        "f16" if none => Some("\x1b[29~"),
-        "f17" if none => Some("\x1b[31~"),
-        "f18" if none => Some("\x1b[32~"),
-        "f19" if none => Some("\x1b[33~"),
-        "f20" if none => Some("\x1b[34~"),
         _ => None,
     };
     if let Some(fixed) = fixed {
         return Some(fixed.as_bytes().to_vec());
+    }
+    if none && let Some(spec) = special_key(key) {
+        let seq = match spec {
+            SpecialKey::Nav { ch, ss3 } if ss3 || mode.contains(Mode::APP_CURSOR) => {
+                format!("\x1bO{ch}")
+            }
+            SpecialKey::Nav { ch, .. } => format!("\x1b[{ch}"),
+            SpecialKey::Tilde(n) => format!("\x1b[{n}~"),
+        };
+        return Some(seq.into_bytes());
     }
     if (only(false, false, true) || only(true, false, true)) && key.chars().count() == 1 {
         let ch = key.chars().next()?;
@@ -485,33 +416,11 @@ fn legacy_key_bytes(
         return Some(vec![control]);
     }
     if modifiers.shift || modifiers.alt || modifiers.control || modifiers.platform {
-        let code = 1
-            + u8::from(modifiers.shift)
-            + 2 * u8::from(modifiers.alt)
-            + 4 * u8::from(modifiers.control);
-        let sequence = match key {
-            "up" => format!("\x1b[1;{code}A"),
-            "down" => format!("\x1b[1;{code}B"),
-            "right" => format!("\x1b[1;{code}C"),
-            "left" => format!("\x1b[1;{code}D"),
-            "home" => format!("\x1b[1;{code}H"),
-            "end" => format!("\x1b[1;{code}F"),
-            "f1" => format!("\x1b[1;{code}P"),
-            "f2" => format!("\x1b[1;{code}Q"),
-            "f3" => format!("\x1b[1;{code}R"),
-            "f4" => format!("\x1b[1;{code}S"),
-            "insert" => format!("\x1b[2;{code}~"),
-            "delete" => format!("\x1b[3;{code}~"),
-            "pageup" => format!("\x1b[5;{code}~"),
-            "pagedown" => format!("\x1b[6;{code}~"),
-            key @ ("f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" | "f13" | "f14"
-            | "f15" | "f16" | "f17" | "f18" | "f19" | "f20") => {
-                let prefix = [
-                    15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33, 34,
-                ][key[1..].parse::<usize>().ok()? - 5];
-                format!("\x1b[{prefix};{code}~")
-            }
-            _ => {
+        let code = modifier_code(modifiers, false);
+        let sequence = match special_key(key) {
+            Some(SpecialKey::Nav { ch, .. }) => format!("\x1b[1;{code}{ch}"),
+            Some(SpecialKey::Tilde(n)) => format!("\x1b[{n};{code}~"),
+            None => {
                 let alt_meta = modifiers.alt
                     && !modifiers.control
                     && !modifiers.platform
@@ -766,11 +675,9 @@ mod tests {
             ("a", plain, Mode::empty(), legacy, Some(2), None),
             ("a", ctrl, Mode::empty(), kitty, Some(2), Some("\x1b[97;5u")),
             ("ab", plain, Mode::empty(), kitty, None, None),
-            // GPUI's "back" is the browser Back key, not Backspace.
             ("back", plain, Mode::empty(), legacy, None, None),
             ("back", plain, Mode::empty(), kitty, None, None),
             ("back", ctrl, Mode::empty(), legacy, Some(2), None),
-            // Alt as Meta prefixes the key's character, never its name.
             ("space", alt, Mode::empty(), legacy, None, Some("\x1b ")),
             ("forward", alt, Mode::empty(), legacy, None, None),
             ("f21", alt, Mode::empty(), legacy, None, None),

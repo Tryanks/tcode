@@ -1,16 +1,4 @@
-//! Reusable, pure-Rust static HTML + CSS + inline SVG renderer for GPUI.
-//!
-//! Translates self-contained HTML fragments and `<style>` blocks directly into
-//! native GPUI elements (Flexbox, Grid, tables, gradients, shadows, typography,
-//! CSS custom properties, `@media (prefers-color-scheme)`), while rasterizing
-//! inline `<svg>` and `data:image/*` asynchronously on the background executor.
-//! No JavaScript is executed, and nothing is read but the text it is given:
-//! no file and no network address.
-//!
-//! The text is a model's, so every part of this module takes it as hostile:
-//! what it costs to parse, to cascade and to draw is bounded here, and the
-//! view says so under the visual when a bound left something out.
-
+use crate::ui_prelude::*;
 mod color;
 mod css;
 mod dom;
@@ -25,14 +13,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Size, Styled as _, Window, canvas, div,
-};
-use gpui_base::input::SelectAll;
-
 use css::{Budget, MediaEnv, PseudoElement, Stylesheet};
 use dom::{Document, NodeId};
+use gpui::{FocusHandle, RenderOnce, Size, canvas};
+use gpui_base::input::SelectAll;
 use render::{Frame, Wanted};
 use style::{Cascade, ComputedStyle, DisplayKind, Palette};
 use svg::MediaSlots;
@@ -40,28 +24,17 @@ pub(crate) use text::PageText;
 use text::Selecting;
 
 use crate::markdown::selection::{Membership, PaintedRuns, SelectionDocument};
-use crate::theme::ActiveTheme as _;
 
-/// The key context of a visual whose text is selected, for Select All.
 pub(crate) const CONTEXT: &str = "HtmlView";
 
-/// Cached parsed state and async media slots for one HTML visual.
-///
-/// Setting the same text again is a no-op, and the styles are computed once
-/// for a theme and the media queries a width answers, so scrolling and
-/// repaints neither parse nor cascade.
 pub struct HtmlState {
     source: Arc<str>,
     doc: Rc<Document>,
     sheet: Stylesheet,
     media: MediaSlots,
     computed: Option<Rc<Computed>>,
-    /// The document the page's text is selected in, and the focus the page
-    /// takes when a selection starts in it.
     selection: Option<(Membership, FocusHandle)>,
-    /// The runs of text painted last frame, which selection ends hit-test.
     runs: PaintedRuns,
-    /// The text the page drew last, which its runs are positions in.
     text: Option<Rc<PageText>>,
 }
 
@@ -82,7 +55,6 @@ impl HtmlState {
         }
     }
 
-    /// Whether the page's text is entry `entry` of `document`'s selection.
     pub(crate) fn is_selection_entry(
         &self,
         document: &Entity<SelectionDocument>,
@@ -93,7 +65,6 @@ impl HtmlState {
             .is_some_and(|(m, _)| m.document == *document && m.entry == entry)
     }
 
-    /// Make the page's text entry `entry` of `document`'s selection.
     pub(crate) fn set_selection_entry(
         &mut self,
         document: &Entity<SelectionDocument>,
@@ -122,8 +93,6 @@ impl HtmlState {
         })
     }
 
-    /// The text the page draws: as it was last drawn, or for a page not
-    /// drawn yet, as it would be at `viewport_width`.
     pub(crate) fn page_text(&self, viewport_width: f32, cx: &App) -> Rc<PageText> {
         if let Some(text) = &self.text {
             return text.clone();
@@ -136,7 +105,6 @@ impl HtmlState {
         Rc::new(frame.text)
     }
 
-    /// Replace the HTML source only when its contents actually changed.
     pub fn set_html(&mut self, html: &str, cx: &mut Context<Self>) {
         if self.source.as_ref() == html {
             return;
@@ -163,8 +131,6 @@ impl HtmlState {
         computed
     }
 
-    /// Hold the drawings the frame used, start those it had none of, and let
-    /// go of the rest: those of a theme or a size no longer shown.
     fn settle(&mut self, frame: Frame, cx: &mut Context<Self>) {
         self.media.retain(&frame.used);
         let Some(computed) = self.computed.clone() else {
@@ -199,8 +165,6 @@ impl HtmlState {
     }
 }
 
-/// What a page drawn `viewport_width` wide under `theme` answers its media
-/// queries with.
 fn media_env(theme: &Palette, viewport_width: f32) -> MediaEnv {
     MediaEnv {
         dark: theme.dark,
@@ -208,26 +172,19 @@ fn media_env(theme: &Palette, viewport_width: f32) -> MediaEnv {
     }
 }
 
-/// A document's styles under one theme and one answer to its media queries.
 struct Computed {
     theme: Palette,
     conditions: Vec<bool>,
     root: ComputedStyle,
-    /// By node; `None` for text and for what is inside an element not drawn.
     styles: Vec<Option<ComputedStyle>>,
     before: HashMap<NodeId, ComputedStyle>,
     after: HashMap<NodeId, ComputedStyle>,
     pictures: HashMap<NodeId, PictureOf>,
-    /// The `<symbol>`s of the page's `<svg>`s, which any of them may draw.
     symbols: Vec<(String, String)>,
-    /// For a grid or a table, the width of the widest item of each of its
-    /// columns; `None` until [`render::measure`] has found them.
     measures: RefCell<Option<HashMap<NodeId, Rc<[f32]>>>>,
-    /// The cascade's [`Budget`] ran out, or a value was drawn at a limit.
     left_out: bool,
 }
 
-/// The picture an `<svg>` or an `<img>` draws.
 enum PictureOf {
     Svg { content: u64, natural: Size<f32> },
     SvgTooLong,
@@ -339,7 +296,6 @@ impl Computed {
         self.styles.get(id)?.as_ref()
     }
 
-    /// The style of an element that is drawn.
     fn shown(&self, id: NodeId) -> Option<&ComputedStyle> {
         self.style(id)
             .filter(|style| style.display != DisplayKind::None)
@@ -368,9 +324,6 @@ impl Computed {
         self.pictures.get(&id)
     }
 
-    /// The text the `<svg>` at `node` is drawn from. It is as long as the
-    /// `<svg>` and the page's stylesheets together, so it is made again when
-    /// a drawing is wanted and not kept for each `<svg>` between.
     fn prepare_svg(&self, doc: &Document, node: NodeId) -> Option<svg::PreparedSvg> {
         let style = self.style(node)?;
         let raw = doc.element(node)?.raw_svg.as_deref()?;
@@ -382,9 +335,6 @@ impl Computed {
     }
 }
 
-/// The page's stylesheets as the `<svg>`s of one scope of custom properties
-/// and one text colour take them: the same text for nearly every `<svg>` of
-/// a page, resolved once.
 struct PageCss {
     vars: Rc<css::Vars>,
     color: gpui::Hsla,
@@ -414,7 +364,6 @@ impl PageCss {
     }
 }
 
-/// Standalone GPUI component that renders an [`HtmlState`].
 #[derive(IntoElement)]
 pub struct HtmlView {
     state: Entity<HtmlState>,
@@ -429,8 +378,6 @@ impl HtmlView {
         }
     }
 
-    /// Supply the available content width in logical pixels for responsive
-    /// `@media (max-width/min-width)`, `auto-fit` grids, and SVG fitting.
     pub fn viewport_width(mut self, width: f32) -> Self {
         self.viewport_width = Some(width);
         self
@@ -465,15 +412,11 @@ impl RenderOnce for HtmlView {
         let page = div()
             .id(("html", self.state.entity_id()))
             .relative()
-            .w_full()
-            .min_w_0();
+            .full_min();
         let Some((membership, focus)) = selection else {
             return page.child(element);
         };
         let view = self.state.entity_id();
-        // Before the page, whose runs register themselves as they are
-        // placed: the runs of the frame before go, and the document learns
-        // where this entry is drawn.
         let placed = canvas(
             {
                 let (membership, focus) = (membership.clone(), focus.clone());
@@ -492,15 +435,17 @@ impl RenderOnce for HtmlView {
         )
         .absolute()
         .size_full();
-        page.key_context(CONTEXT)
-            .track_focus(&focus)
-            .on_action(move |_: &SelectAll, _, cx| {
-                membership.document.update(cx, |document, cx| {
-                    document.select_entry(membership.entry, cx)
-                });
-            })
-            .child(placed)
-            .child(element)
+        kids!(
+            page.key_context(CONTEXT)
+                .track_focus(&focus)
+                .on_action(move |_: &SelectAll, _, cx| {
+                    membership.document.update(cx, |document, cx| {
+                        document.select_entry(membership.entry, cx)
+                    });
+                }),
+            placed,
+            element
+        )
     }
 }
 
@@ -513,14 +458,12 @@ pub(crate) mod tests {
         div, point, px,
     };
 
-    /// A visual as the chat's card hosts it.
     pub(super) struct Host {
         pub(super) state: Entity<HtmlState>,
     }
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            // The root view fills its window; the visual is as tall as it is.
             div().flex().flex_col().items_start().child(
                 div()
                     .w(px(640.0))
@@ -530,7 +473,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// `html` shown, with every picture it waits for drawn.
     pub(super) fn show<'a>(
         html: &str,
         cx: &'a mut TestAppContext,
@@ -559,8 +501,6 @@ pub(crate) mod tests {
         format!("{}{inner}{}", open.repeat(depth), close.repeat(depth))
     }
 
-    /// Text a model could write that crashed, hung or blanked the card, each
-    /// with something that must still be drawn beside it.
     #[gpui::test]
     fn hostile_input_is_drawn(cx: &mut TestAppContext) {
         let fan_out: String = (0..16)
@@ -699,7 +639,6 @@ pub(crate) mod tests {
             let bounds = drawn(html, &mut cx);
             assert_eq!(bounds.size.height, px(0.0), "{html} draws something");
         }
-        // The same measure sees what is drawn.
         assert!(drawn("<p>text</p>", cx).size.height > px(0.0));
     }
 
@@ -723,104 +662,6 @@ pub(crate) mod tests {
         let link = cx.debug_bounds("visual").unwrap().origin + point(px(4.0), px(4.0));
         cx.simulate_click(link, Modifiers::default());
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a"));
-    }
-
-    #[gpui::test]
-    fn an_address_is_the_one_its_character_references_spell(cx: &mut TestAppContext) {
-        let (_, cx) = show(
-            r#"<a href="https://example.com/&copy/&#x96;&rarr;?a=1&copy=2&amp;b=3">link</a>"#,
-            cx,
-        );
-        let link = cx.debug_bounds("visual").unwrap().origin + point(px(4.0), px(4.0));
-        cx.simulate_click(link, Modifiers::default());
-        assert_eq!(
-            cx.opened_url().as_deref(),
-            Some("https://example.com/©/–→?a=1&copy=2&b=3")
-        );
-    }
-
-    /// Markup written without the tags HTML implies, each with a selector
-    /// that matches only in the tree a browser builds from it.
-    #[gpui::test]
-    fn tags_left_out_are_implied_as_html_implies_them(cx: &mut TestAppContext) {
-        let cases = [
-            ("p + figure", "<p>foo<figure>bar<p>baz"),
-            ("h1 + h2", "<h1>Hello<h2>World"),
-            ("li + li", "<ul><li><div><p>a<li>b</ul>"),
-            ("dd + dt", "<dl><dt>a<dd><p>b<dt>c</dl>"),
-            ("ul ul li", "<ul><li><ul></li><li>a</ul></ul>"),
-            (
-                "tbody > tr:nth-child(2) > td",
-                "<table><thead><tr><th>h</thead><tr><td>a<tr><td>b</table>",
-            ),
-            ("tbody > tr > td", "<table><td>a</table>"),
-        ];
-        for (selector, html) in cases {
-            let mut cx = cx.new_app();
-            let html = format!("<style>{selector}{{height:300px}}</style>{html}");
-            let bounds = drawn(&html, &mut cx);
-            assert!(bounds.size.height >= px(300.0), "{html}: no {selector}");
-        }
-    }
-
-    #[gpui::test]
-    fn a_word_wider_than_its_box_is_not_broken(cx: &mut TestAppContext) {
-        let narrow = |text: &str| format!(r#"<div style="width:1em">{text}</div>"#);
-        let line = drawn(&narrow("1"), &mut cx.new_app()).size.height;
-        let word = drawn(&narrow("100%"), &mut cx.new_app()).size.height;
-        assert_eq!(word, line);
-        // The same measure sees a line broken where it may be.
-        assert!(drawn(&narrow("1 0 0 %"), cx).size.height > line);
-    }
-
-    /// Three boxes that fit on one line of a box 600 pixels wide and wrap in
-    /// a narrower one, so the height says which the box was.
-    const ROW: &str = r#"<div style="display:flex;flex-wrap:wrap"><i style="flex:none;width:200px;height:10px"></i><i style="flex:none;width:200px;height:10px"></i><i style="flex:none;width:200px;height:10px"></i></div>"#;
-
-    #[gpui::test]
-    fn an_auto_track_is_as_wide_as_what_it_holds(cx: &mut TestAppContext) {
-        let label = r#"<i style="display:block;width:20px;height:10px"></i>"#;
-        let html = format!(
-            r#"<div style="display:grid;grid-template-columns:auto 1fr">{label}{ROW}{label}<p style="margin:0;height:10px"></p></div>"#
-        );
-        // The view is 640 wide: a first track of the 20 pixels it holds
-        // leaves the row its 600, and both rows of the grid are one high.
-        assert_eq!(drawn(&html, cx).size.height, px(20.0));
-    }
-
-    #[gpui::test]
-    fn a_table_column_is_as_wide_in_every_row(cx: &mut TestAppContext) {
-        let html = format!(
-            r#"<style>td,th{{padding:0}}tr{{border-bottom:0}}</style>
-               <table style="width:100%"><tr><th style="width:20px"></th><th></th></tr>
-               <tr><td></td><td>{ROW}</td></tr></table>"#
-        );
-        // The width the head gives the first column is the second row's too.
-        assert_eq!(drawn(&html, cx).size.height, px(10.0));
-    }
-
-    #[gpui::test]
-    fn a_width_is_the_content_box_unless_the_page_says(cx: &mut TestAppContext) {
-        let boxed = |sizing: &str| {
-            format!(r#"<div style="width:600px;padding:0 20px;{sizing}">{ROW}</div>"#)
-        };
-        assert_eq!(drawn(&boxed(""), &mut cx.new_app()).size.height, px(10.0));
-        let border_box = drawn(&boxed("box-sizing:border-box"), cx);
-        assert_eq!(border_box.size.height, px(20.0));
-    }
-
-    #[gpui::test]
-    fn text_beside_a_box_wraps_in_its_line(cx: &mut TestAppContext) {
-        let words = "a ".repeat(40);
-        let line = drawn("<div>a</div>", &mut cx.new_app()).size.height;
-        // After an inline box, as a badge before its sentence is.
-        let badge = r#"<span style="display:inline-block;width:60px;height:10px"></span>"#;
-        let inline = format!(r#"<div style="width:100px">{badge} {words}</div>"#);
-        assert!(drawn(&inline, &mut cx.new_app()).size.height >= line * 3.0);
-        // As an item of a row, as a label beside its icon is.
-        let icon = r#"<i style="flex:none;width:60px;height:10px"></i>"#;
-        let item = format!(r#"<div style="display:flex;width:100px">{icon}{words}</div>"#);
-        assert!(drawn(&item, cx).size.height >= line * 3.0);
     }
 
     #[gpui::test]

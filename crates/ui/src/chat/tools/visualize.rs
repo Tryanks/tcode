@@ -1,16 +1,12 @@
-//! The `visualize` tool of Tcode's own `tcode_visualize` server: what a call
-//! asks to be drawn, and the window of a call that drew nothing.
-
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{ItemStatus, McpRegistration};
-use gpui::AnyElement;
 use serde::Deserialize;
 use tcode_core::session::TimelineEntry;
 
 use super::window::{Argument, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, code_section, copy, output_section};
-use crate::icon::IconName;
 
 #[derive(Deserialize)]
 struct Input<'a> {
@@ -22,22 +18,14 @@ struct Input<'a> {
     path: Option<&'a str>,
 }
 
-/// What a call to the tool asks to be drawn.
 pub(in crate::chat) struct Visualization<'a> {
-    /// What the Work Log names a call that drew nothing by; empty when the
-    /// call names none.
     title: &'a str,
     pub(in crate::chat) page: Page<'a>,
-    /// Whether the call is still running, so the page may yet change.
     pub(in crate::chat) running: bool,
 }
 
-/// Where a visualization's HTML is.
 pub(in crate::chat) enum Page<'a> {
-    /// In the call.
     Inline(&'a str),
-    /// In a file on the thread's host, which the timeline reads: the call's
-    /// result does not carry it.
     File(&'a str),
 }
 
@@ -47,8 +35,6 @@ fn visualization<'a>(call: &Call<'a>) -> Option<Visualization<'a>> {
     }
     let input = call.input::<Input<'a>>()?;
     let filled = |text: Option<&'a str>| text.map(str::trim).filter(|text| !text.is_empty());
-    // As the server chooses: the page in the call when it holds one, else
-    // the file.
     let page = match (filled(input.html), filled(input.path)) {
         (None, Some(path)) => Page::File(path),
         _ => Page::Inline(input.html.unwrap_or_default()),
@@ -60,9 +46,6 @@ fn visualization<'a>(call: &Call<'a>) -> Option<Visualization<'a>> {
     })
 }
 
-/// The visualization `entry` draws into the thread: a call still running or
-/// completed. One that failed, was declined or was interrupted
-/// drew nothing, and stays a tool row that shows what the harness reported.
 pub(in crate::chat) fn card(entry: &TimelineEntry) -> Option<Visualization<'_>> {
     let call = Call::of(entry)?;
     matches!(call.status, ItemStatus::InProgress | ItemStatus::Completed)

@@ -1,29 +1,20 @@
-//! What the operating system says about a process: its parent, executable,
-//! arguments, start time, and whether it is Zed.
-
 use std::path::PathBuf;
 
 pub(crate) struct ProcessInfo {
     pub(crate) parent: Option<u32>,
     pub(crate) exe: Option<PathBuf>,
-    /// Opaque start-time token, equal for the same process and different for
-    /// a later process reusing the pid.
     pub(crate) started: Option<u64>,
-    /// Its command line, where the platform tells it (not on Windows).
     pub(crate) args: Option<Vec<String>>,
 }
 
-/// `None` when the process no longer exists.
 pub(crate) fn process(pid: u32) -> Option<ProcessInfo> {
     platform::process(pid)
 }
 
-/// Whether `pid` is a Zed main process, verified by the platform's code identity.
 pub(crate) fn is_zed(pid: u32) -> bool {
     platform::is_zed(pid)
 }
 
-/// This executable as `process(..).exe` reports it.
 pub(crate) fn current_exe() -> Option<PathBuf> {
     process(std::process::id())?.exe
 }
@@ -37,8 +28,6 @@ mod platform {
     use core_foundation::string::{CFString, CFStringRef};
     use std::ffi::{c_int, c_void};
 
-    /// Zed, Zed Preview or Zed Nightly as signed by Zed Industries' team. The
-    /// identifiers leave out the team's other executables, such as Zed's `cli`.
     const ZED_REQUIREMENT: &str = "anchor apple generic \
         and certificate leaf[subject.OU] = \"MQ55VZLNZQ\" \
         and (identifier \"dev.zed.Zed\" or identifier \"dev.zed.Zed-Preview\" \
@@ -82,8 +71,6 @@ mod platform {
         })
     }
 
-    /// `KERN_PROCARGS2`: `argc`, the executable path, padding, then `argc`
-    /// NUL-terminated arguments.
     fn arguments(pid: c_int) -> Option<Vec<String>> {
         let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
         let mut max: c_int = 0;
@@ -188,25 +175,16 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    //! Linux has no platform code-signing identity, so Zed's installation
-    //! layout stands in for one, provided nobody but root or this user can
-    //! change the executable: `<prefix>/libexec/zed-editor` beside
-    //! `<prefix>/bin/zed`, as the official tarball (`~/.local/zed.app`) and
-    //! most packages install it, or `<prefix>/lib/zed/zed-editor` beside
-    //! `<prefix>/bin/zeditor` or `<prefix>/bin/zed`, as Arch and other
-    //! distributions do.
     use super::*;
     use std::fs;
     use std::os::unix::fs::MetadataExt;
 
     pub(super) fn process(pid: u32) -> Option<ProcessInfo> {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        // `comm` may itself contain spaces and parentheses.
         let fields: Vec<&str> = stat
             .get(stat.rfind(')')? + 1..)?
             .split_whitespace()
             .collect();
-        // Field n of proc_pid_stat(5) is `fields[n - 3]` once `pid` and `comm` are cut.
         Some(ProcessInfo {
             parent: fields.get(1).and_then(|field| field.parse().ok()),
             exe: fs::read_link(format!("/proc/{pid}/exe")).ok(),
@@ -266,7 +244,6 @@ mod platform {
             })
     }
 
-    /// Whether the process's real and effective uids are `uid`.
     fn owned_by(pid: u32, uid: libc::uid_t) -> bool {
         let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
             return false;
@@ -310,9 +287,6 @@ mod platform {
     };
     use windows::core::{PCWSTR, PWSTR};
 
-    /// The organization in the certificate Zed Industries signs Zed with, as
-    /// the official v1.27.0 Windows release carries it (`O=Zed Industries
-    /// Inc`, issued by Microsoft ID Verified CS).
     const ZED_SIGNER: &str = "Zed Industries Inc";
 
     pub(super) fn process(pid: u32) -> Option<ProcessInfo> {
@@ -326,8 +300,6 @@ mod platform {
         })
     }
 
-    /// The parent pid the system recorded at creation; `None` when no
-    /// process has `pid`.
     fn parent(pid: u32) -> Option<u32> {
         // SAFETY: no preconditions.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
@@ -383,8 +355,6 @@ mod platform {
         Some((exe, started))
     }
 
-    /// The editor is `Zed.exe` at the root of its installation; the same
-    /// signer also signs the CLI (`bin\Zed.exe`) and the updater.
     pub(super) fn is_zed(pid: u32) -> bool {
         let Some(exe) = process(pid).and_then(|process| process.exe) else {
             return false;
@@ -399,8 +369,6 @@ mod platform {
         editor && signer_organization(&exe).is_some_and(|organization| organization == ZED_SIGNER)
     }
 
-    /// The organization of the certificate that signed `exe`, when its
-    /// Authenticode signature verifies.
     fn signer_organization(exe: &Path) -> Option<String> {
         let path: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
         let mut file = WINTRUST_FILE_INFO {
@@ -432,8 +400,6 @@ mod platform {
         organization
     }
 
-    /// # Safety
-    /// `state` is the open state data of a successful verification.
     unsafe fn leaf_organization(state: HANDLE) -> Option<String> {
         // SAFETY: per the caller; each pointer is checked before use.
         unsafe {

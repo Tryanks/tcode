@@ -1,21 +1,11 @@
-//! The web windows: a fetch reads as the URL and what came back; a search
-//! as its query and the links it found.
-
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{ToolFamily, WebLink};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
-use gpui_base::{h_flex, v_flex};
 
 use super::window::{Argument, Chip, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl};
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
@@ -32,7 +22,6 @@ pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView
     }
 }
 
-/// A web search item: its query, when the harness said it.
 pub(in crate::chat) fn search_item_header(query: &str) -> Header {
     Header::new(IconName::Globe, Verb("search_web")).argument(Argument::plain(one_line(query)))
 }
@@ -53,21 +42,17 @@ impl ToolView for Fetch<'_> {
             .filter(|prompt| !prompt.is_empty())
             .map(|prompt| {
                 let text = bounded_text(call.entry, "prompt", prompt, false, Bound::HEAD, ctx);
-                section(&crate::tr!("tools.prompt"), text, ctx.app()).into_any_element()
+                section(&tr!("tools.prompt"), text, ctx.app()).into_any_element()
             });
         let output = output_section(call, Bound::HEAD, ctx);
         super::body(prompt.into_iter().chain(output))
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(&mut items, "tools.copy_url", self.url);
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("tools.copy_url", self.url),
+            ("chat.copy_output", call.output.unwrap_or_default()),
+        ])
     }
 }
 
@@ -79,7 +64,7 @@ struct Search<'a> {
 impl ToolView for Search<'_> {
     fn header(&self, _call: &Call<'_>, _cwd: &Path) -> Header {
         let count = (!self.links.is_empty())
-            .then(|| Chip::Count(crate::tr!("tools.links", count = self.links.len()).into_owned()));
+            .then(|| Chip::Count(tr_s!("tools.links", count = self.links.len())));
         search_item_header(self.query).chip(count)
     }
 
@@ -103,54 +88,39 @@ impl ToolView for Search<'_> {
             } else {
                 link.title.clone()
             };
-            h_flex()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .w_full()
-                .min_w_0()
-                .gap_2()
-                .px_1()
-                .rounded(crate::material::radius_chip(cx))
-                .cursor_pointer()
-                .hover(move |row| row.bg(accent))
-                .text_secondary(false, cx)
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_color(theme.foreground.opacity(0.85))
-                        .child(crate::widgets::fade_text(title)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(220.))
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(host)),
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url))
-                .context_menu(move |menu, _, _| {
-                    menu.menu(
-                        crate::tr!("chat.open").into_owned(),
-                        Box::new(OpenUrl(menu_url.clone())),
-                    )
-                    .menu(
-                        crate::tr!("tools.copy_url").into_owned(),
-                        Box::new(CopyText(menu_url.clone())),
-                    )
-                })
-                .into_any_element()
+            kids!(
+                h_flex()
+                    .id(SharedString::from(selector.clone()))
+                    .dbg(selector)
+                    .full_min()
+                    .gap_2()
+                    .px_1()
+                    .rounded(crate::material::radius_chip(cx))
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(accent))
+                    .text_secondary(false, cx),
+                div()
+                    .clip_min()
+                    .text_color(theme.foreground.opacity(0.85))
+                    .child(fade_text(title)),
+                div()
+                    .flex_none()
+                    .max_w(px(220.))
+                    .overflow_hidden()
+                    .child(fade_text(host))
+            )
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .context_menu(move |menu, _, _| {
+                menu.menu(tr_s!("chat.open"), OpenUrl(menu_url.clone()))
+                    .menu(tr_s!("tools.copy_url"), CopyText(menu_url.clone()))
+            })
+            .into_any_element()
         });
         let list = v_flex()
-            .w_full()
-            .min_w_0()
-            .debug_selector({
-                let id = call.id().to_owned();
-                move || format!("tool-links-{id}")
-            })
+            .full_min()
+            .dbg(format!("tool-links-{}", call.id()))
             .children(rows)
             .into_any_element();
-        // The harness's own words around the links.
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())
@@ -159,13 +129,9 @@ impl ToolView for Search<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(&mut items, "tools.copy_query", self.query);
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("tools.copy_query", self.query),
+            ("chat.copy_output", call.output.unwrap_or_default()),
+        ])
     }
 }

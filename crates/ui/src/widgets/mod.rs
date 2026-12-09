@@ -1,4 +1,3 @@
-/// Shared callback shape for toggle-style widget events (`&bool` new state).
 pub(crate) type ToggleHandler = std::rc::Rc<dyn Fn(&bool, &mut gpui::Window, &mut gpui::App)>;
 
 pub mod breathing;
@@ -29,7 +28,7 @@ pub use breathing::BreathingDot;
 pub use button::{Button, ButtonVariant, ButtonVariants};
 pub use checkbox::Checkbox;
 pub use collapsible::{Chevron, Collapsible};
-pub use fade_text::{FadeText, fade_text};
+pub use fade_text::{FadeText, fade_box, fade_flex, fade_text};
 pub use input::{Input, Textarea};
 pub use kbd::Kbd;
 pub use popover::Popover;

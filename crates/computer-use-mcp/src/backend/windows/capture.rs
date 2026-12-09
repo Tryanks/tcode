@@ -22,15 +22,9 @@ pub(super) fn capture_window(root: &RootInfo) -> Result<Vec<u8>, BackendError> {
         return Err(capture_error("the root HWND is null"));
     }
     // SAFETY: The HWND is validated before use, and the capture resources own all GDI cleanup.
-    unsafe {
-        if !IsWindow(Some(hwnd)).as_bool() {
-            return Err(capture_error("the root HWND is no longer valid"));
-        }
-        capture_window_inner(hwnd)
+    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return Err(capture_error("the root HWND is no longer valid"));
     }
-}
-
-unsafe fn capture_window_inner(hwnd: HWND) -> Result<Vec<u8>, BackendError> {
     let mut rect = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut rect) }
         .map_err(|error| capture_error(format!("GetWindowRect failed: {error}")))?;
@@ -41,42 +35,48 @@ unsafe fn capture_window_inner(hwnd: HWND) -> Result<Vec<u8>, BackendError> {
             "the window has invalid capture dimensions {width}x{height}"
         )));
     }
-    let width_u32 = u32::try_from(width)
-        .map_err(|error| capture_error(format!("window width is out of range: {error}")))?;
-    let height_u32 = u32::try_from(height)
-        .map_err(|error| capture_error(format!("window height is out of range: {error}")))?;
-    let byte_len = usize::try_from(width_u32)
-        .ok()
-        .zip(usize::try_from(height_u32).ok())
-        .and_then(|(width, height)| width.checked_mul(height))
+    let byte_len = (width as usize)
+        .checked_mul(height as usize)
         .and_then(|pixels| pixels.checked_mul(4))
         .ok_or_else(|| capture_error("window capture buffer size overflowed"))?;
-
     let window_dc = unsafe { WindowDc::new(hwnd) }?;
     let memory_dc = unsafe { MemoryDc::new(window_dc.hdc) }?;
     let surface = unsafe { DibSurface::new(memory_dc.hdc, width, height) }?;
-
     if !unsafe { PrintWindow(hwnd, memory_dc.hdc, PRINT_WINDOW_FLAGS(2)) }.as_bool() {
         return Err(capture_error("PrintWindow returned FALSE"));
     }
-
-    // DIB sections are tightly packed at 32 bpp. PrintWindow commonly leaves alpha at zero, so
-    // normalize the BGRA pixels to opaque RGBA for a portable PNG.
     let bgra = unsafe { std::slice::from_raw_parts(surface.bits.cast::<u8>(), byte_len) };
-    let mut rgba = Vec::with_capacity(byte_len);
-    for pixel in bgra.as_chunks::<4>().0 {
-        rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], u8::MAX]);
-    }
+    let rgba: Vec<u8> = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], u8::MAX])
+        .collect();
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png)
         .write_image(
             &rgba,
-            width_u32,
-            height_u32,
+            width as u32,
+            height as u32,
             image::ExtendedColorType::Rgba8,
         )
         .map_err(|error| capture_error(format!("PrintWindow PNG encoding failed: {error}")))?;
     Ok(png)
+}
+
+pub(super) fn bitmap_info(width: i32, height: i32) -> BITMAPINFO {
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..BITMAPINFOHEADER::default()
+        },
+        ..BITMAPINFO::default()
+    }
 }
 
 struct WindowDc {
@@ -135,18 +135,7 @@ struct DibSurface {
 
 impl DibSurface {
     unsafe fn new(hdc: HDC, width: i32, height: i32) -> Result<Self, BackendError> {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: u32::try_from(std::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or_default(),
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..BITMAPINFOHEADER::default()
-            },
-            ..BITMAPINFO::default()
-        };
+        let info = bitmap_info(width, height);
         let mut bits = std::ptr::null_mut();
         let bitmap =
             unsafe { CreateDIBSection(Some(hdc), &info, DIB_RGB_COLORS, &mut bits, None, 0) }

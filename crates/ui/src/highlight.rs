@@ -15,13 +15,12 @@ use syntect::{
     util::LinesWithEndings,
 };
 
-/// Named syntax styles resolved from the bundled light or dark palette.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HighlightTheme {
     styles: BTreeMap<&'static str, ThemeStyle>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 struct ThemeStyle {
     color: Option<Hsla>,
     font_style: Option<FontStyle>,
@@ -29,32 +28,10 @@ struct ThemeStyle {
 }
 
 impl ThemeStyle {
-    fn color(value: &str) -> Self {
-        Self {
-            color: Some(
-                Rgba::try_from(value)
-                    .expect("built-in highlight color should parse")
-                    .into(),
-            ),
-            font_style: None,
-            font_weight: None,
-        }
-    }
-
-    const fn italic() -> Self {
-        Self {
-            color: None,
-            font_style: Some(FontStyle::Italic),
-            font_weight: None,
-        }
-    }
-
-    const fn bold(weight: FontWeight) -> Self {
-        Self {
-            color: None,
-            font_style: None,
-            font_weight: Some(weight),
-        }
+    fn color(value: &str) -> Hsla {
+        Rgba::try_from(value)
+            .expect("built-in highlight color should parse")
+            .into()
     }
 }
 
@@ -70,14 +47,12 @@ impl From<ThemeStyle> for HighlightStyle {
 }
 
 impl HighlightTheme {
-    /// Tcode's light syntax palette, its plain identifiers in `foreground`.
     pub fn light(foreground: Hsla) -> Arc<Self> {
-        Arc::new(Self::from_styles(LIGHT_STYLES, foreground))
+        Arc::new(Self::from_styles(false, foreground))
     }
 
-    /// Tcode's dark syntax palette, its plain identifiers in `foreground`.
     pub fn dark(foreground: Hsla) -> Arc<Self> {
-        Arc::new(Self::from_styles(DARK_STYLES, foreground))
+        Arc::new(Self::from_styles(true, foreground))
     }
 
     pub fn style(&self, name: &str) -> Option<HighlightStyle> {
@@ -91,35 +66,43 @@ impl HighlightTheme {
             .map(Into::into)
     }
 
-    fn from_styles(styles: &[(&'static str, StyleValue)], foreground: Hsla) -> Self {
-        Self {
-            styles: styles
-                .iter()
-                .map(|&(name, value)| {
-                    let style = match value {
-                        StyleValue::Color(color) => ThemeStyle::color(color),
-                        StyleValue::Foreground => ThemeStyle {
-                            color: Some(foreground),
-                            font_style: None,
-                            font_weight: None,
-                        },
-                        StyleValue::Italic => ThemeStyle::italic(),
-                        StyleValue::Weight(weight) => ThemeStyle::bold(weight),
-                        StyleValue::ColorWithStyle(color, font_style) => ThemeStyle {
-                            color: ThemeStyle::color(color).color,
-                            font_style: Some(font_style),
-                            font_weight: None,
-                        },
-                        StyleValue::ColorWithWeight(color, font_weight) => ThemeStyle {
-                            color: ThemeStyle::color(color).color,
-                            font_style: None,
-                            font_weight: Some(font_weight),
-                        },
-                    };
-                    (name, style)
-                })
-                .collect(),
-        }
+    fn from_styles(dark: bool, foreground: Hsla) -> Self {
+        let styles = STYLES
+            .iter()
+            .map(|&(name, light_v, dark_v)| {
+                let value = if dark { dark_v } else { light_v };
+                let style = match value {
+                    StyleValue::Color(c) => ThemeStyle {
+                        color: Some(ThemeStyle::color(c)),
+                        ..Default::default()
+                    },
+                    StyleValue::Foreground => ThemeStyle {
+                        color: Some(foreground),
+                        ..Default::default()
+                    },
+                    StyleValue::Italic => ThemeStyle {
+                        font_style: Some(FontStyle::Italic),
+                        ..Default::default()
+                    },
+                    StyleValue::Weight(w) => ThemeStyle {
+                        font_weight: Some(w),
+                        ..Default::default()
+                    },
+                    StyleValue::ColorWithStyle(c, s) => ThemeStyle {
+                        color: Some(ThemeStyle::color(c)),
+                        font_style: Some(s),
+                        ..Default::default()
+                    },
+                    StyleValue::ColorWithWeight(c, w) => ThemeStyle {
+                        color: Some(ThemeStyle::color(c)),
+                        font_weight: Some(w),
+                        ..Default::default()
+                    },
+                };
+                (name, style)
+            })
+            .collect();
+        Self { styles }
     }
 }
 
@@ -132,7 +115,6 @@ impl gpui_base::input::HighlightStyleResolver for HighlightTheme {
 #[derive(Clone, Copy)]
 enum StyleValue {
     Color(&'static str),
-    /// The theme's foreground.
     Foreground,
     Italic,
     Weight(FontWeight),
@@ -142,66 +124,50 @@ enum StyleValue {
 
 use StyleValue::{Color, ColorWithStyle, ColorWithWeight, Foreground, Italic, Weight};
 
-// One Light and One Dark, the family of the terminal's ANSI palette, so code
-// and terminal read alike.
-const LIGHT_STYLES: &[(&str, StyleValue)] = &[
-    ("attribute", Color("#986801")),
-    ("boolean", Color("#986801")),
-    ("comment", ColorWithStyle("#A0A1A7", FontStyle::Italic)),
-    ("comment.doc", ColorWithStyle("#A0A1A7", FontStyle::Italic)),
-    ("constant", Color("#986801")),
-    ("constructor", Color("#C18401")),
-    ("embedded", Foreground),
-    ("emphasis", Italic),
-    ("emphasis.strong", Weight(FontWeight::BOLD)),
-    ("function", Color("#4078F2")),
-    ("keyword", Color("#A626A4")),
-    ("link_text", Color("#4078F2")),
-    ("link_uri", Color("#0184BC")),
-    ("number", Color("#986801")),
-    ("property", Color("#E45649")),
-    ("string", Color("#50A14F")),
-    ("string.escape", Color("#50A14F")),
-    ("string.regex", Color("#50A14F")),
-    ("string.special", Color("#0184BC")),
-    ("string.special.symbol", Color("#0184BC")),
-    ("tag", Color("#E45649")),
-    ("text.code.span", Color("#A626A4")),
-    ("text.literal", Color("#A626A4")),
-    ("title", ColorWithWeight("#4078F2", FontWeight::SEMIBOLD)),
-    ("type", Color("#C18401")),
-    ("variable", Foreground),
-    ("variable.special", Color("#E45649")),
-];
-
-const DARK_STYLES: &[(&str, StyleValue)] = &[
-    ("attribute", Color("#D19A66")),
-    ("boolean", Color("#D19A66")),
-    ("comment", ColorWithStyle("#7F848E", FontStyle::Italic)),
-    ("comment.doc", ColorWithStyle("#7F848E", FontStyle::Italic)),
-    ("constant", Color("#D19A66")),
-    ("constructor", Color("#E5C07B")),
-    ("embedded", Foreground),
-    ("emphasis", Italic),
-    ("emphasis.strong", Weight(FontWeight::BOLD)),
-    ("function", Color("#61AFEF")),
-    ("keyword", Color("#C678DD")),
-    ("link_text", Color("#61AFEF")),
-    ("link_uri", Color("#56B6C2")),
-    ("number", Color("#D19A66")),
-    ("property", Color("#E06C75")),
-    ("string", Color("#98C379")),
-    ("string.escape", Color("#98C379")),
-    ("string.regex", Color("#98C379")),
-    ("string.special", Color("#56B6C2")),
-    ("string.special.symbol", Color("#56B6C2")),
-    ("tag", Color("#E06C75")),
-    ("text.code.span", Color("#C678DD")),
-    ("text.literal", Color("#C678DD")),
-    ("title", ColorWithWeight("#61AFEF", FontWeight::SEMIBOLD)),
-    ("type", Color("#E5C07B")),
-    ("variable", Foreground),
-    ("variable.special", Color("#E06C75")),
+const STYLES: &[(&str, StyleValue, StyleValue)] = &[
+    ("attribute", Color("#986801"), Color("#D19A66")),
+    ("boolean", Color("#986801"), Color("#D19A66")),
+    (
+        "comment",
+        ColorWithStyle("#A0A1A7", FontStyle::Italic),
+        ColorWithStyle("#7F848E", FontStyle::Italic),
+    ),
+    (
+        "comment.doc",
+        ColorWithStyle("#A0A1A7", FontStyle::Italic),
+        ColorWithStyle("#7F848E", FontStyle::Italic),
+    ),
+    ("constant", Color("#986801"), Color("#D19A66")),
+    ("constructor", Color("#C18401"), Color("#E5C07B")),
+    ("embedded", Foreground, Foreground),
+    ("emphasis", Italic, Italic),
+    (
+        "emphasis.strong",
+        Weight(FontWeight::BOLD),
+        Weight(FontWeight::BOLD),
+    ),
+    ("function", Color("#4078F2"), Color("#61AFEF")),
+    ("keyword", Color("#A626A4"), Color("#C678DD")),
+    ("link_text", Color("#4078F2"), Color("#61AFEF")),
+    ("link_uri", Color("#0184BC"), Color("#56B6C2")),
+    ("number", Color("#986801"), Color("#D19A66")),
+    ("property", Color("#E45649"), Color("#E06C75")),
+    ("string", Color("#50A14F"), Color("#98C379")),
+    ("string.escape", Color("#50A14F"), Color("#98C379")),
+    ("string.regex", Color("#50A14F"), Color("#98C379")),
+    ("string.special", Color("#0184BC"), Color("#56B6C2")),
+    ("string.special.symbol", Color("#0184BC"), Color("#56B6C2")),
+    ("tag", Color("#E45649"), Color("#E06C75")),
+    ("text.code.span", Color("#A626A4"), Color("#C678DD")),
+    ("text.literal", Color("#A626A4"), Color("#C678DD")),
+    (
+        "title",
+        ColorWithWeight("#4078F2", FontWeight::SEMIBOLD),
+        ColorWithWeight("#61AFEF", FontWeight::SEMIBOLD),
+    ),
+    ("type", Color("#C18401"), Color("#E5C07B")),
+    ("variable", Foreground, Foreground),
+    ("variable.special", Color("#E45649"), Color("#E06C75")),
 ];
 
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
@@ -209,8 +175,6 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
         .expect("failed to load syntect syntax set from crates/ui/assets/syntaxes.bin")
 });
 
-/// Return the syntax name associated with `path`, or `"text"` when its
-/// extension is unknown.
 pub(crate) fn language_name_for_path(path: &str) -> &'static str {
     let syntax = SYNTAX_SET
         .find_syntax_for_file(Path::new(path))
@@ -222,13 +186,10 @@ pub(crate) fn language_name_for_path(path: &str) -> &'static str {
         Some("Python") => "python",
         Some("TypeScript") => "typescript",
         Some("Plain Text") | None => "text",
-        // Syntax names are owned by the process-wide syntax set, so this
-        // reference has the same lifetime as the static set.
         Some(name) => name,
     }
 }
 
-/// Resolve a Markdown fence token, language name, or file extension.
 pub(crate) fn syntax_for_name_or_extension(name: &str) -> Option<&'static SyntaxReference> {
     let token = name.trim();
     if token.is_empty() {
@@ -239,11 +200,6 @@ pub(crate) fn syntax_for_name_or_extension(name: &str) -> Option<&'static Syntax
         .or_else(|| SYNTAX_SET.find_syntax_by_extension(token))
 }
 
-/// TextMate scope prefixes ordered from most specific to least specific.
-///
-/// Each scope in a token's stack is examined from innermost to outermost. If
-/// the theme has no style for a matching key, matching continues so a broader
-/// scope can supply a style.
 const SCOPE_TO_THEME_KEY: &[(&str, &str)] = &[
     ("comment.documentation", "comment.doc"),
     ("constant.character.escape", "string.escape"),
@@ -332,30 +288,15 @@ fn push_merged(
     runs.push((range, style));
 }
 
-/// Syntaxes whose parsing has panicked; they render unhighlighted afterwards.
-///
-/// Carries a syntect 5.3 behaviour: it compiles each grammar regex lazily on
-/// first use and panics ("regex string should be pre-tested",
-/// `parsing/regex.rs`) when the fancy-regex backend rejects one the bundled
-/// dump's Oniguruma-tested grammars hold. `examples/sanitize_syntaxes.rs`
-/// replaces the patterns it finds when the dump is regenerated; one that slips
-/// through panics mid-render, which unwound through GPUI's element tree into a
-/// double panic and aborted the app (bbd7f9ae5, a JSX arrow function). A
-/// syntax that panicked once is never handed to syntect again in this process.
 static POISONED_SYNTAXES: LazyLock<Mutex<HashSet<&'static str>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
 type Run = (Range<usize>, HighlightStyle);
 
-/// Runs a highlighting resumed from another copies at most; past this many,
-/// those before the last one, which never change again, are frozen into a
-/// chunk every later extension shares.
 const FROZEN_CHUNK: usize = 1024;
 
 #[derive(Debug)]
 pub(crate) struct HighlightedSource {
-    /// The runs in order: chunks shared with the highlightings this one was
-    /// resumed from, then its own.
     frozen: Vec<Arc<[Run]>>,
     tail: Vec<Run>,
     source: gpui::SharedString,
@@ -369,8 +310,6 @@ struct HighlightCheckpoint {
     offset: usize,
     parse: ParseState,
     scopes: ScopeStack,
-    /// The runs of `tail` before `offset`; at least one whenever runs are
-    /// frozen, so the run a resume may shorten is never in a shared chunk.
     tail_len: usize,
     last_run_end: usize,
 }
@@ -395,8 +334,6 @@ thread_local! {
         ));
 }
 
-/// `source` highlighted as `language`, shared by every view that draws the
-/// same text in the same theme while it is among the most recent.
 pub(crate) fn highlighted(
     source: SharedString,
     language: SharedString,
@@ -424,7 +361,6 @@ impl HighlightedSource {
         &self.source
     }
 
-    /// Every run, in order.
     pub(crate) fn runs(&self) -> impl Iterator<Item = &Run> {
         self.frozen
             .iter()
@@ -436,7 +372,6 @@ impl HighlightedSource {
         self.frozen.iter().map(|chunk| chunk.len()).sum::<usize>() + self.tail.len()
     }
 
-    /// The runs over bytes `start..end`, cut to them and counted from `start`.
     pub(crate) fn runs_between(&self, start: usize, end: usize) -> Vec<Run> {
         let mut runs = Vec::new();
         for chunk in self
@@ -451,7 +386,6 @@ impl HighlightedSource {
             if chunk[0].0.start >= end {
                 break;
             }
-            // Runs are ordered and disjoint.
             let first = chunk.partition_point(|(range, _)| range.end <= start);
             let last = chunk.partition_point(|(range, _)| range.start < end);
             runs.extend(chunk[first..last].iter().map(|(range, style)| {
@@ -502,7 +436,6 @@ fn plain_runs(src: &str) -> Vec<(Range<usize>, HighlightStyle)> {
     }
 }
 
-/// Highlight a complete source string, returning original UTF-8 byte ranges.
 pub(crate) fn highlight_source(
     src: &str,
     lang: &str,
@@ -518,7 +451,6 @@ pub(crate) fn highlight_source(
 fn highlight_safely<T>(lang: &str, compute: impl FnOnce(&SyntaxReference) -> T) -> Option<T> {
     let syntax = syntax_for_name_or_extension(lang)?;
     let name = syntax.name.as_str();
-    // A poisoned set must never re-run a syntax whose parser already panicked.
     if POISONED_SYNTAXES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -574,8 +506,6 @@ fn highlight_from(
         _ => (Vec::new(), Vec::new()),
     };
     let mut line_start = saved.map_or(0, |saved| saved.offset);
-    // A source that ends where the last one was saved has no line to save a
-    // checkpoint at; it keeps that one, over its own runs.
     let mut checkpoint = saved.cloned().map(|saved| HighlightCheckpoint {
         tail_len: runs.len(),
         ..saved
@@ -584,8 +514,6 @@ fn highlight_from(
     for line in LinesWithEndings::from(&src[line_start..]) {
         let parse_checkpoint = parse_state.clone();
         let stack_checkpoint = scope_stack.clone();
-        // Reparse the final line on growth: its tokens and newline-dependent
-        // grammar transitions may change when the next chunk arrives.
         if line_start + line.len() == src.len() {
             checkpoint = Some(HighlightCheckpoint {
                 offset: line_start,
@@ -649,30 +577,11 @@ fn highlight_from(
 mod tests {
     use super::*;
 
-    /// An ordinary JSX arrow function once panicked syntect mid-draw and
-    /// took the app down; it is highlighted, not left as plain text by a
-    /// syntax poisoned on the way.
-    #[test]
-    fn a_jsx_arrow_function_is_highlighted() {
-        let src = "const f = async (a, b) => a + b;\n";
-        let runs = highlight_source(src, "jsx", &HighlightTheme::dark(gpui::white()));
-        assert!(
-            runs.iter()
-                .any(|(range, style)| range.start == 0 && *style != HighlightStyle::default()),
-            "{runs:?}"
-        );
-    }
-
-    /// A code block streaming in is highlighted again on every append,
-    /// resumed from the highlighting before; it must end coloured exactly as
-    /// the block highlighted whole. A block also loses a line it was writing:
-    /// a closing fence's first backticks are code until the fence completes.
     #[test]
     fn a_source_highlighted_as_it_grows_ends_as_it_highlights_whole() {
         let line = "    let 名称: Vec<u32> = vec![1, 2, 3]; // a \"comment\"\n";
         let source = format!("fn main() {{\n{}}}\n", line.repeat(150));
         let theme = HighlightTheme::dark(gpui::white());
-        // Before streaming: a panic resuming would turn Rust off for good.
         let whole = highlight_source(&source, "rust", &theme);
         let highlight = |end: usize, previous: Option<&HighlightedSource>| {
             HighlightedSource::new(

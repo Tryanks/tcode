@@ -4,7 +4,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub const NOT_FOUND: usize = isize::MAX as usize;
 
-/// UIKit's NSRange uses UTF-16 code units and NSNotFound for an absent range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct TextRange {
@@ -33,9 +32,12 @@ impl From<Option<Range<usize>>> for TextRange {
     }
 }
 
-/// Read a UTF-16 range without rounding offsets inside surrogate pairs.
-pub fn utf16_slice(text: &str, range: Range<usize>) -> Option<&str> {
-    fn byte_offset(text: &str, target: usize) -> Option<usize> {
+pub fn read_text(handler: &mut PlatformInputHandler, range: Range<usize>) -> Option<String> {
+    let mut adjusted = None;
+    let text = handler.text_for_range(range.clone(), &mut adjusted)?;
+    let origin = adjusted.map_or(range.start, |adjusted| adjusted.start);
+    let byte_offset = |target: usize| {
+        let target = target.checked_sub(origin)?;
         let mut offset = 0;
         for (index, ch) in text.char_indices() {
             if offset == target {
@@ -44,25 +46,11 @@ pub fn utf16_slice(text: &str, range: Range<usize>) -> Option<&str> {
             offset += ch.len_utf16();
         }
         (offset == target).then_some(text.len())
-    }
-    text.get(byte_offset(text, range.start)?..byte_offset(text, range.end)?)
+    };
+    text.get(byte_offset(range.start)?..byte_offset(range.end)?)
+        .map(str::to_owned)
 }
 
-pub fn read_text(handler: &mut PlatformInputHandler, range: Range<usize>) -> Option<String> {
-    let mut adjusted = None;
-    let text = handler.text_for_range(range.clone(), &mut adjusted)?;
-    let adjusted = adjusted.unwrap_or(range.clone());
-    let start = range.start.checked_sub(adjusted.start)?;
-    let end = range.end.checked_sub(adjusted.start)?;
-    utf16_slice(&text, start..end).map(str::to_owned)
-}
-
-/// The caret offset nearest `target`, walking one grapheme at a time from the
-/// caret at `from`.
-///
-/// gpui-base's `character_index_for_point` finds no index past a line's last
-/// glyph. Caret bounds are right for every visible offset, so the walk follows
-/// those.
 pub fn caret_toward(
     handler: &mut PlatformInputHandler,
     from: usize,
@@ -182,18 +170,15 @@ mod tests {
         });
         cx.simulate_input("!");
         assert_eq!(input.read_with(cx, |input, _| input.value()), "你好世界!");
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        let undo = if cfg!(target_os = "macos") {
             "cmd-z"
         } else {
             "ctrl-z"
-        });
-        assert_eq!(input.read_with(cx, |input, _| input.value()), "你好世界");
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-z"
-        } else {
-            "ctrl-z"
-        });
-        assert_eq!(input.read_with(cx, |input, _| input.value()), "你好");
+        };
+        for expected in ["你好世界", "你好"] {
+            cx.simulate_keystrokes(undo);
+            assert_eq!(input.read_with(cx, |input, _| input.value()), expected);
+        }
     }
 
     #[gpui::test]

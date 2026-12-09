@@ -11,15 +11,7 @@ use tcode_protocol::{Command, Principal};
 
 const UNSETTLE_NOTE: &str = "override becomes active; nothing is restored";
 
-#[derive(Serialize)]
-struct UpdateThreadsAnswer {
-    dry_run: bool,
-    results: Vec<BatchResult>,
-}
-
 impl AppState {
-    /// An `expect.max_position` is checked against the store's log end, which is only known
-    /// once every queued write has committed; such a batch answers after that read.
     pub(super) fn op_update_threads(
         &mut self,
         caller: &Caller,
@@ -45,20 +37,17 @@ impl AppState {
         let host_cx = cx.clone();
         let caller = caller.clone();
         Answer::Later(cx.spawn_background(async move {
-            let ends = match flush.recv().await {
-                Ok(Ok(())) => host_cx
+            let ends = match crate::host::await_barrier(flush, "channel closed").await {
+                Ok(()) => host_cx
                     .unblock(move || {
                         positioned
                             .into_iter()
-                            .map(|id| {
-                                let end = store.snapshot_log(&id)?.end;
-                                Ok((id, end))
-                            })
+                            .map(|id| Ok((id.clone(), store.snapshot_log(&id)?.end)))
                             .collect::<std::io::Result<HashMap<_, _>>>()
                     })
                     .await
                     .map_err(|error| error.to_string()),
-                error => Err(format!("store write barrier failed: {error:?}")),
+                Err(error) => Err(format!("store write barrier failed: {error}")),
             };
             finish_on_host(host_cx, move |state, cx| {
                 ends.map_err(|error| format!("could not read the threads' logs: {error}"))
@@ -76,13 +65,12 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let dry_run = params.dry_run.unwrap_or(false);
-        let results = params
+        let results: Vec<_> = params
             .changes
             .into_iter()
             .map(|change| self.update_thread(caller, change, dry_run, log_ends, cx))
             .collect();
-        serde_json::to_value(UpdateThreadsAnswer { dry_run, results })
-            .map_err(|error| error.to_string())
+        Ok(serde_json::json!({ "dry_run": dry_run, "results": results }))
     }
 
     fn update_thread(
@@ -113,8 +101,6 @@ impl AppState {
             Ok(command) => command,
             Err(reason) => return skipped(reason),
         };
-        // An archive takes the thread's descendants with it, and stops their providers: the
-        // one making this call among them.
         if matches!(change.op, ThreadOp::Archive)
             && descendant_session_ids(&self.sessions, &target).contains(&caller.thread_id)
         {
@@ -174,7 +160,6 @@ impl AppState {
             .is_none_or(|state| state.eq_ignore_ascii_case(thread_state(meta)))
     }
 
-    /// The pipe command an op is, or why it would change nothing.
     fn thread_command(&self, meta: &SessionMeta, op: &ThreadOp) -> Result<Command, String> {
         let session_id = meta.id.clone();
         let archived = meta.archived_at.is_some();
@@ -242,7 +227,6 @@ impl AppState {
         })
     }
 
-    /// Perform a validated op through the method the pipe calls; a settle reports what it did.
     fn apply_thread_op(
         &mut self,
         meta: &SessionMeta,
@@ -413,9 +397,6 @@ impl AppState {
         }))
     }
 
-    /// Settle a thread whose self-settle grant is met: `end_of_turn` once `turn_ended`, a pull
-    /// request condition once its pull request is in that state and no turn runs. A human
-    /// message waiting in the queue withdraws the grant instead.
     pub(in crate::app) fn settle_self_if_due(
         &mut self,
         id: &str,
@@ -467,7 +448,6 @@ impl AppState {
         );
     }
 
-    /// A thread already on Follow-up keeps the time it was added.
     pub fn set_follow_up(
         &mut self,
         session_id: &str,
@@ -504,29 +484,20 @@ impl AppState {
         self.change_meta(session_id, cx, |meta| meta.self_settle = None);
     }
 
-    /// Apply `change` to a stored thread's meta and persist it when it changed anything;
-    /// persisting re-evaluates the thread's settlement.
     pub(in crate::app) fn change_meta(
         &mut self,
         session_id: &str,
         cx: &mut HostCx,
         change: impl FnOnce(&mut SessionMeta),
     ) {
-        let Some(before) = self.find_meta(session_id) else {
-            return;
-        };
-        let mut meta = before.clone();
-        change(&mut meta);
-        if meta == before {
-            return;
-        }
-        meta.updated_at = cx.clock().unix_secs();
-        self.store_meta(meta, cx);
+        self.mutate_meta(session_id, false, true, cx, |meta| {
+            let before = meta.clone();
+            change(meta);
+            *meta != before
+        });
     }
 }
 
-/// The context the host settles a thread in under its own grant: the host's authority and
-/// the agent's authorship, whichever request or event brought the moment.
 fn agent_cx(cx: &HostCx) -> HostCx {
     let mut cx = cx.clone();
     cx.principal = Principal::Full;
@@ -601,8 +572,6 @@ fn describe_settle(effects: SettleEffects) -> Vec<String> {
     described
 }
 
-/// The state of the thread's pull request at `url`: `None` when none is linked there,
-/// `Some(None)` when it has not been read yet.
 fn pull_request_state(meta: &SessionMeta, url: &str) -> Option<Option<PullRequestState>> {
     let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
     meta.pull_requests

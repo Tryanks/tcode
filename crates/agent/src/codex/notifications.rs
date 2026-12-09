@@ -13,21 +13,16 @@ impl Actor {
             self.on_server_request_resolved(params).await;
             return;
         }
-        let thread_id = params.get("threadId").and_then(Value::as_str);
+        let thread_id = params.str_at("threadId");
         let is_child = thread_id.is_some_and(|id| id != self.thread_id);
         if let Some(activity) = find_subagent_activity(params) {
             self.handle_subagent_activity(activity).await;
             return;
         }
         if is_child {
-            // Child snapshots belong in the subagent mirror. Keep their lifecycle,
-            // deltas and usage out of the parent turn and its item cache.
             if matches!(method, "item/started" | "item/updated" | "item/completed")
                 && let Some(value) = params.get("item")
-                && !matches!(
-                    value.get("type").and_then(Value::as_str),
-                    Some("contextCompaction")
-                )
+                && !matches!(value.str_at("type"), Some("contextCompaction"))
                 && let Some(mut item) = lifecycle_item(method, value)
             {
                 self.capture_read_image(&mut item).await;
@@ -37,12 +32,7 @@ impl Actor {
                     .entry(thread_id.to_owned())
                     .or_insert_with(|| format!("codex-subagent:{thread_id}"));
                 item.parent_item_id = Some(parent_id.clone());
-                let event = match method {
-                    "item/started" => AgentEvent::ItemStarted(item),
-                    "item/updated" => AgentEvent::ItemUpdated(item),
-                    _ => AgentEvent::ItemCompleted(item),
-                };
-                self.events.emit(event).await;
+                self.events.emit(item_lifecycle_event(method, item)).await;
             }
             return;
         }
@@ -65,7 +55,7 @@ impl Actor {
                 }
             }
             "turn/started" => {
-                if let Some(id) = params.pointer("/turn/id").and_then(Value::as_str) {
+                if let Some(id) = params.str_ptr("/turn/id") {
                     if std::mem::take(&mut self.continuing) {
                         self.continuations.insert(id.to_owned());
                     }
@@ -87,25 +77,16 @@ impl Actor {
                 self.background_terminal_read =
                     Some(self.clock.now() + BACKGROUND_TERMINAL_TURN_END_READ);
                 let turn = params.get("turn").unwrap_or(&Value::Null);
-                let id = turn
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let status = match turn.get("status").and_then(Value::as_str) {
+                let id = turn.str_at("id").unwrap_or_default().to_owned();
+                let status = match turn.str_at("status") {
                     Some("interrupted") => TurnStatus::Interrupted,
                     Some("failed") => TurnStatus::Failed,
                     _ => TurnStatus::Completed,
                 };
                 if status == TurnStatus::Failed
                     && !self.interrupted
-                    && turn
-                        .pointer("/error/codexErrorInfo")
-                        .and_then(Value::as_str)
-                        == Some("serverOverloaded")
+                    && turn.str_ptr("/error/codexErrorInfo") == Some("serverOverloaded")
                 {
-                    // Only Retry, with no countdown: ChatGPT.app 26.1103 continues on
-                    // its own only for an app-server older than 0.162.0-alpha.18.
                     self.retry = Some(crate::TurnRetry {
                         turn_id: id.clone(),
                         retry_at: None,
@@ -119,9 +100,6 @@ impl Actor {
                     self.clear_retry().await;
                 }
                 self.active_turn = None;
-                // An async question is answered by steering the turn that
-                // asked it, so it ends with that turn: its card goes, and
-                // nothing is sent to Codex, which waited on no answer.
                 if let Some((request_id, _)) = self.async_questions.take() {
                     self.events
                         .emit(AgentEvent::UserInputResolved {
@@ -131,8 +109,6 @@ impl Actor {
                         .await;
                 }
                 if status == TurnStatus::Completed {
-                    // The turn ended without waiting on a subagent still at
-                    // work: it goes on in the background.
                     let running: Vec<String> = self
                         .subagents
                         .keys()
@@ -157,7 +133,7 @@ impl Actor {
                 }
                 let mut usage = self.usage_by_turn.remove(&id);
                 if let Some(usage) = usage.as_mut() {
-                    usage.duration_ms = turn.get("durationMs").and_then(Value::as_u64);
+                    usage.duration_ms = turn.u64_at("durationMs");
                 }
                 let checkpoint =
                     (!id.is_empty() && !self.continuations.remove(&id)).then(|| id.clone());
@@ -168,8 +144,6 @@ impl Actor {
                         usage,
                     })
                     .await;
-                // A finished turn's prompt is a point `thread/revert` can go
-                // back to; a steer inside it is not.
                 if let Some(turn_id) = checkpoint {
                     self.events
                         .emit(AgentEvent::TurnCheckpoint {
@@ -181,21 +155,13 @@ impl Actor {
             }
             "turn/diff/updated" => {
                 let turn_id = notification_turn_id(params, &self.active_turn).unwrap_or_default();
-                let diff = params
-                    .get("diff")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let diff = params.str_at("diff").unwrap_or_default();
                 let read = file_changes_from_unified_diff(diff);
-                // What Tcode could not read as a file's section reaches the
-                // user as Codex wrote it, and the snapshot no longer claims
-                // to be the turn's whole change.
                 for unread in &read.unread {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: format!(
-                                "Codex sent part of the turn's diff that names no file:\n{unread}"
-                            ),
-                        })
+                        .warn(format!(
+                            "Codex sent part of the turn's diff that names no file:\n{unread}"
+                        ))
                         .await;
                 }
                 self.events
@@ -212,10 +178,7 @@ impl Actor {
             }
             "item/started" | "item/updated" | "item/completed" => {
                 let item_value = params.get("item");
-                match item_value
-                    .and_then(|item| item.get("type"))
-                    .and_then(Value::as_str)
-                {
+                match item_value.and_then(|item| item.str_at("type")) {
                     Some("userMessage") => {
                         if let Some(item) = item_value {
                             self.accept_echoed_steer(item).await;
@@ -242,11 +205,6 @@ impl Actor {
                 }
                 if let Some(mut item) = item_value.and_then(|value| lifecycle_item(method, value)) {
                     self.capture_read_image(&mut item).await;
-                    // A command the user stopped ends as Codex reports a
-                    // killed process: failed, with exit code -1, its
-                    // `unwrap_or(-1)` for a process that left no code
-                    // (`core/src/unified_exec/async_watcher.rs`). It was
-                    // stopped, not failed, and it gave no code.
                     if method == "item/completed"
                         && self.stopped_commands.remove(&item.id)
                         && let ItemContent::CommandExecution {
@@ -259,7 +217,6 @@ impl Actor {
                             *exit_code = None;
                         }
                     }
-                    // Codex's item never carries what was typed into it.
                     if let ItemContent::CommandExecution { input, .. } = &mut item.content
                         && let Some(ItemContent::CommandExecution { input: typed, .. }) =
                             self.items.get(&item.id).map(|known| &known.content)
@@ -290,12 +247,7 @@ impl Actor {
                         };
                     }
                     self.items.insert(item.id.clone(), item.clone());
-                    let event = match method {
-                        "item/started" => AgentEvent::ItemStarted(item),
-                        "item/updated" => AgentEvent::ItemUpdated(item),
-                        _ => AgentEvent::ItemCompleted(item),
-                    };
-                    self.events.emit(event).await;
+                    self.events.emit(item_lifecycle_event(method, item)).await;
                 }
                 if method == "item/completed"
                     && let Some(item) = item_value
@@ -306,14 +258,12 @@ impl Actor {
             "turn/plan/updated" => {
                 let turn_id = notification_turn_id(params, &self.active_turn);
                 let explanation = params
-                    .get("explanation")
-                    .and_then(Value::as_str)
+                    .str_at("explanation")
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 let steps = params
-                    .get("plan")
-                    .and_then(Value::as_array)
+                    .array_at("plan")
                     .map(|steps| steps.iter().filter_map(map_plan_step).collect())
                     .unwrap_or_default();
                 self.events
@@ -338,7 +288,7 @@ impl Actor {
             }
             "thread/tokenUsage/updated" => {
                 if let Some(usage) = map_usage(params.get("tokenUsage").unwrap_or(&Value::Null)) {
-                    if let Some(turn_id) = params.get("turnId").and_then(Value::as_str) {
+                    if let Some(turn_id) = params.str_at("turnId") {
                         self.usage_by_turn.insert(turn_id.into(), usage);
                     }
                     self.events.emit(AgentEvent::TokenUsage(usage)).await;
@@ -350,17 +300,10 @@ impl Actor {
                 }
             }
             "error" => {
-                // No message field → show the raw notification: a summary like
-                // "unknown error" leaves nothing to diagnose with.
                 let message = params
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .str_ptr_owned("/error/message")
                     .unwrap_or_else(|| format!("Codex reported an error: {params}"));
-                let retried = params
-                    .get("willRetry")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                let retried = params.bool_at("willRetry").unwrap_or(false);
                 self.events
                     .emit(if retried {
                         AgentEvent::RequestRetry { message }
@@ -372,42 +315,27 @@ impl Actor {
                     })
                     .await;
             }
-            // The auto-reviewer's account of a review, which
-            // `item/autoApprovalReview/*` already draws as an item.
             "guardianWarning" => {}
             "warning" => {
-                if let Some(message) = params.get("message").and_then(Value::as_str)
+                if let Some(message) = params.str_at("message")
                     && !self.config_warnings.contains(message)
                 {
-                    self.events
-                        .emit(AgentEvent::Warning {
-                            message: message.into(),
-                        })
-                        .await;
+                    self.warn(message).await;
                 }
             }
             "configWarning" | "deprecationNotice" => {
-                if let Some(summary) = params.get("summary").and_then(Value::as_str) {
+                if let Some(summary) = params.str_at("summary") {
                     if method == "configWarning" {
                         self.config_warnings.insert(summary.to_owned());
                     }
-                    self.events
-                        .emit(AgentEvent::Warning {
-                            message: notice_text(summary, params),
-                        })
-                        .await;
+                    self.warn(notice_text(summary, params)).await;
                 }
             }
-            // A server's other states have no place in the canonical stream.
             "mcpServer/startupStatus/updated" => {
-                if params.get("status").and_then(Value::as_str) == Some("failed")
-                    && let Some(error) = params.get("error").and_then(Value::as_str)
+                if params.str_at("status") == Some("failed")
+                    && let Some(error) = params.str_at("error")
                 {
-                    self.events
-                        .emit(AgentEvent::Warning {
-                            message: error.into(),
-                        })
-                        .await;
+                    self.warn(error).await;
                 }
             }
             "thread/goal/updated" => {
@@ -422,16 +350,23 @@ impl Actor {
                     .emit(AgentEvent::GoalUpdated { goal: None })
                     .await;
             }
-            // The `thread/revert` response settles the rewind.
             "thread/reverted" => {}
             "thread/closed" => {
-                self.events
-                    .emit(AgentEvent::Warning {
-                        message: "Codex thread was closed by the server".into(),
-                    })
-                    .await;
+                self.warn("Codex thread was closed by the server").await;
             }
             _ => log::trace!("ignored Codex notification {method}: {params}"),
         }
+    }
+
+    async fn warn(&self, message: impl Into<String>) {
+        self.events.warn(message.into()).await;
+    }
+}
+
+fn item_lifecycle_event(method: &str, item: ThreadItem) -> AgentEvent {
+    match method {
+        "item/started" => AgentEvent::ItemStarted(item),
+        "item/updated" => AgentEvent::ItemUpdated(item),
+        _ => AgentEvent::ItemCompleted(item),
     }
 }

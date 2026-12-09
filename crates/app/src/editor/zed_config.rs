@@ -1,8 +1,3 @@
-//! What Zed needs to reach a paired machine through Tcode: an ssh config of
-//! Tcode's own naming every paired machine, and one entry per machine in
-//! Zed's `ssh_connections` setting that points Zed's ssh at that config, so
-//! plain `ssh` and other tools never see the aliases. The machine's
-//! authenticity comes from iroh, not from an SSH host key.
 use std::{
     io,
     path::{Path, PathBuf},
@@ -13,7 +8,6 @@ use jsonc_parser::{
     cst::{CstInputValue, CstRootNode},
 };
 
-/// The host name Zed and ssh know a machine by.
 pub(super) fn alias(machine: &str) -> String {
     let prefix: String = machine.chars().take(12).collect();
     format!("tcode-{}", prefix.to_ascii_lowercase())
@@ -23,8 +17,6 @@ pub(super) fn ssh_config_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ssh").join("config")
 }
 
-/// Write Tcode's ssh config for `machines`, each reached by running this
-/// executable's `ssh-proxy` against the app that owns `data_dir`.
 pub(super) fn write_ssh_config(data_dir: &Path, exe: &Path, machines: &[String]) -> io::Result<()> {
     let path = ssh_config_path(data_dir);
     let directory = path.parent().expect("the config sits in a directory");
@@ -46,8 +38,6 @@ pub(super) fn write_ssh_config(data_dir: &Path, exe: &Path, machines: &[String])
     tcode_traverse::identity::write_private(&path, text.as_bytes())
 }
 
-/// `path` as one ProxyCommand word: ssh expands `%` itself, and on Unix the
-/// command runs through the user's shell.
 fn quoted(path: &Path) -> String {
     let path = path.to_string_lossy().replace('%', "%%");
     if cfg!(windows) {
@@ -65,7 +55,6 @@ fn quoted(path: &Path) -> String {
     }
 }
 
-/// Where Zed reads its settings.
 pub(super) fn zed_settings_path() -> Option<PathBuf> {
     let config = if cfg!(windows) {
         PathBuf::from(std::env::var_os("APPDATA")?).join("Zed")
@@ -81,10 +70,6 @@ pub(super) fn zed_settings_path() -> Option<PathBuf> {
     Some(config.join("settings.json"))
 }
 
-/// Zed's settings `text` with an `ssh_connections` entry for `alias` that
-/// hands ssh Tcode's `config`; every other byte as the user or Zed wrote it,
-/// including whatever else Zed keeps on that entry. `None` when the entry is
-/// already so.
 pub(super) fn with_connection(
     text: &str,
     alias: &str,

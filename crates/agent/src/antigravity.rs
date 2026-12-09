@@ -1,15 +1,9 @@
-//! Google Antigravity CLI (`agy`): `agy acp [--process-per-session] [flags]`,
-//! an ACP agent with Antigravity's `_meta.antigravity` extensions, session
-//! resumption, steering, and headless `/usage` quota queries.
-//!
-//! The protocol machinery is [`crate::acp_session`]; this module is
-//! Antigravity's dialect.
-
 pub(crate) mod plugins;
 mod record;
 mod subagents;
 mod watchdog;
 
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -19,17 +13,15 @@ use serde_json::{Map, Value, json};
 use smol::channel::Sender;
 
 use crate::acp_session::{
-    self, Connection, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe,
-    is_auth_required, prompt_status,
+    self, Connection, ConnectionExt as _, Dialect, Established, Launch, Session, Setup, State,
+    TurnEnd, describe, is_auth_required, prompt_status,
 };
 use crate::{
     AgentError, AgentEvent, Attachment, ItemContent, ItemStatus, LaunchEnv, ModelSpec,
     OptionDescriptor, OptionRole, ProviderKind, ResumeCursor, SessionHandle, SessionOptions,
-    SessionProcesses, ThreadItem, TokenUsage,
+    SessionProcesses, ThreadItem,
 };
 
-/// The directories the Antigravity CLI launched with `launch_env` keeps its
-/// configuration and conversation state in: `~/.gemini/antigravity-cli`.
 pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
     launch_env
         .child_home(ProviderKind::Antigravity)
@@ -38,15 +30,12 @@ pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The user-level MCP configuration file Antigravity CLI documents:
-/// `~/.gemini/config/mcp_config.json`.
 pub fn mcp_config_path(launch_env: &LaunchEnv) -> Option<PathBuf> {
     launch_env
         .child_home(ProviderKind::Antigravity)
         .map(|home| home.join(".gemini").join("config").join("mcp_config.json"))
 }
 
-/// Start (or resume) an Antigravity session.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     if opts.fork.is_some() {
         return Err(AgentError::Protocol(
@@ -56,9 +45,6 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     acp_session::start(ProviderKind::Antigravity, Antigravity::default(), opts).await
 }
 
-/// The models Antigravity's `session/new` advertises for the signed-in account,
-/// each with the model-scoped options (such as `thought_level`) reported when
-/// selected via `session/set_config_option`.
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -80,8 +66,6 @@ pub async fn list_models(
     .await
 }
 
-/// Whether the agent opens a session for the account it is launched with.
-/// The agent answers at once either way and never starts a sign-in.
 pub async fn signed_in(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -95,8 +79,6 @@ pub async fn signed_in(
     .await
 }
 
-/// Sign the account out with the agent's own `logout`, which forgets the
-/// sign-in for every `agy` that shares it.
 pub async fn sign_out(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -113,8 +95,7 @@ pub async fn sign_out(
                 ));
             }
             connection
-                .send_request(acp::LogoutRequest::new())
-                .block_task()
+                .call(acp::LogoutRequest::new())
                 .await
                 .map(|_| ())
                 .map_err(|err| {
@@ -128,8 +109,6 @@ pub async fn sign_out(
     .await
 }
 
-/// Run `ask` against an `agy acp` started for no thread, in a directory of
-/// its own that is removed afterwards.
 async fn outside_a_thread<R: Send + 'static>(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -138,60 +117,41 @@ async fn outside_a_thread<R: Send + 'static>(
     + Send
     + 'static,
 ) -> Result<R, AgentError> {
-    let cwd = std::env::temp_dir().join(format!("tcode-agy-probe-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cwd).map_err(|err| {
-        AgentError::Spawn(format!(
-            "could not make a directory to start Antigravity in: {err}"
-        ))
-    })?;
-    let opts = SessionOptions {
-        cwd: cwd.clone(),
-        model: None,
-        resume: None,
-        fork: None,
-        binary_path,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
-        launch_env,
-        extra_args: Vec::new(),
-        acp: None,
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
-    let session_cwd = cwd.clone();
-    let answer = acp_session::query(
+    let opts =
+        SessionOptions::for_query(PathBuf::new(), binary_path, launch_env, processes.clone());
+    acp_session::probe_in_temp_dir(
+        "tcode-agy-probe",
+        "could not make a directory to start Antigravity in",
         ProviderKind::Antigravity,
         Antigravity::default(),
         opts,
-        async move |connection, init| ask(connection, init, &session_cwd).await,
+        ask,
     )
-    .await;
-    if let Err(err) = crate::process::unblock(move || std::fs::remove_dir_all(&cwd)).await {
-        log::warn!("could not remove Antigravity's probe directory: {err}");
-    }
-    answer
+    .await
 }
 
-/// Open a session in `cwd`, leaving it open until [`close_session`]. `None`
-/// when the agent asks for credentials it has none of.
+async fn sign_in_and_retry<T>(
+    connection: &Connection,
+    request: impl AsyncFn() -> Result<T, agent_client_protocol::Error>,
+) -> Result<T, agent_client_protocol::Error> {
+    let result = request().await;
+    if matches!(&result, Err(err) if is_auth_required(err))
+        && sign_in_with_api_key(connection).await
+    {
+        return request().await;
+    }
+    result
+}
+
 async fn create_session(
     connection: &Connection,
     cwd: &Path,
 ) -> Result<Option<acp::NewSessionResponse>, AgentError> {
-    let new_session = async || {
-        connection
-            .send_request(acp::NewSessionRequest::new(cwd.to_path_buf()))
-            .block_task()
-            .await
-    };
-    let mut new = new_session().await;
-    if matches!(&new, Err(err) if is_auth_required(err)) && sign_in_with_api_key(connection).await {
-        new = new_session().await;
-    }
-    match new {
+    match sign_in_and_retry(connection, || {
+        connection.call(acp::NewSessionRequest::new(cwd.to_path_buf()))
+    })
+    .await
+    {
         Ok(new) => Ok(Some(new)),
         Err(err) if is_auth_required(&err) => Ok(None),
         Err(err) => Err(AgentError::Protocol(format!(
@@ -206,21 +166,9 @@ async fn close_session(
     init: &acp::InitializeResponse,
     session_id: &acp::SessionId,
 ) {
-    if init.agent_capabilities.session_capabilities.close.is_some()
-        && let Err(err) = connection
-            .send_request(acp::CloseSessionRequest::new(session_id.clone()))
-            .block_task()
-            .await
-    {
-        log::debug!(
-            "antigravity: session/close after a probe failed: {}",
-            describe(&err)
-        );
-    }
+    acp_session::close_if_supported(connection, init, session_id, "antigravity").await;
 }
 
-/// Open a session in `cwd` and close it again, for what `session/new` says
-/// of the account. `None` when the agent asks for credentials it has none of.
 async fn open_session(
     connection: &Connection,
     init: &acp::InitializeResponse,
@@ -233,9 +181,6 @@ async fn open_session(
     Ok(Some(new))
 }
 
-/// Read the model list from `new` and probe each non-default model via
-/// `session/set_config_option` so its `ModelSpec::options` carries its own
-/// model-scoped controls (such as `thought_level`).
 async fn list_session_models(
     connection: &Connection,
     new: &acp::NewSessionResponse,
@@ -254,14 +199,13 @@ async fn list_session_models(
             continue;
         };
         match connection
-            .send_request(acp::SetSessionConfigOptionRequest::new(
+            .call(acp::SetSessionConfigOptionRequest::new(
                 new.session_id.clone(),
                 config_id.clone(),
                 acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(
                     spec.id.as_str(),
                 )),
             ))
-            .block_task()
             .await
         {
             Ok(response) => {
@@ -279,8 +223,6 @@ async fn list_session_models(
     models
 }
 
-/// Model-scoped option descriptors from `config_options` (excluding the model
-/// selector itself and thread-level permission controls).
 fn model_options(config_options: &[acp::SessionConfigOption]) -> Vec<OptionDescriptor> {
     acp_session::catalog(ProviderKind::Antigravity, None, Some(config_options))
         .options
@@ -300,14 +242,6 @@ fn model_options(config_options: &[acp::SessionConfigOption]) -> Vec<OptionDescr
         .collect()
 }
 
-/// Ask a short-lived `agy --print /usage --output-format json` process for
-/// account quota windows (handled locally by the CLI with zero model turns).
-///
-/// Print mode signs in on its own when it finds no Google sign-in: it opens
-/// Google's sign-in page in the browser and waits a minute for it (1.5.15,
-/// also when `GEMINI_API_KEY` is set, before or after `agy acp` has chosen the
-/// key). So it is started only for a Google sign-in, which `session/new`
-/// reports at once without signing in, and never while the key is set.
 pub async fn read_usage(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -338,7 +272,6 @@ pub async fn read_usage(
         .await
         .map_err(|err| AgentError::Spawn(format!("spawning `{binary_display}`: {err}")))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    // A failed command still prints its envelope, whose `error` says why.
     let envelope = serde_json::from_str(&stdout);
     if output.status.success() || envelope.is_ok() {
         return envelope.map_err(|err| {
@@ -357,16 +290,9 @@ pub async fn read_usage(
     }))
 }
 
-/// Answer the agent's "Authentication required" with its API-key sign-in,
-/// which reads `GEMINI_API_KEY` from the agent's own environment and is
-/// refused when there is none. `agy acp` asks for credentials until a client
-/// has chosen a sign-in method once, and keeps the choice afterwards (1.5.14:
-/// with the key set and no Google login, `session/new` is refused before this
-/// request and answered after it, in that process and the next).
 async fn sign_in_with_api_key(connection: &Connection) -> bool {
     connection
-        .send_request(acp::AuthenticateRequest::new("gemini-api-key"))
-        .block_task()
+        .call(acp::AuthenticateRequest::new("gemini-api-key"))
         .await
         .is_ok()
 }
@@ -378,10 +304,6 @@ fn signed_out() -> AgentError {
     )
 }
 
-/// Build `agy acp` launch arguments: `--process-per-session` is passed when
-/// HTTP MCP servers are attached (as Antigravity's ACP docs specify), and
-/// `--dangerously-skip-permissions` when Full access is selected, unless
-/// already supplied in `extra_args`.
 pub(crate) fn launch_args(
     has_mcp_servers: bool,
     full_access: bool,
@@ -402,8 +324,6 @@ pub(crate) fn launch_args(
     args
 }
 
-/// Build the `_meta` object for `session/new` and `session/resume` carrying
-/// `_meta.antigravity.systemPrompt.append` when the server advertises it.
 pub(crate) fn session_meta(
     init: &acp::InitializeResponse,
     instructions: Option<&str>,
@@ -429,11 +349,6 @@ pub(crate) fn session_meta(
     Some(meta)
 }
 
-/// Antigravity names an MCP tool `mcp_<server>_<tool>` (and reports it in ACP
-/// tool titles as `Run mcp_<server>_<tool>`), which cannot be split back on
-/// `_` because server names themselves contain underscores. Against the
-/// session's known server names, normalize it to `server/tool` so
-/// [`crate::ToolName`] and Tcode's own tool views recognize it.
 pub(super) fn normalize_mcp_tool_name(raw: &str, mcp_servers: &[String]) -> Option<String> {
     let stripped = raw.strip_prefix("Run ").unwrap_or(raw);
     let rest = stripped.strip_prefix("mcp_")?;
@@ -463,31 +378,14 @@ pub(super) fn normalize_mcp_tool_name(raw: &str, mcp_servers: &[String]) -> Opti
 
 #[derive(Default)]
 struct Antigravity {
-    /// The agent's own record of the session (`conversations/<id>.db`).
     record: Mutex<Option<SessionRecord>>,
-    /// Incremental tailer of the session's `transcript.jsonl` to surface
-    /// mid-session served-model switches (e.g. Orchestrator planner <-> worker).
     model_tailer: Mutex<Option<record::ParentModelTailer>>,
-    /// Tracks the last seen step index and any open autonomous (proactive)
-    /// turn so both `session_update` and the background watcher stay in sync.
     proactive: Arc<Mutex<subagents::ProactiveTracker>>,
-    /// `invoke_subagent` calls observed on the ACP wire, keyed by `toolCallId`,
-    /// so their immediate spawn-ack `completed` updates do not prematurely
-    /// close the subagent item.
     spawned_subagents: Mutex<HashMap<String, subagents::SpawnedSubagent>>,
-    /// In-flight `exit_plan_mode` / `enter_plan_mode` calls observed on the ACP
-    /// wire, keyed by `toolCallId`, so their `tool_call_update` frames stay on
-    /// `ItemContent::Plan` / `ItemContent::PlanModeEntered`.
     plan_mode_calls: Mutex<HashMap<String, PlanModeCall>>,
-    /// Control channel for the session's background subagent/proactive watcher.
     watcher: Mutex<Option<Sender<subagents::WatcherCommand>>>,
-    /// When the agent was last heard from in the open turn ([`watchdog`]),
-    /// on the host's clock the session started with.
     watchdog: Arc<watchdog::Watchdog>,
     clock: Mutex<Option<crate::Clock>>,
-    /// MCP server names registered for this session (Tcode's in-process
-    /// servers plus user-configured servers in `mcp_config.json`), used to
-    /// normalize `Run mcp_<server>_<tool>` titles back to `server/tool`.
     mcp_servers: Arc<Mutex<Vec<String>>>,
 }
 
@@ -565,16 +463,14 @@ impl PlanModeCall {
 
 fn plan_input(raw_input: Option<&Value>) -> Option<String> {
     raw_input?
-        .get("plan")
-        .and_then(Value::as_str)
+        .str_at("plan")
         .filter(|plan| !plan.trim().is_empty())
         .map(str::to_owned)
 }
 
 fn reason_input(raw_input: Option<&Value>) -> Option<String> {
     raw_input?
-        .get("reason")
-        .and_then(Value::as_str)
+        .str_at("reason")
         .map(str::trim)
         .filter(|reason| !reason.is_empty())
         .map(str::to_owned)
@@ -582,35 +478,20 @@ fn reason_input(raw_input: Option<&Value>) -> Option<String> {
 
 impl Antigravity {
     fn send_watcher(&self, command: subagents::WatcherCommand) {
-        if let Some(tx) = self
-            .watcher
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .as_ref()
-        {
+        if let Some(tx) = self.watcher.lock_recover().as_ref() {
             let _ = tx.try_send(command);
         }
     }
 
     fn session_record(&self) -> Option<SessionRecord> {
-        self.record
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .clone()
+        self.record.lock_recover().clone()
     }
 
     fn poll_served_models(&self) -> Vec<AgentEvent> {
-        let mut guard = self
-            .model_tailer
-            .lock()
-            .unwrap_or_else(|held| held.into_inner());
+        let mut guard = self.model_tailer.lock_recover();
         guard.as_mut().map_or_else(Vec::new, |t| t.poll())
     }
 
-    /// Whether `update` begins autonomous (proactive) work when no turn is
-    /// open. Late `tool_call_update`s for a tool from an earlier turn (such as
-    /// a `schedule` timer completing) stay on that tool and do not open a new
-    /// turn.
     fn starts_proactive_turn(&self, state: &State, update: &acp::SessionUpdate) -> bool {
         if state.turn().is_some() {
             return false;
@@ -618,31 +499,12 @@ impl Antigravity {
         match update {
             acp::SessionUpdate::AgentMessageChunk(chunk)
             | acp::SessionUpdate::AgentThoughtChunk(chunk) => !chunk_is_empty(&chunk.content),
-            acp::SessionUpdate::ToolCall(call) => {
-                !state.has_tool(&call.tool_call_id.0)
-                    && !self
-                        .spawned_subagents
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
-                        .contains_key(call.tool_call_id.0.as_ref())
-                    && !self
-                        .plan_mode_calls
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
-                        .contains_key(call.tool_call_id.0.as_ref())
-            }
-            acp::SessionUpdate::ToolCallUpdate(update) => {
-                !state.has_tool(&update.tool_call_id.0)
-                    && !self
-                        .spawned_subagents
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
-                        .contains_key(update.tool_call_id.0.as_ref())
-                    && !self
-                        .plan_mode_calls
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
-                        .contains_key(update.tool_call_id.0.as_ref())
+            acp::SessionUpdate::ToolCall(acp::ToolCall { tool_call_id, .. })
+            | acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate { tool_call_id, .. }) => {
+                let id = tool_call_id.0.as_ref();
+                !state.has_tool(id)
+                    && !self.spawned_subagents.lock_recover().contains_key(id)
+                    && !self.plan_mode_calls.lock_recover().contains_key(id)
             }
             _ => false,
         }
@@ -662,10 +524,6 @@ fn chunk_is_empty(block: &acp::ContentBlock) -> bool {
     }
 }
 
-/// When Antigravity's `read_file` reads an image over ACP (`agy` 1.5.x), it
-/// sends only the text placeholder `"Showing binary file of type image/..."`
-/// with no `ContentBlock::Image`. Extract the file path and declared MIME type
-/// so Tcode can capture the image bytes from disk.
 fn binary_image_read_target(event: &AgentEvent, cwd: &Path) -> Option<(PathBuf, String)> {
     let AgentEvent::ItemCompleted(ThreadItem {
         content:
@@ -700,20 +558,7 @@ fn binary_image_read_target(event: &AgentEvent, cwd: &Path) -> Option<(PathBuf, 
 }
 
 pub(super) fn read_image_file(path: &Path, declared_mime: Option<&str>) -> Option<Attachment> {
-    use base64::Engine as _;
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-            crate::tool_output::image(declared_mime, &encoded)
-        }
-        Err(error) => {
-            log::warn!(
-                "antigravity: could not preserve image read {}: {error}",
-                path.display()
-            );
-            None
-        }
-    }
+    crate::tool_output::read_image_file(path, declared_mime, "antigravity")
 }
 
 fn tool_error_summary(
@@ -779,8 +624,6 @@ impl Dialect for Antigravity {
     }
 
     fn accepts_http_mcp(&self, _init: &acp::InitializeResponse) -> bool {
-        // `agy acp` omits `mcpCapabilities.http` from `initialize` yet connects
-        // to HTTP `mcpServers` passed in `session/new` and `session/resume`.
         true
     }
 
@@ -804,10 +647,7 @@ impl Dialect for Antigravity {
                 }
             }
         }
-        *self
-            .mcp_servers
-            .lock()
-            .unwrap_or_else(|held| held.into_inner()) = known_servers;
+        *self.mcp_servers.lock_recover() = known_servers;
         let meta = session_meta(setup.init, opts.instructions.as_deref());
         if meta.is_none()
             && opts
@@ -815,8 +655,6 @@ impl Dialect for Antigravity {
                 .as_deref()
                 .is_some_and(|text| !text.trim().is_empty())
         {
-            // The session carries Tcode's instructions nowhere else, and the
-            // thread's status lists them as given.
             setup
                 .warn(
                     "This Antigravity version takes no appended session instructions, so Tcode's instructions for its tools were not given to the model"
@@ -824,67 +662,39 @@ impl Dialect for Antigravity {
                 )
                 .await;
         }
-        let resumed_id = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.0.get("session_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-
-        let mut established_session = None;
-        let mut anew = false;
+        let resumed_id = setup.resume_id(&["session_id"]);
         let resumed = resumed_id.is_some();
-        if let Some(session_id) = resumed_id {
-            let session_id = acp::SessionId::new(session_id);
-            let mut reattached = setup
-                .reattach(&session_id, &mcp_servers, meta.as_ref())
-                .await;
+        let (established_session, anew) = if let Some(session_id) = resumed_id {
+            let sid = acp::SessionId::new(session_id);
+            let mut reattached = setup.reattach(&sid, &mcp_servers, meta.as_ref()).await;
             if matches!(&reattached, Some(Err(err)) if is_auth_required(err))
                 && sign_in_with_api_key(setup.connection).await
             {
-                reattached = setup
-                    .reattach(&session_id, &mcp_servers, meta.as_ref())
-                    .await;
+                reattached = setup.reattach(&sid, &mcp_servers, meta.as_ref()).await;
             }
-            match reattached {
-                Some(Ok((modes, config_options))) => {
-                    established_session = Some((session_id, modes, config_options));
-                }
-                Some(Err(err)) => {
-                    log::warn!(
-                        "antigravity: the session could not be resumed ({}); starting a fresh session",
-                        describe(&err)
-                    );
-                    setup
-                        .warn(
-                            "Antigravity could not resume the previous conversation; starting a new one"
-                                .into(),
-                        )
-                        .await;
-                    anew = true;
-                }
-                None => {}
-            }
-        }
+            setup
+                .finish_reattach(sid, reattached, "antigravity", || {
+                    "Antigravity could not resume the previous conversation; starting a new one"
+                        .into()
+                })
+                .await
+        } else {
+            (None, false)
+        };
 
         let (session_id, modes, config_options) = match established_session {
             Some(session) => session,
             None => {
-                let new_session = async || {
+                let new = sign_in_and_retry(setup.connection, || async {
                     let mut request = acp::NewSessionRequest::new(opts.cwd.clone())
                         .mcp_servers(mcp_servers.clone());
                     if let Some(meta) = &meta {
                         request = request.meta(meta.clone());
                     }
-                    setup.connection.send_request(request).block_task().await
-                };
-                let mut new = new_session().await;
-                if matches!(&new, Err(err) if is_auth_required(err))
-                    && sign_in_with_api_key(setup.connection).await
-                {
-                    new = new_session().await;
-                }
-                let new = new.map_err(|err| {
+                    setup.connection.call(request).await
+                })
+                .await
+                .map_err(|err| {
                     if is_auth_required(&err) {
                         signed_out()
                     } else {
@@ -898,17 +708,13 @@ impl Dialect for Antigravity {
             }
         };
 
-        setup.adopt(modes.as_ref(), config_options.as_deref());
-        let mut config_options = config_options.unwrap_or_default();
-        if let Some(model) = &opts.model
-            && let Some(selected) = setup
-                .select_model(&session_id, model, &config_options)
-                .await
-        {
-            config_options = selected;
-        }
-        setup
-            .restore_options(&session_id, modes.as_ref(), &config_options)
+        let config_options = setup
+            .finalize_options(
+                &session_id,
+                opts.model.as_deref(),
+                modes.as_ref(),
+                config_options,
+            )
             .await;
 
         if let Some(state_dir) = state_dirs(&opts.launch_env).into_iter().next() {
@@ -924,7 +730,6 @@ impl Dialect for Antigravity {
                     }
                 })
             });
-            // A session that goes on has steps already; a new one has none.
             let (seen, model_tailer) = {
                 let path = path.clone();
                 let seed_db = resumed && !anew;
@@ -939,19 +744,12 @@ impl Dialect for Antigravity {
                 })
                 .await
             };
-            *self.record.lock().unwrap_or_else(|held| held.into_inner()) =
-                Some(SessionRecord { path });
-            *self
-                .model_tailer
-                .lock()
-                .unwrap_or_else(|held| held.into_inner()) = Some(model_tailer);
-            self.proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .seen = seen;
+            *self.record.lock_recover() = Some(SessionRecord { path });
+            *self.model_tailer.lock_recover() = Some(model_tailer);
+            self.proactive.lock_recover().seen = seen;
 
             let (tx, rx) = smol::channel::unbounded();
-            *self.watcher.lock().unwrap_or_else(|held| held.into_inner()) = Some(tx);
+            *self.watcher.lock_recover() = Some(tx);
             let watcher = subagents::run_watcher(subagents::WatcherContext {
                 state_dir,
                 session_id: session_id.0.to_string(),
@@ -963,8 +761,6 @@ impl Dialect for Antigravity {
                 controls: rx,
                 clock: opts.clock.clone(),
             });
-            // On the session's connection, the thread its notifications are
-            // handled on ([`subagents::run_watcher`]).
             if let Err(err) = setup.connection.spawn(async move {
                 watcher.await;
                 Ok(())
@@ -976,7 +772,7 @@ impl Dialect for Antigravity {
             }
         }
 
-        *self.clock.lock().unwrap_or_else(|held| held.into_inner()) = Some(opts.clock.clone());
+        *self.clock.lock_recover() = Some(opts.clock.clone());
         let watchdog = watchdog::run(
             self.watchdog.clone(),
             setup.state.clone(),
@@ -985,7 +781,6 @@ impl Dialect for Antigravity {
             opts.processes.clone(),
             opts.clock.clone(),
         );
-        // On the session's connection, as the watcher is.
         if let Err(err) = setup.connection.spawn(async move {
             watchdog.await;
             Ok(())
@@ -1013,22 +808,14 @@ impl Dialect for Antigravity {
         if state.loading() {
             return Vec::new();
         }
-        if let Some(clock) = self
-            .clock
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .as_ref()
-        {
+        if let Some(clock) = self.clock.lock_recover().as_ref() {
             self.watchdog.hear(clock.now());
         }
 
         let mut events = Vec::new();
         if self.starts_proactive_turn(state, &notification.update) {
             let turn_id = format!("proactive-{}", uuid::Uuid::new_v4());
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             let since = tracker.seen;
             tracker.active = Some(subagents::ActiveProactive {
                 turn_id: turn_id.clone(),
@@ -1051,24 +838,14 @@ impl Dialect for Antigravity {
                     if call.status == acp::ToolCallStatus::Failed {
                         let summary =
                             tool_error_summary(Some(&call.content), call.raw_output.as_ref());
-                        events.push(AgentEvent::ItemCompleted(ThreadItem {
-                            id: spawn.tool_call_id,
-                            parent_item_id: None,
-                            content: ItemContent::Subagent {
-                                agent_type: spawn.agent_type,
-                                description: spawn.description,
-                                status: ItemStatus::Failed,
-                                summary,
-                                model: spawn.model,
-                                effort: None,
-                            },
-                        }));
+                        events.push(AgentEvent::ItemCompleted(
+                            spawn.item(ItemStatus::Failed, summary),
+                        ));
                     } else {
                         events.extend(subagents::spawn_events(&spawn));
                         let tool_call_id = spawn.tool_call_id.clone();
                         self.spawned_subagents
-                            .lock()
-                            .unwrap_or_else(|held| held.into_inner())
+                            .lock_recover()
                             .insert(tool_call_id.clone(), spawn.clone());
                         self.send_watcher(subagents::WatcherCommand::Spawned(spawn));
                         if call.status == acp::ToolCallStatus::Completed
@@ -1085,13 +862,7 @@ impl Dialect for Antigravity {
                     }
                     return events;
                 }
-                if let Some(active) = self
-                    .proactive
-                    .lock()
-                    .unwrap_or_else(|held| held.into_inner())
-                    .active
-                    .as_mut()
-                {
+                if let Some(active) = self.proactive.lock_recover().active.as_mut() {
                     active.usage_seen = false;
                 }
                 if call.status != acp::ToolCallStatus::Failed
@@ -1099,18 +870,11 @@ impl Dialect for Antigravity {
                 {
                     events.extend(state.flush_text());
                     let id = call.tool_call_id.0.to_string();
-                    let item = ThreadItem {
-                        id: id.clone(),
-                        parent_item_id: None,
-                        content: plan_call.item_content(),
-                    };
+                    let item = ThreadItem::new(id.clone(), plan_call.item_content());
                     if call.status == acp::ToolCallStatus::Completed {
                         events.push(AgentEvent::ItemCompleted(item));
                     } else {
-                        self.plan_mode_calls
-                            .lock()
-                            .unwrap_or_else(|held| held.into_inner())
-                            .insert(id, plan_call);
+                        self.plan_mode_calls.lock_recover().insert(id, plan_call);
                         events.push(AgentEvent::ItemStarted(item));
                     }
                     return events;
@@ -1126,35 +890,18 @@ impl Dialect for Antigravity {
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 let id = update.tool_call_id.0.as_ref();
-                let spawn = self
-                    .spawned_subagents
-                    .lock()
-                    .unwrap_or_else(|held| held.into_inner())
-                    .get(id)
-                    .cloned();
+                let spawn = self.spawned_subagents.lock_recover().get(id).cloned();
                 if let Some(spawn) = spawn {
                     if update.fields.status == Some(acp::ToolCallStatus::Failed) {
-                        self.spawned_subagents
-                            .lock()
-                            .unwrap_or_else(|held| held.into_inner())
-                            .remove(id);
+                        self.spawned_subagents.lock_recover().remove(id);
                         self.send_watcher(subagents::WatcherCommand::SpawnFailed(id.to_owned()));
                         let summary = tool_error_summary(
                             update.fields.content.as_deref(),
                             update.fields.raw_output.as_ref(),
                         );
-                        events.push(AgentEvent::ItemCompleted(ThreadItem {
-                            id: spawn.tool_call_id,
-                            parent_item_id: None,
-                            content: ItemContent::Subagent {
-                                agent_type: spawn.agent_type,
-                                description: spawn.description,
-                                status: ItemStatus::Failed,
-                                summary,
-                                model: spawn.model,
-                                effort: None,
-                            },
-                        }));
+                        events.push(AgentEvent::ItemCompleted(
+                            spawn.item(ItemStatus::Failed, summary),
+                        ));
                     } else if update.fields.status == Some(acp::ToolCallStatus::Completed)
                         && let Some(ack) = subagents::parse_spawn_ack(
                             update.fields.content.as_deref(),
@@ -1166,16 +913,10 @@ impl Dialect for Antigravity {
                             ack,
                         });
                     }
-                    // The immediate `completed` update on `invoke_subagent`
-                    // only acknowledges the async spawn; the watcher settles
-                    // the subagent item from its on-disk trajectory.
                     return events;
                 }
                 let plan_update = {
-                    let mut calls = self
-                        .plan_mode_calls
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner());
+                    let mut calls = self.plan_mode_calls.lock_recover();
                     if let Some(plan_call) = calls.get_mut(id) {
                         plan_call.apply_raw_input(update.fields.raw_input.as_ref());
                         let snapshot = plan_call.clone();
@@ -1193,33 +934,26 @@ impl Dialect for Antigravity {
                 if let Some(plan_call) = plan_update {
                     events.extend(state.flush_text());
                     let item_id = id.to_owned();
-                    match update.fields.status {
+                    let event = match update.fields.status {
                         Some(acp::ToolCallStatus::Failed) => {
                             let summary = tool_error_summary(
                                 update.fields.content.as_deref(),
                                 update.fields.raw_output.as_ref(),
                             );
-                            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                                id: item_id,
-                                parent_item_id: None,
-                                content: plan_call.failed_tool_call(summary),
-                            }));
+                            AgentEvent::ItemCompleted(ThreadItem::new(
+                                item_id,
+                                plan_call.failed_tool_call(summary),
+                            ))
                         }
-                        Some(acp::ToolCallStatus::Completed) => {
-                            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                                id: item_id,
-                                parent_item_id: None,
-                                content: plan_call.item_content(),
-                            }));
-                        }
-                        _ => {
-                            events.push(AgentEvent::ItemUpdated(ThreadItem {
-                                id: item_id,
-                                parent_item_id: None,
-                                content: plan_call.item_content(),
-                            }));
-                        }
-                    }
+                        Some(acp::ToolCallStatus::Completed) => AgentEvent::ItemCompleted(
+                            ThreadItem::new(item_id, plan_call.item_content()),
+                        ),
+                        _ => AgentEvent::ItemUpdated(ThreadItem::new(
+                            item_id,
+                            plan_call.item_content(),
+                        )),
+                    };
+                    events.push(event);
                     return events;
                 }
                 if state.tool_title(id) == Some("Run manage_subagents") {
@@ -1256,10 +990,7 @@ impl Dialect for Antigravity {
         );
 
         if let Some(tool_id) = settled_tool_id {
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             events.extend(tracker.settle_backgrounded_tool(&tool_id));
         }
 
@@ -1269,10 +1000,7 @@ impl Dialect for Antigravity {
                 events.extend(state.flush_text());
                 events.extend(served);
             }
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             if let Some(active) = tracker.active.as_mut() {
                 active.usage_seen = true;
                 drop(tracker);
@@ -1306,10 +1034,7 @@ impl Dialect for Antigravity {
         _meta: Option<&acp::Meta>,
         _raw_input: Option<&Value>,
     ) -> Option<String> {
-        let servers = self
-            .mcp_servers
-            .lock()
-            .unwrap_or_else(|held| held.into_inner());
+        let servers = self.mcp_servers.lock_recover();
         normalize_mcp_tool_name(title, &servers)
     }
 
@@ -1322,13 +1047,9 @@ impl Dialect for Antigravity {
         let rec = self.session_record();
         let last = rec.as_ref().and_then(|rec| record::last_step(&rec.path));
         {
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             tracker.active = None;
             if let Some(last) = last {
-                // The error itself is the message the agent sent with the turn.
                 if status == crate::TurnStatus::Completed
                     && last.error
                     && tracker.seen.is_some_and(|seen| last.index > seen)
@@ -1338,26 +1059,10 @@ impl Dialect for Antigravity {
                 tracker.seen = Some(last.index);
             }
         }
-        let context = state.usage();
-        let usage = result
-            .ok()
-            .and_then(|response| response.usage)
-            .map(|usage| TokenUsage {
-                freshness: crate::ContextFreshness::Current,
-                turn_processed_tokens: Some(usage.total_tokens),
-                input_tokens: Some(usage.input_tokens),
-                cached_input_tokens: usage.cached_read_tokens,
-                output_tokens: Some(usage.output_tokens),
-                used_tokens: context.and_then(|context| context.used_tokens),
-                context_window: context.and_then(|context| context.context_window),
-                cost_usd: context.and_then(|context| context.cost_usd),
-                ..TokenUsage::default()
-            })
-            .or(context);
         TurnEnd {
             status,
             message,
-            usage,
+            usage: acp_session::merge_prompt_usage(state, result.as_ref().ok(), false),
         }
     }
 
@@ -1368,17 +1073,13 @@ impl Dialect for Antigravity {
         status: crate::TurnStatus,
     ) -> Vec<AgentEvent> {
         self.proactive
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
+            .lock_recover()
             .background_open_tools(state, turn_id, status)
     }
 
     fn on_interrupt(&self, state: &mut State) -> Vec<AgentEvent> {
         let active_turn_id = {
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             let Some(turn_id) = tracker
                 .active
                 .as_ref()
@@ -1412,14 +1113,8 @@ impl Dialect for Antigravity {
         text: String,
         attachments: Vec<Attachment>,
     ) {
-        // `agy acp` steers a running turn when a second `session/prompt` arrives
-        // on the same session: it immediately answers the superseded prompt with
-        // `end_turn` and keeps streaming until the steering prompt completes.
         if session.steer_prompt(session_id, &text, &attachments) {
-            self.proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .active = None;
+            self.proactive.lock_recover().active = None;
             session.emit(AgentEvent::SteerAccepted { request_id }).await;
         } else {
             session.emit(AgentEvent::SteerRejected { request_id }).await;
@@ -1431,12 +1126,7 @@ impl Dialect for Antigravity {
     }
 
     fn on_close(&self) {
-        if let Some(tx) = self
-            .watcher
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .take()
-        {
+        if let Some(tx) = self.watcher.lock_recover().take() {
             let _ = tx.try_send(subagents::WatcherCommand::Close);
         }
     }
@@ -1445,210 +1135,141 @@ impl Dialect for Antigravity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
+    use crate::{assert_any_ev, assert_ev, extract_ev};
 
-    fn notification(update: Value) -> acp::SessionNotification {
-        serde_json::from_value(json!({
-            "sessionId": "session-1",
-            "update": update,
-        }))
-        .unwrap()
+    fn notif(update: &str) -> acp::SessionNotification {
+        let update: Value = serde_json::from_str(update).unwrap();
+        serde_json::from_value(json!({"sessionId": "session-1", "update": update})).unwrap()
+    }
+
+    fn update(dialect: &Antigravity, state: &mut State, json: &str) -> Vec<AgentEvent> {
+        dialect.session_update(state, notif(json))
+    }
+
+    fn started_state() -> (Antigravity, State) {
+        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
+        let _ = state.begin_agent_turn("turn-1");
+        (Antigravity::default(), state)
     }
 
     #[test]
     fn launch_args_pass_process_per_session_and_full_access_without_duplicates() {
-        assert_eq!(launch_args(false, false, &[]), vec!["acp"]);
-        assert_eq!(
-            launch_args(true, false, &[]),
-            vec!["acp", "--process-per-session"]
-        );
-        assert_eq!(
-            launch_args(false, true, &[]),
-            vec!["acp", "--dangerously-skip-permissions"]
-        );
-        assert_eq!(
-            launch_args(true, true, &["--sandbox".into()]),
-            vec![
-                "acp",
-                "--process-per-session",
-                "--dangerously-skip-permissions",
-                "--sandbox"
-            ]
-        );
-        assert_eq!(
-            launch_args(
+        for (pps, full, extra, expected) in [
+            (false, false, &[][..], &["acp"][..]),
+            (true, false, &[][..], &["acp", "--process-per-session"][..]),
+            (
+                false,
+                true,
+                &[][..],
+                &["acp", "--dangerously-skip-permissions"][..],
+            ),
+            (
+                true,
+                true,
+                &["--sandbox"][..],
+                &[
+                    "acp",
+                    "--process-per-session",
+                    "--dangerously-skip-permissions",
+                    "--sandbox",
+                ][..],
+            ),
+            (
                 true,
                 true,
                 &[
-                    "--process-per-session".into(),
-                    "--dangerously-skip-permissions".into(),
-                    "--sandbox".into()
-                ]
+                    "--process-per-session",
+                    "--dangerously-skip-permissions",
+                    "--sandbox",
+                ][..],
+                &[
+                    "acp",
+                    "--process-per-session",
+                    "--dangerously-skip-permissions",
+                    "--sandbox",
+                ][..],
             ),
-            vec![
-                "acp",
-                "--process-per-session",
-                "--dangerously-skip-permissions",
-                "--sandbox"
-            ]
-        );
+        ] {
+            let extra: Vec<String> = extra.iter().map(|s| (*s).into()).collect();
+            assert_eq!(launch_args(pps, full, &extra), expected);
+        }
     }
 
-    /// `_meta.antigravity.systemPrompt.append` is sent only when `initialize`
-    /// advertises it (observed in `agy acp` 1.5.13).
     #[test]
     fn session_meta_carries_system_prompt_append_only_when_advertised() {
-        let advertised: acp::InitializeResponse = serde_json::from_value(json!({
-            "protocolVersion": 1,
-            "agentCapabilities": {
-                "_meta": {
-                    "antigravity": {
-                        "tier": true,
-                        "systemPrompt": { "append": true }
-                    }
-                }
-            }
-        }))
+        let advertised: acp::InitializeResponse = serde_json::from_str(
+            r#"{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true}}}}}"#,
+        )
         .unwrap();
-        let unadvertised: acp::InitializeResponse = serde_json::from_value(json!({
-            "protocolVersion": 1,
-            "agentCapabilities": {}
-        }))
-        .unwrap();
-
-        let meta = session_meta(&advertised, Some("Use project conventions.")).unwrap();
+        let unadvertised: acp::InitializeResponse =
+            serde_json::from_str(r#"{"protocolVersion":1,"agentCapabilities":{}}"#).unwrap();
         assert_eq!(
-            meta.get("antigravity"),
-            Some(&json!({ "systemPrompt": { "append": "Use project conventions." } }))
+            session_meta(&advertised, Some("Use project conventions."))
+                .unwrap()
+                .get("antigravity"),
+            Some(&json!({"systemPrompt": {"append": "Use project conventions."}}))
         );
         assert!(session_meta(&advertised, Some("   ")).is_none());
         assert!(session_meta(&unadvertised, Some("Use project conventions.")).is_none());
     }
 
-    /// `session/prompt.usage.totalTokens` is per-turn, not cumulative: leaving
-    /// `total_processed_tokens` empty lets `Timeline` accumulate across turns.
-    /// Interrupted and failed turns also advance `seen` so the next turn does
-    /// not inherit an earlier step window.
     #[test]
     fn turn_end_reports_per_turn_processed_tokens_and_advances_seen() {
-        let dir = std::env::temp_dir().join(format!("tcode-agy-turn-end-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("session.db");
-        smol::future::block_on(async {
-            let database = turso::Builder::new_local(&db.to_string_lossy())
-                .build()
-                .await
-                .unwrap();
-            let connection = database.connect().unwrap();
-            connection
-                .execute(
-                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
-                    (),
-                )
-                .await
-                .unwrap();
-            for (idx, kind) in [(0_i64, 14_i64), (1, 15)] {
-                connection
-                    .execute(
-                        "INSERT INTO steps (idx, step_type) VALUES (?, ?)",
-                        (idx, kind),
-                    )
-                    .await
-                    .unwrap();
-            }
-        });
+        let dir = TempDir::new("agy-turn-end");
+        let db = dir.path().join("session.db");
+        record::write_steps_db(&db, &[(0, 14, 3), (1, 15, 3)]);
 
         let dialect = Antigravity::default();
         *dialect.record.lock().unwrap() = Some(SessionRecord { path: db.clone() });
         let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let response: acp::PromptResponse = serde_json::from_value(json!({
-            "stopReason": "end_turn",
-            "usage": {
-                "inputTokens": 2236,
-                "cachedReadTokens": 12568,
-                "outputTokens": 32,
-                "totalTokens": 14836
-            }
-        }))
+        let response: acp::PromptResponse = serde_json::from_str(
+            r#"{"stopReason":"end_turn","usage":{"inputTokens":2236,"cachedReadTokens":12568,"outputTokens":32,"totalTokens":14836}}"#,
+        )
         .unwrap();
-
         let end = dialect.turn_end(&mut state, Ok(response));
         let usage = end.usage.expect("turn usage");
-        assert_eq!(usage.turn_processed_tokens, Some(14836));
-        assert_eq!(usage.total_processed_tokens, None);
+        assert_eq!(
+            (usage.turn_processed_tokens, usage.total_processed_tokens),
+            (Some(14836), None)
+        );
         assert_eq!(dialect.proactive.lock().unwrap().seen, Some(1));
 
-        // Even an interrupted turn advances `seen` so a later proactive turn
-        // will not recount steps before it.
-        smol::future::block_on(async {
-            let database = turso::Builder::new_local(&db.to_string_lossy())
-                .build()
-                .await
-                .unwrap();
-            let connection = database.connect().unwrap();
-            connection
-                .execute(
-                    "INSERT INTO steps (idx, step_type) VALUES (?, ?)",
-                    (2_i64, 15_i64),
-                )
-                .await
-                .unwrap();
-        });
-        let cancelled: acp::PromptResponse = serde_json::from_value(json!({
-            "stopReason": "cancelled"
-        }))
-        .unwrap();
-        let end = dialect.turn_end(&mut state, Ok(cancelled));
-        assert_eq!(end.status, crate::TurnStatus::Interrupted);
+        record::write_steps_db(&db, &[(0, 14, 3), (1, 15, 3), (2, 15, 3)]);
+        let cancelled: acp::PromptResponse =
+            serde_json::from_str(r#"{"stopReason":"cancelled"}"#).unwrap();
+        assert_eq!(
+            dialect.turn_end(&mut state, Ok(cancelled)).status,
+            crate::TurnStatus::Interrupted
+        );
         assert_eq!(dialect.proactive.lock().unwrap().seen, Some(2));
-
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn launch_option_override_matches_full_access_flag() {
         let dialect = Antigravity::default();
-        let plain = Launch {
+        let launch = |args: &[&str]| Launch {
             program: PathBuf::from("agy"),
-            args: vec!["acp".into()],
+            args: args.iter().map(|s| (*s).into()).collect(),
             env: Vec::new(),
             client_meta: None,
         };
-        assert_eq!(dialect.launch_option_override(&plain), None);
-
-        let full = Launch {
-            program: PathBuf::from("agy"),
-            args: vec!["acp".into(), "--dangerously-skip-permissions".into()],
-            env: Vec::new(),
-            client_meta: None,
-        };
+        assert_eq!(dialect.launch_option_override(&launch(&["acp"])), None);
         assert_eq!(
-            dialect.launch_option_override(&full),
+            dialect.launch_option_override(&launch(&["acp", "--dangerously-skip-permissions"])),
             Some(("mode".into(), json!(crate::ANTIGRAVITY_FULL_ACCESS_MODE)))
         );
     }
 
-    /// Autonomous updates after a prompt returns open a proactive turn and can
-    /// be interrupted on Stop, while late `tool_call_update`s on an earlier
-    /// turn's `schedule` tool do not open a turn of their own.
     #[test]
     fn proactive_reply_opens_and_interrupts_cleanly() {
-        let dialect = Antigravity::default();
+        let (dialect, mut state) = started_state();
         dialect.proactive.lock().unwrap().seen = Some(3);
-
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        // Seed a `schedule` tool from turn 1 that stayed in_progress.
-        let _ = state.begin_agent_turn("turn-1");
-        let _ = dialect.session_update(
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_sched",
-                "title": "Run schedule",
-                "kind": "other",
-                "status": "in_progress"
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_sched","title":"Run schedule","kind":"other","status":"in_progress"}"#,
         );
-        // Stopping a sent turn does not end it prematurely in `on_interrupt`.
         assert!(dialect.on_interrupt(&mut state).is_empty());
         assert_eq!(state.turn(), Some("turn-1"));
 
@@ -1662,43 +1283,29 @@ mod tests {
         );
         assert_eq!(state.turn(), None);
 
-        // Late `schedule` completion does not open a proactive turn.
-        let sched_done = dialect.session_update(
+        let sched_done = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_sched",
-                "status": "completed"
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_sched","status":"completed"}"#,
         );
-        assert!(matches!(
-            sched_done.as_slice(),
-            [AgentEvent::ItemCompleted(_)]
-        ));
+        assert_ev!(sched_done.as_slice(), [AgentEvent::ItemCompleted(_)]);
         assert_eq!(state.turn(), None);
 
-        // Autonomous reply text opens a proactive turn.
-        let opened = dialect.session_update(
+        let opened = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": "Timer fired!" }
-            })),
+            r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Timer fired!"}}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             opened.as_slice(),
             [AgentEvent::TurnStarted { .. }, AgentEvent::Delta { .. }]
-        ));
+        );
         assert!(state.turn().is_some());
 
-        // `usage_update` arms the watcher check without resetting on prose chunks.
-        let _ = dialect.session_update(
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "usage_update",
-                "used": 162,
-                "size": 1048576
-            })),
+            r#"{"sessionUpdate":"usage_update","used":162,"size":1048576}"#,
         );
         assert!(
             dialect
@@ -1707,46 +1314,28 @@ mod tests {
                 .unwrap()
                 .active
                 .as_ref()
-                .is_some_and(|active| active.usage_seen)
+                .is_some_and(|a| a.usage_seen)
         );
-
-        // Interrupting an open proactive turn closes it cleanly as Interrupted.
-        let interrupted = dialect.on_interrupt(&mut state);
-        assert!(interrupted.iter().any(|event| matches!(
-            event,
+        assert_any_ev!(
+            dialect.on_interrupt(&mut state),
             AgentEvent::TurnCompleted {
                 status: crate::TurnStatus::Interrupted,
                 ..
             }
-        )));
+        );
         assert_eq!(state.turn(), None);
         assert!(dialect.proactive.lock().unwrap().active.is_none());
     }
 
-    /// `invoke_subagent` emits a `Subagent` item in progress and ignores the
-    /// immediate `completed` spawn-ack `tool_call_update`.
     #[test]
     fn invoke_subagent_maps_to_subagent_item_and_suppresses_spawn_ack() {
-        let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
-        let started = dialect.session_update(
+        let (dialect, mut state) = started_state();
+        let started = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_sub",
-                "title": "Run invoke_subagent",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": {
-                    "TypeName": "research",
-                    "Role": "Explorer",
-                    "Prompt": "Check README.md"
-                }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_sub","title":"Run invoke_subagent","kind":"other","status":"in_progress","rawInput":{"TypeName":"research","Role":"Explorer","Prompt":"Check README.md"}}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             started.as_slice(),
             [
                 AgentEvent::ItemStarted(ThreadItem {
@@ -1764,106 +1353,45 @@ mod tests {
                     content: ItemContent::UserMessage { text, .. },
                     ..
                 })
-            ] if id == "call_sub" && agent_type == "research" && description == "Explorer"
-                && parent == "call_sub" && text == "Check README.md"
-        ));
-
-        let ack = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_sub",
-                "status": "completed"
-            })),
+            ] if id == "call_sub" && agent_type == "research" && description == "Explorer" && parent == "call_sub" && text == "Check README.md"
         );
-        assert!(ack.is_empty());
+        assert!(
+            update(
+                &dialect,
+                &mut state,
+                r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_sub","status":"completed"}"#
+            )
+            .is_empty()
+        );
     }
 
-    /// `model_options` extracts model-scoped controls (`thought_level` ->
-    /// `EFFORT_OPTION_ID`) and drops the model selector and permission mode
-    /// (observed in `agy acp` 1.5.20).
     #[test]
     fn model_options_extracts_thought_level_and_excludes_model_and_permission_mode() {
-        let with_effort: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
-            {
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "type": "select",
-                "currentValue": "model-a",
-                "options": [
-                    { "value": "model-a", "name": "Model A" },
-                    { "value": "model-b", "name": "Model B" }
-                ]
-            },
-            {
-                "id": "thought_level",
-                "name": "Thinking Level",
-                "category": "thought_level",
-                "type": "select",
-                "currentValue": "high",
-                "options": [
-                    { "value": "low", "name": "Low" },
-                    { "value": "high", "name": "High" },
-                    { "value": "xhigh", "name": "Extra" }
-                ]
-            },
-            {
-                "id": "mode",
-                "name": "Mode",
-                "category": "mode",
-                "type": "select",
-                "currentValue": "default",
-                "options": [
-                    { "value": "default", "name": "Default" }
-                ]
-            }
-        ]))
+        let with_effort: Vec<acp::SessionConfigOption> = serde_json::from_str(
+            r#"[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model-a","options":[{"value":"model-a","name":"Model A"},{"value":"model-b","name":"Model B"}]},{"id":"thought_level","name":"Thinking Level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]},{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]}]"#,
+        )
         .unwrap();
-
         let extracted = model_options(&with_effort);
         assert_eq!(extracted.len(), 1);
-        match &extracted[0] {
-            OptionDescriptor::Select {
-                id,
-                label,
-                options,
-                default_value,
-                role,
-                ..
-            } => {
-                assert_eq!(id, crate::EFFORT_OPTION_ID);
-                assert_eq!(label, "Thinking Level");
-                assert_eq!(*role, OptionRole::Effort);
-                assert_eq!(default_value.as_deref(), Some("high"));
-                let values: Vec<_> = options.iter().map(|opt| opt.value.as_str()).collect();
-                assert_eq!(values, ["low", "high", "xhigh"]);
-            }
-            other => panic!("expected effort select descriptor, got {other:?}"),
-        }
+        let (id, label, options, default_value, role) = extract_ev!(
+            &extracted[0],
+            OptionDescriptor::Select { id, label, options, default_value, role, .. } => (id, label, options, default_value, role)
+        );
+        assert_eq!(
+            (id.as_str(), label.as_str(), *role, default_value.as_deref()),
+            (
+                crate::EFFORT_OPTION_ID,
+                "Thinking Level",
+                OptionRole::Effort,
+                Some("high")
+            )
+        );
+        let values: Vec<_> = options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["low", "high", "xhigh"]);
 
-        let without_effort: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
-            {
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "type": "select",
-                "currentValue": "model-b",
-                "options": [
-                    { "value": "model-b", "name": "Model B" }
-                ]
-            },
-            {
-                "id": "mode",
-                "name": "Mode",
-                "category": "mode",
-                "type": "select",
-                "currentValue": "default",
-                "options": [
-                    { "value": "default", "name": "Default" }
-                ]
-            }
-        ]))
+        let without_effort: Vec<acp::SessionConfigOption> = serde_json::from_str(
+            r#"[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model-b","options":[{"value":"model-b","name":"Model B"}]},{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]}]"#,
+        )
         .unwrap();
         assert!(model_options(&without_effort).is_empty());
     }
@@ -1876,39 +1404,24 @@ mod tests {
     /// background task.
     #[test]
     fn open_tools_outliving_a_completed_turn_background_and_settle() {
-        let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
-        let _ = dialect.session_update(
+        let (dialect, mut state) = started_state();
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_daemon",
-                "title": "sleep 60",
-                "kind": "execute",
-                "status": "in_progress",
-                "rawInput": { "CommandLine": "sleep 60", "IsDaemon": true }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_daemon","title":"sleep 60","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"sleep 60","IsDaemon":true}}"#,
         );
-        let _ = dialect.session_update(
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_ask",
-                "title": "Run ask_question",
-                "kind": "other",
-                "status": "in_progress"
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_ask","title":"Run ask_question","kind":"other","status":"in_progress"}"#,
         );
         assert!(
             dialect
                 .before_turn_complete(&state, "turn-1", crate::TurnStatus::Interrupted)
                 .is_empty()
         );
-
         let before = dialect.before_turn_complete(&state, "turn-1", crate::TurnStatus::Completed);
-        assert!(matches!(
+        assert_ev!(
             before.as_slice(),
             [
                 AgentEvent::ItemBackgrounded {
@@ -1917,7 +1430,7 @@ mod tests {
                 },
                 AgentEvent::BackgroundTasksChanged { count: 1 }
             ] if item_id == "call_daemon"
-        ));
+        );
         let _ = state.end_turn(
             "turn-1",
             TurnEnd {
@@ -1926,260 +1439,148 @@ mod tests {
                 usage: None,
             },
         );
-
-        let settled = dialect.session_update(
+        let settled = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_daemon",
-                "status": "completed"
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_daemon","status":"completed"}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             settled.as_slice(),
             [
                 AgentEvent::ItemCompleted(_),
                 AgentEvent::BackgroundTasksChanged { count: 0 }
             ]
-        ));
+        );
     }
 
-    /// Antigravity reports MCP calls in `title` as `Run mcp_<server>_<tool>`
-    /// (and in child transcripts as `mcp_<server>_<tool>`). Normalizing against
-    /// the session's server names turns them into `server/tool` so `ToolName`
-    /// and Tcode's own tool views (such as `tcode_visualize`) recognize them,
-    /// while leaving built-in tools untouched.
     #[test]
     fn mcp_tool_titles_normalize_to_slashed_server_and_tool_names() {
-        let dialect = Antigravity::default();
-        *dialect.mcp_servers.lock().unwrap() = vec![
-            "tcode_visualize".into(),
-            "tcode_control".into(),
-            "tcode_pull_requests".into(),
-            "my-docs".into(),
-        ];
+        let (dialect, mut state) = started_state();
+        *dialect.mcp_servers.lock().unwrap() = [
+            "tcode_visualize",
+            "tcode_control",
+            "tcode_pull_requests",
+            "my-docs",
+        ]
+        .map(Into::into)
+        .to_vec();
 
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
-        let started = dialect.session_update(
+        let started = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_vis",
-                "title": "Run mcp_tcode_visualize_visualize",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "title": "Overview", "html": "<div>ok</div>" }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_vis","title":"Run mcp_tcode_visualize_visualize","kind":"other","status":"in_progress","rawInput":{"title":"Overview","html":"<div>ok</div>"}}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             started.as_slice(),
-            [AgentEvent::ItemStarted(ThreadItem {
-                content: ItemContent::ToolCall { name, .. },
-                ..
-            })] if name == "tcode_visualize/visualize"
-        ));
-
-        let completed = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_vis",
-                "status": "completed",
-                "rawOutput": "{\"rendered\":true}"
-            })),
+            [AgentEvent::ItemStarted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. })] if name == "tcode_visualize/visualize"
         );
-        assert!(matches!(
+        let completed = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_vis","status":"completed","rawOutput":"{\"rendered\":true}"}"#,
+        );
+        assert_ev!(
             completed.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::ToolCall { name, .. },
-                ..
-            })] if name == "tcode_visualize/visualize"
-                && crate::ToolName::parse(name) == crate::ToolName {
-                    server: Some("tcode_visualize"),
-                    tool: "visualize",
-                }
-        ));
+            [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. })]
+                if name == "tcode_visualize/visualize"
+                    && crate::ToolName::parse(name) == crate::ToolName { server: Some("tcode_visualize"), tool: "visualize" }
+        );
 
         let servers = dialect.mcp_servers.lock().unwrap().clone();
-        assert_eq!(
-            normalize_mcp_tool_name("Run mcp_tcode_pull_requests_link_pull_request", &servers)
-                .as_deref(),
-            Some("tcode_pull_requests/link_pull_request")
-        );
-        assert_eq!(
-            normalize_mcp_tool_name("mcp_tcode_control_outline", &servers).as_deref(),
-            Some("tcode_control/outline")
-        );
-        assert_eq!(
-            normalize_mcp_tool_name("Run mcp_my_docs_search_pages", &servers).as_deref(),
-            Some("my-docs/search_pages")
-        );
-        assert_eq!(normalize_mcp_tool_name("Run schedule", &servers), None);
-        assert_eq!(normalize_mcp_tool_name("read_file", &servers), None);
+        for (raw, expected) in [
+            (
+                "Run mcp_tcode_pull_requests_link_pull_request",
+                Some("tcode_pull_requests/link_pull_request"),
+            ),
+            ("mcp_tcode_control_outline", Some("tcode_control/outline")),
+            ("Run mcp_my_docs_search_pages", Some("my-docs/search_pages")),
+            ("Run schedule", None),
+            ("read_file", None),
+        ] {
+            assert_eq!(
+                normalize_mcp_tool_name(raw, &servers).as_deref(),
+                expected,
+                "{raw}"
+            );
+        }
     }
 
-    /// `exit_plan_mode` and `enter_plan_mode` map to canonical `Plan` and
-    /// `PlanModeEntered` items across `tool_call` -> `tool_call_update`
-    /// (observed in `agy acp` 1.5.20 orchestrator turns), while failures keep
-    /// their error visible as a failed `ToolCall` and empty plans fall through.
     #[test]
     fn plan_mode_tools_map_to_plan_and_plan_mode_entered() {
-        let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
+        let (dialect, mut state) = started_state();
         let plan = "# Batch 1\n\n1. Update parser\n2. Run tests";
-        let started_exit = dialect.session_update(
+        let s = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_exit",
-                "title": "Run exit_plan_mode",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "plan": plan }
-            })),
+            r##"{"sessionUpdate":"tool_call","toolCallId":"call_exit","title":"Run exit_plan_mode","kind":"other","status":"in_progress","rawInput":{"plan":"# Batch 1\n\n1. Update parser\n2. Run tests"}}"##,
         );
-        assert!(matches!(
-            started_exit.as_slice(),
-            [AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Plan { markdown },
-            })] if id == "call_exit" && markdown == plan
-        ));
-
-        let completed_exit = dialect.session_update(
+        assert_ev!(
+            s.as_slice(),
+            [AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: None, content: ItemContent::Plan { markdown } })] if id == "call_exit" && markdown == plan
+        );
+        let c = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_exit",
-                "status": "completed",
-                "rawOutput": "Plan mode is off."
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_exit","status":"completed","rawOutput":"Plan mode is off."}"#,
         );
-        assert!(matches!(
-            completed_exit.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Plan { markdown },
-            })] if id == "call_exit" && markdown == plan
-        ));
+        assert_ev!(
+            c.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Plan { markdown } })] if id == "call_exit" && markdown == plan
+        );
 
         let reason = "Tests failed twice.\n1. Foo failed\n2. Bar panicked";
-        let started_enter = dialect.session_update(
+        let s = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_enter",
-                "title": "Run enter_plan_mode",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "reason": reason }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_enter","title":"Run enter_plan_mode","kind":"other","status":"in_progress","rawInput":{"reason":"Tests failed twice.\n1. Foo failed\n2. Bar panicked"}}"#,
         );
-        assert!(matches!(
-            started_enter.as_slice(),
-            [AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::PlanModeEntered { reason: Some(text) },
-            })] if id == "call_enter" && text == reason
-        ));
+        assert_ev!(
+            s.as_slice(),
+            [AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: None, content: ItemContent::PlanModeEntered { reason: Some(text) } })] if id == "call_enter" && text == reason
+        );
+        let c = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_enter","status":"completed","rawOutput":"Plan mode is on."}"#,
+        );
+        assert_ev!(
+            c.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::PlanModeEntered { reason: Some(text) } })] if id == "call_enter" && text == reason
+        );
 
-        let completed_enter = dialect.session_update(
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_enter",
-                "status": "completed",
-                "rawOutput": "Plan mode is on."
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_enter_fail","title":"Run enter_plan_mode","kind":"other","status":"in_progress","rawInput":{"reason":"Re-plan"}}"#,
         );
-        assert!(matches!(
-            completed_enter.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::PlanModeEntered { reason: Some(text) },
-            })] if id == "call_enter" && text == reason
-        ));
-
-        // A failed update reverts to a failed ToolCall so the error stays visible.
-        let _ = dialect.session_update(
+        let f = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_enter_fail",
-                "title": "Run enter_plan_mode",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "reason": "Re-plan" }
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_enter_fail","status":"failed","rawOutput":"Already in plan mode"}"#,
         );
-        let failed_enter = dialect.session_update(
+        assert_ev!(
+            f.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::ToolCall { name, status: ItemStatus::Failed, output: Some(output), .. }, .. })] if id == "call_enter_fail" && name == "enter_plan_mode" && output == "Already in plan mode"
+        );
+        let e = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_enter_fail",
-                "status": "failed",
-                "rawOutput": "Already in plan mode"
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_exit_empty","title":"Run exit_plan_mode","kind":"other","status":"completed","rawInput":{"plan":"   "}}"#,
         );
-        assert!(matches!(
-            failed_enter.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::ToolCall {
-                    name,
-                    status: ItemStatus::Failed,
-                    output: Some(output),
-                    ..
-                },
-                ..
-            })] if id == "call_enter_fail"
-                && name == "enter_plan_mode"
-                && output == "Already in plan mode"
-        ));
-
-        // An exit_plan_mode call with no plan text falls through as a regular ToolCall.
-        let empty_exit = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_exit_empty",
-                "title": "Run exit_plan_mode",
-                "kind": "other",
-                "status": "completed",
-                "rawInput": { "plan": "   " }
-            })),
+        assert_ev!(
+            e.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::ToolCall { .. }, .. })] if id == "call_exit_empty"
         );
-        assert!(matches!(
-            empty_exit.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::ToolCall { .. },
-                ..
-            })] if id == "call_exit_empty"
-        ));
     }
 
-    /// `read_file` on an image over `agy acp` 1.5.23 sends only the text
-    /// placeholder `"Showing binary file of type image/..."` with no inline
-    /// image block; `enrich_events` captures the file from disk, skips
-    /// non-image binaries, and does not duplicate inline images.
     #[test]
     fn read_file_image_captures_bytes_from_disk_and_skips_non_images() {
         use base64::Engine as _;
 
         const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg==";
-        let dir = std::env::temp_dir().join(format!("tcode-agy-img-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let png_path = dir.join("shot.png");
-        let pdf_path = dir.join("doc.pdf");
+        let dir = TempDir::new("agy-img-test");
+        let png_path = dir.path().join("shot.png");
+        let pdf_path = dir.path().join("doc.pdf");
         std::fs::write(
             &png_path,
             base64::engine::general_purpose::STANDARD
@@ -2190,105 +1591,46 @@ mod tests {
         std::fs::write(&pdf_path, b"%PDF-1.4\n").unwrap();
 
         let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, dir.clone());
+        let mut state = State::new(ProviderKind::Antigravity, dir.path().to_path_buf());
         let _ = state.begin_agent_turn("turn-1");
+        let send = |state: &mut State, v: Value| {
+            let n: acp::SessionNotification =
+                serde_json::from_value(json!({"sessionId": "session-1", "update": v})).unwrap();
+            let mut evs = dialect.session_update(state, n);
+            smol::block_on(dialect.enrich_events(dir.path(), &mut evs));
+            evs
+        };
 
-        let _ = dialect.session_update(
+        let _ = send(
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_img",
-                "title": "File shot.png",
-                "kind": "read",
-                "status": "in_progress",
-                "locations": [{ "path": png_path }],
-                "rawInput": { "Path": png_path }
-            })),
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_img","title":"File shot.png","kind":"read","status":"in_progress","locations":[{"path":png_path}],"rawInput":{"Path":png_path}}),
         );
-        let mut completed = dialect.session_update(
+        let completed = send(
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_img",
-                "status": "completed",
-                "rawOutput": "Showing binary file of type image/png",
-                "content": [{
-                    "type": "content",
-                    "content": { "type": "text", "text": "Showing binary file of type image/png" }
-                }]
-            })),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call_img","status":"completed","rawOutput":"Showing binary file of type image/png","content":[{"type":"content","content":{"type":"text","text":"Showing binary file of type image/png"}}]}),
         );
-        smol::block_on(dialect.enrich_events(&dir, &mut completed));
-        assert!(matches!(
+        assert_ev!(
             completed.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::ToolCall {
-                    image_reads,
-                    output: Some(output),
-                    family: Some(family),
-                    ..
-                },
-                ..
-            })] if id == "call_img"
-                && output == "Showing binary file of type image/png"
-                && matches!(family.as_ref(), crate::ToolFamily::Read { .. })
-                && image_reads.len() == 1
-                && image_reads[0].media_type == "image/png"
-                && image_reads[0].data_base64 == PNG_B64
-        ));
-
-        // If ACP already delivered an inline image block, enrichment does not duplicate it.
-        let mut inline = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_inline",
-                "title": "File shot.png",
-                "kind": "read",
-                "status": "completed",
-                "locations": [{ "path": png_path }],
-                "content": [
-                    { "type": "content", "content": { "type": "text", "text": "Showing binary file of type image/png" } },
-                    { "type": "content", "content": { "type": "image", "mimeType": "image/png", "data": PNG_B64 } }
-                ]
-            })),
+            [AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::ToolCall { image_reads, output: Some(output), family: Some(family), .. }, .. })]
+                if id == "call_img" && output == "Showing binary file of type image/png" && matches!(family.as_ref(), crate::ToolFamily::Read { .. }) && image_reads.len() == 1 && image_reads[0].media_type == "image/png" && image_reads[0].data_base64 == PNG_B64
         );
-        smol::block_on(dialect.enrich_events(&dir, &mut inline));
-        assert!(matches!(
+
+        let inline = send(
+            &mut state,
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_inline","title":"File shot.png","kind":"read","status":"completed","locations":[{"path":png_path}],"content":[{"type":"content","content":{"type":"text","text":"Showing binary file of type image/png"}},{"type":"content","content":{"type":"image","mimeType":"image/png","data":PNG_B64}}]}),
+        );
+        assert_ev!(
             inline.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::ToolCall { image_reads, .. },
-                ..
-            })] if image_reads.len() == 1
-        ));
-
-        // Non-image binary reads (such as PDF) stay text-only.
-        let mut pdf = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_pdf",
-                "title": "File doc.pdf",
-                "kind": "read",
-                "status": "completed",
-                "locations": [{ "path": pdf_path }],
-                "rawOutput": "Showing binary file of type application/pdf",
-                "content": [{
-                    "type": "content",
-                    "content": { "type": "text", "text": "Showing binary file of type application/pdf" }
-                }]
-            })),
+            [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. })] if image_reads.len() == 1
         );
-        smol::block_on(dialect.enrich_events(&dir, &mut pdf));
-        assert!(matches!(
-            pdf.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::ToolCall { image_reads, .. },
-                ..
-            })] if image_reads.is_empty()
-        ));
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let pdf = send(
+            &mut state,
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_pdf","title":"File doc.pdf","kind":"read","status":"completed","locations":[{"path":pdf_path}],"rawOutput":"Showing binary file of type application/pdf","content":[{"type":"content","content":{"type":"text","text":"Showing binary file of type application/pdf"}}]}),
+        );
+        assert_ev!(
+            pdf.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. })] if image_reads.is_empty()
+        );
     }
 }

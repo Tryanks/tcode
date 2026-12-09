@@ -1,39 +1,21 @@
-//! Media a pull request's conversation points at on GitHub's own hosts. In a private repository
-//! GitHub answers an unauthenticated request for one with 404, so the host reads it with the
-//! github.com credential and hands back bounded bytes.
-
 use super::{GitHubApi, GitHubError};
-use crate::forge::http::text;
-use std::{
-    io::Read as _,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use crate::forge::http::{MediaError, fetch_media};
+use std::time::Duration;
 use tcode_protocol::{MAX_PULL_REQUEST_MEDIA_BYTES, PullRequestMedia};
 use url::Url;
 
-/// The hosts the credential is for. A redirect leads to a signed object URL that authorizes
-/// with its own signature, and the store behind it has no business seeing a token.
 const CREDENTIALED_HOSTS: [&str; 4] = [
     "github.com",
     "www.github.com",
     "raw.githubusercontent.com",
     "media.githubusercontent.com",
 ];
-const MAX_REDIRECTS: usize = 3;
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a client may reuse the bytes before asking again.
-const EXPIRY: Duration = Duration::from_secs(3600);
 
-/// How the host reads a URL a pull request names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaSource {
-    /// An upload, a legacy upload or a repository file, which a private repository serves only
-    /// with the github.com credential.
     Credentialed(Url),
-    /// Bytes GitHub serves without a credential: a legacy `user-images` upload, a signed
-    /// `private-user-images` link, or a camo proxy.
     Public(Url),
-    /// An author's avatar, public, and read only for an author the conversation names.
     Avatar(Url),
 }
 
@@ -45,8 +27,6 @@ impl MediaSource {
     }
 }
 
-/// The URL to read for `source`, or `None` when it is not media on GitHub's own hosts. Port,
-/// userinfo and fragment say nothing about which bytes GitHub serves.
 pub fn classify(source: &str) -> Option<MediaSource> {
     let url = Url::parse(source).ok()?;
     if url.scheme() != "https" {
@@ -89,7 +69,6 @@ pub fn classify(source: &str) -> Option<MediaSource> {
             .ok()
             .map(MediaSource::Credentialed);
     }
-    // `blob` and `raw` both address file bytes; the raw host is the one that honours the token.
     match segments.as_slice() {
         [owner, repository, "raw" | "blob", rest @ ..]
             if !owner.is_empty()
@@ -107,164 +86,39 @@ pub fn classify(source: &str) -> Option<MediaSource> {
     }
 }
 
-pub(crate) fn media_type(value: &str) -> Option<String> {
-    let value = value.split(';').next()?.trim().to_ascii_lowercase();
-    let (kind, subtype) = value.split_once('/')?;
-    (matches!(kind, "image" | "video" | "audio")
-        && !subtype.is_empty()
-        && subtype
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^.+-_".contains(&byte)))
-    .then_some(value)
-}
-
-/// The raw host labels every committed binary `application/octet-stream`, so the name decides
-/// those.
-pub(crate) fn type_from_name(url: &Url) -> Option<&'static str> {
-    let name = url.path_segments()?.next_back()?.to_ascii_lowercase();
-    Some(match name.rsplit_once('.')?.1 {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "ico" => "image/x-icon",
-        "tif" | "tiff" => "image/tiff",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
-        "wav" => "audio/wav",
-        "ogg" => "audio/ogg",
-        _ => return None,
-    })
-}
-
-/// An SVG is a document; the client draws it as an image only, so its dimensions are the
-/// layout's. Every other image must be one whose dimensions the image crate reads.
-pub(crate) fn bounded(mime: &str, bytes: &[u8]) -> Result<(), GitHubError> {
-    if mime != "image/svg+xml" {
-        image::ImageReader::new(std::io::Cursor::new(bytes))
-            .with_guessed_format()
-            .ok()
-            .and_then(|reader| reader.into_dimensions().ok())
-            .ok_or(GitHubError::UnsupportedMedia)?;
-    }
-    Ok(())
-}
-
 pub(super) fn fetch(
     api: &GitHubApi,
     source: &MediaSource,
     validator: Option<&str>,
 ) -> Result<PullRequestMedia, GitHubError> {
-    let mut target = source.url().clone();
-    // Without a github.com credential a public asset still loads, and a private one fails as
-    // it does in a browser that is not signed in.
-    let token = matches!(source, MediaSource::Credentialed(_))
+    let authorization = matches!(source, MediaSource::Credentialed(_))
         .then(|| api.credentials().get("github.com").ok())
         .flatten()
-        .map(|credential| credential.token);
-    let started = Instant::now();
+        .map(|credential| format!("Bearer {}", credential.token));
     let _permit = api.gate.acquire();
-    let response = 'hops: {
-        for hop in 0..=MAX_REDIRECTS {
-            let remaining = TIMEOUT.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                return Err(GitHubError::Deadline);
-            }
-            let mut request = ureq::http::Request::get(target.as_str())
-                .header("User-Agent", "tcode")
-                .header("Accept-Encoding", "identity");
+    fetch_media(
+        &api.agent,
+        source.url(),
+        TIMEOUT,
+        Some(MAX_PULL_REQUEST_MEDIA_BYTES as u64),
+        |target| {
             let credentialed = target.host_str().is_some_and(|host| {
                 CREDENTIALED_HOSTS.contains(&host.to_ascii_lowercase().as_str())
             });
-            if let (true, Some(token)) = (credentialed, &token) {
-                request = request.header("Authorization", format!("Bearer {token}"));
-            }
-            // An entity tag is quoted; anything else is the Last-Modified date it came from.
-            if let Some(validator) = validator {
-                let header = if validator.starts_with('"') || validator.starts_with("W/") {
-                    "If-None-Match"
-                } else {
-                    "If-Modified-Since"
-                };
-                request = request.header(header, validator);
-            }
-            let response =
-                crate::forge::http::send(&api.agent, request, None, remaining).map_err(|_| {
-                    if started.elapsed() >= TIMEOUT {
-                        GitHubError::Deadline
-                    } else {
-                        GitHubError::Request
-                    }
-                })?;
-            match response.status().as_u16() {
-                404 => return Err(GitHubError::NotFound),
-                status @ 400.. => {
-                    return Err(GitHubError::Response {
-                        status,
-                        messages: Vec::new(),
-                    });
-                }
-                300..=303 | 305..=399 => {}
-                _ => break 'hops response,
-            }
-            // A chain this long is not GitHub answering with bytes.
-            let next = text(&response, "location")
-                .and_then(|location| target.join(location).ok())
-                .filter(|next| next.scheme() == "https" && hop < MAX_REDIRECTS)
-                .ok_or(GitHubError::InvalidResponse)?;
-            target = next;
-        }
-        return Err(GitHubError::InvalidResponse);
-    };
-    let expires_at = (SystemTime::now() + EXPIRY)
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    if response.status() == 304 {
-        return Ok(PullRequestMedia::NotModified { expires_at });
-    }
-    let mime = text(&response, "content-type")
-        .and_then(media_type)
-        .or_else(|| type_from_name(&target).map(str::to_owned))
-        .or_else(|| type_from_name(source.url()).map(str::to_owned))
-        .ok_or(GitHubError::UnsupportedMedia)?;
-    if !mime.starts_with("image/") {
-        return Ok(PullRequestMedia::External { mime });
-    }
-    let declared = text(&response, "content-length").and_then(|value| value.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > MAX_PULL_REQUEST_MEDIA_BYTES as u64) {
-        return Err(GitHubError::BodyTooLarge);
-    }
-    let validator = text(&response, "etag")
-        .or_else(|| text(&response, "last-modified"))
-        .map(str::to_owned);
-    let limit = tcode_protocol::max_pull_request_media_bytes(&mime, validator.as_deref());
-    let mut bytes = Vec::new();
-    response
-        .into_body()
-        .into_reader()
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| {
-            if started.elapsed() >= TIMEOUT {
-                GitHubError::Deadline
-            } else {
-                GitHubError::Request
-            }
-        })?;
-    if bytes.len() > limit {
-        return Err(GitHubError::BodyTooLarge);
-    }
-    bounded(&mime, &bytes)?;
-    Ok(PullRequestMedia::Image {
-        bytes,
-        mime,
+            credentialed.then_some(authorization.as_deref()).flatten()
+        },
         validator,
-        expires_at,
+    )
+    .map_err(|failure| match failure {
+        MediaError::NotFound => GitHubError::NotFound,
+        MediaError::TooLarge => GitHubError::BodyTooLarge,
+        MediaError::UnsupportedMedia => GitHubError::UnsupportedMedia,
+        MediaError::Deadline => GitHubError::Deadline,
+        MediaError::Status(status) => GitHubError::Response {
+            status,
+            messages: Vec::new(),
+        },
+        MediaError::Redirect => GitHubError::InvalidResponse,
+        MediaError::Unreadable => GitHubError::Request,
     })
 }

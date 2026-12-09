@@ -26,8 +26,6 @@ impl TerminalDrawer {
     ) {
         self.focus_handle.focus(window, cx);
         window.request_virtual_keyboard();
-        // The middle button is the terminal's (a paste on Linux, a report to a
-        // program reading the mouse), never the window's autoscroll.
         if event.button == MouseButton::Middle {
             cx.stop_propagation();
         }
@@ -186,8 +184,6 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// Carries the selection being dragged on `terminal_id` to the pointer,
-    /// wherever it is, and scrolls while it is past the grid's top or bottom.
     pub(super) fn drag_selection(
         &mut self,
         terminal_id: u64,
@@ -195,7 +191,6 @@ impl TerminalDrawer {
         cx: &mut Context<Self>,
     ) {
         if event.pressed_button != Some(MouseButton::Left) {
-            // The release went somewhere this drawer never heard it.
             self.end_selection_drag(terminal_id, cx);
             return;
         }
@@ -261,9 +256,6 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// One frame of a dragged selection's scrolling: `delta` pixels toward the
-    /// live screen (negative toward the history), the selection's far end
-    /// staying under the pointer as the content moves.
     pub(super) fn drag_scroll_tick(
         &mut self,
         terminal_id: u64,
@@ -290,7 +282,6 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// The left button came up, on the grid or anywhere else.
     pub(super) fn end_selection_drag(&mut self, terminal_id: u64, cx: &mut Context<Self>) {
         self.drag_scroll.stop();
         if self.selection_drag.on_up(terminal_id) {

@@ -1,15 +1,13 @@
-//! What a client reads of a linked pull request: its files, file text at a revision, the
-//! conversation, the account's viewed files, and media the conversation points at.
-
 use super::{
     GitHubApi, GitHubError, RequestOptions, RestRequest,
     api::{Authentication, DEADLINE_CAP},
-    graphql::{self, AliasItem, Document, Variables},
+    graphql::{self, AliasItem, Document, Variables, next_cursor, nodes},
     media,
     read_cache::{Fresh, ReadCache, ReadKey},
     repository::Repository,
 };
-use agent::FileChangeKind;
+use crate::forge::{diff_files, percent_encode, rest::trim_diff_hunk};
+use agent::{FileChangeKind, JsonValueExt as _};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -22,27 +20,22 @@ use tcode_protocol::{
     PullRequestFile, PullRequestFileText, PullRequestLabel, PullRequestLabelCandidate,
     PullRequestLabelCandidates, PullRequestMedia, PullRequestPatch, PullRequestPermissions,
     PullRequestReaction, PullRequestReactionContent, PullRequestReviewAnchor,
-    PullRequestReviewState, PullRequestReviewThread, PullRequestReviewVerdict, PullRequestReviewer,
+    PullRequestReviewState, PullRequestReviewThread, PullRequestReviewer,
     PullRequestReviewerCandidate, PullRequestReviewerCandidates, PullRequestReviewerKind,
     PullRequestReviewerState, PullRequestThreadReplies, PullRequestViewedFiles,
     PullRequestViewedState,
 };
 
 pub(super) const READ_TTL: Duration = Duration::from_secs(60);
-/// A merged pull request changes no more, short of an edited comment.
 const MERGED_TTL: Duration = Duration::from_secs(600);
 const VIEWED_TTL: Duration = Duration::from_secs(15);
-/// Text at a commit never changes; the bound is only on how long it holds memory.
 const TEXT_TTL: Duration = Duration::from_secs(600);
 const FILE_BYTES: usize = 1024 * 1024;
 const FILES_PER_PAGE: usize = 100;
-/// Past this many requests a list is reported incomplete rather than read on.
 pub(super) const MAX_PAGES: usize = 10;
 const VIEWED_PAGES: usize = 5;
 const EMPTY_BLOB: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
-/// Pull requests whose node id is remembered; an id never changes, so this bounds memory only.
 const NODE_IDS: usize = 128;
-
 const ACTOR: &str = "author { login avatarUrl(size: 64) }";
 const REACTIONS: &str = "reactionGroups { content viewerHasReacted reactors { totalCount } }";
 const VIEWER: &str = "viewerCanUpdate viewerCanReact";
@@ -52,26 +45,19 @@ pub(super) struct Revisions {
     base: String,
     pub(super) head: String,
     changed_files: u64,
-    /// The pull request's GraphQL id, which the viewed mutation names.
     node_id: String,
 }
 
-/// The changed files between two commits: the whole diff, or a page of GitHub's files listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Files {
     pub base: String,
     pub head: String,
     pub files: Vec<PullRequestFile>,
-    /// GitHub refused or cut the whole diff and pages its changed files instead.
     pub next_page: Option<u32>,
-    /// Every changed file has been listed once the pages before this one were read too.
     pub complete: bool,
-    /// GitHub's count of changed files, which a listing may fall short of.
     pub changed_files: u64,
 }
 
-/// The one owner of what the host has read of pull requests; the writes in
-/// [`super::pull_request_actions`] drop what they change through it.
 pub struct PullRequestReads {
     pub(super) api: Arc<GitHubApi>,
     pub(super) revisions: ReadCache<Revisions>,
@@ -83,7 +69,6 @@ pub struct PullRequestReads {
     pub(super) labels: ReadCache<PullRequestLabelCandidates>,
     pub(super) reviewers: ReadCache<PullRequestReviewerCandidates>,
     pub(super) action_states: ReadCache<tcode_protocol::PullRequestActionState>,
-    /// Filled only by a successful read, oldest first.
     node_ids: Mutex<Vec<(PullRequestKey, String)>>,
 }
 
@@ -187,8 +172,6 @@ impl Reader<'_> {
         Ok((revisions, ttl))
     }
 
-    /// GitHub refuses a whole diff past its own limits; the files are then read a page at a
-    /// time instead. A failing page reports the original refusal.
     fn whole_diff(&self, revisions: &Revisions) -> Result<Files, GitHubError> {
         let path = self.rest_path(&format!("pulls/{}", self.key.number));
         let answer = self.api.rest(
@@ -311,45 +294,36 @@ impl Reader<'_> {
                 break;
             }
         }
-        let mut complete = !more_comments && !more_reviews;
         comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
 
         let thread_query = format!(
             "query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $cursor: String) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ reviewThreads(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide viewerCanReply viewerCanResolve viewerCanUnresolve comments(first: 10) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {comment} diffHunk commit {{ oid }} originalCommit {{ oid }} }} }} }} }} }} }} }}"
         );
-        let mut threads = Vec::new();
-        let mut cursor = Value::Null;
-        for page in 1..=MAX_PAGES {
-            let response = self.query(
-                "PullRequestReviewThreads",
-                thread_query.clone(),
-                [("cursor", cursor.clone())],
-            )?;
-            let connection = &response["data"]["repository"]["pullRequest"]["reviewThreads"];
-            threads.extend(nodes(connection).filter_map(thread_from));
-            match next_cursor(connection) {
-                Some(next) if page < MAX_PAGES => cursor = Value::String(next),
-                Some(_) => complete = false,
-                None => break,
-            }
-        }
+        let thread_pages = graphql::pages(
+            MAX_PAGES,
+            |cursor| {
+                self.query(
+                    "PullRequestReviewThreads",
+                    thread_query.clone(),
+                    [("cursor", json!(cursor))],
+                )
+                .map(|r| r["data"]["repository"]["pullRequest"]["reviewThreads"].clone())
+            },
+            next_cursor,
+        )?;
+        let complete = !more_comments && !more_reviews && !thread_pages.truncated;
+        let threads: Vec<_> = thread_pages
+            .pages
+            .iter()
+            .flat_map(|page| nodes(page).filter_map(thread_from))
+            .collect();
         let description = description.ok_or(GitHubError::InvalidResponse)?;
         let pr = &head["pullRequest"];
-        // Triage may label; write may also ask for reviews (study: provider permission map).
         let role = head["viewerPermission"].as_str().unwrap_or_default();
         let writes = matches!(role, "ADMIN" | "MAINTAIN" | "WRITE");
         let permissions = PullRequestPermissions {
             update: description.viewer_can_update,
-            // GitHub refuses an approval or a change request from the author.
-            verdicts: if pr["viewerDidAuthor"].as_bool() == Some(true) {
-                vec![PullRequestReviewVerdict::Comment]
-            } else {
-                vec![
-                    PullRequestReviewVerdict::Comment,
-                    PullRequestReviewVerdict::Approve,
-                    PullRequestReviewVerdict::RequestChanges,
-                ]
-            },
+            verdicts: crate::forge::rest::review_verdicts(true, pr.flag("viewerDidAuthor")),
             label: writes || role == "TRIAGE",
             request_reviewers: writes,
         };
@@ -394,7 +368,6 @@ impl Reader<'_> {
             [("thread", json!(thread)), ("cursor", json!(after))],
         )?;
         let data = &response["data"];
-        // A thread id names any thread on GitHub; only this pull request's are read here.
         let owner = data["repository"]["pullRequest"]["id"].as_str();
         if owner.is_none() || data["node"]["pullRequest"]["id"].as_str() != owner {
             return Err(GitHubError::NotFound);
@@ -438,7 +411,7 @@ impl Reader<'_> {
                     "DISMISSED" => PullRequestViewedState::Dismissed,
                     _ => PullRequestViewedState::Unviewed,
                 };
-                Some((node["path"].as_str()?.to_owned(), state))
+                Some((node.str_owned("path")?, state))
             })
             .collect();
         Ok(PullRequestViewedFiles {
@@ -472,8 +445,6 @@ impl Reader<'_> {
                 })
             })
             .collect();
-        // A label that cannot be seen cannot be taken off, so one the repository no longer lists
-        // leads anyway.
         let missing = applied
             .iter()
             .filter(|name| listed.iter().all(|label| &label.name != *name))
@@ -486,12 +457,10 @@ impl Reader<'_> {
             });
         Ok(PullRequestLabelCandidates {
             labels: missing.chain(listed.iter().cloned()).collect(),
-            complete: repository["labels"]["pageInfo"]["hasNextPage"].as_bool() != Some(true),
+            complete: !repository["labels"]["pageInfo"].flag("hasNextPage"),
         })
     }
 
-    /// `assignableUsers` is the list GitHub's own picker offers; `collaborators` is refused to
-    /// anyone without push access.
     fn reviewer_candidates(&self) -> Result<PullRequestReviewerCandidates, GitHubError> {
         let response = self.query(
             "PullRequestReviewerCandidates",
@@ -531,8 +500,7 @@ impl Reader<'_> {
         }
         Ok(PullRequestReviewerCandidates {
             reviewers,
-            complete: repository["assignableUsers"]["pageInfo"]["hasNextPage"].as_bool()
-                != Some(true),
+            complete: !repository["assignableUsers"]["pageInfo"].flag("hasNextPage"),
         })
     }
 }
@@ -554,7 +522,6 @@ impl PullRequestReads {
         })
     }
 
-    /// Captures the credential once, so every request of a read is the same account's.
     pub(super) fn reader<'a>(&'a self, key: &'a PullRequestKey) -> Result<Reader<'a>, GitHubError> {
         let repository = Repository::from_key(key).ok_or(GitHubError::InvalidInput)?;
         let credential = self.api.credentials().get(&key.host)?;
@@ -571,8 +538,6 @@ impl PullRequestReads {
         })
     }
 
-    /// The whole diff, or with `page` one page of the changed files once the whole diff was
-    /// refused.
     pub fn files(
         &self,
         key: &PullRequestKey,
@@ -584,15 +549,12 @@ impl PullRequestReads {
         let reader = self.reader(key)?;
         let revisions = self.revisions(&reader)?;
         self.files.read(
-            // Files are a head's: a moved head is a different read.
             reader.read_key(format!("files {} {page:?}", revisions.head)),
             || {
                 let files = match page {
                     None => reader.whole_diff(&revisions)?,
                     Some(page) => reader.files_page(&revisions, page)?,
                 };
-                // Files that disagree with the count read beside the revisions were listed
-                // after a push the revisions predate; the next read asks for them again.
                 let listed = files.files.len() as u64
                     + page.map_or(0, |page| (page as u64 - 1) * FILES_PER_PAGE as u64);
                 if listed > revisions.changed_files
@@ -632,7 +594,6 @@ impl PullRequestReads {
         Ok(revisions)
     }
 
-    /// The pull request's GraphQL id, from its REST read the first time it is needed.
     pub(super) fn node_id(&self, reader: &Reader<'_>) -> Result<String, GitHubError> {
         let held = self
             .node_ids
@@ -647,7 +608,6 @@ impl PullRequestReads {
         }
     }
 
-    /// A file's text at a commit of the pull request's repository.
     pub fn file_text(
         &self,
         key: &PullRequestKey,
@@ -680,7 +640,6 @@ impl PullRequestReads {
         )
     }
 
-    /// The account the host reads the pull request as, named as its conversation names it.
     pub fn account(&self, key: &PullRequestKey) -> Result<String, GitHubError> {
         Ok(self.reader(key)?.account_name())
     }
@@ -711,8 +670,6 @@ impl PullRequestReads {
         )
     }
 
-    /// Marks or unmarks files as viewed in one request; the viewed files are read again after,
-    /// whether it succeeded or not.
     pub fn set_viewed(
         &self,
         key: &PullRequestKey,
@@ -770,8 +727,6 @@ impl PullRequestReads {
         Ok(())
     }
 
-    /// Media on GitHub's hosts is read only where the pull request's conversation points at it,
-    /// so this is not a way to read anything else the account can see.
     pub fn media(
         &self,
         key: &PullRequestKey,
@@ -842,7 +797,6 @@ impl PullRequestReads {
         )
     }
 
-    /// Drops every answer about the pull request, for a change the sync observed.
     pub fn invalidate(&self, key: &PullRequestKey) {
         self.revisions.invalidate(key);
         self.files.invalidate(key);
@@ -876,7 +830,6 @@ fn conversation_bytes(conversation: &PullRequestConversation) -> usize {
     conversation_comments(conversation).map(comment_bytes).sum()
 }
 
-/// GitHub names a reviewer by login, and a team by its slug, in reads and writes alike.
 fn reviewer(login: String, kind: PullRequestReviewerKind) -> PullRequestReviewer {
     PullRequestReviewer {
         id: login.clone(),
@@ -885,8 +838,6 @@ fn reviewer(login: String, kind: PullRequestReviewerKind) -> PullRequestReviewer
     }
 }
 
-/// A requested reviewer: a user or bot by login, or a team by its slug, shown as GitHub
-/// mentions it, `@organization/team`.
 fn read_reviewer(raw: &Value) -> Option<PullRequestReviewer> {
     match text(raw, "slug") {
         Some(id) => Some(PullRequestReviewer {
@@ -905,25 +856,11 @@ pub(super) fn is_revision(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// A path the contents endpoint reads as a file in the repository; dot segments would leave it.
 fn is_repository_path(path: &str) -> bool {
     !path.is_empty()
         && path
             .split('/')
             .all(|segment| !matches!(segment, "" | "." | ".."))
-}
-
-pub(crate) fn percent_encode(segment: &str) -> String {
-    segment
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
 }
 
 pub(super) fn reaction_name(content: PullRequestReactionContent) -> &'static str {
@@ -947,67 +884,54 @@ fn text(raw: &Value, field: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn nodes(connection: &Value) -> impl Iterator<Item = &Value> {
-    connection["nodes"].as_array().into_iter().flatten()
-}
-
-fn next_cursor(connection: &Value) -> Option<String> {
-    connection["pageInfo"]["endCursor"]
-        .as_str()
-        .filter(|_| connection["pageInfo"]["hasNextPage"].as_bool() == Some(true))
-        .map(str::to_owned)
-}
-
 fn comment_from(
     raw: &Value,
     review_state: Option<PullRequestReviewState>,
 ) -> Option<PullRequestComment> {
-    let text = |field: &str| raw[field].as_str().map(str::to_owned);
     Some(PullRequestComment {
-        id: text("id")?,
-        author: raw["author"]["login"]
-            .as_str()
+        id: raw.str_owned("id")?,
+        author: raw["author"]
+            .str_owned("login")
             .map(|login| PullRequestActor {
-                login: login.to_owned(),
-                avatar_url: raw["author"]["avatarUrl"].as_str().map(str::to_owned),
+                login,
+                avatar_url: raw["author"].str_owned("avatarUrl"),
             }),
-        body: text("body").unwrap_or_default(),
-        created_at: text("submittedAt").or_else(|| text("createdAt"))?,
-        edited_at: text("lastEditedAt"),
-        url: text("url").filter(|url| !url.is_empty()),
+        body: raw.str_owned("body").unwrap_or_default(),
+        created_at: raw
+            .str_owned("submittedAt")
+            .or_else(|| raw.str_owned("createdAt"))?,
+        edited_at: raw.str_owned("lastEditedAt"),
+        url: raw.non_empty_owned("url"),
         review_state,
-        viewer_can_update: raw["viewerCanUpdate"].as_bool() == Some(true),
-        viewer_can_react: raw["viewerCanReact"].as_bool() == Some(true),
-        reactions: raw["reactionGroups"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        viewer_can_update: raw.flag("viewerCanUpdate"),
+        viewer_can_react: raw.flag("viewerCanReact"),
+        reactions: raw
+            .arr_slice("reactionGroups")
+            .iter()
             .filter_map(|group| {
-                let count = group["reactors"]["totalCount"].as_u64()?;
+                let count = group["reactors"].u64_at("totalCount")?;
                 let content = PullRequestReactionContent::ALL
                     .into_iter()
-                    .find(|content| Some(reaction_name(*content)) == group["content"].as_str())?;
+                    .find(|content| Some(reaction_name(*content)) == group.str_at("content"))?;
                 (count > 0).then(|| PullRequestReaction {
                     content,
                     count,
-                    viewer_reacted: group["viewerHasReacted"].as_bool().unwrap_or(false),
+                    viewer_reacted: group.flag("viewerHasReacted"),
                 })
             })
             .collect(),
     })
 }
 
-/// A review with no body is kept only when its state is the event itself. GitHub also opens a
-/// bodiless `COMMENTED` review around line comments, which the review threads carry.
 fn review_from(raw: &Value) -> Option<PullRequestComment> {
-    let state = match raw["state"].as_str()? {
+    let state = match raw.str_at("state")? {
         "APPROVED" => PullRequestReviewState::Approved,
         "CHANGES_REQUESTED" => PullRequestReviewState::ChangesRequested,
         "DISMISSED" => PullRequestReviewState::Dismissed,
         "PENDING" => PullRequestReviewState::Pending,
         _ => PullRequestReviewState::Commented,
     };
-    if raw["body"].as_str().unwrap_or_default().trim().is_empty()
+    if raw.str_at("body").unwrap_or_default().trim().is_empty()
         && matches!(
             state,
             PullRequestReviewState::Commented | PullRequestReviewState::Pending
@@ -1019,20 +943,14 @@ fn review_from(raw: &Value) -> Option<PullRequestComment> {
 }
 
 fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
-    let path = raw["path"].as_str()?.to_owned();
+    let path = raw.str_owned("path")?;
     let comments: Vec<_> = nodes(&raw["comments"]).collect();
-    let side = |field: &str| match raw[field].as_str() {
+    let side = match raw.str_at("diffSide") {
         Some("LEFT") => Some(ReviewSide::Old),
         Some("RIGHT") => Some(ReviewSide::New),
         _ => None,
     };
-    let line = |field: &str| {
-        raw[field]
-            .as_u64()
-            .and_then(|line| u32::try_from(line).ok())
-    };
-    // A current thread sits on the lines of the commit its comments are positioned on; an
-    // outdated one keeps the lines as they were first commented on.
+    let line = |field: &str| raw.u64_at(field).and_then(|l| u32::try_from(l).ok());
     let (end, start, commit) = match line("line") {
         Some(end) => (Some(end), line("startLine"), "commit"),
         None => (
@@ -1043,48 +961,38 @@ fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
     };
     let anchor = end.and_then(|end_line| {
         Some(PullRequestReviewAnchor {
-            revision: comments.first()?[commit]["oid"].as_str()?.to_owned(),
+            revision: comments.first()?[commit].str_owned("oid")?,
             path: path.clone(),
-            side: side("diffSide")?,
+            side: side?,
             start_line: start.unwrap_or(end_line).min(end_line),
             end_line,
         })
     });
     Some(PullRequestReviewThread {
-        id: raw["id"].as_str()?.to_owned(),
+        id: raw.str_owned("id")?,
         path,
-        resolved: raw["isResolved"].as_bool().unwrap_or(false),
-        outdated: raw["isOutdated"].as_bool().unwrap_or(false),
+        resolved: raw.flag("isResolved"),
+        outdated: raw.flag("isOutdated"),
         anchor,
         diff_hunk: comments
             .first()
-            .and_then(|comment| comment["diffHunk"].as_str())
-            .map(|hunk| {
-                let lines: Vec<_> = hunk
-                    .lines()
-                    .filter(|line| !line.starts_with("@@"))
-                    .collect();
-                lines[lines.len().saturating_sub(4)..].join("\n")
-            }),
+            .and_then(|comment| comment.str_at("diffHunk"))
+            .map(trim_diff_hunk),
         comments: comments
             .into_iter()
             .filter_map(|raw| comment_from(raw, None))
             .collect(),
-        total_comments: raw["comments"]["totalCount"].as_u64()?,
+        total_comments: raw["comments"].u64_at("totalCount")?,
         replies_after: next_cursor(&raw["comments"]),
-        viewer_can_reply: raw["viewerCanReply"].as_bool() == Some(true),
-        viewer_can_resolve: raw[if raw["isResolved"].as_bool() == Some(true) {
+        viewer_can_reply: raw.flag("viewerCanReply"),
+        viewer_can_resolve: raw.flag(if raw.flag("isResolved") {
             "viewerCanUnresolve"
         } else {
             "viewerCanResolve"
-        }]
-        .as_bool()
-            == Some(true),
+        }),
     })
 }
 
-/// Requests lead, as GitHub's sidebar lists them; a latest review by someone not asked again
-/// follows with its verdict. A dismissed or pending review is no verdict.
 fn reviewer_states(pr: &Value) -> Vec<PullRequestReviewerState> {
     let mut reviewers: Vec<PullRequestReviewerState> = Vec::new();
     for node in nodes(&pr["reviewRequests"]) {
@@ -1100,7 +1008,7 @@ fn reviewer_states(pr: &Value) -> Vec<PullRequestReviewerState> {
         });
     }
     for node in nodes(&pr["latestReviews"]) {
-        let verdict = match node["state"].as_str() {
+        let verdict = match node.str_at("state") {
             Some("APPROVED") => PullRequestReviewState::Approved,
             Some("CHANGES_REQUESTED") => PullRequestReviewState::ChangesRequested,
             Some("COMMENTED") => PullRequestReviewState::Commented,
@@ -1123,32 +1031,28 @@ fn reviewer_states(pr: &Value) -> Vec<PullRequestReviewerState> {
 }
 
 fn listed_file(row: &Value) -> Option<PullRequestFile> {
-    let path = row["filename"].as_str()?.to_owned();
-    let status = row["status"].as_str()?;
+    let path = row.str_owned("filename")?;
+    let status = row.str_at("status")?;
     let kind = match status {
         "added" | "copied" => FileChangeKind::Create,
         "removed" => FileChangeKind::Delete,
         "renamed" => FileChangeKind::Rename,
-        // GitHub says the file changed without saying how (a mode change).
         "changed" => FileChangeKind::Changed,
         _ => FileChangeKind::Modify,
     };
-    let additions = row["additions"].as_u64()?;
-    let deletions = row["deletions"].as_u64()?;
-    // The files API gives no reason for a missing patch: changed lines without one were
-    // withheld for size. A file with neither is empty, renamed alone, binary, or past GitHub's
-    // diff limits, and only the first two can be told apart here.
-    let patch = match row["patch"].as_str().filter(|patch| !patch.is_empty()) {
-        Some(patch) => PullRequestPatch::Hunks(patch.to_owned()),
+    let additions = row.u64_at("additions")?;
+    let deletions = row.u64_at("deletions")?;
+    let patch = match row.non_empty_owned("patch") {
+        Some(patch) => PullRequestPatch::Hunks(patch),
         None if additions + deletions > 0 => PullRequestPatch::Oversized,
-        None if kind == FileChangeKind::Rename || row["sha"].as_str() == Some(EMPTY_BLOB) => {
+        None if kind == FileChangeKind::Rename || row.str_at("sha") == Some(EMPTY_BLOB) => {
             PullRequestPatch::Hunks(String::new())
         }
         None => PullRequestPatch::Withheld,
     };
     Some(PullRequestFile {
         previous_path: matches!(status, "renamed" | "copied")
-            .then(|| row["previous_filename"].as_str().map(str::to_owned))
+            .then(|| row.str_owned("previous_filename"))
             .flatten(),
         path,
         kind,
@@ -1159,65 +1063,10 @@ fn listed_file(row: &Value) -> Option<PullRequestFile> {
     })
 }
 
-pub(crate) fn diff_files(diff: &str) -> Option<Vec<PullRequestFile>> {
-    let read = agent::file_changes_from_unified_diff(diff);
-    if !read.unread.is_empty() {
-        return None;
-    }
-    read.changes
-        .into_iter()
-        .map(|change| {
-            let section = change.diff.unwrap_or_default();
-            let mut previous_path = None;
-            let mut binary = false;
-            let mut hunks_at = None;
-            let mut offset = 0;
-            for raw in section.split_inclusive('\n') {
-                if raw.starts_with("@@") {
-                    hunks_at = Some(offset);
-                    break;
-                }
-                offset += raw.len();
-                let line = raw.trim_end_matches('\n');
-                if let Some(path) = line.strip_prefix("rename from ") {
-                    previous_path = Some(path.to_owned());
-                }
-                binary |= line.starts_with("Binary files ") || line == "GIT binary patch";
-            }
-            let hunks = hunks_at.map_or("", |at| &section[at..]);
-            // Git writes no line counts for a binary file.
-            let count = |sign: char| {
-                (!binary).then(|| {
-                    hunks
-                        .lines()
-                        .filter(|line| line.starts_with(sign) && !line.starts_with("@@"))
-                        .count() as u64
-                })
-            };
-            Some(PullRequestFile {
-                previous_path: previous_path.filter(|_| change.kind == FileChangeKind::Rename),
-                path: change.path,
-                kind: change.kind,
-                additions: count('+'),
-                deletions: count('-'),
-                patch: if binary {
-                    PullRequestPatch::Binary
-                } else {
-                    PullRequestPatch::Hunks(hunks.to_owned())
-                },
-                url: None,
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A pull request's review requests as the conversation query reads them. Shape: GitHub's
-    /// GraphQL schema, `ReviewRequest.requestedReviewer` a `User`, `Bot` or `Team`, a team with
-    /// `slug` and `combinedSlug` (the organization's and the team's). Content is invented.
     #[test]
     fn a_team_reviewer_is_named_as_github_mentions_it_and_requested_by_slug() {
         let pr = json!({
@@ -1244,10 +1093,6 @@ mod tests {
         );
     }
 
-    /// Rows of GitHub's REST "List pull requests files" answer. Shape: the diff entry schema of
-    /// docs.github.com/en/rest/pulls/pulls (`filename`, `status` one of added, removed,
-    /// modified, renamed, copied, changed, unchanged, `additions`, `deletions`, optional
-    /// `patch` and `previous_filename`, `sha`). Content is invented.
     #[test]
     fn a_files_listing_row_says_what_changed_and_whether_github_showed_how() {
         let row = |status: &str, additions: u64, patch: Option<&str>, sha: &str| {
@@ -1280,14 +1125,11 @@ mod tests {
             (renamed.kind, renamed.previous_path.as_deref()),
             (FileChangeKind::Rename, Some("src/scanner.rs"))
         );
-        // Renamed alone, it has no hunks to show.
         assert_eq!(renamed.patch, PullRequestPatch::Hunks(String::new()));
-        // Changed lines and no patch: GitHub withheld it for size.
         assert_eq!(
             row("modified", 4000, None, "a4").patch,
             PullRequestPatch::Oversized
         );
-        // Neither lines nor patch: binary, or past GitHub's limits.
         assert_eq!(
             row("modified", 0, None, "a5").patch,
             PullRequestPatch::Withheld

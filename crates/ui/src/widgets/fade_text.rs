@@ -1,38 +1,15 @@
-//! One line of text that fades out at its end when it does not fit, instead
-//! of being cut to an ellipsis.
-//!
-//! gpui-base has no fading truncation, and GPUI's `TextOverflow` can only
-//! replace the cut text with a string. The fade is painted on the glyphs
-//! rather than as a gradient laid over them, because an overlay has to match
-//! whatever is behind the text: a hovered or selected row, or a translucent
-//! material.
-
+use crate::ui_prelude::*;
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ContentMask, Element, ElementId, Entity, GlobalElementId, HighlightStyle, Hsla,
-    InspectorElementId, LayoutId, Overflow, Pixels, ShapedLine, SharedString, Style, TextAlign,
-    TextRun, TextStyle, Window, point, px, size,
+    Bounds, ContentMask, Div, Element, GlobalElementId, HighlightStyle, Hsla, InspectorElementId,
+    LayoutId, Overflow, ShapedLine, Style, TextAlign, TextRun, TextStyle, point, size,
 };
 
-/// How far before the clipped edge the text starts fading, in ems.
 const FADE_EMS: f32 = 2.;
-/// The width of each band the fade is painted in, each band one alpha.
 const FADE_BAND: Pixels = px(1.);
-/// More characters than any row shows, so that an unbounded string is not
-/// shaped whole on every frame.
 const MAX_CHARS: usize = 1000;
 
-/// Text laid out as one unwrapped line in the inherited style, whatever the
-/// text contains, that fades out its last [`FADE_EMS`] when it is given less
-/// width than the line. Like the `truncate()` it replaces, its container
-/// needs `overflow_hidden()` to shrink below the line's width.
-///
-/// The line is painted on the baseline its style's own font gives it,
-/// whatever fonts its text falls back to: a line takes the tallest metrics
-/// of the fonts it is drawn in (see
-/// [`crate::typography::baseline_below_centre`]), so one with CJK in it would
-/// otherwise sit lower in its box than the Latin one beside it.
 pub struct FadeText {
     text: SharedString,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
@@ -47,9 +24,15 @@ pub fn fade_text(text: impl Into<SharedString>) -> FadeText {
     }
 }
 
+pub fn fade_box(text: impl Into<SharedString>) -> Div {
+    div().clip_min().child(fade_text(text))
+}
+
+pub fn fade_flex(text: impl Into<SharedString>) -> Div {
+    fade_box(text).flex_1()
+}
+
 impl FadeText {
-    /// Styles byte ranges of the text over the inherited style, as
-    /// `StyledText::with_highlights` does: sorted and not overlapping.
     pub fn with_highlights(
         mut self,
         highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
@@ -58,8 +41,6 @@ impl FadeText {
         self
     }
 
-    /// Keeps in `cut` whether the line was last painted cut short. A change
-    /// redraws the window, so that what is built around the line follows it.
     pub fn reporting_cut(mut self, cut: Entity<bool>) -> Self {
         self.cut = Some(cut);
         self
@@ -70,21 +51,11 @@ pub struct FadeTextLayout {
     line: ShapedLine,
     runs: Vec<TextRun>,
     line_height: Pixels,
-    /// How far down the line is painted to stand on its own font's baseline.
     drop: Pixels,
 }
 
 impl Element for FadeText {
-    type RequestLayoutState = FadeTextLayout;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(FadeTextLayout, ());
 
     fn request_layout(
         &mut self,
@@ -100,7 +71,6 @@ impl Element for FadeText {
             Some((end, _)) => &self.text[..end],
             None => &self.text[..],
         };
-        // Same byte lengths, so the highlights still line up with the text.
         let text: SharedString = if shown.len() < self.text.len() || shown.contains(['\n', '\r']) {
             shown.replace(['\n', '\r'], " ").into()
         } else {
@@ -115,12 +85,7 @@ impl Element for FadeText {
             .shape_line(text, font_size, &runs, None);
         let drop = crate::typography::line_below_centre(&own, window)
             - crate::typography::line_below_centre(&line, window);
-        // Whole pixels, as GPUI measures text: layout rounds sizes to the
-        // pixel grid, which would otherwise leave a fitting line a fraction
-        // too wide and fade it.
         let width = line.width().ceil();
-        // Hidden overflow lets a flex container shrink the line below its
-        // width, as it would the container.
         let layout_style = Style {
             overflow: point(Overflow::Hidden, Overflow::Hidden),
             ..Default::default()
@@ -200,8 +165,6 @@ impl Element for FadeText {
                 .ok();
         });
 
-        // A glyph's ink can start up to about an em before the band it
-        // reaches; the scene drops whatever falls outside each band.
         let reach = line.font_size;
         let baseline = origin.y + (line_height - line.ascent - line.descent) / 2. + line.ascent;
         let font_size = line.font_size;
@@ -230,7 +193,6 @@ impl Element for FadeText {
                     if origin.x >= right || origin.x + reach < left {
                         continue;
                     }
-                    // Emoji are painted in their own colors: clipped, not faded.
                     if is_emoji {
                         window
                             .paint_emoji(origin, font_id, glyph_id, font_size)

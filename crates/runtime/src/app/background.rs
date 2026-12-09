@@ -1,29 +1,17 @@
-//! A thread's background work as its host lists it to clients: what the
-//! harness lists, the stops sent for it, and the calls going on in the
-//! background that the harness does not list.
-
 use std::collections::{HashMap, HashSet};
 
 use agent::{BackgroundKind, BackgroundTask, ItemContent};
 use tcode_core::session::Timeline;
 use tcode_protocol::BackgroundTaskStatus;
 
-/// The background work of one live harness process.
 #[derive(Default)]
 pub(super) struct BackgroundWork {
-    /// What the harness lists now, in its order.
     tasks: Vec<BackgroundTask>,
-    /// When a stop went out for each listed task it has not dropped yet
-    /// (unix ms).
     stops: HashMap<String, u64>,
-    /// The calls the harness has listed work of: one it stops listing
-    /// while the call is still open has ended, and the harness has yet to
-    /// say so in the conversation.
     listed_calls: HashSet<String>,
 }
 
 impl BackgroundWork {
-    /// The harness's list now, replacing the last.
     pub(super) fn list(&mut self, tasks: &[BackgroundTask]) {
         self.stops
             .retain(|id, _| tasks.iter().any(|task| &task.id == id));
@@ -32,7 +20,6 @@ impl BackgroundWork {
         self.tasks = tasks.to_vec();
     }
 
-    /// A stop went out at `now` for `task_id`, or for everything listed.
     pub(super) fn stopping(&mut self, task_id: Option<&str>, now: u64) {
         for task in &self.tasks {
             if task_id.is_none_or(|id| id == task.id) {
@@ -41,14 +28,10 @@ impl BackgroundWork {
         }
     }
 
-    /// The process is gone, and its work with it.
     pub(super) fn clear(&mut self) {
         *self = Self::default();
     }
 
-    /// The work as clients see it: what the harness lists, in its order,
-    /// then the calls of `timeline` going on in the background that none of
-    /// that claims.
     pub(super) fn statuses(&self, timeline: &Timeline) -> Vec<BackgroundTaskStatus> {
         let claimed: HashSet<&str> = self
             .tasks

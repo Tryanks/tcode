@@ -1,9 +1,3 @@
-//! Non-image attachments: each is a chip in the composer. A file up to
-//! [`MAX_BYTES`] goes with the message whole, for the harness to take in its
-//! own way or read by path; a folder or larger file is its path in the
-//! message text. A file this client shares a disk with the host stays where
-//! it is; any other is uploaded in chunks and the path is the host's copy.
-
 use super::super::*;
 use super::images::confirm_large_transfer;
 use crate::attachments::{TransferLink, TransferVerdict, transfer_verdict};
@@ -17,11 +11,9 @@ use tcode_core::attachments::{
     MAX_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, is_image_attachment,
 };
 
-/// Where a file's bytes come from.
 #[derive(Clone)]
 pub(in super::super) enum FileSource {
     Path(PathBuf),
-    /// A picker's result; there is no path this client could offer.
     Bytes(Arc<Vec<u8>>),
 }
 
@@ -41,7 +33,6 @@ impl ChunkReader {
         })
     }
 
-    /// The next chunk; empty at the end of the file.
     fn next_chunk(&mut self) -> std::io::Result<Vec<u8>> {
         match self {
             Self::File(file) => {
@@ -66,24 +57,18 @@ enum FileState {
     Failed { error: String },
 }
 
-/// One attached file, shown as a chip until the message is sent.
 pub(in super::super) struct PendingFile {
     id: u64,
     name: String,
     directory: bool,
-    /// A file small enough to go with the message whole ([`MAX_BYTES`]).
     whole: bool,
-    /// The path the message carries, once the host has reserved it for an
-    /// upload.
     path: Option<PathBuf>,
-    /// What to upload; a file the host can reach itself has none.
     upload: Option<(FileSource, u64)>,
     state: FileState,
     transfer: Option<Task<()>>,
 }
 
 impl PendingFile {
-    /// Names the chip for as long as it is pending, wherever it moves.
     pub(in super::super) fn key(&self) -> gpui::SharedString {
         format!("file-{}", self.id).into()
     }
@@ -96,7 +81,6 @@ fn file_name_of(path: &Path) -> String {
     )
 }
 
-/// Send one source to the host, reporting each chunk to the chip.
 async fn upload(
     composer: WeakEntity<Composer>,
     store: Entity<WorkspaceStore>,
@@ -146,7 +130,6 @@ async fn upload(
 }
 
 impl Composer {
-    /// Attach files or folders from paths on this client, in the order given.
     pub(in super::super) fn add_file_paths(
         &mut self,
         paths: Vec<PathBuf>,
@@ -177,11 +160,8 @@ impl Composer {
                     let name = file_name_of(&path);
                     match metadata {
                         Ok(metadata) => composer.admit_file(path, name, metadata, window, cx),
-                        Err(error) => window.push_notification(
-                            Notification::error(
-                                crate::tr!("attach.read_failed", name = name, error = error)
-                                    .into_owned(),
-                            ),
+                        Err(error) => window.notify_error(
+                            tr!("attach.read_failed", name = name, error = error),
                             cx,
                         ),
                     }
@@ -218,17 +198,12 @@ impl Composer {
                 cx.notify();
             }
         } else if metadata.is_dir() {
-            window.push_notification(
-                Notification::error(crate::tr!("attach.directory_remote", name = name)),
-                cx,
-            );
+            window.notify_error(tr!("attach.directory_remote", name = name), cx);
         } else {
             self.admit_upload(name, FileSource::Path(path), metadata.len(), window, cx);
         }
     }
 
-    /// Attach bytes a picker returned, which only an upload can bring to the
-    /// host.
     pub(in super::super) fn add_file_bytes(
         &mut self,
         name: String,
@@ -241,7 +216,6 @@ impl Composer {
         self.admit_upload(name, FileSource::Bytes(Arc::new(bytes)), size, window, cx);
     }
 
-    /// The size and link rules every upload passes.
     fn admit_upload(
         &mut self,
         name: String,
@@ -251,12 +225,12 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         if size > MAX_UPLOAD_BYTES {
-            window.push_notification(
-                Notification::error(crate::tr!(
+            window.notify_error(
+                tr!(
                     "attach.file_too_large",
                     name = name,
                     limit = format_size(MAX_UPLOAD_BYTES)
-                )),
+                ),
                 cx,
             );
             return;
@@ -266,13 +240,13 @@ impl Composer {
         let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
         match transfer_verdict(link, size, limit) {
             TransferVerdict::Send => self.start_new_upload(name, source, size, cx),
-            TransferVerdict::Reject => window.push_notification(
-                Notification::error(crate::tr!(
+            TransferVerdict::Reject => window.notify_error(
+                tr!(
                     "attach.relay_rejected",
                     name = name,
                     size = format_size(size),
                     limit = format_size(limit)
-                )),
+                ),
                 cx,
             ),
             TransferVerdict::Confirm => {
@@ -420,8 +394,6 @@ impl Composer {
         }
     }
 
-    /// Chips belong to one thread: leaving it drops them, and the host copies
-    /// no message will carry.
     pub(in super::super) fn discard_files_of(&mut self, session_id: Option<String>, cx: &mut App) {
         for file in self.pending_files.drain(..) {
             if let (Some(_), Some(path), Some(session_id)) = (file.upload, file.path, &session_id) {
@@ -434,16 +406,12 @@ impl Composer {
         }
     }
 
-    /// Whether a file has not reached the host yet, so sending now would
-    /// lose it.
     pub(in super::super) fn files_unsettled(&self) -> bool {
         self.pending_files
             .iter()
             .any(|file| !matches!(file.state, FileState::Ready))
     }
 
-    /// The paths of every attached file, as text that carries them all reads
-    /// them.
     pub(in super::super) fn file_paths(&self) -> Vec<String> {
         self.pending_files
             .iter()
@@ -452,8 +420,6 @@ impl Composer {
             .collect()
     }
 
-    /// The files the next message carries whole, and the paths of the rest,
-    /// which its text carries.
     pub(in super::super) fn carried_files(&self) -> (Vec<PathBuf>, Vec<String>) {
         let mut whole = Vec::new();
         let mut paths = Vec::new();
@@ -470,8 +436,6 @@ impl Composer {
         (whole, paths)
     }
 
-    /// Attach again a file a message carried whole, at the path the host
-    /// holds it at.
     pub(in super::super) fn restore_file(&mut self, path: PathBuf) {
         if self
             .pending_files
@@ -502,8 +466,6 @@ impl Composer {
         }
     }
 
-    /// Attach files delivered by a platform drop bridge (the browser), reporting
-    /// dropped folders and unreadable or oversized files beside accepted ones.
     pub(crate) fn add_dropped_entries(
         &mut self,
         entries: Vec<tcode_client::host::DroppedEntry>,
@@ -519,36 +481,26 @@ impl Composer {
                     self.add_picked_file(file, window, cx);
                 }
                 tcode_client::host::DroppedEntry::Directory { name } => {
-                    window.push_notification(
-                        Notification::error(crate::tr!("attach.directory_remote", name = name)),
-                        cx,
-                    );
+                    window.notify_error(tr!("attach.directory_remote", name = name), cx);
                 }
                 tcode_client::host::DroppedEntry::TooLarge { name } => {
-                    window.push_notification(
-                        Notification::error(crate::tr!(
+                    window.notify_error(
+                        tr!(
                             "attach.file_too_large",
                             name = name,
                             limit = format_size(MAX_UPLOAD_BYTES)
-                        )),
+                        ),
                         cx,
                     );
                 }
                 tcode_client::host::DroppedEntry::Unreadable { name, error } => {
-                    window.push_notification(
-                        Notification::error(
-                            crate::tr!("attach.read_failed", name = name, error = error)
-                                .into_owned(),
-                        ),
-                        cx,
-                    );
+                    window.notify_error(tr!("attach.read_failed", name = name, error = error), cx);
                 }
             }
         }
         self.focus(window, cx);
     }
 
-    /// Open the platform's file picker and add what it returns.
     pub(in super::super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = cx.global::<crate::remote::ClientAttachment>().host();
         cx.spawn_in(window, async move |this, cx| {
@@ -559,13 +511,10 @@ impl Composer {
                         composer.add_picked_file(file, window, cx);
                     }
                 }
-                Err(error) => window.push_notification(
-                    Notification::error(
-                        crate::tr!(
-                            "attach.pick_failed",
-                            error = crate::i18n::device_failure(&error)
-                        )
-                        .into_owned(),
+                Err(error) => window.notify_error(
+                    tr!(
+                        "attach.pick_failed",
+                        error = crate::i18n::device_failure(&error)
                     ),
                     cx,
                 ),
@@ -574,8 +523,6 @@ impl Composer {
         .detach();
     }
 
-    /// Open the system's file picker and attach what is chosen as if it had
-    /// been dropped: images as images, any other file by its path.
     #[cfg(feature = "native-dialogs")]
     pub(in super::super) fn pick_paths(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -590,28 +537,19 @@ impl Composer {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     let _ = this.update_in(cx, |_, window, cx| {
-                        window.push_notification(
-                            Notification::error(
-                                crate::tr!("attach.files_failed", error = error.to_string())
-                                    .into_owned(),
-                            ),
-                            cx,
-                        );
+                        window.notify_error(tr!("attach.files_failed", error = error), cx);
                     });
                     return;
                 }
             };
             let _ = this.update_in(cx, |composer, window, cx| {
                 composer.add_paths(paths, window, cx);
-                // The field takes the keys again, as it does after a drop.
                 composer.focus(window, cx);
             });
         })
         .detach();
     }
 
-    /// The chip of the pending file at `index`: its name and folder, and how
-    /// its upload stands.
     pub(in super::super) fn render_file_chip(
         &self,
         key: &gpui::SharedString,
@@ -619,7 +557,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(file) = self.pending_files.get(index) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let id = |part: &'static str| {
             gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
@@ -643,17 +581,16 @@ impl Composer {
                     .map_or(0, |(_, size)| sent.saturating_mul(100) / size);
                 (
                     Some(format!("{percent}%")),
-                    crate::tr!("attach.uploading", name = file.name).into_owned(),
+                    tr_s!("attach.uploading", name = file.name),
                 )
             }
             FileState::Failed { error } => (
-                Some(crate::tr!("attach.upload_failed").into_owned()),
-                crate::tr!(
+                Some(tr_s!("attach.upload_failed")),
+                tr_s!(
                     "attach.upload_failed_detail",
                     name = file.name,
                     error = error
-                )
-                .into_owned(),
+                ),
             ),
         };
         let failed = matches!(file.state, FileState::Failed { .. });
@@ -662,7 +599,7 @@ impl Composer {
             .secondary()
             .small()
             .chip()
-            .debug_selector(move || format!("attached-file-{index}"))
+            .dbg(format!("attached-file-{index}"))
             .aria_label(file.name.clone())
             .max_w(px(420.))
             .overflow_hidden()
@@ -679,16 +616,15 @@ impl Composer {
                     .max_w(px(220.))
                     .overflow_hidden()
                     .text_meta_mono(self.compact, cx)
-                    .child(crate::widgets::fade_text(file.name.clone())),
+                    .child(fade_text(file.name.clone())),
             );
         if let Some(folder) = folder {
             chip = chip.child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .text_meta_mono(self.compact, cx)
                     .text_color(muted)
-                    .child(crate::widgets::fade_text(folder)),
+                    .child(fade_text(folder)),
             );
         }
         if let Some(status) = status {
@@ -697,29 +633,27 @@ impl Composer {
                     .flex_none()
                     .text_meta_mono(self.compact, cx)
                     .when(failed, |status| status.text_color(cx.theme().danger))
-                    .child(crate::widgets::fade_text(status)),
+                    .child(fade_text(status)),
             );
         }
         if failed {
             chip = chip.child(
                 Button::new(id("file-retry"))
-                    .ghost()
-                    .xsmall()
-                    .debug_selector(move || format!("attached-file-retry-{index}"))
+                    .ghost_xs()
+                    .dbg(format!("attached-file-retry-{index}"))
                     .icon(IconName::Redo)
-                    .aria_label(crate::tr!("attach.retry"))
+                    .aria_label(tr!("attach.retry"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.retry_upload(index, cx);
                     })),
             );
         }
-        let remove = crate::tr!("attach.remove_file").into_owned();
+        let remove = tr_s!("attach.remove_file");
         chip.child(
             Button::new(id("file-x"))
-                .ghost()
-                .xsmall()
-                .debug_selector(move || format!("attached-file-remove-{index}"))
+                .ghost_xs()
+                .dbg(format!("attached-file-remove-{index}"))
                 .icon(IconName::Close)
                 .aria_label(remove.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -731,7 +665,7 @@ impl Composer {
             menu.when_some(path.as_deref(), |menu, path| {
                 menu.path_items(path, None).separator()
             })
-            .menu(remove.clone(), Box::new(ComposerMenu::FileRemove(index)))
+            .menu(remove.clone(), ComposerMenu::FileRemove(index))
         })
         .into_any_element()
     }

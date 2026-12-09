@@ -1,19 +1,14 @@
-//! GPUI owner for the activity's WebView. The shared lifecycle owns these
-//! entities; Java owns the actual views and only sends owned events/results.
 use super::{
     ReplyTx,
     events::{self, Event},
 };
+use crate::ui_prelude::*;
 use futures::StreamExt as _;
-use gpui::{
-    Context, IntoElement, ParentElement as _, Render, Styled as _, Window, canvas, div, point,
-};
+use gpui::{canvas, point};
 use gpui_android::webview::{Browser, Event as JniEvent, Reply};
 use preview_mcp::page::ConsoleEntry;
 use std::{cell::RefCell, rc::Rc};
 
-/// `PreviewHost`'s event numbers past the page events `events::android_event`
-/// reads: a console message, and a page agent message.
 const CONSOLE: i32 = 8;
 const AGENT: i32 = 9;
 
@@ -23,7 +18,6 @@ pub struct RawWebView {
     title: RefCell<String>,
 }
 impl RawWebView {
-    /// A page whose documents get `agent` at document start.
     pub(super) fn new(
         initial_url: &str,
         agent: &str,
@@ -60,7 +54,6 @@ impl RawWebView {
         self.browser.command("blur", "", [0; 4]);
         Ok(())
     }
-    /// Run a page agent call; its answer comes back as an agent message.
     pub(super) fn run(&self, script: &str) {
         self.browser.command("run", script, [0; 4]);
     }
@@ -78,7 +71,6 @@ impl RawWebView {
     pub(super) fn evaluate_json<T: 'static>(&self, script: &str, reply: ReplyTx, cx: &Context<T>) {
         let request = self.browser.request("evaluate", script);
         cx.spawn(async move |_, _| {
-            // The page's answer is waited for until the caller stops waiting.
             let result = futures::future::select(Box::pin(request), Box::pin(reply.closed())).await;
             let result = match result {
                 futures::future::Either::Left((Ok(Reply::Json(raw)), _)) => Ok(
@@ -94,8 +86,6 @@ impl RawWebView {
         })
         .detach();
     }
-    /// What is on screen, or the part `crop` names: `x,y,width,height` in
-    /// device pixels.
     pub(super) fn screenshot(
         &self,
         crop: &str,

@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::attachments::{TransferVerdict, transfer_verdict};
+use crate::motion::STEP;
 use crate::thread_export::format_size;
 use crate::widgets::menu::ContextMenuExt as _;
 use gpui::StyledImage as _;
@@ -7,34 +8,20 @@ use image::GenericImageView as _;
 use std::cell::RefCell;
 use tcode_core::attachments::{AttachError, MAX_EDGE_PX};
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a picture drawn here takes to fade in once it has decoded.
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
-
 #[derive(Clone)]
-/// A pending image attachment: validated, persisted to the session attachments
-/// dir, and shown in the composer thumbnail strip. Kept per active session.
 pub(in super::super) struct PendingImage {
-    /// On-disk path of the persisted copy (also the thumbnail image source).
     pub(in super::super) path: PathBuf,
     pub(in super::super) name: String,
-    /// Set when fitting shrank the picture the user attached.
     pub(in super::super) scaled: Option<Scaled>,
-    /// Where the user added it among the others: loads finish in any order,
-    /// and the strip and the message keep the order they were given in.
     pub(in super::super) order: u64,
 }
 
-/// An image's size in pixels before and after fitting shrank it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) struct Scaled {
     from: (u32, u32),
     to: (u32, u32),
 }
 
-/// An image as the wire and the model take it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Fitted {
     mime: String,
@@ -42,7 +29,6 @@ pub(crate) struct Fitted {
     scaled: Option<Scaled>,
 }
 
-/// One slot of the strip under the field.
 #[derive(Clone)]
 enum StripItem {
     Image(usize, PendingImage),
@@ -68,18 +54,14 @@ pub(in super::super) enum AddImageError {
     Persist(std::io::Error),
 }
 
-/// Fitted bytes waiting for the host to store them.
 struct PreparedImage {
     dir: PathBuf,
     bytes: Vec<u8>,
     ext: String,
     scaled: Option<Scaled>,
-    /// The image's place among the pending ones ([`PendingImage::order`]).
     order: u64,
 }
 
-/// Guess a file extension for a persisted attachment from its MIME type,
-/// falling back to the source name's extension, then `png`.
 fn image_extension(mime: &str, name: &str) -> String {
     let from_mime = match mime {
         "image/png" => "png",
@@ -105,10 +87,6 @@ fn is_wire_ready_image(mime: &str) -> bool {
     )
 }
 
-/// Bring an image to what the wire and the model take: a format every
-/// provider accepts, no longer than [`MAX_EDGE_PX`] on either side. Bytes
-/// that already qualify pass through untouched so nothing is recompressed;
-/// GIFs always do, since re-encoding keeps only their first frame.
 pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<Fitted> {
     let unchanged = |bytes| Fitted {
         mime: mime.to_string(),
@@ -136,7 +114,6 @@ pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<F
         (decoded, None)
     };
     let mut out = std::io::Cursor::new(Vec::new());
-    // Photos stay JPEG; anything else becomes PNG, which keeps transparency.
     let mime = if mime == "image/jpeg" {
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
         image.to_rgb8().write_with_encoder(encoder)?;
@@ -152,9 +129,6 @@ pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<F
     })
 }
 
-/// Ask before sending `size` bytes across the internet. `proceed` runs on
-/// confirmation; `release` on any other way out, Escape and the backdrop
-/// included.
 pub(super) fn confirm_large_transfer(
     composer: Entity<Composer>,
     name: String,
@@ -164,7 +138,6 @@ pub(super) fn confirm_large_transfer(
     proceed: impl FnOnce(&mut Composer, &mut Window, &mut Context<Composer>) + 'static,
     release: impl FnOnce(&mut Composer, &mut Context<Composer>) + 'static,
 ) {
-    // Taken by whichever button fires.
     let outcome = Rc::new(RefCell::new(Some((proceed, release))));
     window.open_alert_dialog(cx, move |alert, _, _| {
         let confirmed = composer.clone();
@@ -180,16 +153,16 @@ pub(super) fn confirm_large_transfer(
         };
         let on_cancel = release.clone();
         alert
-            .title(crate::tr!("attach.tunnel_title"))
-            .description(crate::tr!(
+            .title(tr!("attach.tunnel_title"))
+            .description(tr!(
                 "attach.tunnel_body",
                 name = name,
                 size = format_size(size)
             ))
             .button_props(
                 DialogButtons::default()
-                    .ok_text(crate::tr!("attach.tunnel_confirm"))
-                    .cancel_text(crate::tr!("mobile.cancel"))
+                    .ok_text(tr!("attach.tunnel_confirm"))
+                    .cancel_text(tr!("mobile.cancel"))
                     .show_cancel(true),
             )
             .on_ok(move |_, window, cx| {
@@ -207,8 +180,6 @@ pub(super) fn confirm_large_transfer(
 }
 
 impl Composer {
-    /// Reset the thumbnail strip when the active session changes (its pending
-    /// images belong to a specific session).
     pub(in super::super) fn sync_images_session(&mut self, cx: &mut App) {
         if self.session_id != self.images_session {
             let previous = std::mem::replace(&mut self.images_session, self.session_id.clone());
@@ -219,8 +190,6 @@ impl Composer {
         }
     }
 
-    /// Validate, fit, and persist an image off the main thread. Completion
-    /// appends only while the same session still owns the strip.
     pub(in super::super) fn add_image(
         &mut self,
         name: String,
@@ -230,10 +199,8 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> bool {
         self.sync_images_session(cx);
-        // The type is known now; the size is checked once the image is
-        // fitted, since a phone photo starts far larger than it is sent.
         if let Err(err) = validate_attachment(&name, &mime, 0) {
-            window.push_notification(Notification::error(attach_error_message(&err)), cx);
+            window.notify_error(attach_error_message(&err), cx);
             return false;
         }
         let store = self.workspace_store.read(cx);
@@ -259,8 +226,6 @@ impl Composer {
                             })?
                         }
                     };
-                    // How much memory decoding may take is the decoder's
-                    // own limit; when it is reached, its error says so.
                     let Fitted {
                         mime,
                         bytes,
@@ -315,15 +280,12 @@ impl Composer {
                         composer.pending_image_loads =
                             composer.pending_image_loads.saturating_sub(1);
                         cx.notify();
-                        window.push_notification(
-                            Notification::error(
-                                crate::tr!(
-                                    "attach.relay_rejected",
-                                    name = result_name,
-                                    size = format_size(size as u64),
-                                    limit = format_size(remote_limit)
-                                )
-                                .into_owned(),
+                        window.notify_error(
+                            tr!(
+                                "attach.relay_rejected",
+                                name = result_name,
+                                size = format_size(size as u64),
+                                limit = format_size(remote_limit)
                             ),
                             cx,
                         );
@@ -359,14 +321,12 @@ impl Composer {
         true
     }
 
-    /// The place of the next image the user adds.
     pub(in super::super) fn next_image_order(&mut self) -> u64 {
         let order = self.next_image_order;
         self.next_image_order += 1;
         order
     }
 
-    /// Put an image in its place among the pending ones.
     pub(in super::super) fn insert_pending_image(&mut self, image: PendingImage) {
         let at = self
             .pending_images
@@ -374,8 +334,6 @@ impl Composer {
         self.pending_images.insert(at, image);
     }
 
-    /// Whether a load started under `generation` for `session_id` still
-    /// belongs to the strip on screen.
     pub(super) fn owns_image_load(&self, generation: u64, session_id: &Option<String>) -> bool {
         self.image_load_generation == generation
             && &self.images_session == session_id
@@ -391,19 +349,18 @@ impl Composer {
         let message = match error {
             AddImageError::Attachment(err) => attach_error_message(&err),
             AddImageError::Read { name, error } => {
-                crate::tr!("attach.read_failed", name = name, error = error).into_owned()
+                tr_s!("attach.read_failed", name = name, error = error)
             }
             AddImageError::Decode { name, error } => {
-                crate::tr!("attach.decode_failed", name = name, error = error).into_owned()
+                tr_s!("attach.decode_failed", name = name, error = error)
             }
             AddImageError::Persist(err) => {
-                crate::tr!("errors.persist_event", error = err).into_owned()
+                tr_s!("errors.persist_event", error = err)
             }
         };
-        window.push_notification(Notification::error(message), cx);
+        window.notify_error(message, cx);
     }
 
-    /// Send fitted bytes to the host and, once saved, show the thumbnail.
     fn persist_image(
         &mut self,
         session_id: Option<String>,
@@ -423,31 +380,26 @@ impl Composer {
         let task = self.workspace_store.update(cx, |store, cx| {
             store.save_attachment_to_dir(dir, bytes, ext, cx)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |composer, window, cx| {
-                if !composer.owns_image_load(generation, &session_id) {
-                    return;
+        cx.spawn_in_then(window, task, move |composer, result, window, cx| {
+            if !composer.owns_image_load(generation, &session_id) {
+                return;
+            }
+            composer.pending_image_loads = composer.pending_image_loads.saturating_sub(1);
+            cx.notify();
+            match result {
+                Ok(path) => composer.insert_pending_image(PendingImage {
+                    path,
+                    name,
+                    scaled,
+                    order,
+                }),
+                Err(err) => {
+                    composer.notify_add_image_error(AddImageError::Persist(err), window, cx)
                 }
-                composer.pending_image_loads = composer.pending_image_loads.saturating_sub(1);
-                cx.notify();
-                match result {
-                    Ok(path) => composer.insert_pending_image(PendingImage {
-                        path,
-                        name,
-                        scaled,
-                        order,
-                    }),
-                    Err(err) => {
-                        composer.notify_add_image_error(AddImageError::Persist(err), window, cx)
-                    }
-                }
-            });
-        })
-        .detach();
+            }
+        });
     }
 
-    /// Open the platform's media picker (phones) and add what it returns.
     pub(in super::super) fn pick_images_from_library(
         &mut self,
         window: &mut Window,
@@ -463,13 +415,10 @@ impl Composer {
                         composer.add_image_bytes(image.name, image.mime, image.bytes, window, cx);
                     }
                 }
-                Err(error) => window.push_notification(
-                    Notification::error(
-                        crate::tr!(
-                            "attach.pick_failed",
-                            error = crate::i18n::device_failure(&error)
-                        )
-                        .into_owned(),
+                Err(error) => window.notify_error(
+                    tr!(
+                        "attach.pick_failed",
+                        error = crate::i18n::device_failure(&error)
                     ),
                     cx,
                 ),
@@ -489,9 +438,6 @@ impl Composer {
         self.add_image(name, mime, PendingImageSource::Bytes(bytes), window, cx)
     }
 
-    /// Attach dropped or pasted paths, in their order: each as an image when
-    /// it is one the model can see, otherwise as a file. Returns whether any
-    /// was accepted.
     pub(in super::super) fn add_paths(
         &mut self,
         paths: impl IntoIterator<Item = PathBuf>,
@@ -514,7 +460,6 @@ impl Composer {
         accepted
     }
 
-    /// Add an image from a dropped file path.
     pub(in super::super) fn add_image_path(
         &mut self,
         path: PathBuf,
@@ -529,8 +474,6 @@ impl Composer {
         self.add_image(name, mime, PendingImageSource::Path(path), window, cx)
     }
 
-    /// Pull an image off the clipboard (⌘V with image content), if present.
-    /// Returns whether an image was accepted.
     pub(in super::super) fn paste_clipboard_image(
         &mut self,
         window: &mut Window,
@@ -546,8 +489,6 @@ impl Composer {
         accepted_image
     }
 
-    /// Attach the images of a pasted clipboard item. Returns whether an image
-    /// was accepted.
     pub(in super::super) fn paste_images(
         &mut self,
         item: &gpui::ClipboardItem,
@@ -582,10 +523,6 @@ impl Composer {
         }
     }
 
-    /// The pending images under the field, and a slot for each still
-    /// loading. A thumbnail that goes narrows away and the ones after it move
-    /// over; the strip folds in with its first and away with its last. Each
-    /// thumbnail carries the gap after and above it, so a gap goes with it.
     pub(in super::super) fn render_image_strip(
         &self,
         window: &mut Window,
@@ -618,7 +555,6 @@ impl Composer {
             self.motion_key("image-strip"),
             crate::motion::keyed::Fold::Down,
             strip,
-            ROWS,
             window,
             cx,
             |_, thumbs, window, cx| {
@@ -627,7 +563,6 @@ impl Composer {
                     self.motion_key("image-thumbs"),
                     crate::motion::keyed::Fold::Across(px(0.)),
                     thumbs.clone(),
-                    ROWS,
                     window,
                     cx,
                     |key, thumb, window, cx| {
@@ -645,7 +580,7 @@ impl Composer {
                             .chip()
                             .icon(IconName::Image)
                             .loading(true)
-                            .aria_label(crate::tr!("composer.loading"))
+                            .aria_label(tr!("composer.loading"))
                             .into_any_element(),
                         };
                         div()
@@ -662,8 +597,6 @@ impl Composer {
         .render(v_flex().w_full())
     }
 
-    /// The thumbnail of the pending image at `index`; `key` names it for as
-    /// long as it is pending, wherever it moves in the strip.
     fn render_thumb(
         &self,
         key: &gpui::SharedString,
@@ -673,7 +606,6 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let path = image.path.clone();
-        // The picture fades in once it decodes.
         let preview: gpui::ImageSource = crate::store::image_preview(
             self.workspace_store.read(cx).image_host(),
             path.clone(),
@@ -684,7 +616,7 @@ impl Composer {
             crate::motion::Clock::from(&self.motion),
             self.motion_key(format_args!("thumb-arrival-{key}")),
             &preview,
-            ARRIVE,
+            STEP,
             window,
             cx,
         );
@@ -694,82 +626,67 @@ impl Composer {
             gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
         };
         let size = |(width, height): (u32, u32)| format!("{width}×{height}");
-        Button::new(id("thumb"))
-            .secondary()
-            .small()
-            .chip()
-            .aria_label(name.clone())
-            // A long file name truncates rather than taking the strip.
-            .max_w(px(if image.scaled.is_some() { 360. } else { 220. }))
-            .overflow_hidden()
-            .when_some(image.scaled, |chip, scaled| {
-                chip.tooltip(crate::tr!(
-                    "attach.scaled_detail",
-                    from = size(scaled.from),
-                    to = size(scaled.to)
-                ))
-            })
-            // The thumbnail is decoded at the size it draws, inside the
-            // chip's height; no owner sizes a chip's leading image.
-            .child(
-                img(preview)
-                    .opacity(arrival)
-                    .id("attachment-image")
-                    .size(px(18.))
-                    .rounded(crate::material::radius_chip(cx))
-                    .with_fallback(crate::image_viewer::unpreviewed(false, false, cx)),
-            )
-            .child(
+        kids!(
+            Button::new(id("thumb"))
+                .secondary()
+                .small()
+                .chip()
+                .aria_label(name.clone())
+                .max_w(px(if image.scaled.is_some() { 360. } else { 220. }))
+                .overflow_hidden()
+                .when_some(image.scaled, |chip, scaled| {
+                    chip.tooltip(tr!(
+                        "attach.scaled_detail",
+                        from = size(scaled.from),
+                        to = size(scaled.to)
+                    ))
+                }),
+            img(preview)
+                .opacity(arrival)
+                .id("attachment-image")
+                .size(px(18.))
+                .rounded(crate::material::radius_chip(cx))
+                .with_fallback(crate::image_viewer::unpreviewed(false, false, cx)),
+            div()
+                .clip_min()
+                .text_meta_mono(self.compact, cx)
+                .child(fade_text(name))
+        )
+        .when_some(image.scaled, |chip, scaled| {
+            chip.child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .flex_none()
                     .text_meta_mono(self.compact, cx)
-                    .child(crate::widgets::fade_text(name)),
+                    .muted_fg(cx)
+                    .child(fade_text(tr!("attach.scaled", size = size(scaled.to)))),
             )
-            .when_some(image.scaled, |chip, scaled| {
-                chip.child(
-                    div()
-                        .flex_none()
-                        .text_meta_mono(self.compact, cx)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "attach.scaled",
-                            size = size(scaled.to)
-                        ))),
-                )
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_image_preview(index, window, cx);
-            }))
-            .child(
-                Button::new(id("thumb-x"))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Close)
-                    .aria_label(crate::tr!("composer.remove_image"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.remove_image(index, cx);
-                    })),
-            )
-            .context_menu(move |menu, _, _| {
-                menu.menu(
-                    crate::tr!("markdown.open_image").into_owned(),
-                    Box::new(ComposerMenu::ImageOpen(index)),
-                )
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_image_preview(index, window, cx);
+        }))
+        .child(
+            Button::new(id("thumb-x"))
+                .ghost_xs()
+                .icon(IconName::Close)
+                .aria_label(tr!("composer.remove_image"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.remove_image(index, cx);
+                })),
+        )
+        .context_menu(move |menu, _, _| {
+            menu.menu(tr_s!("markdown.open_image"), ComposerMenu::ImageOpen(index))
                 .separator()
                 .path_items(&menu_path, None)
                 .separator()
                 .menu(
-                    crate::tr!("composer.remove_image").into_owned(),
-                    Box::new(ComposerMenu::ImageRemove(index)),
+                    tr_s!("composer.remove_image"),
+                    ComposerMenu::ImageRemove(index),
                 )
-            })
-            .into_any_element()
+        })
+        .into_any_element()
     }
 
-    /// Open the clicked thumbnail as a window-level lightbox (see
-    /// [`crate::image_viewer::open`]).
     pub(in super::super) fn open_image_preview(
         &self,
         index: usize,

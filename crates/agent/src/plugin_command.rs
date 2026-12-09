@@ -1,13 +1,7 @@
-//! The native command each plugin operation runs: the adapters run it, and a
-//! client shows it to the person before anything runs.
-
 use std::path::Path;
 
-use crate::{PluginOp, ProviderKind};
+use crate::{AgentError, PluginOp, PluginScope, ProviderKind};
 
-/// The command line `op` runs for `provider`, with `program` standing for
-/// the CLI the profile is configured with, as a person would type it.
-/// `None` when the provider runs no command for it.
 pub fn plugin_op_command(
     provider: ProviderKind,
     program: Option<&Path>,
@@ -17,8 +11,6 @@ pub fn plugin_op_command(
         ProviderKind::ClaudeCode => ("claude", claude::op_args(op).ok()?),
         ProviderKind::Grok => ("grok", grok::op_args(op).ok()?),
         ProviderKind::Antigravity => ("agy", antigravity::op_args(op).ok()?),
-        // Codex is driven over its app server, so the request stands in
-        // for a command line.
         ProviderKind::Codex => ("codex", codex_request(op)?),
         ProviderKind::Pi => ("pi", pi::op_args(op).ok()?),
         ProviderKind::OpenCode => ("opencode", opencode::op_args(op).ok()?),
@@ -28,7 +20,6 @@ pub fn plugin_op_command(
     Some(shell_words::join(std::iter::once(program).chain(argv)))
 }
 
-/// Codex installs and enables plugins for the user only.
 fn codex_request(op: &PluginOp) -> Option<Vec<String>> {
     if let PluginOp::Install { scope, .. }
     | PluginOp::Uninstall { scope, .. }
@@ -51,13 +42,179 @@ fn codex_request(op: &PluginOp) -> Option<Vec<String>> {
     Some(vec!["app-server".into(), method.into(), target])
 }
 
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn marketplace_remove_actions(
+    marketplaces: &[crate::ProviderPluginMarketplace],
+    entries: &[crate::ProviderPluginEntry],
+) -> Vec<crate::MarketplaceAction> {
+    let mut actions = vec![crate::MarketplaceAction::Add];
+    for marketplace in marketplaces {
+        actions.push(crate::MarketplaceAction::Remove {
+            marketplace: marketplace.name.clone(),
+            uninstalls: entries
+                .iter()
+                .filter(|entry| {
+                    !entry.installations.is_empty()
+                        && entry.source.marketplace.as_deref() == Some(marketplace.name.as_str())
+                })
+                .map(|entry| entry.id.clone())
+                .collect(),
+        });
+    }
+    actions
+}
+
+#[cfg(feature = "process")]
+pub(crate) mod cli {
+    use crate::{AgentError, PluginContext, PluginOpOutcome, ProviderKind};
+
+    pub(crate) const DETAILS_CONCURRENCY: usize = 4;
+
+    pub(crate) async fn fetch_details<K, F, Fut>(
+        keys: &[K],
+        fetch: F,
+    ) -> Vec<(K, Result<String, AgentError>)>
+    where
+        K: Clone + Send + 'static,
+        F: Fn(K) -> Fut,
+        Fut: std::future::Future<Output = Result<String, AgentError>> + Send + 'static,
+    {
+        let mut results = Vec::with_capacity(keys.len());
+        for chunk in keys.chunks(DETAILS_CONCURRENCY) {
+            let tasks: Vec<_> = chunk
+                .iter()
+                .cloned()
+                .map(|key| {
+                    let fut = fetch(key.clone());
+                    smol::spawn(async move { (key, fut.await) })
+                })
+                .collect();
+            for task in tasks {
+                results.push(task.await);
+            }
+        }
+        results
+    }
+
+    pub(crate) struct CliOutput {
+        pub(crate) success: bool,
+        pub(crate) status: String,
+        pub(crate) stdout: String,
+        pub(crate) stderr: String,
+    }
+
+    impl CliOutput {
+        pub(crate) fn message(&self) -> String {
+            [self.stderr.trim(), self.stdout.trim()]
+                .into_iter()
+                .find(|text| !text.is_empty())
+                .map_or_else(|| self.status.clone(), str::to_string)
+        }
+
+        pub(crate) fn into_stdout(self) -> Result<String, AgentError> {
+            if self.success {
+                Ok(self.stdout)
+            } else {
+                Err(AgentError::Provider(self.message()))
+            }
+        }
+
+        pub(crate) fn into_done_outcome(self) -> Result<PluginOpOutcome, AgentError> {
+            Ok(done_message(&self.into_stdout()?))
+        }
+    }
+
+    pub(crate) fn done_message(message: &str) -> PluginOpOutcome {
+        let message = message.trim();
+        PluginOpOutcome::Done {
+            diagnostics: (!message.is_empty())
+                .then(|| ("message".into(), message.to_string()))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    pub(crate) fn parse_json<T: serde::de::DeserializeOwned>(
+        stdout: &str,
+        cmd: &str,
+    ) -> Result<T, AgentError> {
+        serde_json::from_str(stdout.trim())
+            .map_err(|error| AgentError::Protocol(format!("unexpected `{cmd}` output: {error}")))
+    }
+
+    pub(crate) fn apply_detail<T>(
+        entry: &mut crate::ProviderPluginEntry,
+        res: Result<T, AgentError>,
+        apply: impl FnOnce(&mut crate::ProviderPluginEntry, T),
+    ) {
+        match res {
+            Ok(value) => apply(entry, value),
+            Err(error) => entry
+                .diagnostics
+                .push(("details_error".into(), crate::native_message(&error))),
+        }
+    }
+
+    pub(crate) fn push_enable_actions(
+        enabled: crate::Tri,
+        scope: crate::PluginScope,
+        actions: &mut Vec<crate::PluginAction>,
+    ) {
+        if enabled != crate::Tri::Yes {
+            actions.push(crate::PluginAction::Enable { scope });
+        }
+        if enabled != crate::Tri::No {
+            actions.push(crate::PluginAction::Disable { scope });
+        }
+    }
+
+    pub(crate) fn args(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| (*part).to_string()).collect()
+    }
+
+    pub(crate) fn command(
+        provider: ProviderKind,
+        default: &str,
+        context: &PluginContext,
+        args: &[String],
+        remove_env: &[&str],
+    ) -> Result<std::process::Command, AgentError> {
+        let binary = crate::resolve_binary(context.binary_path.as_deref(), default)?;
+        let mut command = crate::process::command(binary);
+        command.args(args).current_dir(&context.cwd);
+        for var in remove_env {
+            command.env_remove(var);
+        }
+        for (key, value) in context.launch_env.pairs(provider) {
+            command.env(key, value);
+        }
+        Ok(command)
+    }
+
+    pub(crate) async fn run(
+        provider: ProviderKind,
+        default: &str,
+        context: &PluginContext,
+        args: &[String],
+        remove_env: &[&str],
+    ) -> Result<CliOutput, AgentError> {
+        let display = format!("{default} {}", args.join(" "));
+        let command = command(provider, default, context, args, remove_env)?;
+        let output = crate::process::tree_output(command)
+            .await
+            .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))?;
+        Ok(CliOutput {
+            success: output.status.success(),
+            status: output.status.to_string(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}
+
 pub(crate) mod claude {
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// The argv for one mutation. `-y` is never passed: a marketplace-declared
-    /// command runs only with the `--accept-command` hash a person accepted.
-    /// Every plugin mutation names its scope, because the CLI's default
-    /// auto-detects one from the working directory.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
         let args = match op {
             PluginOp::Install {
@@ -114,14 +271,8 @@ pub(crate) mod claude {
         ])
     }
 
-    /// A value placed in a positional slot must not be read as an option.
     pub(crate) fn operand(value: &str) -> Result<String, AgentError> {
-        if value.is_empty() || value.starts_with('-') {
-            return Err(AgentError::Protocol(format!(
-                "refusing to pass {value:?} to `claude plugin`"
-            )));
-        }
-        Ok(value.to_string())
+        super::operand_for(value, "to `claude plugin`", false)
     }
 
     fn scope_arg(scope: PluginScope) -> Result<&'static str, AgentError> {
@@ -140,17 +291,10 @@ pub(crate) mod claude {
 pub(crate) mod grok {
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// The argv for one mutation, without consent: `--trust` is added only for an
-    /// install whose challenge a person accepted (`install_step`), and
-    /// `--confirm`, which uninstalls every plugin of a multi-plugin repository, is
-    /// never passed. Plugins are named as `grok plugin list` names them; installs
-    /// take the `name@marketplace` id.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
-        let plugin = |verb: &str, target: String, scope: PluginScope| match scope {
-            PluginScope::User => Ok(vec!["plugin".into(), verb.into(), target]),
-            other => Err(AgentError::Protocol(format!(
-                "Grok installs plugins for the user only, not in the {other:?} scope"
-            ))),
+        let plugin = |verb: &str, target: String, scope: PluginScope| {
+            super::require_user_scope(scope, "Grok installs plugins for the user only")?;
+            Ok(vec!["plugin".into(), verb.into(), target])
         };
         let marketplace = |verb: &str, target: &str| {
             Ok(vec![
@@ -173,32 +317,17 @@ pub(crate) mod grok {
     }
 
     fn name(id: &str) -> Result<String, AgentError> {
-        operand(split_id(id).0)
+        operand(super::split_plugin_id(id))
     }
 
-    /// A value placed in a positional slot must not be read as an option.
     pub(crate) fn operand(value: &str) -> Result<String, AgentError> {
-        if value.is_empty() || value.starts_with('-') {
-            return Err(AgentError::Protocol(format!(
-                "refusing to pass {value:?} to `grok plugin`"
-            )));
-        }
-        Ok(value.to_string())
-    }
-
-    fn split_id(id: &str) -> (&str, Option<&str>) {
-        match id.rsplit_once('@') {
-            Some((name, marketplace)) if !name.is_empty() => (name, Some(marketplace)),
-            _ => (id, None),
-        }
+        super::operand_for(value, "to `grok plugin`", false)
     }
 }
 
 pub(crate) mod pi {
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// `--approve` trusts the project for this one command; pi refuses
-    /// project packages without it and asks nothing of user ones.
     fn package(verb: &str, source: &str, scope: PluginScope) -> Result<Vec<String>, AgentError> {
         let mut args = vec![verb.to_string(), source_operand(source)?];
         match scope {
@@ -217,8 +346,6 @@ pub(crate) mod pi {
         match op {
             PluginOp::Install { id, scope, .. } => package("install", id, *scope),
             PluginOp::Uninstall { id, scope } => package("remove", id, *scope),
-            // `pi update <source>` would read a package named `pi` or `self`
-            // as pi itself. The update has no scope flag; it finds the source.
             PluginOp::Update { id, scope, .. } => {
                 let mut args = vec![
                     "update".to_string(),
@@ -240,12 +367,7 @@ pub(crate) mod pi {
     }
 
     pub(super) fn source_operand(value: &str) -> Result<String, AgentError> {
-        if value.trim().is_empty() || value.starts_with('-') {
-            return Err(AgentError::Protocol(format!(
-                "refusing to pass {value:?} as a package source"
-            )));
-        }
-        Ok(value.to_string())
+        super::operand_for(value, "as a package source", true)
     }
 }
 
@@ -253,7 +375,6 @@ pub(crate) mod opencode {
     use super::pi::source_operand;
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// `opencode plugin` changes the global configuration only.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
         let (verb, id, scope) = match op {
             PluginOp::Install { id, scope, .. } => ("add", id, scope),
@@ -281,33 +402,10 @@ pub(crate) mod opencode {
 
 pub(crate) mod antigravity {
     use super::pi::source_operand;
-    use crate::{AgentError, PluginOp, PluginScope};
+    use crate::{AgentError, PluginOp};
 
-    /// `agy plugin` installs, enables, disables and uninstalls user-level
-    /// plugins; installs take a marketplace name (`plugin[@marketplace]`),
-    /// GitHub URL or local path, while uninstall/enable/disable take the
-    /// plugin name.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
-        let user_only = |scope: PluginScope| match scope {
-            PluginScope::User => Ok(()),
-            other => Err(AgentError::Protocol(format!(
-                "Antigravity manages plugins for the user only, not in the {other:?} scope"
-            ))),
-        };
         match op {
-            PluginOp::Install { id, scope, .. } => {
-                user_only(*scope)?;
-                Ok(vec!["plugin".into(), "install".into(), source_operand(id)?])
-            }
-            PluginOp::Uninstall { id, scope } => {
-                user_only(*scope)?;
-                Ok(vec!["plugin".into(), "uninstall".into(), name(id)?])
-            }
-            PluginOp::SetEnabled { id, scope, enabled } => {
-                user_only(*scope)?;
-                let verb = if *enabled { "enable" } else { "disable" };
-                Ok(vec!["plugin".into(), verb.into(), name(id)?])
-            }
             PluginOp::Update { .. } => Err(AgentError::Protocol(
                 "`agy plugin` has no update command".into(),
             )),
@@ -317,15 +415,79 @@ pub(crate) mod antigravity {
                         .into(),
                 ),
             ),
+            PluginOp::Install { id, scope, .. } => {
+                super::require_user_scope(*scope, "Antigravity manages plugins for the user only")?;
+                Ok(vec!["plugin".into(), "install".into(), source_operand(id)?])
+            }
+            PluginOp::Uninstall { id, scope } => {
+                super::require_user_scope(*scope, "Antigravity manages plugins for the user only")?;
+                Ok(vec!["plugin".into(), "uninstall".into(), name(id)?])
+            }
+            PluginOp::SetEnabled { id, scope, enabled } => {
+                super::require_user_scope(*scope, "Antigravity manages plugins for the user only")?;
+                let verb = if *enabled { "enable" } else { "disable" };
+                Ok(vec!["plugin".into(), verb.into(), name(id)?])
+            }
         }
     }
 
     fn name(id: &str) -> Result<String, AgentError> {
-        let base = match id.rsplit_once('@') {
-            Some((name, _)) if !name.is_empty() => name,
-            _ => id,
-        };
-        source_operand(base)
+        source_operand(super::split_plugin_id(id))
+    }
+}
+
+fn operand_for(value: &str, what: &str, trim: bool) -> Result<String, AgentError> {
+    let invalid = if trim {
+        value.trim().is_empty()
+    } else {
+        value.is_empty()
+    };
+    if invalid || value.starts_with('-') {
+        return Err(AgentError::Protocol(format!(
+            "refusing to pass {value:?} {what}"
+        )));
+    }
+    Ok(value.to_string())
+}
+
+pub(crate) fn require_user_scope(scope: PluginScope, prefix: &str) -> Result<(), AgentError> {
+    match scope {
+        PluginScope::User => Ok(()),
+        other => Err(AgentError::Protocol(format!(
+            "{prefix}, not in the {other:?} scope"
+        ))),
+    }
+}
+
+#[cfg(all(test, feature = "process"))]
+pub(crate) mod test_helpers {
+    pub(crate) fn fixture(provider: &str, name: &str) -> String {
+        let path = format!(
+            "{}/tests/fixtures/plugins/{provider}/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    pub(crate) fn output(stdout: &str, stderr: &str, success: bool) -> super::cli::CliOutput {
+        super::cli::CliOutput {
+            success,
+            status: if success {
+                "exit status: 0"
+            } else {
+                "exit status: 1"
+            }
+            .into(),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+}
+
+fn split_plugin_id(id: &str) -> &str {
+    match id.rsplit_once('@') {
+        Some((name, _)) if !name.is_empty() => name,
+        _ => id,
     }
 }
 
@@ -334,8 +496,6 @@ mod tests {
     use super::*;
     use crate::PluginScope;
 
-    /// What the install popover shows is the command the adapter runs, with
-    /// the profile's own CLI standing first, quoted as a shell would need it.
     #[test]
     fn the_command_shown_is_the_one_run_under_the_profiles_cli() {
         let install = PluginOp::Install {
@@ -356,7 +516,6 @@ mod tests {
             .as_deref(),
             Some("'/opt/my tools/claude' plugin install alpha@tcode-probe --scope project --json")
         );
-        // Grok installs for the user only, so a project install runs nothing.
         assert_eq!(plugin_op_command(ProviderKind::Grok, None, &install), None);
         let user = PluginOp::Install {
             id: "alpha@tcode-probe".into(),

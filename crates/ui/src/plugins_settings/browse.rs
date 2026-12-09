@@ -21,7 +21,6 @@ impl PluginsSettingsPanel {
             }
         }
         let names_empty = names.is_empty();
-        // A listing still running has not said which marketplaces there are.
         let listing = names_empty
             && columns.iter().all(|account| {
                 account
@@ -50,16 +49,16 @@ impl PluginsSettingsPanel {
                         div()
                             .text_secondary(self.touch, cx)
                             .text_color(success)
-                            .child(crate::widgets::fade_text(crate::tr!("providers.plugins.added").into_owned()))
+                            .child(fade_text(tr!("providers.plugins.added")))
                             .into_any_element()
                     } else if can_add {
                         let (profile_id, source) = (account.id.clone(), marketplace.source.clone());
                         let store = self.store.clone();
-                        Button::new(SharedString::from(format!("{id}-add")))
+                        Button::new(ss!("{id}-add"))
                             .outline()
                             .small()
                             .disabled(account.busy())
-                            .label(crate::tr!("providers.plugins.add").into_owned())
+                            .label(tr!("providers.plugins.add"))
                             .on_click(move |_, _, cx| {
                                 let (profile_id, source) = (profile_id.clone(), source.clone());
                                 store.update(cx, |store, _| {
@@ -74,13 +73,10 @@ impl PluginsSettingsPanel {
                     if compact {
                         cell.w_full()
                             .child(
-                                h_flex()
+                                kids!(h_flex()
                                     .w_full()
                                     .gap_2()
-                                    .items_center()
-                                    .child(material::status_dot(account.color))
-                                    .child(div().flex_1().min_w_0().overflow_hidden().child(crate::widgets::fade_text(account.name.clone())))
-                                    .child(content),
+                                    .items_center(), material::status_dot(account.color), fade_flex(account.name.clone()), content),
                             )
                             .into_any_element()
                     } else {
@@ -98,7 +94,7 @@ impl PluginsSettingsPanel {
                     })
                     .map(|account| {
                         (
-                            crate::tr!("providers.plugins.menu.remove_marketplace", name = account.name).into_owned(),
+                            tr_s!("providers.plugins.menu.remove_marketplace", name = account.name),
                             RemoveMarketplace {
                                 profile_id: account.id.clone(),
                                 name: marketplace.name.clone(),
@@ -113,52 +109,38 @@ impl PluginsSettingsPanel {
                         .w(px(MENU_WIDTH))
                         .flex_none()
                         .child(
-                            Button::new(SharedString::from(format!("plugin-marketplace-menu-{}", marketplace.name)))
-                                .ghost()
-                                .xsmall()
+                            Button::new(ss!("plugin-marketplace-menu-{}", marketplace.name))
+                                .ghost_xs()
                                 .icon(IconName::Ellipsis)
                                 .dropdown_menu(move |mut menu, _, _| {
                                     for (label, action) in &removals {
-                                        menu = menu.menu(label.clone(), Box::new(action.clone()));
+                                        menu = menu.menu(label.clone(), action.clone());
                                     }
                                     menu
                                 }),
                         )
                         .into_any_element()
                 };
-                let describe = v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
+                let describe = kids!(v_flex()
+                    .grow_min()
+                    .gap_0p5(), kids!(h_flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_2()
-                            .child(div().text_body(self.touch, cx).child(crate::widgets::fade_text(marketplace.name.clone())))
-                            .child(material::semantic_chip(
+                            .gap_2(), crate::typography::body(fade_text(marketplace.name.clone()), self.touch, cx), material::semantic_chip(
                                 source_kind_label(marketplace.kind),
                                 cx.theme().muted,
                                 muted,
                                 cx,
-                            )),
-                    )
-                    .child(div().text_meta_mono(self.touch, cx).child(marketplace.source.clone()));
+                            )), crate::typography::meta_mono(marketplace.source.clone(), self.touch, cx));
                 if compact {
-                    material::group_row_stacked(cx)
-                        .gap_2()
-                        .child(h_flex().w_full().items_start().gap_2().child(describe).child(menu))
-                        .children(cells)
+                    kids!(material::group_row_stacked(cx)
+                        .gap_2(), kids!(h_flex().w_full().items_start().gap_2(), describe, menu), ..cells)
                         .into_any_element()
                 } else {
-                    material::group_row_stacked(cx)
+                    kids!(material::group_row_stacked(cx)
                         .flex_row()
                         .items_center()
-                        .gap_3()
-                        .child(Icon::new(IconName::Puzzle).text_color(muted))
-                        .child(describe)
-                        .child(h_flex().flex_none().children(cells))
-                        .child(menu)
+                        .gap_3(), Icon::new(IconName::Puzzle).text_color(muted), describe, h_flex().flex_none().children(cells), menu)
                         .into_any_element()
                 }
             })
@@ -175,12 +157,10 @@ impl PluginsSettingsPanel {
             rows.push(
                 material::group_row(cx)
                     .child(
-                        Button::new("plugin-marketplace-add")
-                            .debug_selector(|| "plugin-marketplace-add".into())
-                            .ghost()
-                            .small()
+                        Button::new_dbg("plugin-marketplace-add")
+                            .ghost_sm()
                             .icon(IconName::Plus)
-                            .label(crate::tr!("providers.plugins.add_marketplace").into_owned())
+                            .label(tr!("providers.plugins.add_marketplace"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_add_source(
                                     AddedSource::Marketplace,
@@ -195,23 +175,20 @@ impl PluginsSettingsPanel {
             );
         }
         let body = if listing {
-            note_card(crate::tr!("providers.plugins.listing").into_owned(), cx)
+            note_card(tr_s!("providers.plugins.listing"), cx)
         } else if names_empty
             && columns
                 .iter()
                 .any(|account| account.user.as_ref().is_some_and(stopped))
         {
-            note_card(crate::tr!("providers.plugins.stopped").into_owned(), cx)
+            note_card(tr_s!("providers.plugins.stopped"), cx)
         } else if rows.is_empty() {
-            note_card(
-                crate::tr!("providers.plugins.no_marketplaces").into_owned(),
-                cx,
-            )
+            note_card(tr_s!("providers.plugins.no_marketplaces"), cx)
         } else {
             material::grouped(rows, cx).into_any_element()
         };
         self.section(
-            crate::tr!("providers.plugins.marketplaces").into_owned(),
+            tr_s!("providers.plugins.marketplaces"),
             None,
             columns,
             compact,
@@ -267,28 +244,24 @@ impl PluginsSettingsPanel {
                         .is_some_and(|text| text.to_lowercase().contains(&query))
             })
             .collect();
-        let chips = std::iter::once((
-            None,
-            crate::tr!("providers.plugins.all").into_owned(),
-            total,
-        ))
-        .chain(
-            marketplaces
-                .into_iter()
-                .map(|(name, count)| (Some(name.clone()), name, count)),
-        )
-        .map(|(name, label, count)| {
-            let id = format!("plugins-filter-{}", name.as_deref().unwrap_or("all"));
-            let selected = filter == name;
-            TabItem::new(SharedString::from(id), label)
-                .count(count)
-                .selected(selected)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.marketplace_filter = name.clone();
-                    cx.notify();
-                }))
-        })
-        .collect::<Vec<_>>();
+        let chips = std::iter::once((None, tr_s!("providers.plugins.all"), total))
+            .chain(
+                marketplaces
+                    .into_iter()
+                    .map(|(name, count)| (Some(name.clone()), name, count)),
+            )
+            .map(|(name, label, count)| {
+                let id = format!("plugins-filter-{}", name.as_deref().unwrap_or("all"));
+                let selected = filter == name;
+                TabItem::new(SharedString::from(id), label)
+                    .count(count)
+                    .selected(selected)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.marketplace_filter = name.clone();
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
         let listing = accounts.iter().any(|account| {
             account
                 .user
@@ -298,11 +271,11 @@ impl PluginsSettingsPanel {
         let body = if matches.is_empty() {
             note_card(
                 if listing && total == 0 {
-                    crate::tr!("providers.plugins.listing")
+                    tr!("providers.plugins.listing")
                 } else if total == 0 {
-                    crate::tr!("providers.plugins.no_available")
+                    tr!("providers.plugins.no_available")
                 } else {
-                    crate::tr!("providers.plugins.no_matches")
+                    tr!("providers.plugins.no_matches")
                 }
                 .into_owned(),
                 cx,
@@ -314,20 +287,18 @@ impl PluginsSettingsPanel {
                 .collect();
             material::grouped(rows, cx).into_any_element()
         };
-        v_flex()
-            .w_full()
-            .gap_3()
-            .child(self.back_bar(kind.display_name().to_string(), compact, cx))
-            .child(
-                div().text_title(cx).child(
-                    crate::tr!("providers.plugins.browse_title", name = kind.display_name())
-                        .into_owned(),
-                ),
-            )
-            .child(Input::new(&self.search).placeholder(crate::tr!("providers.plugins.search")))
-            .child(TabBar::new("plugins-filters").segmented().items(chips))
-            .child(body)
-            .into_any_element()
+        kids!(
+            v_flex().w_full().gap_3(),
+            self.back_bar(kind.display_name().to_string(), compact, cx),
+            crate::typography::title(
+                tr!("providers.plugins.browse_title", name = kind.display_name()),
+                cx,
+            ),
+            Input::new(&self.search).placeholder(tr!("providers.plugins.search")),
+            TabBar::new("plugins-filters").segmented().items(chips),
+            body
+        )
+        .into_any_element()
     }
 
     pub(super) fn browse_row(
@@ -358,20 +329,18 @@ impl PluginsSettingsPanel {
                 .install
                 .as_ref()
                 .is_some_and(|draft| draft.entry_id == entry.id);
-            let trigger_id = format!("plugin-install-open-{}", entry.id);
             let entry_id = entry.id.clone();
             let accounts_for = accounts.to_vec();
-            let trigger = Button::new(SharedString::from(trigger_id.clone()))
-                .debug_selector(move || trigger_id.clone())
+            let trigger = Button::new_dbg(ss!("plugin-install-open-{}", entry.id))
                 .outline()
                 .small()
-                .label(crate::tr!("providers.plugins.install_more").into_owned())
+                .label(tr!("providers.plugins.install_more"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.begin_install(entry_id.clone(), &accounts_for, cx)
                 }));
             let panel = cx.entity();
             let accounts = accounts.to_vec();
-            let popover = Popover::new(SharedString::from(format!("plugin-install-{}", entry.id)))
+            let popover = Popover::new(ss!("plugin-install-{}", entry.id))
                 .open(open)
                 .anchor(gpui::Anchor::TopRight)
                 .on_open_change({
@@ -387,9 +356,7 @@ impl PluginsSettingsPanel {
                 })
                 .trigger(trigger);
             let popover = if self.touch {
-                popover.bottom_sheet(
-                    crate::tr!("providers.plugins.install_title", name = entry.name).into_owned(),
-                )
+                popover.bottom_sheet(tr!("providers.plugins.install_title", name = entry.name))
             } else {
                 popover
             };
@@ -411,58 +378,35 @@ impl PluginsSettingsPanel {
         });
         let badges = installed_in.iter().map(|account| {
             material::semantic_chip(
-                crate::tr!("providers.plugins.installed_in", name = account.name).into_owned(),
+                tr!("providers.plugins.installed_in", name = account.name),
                 cx.theme().success.opacity(0.12),
                 cx.theme().success,
                 cx,
             )
         });
-        material::group_row_stacked(cx)
-            .id(SharedString::from(row_id.clone()))
-            .debug_selector(move || row_id.clone())
+        kids!(material::group_row_stacked(cx)
+            .id_dbg(SharedString::from(row_id))
             .flex_row()
             .items_start()
-            .gap_3()
-            .when(!compact, |row| {
-                row.child(Icon::new(IconName::Puzzle).text_color(muted).mt_0p5())
-            })
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
+            .gap_3(), if !compact => Icon::new(IconName::Puzzle).text_color(muted).mt_0p5(), kids!(v_flex()
+                    .grow_min()
                     .gap_0p5()
                     .child(
-                        h_flex()
+                        kids!(h_flex()
                             .w_full()
                             .flex_wrap()
                             .items_center()
-                            .gap_2()
-                            .child(
-                                div()
+                            .gap_2(), div()
                                     .text_body(self.touch, cx)
                                     .font_medium()
-                                    .child(crate::widgets::fade_text(entry.name.clone())),
-                            )
-                            .child(source_chip(entry, cx))
-                            .children(badges)
-                            .when(pending, |row| {
-                                row.child(Spinner::new().xsmall().color(muted))
-                            }),
+                                    .child(fade_text(entry.name.clone())), source_chip(entry, cx), ..badges, if pending => Spinner::new().xsmall().color(muted)),
                     )
                     .when_some(entry.description.clone(), |col, description| {
-                        col.child(div().text_secondary(self.touch, cx).child(description))
-                    })
-                    .children(components_line(entry, self.touch, cx))
-                    .when(entry.source.kind == PluginSourceKind::Command, |col| {
-                        col.child(
-                            div()
+                        col.child(crate::typography::secondary(description, self.touch, cx))
+                    }), ..components_line(entry, self.touch, cx), if entry.source.kind == PluginSourceKind::Command => div()
                                 .text_secondary(self.touch, cx)
                                 .text_color(cx.theme().warning)
-                                .child(crate::tr!("providers.plugins.command_source")),
-                        )
-                    }),
-            )
-            .children(install.map(|install| div().flex_none().child(install)))
+                                .child(tr!("providers.plugins.command_source"))), ..install.map(|install| div().flex_none().child(install)))
             .into_any_element()
     }
 }

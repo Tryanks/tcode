@@ -3,7 +3,7 @@ use crate::text_input::TextInputState;
 use android_activity::AndroidApp;
 use gpui::TextInputConfiguration;
 use jni::{
-    JavaVM, jni_sig, jni_str,
+    Env, JavaVM, jni_sig, jni_str,
     objects::{JObject, JString, JValue},
     signature::MethodSignature,
     strings::JNIStr,
@@ -19,9 +19,7 @@ use std::{
 pub(crate) enum HostEvent {
     Frame,
     RefreshRate(f32),
-    /// `PowerManager.THERMAL_STATUS_*`.
     ThermalStatus(i32),
-    /// `PowerManager.isPowerSaveMode`.
     PowerSaveMode(bool),
     CommitText(String),
     SetComposingText(String),
@@ -49,34 +47,18 @@ pub(crate) enum HostEvent {
     ScrollCapture(ScrollCaptureRequest),
 }
 
-/// One step of the system screenshot tool's scrolling capture, in physical
-/// window pixels. The activity drives the sequence: one `Search`, then for a
-/// chosen target `Start`, any number of `Image` requests and `End`. `Search`
-/// and `Image` each wait for their reply from the UI thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollCaptureRequest {
-    /// Which rectangle of the window scrolls; answered by
-    /// [`scroll_capture_bounds`].
-    Search {
-        request: u64,
-    },
+    Search { request: u64 },
     Start,
-    /// The tile starting `top` pixels below the rectangle's top at `Start`;
-    /// answered by [`scroll_capture_rendered`] once a frame showing it has
-    /// been presented.
-    Image {
-        request: u64,
-        top: i32,
-    },
+    Image { request: u64, top: i32 },
     End,
 }
 
 pub(super) static APP: Mutex<Option<AndroidApp>> = Mutex::new(None);
 static EVENTS: Mutex<VecDeque<HostEvent>> = Mutex::new(VecDeque::new());
-/// Whether frames run: a vsync while it is set draws one.
 static FRAMES_WANTED: AtomicBool = AtomicBool::new(false);
 
-/// Must run on the GPUI thread, which owns the frame source.
 pub(crate) fn initialize(app: &AndroidApp) {
     *APP.lock() = Some(app.clone());
     vsync::initialize();
@@ -93,27 +75,38 @@ pub(crate) fn drain() -> Vec<HostEvent> {
     EVENTS.lock().drain(..).collect()
 }
 
-/// A vsync, called inside the GPUI thread's looper poll, which
-/// returns to the run loop afterwards, so the frame needs no wake.
 pub(super) fn vsync() {
     if FRAMES_WANTED.load(Ordering::Acquire) {
         EVENTS.lock().push_back(HostEvent::Frame);
     }
 }
 
-pub fn refresh_rate(rate: f32) {
-    enqueue(HostEvent::RefreshRate(rate));
+macro_rules! host_events {
+    ($($name:ident($($arg:ident: $ty:ty),*) => $event:expr;)*) => {
+        $(pub fn $name($($arg: $ty),*) {
+            enqueue($event);
+        })*
+    };
 }
 
-pub fn thermal_status(status: i32) {
-    enqueue(HostEvent::ThermalStatus(status));
+host_events! {
+    refresh_rate(rate: f32) => HostEvent::RefreshRate(rate);
+    thermal_status(status: i32) => HostEvent::ThermalStatus(status);
+    power_save_mode(enabled: bool) => HostEvent::PowerSaveMode(enabled);
+    commit_text(text: String) => HostEvent::CommitText(text);
+    set_composing_text(text: String) => HostEvent::SetComposingText(text);
+    finish_composing_text() => HostEvent::FinishComposing;
+    delete_backward() => HostEvent::DeleteBackward;
+    input_state(revision: u64, serial: u64, state: TextInputState) =>
+        HostEvent::InputState { revision, serial, state };
+    key_event(key_code: i32, down: bool, unicode_code_point: i32, meta_state: i32) =>
+        HostEvent::Key { key_code, down, unicode_code_point, meta_state };
+    on_insets(left: i32, top: i32, right: i32, bottom: i32, ime_bottom: i32) =>
+        HostEvent::Insets { left, top, right, bottom, ime_bottom };
+    on_back() => HostEvent::Back;
+    scroll_capture(request: ScrollCaptureRequest) => HostEvent::ScrollCapture(request);
 }
 
-pub fn power_save_mode(enabled: bool) {
-    enqueue(HostEvent::PowerSaveMode(enabled));
-}
-
-/// Called from the GPUI thread only, like everything below that drives frames.
 pub(crate) fn request_frame() {
     FRAMES_WANTED.store(true, Ordering::Release);
     vsync::with(Vsync::start);
@@ -125,18 +118,14 @@ pub(crate) fn pause_frames() {
     }
 }
 
-/// The window renders to `surface` from now on; the next request starts
-/// frames on it.
 pub(crate) fn attach_surface(surface: &NativeWindow) {
     vsync::with(|vsync| vsync.attach(surface.clone()));
 }
 
-/// Must run before `TerminateWindow` returns, while the surface is valid.
 pub(crate) fn detach_surface() {
     vsync::with(Vsync::detach);
 }
 
-/// The display's highest refresh rate, voted for while frames run.
 pub(crate) fn set_frame_rate(rate: f32) {
     vsync::with(|vsync| vsync.set_rate(rate));
 }
@@ -159,6 +148,25 @@ impl OwnedArgument {
     }
 }
 
+fn app() -> anyhow::Result<AndroidApp> {
+    APP.lock()
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Android host not initialized"))
+}
+
+pub(super) fn attach<T, E: From<jni::errors::Error>>(
+    app: &AndroidApp,
+    callback: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<T, E>,
+) -> Result<T, E> {
+    // SAFETY: Android owns this VM for the duration of the process.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| {
+        // SAFETY: `activity_as_ptr` is the live NativeActivity instance; do not delete its reference.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        callback(env, &activity)
+    })
+}
+
 fn with_activity(
     method: &'static JNIStr,
     signature: MethodSignature<'static, 'static>,
@@ -169,12 +177,7 @@ fn with_activity(
     };
     let callback_app = app.clone();
     app.run_on_java_main_thread(Box::new(move || {
-        // SAFETY: Android owns this VM for the duration of the process.
-        let vm = unsafe { JavaVM::from_raw(callback_app.vm_as_ptr().cast()) };
-        // The UI thread is already attached, so this only pushes a local frame.
-        let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-            // SAFETY: `activity_as_ptr` is the live NativeActivity instance.
-            let activity = unsafe { JObject::from_raw(env, callback_app.activity_as_ptr().cast()) };
+        let result = attach(&callback_app, |env, activity| -> jni::errors::Result<()> {
             let strings = args
                 .iter()
                 .map(|arg| match arg {
@@ -187,7 +190,7 @@ fn with_activity(
                 .zip(&strings)
                 .map(|(arg, text)| arg.as_jvalue(text))
                 .collect::<Vec<_>>();
-            env.call_method(&activity, method, &signature, &args)
+            env.call_method(activity, method, &signature, &args)
                 .inspect_err(|_| env.exception_clear())?;
             Ok(())
         });
@@ -197,28 +200,24 @@ fn with_activity(
     }));
 }
 
-pub(crate) fn show_keyboard() {
-    with_activity(jni_str!("gpuiShowKeyboard"), jni_sig!("()V"), Vec::new());
+macro_rules! activity_calls {
+    ($($vis:vis $name:ident => $method:tt;)*) => {
+        $($vis fn $name() {
+            with_activity(jni_str!($method), jni_sig!("()V"), Vec::new());
+        })*
+    };
 }
 
-pub(crate) fn hide_keyboard() {
-    with_activity(jni_str!("gpuiHideKeyboard"), jni_sig!("()V"), Vec::new());
-}
-
-pub fn haptic_long_press() {
-    with_activity(jni_str!("gpuiHapticLongPress"), jni_sig!("()V"), Vec::new());
-}
-
-pub fn haptic_threshold() {
-    with_activity(jni_str!("gpuiHapticThreshold"), jni_sig!("()V"), Vec::new());
-}
-
-pub fn haptic_selection() {
-    with_activity(jni_str!("gpuiHapticSelection"), jni_sig!("()V"), Vec::new());
+activity_calls! {
+    pub(crate) show_keyboard => "gpuiShowKeyboard";
+    pub(crate) hide_keyboard => "gpuiHideKeyboard";
+    pub haptic_long_press => "gpuiHapticLongPress";
+    pub haptic_threshold => "gpuiHapticThreshold";
+    pub haptic_selection => "gpuiHapticSelection";
+    pub(crate) finish_activity => "gpuiFinish";
 }
 
 pub(crate) fn configure_input(configuration: TextInputConfiguration) {
-    // GPUI has no separate multiline flag; Enter explicitly requests a line break.
     with_activity(
         jni_str!("gpuiConfigureInput"),
         jni_sig!("(ZIZIZ)V"),
@@ -232,10 +231,6 @@ pub(crate) fn configure_input(configuration: TextInputConfiguration) {
     );
 }
 
-pub(crate) fn finish_activity() {
-    with_activity(jni_str!("gpuiFinish"), jni_sig!("()V"), Vec::new());
-}
-
 pub(crate) fn open_url(url: &str) {
     with_activity(
         jni_str!("gpuiOpenUrl"),
@@ -246,14 +241,10 @@ pub(crate) fn open_url(url: &str) {
 
 pub(crate) fn read_clipboard() -> Option<String> {
     let app = APP.lock().clone()?;
-    // SAFETY: Android owns this VM for the duration of the process.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    vm.attach_current_thread(|env| {
-        // SAFETY: `activity_as_ptr` is the live NativeActivity instance.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+    attach(&app, |env, activity| {
         let object = env
             .call_method(
-                &activity,
+                activity,
                 jni_str!("gpuiReadClipboard"),
                 jni_sig!("()Ljava/lang/String;"),
                 &[],
@@ -275,54 +266,11 @@ pub(crate) fn read_clipboard() -> Option<String> {
 }
 
 pub(crate) fn write_clipboard(text: String) {
-    let Some(app) = APP.lock().clone() else {
-        return;
-    };
-    let callback_app = app.clone();
-    app.run_on_java_main_thread(Box::new(move || {
-        // SAFETY: Android owns this VM for the duration of the process.
-        let vm = unsafe { JavaVM::from_raw(callback_app.vm_as_ptr().cast()) };
-        let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-            // SAFETY: `activity_as_ptr` is the live NativeActivity instance.
-            let activity = unsafe { JObject::from_raw(env, callback_app.activity_as_ptr().cast()) };
-            let text = env.new_string(text)?;
-            env.call_method(
-                &activity,
-                jni_str!("gpuiWriteClipboard"),
-                jni_sig!("(Ljava/lang/String;)V"),
-                &[JValue::Object(text.as_ref())],
-            )
-            .inspect_err(|_| env.exception_clear())?;
-            Ok(())
-        });
-        if let Err(error) = result {
-            log::error!("JNI gpuiWriteClipboard failed: {error}");
-        }
-    }));
-}
-
-pub fn commit_text(text: String) {
-    enqueue(HostEvent::CommitText(text));
-}
-
-pub fn set_composing_text(text: String) {
-    enqueue(HostEvent::SetComposingText(text));
-}
-
-pub fn finish_composing_text() {
-    enqueue(HostEvent::FinishComposing);
-}
-
-pub fn delete_backward() {
-    enqueue(HostEvent::DeleteBackward);
-}
-
-pub fn input_state(revision: u64, serial: u64, state: TextInputState) {
-    enqueue(HostEvent::InputState {
-        revision,
-        serial,
-        state,
-    });
+    with_activity(
+        jni_str!("gpuiWriteClipboard"),
+        jni_sig!("(Ljava/lang/String;)V"),
+        vec![OwnedArgument::Text(Some(text))],
+    );
 }
 
 pub(crate) fn sync_input(revision: u64, serial: u64, state: Option<TextInputState>) {
@@ -343,35 +291,6 @@ pub(crate) fn sync_input(revision: u64, serial: u64, state: Option<TextInputStat
     );
 }
 
-pub fn key_event(key_code: i32, down: bool, unicode_code_point: i32, meta_state: i32) {
-    enqueue(HostEvent::Key {
-        key_code,
-        down,
-        unicode_code_point,
-        meta_state,
-    });
-}
-
-pub fn on_insets(left: i32, top: i32, right: i32, bottom: i32, ime_bottom: i32) {
-    enqueue(HostEvent::Insets {
-        left,
-        top,
-        right,
-        bottom,
-        ime_bottom,
-    });
-}
-
-pub fn on_back() {
-    enqueue(HostEvent::Back);
-}
-
-pub fn scroll_capture(request: ScrollCaptureRequest) {
-    enqueue(HostEvent::ScrollCapture(request));
-}
-
-/// Answer a [`ScrollCaptureRequest::Search`]: the scrolling rectangle in
-/// physical window pixels, or `None` to decline the capture.
 pub fn scroll_capture_bounds(request: u64, bounds: Option<[i32; 4]>) {
     let [left, top, right, bottom] = bounds.unwrap_or_default();
     with_activity(
@@ -387,9 +306,6 @@ pub fn scroll_capture_bounds(request: u64, bounds: Option<[i32; 4]>) {
     );
 }
 
-/// Answer a [`ScrollCaptureRequest::Image`]: the presented frame shows the
-/// content starting `scrolled` physical pixels below the rectangle's top at
-/// `Start`, or `None` when the timeline is no longer being captured.
 pub fn scroll_capture_rendered(request: u64, scrolled: Option<i32>) {
     with_activity(
         jni_str!("gpuiScrollCaptureRendered"),
@@ -402,17 +318,8 @@ pub fn scroll_capture_rendered(request: u64, scrolled: Option<i32>) {
     );
 }
 
-/// How long a touch must be held to count as a long press: the user's
-/// "Touch & hold delay" accessibility setting, as
-/// `ViewConfiguration.getLongPressTimeout()` reports it.
 pub(crate) fn long_press_timeout() -> anyhow::Result<std::time::Duration> {
-    let app = APP
-        .lock()
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Android host not initialized"))?;
-    // SAFETY: Android owns this VM for the duration of the process.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    vm.attach_current_thread(|env| -> anyhow::Result<std::time::Duration> {
+    attach(&app()?, |env, _| -> anyhow::Result<std::time::Duration> {
         let timeout = env
             .call_static_method(
                 jni_str!("android/view/ViewConfiguration"),
@@ -428,21 +335,12 @@ pub(crate) fn long_press_timeout() -> anyhow::Result<std::time::Duration> {
     })
 }
 
-/// Rasterize on the calling render thread; a software Canvas needs no UI-thread hop.
 pub(crate) fn rasterize_emoji(glyph: u32, size: f32) -> anyhow::Result<Option<Vec<i32>>> {
-    let app = APP
-        .lock()
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Android host not initialized"))?;
-    // SAFETY: Android owns the VM and live activity for the lifetime of this app handle.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    vm.attach_current_thread(|env| -> anyhow::Result<Option<Vec<i32>>> {
-        // SAFETY: the app handle keeps this NativeActivity alive.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+    attach(&app()?, |env, activity| {
         let result = (|| -> anyhow::Result<Option<Vec<i32>>> {
             let object = env
                 .call_method(
-                    &activity,
+                    activity,
                     jni_str!("gpuiRasterizeEmoji"),
                     jni_sig!("(IF)[I"),
                     &[JValue::Int(glyph.try_into()?), JValue::Float(size)],

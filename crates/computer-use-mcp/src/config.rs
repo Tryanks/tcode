@@ -1,7 +1,3 @@
-//! Live feature configuration, pushed by the app whenever settings load or
-//! change. The MCP server outlives any single settings snapshot, so tools read
-//! the current value at call time instead of capturing one at startup.
-
 use std::sync::RwLock;
 use tcode_core::settings::ComputerUseSettings;
 pub use tcode_core::settings::ImageMode;

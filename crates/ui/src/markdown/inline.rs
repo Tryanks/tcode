@@ -1,6 +1,4 @@
-//! Selectable rich-text element adapted from gpui-component's Apache-2.0
-//! `text/inline.rs` implementation.
-
+use crate::ui_prelude::*;
 use std::{
     ops::Range,
     rc::Rc,
@@ -9,10 +7,9 @@ use std::{
 
 use crate::widgets::tooltip::Tooltip;
 use gpui::{
-    App, Bounds, CursorStyle, Element, ElementId, Entity, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, InteractiveText, LayoutId, LongPressEvent, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, TextRun,
-    TextStyle, TouchPhase, Window, point, px,
+    Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
+    InspectorElementId, InteractiveText, LayoutId, LongPressEvent, MouseButton, MouseDownEvent,
+    MouseUpEvent, Point, StyledText, TextLayout, TextRun, TextStyle, TouchPhase, point,
 };
 
 use super::{
@@ -21,7 +18,6 @@ use super::{
     state::{MarkdownState, PendingContextTarget, PendingLinkMenu},
 };
 
-/// The text a run paints, retained by the parsed IR.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct InlineState {
     pub(super) text: SharedString,
@@ -37,7 +33,6 @@ impl InlineState {
     }
 }
 
-/// All selectable text, including code-block lines, is painted through this element.
 pub(super) struct Inline {
     id: ElementId,
     math_glyph: Option<(gpui::GlyphId, Pixels)>,
@@ -48,17 +43,11 @@ pub(super) struct Inline {
     font_overrides: Vec<(Range<usize>, SharedString)>,
     interactive_text: InteractiveText,
     text_layout: TextLayout,
-    /// Where the text sits in the document; text without one is not
-    /// selectable.
     origin: Option<RunOrigin>,
-    /// The part of the text selected, as of prepaint.
     selected: Option<Range<usize>>,
-    /// Each row of each link, as of prepaint.
     link_rows: Rc<Vec<LinkRow>>,
 }
 
-/// A row of a link: which link, its hitbox over the characters of the link
-/// on the row, and where the link's tooltip is placed beside.
 struct LinkRow {
     link: usize,
     hitbox: Hitbox,
@@ -112,9 +101,6 @@ impl Inline {
         Self::link_and_range_for_position(layout, links, position).map(|(_, link)| link)
     }
 
-    /// Record the link at `position`, if any, for the view's context menu.
-    /// A press beside a link keeps the enclosing block's target (a code
-    /// block's).
     fn record_link(
         view: &Entity<MarkdownState>,
         layout: &TextLayout,
@@ -134,10 +120,6 @@ impl Inline {
         view.update(cx, |state, cx| state.set_pending_context(Some(pending), cx));
     }
 
-    /// The rows `range` is laid out on: on each, where
-    /// [`TextLayout::index_for_position`] finds a character of the range, and
-    /// where its tooltip is placed, which runs on to the text's edge on a row
-    /// the range continues past.
     fn rows(layout: &TextLayout, range: &Range<usize>) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
         let text = layout.bounds();
         let line_height = layout.line_height();
@@ -155,9 +137,6 @@ impl Inline {
                 let (right, edge) = if row == last {
                     (end.x, end.x)
                 } else {
-                    // Past a row's end, `index_for_position` finds the index
-                    // the row ends at, which `position_for_index` puts at the
-                    // end of that row.
                     let ends_at = layout
                         .index_for_position(point(Pixels::MAX, top + line_height / 2.))
                         .unwrap_or_else(|ix| ix);
@@ -168,8 +147,6 @@ impl Inline {
                 };
                 let rect =
                     |right| Bounds::from_corners(point(left, top), point(right, top + line_height));
-                // A range that starts where a row wraps is placed at the end
-                // of the row above, which holds none of it.
                 (right > left).then(|| (rect(right), rect(edge.max(left))))
             })
             .collect()
@@ -189,16 +166,7 @@ impl Inline {
 }
 
 impl Element for Inline {
-    type RequestLayoutState = ();
-    type PrepaintState = Hitbox;
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Hitbox, this => Some(this.id.clone()));
 
     fn request_layout(
         &mut self,
@@ -242,11 +210,6 @@ impl Element for Inline {
         self.interactive_text = if self.links.is_empty() {
             interactive_text
         } else {
-            // For the hand InteractiveText sets over the links' own hitboxes.
-            // Its click is not used: it fires for any button, for a drag that
-            // starts and ends on one link and for each press of a double
-            // click, and a press released outside the text stays pending for
-            // the next release. Selectable text needs the click in `paint`.
             let ranges = self.links.iter().map(|(range, _)| range.clone()).collect();
             interactive_text.on_click(ranges, |_, _, _| {})
         };
@@ -309,8 +272,6 @@ impl Element for Inline {
         cx: &mut App,
     ) {
         let text_layout = self.text_layout.clone();
-        // Before the text paints its links' hand, which the window takes
-        // over the I-beam because it is set later.
         if self.origin.is_some() && self.view.read(cx).is_selectable() {
             window.set_cursor_style(CursorStyle::IBeam, hitbox);
         }
@@ -338,36 +299,22 @@ impl Element for Inline {
         });
         crate::widgets::tooltip::track_parts(
             owner,
-            {
-                // Asked as the text paints too: through the rows' hover, a
-                // pointer move redraws the text only when it enters or
-                // leaves a link.
-                let rows = self.link_rows.clone();
-                let links = self.links.clone();
-                let view = self.view.clone();
-                move |window, cx| {
-                    if cx.has_active_drag() {
-                        return None;
-                    }
-                    let row = rows.iter().find(|row| row.hitbox.is_hovered(window))?;
-                    let (view, url) = (view.clone(), links.get(row.link)?.1.url.clone());
-                    let build: crate::overlay::TooltipBuilder = Rc::new(move |_, cx| {
-                        Tooltip::new(view.read(cx).resolve_link(&url, cx).tooltip_text())
-                    });
-                    Some((row.link, row.placement, build))
+            clone_move!(rows = self.link_rows, links = self.links, view = self.view => move |window, cx| {
+                if cx.has_active_drag() {
+                    return None;
                 }
-            },
+                let row = rows.iter().find(|row| row.hitbox.is_hovered(window))?;
+                let (view, url) = (view.clone(), links.get(row.link)?.1.url.clone());
+                let build: crate::overlay::TooltipBuilder = Rc::new(move |_, cx| {
+                    Tooltip::new(view.read(cx).resolve_link(&url, cx).tooltip_text())
+                });
+                Some((row.link, row.placement, build))
+            }),
             window,
             cx,
         );
 
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let layout = text_layout.clone();
-            let links = self.links.clone();
-            let text = self.text.clone();
-            let view = self.view.clone();
-            move |event: &MouseDownEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.bubble() || !hitbox.is_hovered(window) {
                     return;
                 }
@@ -383,26 +330,16 @@ impl Element for Inline {
                     }
                     _ => {}
                 }
-            }
-        });
+            }));
 
-        // In the capture phase: the view's touch menu decides whether to
-        // take the press before the text under it hears it.
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let layout = text_layout.clone();
-            let links = self.links.clone();
-            let text = self.text.clone();
-            let view = self.view.clone();
-            move |event: &LongPressEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &LongPressEvent, phase, window, cx| {
                 if phase.capture()
                     && event.phase == TouchPhase::Started
                     && hitbox.is_hovered(window)
                 {
                     Self::record_link(&view, &layout, &links, &text, event.position, cx);
                 }
-            }
-        });
+            }));
 
         window.on_mouse_event({
             let links = self.links.clone();
@@ -420,10 +357,6 @@ impl Element for Inline {
                 else {
                     return;
                 };
-                // A press-and-release on the link is a click even with the
-                // pixel of jitter a real mouse adds; farther apart is a
-                // drag-selection. click_count 1 keeps a double-click (which
-                // selects the word) from opening the link a second time.
                 let moved = event.position - origin;
                 if event.click_count != 1 || moved.x.abs() > px(3.) || moved.y.abs() > px(3.) {
                     return;
@@ -437,10 +370,6 @@ impl Element for Inline {
     }
 }
 
-/// Partition `0..text.len()` into valid GPUI text runs for `highlights`.
-/// Ranges are clamped to UTF-8 boundaries and normalized if unsorted or
-/// overlapping, so GPUI's shaper and `StyledText::with_runs` never receive
-/// runs whose total length diverges from `text.len()`.
 pub(super) fn text_runs(
     text: &str,
     style: &TextStyle,

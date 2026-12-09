@@ -1,52 +1,38 @@
-//! Cursor: `cursor-agent [--force] [flags] acp`, an ACP agent with Cursor's
-//! `cursor/*` dialect.
-//!
-//! The protocol machinery is [`crate::acp_session`]; this module is Cursor's
-//! dialect. Its `session/update` mapping beyond the standard one lives in
-//! [`updates`].
-
 mod updates;
 
 #[cfg(test)]
 mod tests;
 
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use agent_client_protocol::{UntypedMessage, v1::schema as acp};
+use agent_client_protocol::v1::schema as acp;
 use serde_json::{Map, Value, json};
 
 use crate::acp_session::{
-    self, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe, is_auth_required,
-    prompt_status,
+    self, ConnectionExt as _, Dialect, Established, Launch, Session, Setup, State, TurnEnd,
+    describe, is_auth_required, prompt_status,
 };
 use crate::{
-    AgentError, AgentEvent, ApprovalDecision, ApprovalOptionKind, Attachment, LaunchEnv, ModelSpec,
-    PlanStep, PlanStepStatus, ProviderKind, ResumeCursor, SessionHandle, SessionOptions,
-    TurnStatus, UserInputOption, UserInputQuestion,
+    AgentError, AgentEvent, ApprovalDecision, ApprovalOptionKind, LaunchEnv, ModelSpec, PlanStep,
+    PlanStepStatus, ProviderKind, SessionHandle, SessionOptions, TurnStatus, UserInputOption,
+    UserInputQuestion,
 };
 
 use updates::Updates;
 
-/// The directories the Cursor CLI launched with `launch_env` keeps its
-/// configuration and chats in: `CURSOR_CONFIG_DIR` and `CURSOR_DATA_DIR`,
-/// each else `~/.cursor`.
 pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for key in ["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"] {
-        let dir = launch_env
-            .child_path(ProviderKind::Cursor, key)
-            .or_else(|| {
-                launch_env
-                    .child_home(ProviderKind::Cursor)
-                    .map(|home| home.join(".cursor"))
-            });
-        if let Some(dir) = dir.filter(|dir| !found.contains(dir)) {
-            found.push(dir);
-        }
-    }
-    found
+    ["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"]
+        .into_iter()
+        .filter_map(|key| launch_env.config_dir(ProviderKind::Cursor, key, ".cursor"))
+        .fold(Vec::new(), |mut found, dir| {
+            if !found.contains(&dir) {
+                found.push(dir);
+            }
+            found
+        })
 }
 
 const ASK_QUESTION: &str = "cursor/ask_question";
@@ -55,16 +41,8 @@ const UPDATE_TODOS: &str = "cursor/update_todos";
 const TASK: &str = "cursor/task";
 const GENERATE_IMAGE: &str = "cursor/generate_image";
 const LIST_AVAILABLE_MODELS: &str = "cursor/list_available_models";
-
-/// The `configOptions` id of Cursor's model selector. The composer's model
-/// picker owns the model ([`SessionOptions::model`]); this option is how the
-/// session is put on it.
 const MODEL_CONFIG_ID: &str = "model";
-
-/// The assistant text Cursor's ACP server sends, as the turn's last output,
-/// when its agent run throws; the turn then ends with `end_turn`.
 const RUN_ERROR_PREFIX: &str = "\n\nError: ";
-/// The same, for a run the backend refused until the account acts.
 const RUN_ACTION_REQUIRED: [&str; 4] = [
     "\n\nPlease sign in to continue",
     "\n\nUpgrade your plan to continue",
@@ -72,38 +50,22 @@ const RUN_ACTION_REQUIRED: [&str; 4] = [
     "\n\nCheck your settings to continue",
 ];
 
-/// Start (or resume) a Cursor session.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     let cursor = Cursor::new(&opts);
     acp_session::start(ProviderKind::Cursor, cursor, opts).await
 }
 
-/// The models `cursor/list_available_models` offers the signed-in account.
-/// Each model's parameters arrive over the wire once a session runs it
-/// ([`crate::OptionDescriptors::Wire`]); the catalog marks no default, so a
-/// session without a model runs the one Cursor is set to.
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
     processes: &crate::SessionProcesses,
 ) -> Result<Vec<ModelSpec>, AgentError> {
-    let opts = SessionOptions {
-        cwd: std::env::temp_dir(),
-        model: None,
-        resume: None,
-        fork: None,
+    let opts = SessionOptions::for_query(
+        std::env::temp_dir(),
         binary_path,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
         launch_env,
-        extra_args: Vec::new(),
-        acp: None,
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
+        processes.clone(),
+    );
     let cursor = Cursor::new(&opts);
     acp_session::query(
         ProviderKind::Cursor,
@@ -111,11 +73,7 @@ pub async fn list_models(
         opts,
         async |connection, _init| {
             let listed = connection
-                .send_request(UntypedMessage {
-                    method: LIST_AVAILABLE_MODELS.into(),
-                    params: json!({}),
-                })
-                .block_task()
+                .call_untyped(LIST_AVAILABLE_MODELS, json!({}))
                 .await
                 .map_err(|err| {
                     if is_auth_required(&err) {
@@ -133,22 +91,16 @@ pub async fn list_models(
     .await
 }
 
-/// `{models: [{value, name, configOptions}]}`.
 fn catalog(listed: &Value) -> Vec<ModelSpec> {
     listed
-        .get("models")
-        .and_then(Value::as_array)
+        .array_at("models")
         .into_iter()
         .flatten()
         .filter_map(|model| {
             let id = model.get("value")?.as_str()?;
             Some(ModelSpec {
                 id: id.to_string(),
-                display_name: model
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(id)
-                    .to_string(),
+                display_name: model.str_at("name").unwrap_or(id).to_string(),
                 is_default: false,
                 options: Vec::new(),
             })
@@ -165,9 +117,7 @@ fn signed_out() -> AgentError {
 
 struct Cursor {
     updates: Mutex<Updates>,
-    /// Cursor's todo list as `cursor/update_todos` last left it.
     todos: Mutex<Vec<Todo>>,
-    /// Whether the running turn's latest output is Cursor's run-failure text.
     run_failed: AtomicBool,
 }
 
@@ -181,9 +131,7 @@ impl Cursor {
     }
 
     fn updates(&self) -> MutexGuard<'_, Updates> {
-        self.updates
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.updates.lock_recover()
     }
 
     fn track_run_failure(&self, update: &acp::SessionUpdate) {
@@ -204,24 +152,15 @@ impl Cursor {
         self.run_failed.store(failed, Ordering::Relaxed);
     }
 
-    /// `cursor/update_todos`: the list replaces Cursor's todos, or with
-    /// `merge` updates them by id.
     fn update_todos(&self, params: &Value) -> Vec<PlanStep> {
         let incoming: Vec<Todo> = params
-            .get("todos")
-            .and_then(Value::as_array)
+            .array_at("todos")
             .into_iter()
             .flatten()
             .filter_map(Todo::parse)
             .collect();
-        let merge = params
-            .get("merge")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let mut todos = self
-            .todos
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let merge = params.flag("merge");
+        let mut todos = self.todos.lock_recover();
         if merge {
             for todo in incoming {
                 match todos.iter_mut().find(|known| known.id == todo.id) {
@@ -242,11 +181,8 @@ impl Dialect for Cursor {
     }
 
     fn launch(&self, opts: &SessionOptions) -> Result<Launch, AgentError> {
-        // Not the generic `agent` name Cursor also installs: that name is too
-        // common to resolve from PATH with confidence.
         let program = crate::resolve_binary(opts.binary_path.as_deref(), "cursor-agent")?;
         let mut args = Vec::new();
-        // approvalMode allowlist/auto-review require user config; no documented launch override exists.
         args.push("--force".to_string());
         args.extend(opts.extra_args.iter().cloned());
         args.push("acp".to_string());
@@ -267,14 +203,7 @@ impl Dialect for Cursor {
             ));
         }
         let mcp_servers = setup.mcp_servers().await;
-        let resumed = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.str_field(&["session_id"]))
-            .map(str::to_string);
-        // `authenticate` opens a browser when Cursor is signed out, so it is
-        // never driven from here: a missing login is reported instead.
-        let (session_id, modes, config_options) = match resumed {
+        let (session_id, modes, config_options) = match setup.resume_id(&["session_id"]) {
             Some(session_id) => {
                 let loaded = setup
                     .load(
@@ -293,32 +222,21 @@ impl Dialect for Cursor {
             }
             None => {
                 let created = connection
-                    .send_request(
-                        acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers),
-                    )
-                    .block_task()
+                    .call(acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers))
                     .await
                     .map_err(|err| start_failure(&err, "could not start a session"))?;
                 (created.session_id, created.modes, created.config_options)
             }
         };
-        setup.adopt(modes.as_ref(), config_options.as_deref());
-        let mut config_options = config_options.unwrap_or_default();
-        if let Some(model) = &opts.model
-            && let Some(selected) = setup
-                .select_model(&session_id, model, &config_options)
-                .await
-        {
-            config_options = selected;
-        }
-        setup
-            .restore_options(&session_id, modes.as_ref(), &config_options)
-            .await;
-        Ok(Established {
-            resume: ResumeCursor(json!({ "session_id": session_id.0.to_string() })),
-            session_id,
-            anew: false,
-        })
+        Ok(setup
+            .finish_establish(
+                session_id.clone(),
+                modes,
+                config_options,
+                json!({ "session_id": session_id.0.to_string() }),
+                false,
+            )
+            .await)
     }
 
     fn session_update(
@@ -326,8 +244,6 @@ impl Dialect for Cursor {
         state: &mut State,
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent> {
-        // `session/load` replays the whole conversation before it answers;
-        // tcode's own log is the conversation of record.
         if state.loading() {
             return Vec::new();
         }
@@ -344,26 +260,14 @@ impl Dialect for Cursor {
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
     ) -> TurnEnd {
         let (mut status, message) = prompt_status(&result);
-        // The failure text stays in the transcript as Cursor wrote it.
         if self.run_failed.swap(false, Ordering::Relaxed) && status == TurnStatus::Completed {
             status = TurnStatus::Failed;
         }
-        // Cursor reports no usage over ACP.
         TurnEnd {
             status,
             message,
             usage: None,
         }
-    }
-
-    async fn steer(
-        &self,
-        _session: &Session,
-        _session_id: &acp::SessionId,
-        _request_id: String,
-        _text: String,
-        _attachments: Vec<Attachment>,
-    ) {
     }
 
     fn handles_request(&self, method: &str) -> bool {
@@ -430,8 +334,6 @@ impl Dialect for Cursor {
                     .await;
                 Ok(json!({}))
             }
-            // Sent once the task or image tool has finished; Cursor ignores
-            // the reply, and the tool's own updates carry its result.
             _ => Ok(json!({})),
         }
     }
@@ -447,8 +349,6 @@ impl Dialect for Cursor {
         self.updates().subagent_update(&params)
     }
 
-    /// Cursor's file and shell tools are its own: it calls none of these
-    /// services, and not offering them keeps it that way.
     fn client_services(&self) -> bool {
         false
     }
@@ -466,8 +366,6 @@ fn start_failure(err: &agent_client_protocol::Error, context: &str) -> AgentErro
     }
 }
 
-/// The questions of a `cursor/ask_question` request. Canonical answers are
-/// option labels; Cursor takes option ids.
 struct Questions {
     title: String,
     questions: Vec<Question>,
@@ -476,7 +374,6 @@ struct Questions {
 struct Question {
     id: String,
     prompt: String,
-    /// `(label, id)` in Cursor's order.
     options: Vec<(String, String)>,
     allow_multiple: bool,
 }
@@ -484,15 +381,10 @@ struct Question {
 impl Questions {
     fn parse(params: &Value) -> Result<Self, agent_client_protocol::Error> {
         let questions = params
-            .get("questions")
-            .and_then(Value::as_array)
+            .array_at("questions")
             .ok_or_else(agent_client_protocol::Error::invalid_params)?;
         Ok(Self {
-            title: params
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            title: params.str_at("title").unwrap_or_default().to_string(),
             questions: questions
                 .iter()
                 .filter_map(|question| {
@@ -500,21 +392,14 @@ impl Questions {
                         id: question.get("id")?.as_str()?.to_string(),
                         prompt: question.get("prompt")?.as_str()?.to_string(),
                         options: question
-                            .get("options")
-                            .and_then(Value::as_array)
+                            .array_at("options")
                             .into_iter()
                             .flatten()
                             .filter_map(|option| {
-                                Some((
-                                    option.get("label")?.as_str()?.to_string(),
-                                    option.get("id")?.as_str()?.to_string(),
-                                ))
+                                Some((option.str_owned("label")?, option.str_owned("id")?))
                             })
                             .collect(),
-                        allow_multiple: question
-                            .get("allowMultiple")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false),
+                        allow_multiple: question.flag("allowMultiple"),
                     })
                 })
                 .collect(),
@@ -543,9 +428,6 @@ impl Questions {
             .collect()
     }
 
-    /// The reply to Cursor, and the prompts whose typed answer matched no
-    /// option (Cursor's answers carry option ids only). `None` is a request
-    /// cancelled by an interrupt or shutdown.
     fn reply(&self, answers: Option<Map<String, Value>>) -> (Value, Vec<String>) {
         let Some(answers) = answers else {
             return (json!({ "outcome": { "outcome": "cancelled" } }), Vec::new());
@@ -580,7 +462,6 @@ impl Questions {
     }
 }
 
-/// One entry of Cursor's todo list.
 #[derive(Clone)]
 struct Todo {
     id: String,
@@ -593,16 +474,10 @@ impl Todo {
         Some(Self {
             id: todo.get("id")?.as_str()?.to_string(),
             content: todo.get("content")?.as_str()?.to_string(),
-            status: todo
-                .get("status")
-                .and_then(Value::as_str)
-                .unwrap_or("pending")
-                .to_string(),
+            status: todo.str_at("status").unwrap_or("pending").to_string(),
         })
     }
 
-    /// A cancelled todo is no longer part of the plan; the canonical plan
-    /// has no cancelled step.
     fn step(&self) -> Option<PlanStep> {
         let status = match self.status.as_str() {
             "in_progress" => PlanStepStatus::InProgress,

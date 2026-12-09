@@ -1,19 +1,18 @@
 use std::{
-    collections::HashMap,
-    time::{Duration, SystemTime},
+    collections::{BTreeMap, HashMap},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// How long a host is left alone after its rate limit refuses a request, per host and credential:
-/// until the time the host names, else `min(60 s·2^(n−1), 15 min)` for the n-th refusal in a row.
-/// GitHub asks for at least a minute, growing exponentially while refusals continue, when it names
-/// no time ("Rate limits for the REST API"); GitLab, Azure DevOps and Bitbucket document only the
-/// headers that name one. A success after the pause starts the count again.
-///
-/// A request runs under the lease [`Self::admit`] gave it, so the refusals of requests already in
-/// flight when a pause began count once, not once each.
+#[derive(Clone)]
+struct Snapshot {
+    remaining: u64,
+    reset: SystemTime,
+}
+
 #[derive(Default)]
 pub(crate) struct RateLimits {
     pauses: HashMap<(String, String), Pause>,
+    quotas: HashMap<(String, String, String), Snapshot>,
 }
 
 #[derive(Default)]
@@ -23,9 +22,24 @@ struct Pause {
     retry_at: Option<SystemTime>,
 }
 
+pub(crate) fn header_u64(headers: &BTreeMap<String, String>, name: &str) -> Option<u64> {
+    headers.get(name)?.trim().parse().ok()
+}
+
+fn reset_time(value: Option<&str>) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_secs(value?.trim().parse().ok()?))
+}
+
+fn parse_retry_after(value: &str) -> Option<SystemTime> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return SystemTime::now().checked_add(Duration::from_secs(seconds));
+    }
+    let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(at.timestamp()).ok()?))
+}
+
 impl RateLimits {
-    /// The lease for a request, or the time the pause in force ends. An interactive request goes
-    /// through a pause.
     pub(crate) fn admit(
         &self,
         host: &str,
@@ -43,8 +57,62 @@ impl RateLimits {
         Ok(pause.map_or(0, |pause| pause.generation))
     }
 
-    /// The host refused a request admitted under `lease`; `explicit` is the time it named.
-    /// Returns when the pause ends.
+    pub(crate) fn admit_resource(
+        &self,
+        host: &str,
+        credential: &str,
+        resource: &str,
+        interactive: bool,
+    ) -> Result<u64, SystemTime> {
+        let lease = self.admit(host, credential, interactive)?;
+        if let Some(snapshot) =
+            self.quotas
+                .get(&(host.to_owned(), resource.to_owned(), credential.to_owned()))
+            && snapshot.reset > SystemTime::now()
+            && snapshot.remaining == 0
+        {
+            return Err(snapshot.reset);
+        }
+        Ok(lease)
+    }
+
+    pub(crate) fn observe(&mut self, host: &str, scope: &str, headers: &BTreeMap<String, String>) {
+        let Some(resource) = headers
+            .get("x-ratelimit-resource")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+        else {
+            return;
+        };
+        let (Some(remaining), Some(reset)) = (
+            header_u64(headers, "x-ratelimit-remaining"),
+            reset_time(headers.get("x-ratelimit-reset").map(String::as_str)),
+        ) else {
+            return;
+        };
+        let key = (host.to_owned(), resource.to_owned(), scope.to_owned());
+        if self.quotas.get(&key).is_some_and(|old| old.reset > reset) {
+            return;
+        }
+        self.quotas.insert(key, Snapshot { remaining, reset });
+    }
+
+    pub(crate) fn refused_from_headers(
+        &mut self,
+        host: &str,
+        credential: &str,
+        lease: u64,
+        retry_after: Option<&str>,
+        reset: Option<&str>,
+    ) -> SystemTime {
+        let now = SystemTime::now();
+        let explicit = retry_after
+            .and_then(parse_retry_after)
+            .filter(|time| *time > now)
+            .or_else(|| reset_time(reset).filter(|time| *time > now));
+        self.refused(host, credential, lease, explicit)
+    }
+
     pub(crate) fn refused(
         &mut self,
         host: &str,
@@ -80,7 +148,6 @@ impl RateLimits {
         retry_at
     }
 
-    /// A request admitted under `lease` succeeded.
     pub(crate) fn succeeded(&mut self, host: &str, credential: &str, lease: u64) {
         if let Some(pause) = self
             .pauses

@@ -1,14 +1,9 @@
 use super::*;
 
+crate::tr_scope!("providers.plugins.");
 impl PluginsSettingsPanel {
-    /// The project's own switch for each project scope the plugin is in,
-    /// changed through any account that offers it: the file is shared.
-    pub(super) fn project_switches(
-        &self,
-        columns: &[Account],
-        row: &Row,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn project_switches(&self, rcx: RowCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let RowCtx { columns, row, .. } = rcx;
         let root = self.project_root(cx);
         let muted = cx.theme().muted_foreground;
         let scopes = [PluginScope::Project, PluginScope::Local];
@@ -32,8 +27,8 @@ impl PluginsSettingsPanel {
                 .find(|(_, cell)| cell.as_ref().is_some_and(|entry| offers(entry, wanted)))
                 .map(|(account, _)| account.id.clone());
             let label = match scope {
-                PluginScope::Local => crate::tr!("providers.plugins.local_only"),
-                _ => crate::tr!("providers.plugins.this_project"),
+                PluginScope::Local => t!("local_only"),
+                _ => t!("this_project"),
             };
             let id = format!(
                 "plugin-project-switch-{}-{}",
@@ -51,15 +46,15 @@ impl PluginsSettingsPanel {
                         div()
                             .text_secondary(false, cx)
                             .text_color(muted)
-                            .child(crate::widgets::fade_text(label.into_owned())),
+                            .child(fade_text(label.into_owned())),
                     )
                     .child(
                         div().debug_selector(move || id.clone()).child(
-                            Switch::new(SharedString::from(format!(
+                            Switch::new(ss!(
                                 "plugin-project-switch-{}-{}",
                                 scope_key(scope),
                                 row.entry.id
-                            )))
+                            ))
                             .checked(on)
                             .disabled(busy || via.is_none())
                             .on_click(cx.listener(
@@ -79,26 +74,21 @@ impl PluginsSettingsPanel {
                     ),
             )
         });
-        v_flex()
+        kids!(v_flex()
             .flex_none()
             .items_end()
-            .gap_1()
-            .when(pending, |col| {
-                col.child(Spinner::new().small().color(muted))
-            })
-            .children(switches)
-            .into_any_element()
+            .gap_1(), if pending => Spinner::new().small().color(muted), ..switches)
+        .into_any_element()
     }
 
-    /// Whether each account's sessions in the project get the plugin: the
-    /// enablement is shared, the files are each account's own.
     pub(super) fn readiness(
         &self,
-        columns: &[Account],
-        row: &Row,
-        kind: ProviderKind,
+        rcx: RowCtx<'_>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement + use<> {
+        let RowCtx {
+            columns, row, kind, ..
+        } = rcx;
         let root = self.project_root(cx);
         let muted = cx.theme().muted_foreground;
         let items = columns.iter().zip(&row.cells).map(|(account, cell)| {
@@ -115,36 +105,28 @@ impl PluginsSettingsPanel {
                 )
             });
             let id = format!("plugin-ready-{}-{}", account.id, row.entry.id);
-            // A short state beside the account, and for an account the
-            // project's plugin does not reach, what the Harness does then.
             let (state, color, why) = match ready {
                 Some(installation) => (
                     match &installation.version {
                         Some(version) => {
-                            crate::tr!("providers.plugins.ready_version", version = version)
+                            t!("ready_version", version = version)
                         }
-                        None => crate::tr!("providers.plugins.ready"),
+                        None => t!("ready"),
                     },
                     cx.theme().success,
                     None,
                 ),
                 None if install => (
-                    crate::tr!("providers.plugins.not_installed"),
+                    t!("not_installed"),
                     cx.theme().warning,
-                    Some(crate::tr!(
-                        "providers.plugins.not_installed_here",
-                        harness = kind.display_name()
-                    )),
+                    Some(t!("not_installed_here", harness = kind.display_name())),
                 ),
                 None => (
-                    crate::tr!("providers.plugins.cannot_install"),
+                    t!("cannot_install"),
                     cx.theme().danger,
                     Some(match row.entry.source.marketplace.as_deref() {
-                        Some(marketplace) => crate::tr!(
-                            "providers.plugins.cannot_install_here",
-                            marketplace = marketplace
-                        ),
-                        None => crate::tr!("providers.plugins.not_offered", name = account.name),
+                        Some(marketplace) => t!("cannot_install_here", marketplace = marketplace),
+                        None => t!("not_offered", name = account.name),
                     }),
                 ),
             };
@@ -154,13 +136,9 @@ impl PluginsSettingsPanel {
                 let button_id = format!("plugin-ready-install-{}-{}", account.id, row.entry.id);
                 Button::new(SharedString::from(button_id.clone()))
                     .debug_selector(move || button_id.clone())
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .disabled(account.busy())
-                    .label(
-                        crate::tr!("providers.plugins.install_in", name = account.name)
-                            .into_owned(),
-                    )
+                    .label(t!("install_in", name = account.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run(
                             &account_id,
@@ -173,54 +151,44 @@ impl PluginsSettingsPanel {
                         )
                     }))
             });
-            v_flex()
-                .debug_selector(move || id.clone())
-                .w_full()
-                .gap_0p5()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1p5()
-                        .child(material::status_dot(account.color))
-                        .child(
-                            div()
-                                .text_color(muted)
-                                .child(crate::widgets::fade_text(account.name.clone())),
-                        )
-                        .child(
-                            div()
-                                .text_color(color)
-                                .child(crate::widgets::fade_text(state.into_owned())),
-                        )
-                        .children(install_button),
-                )
-                .children(why.map(|why| {
+            kids!(
+                v_flex()
+                    .debug_selector(move || id.clone())
+                    .w_full()
+                    .gap_0p5(),
+                kids!(
+                    h_flex().w_full().flex_wrap().items_center().gap_1p5(),
+                    material::status_dot(account.color),
+                    div()
+                        .text_color(muted)
+                        .child(fade_text(account.name.clone())),
+                    div().text_color(color).child(fade_text(state.into_owned())),
+                    ..install_button
+                ),
+                ..why.map(|why| {
                     div()
                         .w_full()
                         .pl_3p5()
                         .text_color(muted)
                         .child(why.into_owned())
-                }))
+                })
+            )
         });
         v_flex()
             .w_full()
             .gap_1()
             .text_secondary(self.touch, cx)
             .children(items)
-            .into_any_element()
     }
 
-    /// The row's menu: each account's update and uninstall the host offered.
-    pub(super) fn row_menu(
-        &self,
-        columns: &[Account],
-        row: &Row,
-        project: bool,
-        scope: PluginScope,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn row_menu(&self, rcx: RowCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let RowCtx {
+            columns,
+            row,
+            project,
+            scope,
+            ..
+        } = rcx;
         let cwd = if project { self.project_root(cx) } else { None };
         let scopes: Vec<PluginScope> = if project {
             vec![PluginScope::Project, PluginScope::Local]
@@ -249,7 +217,7 @@ impl PluginsSettingsPanel {
                 ] {
                     if offers(entry, action) {
                         items.push((
-                            crate::tr!(key, name = account.name).into_owned(),
+                            tr_s!(key, name = account.name),
                             RunPluginAction {
                                 profile_id: account.id.clone(),
                                 entry_id: entry.id.clone(),
@@ -269,22 +237,16 @@ impl PluginsSettingsPanel {
         div()
             .w(px(MENU_WIDTH))
             .flex_none()
-            .debug_selector({
-                let id = id.clone();
-                move || id.clone()
-            })
+            .dbg(id.clone())
             .child(
                 Button::new(SharedString::from(id))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .disabled(busy)
                     .icon(IconName::Ellipsis)
-                    .tooltip(
-                        crate::tr!("providers.plugins.more", name = row.entry.name).into_owned(),
-                    )
+                    .tooltip(t!("more", name = row.entry.name))
                     .dropdown_menu(move |mut menu, _, _| {
                         for (label, action) in &items {
-                            menu = menu.menu(label.clone(), Box::new(action.clone()));
+                            menu = menu.menu(label.clone(), action.clone());
                         }
                         menu
                     }),
@@ -306,11 +268,9 @@ impl PluginsSettingsPanel {
         let label = project
             .as_ref()
             .map(|project| project.name.clone())
-            .unwrap_or_else(|| crate::tr!("providers.plugins.pick_project").into_owned());
-        let picker = Button::new("plugins-project-picker")
-            .debug_selector(|| "plugins-project-picker".into())
-            .outline()
-            .xsmall()
+            .unwrap_or_else(|| ts!("pick_project"));
+        let picker = Button::new_dbg("plugins-project-picker")
+            .outline_xs()
             .icon(IconName::Folder)
             .label(label)
             .dropdown_menu(move |mut menu, _, _| {
@@ -318,26 +278,21 @@ impl PluginsSettingsPanel {
                     menu = menu.menu_with_check(
                         project.name.clone(),
                         picked.as_ref() == Some(&project.id),
-                        Box::new(ChooseProject {
+                        ChooseProject {
                             project_id: project.id.clone(),
-                        }),
+                        },
                     );
                 }
                 menu
             });
-        let lead = h_flex()
-            .items_center()
-            .gap_2()
-            .child(picker)
-            .child(crate::widgets::fade_text(
-                crate::tr!("providers.plugins.project_shared").into_owned(),
-            ))
-            .into_any_element();
+        let lead = kids!(
+            h_flex().items_center().gap_2(),
+            picker,
+            fade_text(t!("project_shared"))
+        )
+        .into_any_element();
         let body = match &project {
-            None => note_card(
-                crate::tr!("providers.plugins.project_needed").into_owned(),
-                cx,
-            ),
+            None => note_card(ts!("project_needed"), cx),
             Some(_) => {
                 let project_rows = {
                     let mut rows_found = rows(columns, true, PluginScope::Project);
@@ -369,17 +324,14 @@ impl PluginsSettingsPanel {
                         cx,
                     )
                 } else if listing {
-                    note_card(crate::tr!("providers.plugins.listing").into_owned(), cx)
+                    note_card(ts!("listing"), cx)
                 } else if columns
                     .iter()
                     .any(|account| account.project.as_ref().is_some_and(stopped))
                 {
-                    note_card(crate::tr!("providers.plugins.stopped").into_owned(), cx)
+                    note_card(ts!("stopped"), cx)
                 } else {
-                    note_card(
-                        crate::tr!("providers.plugins.no_project_plugins").into_owned(),
-                        cx,
-                    )
+                    note_card(ts!("no_project_plugins"), cx)
                 }
             }
         };
@@ -387,10 +339,8 @@ impl PluginsSettingsPanel {
             && plugins_of(self.store.read(cx), kind)
                 .scopes
                 .contains(&PluginScope::Local))
-        .then(|| crate::tr!("providers.plugins.local_note").into_owned());
-        let caption = crate::tr!("providers.plugins.project_scope").into_owned();
-        // A project's plugins have one switch for every account, so the
-        // caption carries no account headings.
+        .then(|| ts!("local_note"));
+        let caption = ts!("project_scope");
         self.section(caption, Some(lead), &[], compact, body, note, cx)
     }
 }

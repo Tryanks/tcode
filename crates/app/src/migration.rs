@@ -1,7 +1,3 @@
-//! Preparing the data dir — moving an older build's data dir into it, then
-//! migrating older threads into `tcode.db` — before the local kernel starts,
-//! behind a window that offers nothing but its progress and Quit.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,11 +11,8 @@ use tcode_ui::overlay::{DialogActions, OverlayExt as _};
 use tcode_ui::theme::{self, ActiveTheme as _, ThemeMode};
 use tcode_ui::widgets::{Button, Progress};
 
-/// What the dialog shows.
 enum Status {
     Running(Option<MigrationProgress>),
-    /// Quit was asked for: the migration stops at its next chunk, and the
-    /// process exits once it has.
     Quitting,
     Failed(String),
 }
@@ -30,11 +23,9 @@ struct MigrationView {
     data_dir: String,
 }
 
-/// The view a Quit reaches while the migration window is up.
 struct Running(Entity<MigrationView>);
 impl Global for Running {}
 
-/// Behind the dialog; the window shows nothing else.
 struct Backdrop;
 
 impl Render for Backdrop {
@@ -48,10 +39,6 @@ enum Update {
     Done(std::io::Result<Migration>),
 }
 
-/// Migrate `store` behind a modal progress dialog, then hand over to `start`
-/// and close the window. Quit, ⌘Q or closing the window cancels the
-/// migration and exits once it has stopped; a failure, of the migration or of
-/// `start`, stays in the dialog until Quit, which then exits non-zero.
 pub(crate) fn run(
     cx: &mut App,
     store: SessionStore,
@@ -85,9 +72,6 @@ pub(crate) fn run(
                 drop(finished);
             }
         });
-    // A quit the dialog does not see first (the Dock menu, logging out)
-    // still stops the migration; gpui waits for it only briefly, and a
-    // migration it outlasts is discarded by the next start.
     cx.on_app_quit({
         let cancel = cancel.clone();
         move |_| {
@@ -108,8 +92,6 @@ pub(crate) fn run(
     );
     cx.activate(true);
     let _ = window.update(cx, |_, window, cx| {
-        // The host's theme setting is unknown until its kernel starts; this
-        // client's own choice is not.
         match appearance {
             Some(tcode_ui::settings::ThemeMode::Light) => {
                 theme::change_mode(ThemeMode::Light, Some(window), cx)
@@ -151,7 +133,6 @@ pub(crate) fn run(
     }
     cx.spawn(async move |cx| {
         while let Ok(mut update) = received.recv().await {
-            // Only the latest progress is drawn; `Done` is always the last.
             while let Ok(next) = received.try_recv() {
                 update = next;
             }
@@ -206,10 +187,7 @@ fn finish(
     }
 }
 
-/// Show `reason` in the dialog; the process exits non-zero once it quits.
 fn fail(view: &Entity<MigrationView>, reason: String, cx: &mut App) {
-    // gpui ends a quit with status 0; this observer is the last code that
-    // runs before it.
     cx.on_app_quit(|_| async { std::process::exit(1) }).detach();
     view.update(cx, |view, cx| {
         view.status = Status::Failed(reason);
@@ -217,7 +195,6 @@ fn fail(view: &Entity<MigrationView>, reason: String, cx: &mut App) {
     });
 }
 
-/// Quit while the migration window is up. Returns whether it was.
 pub(crate) fn quit(cx: &mut App) -> bool {
     let Some(Running(view)) = cx.try_global::<Running>() else {
         return false;
@@ -287,9 +264,6 @@ impl Render for MigrationView {
     }
 }
 
-/// A move by rename counts entries; a copy across filesystems counts bytes,
-/// and gets a bar of its own before the threads migrate. Import goes through
-/// every log once; the phases around it take a moment.
 fn overall_percent(progress: &MigrationProgress) -> f32 {
     let fraction = |done: u64, total: u64| {
         if total == 0 {

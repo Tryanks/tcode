@@ -1,20 +1,10 @@
-//! Where a Bitbucket Cloud repository lives: a workspace and a repository slug on
-//! bitbucket.org.
-
 use super::api::HOST;
-use crate::forge::Repository;
+use crate::forge::{
+    Repository,
+    checkout::{RemoteLocation, component, parse_remote, pr_number, selector_parts, web_url_rest},
+};
 use tcode_core::pull_request::PullRequestKey;
 
-fn component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-}
-
-/// `workspace/slug`, lowercased as keys hold it.
 pub(super) fn repository(path: &[&str]) -> Option<Repository> {
     let [workspace, slug] = path else {
         return None;
@@ -41,13 +31,8 @@ pub(super) fn file_url(key: &PullRequestKey, revision: &str, path: &str) -> Stri
     )
 }
 
-/// A pull request's web URL, `https://bitbucket.org/workspace/slug/pull-requests/N[/…]`.
 pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> {
-    let value = value.trim().split(['?', '#']).next()?;
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?
-        .to_ascii_lowercase();
+    let rest = web_url_rest(value)?;
     let parts: Vec<_> = rest.split('/').collect();
     let [host, workspace, slug, "pull-requests", number, ..] = parts.as_slice() else {
         return None;
@@ -55,47 +40,29 @@ pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> 
     if *host != HOST {
         return None;
     }
-    let number: u64 = number.parse().ok().filter(|number| *number > 0)?;
+    let number = pr_number(number)?;
     let key = repository(&[workspace, slug])?.key(number);
     let url = url(&key);
     Some((key, url))
 }
 
-/// A repository named as `workspace/slug`, `bitbucket.org/workspace/slug`, or its web URL.
 pub(super) fn selector(value: &str) -> Option<Repository> {
-    let value = value.trim().trim_end_matches('/');
-    let value = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .unwrap_or(value);
-    let parts: Vec<_> = value.split('/').collect();
+    let parts = selector_parts(value);
     match parts.as_slice() {
         [host, rest @ ..] if host.eq_ignore_ascii_case(HOST) => repository(rest),
         _ => repository(&parts),
     }
 }
 
-/// The repository a remote URL names on bitbucket.org: HTTPS, with or without a user, or SSH
-/// in either form.
 pub(super) fn remote(value: &str) -> Option<Repository> {
-    let value = value.trim();
-    let (host, path) = if let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .or_else(|| value.strip_prefix("ssh://"))
-    {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
-        let (host_port, path) = rest.split_once('/')?;
-        (host_port.split(':').next()?, path)
-    } else {
-        let rest = value.rsplit_once('@').map_or(value, |(_, rest)| rest);
-        rest.split_once(':')?
-    };
-    if !host.eq_ignore_ascii_case(HOST) {
-        return None;
+    match parse_remote(value)? {
+        RemoteLocation::Http { host_port, path } => host_port
+            .split(':')
+            .next()
+            .is_some_and(|h| h == HOST)
+            .then(|| repository(&path))?,
+        RemoteLocation::Ssh { host, path } => (host == HOST).then(|| repository(&path))?,
     }
-    let segments: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-    repository(&segments)
 }
 
 pub(super) fn resolve(checkout: &crate::forge::Checkout<'_>) -> Option<Repository> {
@@ -106,9 +73,6 @@ pub(super) fn resolve(checkout: &crate::forge::Checkout<'_>) -> Option<Repositor
 mod tests {
     use super::*;
 
-    /// A pull request's URL names its repository on bitbucket.org whatever page of it is open;
-    /// a remote names the same repository over HTTPS, with Bitbucket's user prefix, or SSH; no
-    /// other host is Bitbucket's.
     #[test]
     fn urls_and_remotes_name_the_repository_on_bitbucket_org() {
         let (key, url) = pull_request_url(

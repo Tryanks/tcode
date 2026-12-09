@@ -1,11 +1,3 @@
-//! Finding a paired machine on the local network without any service: the
-//! machine advertises standard DNS-SD, and the device resolves a paired id
-//! through iroh's [`AddressLookup`] extension point from exactly two
-//! sources — the addresses it saved for that machine, handed over at once
-//! with the one that carried the last connection first, and a DNS-SD browse
-//! for its id that runs meanwhile and adds what it finds. Nothing else is
-//! tried. A candidate address is never authorization: the QUIC handshake
-//! verifies the machine's key. The device publishes nothing.
 use std::{
     collections::{BTreeSet, HashMap},
     net::{IpAddr, SocketAddr},
@@ -28,15 +20,10 @@ use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo, TxtProperties};
 use crate::runtime::runtime;
 
 pub const SERVICE_TYPE: &str = "_tcode._udp.local.";
-/// The UDP port a machine binds unless told otherwise, so firewall rules
-/// and invitation addresses survive restarts.
 pub const DEFAULT_PORT: u16 = 47_420;
-/// The longest machine name a TXT record carries.
 pub(crate) const MAX_NAME_BYTES: usize = 64;
 const TXT_VERSION: &str = "1";
-/// How long one resolve browses DNS-SD.
 pub const BROWSE_TIME: Duration = Duration::from_millis(2_500);
-/// An address a machine can be dialled at from another host.
 fn usable_address(address: IpAddr) -> bool {
     !address.is_loopback()
         && !address.is_unspecified()
@@ -47,10 +34,6 @@ fn usable_address(address: IpAddr) -> bool {
         }
 }
 
-/// Wait until the endpoint's own IP addresses differ from `known`, which it
-/// then holds; a change of relay alone does not count. iroh's network
-/// monitor updates them when an interface or its addresses change — another
-/// Wi-Fi network, a hotspot, a new lease. `None` once the endpoint is gone.
 pub(crate) async fn address_change(
     addresses: &mut impl Watcher<Value = EndpointAddr>,
     known: &mut BTreeSet<SocketAddr>,
@@ -70,15 +53,10 @@ pub(crate) async fn address_change(
     }
 }
 
-/// The first 32 hex characters of the id: a DNS label holds at most 63
-/// bytes, so the full id travels in the TXT record and the label only keeps
-/// instances apart.
 fn instance_label(id: &EndpointId) -> String {
     id.to_string()[..32].to_owned()
 }
 
-/// `name` as the TXT `name` value: trimmed, control characters dropped, cut
-/// to [`MAX_NAME_BYTES`] on a character boundary.
 fn advertised_name(name: &str) -> String {
     let mut name: String = name.trim().chars().filter(|c| !c.is_control()).collect();
     while name.len() > MAX_NAME_BYTES {
@@ -95,8 +73,6 @@ fn txt_records(id: &EndpointId, name: &str) -> [(&'static str, String); 3] {
     ]
 }
 
-/// The id a browsed instance claims; `None` for a record of another version
-/// or with no valid id.
 fn advertised_id(txt: &TxtProperties) -> Option<EndpointId> {
     if txt.get_property_val_str("v") != Some(TXT_VERSION) {
         return None;
@@ -104,7 +80,6 @@ fn advertised_id(txt: &TxtProperties) -> Option<EndpointId> {
     txt.get_property_val_str("id")?.parse().ok()
 }
 
-/// This machine's DNS-SD record, withdrawn on drop.
 pub(crate) struct Advertisement {
     daemon: ServiceDaemon,
     fullname: String,
@@ -112,13 +87,6 @@ pub(crate) struct Advertisement {
 }
 
 impl Advertisement {
-    /// Advertise `id` at UDP `port` on every non-loopback interface. One SRV
-    /// record carries one port, so when the IPv6 socket is on another port
-    /// only A records are published.
-    ///
-    /// mdns-sd reads the interfaces again only on its IP check, every 5 s by
-    /// default. The check runs instead when the endpoint's `addresses`
-    /// change: the interval is set to 1 s for one check, then off again.
     pub(crate) fn start(
         id: &EndpointId,
         name: &str,
@@ -177,7 +145,6 @@ impl Advertisement {
 impl Drop for Advertisement {
     fn drop(&mut self) {
         self.recheck.abort();
-        // The goodbye packet needs the daemon alive for a moment.
         if let Ok(done) = self.daemon.unregister(&self.fullname) {
             let _ = done.recv_timeout(Duration::from_secs(1));
         }
@@ -185,22 +152,16 @@ impl Drop for Advertisement {
     }
 }
 
-/// Where the device's DNS-SD browse runs.
 #[derive(Clone)]
 pub enum Browse {
-    /// mdns-sd in this process.
     DnsSd,
-    /// The platform's own browser, for iOS where a raw multicast socket is
-    /// not available to the app.
     System(Arc<SystemBrowser>),
     Off,
 }
 
-/// How a device's [`LanLookup`] observes the network.
 #[derive(Clone)]
 pub struct LanOptions {
     pub browse: Browse,
-    /// Held around each browse; Android drops multicast without it.
     pub multicast_lock: Option<Arc<dyn Fn(bool) + Send + Sync>>,
 }
 
@@ -226,9 +187,6 @@ impl std::fmt::Debug for LanOptions {
     }
 }
 
-/// A DNS-SD browse run by the platform: `start` asks it to browse under a
-/// request id, results come back through [`found`](Self::found), and `stop`
-/// ends the request.
 pub struct SystemBrowser {
     start: Box<dyn Fn(u64) + Send + Sync>,
     stop: Box<dyn Fn(u64) + Send + Sync>,
@@ -236,7 +194,6 @@ pub struct SystemBrowser {
     next: AtomicU64,
 }
 
-/// One instance a platform browse resolved: the id it claims, its addresses.
 type Found = (EndpointId, Vec<SocketAddr>);
 
 impl SystemBrowser {
@@ -252,9 +209,6 @@ impl SystemBrowser {
         }
     }
 
-    /// One resolved instance of request `request`: the id its TXT record
-    /// claims and where its SRV and address records point. Unknown requests
-    /// and malformed ids are dropped.
     pub fn found(&self, request: u64, id: &str, addrs: impl IntoIterator<Item = SocketAddr>) {
         let Ok(id) = id.parse::<EndpointId>() else {
             return;
@@ -271,7 +225,6 @@ impl SystemBrowser {
         }
     }
 
-    /// Start a browse; the request ends when the returned guard drops.
     fn begin(self: &Arc<Self>) -> (BrowseRequest, async_channel::Receiver<Found>) {
         let request = self.next.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = async_channel::bounded(64);
@@ -292,9 +245,6 @@ impl SystemBrowser {
     }
 }
 
-/// One platform browse in flight. The resolve task that holds it is aborted
-/// when its stream drops, so the platform is told to stop from here, not
-/// from the task's own tail.
 struct BrowseRequest {
     browser: Arc<SystemBrowser>,
     request: u64,
@@ -306,7 +256,6 @@ impl Drop for BrowseRequest {
     }
 }
 
-/// The device side: resolves paired ids only, publishes nothing.
 #[derive(Clone)]
 pub struct LanLookup {
     inner: Arc<Inner>,
@@ -317,8 +266,6 @@ type SavedAddrs = dyn Fn(EndpointId) -> Vec<SocketAddr> + Send + Sync;
 struct Inner {
     saved: Box<SavedAddrs>,
     options: LanOptions,
-    /// The tasks of the resolves in flight, aborted early by
-    /// [`LanLookup::connected`].
     active: Mutex<HashMap<EndpointId, Vec<tokio::task::AbortHandle>>>,
 }
 
@@ -331,8 +278,6 @@ impl std::fmt::Debug for LanLookup {
 }
 
 impl LanLookup {
-    /// `saved` reads the direct addresses last known for an id, at every
-    /// resolve.
     pub fn new(
         saved: impl Fn(EndpointId) -> Vec<SocketAddr> + Send + Sync + 'static,
         options: LanOptions,
@@ -346,9 +291,6 @@ impl LanLookup {
         }
     }
 
-    /// A connection to `id` is up: whatever its resolves have not tried yet
-    /// is not needed. iroh keeps polling a lookup after it has a path, and
-    /// every address it learns stays on the machine's dial list.
     pub fn connected(&self, id: EndpointId) {
         if let Some(resolves) = self.inner.active.lock().unwrap().remove(&id) {
             for resolve in resolves {
@@ -359,8 +301,6 @@ impl LanLookup {
 }
 
 impl AddressLookup for LanLookup {
-    /// The resolve runs on the runtime of the endpoint asking, so its
-    /// browse is timed by that runtime's clock.
     fn resolve(&self, id: EndpointId) -> Option<Boxed<Result<Item, Error>>> {
         let (sender, receiver) = async_channel::bounded(16);
         let resolve = tokio::spawn(self.inner.clone().run(id, sender)).abort_handle();
@@ -382,7 +322,6 @@ impl AddressLookup for LanLookup {
     }
 }
 
-/// The items of one resolve; dropping it stops the work behind them.
 struct Resolving {
     receiver: Pin<Box<async_channel::Receiver<Item>>>,
     _stop: Stop,
@@ -431,57 +370,60 @@ impl Inner {
         self.browse(id, &sender).await;
     }
 
-    /// Browse for [`BROWSE_TIME`], yielding every instance that claims `id`
-    /// as it resolves.
     async fn browse(&self, id: EndpointId, sender: &async_channel::Sender<Item>) {
+        if matches!(self.options.browse, Browse::Off) {
+            return;
+        }
+        let _lock = self
+            .options
+            .multicast_lock
+            .clone()
+            .map(MulticastLock::acquire);
         match &self.options.browse {
-            Browse::Off => {}
-            Browse::DnsSd => {
-                let _lock = self
-                    .options
-                    .multicast_lock
-                    .clone()
-                    .map(MulticastLock::acquire);
-                browse_dns_sd(id, sender).await;
-            }
+            Browse::DnsSd => browse_dns_sd(id, sender).await,
             Browse::System(browser) => {
-                let _lock = self
-                    .options
-                    .multicast_lock
-                    .clone()
-                    .map(MulticastLock::acquire);
                 let (_request, results) = browser.begin();
-                let deadline = tokio::time::Instant::now() + BROWSE_TIME;
-                let mut seen: Vec<SocketAddr> = Vec::new();
-                loop {
-                    let result = tokio::select! {
-                        result = results.recv() => result,
-                        _ = tokio::time::sleep_until(deadline) => break,
-                    };
-                    let Ok((claimed, addrs)) = result else {
-                        break;
-                    };
-                    if claimed != id {
-                        continue;
-                    }
-                    let fresh: Vec<_> = addrs
-                        .into_iter()
-                        .filter(|addr| !seen.contains(addr))
-                        .collect();
-                    if fresh.is_empty() {
-                        continue;
-                    }
-                    seen.extend(fresh.iter().copied());
-                    if sender.send(item(id, "lan-dns-sd", fresh)).await.is_err() {
-                        break;
-                    }
-                }
+                browse_stream(id, sender, || async { results.recv().await.ok() }).await;
             }
+            Browse::Off => {}
         }
     }
 }
 
-/// Holds the platform's multicast lock for a browse.
+async fn browse_stream<Fut>(
+    id: EndpointId,
+    sender: &async_channel::Sender<Item>,
+    mut next_batch: impl FnMut() -> Fut,
+) where
+    Fut: std::future::Future<Output = Option<(EndpointId, Vec<SocketAddr>)>>,
+{
+    let deadline = tokio::time::Instant::now() + BROWSE_TIME;
+    let mut seen: Vec<SocketAddr> = Vec::new();
+    loop {
+        let batch = tokio::select! {
+            batch = next_batch() => batch,
+            _ = tokio::time::sleep_until(deadline) => None,
+        };
+        let Some((claimed, addrs)) = batch else {
+            break;
+        };
+        if claimed != id {
+            continue;
+        }
+        let fresh: Vec<_> = addrs
+            .into_iter()
+            .filter(|addr| !seen.contains(addr))
+            .collect();
+        if fresh.is_empty() {
+            continue;
+        }
+        seen.extend(fresh.iter().copied());
+        if sender.send(item(id, "lan-dns-sd", fresh)).await.is_err() {
+            break;
+        }
+    }
+}
+
 struct MulticastLock(Arc<dyn Fn(bool) + Send + Sync>);
 
 impl MulticastLock {
@@ -497,8 +439,6 @@ impl Drop for MulticastLock {
     }
 }
 
-/// One mdns-sd browse of [`BROWSE_TIME`]. Dropped with an aborted resolve,
-/// it stops the browse and its daemon all the same.
 async fn browse_dns_sd(id: EndpointId, sender: &async_channel::Sender<Item>) {
     let daemon = match ServiceDaemon::new() {
         Ok(daemon) => Browsing(daemon),
@@ -514,40 +454,30 @@ async fn browse_dns_sd(id: EndpointId, sender: &async_channel::Sender<Item>) {
             return;
         }
     };
-    let deadline = tokio::time::Instant::now() + BROWSE_TIME;
-    let mut seen: Vec<SocketAddr> = Vec::new();
-    loop {
-        let event = tokio::select! {
-            event = events.recv_async() => event,
-            _ = tokio::time::sleep_until(deadline) => break,
-        };
-        let Ok(event) = event else {
-            break;
-        };
-        let ServiceEvent::ServiceResolved(info) = event else {
-            continue;
-        };
-        if advertised_id(info.get_properties()) != Some(id) || info.get_port() == 0 {
-            continue;
+    browse_stream(id, sender, || async {
+        while let Ok(event) = events.recv_async().await {
+            let ServiceEvent::ServiceResolved(info) = event else {
+                continue;
+            };
+            if advertised_id(info.get_properties()) != Some(id) || info.get_port() == 0 {
+                continue;
+            }
+            let fresh: Vec<_> = info
+                .get_addresses()
+                .iter()
+                .map(|scoped| SocketAddr::new(scoped.to_ip_addr(), info.get_port()))
+                .filter(|addr| usable_address(addr.ip()))
+                .collect();
+            if !fresh.is_empty() {
+                log::debug!("DNS-SD found {} at {fresh:?}", id.fmt_short());
+                return Some((id, fresh));
+            }
         }
-        let fresh: Vec<_> = info
-            .get_addresses()
-            .iter()
-            .map(|scoped| SocketAddr::new(scoped.to_ip_addr(), info.get_port()))
-            .filter(|addr| usable_address(addr.ip()) && !seen.contains(addr))
-            .collect();
-        if fresh.is_empty() {
-            continue;
-        }
-        seen.extend(fresh.iter().copied());
-        log::debug!("DNS-SD found {} at {fresh:?}", id.fmt_short());
-        if sender.send(item(id, "lan-dns-sd", fresh)).await.is_err() {
-            break;
-        }
-    }
+        None
+    })
+    .await;
 }
 
-/// The daemon behind one browse, shut down however the browse ends.
 struct Browsing(ServiceDaemon);
 
 impl Drop for Browsing {

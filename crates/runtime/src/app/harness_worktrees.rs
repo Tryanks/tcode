@@ -2,17 +2,12 @@ use super::*;
 use agent::{WorktreeAnswer, WorktreeRequest};
 use tcode_core::project::OwnedWorktree;
 
-/// What provisioning for a harness's request found.
 enum Provisioned {
     Created(OwnedWorktree),
-    /// The thread already owns the worktree the name maps to.
     Reused(PathBuf),
 }
 
 impl AppState {
-    /// Answer a harness asking for a git worktree ([`AgentEvent::WorktreeRequested`]):
-    /// every worktree it works in comes from Tcode's worktree module and belongs to the
-    /// thread whose provider asked.
     pub(super) fn on_worktree_request(
         &mut self,
         session_id: &str,
@@ -37,23 +32,18 @@ impl AppState {
             )
             .collect();
         let session_id = session_id.to_owned();
-        let host_cx = cx.clone();
         match request {
             WorktreeRequest::Create { cwd, name } => {
                 let data_dir = self.store.root().clone();
-                HostCx::spawn_detached(cx, async move {
-                    let provisioned = host_cx
-                        .unblock(move || provision_for_harness(&cwd, &name, &data_dir, &owned))
-                        .await;
-                    host_cx.enqueue(move |state, cx| {
+                cx.unblock_then(
+                    move || provision_for_harness(&cwd, &name, &data_dir, &owned),
+                    move |state, provisioned, cx| {
                         let answer = match provisioned {
                             Ok(Provisioned::Created(created)) => {
                                 let path = created.path.clone();
-                                if let Some(meta) = state.meta_mut(&session_id) {
+                                state.mutate_resident_meta(&session_id, false, cx, |meta| {
                                     meta.other_worktrees.push(created);
-                                    let meta = meta.clone();
-                                    state.persist_meta(&meta, cx);
-                                }
+                                });
                                 WorktreeAnswer::Ready {
                                     path,
                                     reused: false,
@@ -65,8 +55,8 @@ impl AppState {
                             Err(error) => WorktreeAnswer::Refused { error },
                         };
                         state.answer_worktree_request(&session_id, request_id, answer);
-                    });
-                });
+                    },
+                );
             }
             WorktreeRequest::Remove { path } => {
                 let Some((path, info)) = owned.into_iter().find(|(owned, _)| *owned == path) else {
@@ -82,24 +72,18 @@ impl AppState {
                     );
                     return;
                 };
-                HostCx::spawn_detached(cx, async move {
-                    let removed = {
-                        let path = path.clone();
-                        host_cx
-                            .unblock(move || remove_git_worktree(&info.root_project_path, &path))
-                            .await
-                    };
-                    host_cx.enqueue(move |state, cx| {
+                let remove_path = path.clone();
+                cx.unblock_then(
+                    move || remove_git_worktree(&info.root_project_path, &remove_path),
+                    move |state, removed, cx| {
                         let answer = match removed {
                             Ok(()) => {
-                                if let Some(meta) = state.meta_mut(&session_id) {
+                                state.mutate_resident_meta(&session_id, false, cx, |meta| {
                                     if meta.cwd == path {
                                         meta.worktree = None;
                                     }
                                     meta.other_worktrees.retain(|owned| owned.path != path);
-                                    let meta = meta.clone();
-                                    state.persist_meta(&meta, cx);
-                                }
+                                });
                                 WorktreeAnswer::Removed
                             }
                             Err(error) => WorktreeAnswer::Refused {
@@ -107,8 +91,8 @@ impl AppState {
                             },
                         };
                         state.answer_worktree_request(&session_id, request_id, answer);
-                    });
-                });
+                    },
+                );
             }
         }
     }
@@ -127,10 +111,6 @@ impl AppState {
     }
 }
 
-/// Provision `name` for a harness asking from `cwd`: in the checkout `cwd` is in, from
-/// what it has checked out now. A name the thread was given a worktree for before is
-/// answered with that worktree while it is there, as Claude Code resumes an existing
-/// worktree of the name its `EnterWorktree` is given.
 fn provision_for_harness(
     cwd: &Path,
     name: &str,
@@ -148,8 +128,6 @@ fn provision_for_harness(
         return Ok(Provisioned::Reused(path.clone()));
     }
     let created = provision(&checkout, name, None, data_dir).map_err(|error| error.to_string())?;
-    // The harness checks the path it is given for links, and reports where it works
-    // resolved; the thread records it the same way.
     let path = created
         .path
         .canonicalize()
@@ -164,7 +142,6 @@ fn provision_for_harness(
     }))
 }
 
-/// Whether `left` and `right` name one directory, however each is spelled.
 fn same_directory(left: &Path, right: &Path) -> bool {
     left == right
         || matches!(

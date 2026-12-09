@@ -1,7 +1,6 @@
 use super::*;
 
 impl Mapper {
-    /// Allocate the next synthesized turn id and mark it in-flight.
     pub(super) fn start_turn(&mut self) -> String {
         self.current_message_id = None;
         self.usage_message_id = None;
@@ -39,8 +38,6 @@ impl Mapper {
         })
     }
 
-    /// A dry run of the files a rewind would restore; `None` when `mode`
-    /// restores none, which needs no preview.
     pub(super) fn begin_preview(
         &mut self,
         checkpoint_id: String,
@@ -76,8 +73,6 @@ impl Mapper {
                 "user_message_id": checkpoint_id,
                 "dry_run": true,
             }),
-            // A target before a compaction boundary resolves to the summary
-            // that replaced it, as the native menu allows.
             RewindStep::Conversation => json!({
                 "subtype": "rewind_conversation",
                 "target_message_uuid": checkpoint_id,
@@ -102,7 +97,6 @@ impl Mapper {
         })
     }
 
-    /// Client → CLI interrupt control request.
     pub(super) fn interrupt_request(&mut self) -> Value {
         if self.current_turn_id.is_some() {
             self.interrupt_pending = true;
@@ -110,11 +104,6 @@ impl Mapper {
         self.control_request(json!({ "subtype": "interrupt" }))
     }
 
-    /// Client → CLI `set_permission_mode` control request. Wire shape verified
-    /// against `@anthropic-ai/claude-agent-sdk` v0.3.170 (`browser-sdk.js`):
-    /// `request(e)` wraps the payload as
-    /// `{request_id, type:"control_request", request:e}`, and
-    /// `setPermissionMode(m)` sends `{subtype:"set_permission_mode", mode:m}`.
     pub(super) fn set_permission_mode_request_str(&mut self, mode: &str) -> Value {
         let message = self.control_request(json!({
             "subtype": "set_permission_mode",
@@ -129,8 +118,6 @@ impl Mapper {
         message
     }
 
-    /// One `stop_task` for `task_id`, or for every task the process runs: the
-    /// CLI has no way to stop them together.
     pub(super) fn stop_task_requests(&mut self, task_id: Option<String>) -> Vec<Value> {
         let tasks = match task_id {
             Some(id) => vec![id],
@@ -148,12 +135,10 @@ impl Mapper {
             .collect()
     }
 
-    /// Ctrl+B for the call `item_id`: Claude returns it to the model and
-    /// its command or agent goes on as a background task.
     pub(super) fn move_to_background_request(&mut self, item_id: String) -> Value {
         let message =
             self.control_request(json!({ "subtype": "background_tasks", "tool_use_id": item_id }));
-        if let Some(request_id) = message.get("request_id").and_then(Value::as_str) {
+        if let Some(request_id) = message.str_at("request_id") {
             let task_announced = self.task_tools.values().any(|call| *call == item_id);
             self.pending_background_moves.insert(
                 request_id.to_owned(),
@@ -166,13 +151,10 @@ impl Mapper {
         message
     }
 
-    /// Claude refused to move a call: too early, it is asked again once
-    /// Claude announces the call's task; too late, there is nothing to move.
     pub(super) fn on_background_move_refused(&mut self, refused: PendingBackgroundMove) {
         if refused.task_announced || !self.tool_items.contains_key(&refused.item_id) {
             return;
         }
-        // The task was announced after Claude weighed the request.
         if self
             .task_tools
             .values()
@@ -185,8 +167,6 @@ impl Mapper {
         }
     }
 
-    /// The list again, once the call is known of a listed task that had
-    /// none: Claude lists a task before it says which call started it.
     pub(super) fn link_background_tasks(&mut self) -> Option<AgentEvent> {
         let mut linked = false;
         for task in &mut self.background_tasks {
@@ -202,8 +182,6 @@ impl Mapper {
         })
     }
 
-    /// The first request bringing the process to `target`, `None` when it runs
-    /// that already. `Err` when the change takes a restart.
     pub(super) fn begin_settings(
         &mut self,
         mut target: ClaudeLaunchOptions,
@@ -242,13 +220,11 @@ impl Mapper {
         Ok(Some(message))
     }
 
-    /// One step of a live settings change answered: send the flags that waited
-    /// for the model, or report the outcome.
     pub(super) fn on_settings_response(&mut self, response: &Value) -> Vec<AgentEvent> {
         let Some(mut pending) = self.pending_settings.take() else {
             return Vec::new();
         };
-        if response.get("subtype").and_then(Value::as_str) != Some("success") {
+        if response.str_at("subtype") != Some("success") {
             log::warn!("claude: live settings change refused: {response}");
             return vec![AgentEvent::SettingsApplied { applied: false }];
         }
@@ -269,30 +245,22 @@ impl Mapper {
         vec![AgentEvent::SettingsApplied { applied: true }]
     }
 
-    /// `get_settings`, whose `applied` is what the next message runs with
-    /// (2.1.322): the model, and the effort it resolved, `null` for a model
-    /// without one. The stream reports neither until a turn, and the effort
-    /// never.
     pub(super) fn settings_read_request(&mut self) -> Value {
         let message = self.control_request(json!({ "subtype": "get_settings" }));
-        self.pending_settings_read = message["request_id"].as_str().map(str::to_owned);
+        self.pending_settings_read = message.str_owned("request_id");
         message
     }
 
-    /// `get_context_usage`, whose `maxTokens` is the window the session
-    /// compacts against (2.1.334): `autoWindow` once the session is on
-    /// `auto`, a size from settings, or the model's own.
     pub(super) fn window_read_request(&mut self) -> Value {
         let message = self.control_request(json!({ "subtype": "get_context_usage" }));
-        self.pending_window_read = message["request_id"].as_str().map(str::to_owned);
+        self.pending_window_read = message.str_owned("request_id");
         message
     }
 
     pub(super) fn on_window_read(&mut self, response: &Value) -> Vec<AgentEvent> {
         let Some(window) = response
-            .pointer("/response/maxTokens")
-            .and_then(Value::as_u64)
-            .filter(|_| response.get("subtype").and_then(Value::as_str) == Some("success"))
+            .u64_ptr("/response/maxTokens")
+            .filter(|_| response.str_at("subtype") == Some("success"))
         else {
             log::debug!("claude: get_context_usage gave no window: {response}");
             return Vec::new();
@@ -308,15 +276,12 @@ impl Mapper {
     pub(super) fn on_settings_read(&mut self, response: &Value) -> Vec<AgentEvent> {
         let applied = response
             .pointer("/response/applied")
-            .filter(|_| response.get("subtype").and_then(Value::as_str) == Some("success"));
+            .filter(|_| response.str_at("subtype") == Some("success"));
         if applied.is_none() {
             log::warn!("claude: get_settings was not answered: {response}");
         }
         let mut events = Vec::new();
-        if let Some(model) = applied
-            .and_then(|applied| applied.get("model"))
-            .and_then(Value::as_str)
-        {
+        if let Some(model) = applied.and_then(|applied| applied.str_at("model")) {
             events.extend(self.observe_model(model));
         }
         let effort = applied.map_or(Value::Null, |applied| self.tcode_effort(applied));
@@ -327,10 +292,6 @@ impl Mapper {
                 value: effort,
             }],
         });
-        // Claude Code records the files a Bash command changed (`bashEditDiff`)
-        // in default modes only when asked. Asked in the flag layer, which
-        // outranks the user's own settings, so only where none of theirs
-        // decides it.
         if response
             .pointer("/response/effective")
             .and_then(Value::as_object)
@@ -340,22 +301,17 @@ impl Mapper {
                 "subtype": "apply_flag_settings",
                 "settings": { "bashEditDiffEnabled": true },
             }));
-            self.pending_edit_diff = message["request_id"].as_str().map(str::to_owned);
+            self.pending_edit_diff = message.str_owned("request_id");
             self.outgoing.push(message);
         }
         events
     }
 
-    /// The effort Claude applied, in Tcode's values: the one sent when it
-    /// names that level, else the first of the model's that does, else
-    /// Claude's own word. `null` when Claude has none, or when the value sent
-    /// is one the manifest's `effortMap` launches with no level, so that what
-    /// Claude applied is not it.
     pub(super) fn tcode_effort(&self, applied: &Value) -> Value {
-        let Some(effort) = applied.get("effort").and_then(Value::as_str) else {
+        let Some(effort) = applied.str_at("effort") else {
             return Value::Null;
         };
-        let ultracode = applied.get("ultracode").and_then(Value::as_bool) == Some(true);
+        let ultracode = applied.flag("ultracode");
         let catalog = crate::claude_manifest::current();
         let Some(entry) = self
             .applied_settings
@@ -390,8 +346,6 @@ impl Mapper {
             .map_or_else(|| json!(effort), |option| json!(option.value))
     }
 
-    /// The model Claude names, spelled as Tcode launched it when it is that
-    /// one: the CLI resolves an alias and adds the window's suffix.
     pub(super) fn tcode_model(&self, reported: &str) -> String {
         let catalog = crate::claude_manifest::current();
         let canonical = |model: &str| {
@@ -406,7 +360,6 @@ impl Mapper {
         }
     }
 
-    /// A model Claude reports the session set to, when it is news.
     pub(super) fn observe_model(&mut self, reported: &str) -> Option<AgentEvent> {
         let model = self.tcode_model(reported);
         if self.reported_model.as_deref() == Some(model.as_str()) {
@@ -416,8 +369,6 @@ impl Mapper {
         Some(AgentEvent::SessionModel { model })
     }
 
-    /// Fast mode as `fast_mode_state` reports it, when it is news: on in a
-    /// cooldown too, which only waits out a rate limit (2.1.322).
     pub(super) fn observe_fast_mode(&mut self, state: Option<&Value>) -> Option<AgentEvent> {
         let on = match state?.as_str()? {
             "off" => false,
@@ -437,7 +388,6 @@ impl Mapper {
         })
     }
 
-    /// Build the `control_response` answering a pending `can_use_tool` prompt.
     pub(super) fn build_approval_response(
         &mut self,
         request_id: &str,
@@ -466,10 +416,6 @@ impl Mapper {
         Some(control_response(request_id, response))
     }
 
-    /// The `control_response` giving pending questions the user's `answers`;
-    /// `None` for an unknown request id. No answers at all is the user
-    /// dismissing an elicitation, which MCP calls `cancel`; answers that are
-    /// all empty are a form submitted with nothing filled in, an `accept`.
     pub(super) fn build_user_input_response(
         &mut self,
         request_id: &str,
@@ -485,22 +431,18 @@ impl Mapper {
             }
             PendingUserInput::Elicitation { fields } => json!({
                 "action": "accept",
-                "content": elicitation_content(&fields, answers),
+                "content": crate::elicitation::encode_claude_content(&fields, answers),
             }),
         };
         Some(control_response(request_id, response))
     }
 
-    /// An `elicitation` control request: an MCP server asking the user for
-    /// input. A form is asked as questions. What questions cannot ask (a URL
-    /// to visit, a field of another shape) is declined, as the Agent SDK
-    /// answers for a host with no elicitation handler, and the user is told.
     pub(super) fn on_elicitation(
         &mut self,
         request_id: String,
         request: &Value,
     ) -> Vec<AgentEvent> {
-        let Some((questions, fields)) = elicitation_questions(request) else {
+        let Some((questions, fields)) = crate::elicitation::parse_form(request, None) else {
             self.outgoing.push(control_response(
                 &request_id,
                 json!({ "action": "decline" }),
@@ -511,7 +453,7 @@ impl Mapper {
                 text("mcp_server_name"),
                 text("message")
             );
-            if let Some(url) = request.get("url").and_then(Value::as_str) {
+            if let Some(url) = request.str_at("url") {
                 message.push_str(&format!(" ({url})"));
             }
             return vec![AgentEvent::Warning { message }];
@@ -526,7 +468,6 @@ impl Mapper {
         }]
     }
 
-    /// The `initialize` control request registering the worktree hooks.
     pub(super) fn initialize_request(&mut self) -> Value {
         let message = self.control_request(json!({
             "subtype": "initialize",
@@ -543,8 +484,6 @@ impl Mapper {
         message
     }
 
-    /// A `hook_callback` control request: a worktree hook becomes a request to
-    /// the host; any other is answered with no opinion.
     pub(super) fn on_hook_callback(
         &mut self,
         request_id: String,
@@ -579,8 +518,6 @@ impl Mapper {
         }]
     }
 
-    /// The `control_response` giving a pending worktree hook the host's
-    /// `answer`, and the request it answers; `None` for an unknown request id.
     pub(super) fn worktree_response(
         &mut self,
         request_id: &str,
@@ -615,17 +552,13 @@ impl Mapper {
         Some((response, request))
     }
 
-    /// The session works in `to` from now on, as Claude reported it: a move, unless
-    /// that is where it works already.
     pub(super) fn move_session(&mut self, to: PathBuf) -> Option<AgentEvent> {
         let from = self.cwd.as_ref()?;
-        if same_directory(from, &to) {
+        if crate::same_directory(from, &to) {
             return None;
         }
-        // Claude reports directories resolved; the one Tcode started it in keeps
-        // Tcode's spelling.
         let to = match &self.launch_cwd {
-            Some(launch) if same_directory(launch, &to) => launch.clone(),
+            Some(launch) if crate::same_directory(launch, &to) => launch.clone(),
             _ => to,
         };
         let from = self.cwd.replace(to.clone())?;

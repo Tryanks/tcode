@@ -1,20 +1,14 @@
-//! The preview windows: Tcode's embedded browser (`tcode_preview`) as the
-//! agent drove it — the page it opened, what it clicked, typed and pressed,
-//! the screenshot it took, the page's outline as a snapshot read it, and the
-//! script it evaluated beside the value it returned.
-
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::ItemStatus;
-use gpui::AnyElement;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::outline;
 use super::window::{Argument, Chip, Header, Verb};
-use super::{Bound, Call, ToolCtx, ToolView, code_section, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, code_section, copy_pairs, output_section, thumbnails};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
 
 const SERVERS: &[&str] = &["tcode_preview"];
 
@@ -24,7 +18,6 @@ struct Url<'a> {
     url: Option<&'a str>,
 }
 
-/// The element a call acts on: a snapshot's ref, or a CSS selector.
 #[derive(Deserialize)]
 struct Target<'a> {
     #[serde(default, borrow, rename = "ref")]
@@ -107,37 +100,26 @@ enum Tool<'a> {
 }
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
-    let on = |name: &str| call.served(SERVERS, &[name]);
-    let tool = if on("preview_open") {
-        Tool::Open(call.input::<Url<'a>>()?.url)
-    } else if on("preview_navigate") {
-        Tool::Navigate(call.input::<Url<'a>>()?.url?)
-    } else if on("preview_status") {
-        Tool::Status
-    } else if on("preview_snapshot") {
-        Tool::Snapshot
-    } else if on("preview_screenshot") {
-        Tool::Screenshot
-    } else if on("preview_click") {
-        Tool::Click(call.input::<Target<'a>>()?.handle()?)
-    } else if on("preview_type") {
-        let input = call.input::<Target<'a>>()?;
-        Tool::Type {
-            selector: input.handle()?,
-            text: input.text?,
+    let tool = match call.served_name(SERVERS)? {
+        "preview_open" => Tool::Open(call.input::<Url<'a>>()?.url),
+        "preview_navigate" => Tool::Navigate(call.input::<Url<'a>>()?.url?),
+        "preview_status" => Tool::Status,
+        "preview_snapshot" => Tool::Snapshot,
+        "preview_screenshot" => Tool::Screenshot,
+        "preview_click" => Tool::Click(call.input::<Target<'a>>()?.handle()?),
+        "preview_type" => {
+            let input = call.input::<Target<'a>>()?;
+            Tool::Type {
+                selector: input.handle()?,
+                text: input.text?,
+            }
         }
-    } else if on("preview_press") {
-        Tool::Press(call.input()?)
-    } else if on("preview_scroll") {
-        Tool::Scroll(call.input()?)
-    } else if on("preview_wait_for") {
-        Tool::Wait(call.input()?)
-    } else if on("preview_resize") {
-        Tool::Resize(call.input()?)
-    } else if on("preview_evaluate") {
-        Tool::Evaluate(call.input::<Evaluate<'a>>()?.js)
-    } else {
-        return None;
+        "preview_press" => Tool::Press(call.input()?),
+        "preview_scroll" => Tool::Scroll(call.input()?),
+        "preview_wait_for" => Tool::Wait(call.input()?),
+        "preview_resize" => Tool::Resize(call.input()?),
+        "preview_evaluate" => Tool::Evaluate(call.input::<Evaluate<'a>>()?.js),
+        _ => return None,
     };
     Some(Box::new(Preview { tool }))
 }
@@ -146,7 +128,6 @@ struct Preview<'a> {
     tool: Tool<'a>,
 }
 
-/// The page a status or snapshot reports, as JSON.
 fn page(output: &str) -> Option<Value> {
     serde_json::from_str::<Value>(output.trim())
         .ok()
@@ -160,7 +141,6 @@ fn text_of<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
         .filter(|text| !text.trim().is_empty())
 }
 
-/// The page's title, else its URL.
 fn page_name(value: &Value) -> Option<String> {
     text_of(value, "title")
         .or_else(|| text_of(value, "url"))
@@ -231,7 +211,7 @@ impl ToolView for Preview<'_> {
                 let timed_out = page
                     .as_ref()
                     .filter(|page| page.get("matched").and_then(Value::as_bool) == Some(false))
-                    .map(|_| Chip::Warning(crate::tr!("tools.timed_out").into_owned()));
+                    .map(|_| Chip::Warning(tr_s!("tools.timed_out")));
                 Header::new(IconName::Hourglass, Verb("wait_for"))
                     .argument(Argument::plain(condition))
                     .chip(timed_out)
@@ -274,7 +254,7 @@ impl ToolView for Preview<'_> {
                 let elements = outline::section_of(
                     call,
                     &nodes,
-                    &crate::tr!("tools.page_elements"),
+                    &tr!("tools.page_elements"),
                     super::counted("tools.elements", nodes.len()),
                     ctx,
                 );
@@ -300,20 +280,18 @@ impl ToolView for Preview<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        match &self.tool {
-            Tool::Open(Some(url)) | Tool::Navigate(url) => copy(&mut items, "tools.copy_url", url),
-            Tool::Evaluate(js) => copy(&mut items, "tools.copy_code", js),
+        let first = match &self.tool {
+            Tool::Open(Some(url)) | Tool::Navigate(url) => Some(("tools.copy_url", *url)),
+            Tool::Evaluate(js) => Some(("tools.copy_code", *js)),
             Tool::Click(selector) | Tool::Type { selector, .. } => {
-                copy(&mut items, "tools.copy_selector", selector)
+                Some(("tools.copy_selector", *selector))
             }
-            _ => {}
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+            _ => None,
+        };
+        copy_pairs(
+            first
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }

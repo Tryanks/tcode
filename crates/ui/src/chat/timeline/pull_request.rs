@@ -3,7 +3,6 @@ use crate::chat::tools;
 use tcode_core::pull_request_watch::WatchNotice;
 
 impl TimelineView {
-    /// The record of a call that linked a pull request to this thread.
     pub(super) fn compose_pull_request_record(
         &self,
         entry: &TimelineEntry,
@@ -37,9 +36,9 @@ impl TimelineView {
             None => (key.host.clone(), None),
         };
         let said = if linked.already {
-            crate::tr!("pull_requests.record_already_linked")
+            tr!("pull_requests.record_already_linked")
         } else {
-            crate::tr!("pull_requests.record_linked")
+            tr!("pull_requests.record_linked")
         };
         let at = entry
             .ts
@@ -49,7 +48,6 @@ impl TimelineView {
             let store = self.workspace_store.clone();
             let window_state = self.window_state.clone();
             Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                // On a phone the pull request opens as its own page.
                 if !window_state.read(cx).compact {
                     store.update(cx, |store, cx| {
                         store.open_tab_for(&session_id, tcode_core::ui::RightTab::PullRequests, cx)
@@ -79,7 +77,6 @@ impl TimelineView {
         )
     }
 
-    /// A watch's wake of this thread, which opens to the message it sent.
     pub(super) fn compose_pull_request_update(
         &self,
         (turn, key, steering): (usize, String, bool),
@@ -92,8 +89,6 @@ impl TimelineView {
             .session_id
             .as_deref()
             .map_or(&[][..], |session_id| store.pull_requests(session_id));
-        // The wake names only the number: a title shows where one linked
-        // pull request has it.
         let mut numbered = links.iter().filter(|link| link.key.number == number);
         let pull_request_title = match (numbered.next(), numbered.next()) {
             (Some(link), None) => link
@@ -102,13 +97,11 @@ impl TimelineView {
                 .map(|snapshot| snapshot.title.clone()),
             _ => None,
         };
-        let title = std::iter::once(
-            crate::tr!("pull_requests.update_title", number = number.to_string()).into_owned(),
-        )
-        .chain(pull_request_title)
-        .chain(steering.then(|| crate::tr!("chat.steering").into_owned()))
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let title = std::iter::once(tr_s!("pull_requests.update_title", number = number))
+            .chain(pull_request_title)
+            .chain(steering.then(|| tr_s!("chat.steering")))
+            .collect::<Vec<_>>()
+            .join(" · ");
         let expanded = self.expanded.contains(&key);
         let toggle_key = key.clone();
         components::pull_request::update_card(

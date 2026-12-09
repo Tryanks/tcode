@@ -2,10 +2,6 @@
 // Licensed under Apache-2.0; see LICENSE-APACHE.
 // Modified for Tcode client sessions and native capture.
 
-//! On-device Apple dictation. The permission flow is adapted from
-//! gpui-component 0.7.1 (Apache-2.0); capture and recognition run in
-//! `apple/MacDictation.swift`, since SpeechAnalyzer is Swift-only.
-
 use super::{SpeechError, SpeechEvent, SpeechRecognizer, SpeechSession, level::LevelMeter};
 use async_channel::{Receiver, Sender, unbounded};
 use block2::RcBlock;
@@ -43,9 +39,6 @@ unsafe extern "C" {
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
-/// Speech recognition authorization as TCC last reported it, for the whole
-/// process. Reading TCC is a synchronous round trip to tccd, too slow for
-/// every render, so availability answers from this.
 static SPEECH_AUTHORIZATION: AtomicU8 = AtomicU8::new(UNKNOWN);
 const UNKNOWN: u8 = 0;
 const ALLOWED: u8 = 1;
@@ -57,7 +50,6 @@ pub struct SystemRecognizer {
 
 impl SystemRecognizer {
     pub fn new(locale: &str) -> Self {
-        // Asking without usage descriptions terminates the process.
         let described = [
             "NSSpeechRecognitionUsageDescription",
             "NSMicrophoneUsageDescription",
@@ -71,8 +63,6 @@ impl SystemRecognizer {
         // SAFETY: Swift copies the locale before returning.
         let supported = described
             && unsafe { tcode_macos_speech_available(locale.as_ptr(), locale.len()) } != 0;
-        // Once per process, with the first answer the button shows; window
-        // activation re-reads it off the main thread from then on.
         if supported && SPEECH_AUTHORIZATION.load(Ordering::Relaxed) == UNKNOWN {
             read_speech_authorization();
         }
@@ -147,7 +137,6 @@ enum Event {
     Microphone(bool),
 }
 
-/// Ask for access, then hand the session to Swift, which reports to the sink.
 async fn run(recognition: Rc<RefCell<Recognition>>, events: Receiver<Event>) {
     while let Ok(event) = events.recv().await {
         let mut recognition = recognition.borrow_mut();
@@ -265,7 +254,6 @@ impl Recognition {
     }
 }
 
-/// What Swift's callbacks reach, on whichever thread they run.
 struct Shared {
     sink: Sender<SpeechEvent>,
     meter: Mutex<Option<LevelMeter>>,

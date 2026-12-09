@@ -2,9 +2,6 @@ use super::*;
 use tcode_protocol::{AskingKind, SubagentAsking};
 
 impl AppState {
-    /// Reroute provider-native subagent transcript items into read-only mirror
-    /// sessions. Returns true when the event was consumed instead of entering
-    /// the parent session's ordinary event path.
     pub(super) fn reroute_native_subagent_event(
         &mut self,
         parent_session_id: &str,
@@ -36,13 +33,7 @@ impl AppState {
             if let Some(mirror_id) =
                 self.ensure_native_subagent_mirror(parent_session_id, parent_item_id, None, cx)
             {
-                let meta = self.resident_mut(&mirror_id).map(|mirror| {
-                    mirror.meta.cwd = to.clone();
-                    mirror.meta.clone()
-                });
-                if let Some(meta) = meta {
-                    self.persist_meta(&meta, cx);
-                }
+                self.mutate_resident_meta(&mirror_id, false, cx, |meta| meta.cwd = to.clone());
                 let moved = AgentEvent::SessionMoved {
                     from: from.clone(),
                     to: to.clone(),
@@ -64,10 +55,6 @@ impl AppState {
             return false;
         };
 
-        // Check child ownership before content: a Subagent item inside a mirror
-        // is content of that mirror, and has a nested mirror of its own under
-        // it from the spawn on: the grandchild's transcript may reach the host
-        // late or never, and its row must open while it runs.
         if let Some(parent_item_id) = item.parent_item_id.as_deref() {
             let mirror_id =
                 self.ensure_native_subagent_mirror(parent_session_id, parent_item_id, None, cx);
@@ -79,12 +66,6 @@ impl AppState {
                 );
                 return true;
             };
-            // A child item before any Subagent status means the subagent is
-            // evidently running: open its turn. One arriving after the terminal
-            // status is folded into that closed turn rather than opening a
-            // zero-length one — the provider orders the terminal update after
-            // the transcript's final flush, so this is only a stray straggler
-            // and it still belongs to the work it came from.
             if !self.native_subagent_turns.contains_key(&mirror_id) {
                 self.sync_mirror_turn(&mirror_id, true, parent_item_id, TurnStatus::Completed, cx);
             }
@@ -101,18 +82,17 @@ impl AppState {
                 ..
             } = &item.content
             {
-                // A grandchild whose transcript came first already has a
-                // placeholder, made under the lead while nothing said whose
-                // it was: the spawn names it, and says it is this subagent's.
                 let nested = match self.find_native_subagent_mirror(parent_session_id, &item.id, cx)
                 {
                     Some(nested) => {
-                        if let Some(mut meta) = self.find_meta(&nested)
-                            && meta.parent_session_id.as_deref() != Some(mirror_id.as_str())
-                        {
-                            meta.parent_session_id = Some(mirror_id.clone());
-                            self.persist_meta(&meta, cx);
-                        }
+                        self.mutate_meta(&nested, false, false, cx, |meta| {
+                            if meta.parent_session_id.as_deref() != Some(mirror_id.as_str()) {
+                                meta.parent_session_id = Some(mirror_id.clone());
+                                true
+                            } else {
+                                false
+                            }
+                        });
                         Some(nested)
                     }
                     None => self.ensure_native_subagent_mirror(
@@ -150,8 +130,6 @@ impl AppState {
         false
     }
 
-    /// Fold a Subagent snapshot into its mirror: title, model and effort on
-    /// the metadata, and the synthesized turn from its status.
     fn apply_subagent_snapshot(&mut self, mirror_id: &str, item: &ThreadItem, cx: &mut HostCx) {
         let ItemContent::Subagent {
             agent_type,
@@ -216,11 +194,6 @@ impl AppState {
         self.sync_mirror_turn(mirror_id, in_progress, &item.id, turn_status, cx);
     }
 
-    /// Mirrors never receive provider Turn events, but the chat view derives
-    /// its working indicator, live timer, and live work-log expansion from
-    /// timeline turn state — so synthesize the boundaries from the parent
-    /// Subagent item's lifecycle: `native_subagent_turns` holds `true` while
-    /// it is in progress and `false` once it reached a terminal status.
     fn sync_mirror_turn(
         &mut self,
         mirror_id: &str,
@@ -259,7 +232,6 @@ impl AppState {
                 },
                 cx,
             );
-            // The mirror no longer holds the thread whose provider runs it.
             if let Some(owner_id) = self.native_subagent_owner_id(mirror_id) {
                 self.evaluate_thread_settlement(&owner_id, cx);
                 if !self.has_running_native_subagents(&owner_id) {
@@ -269,7 +241,6 @@ impl AppState {
         }
     }
 
-    /// The root session whose provider process owns `mirror_id`.
     fn native_subagent_owner_id(&self, mirror_id: &str) -> Option<String> {
         let mut owner = self.find_meta(mirror_id);
         while let Some(meta) = owner.take_if(|meta| meta.native_subagent.is_some()) {
@@ -280,8 +251,6 @@ impl AppState {
         owner.map(|meta| meta.id)
     }
 
-    /// Whether any provider-native subagent mirror under `session_id` (nested
-    /// mirrors included) still has an open turn running in its provider process.
     pub(super) fn has_running_native_subagents(&self, session_id: &str) -> bool {
         if self.native_subagent_turns.values().all(|running| !*running) {
             return false;
@@ -294,8 +263,6 @@ impl AppState {
         })
     }
 
-    /// The existing mirror for `subagent_item_id` anywhere under `session_id`:
-    /// a direct child, or a nested spawn's mirror under another mirror.
     fn find_native_subagent_mirror(
         &mut self,
         session_id: &str,
@@ -348,8 +315,6 @@ impl AppState {
         let mut meta = SessionMeta::new(parent.provider, parent.cwd.clone(), parent.model.clone());
         meta.project_id = parent.project_id.clone();
         meta.profile_id = parent.profile_id.clone();
-        // Native children inherit the launch settings until the provider reports
-        // a child-specific model or effort on its Subagent item.
         meta.option_selections = parent.option_selections.clone();
         meta.acp_agent_id = parent.acp_agent_id.clone();
         meta.parent_session_id = Some(parent.id.clone());
@@ -359,15 +324,7 @@ impl AppState {
             |(agent_type, description)| mirror_title(agent_type, description),
         );
 
-        self.thread_activity
-            .insert(meta.id.clone(), Default::default());
-        self.enqueue_store_write(
-            StoreWrite::UpsertMeta {
-                meta: Box::new(meta.clone()),
-                initial: true,
-            },
-            cx,
-        );
+        self.record_new_meta(&meta, cx);
         self.upsert_session_in_memory(meta.clone());
 
         let id = meta.id.clone();
@@ -387,8 +344,6 @@ impl AppState {
         Some(id)
     }
 
-    /// The harness's own subagents whose `approvals` and `input` wait on the
-    /// user through `session_id`, their lead.
     pub(super) fn subagents_asking(
         &self,
         session_id: &str,
@@ -423,10 +378,7 @@ impl AppState {
         asking
     }
 
-    /// The agent type and description subagent `item_id` of `session_id`
-    /// was spawned with.
     fn native_subagent_spawn(&self, session_id: &str, item_id: &str) -> Option<(&String, &String)> {
-        // A nested subagent's spawn is an item of the subagent that spawned it.
         let holder = self
             .native_subagent_sessions
             .get(&(session_id.to_owned(), item_id.to_owned()))
@@ -447,8 +399,6 @@ impl AppState {
             })
     }
 
-    /// The parent process is gone, so no Subagent status will ever close the
-    /// mirrors it was still running, nested ones included.
     pub(super) fn interrupt_native_subagent_work(
         &mut self,
         parent_session_id: &str,
@@ -456,8 +406,6 @@ impl AppState {
     ) {
         self.native_subagent_streams
             .retain(|(session_id, _), _| session_id != parent_session_id);
-        // Mirrors belong to this provider. An execution child has its own
-        // provider and remains independent when this one is intentionally detached.
         let mut native_children: HashMap<&str, Vec<&str>> = HashMap::new();
         for meta in &self.sessions {
             if meta.native_subagent.is_some()

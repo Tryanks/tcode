@@ -1,13 +1,4 @@
-//! Tool windows: what each tool call did, drawn from its canonical item.
-//!
-//! A window is chosen from what the item carries, never from the provider
-//! that produced it (Principle 4): first its `ItemContent` kind — a command
-//! and a file change are only ever those items — and then, for a
-//! `ToolCall`, the family its adapter read it to be ([`agent::ToolFamily`]).
-//! A call of no family is a tool of an MCP server ([`agent::ToolName`], so
-//! `mcp__s__t` and `s/t` name one tool) whose window reads its input's
-//! shape, or the generic window.
-
+use crate::ui_prelude::*;
 pub(in crate::chat) mod desktop;
 pub(in crate::chat) mod diff;
 pub(in crate::chat) mod generic;
@@ -32,25 +23,14 @@ use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
 
 use agent::{Attachment, ItemContent, ItemStatus, ToolFamily, ToolName};
-use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
-};
-use gpui_base::{h_flex, v_flex};
 use serde::Deserialize;
 use serde_json::Value;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::timeline::TimelineView;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 pub(in crate::chat) use window::{ClickHandler, Header};
 
-/// A `ToolCall` item as a view reads it.
 pub(in crate::chat) struct Call<'a> {
     pub(in crate::chat) entry: &'a TimelineEntry,
     pub(in crate::chat) name: ToolName<'a>,
@@ -85,16 +65,18 @@ impl<'a> Call<'a> {
         })
     }
 
-    /// Whether the call is to one of `servers`' tools named one of `names`.
-    pub(in crate::chat) fn served(&self, servers: &[&str], names: &[&str]) -> bool {
+    pub(in crate::chat) fn served_name(&self, servers: &[&str]) -> Option<&'a str> {
         self.name
             .server
-            .is_some_and(|server| servers.contains(&server))
-            && names.contains(&self.name.tool)
+            .filter(|server| servers.contains(server))
+            .map(|_| self.name.tool)
     }
 
-    /// The input as a view's typed fields, borrowing its strings; `None`
-    /// when the input is not that shape.
+    pub(in crate::chat) fn served(&self, servers: &[&str], names: &[&str]) -> bool {
+        self.served_name(servers)
+            .is_some_and(|name| names.contains(&name))
+    }
+
     pub(in crate::chat) fn input<T: Deserialize<'a>>(&self) -> Option<T> {
         T::deserialize(self.input).ok()
     }
@@ -104,7 +86,6 @@ impl<'a> Call<'a> {
     }
 }
 
-/// A tool as the windows name it: "server · tool", or the tool alone.
 pub(crate) fn subject(name: ToolName<'_>) -> String {
     match name.server {
         Some(server) => format!("{server} · {}", name.tool),
@@ -112,26 +93,19 @@ pub(crate) fn subject(name: ToolName<'_>) -> String {
     }
 }
 
-/// One family's window for a call it accepts.
 pub(in crate::chat) trait ToolView {
-    /// `cwd` is the thread's, which paths show relative to.
     fn header(&self, call: &Call<'_>, cwd: &Path) -> Header;
-    /// The window's body, built only while it is open.
     fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement;
-    /// What the window's context menu copies: whole values a text selection
-    /// cannot reach in a preview.
-    fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)>;
-    /// A file the call is about, which the menu offers to open.
+    fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
+        copy_pairs([("chat.copy_output", call.output.unwrap_or_default())])
+    }
     fn path(&self) -> Option<&str> {
         None
     }
 }
 
-/// A family's matcher: its view when it accepts the call's name and input.
 type Matcher = for<'a> fn(&Call<'a>) -> Option<Box<dyn ToolView + 'a>>;
 
-/// Every family that claims calls by name and shape, in the order they are
-/// asked. The generic window takes whatever none accepts.
 const FAMILIES: &[Matcher] = &[
     read::tool_call,
     search::tool_call,
@@ -146,8 +120,6 @@ const FAMILIES: &[Matcher] = &[
     other::tool_call,
 ];
 
-/// Whether `call` drives a computer — a desktop app or the preview
-/// browser — which a run of such calls is counted and grouped as.
 pub(in crate::chat) fn drives_computer(call: &Call<'_>) -> bool {
     script::tool_call(call).is_some()
         || desktop::tool_call(call).is_some()
@@ -161,22 +133,15 @@ pub(in crate::chat) fn view<'a>(call: &Call<'a>) -> Box<dyn ToolView + 'a> {
         .unwrap_or_else(|| Box::new(generic::Generic::of(call)))
 }
 
-/// The kind of window an activity shows as, which is what a run of
-/// activities counts it as.
 pub(in crate::chat) enum Family {
     Command,
-    /// The files it edited: none when the edit failed or was declined.
     Edit(Vec<String>),
     Read,
     Search,
-    /// An action on a computer: a desktop app or the preview browser.
     Computer,
     Tool,
 }
 
-/// Which family's window `entry` shows as: its item kind, then for a tool
-/// call the family that claims it, as [`activity`] and the edit rows
-/// dispatch it. `None` for what is not an activity.
 pub(in crate::chat) fn family(entry: &TimelineEntry) -> Option<Family> {
     let EntryContent::Item(item) = &entry.content else {
         return None;
@@ -206,7 +171,6 @@ pub(in crate::chat) fn family(entry: &TimelineEntry) -> Option<Family> {
         }
         ItemContent::ImageRead { .. } => Family::Read,
         ItemContent::WebSearch { .. } | ItemContent::Other { .. } => Family::Tool,
-        // It stands as a card of its own, outside the run.
         ItemContent::Subagent { .. }
         | ItemContent::UserMessage { .. }
         | ItemContent::AssistantMessage { .. }
@@ -216,29 +180,21 @@ pub(in crate::chat) fn family(entry: &TimelineEntry) -> Option<Family> {
     })
 }
 
-/// An activity's window as its kind gives it, before its body.
 pub(in crate::chat) struct Activity {
     pub(in crate::chat) header: Header,
     pub(in crate::chat) status: ItemStatus,
-    /// The line its failure is told by, when it failed: taken from its
-    /// output here rather than the whole output kept for it.
     failure: Option<String>,
     pub(in crate::chat) copy: Vec<(String, String)>,
     pub(in crate::chat) expandable: bool,
-    /// A file the activity is about.
     pub(in crate::chat) path: Option<String>,
 }
 
 impl Activity {
-    /// The line its failure is told by, when it failed.
     pub(in crate::chat) fn failure(&self) -> Option<String> {
         self.failure.clone()
     }
 }
 
-/// The window of one Work Log activity other than a file change:
-/// dispatched on its item kind, then for a tool call on the family that
-/// claims it. One still running that its turn no longer waits on says so.
 pub(in crate::chat) fn activity(
     entry: &TimelineEntry,
     live_reasoning: bool,
@@ -325,8 +281,6 @@ fn kind_activity(entry: &TimelineEntry, live_reasoning: bool, cwd: &Path) -> Act
     }
 }
 
-/// What a window copies, for a surface outside the window that offers the
-/// same (an image tile of the call).
 pub(in crate::chat) fn copy_items(entry: &TimelineEntry) -> Vec<(String, String)> {
     match Call::of(entry) {
         Some(call) => view(&call).copy_items(&call),
@@ -334,24 +288,30 @@ pub(in crate::chat) fn copy_items(entry: &TimelineEntry) -> Vec<(String, String)
     }
 }
 
-/// A count as it reads: the `{key}_one` label for one, else `key`'s.
 pub(in crate::chat) fn counted(key: &str, count: usize) -> String {
     if count == 1 {
-        crate::tr!(&format!("{key}_one")).into_owned()
+        tr_s!(&format!("{key}_one"))
     } else {
-        crate::tr!(key, count = count).into_owned()
+        tr_s!(key, count = count)
     }
 }
 
-/// A copy-menu item, when there is something to copy.
 pub(in crate::chat) fn copy(items: &mut Vec<(String, String)>, key: &str, text: &str) {
     if !text.trim().is_empty() {
-        items.push((crate::tr!(key).into_owned(), text.to_owned()));
+        items.push((tr_s!(key), text.to_owned()));
     }
 }
 
-/// A tool output that reached this client as a preview, and how far the
-/// reader has gone in fetching the rest.
+pub(in crate::chat) fn copy_pairs<'s>(
+    pairs: impl IntoIterator<Item = (&'s str, &'s str)>,
+) -> Vec<(String, String)> {
+    let mut items = Vec::new();
+    for (key, text) in pairs {
+        copy(&mut items, key, text);
+    }
+    items
+}
+
 pub(in crate::chat) enum ElidedOutput {
     Preview {
         full_bytes: u64,
@@ -365,13 +325,10 @@ pub(in crate::chat) enum ElidedOutput {
     },
 }
 
-/// The chat services a window's body reaches, and only through here.
 pub(in crate::chat) struct ToolCtx<'a, 'b> {
     pub(in crate::chat) chat: &'a mut TimelineView,
     pub(in crate::chat) cx: &'a mut Context<'b, TimelineView>,
     pub(in crate::chat) cwd: &'a Path,
-    /// A completed call's images show as tiles above its row, so its body
-    /// leaves them out.
     pub(in crate::chat) images_inline: bool,
 }
 
@@ -384,13 +341,10 @@ impl ToolCtx<'_, '_> {
         self.chat.session_key.clone().unwrap_or_default()
     }
 
-    /// Whether the part of a body `key` names is open: a long text shown
-    /// whole, a nested value unfolded.
     pub(in crate::chat) fn is_open(&self, key: &str) -> bool {
         self.chat.expanded.contains(key)
     }
 
-    /// Opens or shuts the part of `entry`'s body that `key` names.
     pub(in crate::chat) fn toggle(&mut self, entry: &TimelineEntry, key: String) -> ClickHandler {
         let (turn, entry_id) = (entry.turn, entry.id.clone());
         Box::new(self.cx.listener(move |this, _, _, cx| {
@@ -402,14 +356,10 @@ impl ToolCtx<'_, '_> {
         }))
     }
 
-    /// How much of `entry`'s output this client holds, when the record
-    /// carried only a preview of it.
     pub(in crate::chat) fn elided(&mut self, entry: &TimelineEntry) -> Option<ElidedOutput> {
         self.chat.elided_output(&entry.id, entry.turn, self.cx)
     }
 
-    /// What `derive` makes of `input`, derived again only once `input`
-    /// differs from the text it was last derived from under `key`.
     pub(in crate::chat) fn derived<T: 'static>(
         &mut self,
         key: String,
@@ -419,17 +369,11 @@ impl ToolCtx<'_, '_> {
         self.chat.tool_texts.get(key, input, derive)
     }
 
-    /// The highlighting theme the windows draw in.
     pub(in crate::chat) fn highlight_theme(&self) -> Arc<crate::highlight::HighlightTheme> {
         self.cx.theme().highlight_theme.clone()
     }
 }
 
-/// What the windows' bodies derive from their calls' text -- the lines they
-/// show, the highlighting, an output pretty-printed -- kept while a window
-/// is drawn, so a frame that draws it again does not derive it again. A
-/// finished call's text never changes; a running one's is compared, not
-/// trusted, so what changed is derived again.
 #[derive(Default)]
 pub(in crate::chat) struct DerivedTexts {
     entries: HashMap<String, Derived>,
@@ -447,8 +391,6 @@ impl DerivedTexts {
         self.entries.clear();
     }
 
-    /// Call once per frame, before the rows render: what the last frame did
-    /// not draw goes, and everything once the highlighting theme changed.
     pub(in crate::chat) fn sweep(&mut self, theme: &Arc<crate::highlight::HighlightTheme>) {
         if !self
             .theme
@@ -488,7 +430,6 @@ impl DerivedTexts {
     }
 }
 
-/// How much of a long text a body shows before the reader asks for more.
 #[derive(Clone, Copy)]
 pub(in crate::chat) struct Bound {
     pub(in crate::chat) head: usize,
@@ -496,27 +437,20 @@ pub(in crate::chat) struct Bound {
 }
 
 impl Bound {
-    /// Output: where a run ended matters as much as how it began.
     pub(in crate::chat) const OUTPUT: Self = Self { head: 8, tail: 6 };
-    /// A value read top down: an argument, a file, a list.
     pub(in crate::chat) const HEAD: Self = Self { head: 12, tail: 0 };
 }
 
-/// The height an opened text scrolls within.
 const OPEN_MAX_HEIGHT: f32 = 360.;
 
-/// The lines a bounded text shows, and the lines it hides between them.
 pub(in crate::chat) struct Bounded<'t> {
     pub(in crate::chat) head: Vec<&'t str>,
     pub(in crate::chat) hidden: usize,
     pub(in crate::chat) tail: Vec<&'t str>,
 }
 
-/// Splits `text` into what a shut body shows: all of it when it is short,
-/// else its first `head` and last `tail` lines around a count of the rest.
 pub(in crate::chat) fn bound(text: &str, bound: Bound) -> Bounded<'_> {
     let lines: Vec<&str> = text.lines().collect();
-    // Hiding two lines behind a control saves nothing.
     if lines.len() <= bound.head + bound.tail + 2 {
         return Bounded {
             head: lines,
@@ -531,8 +465,6 @@ pub(in crate::chat) fn bound(text: &str, bound: Bound) -> Bounded<'_> {
     }
 }
 
-/// A long text, bounded with an honest count of what it leaves out: open,
-/// it shows whole in a capped scroll.
 pub(in crate::chat) fn bounded_text(
     entry: &TimelineEntry,
     key: &str,
@@ -549,24 +481,16 @@ pub(in crate::chat) fn bounded_text(
         |text| Shown::of(text, open, limit),
     );
     let style = |el: gpui::Div, cx: &App| {
-        el.w_full()
-            .min_w_0()
+        el.full_min()
             .text_secondary(false, cx)
             .text_color(cx.theme().foreground.opacity(0.85))
-            .when(mono, |el| {
-                el.font_family(cx.theme().mono_font_family.clone())
-            })
+            .when(mono, |el| el.mono(cx))
             .whitespace_normal()
     };
     let selector = key.clone();
     let tagged = move |el: AnyElement| {
         let selector = selector.clone();
-        div()
-            .w_full()
-            .min_w_0()
-            .debug_selector(move || selector.clone())
-            .child(el)
-            .into_any_element()
+        div().full_min().dbg(selector).child(el).into_any_element()
     };
     if let Shown::Whole(text) = &*shown {
         return tagged(
@@ -579,63 +503,50 @@ pub(in crate::chat) fn bounded_text(
         let on_click = ctx.toggle(entry, key.clone());
         let selector = format!("{key}-more");
         h_flex()
-            .child(div().debug_selector(move || selector.clone()).child(
-                super::components::changed_files::quiet_control(
-                    SharedString::from(format!("{key}-more")),
-                    label.into(),
-                    on_click,
-                    ctx.app(),
-                ),
-            ))
+            .child(
+                div()
+                    .dbg(selector)
+                    .child(super::components::changed_files::quiet_control(
+                        ss!("{key}-more"),
+                        label.into(),
+                        on_click,
+                        ctx.app(),
+                    )),
+            )
             .into_any_element()
     };
     if let Shown::Open(shown) = &*shown {
         let shown = shown.clone();
-        let less = control(crate::tr!("tools.show_less").into_owned(), ctx);
+        let less = control(tr_s!("tools.show_less"), ctx);
         return tagged(
-            v_flex()
-                .w_full()
-                .gap_1()
-                .child(
-                    style(div(), ctx.app())
-                        .id(SharedString::from(key.clone()))
-                        .max_h(px(OPEN_MAX_HEIGHT))
-                        .overflow_y_scroll()
-                        .child(shown)
-                        .autoscroll_target(),
-                )
-                .child(less)
-                .into_any_element(),
+            kids!(
+                v_flex().w_full().gap_1(),
+                style(div(), ctx.app())
+                    .id(SharedString::from(key.clone()))
+                    .max_h(px(OPEN_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .child(shown)
+                    .autoscroll_target(),
+                less
+            )
+            .into_any_element(),
         );
     }
     let Shown::Folded { head, hidden, tail } = &*shown else {
         unreachable!("a text is shown whole, open or folded")
     };
-    let more = control(
-        crate::tr!("tools.more_lines", count = hidden).into_owned(),
-        ctx,
-    );
+    let more = control(tr_s!("tools.more_lines", count = hidden), ctx);
     let cx = ctx.app();
     tagged(
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .child(style(div(), cx).child(head.clone()))
-            .child(more)
-            .when(!tail.is_empty(), |text| {
-                text.child(style(div(), cx).child(tail.clone()))
-            })
+        kids!(v_flex()
+            .full_min(), style(div(), cx).child(head.clone()), more, if !tail.is_empty() => style(div(), cx).child(tail.clone()))
             .into_any_element(),
     )
 }
 
-/// What a bounded text shows.
 enum Shown {
-    /// All of it: it is short.
     Whole(SharedString),
-    /// All of it, once the reader opened it.
     Open(SharedString),
-    /// Its first and last lines around a count of the rest.
     Folded {
         head: SharedString,
         hidden: usize,
@@ -660,9 +571,6 @@ impl Shown {
     }
 }
 
-/// The call's output as this client holds it — the whole one once the
-/// reader loaded it — and, while the record carried only a preview, the
-/// control that loads the rest.
 pub(in crate::chat) fn full_output<'a>(
     call: &Call<'a>,
     ctx: &mut ToolCtx<'_, '_>,
@@ -684,8 +592,6 @@ fn held_output<'a>(
     (text, control)
 }
 
-/// An output as this client holds it: the record's, or the whole one the
-/// reader loaded.
 pub(in crate::chat) enum HeldOutput<'a> {
     Record(&'a str),
     Loaded(SharedString),
@@ -702,9 +608,6 @@ impl Deref for HeldOutput<'_> {
     }
 }
 
-/// The call's output as text: the whole fetched one when the reader loaded
-/// it, JSON pretty-printed once the call is done (a half result is not
-/// JSON), danger-tinted when the call failed.
 pub(in crate::chat) fn output_section(
     call: &Call<'_>,
     limit: Bound,
@@ -714,7 +617,6 @@ pub(in crate::chat) fn output_section(
     if call.output.is_none() && matches!(text, HeldOutput::Record(_)) {
         return None;
     }
-    // A half result is not JSON.
     let done = call.status != ItemStatus::InProgress;
     let text = ctx.derived(format!("tool-output-{}-{done}", call.id()), &text, |text| {
         let pretty = done.then(|| pretty_json(text)).flatten();
@@ -730,8 +632,6 @@ pub(in crate::chat) fn output_section(
     ))
 }
 
-/// A text a call gave back, under its label: the error, danger-tinted, when
-/// it failed, else the output; `control` follows it.
 pub(in crate::chat) fn text_section(
     entry: &TimelineEntry,
     text: &str,
@@ -741,22 +641,18 @@ pub(in crate::chat) fn text_section(
     ctx: &mut ToolCtx<'_, '_>,
 ) -> AnyElement {
     let label = if failed {
-        crate::tr!("tools.error")
+        tr!("tools.error")
     } else {
-        crate::tr!("tools.output")
+        tr!("tools.output")
     };
     let body = if text.trim().is_empty() {
-        div()
-            .text_secondary(false, ctx.app())
-            .child(crate::tr!("tools.no_output").into_owned())
-            .into_any_element()
+        crate::typography::secondary(tr!("tools.no_output"), false, ctx.app()).into_any_element()
     } else {
         bounded_text(entry, "output", text, true, limit, ctx)
     };
     let cx = ctx.app();
     let body = div()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .when(failed, |body| {
             body.pl_2()
                 .border_l_2()
@@ -766,13 +662,12 @@ pub(in crate::chat) fn text_section(
         .child(body);
     window::section(
         &label,
-        v_flex().w_full().gap_1().child(body).children(control),
+        kids!(v_flex().w_full().gap_1(), body, ..control),
         cx,
     )
     .into_any_element()
 }
 
-/// `text` as indented JSON, when it is a JSON object or array.
 pub(in crate::chat) fn pretty_json(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if !trimmed.starts_with(['{', '[']) {
@@ -782,7 +677,6 @@ pub(in crate::chat) fn pretty_json(text: &str) -> Option<String> {
     serde_json::to_string_pretty(&value).ok()
 }
 
-/// Where loading a shortened output stands, as its control shows it.
 #[derive(Clone, PartialEq)]
 enum Elision {
     Preview(usize),
@@ -790,10 +684,6 @@ enum Elision {
     Failed(String),
 }
 
-/// The control under a shortened output: the offer to load the rest, then
-/// "loading", then a failure with the offer again; each cross-fades into the
-/// next. It goes with the preview once the whole output is in, which grows
-/// the body in the same frame.
 fn elided_control(
     elided: ElidedOutput,
     id: &str,
@@ -812,62 +702,52 @@ fn elided_control(
     let motion = motion.clone();
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            let control_id = SharedString::from(format!("load-output-{id}"));
+            let control_id = ss!("load-output-{id}");
             let mut on_load = on_load;
             motion.cross_fade(
                 format!("load-output-state-{id}"),
                 current.clone(),
-                CHANGE,
                 window,
                 cx,
                 move |state, _, cx| {
-                    // The control the current state offers loads; a leaving
-                    // one is inert.
                     let on_load = if *state == current {
                         on_load.take()
                     } else {
                         None
                     };
                     let note = |text: String| {
-                        div()
-                            .text_secondary(false, cx)
-                            .child(text)
-                            .into_any_element()
+                        crate::typography::secondary(text, false, cx).into_any_element()
                     };
                     let load = |on_load: Option<ClickHandler>, cx: &App| {
                         let selector = control_id.to_string();
-                        div().debug_selector(move || selector.clone()).child(
-                            super::components::changed_files::quiet_control(
+                        div()
+                            .dbg(selector)
+                            .child(super::components::changed_files::quiet_control(
                                 control_id.clone(),
-                                crate::tr!("chat.load_full_output").into_owned().into(),
+                                tr!("chat.load_full_output").into(),
                                 on_load.unwrap_or_else(|| Box::new(|_, _, _| {})),
                                 cx,
-                            ),
-                        )
+                            ))
                     };
                     let (text, offer) = match state {
                         Elision::Preview(size) => (
-                            crate::tr!(
+                            tr_s!(
                                 "chat.output_elided",
                                 size = crate::thread_export::format_size(*size as u64)
-                            )
-                            .into_owned(),
+                            ),
                             true,
                         ),
                         Elision::Loading => {
-                            return note(crate::tr!("chat.full_output_loading").into_owned());
+                            return note(tr_s!("chat.full_output_loading"));
                         }
-                        Elision::Failed(error) => (
-                            crate::tr!("chat.full_output_failed", error = error).into_owned(),
-                            true,
-                        ),
+                        Elision::Failed(error) => {
+                            (tr_s!("chat.full_output_failed", error = error), true)
+                        }
                     };
-                    h_flex()
+                    kids!(h_flex()
                         .gap_2()
-                        .items_center()
-                        .child(note(text))
-                        .when(offer, |row| row.child(load(on_load, cx)))
-                        .into_any_element()
+                        .items_center(), note(text), if offer => load(on_load, cx))
+                    .into_any_element()
                 },
             )
         })
@@ -875,12 +755,10 @@ fn elided_control(
     )
 }
 
-/// The images a call was shown, as thumbnails that open the image viewer.
 pub(in crate::chat) fn thumbnails(call: &Call<'_>, ctx: &ToolCtx<'_, '_>) -> Option<AnyElement> {
     thumbnails_titled(call, call.name.tool, ctx)
 }
 
-/// [`thumbnails`], each titled in the viewer by `title` and its place.
 pub(in crate::chat) fn thumbnails_titled(
     call: &Call<'_>,
     title: &str,
@@ -900,7 +778,7 @@ pub(in crate::chat) fn thumbnails_titled(
             (tile.key(), tile)
         })
         .collect();
-    let id = SharedString::from(format!("call-tiles-{}", call.id()));
+    let id = ss!("call-tiles-{}", call.id());
     Some(super::components::images::sampled_tile_row(
         ctx.chat.workspace_store.read(ctx.cx).image_host(),
         id,
@@ -910,8 +788,25 @@ pub(in crate::chat) fn thumbnails_titled(
     ))
 }
 
-/// Code a call ran, folded to its size until asked for, then highlighted
-/// whole as `language` in a capped scroll.
+pub(super) fn toggle_section(
+    key: String,
+    label: impl Into<SharedString>,
+    body: Option<AnyElement>,
+    on_click: ClickHandler,
+    cx: &App,
+) -> AnyElement {
+    let toggle = format!("{key}-toggle");
+    let control = h_flex().child(div().dbg(toggle.clone()).child(
+        super::components::changed_files::quiet_control(
+            SharedString::from(toggle),
+            label.into(),
+            on_click,
+            cx,
+        ),
+    ));
+    kids!(v_flex().full_min().gap_1(), control, ..body).into_any_element()
+}
+
 pub(in crate::chat) fn code_section(
     call: &Call<'_>,
     code: &str,
@@ -923,36 +818,14 @@ pub(in crate::chat) fn code_section(
     let on_click = ctx.toggle(call.entry, key.clone());
     let lines = code.lines().count().max(1);
     let label = if open {
-        crate::tr!("tools.hide_code")
+        tr!("tools.hide_code")
     } else {
-        crate::tr!("tools.code_lines", count = lines)
+        tr!("tools.code_lines", count = lines)
     };
-    let toggle = format!("{key}-toggle");
-    let control = h_flex().child(
-        div()
-            .debug_selector({
-                let toggle = toggle.clone();
-                move || toggle.clone()
-            })
-            .child(super::components::changed_files::quiet_control(
-                SharedString::from(toggle),
-                label.into_owned().into(),
-                on_click,
-                ctx.app(),
-            )),
-    );
-    let block = open.then(|| code_block(key, code, language, ctx));
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_1()
-        .child(control)
-        .children(block)
-        .into_any_element()
+    let block = open.then(|| code_block(key.clone(), code, language, ctx));
+    toggle_section(key, label.into_owned(), block, on_click, ctx.app())
 }
 
-/// `code` highlighted whole as `language` in a capped scroll. `key` names it
-/// among the timeline's elements and what it derives.
 fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
     let source = code.trim_end();
     let theme = ctx.highlight_theme();
@@ -967,9 +840,8 @@ fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>
     let theme = cx.theme();
     div()
         .id(SharedString::from(key.clone()))
-        .debug_selector(move || key.clone())
-        .w_full()
-        .min_w_0()
+        .dbg(key)
+        .full_min()
         .max_h(px(OPEN_MAX_HEIGHT))
         .overflow_y_scroll()
         .font_family(theme.mono_font_family.clone())
@@ -983,8 +855,6 @@ fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>
         .into_any_element()
 }
 
-/// The output a body read a structured view from, as the call returned
-/// it: folded until asked for, then bounded as any output is.
 pub(in crate::chat) fn raw_section(
     entry: &TimelineEntry,
     text: &str,
@@ -994,44 +864,21 @@ pub(in crate::chat) fn raw_section(
     let open = ctx.is_open(&key);
     let on_click = ctx.toggle(entry, key.clone());
     let label = if open {
-        crate::tr!("tools.hide_raw")
+        tr!("tools.hide_raw")
     } else {
-        crate::tr!("tools.show_raw")
+        tr!("tools.show_raw")
     };
-    let toggle = format!("{key}-toggle");
-    let control = h_flex().child(
-        div()
-            .debug_selector({
-                let toggle = toggle.clone();
-                move || toggle.clone()
-            })
-            .child(super::components::changed_files::quiet_control(
-                SharedString::from(toggle),
-                label.into_owned().into(),
-                on_click,
-                ctx.app(),
-            )),
-    );
     let raw = open.then(|| bounded_text(entry, "output", text, true, Bound::HEAD, ctx));
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_1()
-        .child(control)
-        .children(raw)
-        .into_any_element()
+    toggle_section(key, label.into_owned(), raw, on_click, ctx.app())
 }
 
-/// `path` as the workspace shows it.
 pub(in crate::chat) fn display_path(path: &str, cwd: &Path) -> String {
     crate::workspace_walk::relativize_to_workspace(path, cwd)
 }
 
-/// The body sections stacked with the rail's spacing.
 pub(in crate::chat) fn body(sections: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_2()
         .children(sections)
         .into_any_element()

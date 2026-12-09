@@ -1,30 +1,9 @@
-//! Move to project: pick another of the host's projects for a thread. The host
-//! moves it and restarts its provider session there with a handoff of the
-//! conversation so far.
-
-use crate::overlay::{DialogActions, OverlayExt as _};
+use crate::overlay::DialogActions;
 use crate::scroll::AutoscrollTarget as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div,
-};
-use gpui_base::v_flex;
+use crate::ui_prelude::*;
 use tcode_protocol::Command;
 
 use crate::store::WorkspaceStore;
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct MoveThreadDialog {
     store: Entity<WorkspaceStore>,
@@ -34,7 +13,6 @@ pub(crate) struct MoveThreadDialog {
     error: Option<String>,
 }
 
-/// Open the picker for `session_id`; its current project is not offered.
 pub(crate) fn open(
     store: Entity<WorkspaceStore>,
     session_id: String,
@@ -48,12 +26,9 @@ pub(crate) fn open(
         busy: false,
         error: None,
     });
-    window.open_dialog(cx, move |builder, _, cx| {
-        let content = dialog.clone();
+    window.open_sheet_dialog(cx, dialog, |builder, dialog, _, cx| {
         builder
-            .sheet()
-            .title(crate::tr!("sidebar.move_thread_title").into_owned())
-            .content(move |body, _, _| body.child(content.clone()))
+            .title(tr_s!("sidebar.move_thread_title"))
             .footer(render_footer(&dialog, cx))
     });
 }
@@ -77,24 +52,18 @@ impl MoveThreadDialog {
                 cx,
             )
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |dialog, window, cx| {
-                dialog.busy = false;
-                match result {
-                    Ok(_) => window.close_dialog(cx),
-                    Err(error) => {
-                        window.refresh();
-                        dialog.error = Some(
-                            crate::tr!("sidebar.move_thread_failed", reason = error.message)
-                                .into_owned(),
-                        );
-                        cx.notify();
-                    }
+        cx.spawn_in_then(window, task, move |dialog, result, window, cx| {
+            dialog.busy = false;
+            match result {
+                Ok(_) => window.close_dialog(cx),
+                Err(error) => {
+                    window.refresh();
+                    dialog.error =
+                        Some(tr_s!("sidebar.move_thread_failed", reason = error.message));
+                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            }
+        });
     }
 }
 
@@ -109,8 +78,6 @@ impl Render for MoveThreadDialog {
             .into_iter()
             .filter(|project| Some(&project.id) != current.as_ref())
             .collect();
-        // The empty note is one more row, so a project that comes or goes
-        // while the dialog is open folds in or out where it is.
         let projects: Vec<_> = if projects.is_empty() {
             vec![(SharedString::from("move-thread-empty"), None)]
         } else {
@@ -122,76 +89,43 @@ impl Render for MoveThreadDialog {
         let rows = crate::motion::keyed(
             "move-thread-project-rows",
             projects,
-            ROWS,
             window,
             cx,
             |_, project, window, cx| {
                 let Some(project) = project else {
-                    return div()
-                        .text_secondary(false, cx)
-                        .child(crate::tr!("sidebar.move_thread_empty"))
-                        .into_any_element();
+                    return crate::typography::secondary(
+                        tr!("sidebar.move_thread_empty"),
+                        false,
+                        cx,
+                    )
+                    .into_any_element();
                 };
                 let selected = self.selected.as_deref() == Some(project.id.as_str());
                 let id = project.id.clone();
                 let root = project.root.to_string_lossy().into_owned();
-                let fill = gpui_base::motion::transition(
-                    gpui::ElementId::from(SharedString::from(format!(
-                        "move-thread-project-fill-{}",
-                        project.id
-                    ))),
-                    if selected {
-                        cx.theme().list_active
-                    } else {
-                        cx.theme().list_active.opacity(0.)
-                    },
-                    gpui_base::motion::Transition::new(GLIDE),
-                    window,
-                    cx,
-                );
-                // Each row carries the gap above it, so the gap goes with it.
                 div()
                     .w_full()
                     .pt_0p5()
                     .child(
-                        crate::material::menu_item_frame(
-                            false,
-                            crate::material::ItemFill::Hover,
+                        crate::material::selectable_dialog_row(
+                            ss!("move-thread-project-{}", project.id).into(),
+                            ss!("move-thread-project-fill-{}", project.id).into(),
+                            format!("{}: {root}", project.name),
+                            selected,
+                            window,
                             cx,
                         )
-                        .id(SharedString::from(format!(
-                            "move-thread-project-{}",
-                            project.id
-                        )))
-                        .role(gpui::Role::ListBoxOption)
-                        .aria_label(format!("{}: {root}", project.name))
-                        .aria_selected(selected)
-                        .w_full()
-                        .cursor_pointer()
-                        .bg(fill)
                         .on_click(cx.listener(move |dialog, _, window, cx| {
                             dialog.selected = Some(id.clone());
                             dialog.error = None;
                             cx.notify();
-                            // The footer's Move button is drawn by the dialog frame.
                             window.refresh();
                         }))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_body(false, cx)
-                                        .child(crate::widgets::fade_text(project.name.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .text_secondary(false, cx)
-                                        .overflow_hidden()
-                                        .child(crate::widgets::fade_text(root)),
-                                ),
-                        ),
+                        .child(kids!(
+                            v_flex().grow_min(),
+                            crate::fade_body(project.name.clone(), false, cx),
+                            crate::fade_secondary(root, false, cx)
+                        )),
                     )
                     .into_any_element()
             },
@@ -199,7 +133,7 @@ impl Render for MoveThreadDialog {
         let list = v_flex()
             .id("move-thread-projects")
             .role(gpui::Role::ListBox)
-            .aria_label(crate::tr!("sidebar.move_thread_title").into_owned())
+            .aria_label(tr!("sidebar.move_thread_title"))
             .w_full()
             .max_h(gpui::px(320.))
             .overflow_y_scroll()
@@ -212,50 +146,36 @@ impl Render for MoveThreadDialog {
             .iter()
             .find(|meta| meta.id == self.session_id)
             .map_or_else(
-                || crate::tr!("providers.harness.unnamed").into_owned(),
+                || tr_s!("providers.harness.unnamed"),
                 |meta| crate::settings::provider_label(meta.provider).to_owned(),
             );
-        v_flex()
-            .gap_3()
-            .child(list)
-            .child(div().text_secondary(false, cx).child(crate::tr!(
-                "sidebar.move_thread_confirm",
-                provider = provider
-            )))
-            .children(
-                crate::motion::shown("move-thread-error", self.error.clone(), SHOW, window, cx)
-                    .map(|error| {
-                        error.fold(
-                            div()
-                                .text_secondary(false, cx)
-                                .text_color(cx.theme().danger)
-                                .child(error.value.clone()),
-                        )
-                    }),
-            )
+        kids!(
+            v_flex().gap_3(),
+            list,
+            crate::typography::secondary(
+                tr!("sidebar.move_thread_confirm", provider = provider),
+                false,
+                cx,
+            ),
+            ..crate::material::shown_error("move-thread-error", self.error.clone(), window, cx,)
+        )
     }
 }
 
-fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> AnyElement {
+fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> impl IntoElement {
     let ready = {
         let dialog = dialog.read(cx);
         dialog.selected.is_some() && !dialog.busy
     };
-    let submit = dialog.clone();
-    DialogActions::new()
-        .child(
-            Button::new("move-thread-cancel")
-                .label(crate::tr!("sidebar.cancel"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
-        )
-        .child(
-            Button::new("move-thread-apply")
-                .primary()
-                .disabled(!ready)
-                .label(crate::tr!("sidebar.move_thread_action"))
-                .on_click(move |_, window, cx| {
-                    submit.update(cx, |dialog, cx| dialog.submit(window, cx));
-                }),
-        )
-        .into_any_element()
+    DialogActions::cancel_primary(
+        "move-thread-cancel",
+        tr!("sidebar.cancel"),
+        Button::new("move-thread-apply")
+            .primary()
+            .disabled(!ready)
+            .label(tr!("sidebar.move_thread_action"))
+            .on_click(
+                crate::update_win_cb!(dialog => |dialog, window, cx| dialog.submit(window, cx)),
+            ),
+    )
 }

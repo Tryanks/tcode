@@ -13,9 +13,6 @@ pub(super) fn spawn(
     shared: Arc<Mutex<Shared>>,
     notifications: async_channel::Sender<PtyEvent>,
 ) -> io::Result<PtyCommandSender> {
-    // portable-pty 0.9 starts the child in the home directory when the cwd is
-    // not a directory (CommandBuilder::current_directory); fail as the Unix
-    // spawn does instead of starting elsewhere.
     if !cwd.metadata()?.is_dir() {
         return Err(io::Error::new(
             ErrorKind::NotADirectory,
@@ -102,8 +99,6 @@ pub(super) fn spawn(
                             let _ = killer.kill();
                         }
                         Ok(PtyCommand::ChildExited | PtyCommand::Shutdown) | Err(_) => {
-                            // ClosePseudoConsole can wait for a cursor-position reply
-                            // on older Windows. Keep forwarding input while it closes.
                             if let Some(master) = master.take() {
                                 scope.spawn(move || drop(master));
                             }

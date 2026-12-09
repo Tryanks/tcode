@@ -1,30 +1,13 @@
-//! Word segmentation for a double-clicked word, from the platform's own text
-//! services where it has them.
-//!
-//! Each platform's segmenter knows the words of languages written without
-//! spaces, such as Chinese, which a rule over character classes cannot
-//! find. Apple platforms use Core Foundation's tokenizer, Windows the ICU it
-//! ships, and a browser its `Intl.Segmenter`; Android's comes from its Java
-//! ICU through the host. Linux has no system segmenter that every install
-//! carries, so it bundles one.
-
 use std::rc::Rc;
 
-/// Splits text into words, runs of spaces and marks as the platform's own
-/// text does.
 pub trait WordSegmenter {
-    /// The byte offsets at which `text`'s segments begin and end, ascending,
-    /// from 0 to its length.
     fn breaks(&self, text: &str) -> Vec<usize>;
 }
 
-/// The segmentation this platform offers without a host's help, when it has
-/// one.
 pub fn system() -> Option<Rc<dyn WordSegmenter>> {
     platform::system()
 }
 
-/// The byte offset in `text` of every UTF-16 index, its length included.
 fn utf16_offsets(text: &str) -> Vec<usize> {
     let mut offsets = Vec::with_capacity(text.len() + 1);
     for (offset, character) in text.char_indices() {
@@ -36,8 +19,6 @@ fn utf16_offsets(text: &str) -> Vec<usize> {
     offsets
 }
 
-/// Byte offsets for `breaks` given as UTF-16 indices into `text`, the two
-/// ends of the text always among them.
 pub fn breaks_from_utf16(text: &str, breaks: impl IntoIterator<Item = usize>) -> Vec<usize> {
     let offsets = utf16_offsets(text);
     let mut bytes = breaks
@@ -160,8 +141,6 @@ mod platform {
     type Step = unsafe extern "C" fn(*mut c_void) -> i32;
     type Close = unsafe extern "C" fn(*mut c_void);
 
-    /// The break iterator of the ICU Windows ships since 10 1903, loaded
-    /// when first needed so a Windows without it still starts.
     #[derive(Clone, Copy)]
     struct Icu {
         open: Open,
@@ -330,7 +309,6 @@ mod tests {
 
     #[test]
     fn utf16_breaks_land_on_the_bytes_of_the_same_characters() {
-        // "中" is three bytes and one unit, "𝄞" four bytes and two units.
         assert_eq!(breaks_from_utf16("a中𝄞b", [1, 2, 4]), vec![0, 1, 4, 8, 9]);
     }
 

@@ -1,11 +1,12 @@
 use super::{
     GitHubApi, GitHubError, RequestOptions, RestRequest,
     api::Authentication,
-    graphql::{self, AliasItem, Variables},
+    graphql::{self},
     repository::Repository,
 };
 use crate::forge::Summary;
-use serde_json::{Value, json};
+use agent::JsonValueExt as _;
+use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Arc, Condvar, Mutex, mpsc},
@@ -107,21 +108,6 @@ impl PullRequests {
         keys: &[PullRequestKey],
         options: &RequestOptions,
     ) -> Result<Vec<Result<Summary, GitHubError>>, GitHubError> {
-        let items: Option<Vec<_>> = keys
-            .iter()
-            .enumerate()
-            .map(|(index, key)| {
-                let repository = Repository::from_key(key)?;
-                Some(AliasItem {
-                    key: index,
-                    variables: Variables::from([
-                        ("owner".into(), ("String!".into(), json!(repository.owner))),
-                        ("name".into(), ("String!".into(), json!(repository.name))),
-                        ("number".into(), ("Int!".into(), json!(key.number))),
-                    ]),
-                })
-            })
-            .collect();
         let host = &keys[0].host;
         let stacks = if host == "github.com" {
             " stack { number size baseRefName } stackEntry { position }"
@@ -131,21 +117,7 @@ impl PullRequests {
         let selection = format!(
             "title state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author {{ login avatarUrl }} latestReviews(first: 20) {{ nodes {{ state author {{ login }} }} }} commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}{stacks}"
         );
-        let document = graphql::aliases(
-            "query",
-            "PullRequestSummaries",
-            "s",
-            &items.ok_or(GitHubError::InvalidInput)?,
-            &Variables::new(),
-            |v| {
-                format!(
-                    "repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ {selection} }} }}",
-                    v["owner"], v["name"], v["number"]
-                )
-            },
-            |fields| fields,
-        )
-        .ok_or(GitHubError::InvalidInput)?;
+        let (document, _) = graphql::pr_aliases("PullRequestSummaries", "s", keys, |_| selection)?;
         let response: Value = self.api.graphql_partial(host, &document, options)?.json()?;
         Ok(summaries(&response, keys.len()))
     }
@@ -181,10 +153,7 @@ impl PullRequests {
     }
 }
 
-fn string(raw: &Value, field: &str) -> Option<String> {
-    raw[field].as_str().map(str::to_owned)
-}
-fn state(raw: &Value) -> Option<PullRequestState> {
+pub(super) fn state(raw: &Value) -> Option<PullRequestState> {
     if raw
         .get("mergedAt")
         .or_else(|| raw.get("merged_at"))
@@ -192,13 +161,22 @@ fn state(raw: &Value) -> Option<PullRequestState> {
     {
         return Some(PullRequestState::Merged);
     }
-    match raw["state"].as_str()?.to_ascii_lowercase().as_str() {
+    match raw.str_at("state")?.to_ascii_lowercase().as_str() {
         "open" => Some(PullRequestState::Open),
         "merged" => Some(PullRequestState::Merged),
         "closed" => Some(PullRequestState::Closed),
         _ => None,
     }
 }
+pub(super) fn mergeability(raw: Option<&str>) -> Mergeability {
+    match raw {
+        Some("MERGEABLE") => Mergeability::Clean,
+        Some("CONFLICTING") => Mergeability::Conflicting,
+        Some("UNKNOWN") => Mergeability::Pending,
+        _ => Mergeability::Unknown,
+    }
+}
+
 fn decode_summary(raw: &Value) -> Option<Summary> {
     let checks = raw["commits"]["nodes"]
         .as_array()
@@ -213,38 +191,33 @@ fn decode_summary(raw: &Value) -> Option<Summary> {
     Some(Summary {
         snapshot: PullRequestSnapshot {
             state: state(raw)?,
-            title: string(raw, "title")?,
-            head_branch: string(raw, "headRefName")?,
-            base_branch: string(raw, "baseRefName")?,
-            is_draft: raw["isDraft"].as_bool().unwrap_or(false),
-            updated_at: Some(string(raw, "updatedAt")?),
+            title: raw.str_owned("title")?,
+            head_branch: raw.str_owned("headRefName")?,
+            base_branch: raw.str_owned("baseRefName")?,
+            is_draft: raw.flag("isDraft"),
+            updated_at: Some(raw.str_owned("updatedAt")?),
             synced_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs(),
-            closed_at: string(raw, "closedAt"),
-            merged_at: string(raw, "mergedAt"),
-            author: string(&raw["author"], "login").map(|login| PullRequestAuthor {
-                login,
-                avatar_url: string(&raw["author"], "avatarUrl"),
-            }),
-            additions: raw["additions"].as_u64(),
-            deletions: raw["deletions"].as_u64(),
-            changed_files: raw["changedFiles"].as_u64(),
+            closed_at: raw.str_owned("closedAt"),
+            merged_at: raw.str_owned("mergedAt"),
+            author: raw["author"]
+                .str_owned("login")
+                .map(|login| PullRequestAuthor {
+                    login,
+                    avatar_url: raw["author"].str_owned("avatarUrl"),
+                }),
+            additions: raw.u64_at("additions"),
+            deletions: raw.u64_at("deletions"),
+            changed_files: raw.u64_at("changedFiles"),
             review_decision: review_decision(raw),
             checks_state: checks,
-            mergeability: match raw["mergeable"].as_str() {
-                Some("MERGEABLE") => Mergeability::Clean,
-                Some("CONFLICTING") => Mergeability::Conflicting,
-                // GitHub's word for a computation it has not finished.
-                Some("UNKNOWN") => Mergeability::Pending,
-                _ => Mergeability::Unknown,
-            },
+            mergeability: mergeability(raw.str_at("mergeable")),
         },
-        stack_number: raw.get("stack").map(|stack| stack["number"].as_u64()),
+        stack_number: raw.get("stack").map(|stack| stack.u64_at("number")),
     })
 }
-/// Each of `count` summaries a batched answer holds, alias `s{index}` for the index-th.
 fn summaries(response: &Value, count: usize) -> Vec<Result<Summary, GitHubError>> {
     graphql::aliased(response, "s", count)
         .into_iter()
@@ -253,17 +226,18 @@ fn summaries(response: &Value, count: usize) -> Vec<Result<Summary, GitHubError>
 }
 
 pub(super) fn decode_stack(raw: &Value, repository: &Repository) -> Option<PullRequestStack> {
-    let number = raw["number"].as_u64()?;
-    let id = raw["id"].as_u64()?.to_string();
-    let base = string(&raw["base"], "ref")?;
-    let layers: Option<Vec<_>> = raw["pull_requests"]
-        .as_array()?
+    let number = raw.u64_at("number")?;
+    let id = raw.u64_at("id")?.to_string();
+    let base = raw["base"].str_owned("ref")?;
+    let layers: Option<Vec<_>> = raw
+        .array_at("pull_requests")?
         .iter()
         .map(|row| {
+            let num = row.u64_at("number")?;
             Some(PullRequestStackLayer {
-                url: repository.url(row["number"].as_u64()?),
-                number: row["number"].as_u64()?,
-                head_branch: string(&row["head"], "ref")?,
+                url: repository.url(num),
+                number: num,
+                head_branch: row["head"].str_owned("ref")?,
                 state: state(row)?,
             })
         })
@@ -276,8 +250,6 @@ pub(super) fn decode_stack(raw: &Value, repository: &Repository) -> Option<PullR
     })
 }
 
-/// GitHub's own decision; only where it gives none, as on a repository that requires no review,
-/// what the latest reviews say.
 fn review_decision(raw: &Value) -> Option<ReviewDecision> {
     match raw["reviewDecision"].as_str() {
         Some("APPROVED") => return Some(ReviewDecision::Approved),
@@ -298,45 +270,25 @@ fn review_decision(raw: &Value) -> Option<ReviewDecision> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    /// A `PullRequest` node as GitHub's GraphQL API returns it for the summary selection. Shape:
-    /// the `PullRequest` object and the `PullRequestState`, `MergeableState`,
-    /// `PullRequestReviewDecision` and `StatusState` enums of GitHub's GraphQL reference
-    /// (docs.github.com/en/graphql/reference/pulls and /commits). Content is invented.
     fn node() -> Value {
         json!({
             "title": "Teach the parser tabs",
-            "state": "OPEN",
-            "isDraft": false,
-            "mergeable": "UNKNOWN",
-            "reviewDecision": "REVIEW_REQUIRED",
-            "additions": 12,
-            "deletions": 3,
-            "changedFiles": 2,
-            "updatedAt": "2026-01-02T03:04:05Z",
-            "mergedAt": null,
-            "closedAt": null,
-            "headRefName": "tabs",
-            "baseRefName": "main",
+            "state": "OPEN", "isDraft": false, "mergeable": "UNKNOWN", "reviewDecision": "REVIEW_REQUIRED",
+            "additions": 12, "deletions": 3, "changedFiles": 2,
+            "updatedAt": "2026-01-02T03:04:05Z", "mergedAt": null, "closedAt": null,
+            "headRefName": "tabs", "baseRefName": "main",
             "author": { "login": "octo-writer", "avatarUrl": "https://avatars.example.test/u/1" },
             "latestReviews": { "nodes": [] },
             "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "EXPECTED" } } }] }
         })
     }
 
-    /// A batched answer in which some aliases failed. Shape: the GraphQL specification's
-    /// response, `data` beside `errors` whose `path` names the failed field (spec.graphql.org,
-    /// "Response", "Errors"), and GitHub's `type` on each error, `NOT_FOUND` for a repository
-    /// the credential cannot see; each alias is the `repository` field the summary document
-    /// asks for. Content is invented.
     #[test]
     fn a_batch_answers_each_pull_request_by_its_own_alias() {
         let response = json!({
-            "data": {
-                "s0": { "pullRequest": node() },
-                "s1": null,
-                "s2": { "pullRequest": null },
-            },
+            "data": { "s0": { "pullRequest": node() }, "s1": null, "s2": { "pullRequest": null } },
             "errors": [
                 { "type": "NOT_FOUND", "path": ["s1"],
                   "message": "Could not resolve to a Repository with the name 'example-org/gone'." },
@@ -346,9 +298,7 @@ mod tests {
         });
         let read = summaries(&response, 3);
         assert_eq!(
-            read[0]
-                .as_ref()
-                .map(|summary| summary.snapshot.title.as_str()),
+            read[0].as_ref().map(|s| s.snapshot.title.as_str()),
             Ok("Teach the parser tabs")
         );
         assert_eq!(read[1].as_ref().err(), Some(&GitHubError::NotFound));
@@ -356,7 +306,7 @@ mod tests {
             read[2].as_ref().err(),
             Some(&GitHubError::Response {
                 status: 200,
-                messages: vec!["Resource not accessible by integration".into()],
+                messages: vec!["Resource not accessible by integration".into()]
             })
         );
     }
@@ -364,43 +314,45 @@ mod tests {
     #[test]
     fn a_summary_is_what_github_answered_for_the_pull_request_asked_about() {
         let summary = decode_summary(&node()).expect("GitHub answered with a pull request");
-        let snapshot = summary.snapshot;
-        assert_eq!(snapshot.state, PullRequestState::Open);
-        assert_eq!(snapshot.title, "Teach the parser tabs");
-        assert_eq!(
-            (snapshot.head_branch.as_str(), snapshot.base_branch.as_str()),
-            ("tabs", "main")
-        );
-        assert_eq!(snapshot.mergeability, Mergeability::Pending);
-        assert_eq!(snapshot.checks_state, Some(ChecksState::Pending));
+        let s = summary.snapshot;
         assert_eq!(
             (
-                snapshot.additions,
-                snapshot.deletions,
-                snapshot.changed_files
+                s.state,
+                s.title.as_str(),
+                s.head_branch.as_str(),
+                s.base_branch.as_str()
             ),
+            (
+                PullRequestState::Open,
+                "Teach the parser tabs",
+                "tabs",
+                "main"
+            )
+        );
+        assert_eq!(
+            (s.mergeability, s.checks_state),
+            (Mergeability::Pending, Some(ChecksState::Pending))
+        );
+        assert_eq!(
+            (s.additions, s.deletions, s.changed_files),
             (Some(12), Some(3), Some(2))
         );
         assert_eq!(
-            snapshot.author.map(|author| author.login).as_deref(),
-            Some("octo-writer")
+            (s.author.map(|a| a.login).as_deref(), summary.stack_number),
+            (Some("octo-writer"), None)
         );
-        // Read without the stack fields, the node names no stack.
-        assert_eq!(summary.stack_number, None);
     }
 
-    /// `reviewDecision` is the pull request's status "with respect to code review"; an
-    /// approval from someone whose review does not count leaves it `REVIEW_REQUIRED`.
     #[test]
     fn githubs_review_decision_stands_over_the_latest_reviews() {
         let decision = |decision: Value, reviews: &[&str]| {
-            let mut node = node();
-            node["reviewDecision"] = decision;
-            node["latestReviews"]["nodes"] = reviews
+            let mut n = node();
+            n["reviewDecision"] = decision;
+            n["latestReviews"]["nodes"] = reviews
                 .iter()
-                .map(|state| json!({ "state": state, "author": { "login": "octo-reviewer" } }))
+                .map(|s| json!({ "state": s, "author": { "login": "octo-reviewer" } }))
                 .collect();
-            decode_summary(&node).unwrap().snapshot.review_decision
+            decode_summary(&n).unwrap().snapshot.review_decision
         };
         assert_eq!(
             decision(json!("REVIEW_REQUIRED"), &["APPROVED"]),
@@ -410,7 +362,6 @@ mod tests {
             decision(json!("APPROVED"), &["COMMENTED"]),
             Some(ReviewDecision::Approved)
         );
-        // A repository that requires no review gets no decision from GitHub.
         assert_eq!(
             decision(Value::Null, &["APPROVED", "COMMENTED"]),
             Some(ReviewDecision::Approved)
@@ -418,9 +369,6 @@ mod tests {
         assert_eq!(decision(Value::Null, &[]), None);
     }
 
-    /// A stack as GitHub's REST API "Get a stack" returns it. Shape: the stack schema of
-    /// docs.github.com/en/rest/pulls/stacks (`id` an integer, `base.ref`, each pull request's
-    /// `number`, `state` open or closed, `merged_at`, `head.ref`). Content is invented.
     #[test]
     fn a_rest_stack_reads_its_layers_bottom_first() {
         let repository = Repository {
@@ -429,30 +377,28 @@ mod tests {
             name: "tool".into(),
         };
         let stack = json!({
-            "id": 4021,
-            "number": 3,
-            "node_id": "PRS_invented",
-            "url": "https://api.github.com/repos/example-org/tool/stacks/3",
-            "base": { "ref": "main" },
-            "open": true,
-            "created_at": "2026-01-02T03:04:05Z",
+            "id": 4021, "number": 3, "node_id": "PRS_invented",
+            "url": "https://api.github.com/repos/example-org/tool/stacks/3", "base": { "ref": "main" },
+            "open": true, "created_at": "2026-01-02T03:04:05Z",
             "pull_requests": [
-                { "number": 11, "state": "closed", "draft": false,
-                  "merged_at": "2026-01-03T00:00:00Z",
+                { "number": 11, "state": "closed", "draft": false, "merged_at": "2026-01-03T00:00:00Z",
                   "head": { "ref": "parser-1", "sha": "1111111111111111111111111111111111111111" } },
                 { "number": 12, "state": "open", "draft": true, "merged_at": null,
                   "head": { "ref": "parser-2", "sha": "2222222222222222222222222222222222222222" } }
             ]
         });
         let stack = decode_stack(&stack, &repository).expect("a documented stack");
-        assert_eq!((stack.id.as_str(), stack.number), ("4021", 3));
-        assert_eq!(stack.base, "main");
         assert_eq!(
-            stack
-                .layers
-                .iter()
-                .map(|layer| (layer.number, layer.head_branch.as_str(), layer.state))
-                .collect::<Vec<_>>(),
+            (stack.id.as_str(), stack.number, stack.base.as_str()),
+            ("4021", 3, "main")
+        );
+        let layers: Vec<_> = stack
+            .layers
+            .iter()
+            .map(|l| (l.number, l.head_branch.as_str(), l.state))
+            .collect();
+        assert_eq!(
+            layers,
             [
                 (11, "parser-1", PullRequestState::Merged),
                 (12, "parser-2", PullRequestState::Open)

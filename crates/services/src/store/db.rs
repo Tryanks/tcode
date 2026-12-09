@@ -1,10 +1,3 @@
-//! The Turso database file behind [`super::SessionStore`]: opening it, the
-//! single writer connection, reader connections, and the checkpoint that
-//! leaves the main file self-contained.
-//!
-//! Turso's API is async but drives its own I/O, so every call is run to
-//! completion with `block_on` on the calling (blocking) thread.
-
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -15,15 +8,8 @@ use std::sync::{
 use futures_lite::future::block_on;
 use turso::{Builder, Connection, Database, Row, Value};
 
-/// `PRAGMA user_version` of a completed store. A staged database keeps 0
-/// until its last write, so a file at the final name with 0 was never
-/// finished, and a larger value was written by a newer Tcode. A build that
-/// knows only [`V1_VERSION`] refuses this one, so it never shows a store
-/// whose threads are still moving out of the file it knew.
 pub(super) const SCHEMA_VERSION: i64 = 3;
 
-/// Every thread's log in one table keyed by `thread << 32 | position`, so a
-/// log is one contiguous range of the rowid tree.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE projects (id TEXT PRIMARY KEY, body BLOB NOT NULL);
 CREATE TABLE sessions (id TEXT PRIMARY KEY, body BLOB NOT NULL);
@@ -42,8 +28,6 @@ CREATE TABLE event_refs (key INTEGER PRIMARY KEY, hashes BLOB NOT NULL);
 CREATE TABLE codec_dicts (id INTEGER PRIMARY KEY, dict BLOB NOT NULL);
 ";
 
-/// The version and schema of the store before [`SCHEMA_VERSION`]: an
-/// older build's `tcode.db`, and what the JSONL migration still produces.
 pub(super) const V1_VERSION: i64 = 1;
 
 pub(super) const V1_SCHEMA: &str = "
@@ -57,8 +41,6 @@ CREATE TABLE events (
 );
 ";
 
-/// A failure after which the connection or database can no longer be
-/// trusted; the store stops serving every handle once it sees one.
 #[derive(Debug)]
 pub(super) struct Broken(pub(super) String);
 
@@ -79,18 +61,11 @@ pub(super) struct Db {
     cancelled: AtomicBool,
     pinned: Mutex<Vec<Weak<Mutex<Option<Connection>>>>>,
     database: Database,
-    /// Every write goes through this one connection, one transaction at a
-    /// time. Turso's `busy_timeout` spins the CPU, so a second writer is never
-    /// allowed to contend instead.
     writer: Mutex<Connection>,
-    /// Idle reader connections. Readers see the last committed snapshot and
-    /// never wait for the writer.
     readers: Mutex<Vec<Connection>>,
 }
 
 impl Db {
-    /// Open an existing database file, or create an empty one with `schema`
-    /// (only ever on a staging path).
     pub(super) fn open(path: &Path, schema: Option<&str>) -> io::Result<Self> {
         if schema.is_none() && !path.is_file() {
             return Err(io::Error::new(
@@ -163,9 +138,6 @@ impl Db {
             .map_err(|_| io::Error::other(Broken("the store writer panicked".into())))
     }
 
-    /// Run `body` in one IMMEDIATE transaction on the writer connection and
-    /// commit it. Any failure rolls back explicitly; a connection whose
-    /// rollback cannot be confirmed is reported [`Broken`] and never reused.
     pub(super) fn write<R>(
         &self,
         body: impl FnOnce(&Self, &Connection) -> io::Result<R>,
@@ -204,8 +176,6 @@ impl Db {
         Ok(())
     }
 
-    /// Run `body` on an idle reader connection. A connection that saw an
-    /// error is dropped rather than returned to the pool.
     pub(super) fn read<R>(
         &self,
         body: impl FnOnce(&Self, &Connection) -> io::Result<R>,
@@ -231,8 +201,6 @@ impl Db {
         result
     }
 
-    /// Execute one statement to completion; its statement is finished before
-    /// this returns, so the next statement never meets an active one.
     pub(super) fn execute(
         &self,
         connection: &Connection,
@@ -240,16 +208,12 @@ impl Db {
         params: impl turso::IntoParams,
     ) -> io::Result<u64> {
         block_on(async {
-            // Cached: migration and batches run the same few statements for
-            // every line.
             let mut statement = connection.prepare_cached(sql).await?;
             statement.execute(params).await
         })
         .map_err(|error| sql_error(&self.path, sql, error))
     }
 
-    /// Run a query and hand every row to `each`, draining the statement so it
-    /// is finished before this returns.
     pub(super) fn query(
         &self,
         connection: &Connection,
@@ -260,8 +224,6 @@ impl Db {
         self.query_while(connection, sql, params, |row| each(row).map(|()| true))
     }
 
-    /// Stop a read when its consumer has enough rows. Reset even on an early
-    /// stop so a pooled connection never keeps the statement's read snapshot.
     pub(super) fn query_while(
         &self,
         connection: &Connection,
@@ -305,31 +267,47 @@ impl Db {
         })
     }
 
-    fn query_integer(&self, connection: &Connection, sql: &str) -> io::Result<Option<i64>> {
-        let mut value = None;
-        self.query(connection, sql, (), |row| {
-            value = Some(integer(row, 0)?);
+    pub(super) fn query_one<T>(
+        &self,
+        connection: &Connection,
+        sql: &str,
+        params: impl turso::IntoParams,
+        mut map: impl FnMut(&Row) -> io::Result<T>,
+    ) -> io::Result<Option<T>> {
+        let mut out = None;
+        self.query(connection, sql, params, |row| {
+            out = Some(map(row)?);
             Ok(())
         })?;
-        Ok(value)
+        Ok(out)
+    }
+
+    pub(super) fn query_vec<T>(
+        &self,
+        connection: &Connection,
+        sql: &str,
+        params: impl turso::IntoParams,
+        mut map: impl FnMut(&Row) -> io::Result<T>,
+    ) -> io::Result<Vec<T>> {
+        let mut out = Vec::new();
+        self.query(connection, sql, params, |row| {
+            out.push(map(row)?);
+            Ok(())
+        })?;
+        Ok(out)
     }
 
     pub(super) fn user_version(&self) -> io::Result<i64> {
         let writer = self.writer()?;
         Ok(self
-            .query_integer(&writer, "PRAGMA user_version")?
+            .query_one(&writer, "PRAGMA user_version", (), |row| integer(row, 0))?
             .unwrap_or(0))
     }
 
-    /// Copy every committed frame into the main file and truncate the WAL,
-    /// failing when Turso reports the checkpoint incomplete: after this the
-    /// main file alone is the database.
     pub(super) fn checkpoint(&self) -> io::Result<()> {
         let writer = self.writer()?;
-        let mut busy = None;
-        self.query(&writer, "PRAGMA wal_checkpoint(TRUNCATE)", (), |row| {
-            busy = Some(integer(row, 0)?);
-            Ok(())
+        let busy = self.query_one(&writer, "PRAGMA wal_checkpoint(TRUNCATE)", (), |row| {
+            integer(row, 0)
         })?;
         if busy != Some(0) {
             return Err(io::Error::new(
@@ -350,46 +328,53 @@ pub(super) fn wal_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+pub(super) trait FromSql: Sized {
+    const KIND: &'static str;
+    fn extract(value: Value) -> Result<Self, Value>;
+}
+
+macro_rules! from_sql {
+    ($($ty:ty => $pat:ident : $kind:literal),* $(,)?) => {$(
+        impl FromSql for $ty {
+            const KIND: &'static str = $kind;
+            fn extract(value: Value) -> Result<Self, Value> {
+                match value {
+                    Value::$pat(v) => Ok(v),
+                    other => Err(other),
+                }
+            }
+        }
+    )*};
+}
+
+from_sql!(
+    i64 => Integer: "an integer",
+    Vec<u8> => Blob: "a blob",
+    String => Text: "a text",
+);
+
+pub(super) fn col<T: FromSql>(row: &Row, index: usize) -> io::Result<T> {
+    let value = row
+        .get_value(index)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    T::extract(value).map_err(|other| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("expected {} column, found {other:?}", T::KIND),
+        )
+    })
+}
+
 pub(super) fn integer(row: &Row, index: usize) -> io::Result<i64> {
-    match row.get_value(index) {
-        Ok(Value::Integer(value)) => Ok(value),
-        Ok(other) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("expected an integer column, found {other:?}"),
-        )),
-        Err(error) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            error.to_string(),
-        )),
-    }
+    col(row, index)
 }
 
 pub(super) fn blob(row: &Row, index: usize) -> io::Result<Vec<u8>> {
-    match row.get_value(index) {
-        Ok(Value::Blob(bytes)) => Ok(bytes),
-        Ok(other) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("expected a blob column, found {other:?}"),
-        )),
-        Err(error) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            error.to_string(),
-        )),
-    }
+    col(row, index)
 }
 
 pub(super) fn text(row: &Row, index: usize) -> io::Result<String> {
-    match row.get_value(index) {
-        Ok(Value::Text(text)) => Ok(text),
-        Ok(other) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("expected a text column, found {other:?}"),
-        )),
-        Err(error) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            error.to_string(),
-        )),
-    }
+    col(row, index)
 }
 
 fn open_error(path: &Path, error: turso::Error) -> io::Error {

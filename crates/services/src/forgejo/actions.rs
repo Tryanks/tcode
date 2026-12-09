@@ -1,11 +1,13 @@
-//! Writes to a Forgejo or Gitea pull request. Each is sent once; an answer that cannot say
-//! whether the server applied it is uncertain, never retried.
-
 use super::{
     api::{Request, Response},
     reads::{MAX_PAGES, PULL_REQUEST, Pull, reaction_name, text},
 };
-use crate::forge::{ForgeError, ForgeErrorKind, Step, answered, in_order};
+use crate::forge::{
+    ForgeError, ForgeErrorKind, Step, answered, in_order,
+    rest::{
+        check_edit_comment, check_non_empty, parse_u64_id, require_non_blank, run_action, step_one,
+    },
+};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -30,18 +32,10 @@ impl Pull<'_> {
         )
     }
 
-    /// The pull request at `head`, or the head it moved to.
     fn at_head(&self, head: &str) -> Result<Value, Rejection> {
-        let pr = self.pull().map_err(ForgeError::rejection)?;
-        let current = text(&pr["head"], "sha").ok_or(Rejection::Failed)?;
-        if current != head {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(pr)
+        crate::forge::rest::check_head_with(self.pull(), |pr| text(&pr["head"], "sha"), head)
     }
 
-    /// An issue comment id that belongs to this pull request: an id names any comment in the
-    /// repository, whichever pull request the request names.
     fn own_comment(&self, id: &str) -> Result<u64, Rejection> {
         let id: u64 = id.parse().map_err(|_| Rejection::Invalid)?;
         let comment = self
@@ -63,7 +57,6 @@ impl Pull<'_> {
         }
     }
 
-    /// A review comment id among this pull request's line comments.
     fn own_line_comment(&self, id: &str) -> Result<u64, Rejection> {
         let id: u64 = id.parse().map_err(|_| Rejection::Invalid)?;
         let (reviews, _) = self
@@ -104,7 +97,6 @@ impl Pull<'_> {
             PullRequestMergeMethod::Squash => "squash",
             PullRequestMergeMethod::Rebase => "rebase",
         };
-        // Gitea's merge body names the style `do`, Forgejo's `Do`.
         let field = if self.api.server(self.authority()).gitea {
             "do"
         } else {
@@ -134,18 +126,12 @@ impl Pull<'_> {
     }
 }
 
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
-}
-
 pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
     let number = pull.key.number;
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(pull.write(
                     "POST",
                     &format!("issues/{number}/comments"),
@@ -154,10 +140,8 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
-                let id: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
+                require_non_blank(body)?;
+                let id = parse_u64_id(thread_id)?;
                 answered(pull.write(
                     "POST",
                     &format!("pulls/{number}/comments/{id}/replies"),
@@ -199,12 +183,7 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::EditComment { comment_id, body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
-                if comment_id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
+                check_edit_comment(comment_id, PULL_REQUEST, body)?;
                 let id = pull.own_comment(comment_id)?;
                 answered(pull.write(
                     "PATCH",
@@ -214,19 +193,7 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::Edit { title, body } => {
-                let mut fields = serde_json::Map::new();
-                if let Some(title) = title {
-                    if blank(title) {
-                        return Err(Rejection::Invalid);
-                    }
-                    fields.insert("title".into(), json!(title));
-                }
-                if let Some(body) = body {
-                    fields.insert("body".into(), json!(body));
-                }
-                if fields.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                let fields = crate::forge::rest::edit_body(title, body, "body")?;
                 answered(pull.write(
                     "PATCH",
                     &format!("pulls/{number}"),
@@ -236,15 +203,10 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
             }
             PullRequestAction::SetLabels { add, remove } => {
                 let ids = |labels: &[String]| -> Result<Vec<u64>, Rejection> {
-                    labels
-                        .iter()
-                        .map(|id| id.parse().map_err(|_| Rejection::Invalid))
-                        .collect()
+                    labels.iter().map(|id| parse_u64_id(id)).collect()
                 };
                 let (added, removed) = (ids(add)?, ids(remove)?);
-                if added.is_empty() && removed.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(&added, &removed)?;
                 let mut steps: Vec<Step> = Vec::new();
                 if !added.is_empty() {
                     steps.push((
@@ -260,29 +222,21 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
                     ));
                 }
                 for (id, name) in removed.into_iter().zip(remove) {
-                    steps.push((
-                        vec![name.clone()],
-                        Box::new(move || {
-                            answered(pull.write(
-                                "DELETE",
-                                &format!("issues/{number}/labels/{id}"),
-                                None,
-                                "RemoveLabel",
-                            ))
-                        }),
-                    ));
+                    steps.push(step_one(name, move || {
+                        answered(pull.write(
+                            "DELETE",
+                            &format!("issues/{number}/labels/{id}"),
+                            None,
+                            "RemoveLabel",
+                        ))
+                    }));
                 }
                 in_order(steps)
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 let logins = |reviewers: &[tcode_protocol::PullRequestReviewer]| -> Vec<String> {
-                    reviewers
-                        .iter()
-                        .map(|reviewer| reviewer.id.clone())
-                        .collect()
+                    reviewers.iter().map(|r| r.id.clone()).collect()
                 };
                 let mut steps: Vec<Step> = Vec::new();
                 for (method, reviewers, operation) in [
@@ -322,8 +276,6 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
             PullRequestAction::UpdateBranch { head, rebase } => {
                 pull.update_branch(head, *rebase)?
             }
-            // Auto-merge and a cleaned message are not capabilities here, so the dispatcher sends
-            // neither.
             PullRequestAction::Merge { head, method, .. } => pull.merge(head, *method)?,
             PullRequestAction::SubmitReview { .. }
             | PullRequestAction::DisableAutoMerge
@@ -333,12 +285,9 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
-/// One review request carries the verdict, the body and every line comment, so a review is
-/// never left half sent.
 pub(super) fn submit_review(
     pull: &Pull<'_>,
     verdict: PullRequestReviewVerdict,
@@ -346,9 +295,6 @@ pub(super) fn submit_review(
     body: &str,
     comments: &[PullRequestReviewDraftComment],
 ) -> Outcome {
-    if verdict == PullRequestReviewVerdict::Comment && blank(body) && comments.is_empty() {
-        return Outcome::Rejected(Rejection::Invalid);
-    }
     if let Err(rejection) = pull.at_head(head) {
         return Outcome::Rejected(rejection);
     }

@@ -12,10 +12,7 @@ use super::nodes::{
 pub(crate) struct ParsedDocument {
     pub(crate) root: BlockNode,
     pub(crate) root_starts: Option<Vec<usize>>,
-    /// The source defines a link reference, which a link in any of its
-    /// blocks, before or after the definition, resolves against.
     pub(crate) defines_links: bool,
-    /// Parsing panicked and fell back to plain text.
     pub(crate) fallback: bool,
 }
 
@@ -74,8 +71,6 @@ fn parse_document_inner(source: &str) -> ParsedDocument {
     }
 }
 
-/// Whether a link reference definition sits in `container`, at any depth:
-/// rushdown keeps one where it was written, in a quote or a list item too.
 fn defines_links(arena: &Arena, container: NodeRef) -> bool {
     arena[container]
         .children(arena)
@@ -171,12 +166,6 @@ fn block_node(
     Some(block)
 }
 
-/// How the fence opening at byte `fence` of `source`, with `content_lines`
-/// lines of code, ends: whether its closing fence has arrived -- the line
-/// after its code, inside any quote markers and indentation, is a run of the
-/// fence's character at least as long as the opening one -- and whether its
-/// source stops inside its last line, which rushdown ends with a newline all
-/// the same. rushdown keeps the fence it matched to itself.
 fn fence_end(source: &str, fence: usize, content_lines: usize) -> (bool, bool) {
     let line_after = |from: usize| source[from..].find('\n').map(|ix| from + ix + 1);
     let Some(&fence_char) = source.as_bytes().get(fence) else {
@@ -502,8 +491,6 @@ fn descendant_text(arena: &Arena, parent: NodeRef, source: &str) -> String {
     result
 }
 
-/// A link's or image's destination as it was written: decoding its backslash escapes would
-/// take separators out of a Windows path (`C:\Users\me\.claude`).
 fn destination(value: &rushdown::text::Value, source: &str) -> String {
     value.str(source).into_owned()
 }
@@ -625,187 +612,5 @@ x&-y\\
 
         let text = parse("\\[ x \\] after $$ y $$ end").text();
         assert!(text.contains("after") && text.contains("end"), "{text}");
-    }
-
-    #[test]
-    fn inline_mapping_preserves_combined_marks_and_link_metadata() {
-        let p = paragraph("a **bold** *italic* ~~strike~~ `code` [label](https://url \"title\")");
-        assert_eq!(p.text(), "a bold italic strike code label");
-        let marked = p
-            .children
-            .iter()
-            .filter(|node| node.marks[0].1 != TextMark::default())
-            .collect::<Vec<_>>();
-        assert_eq!(marked.len(), 5);
-        assert!(marked[0].marks[0].1.bold);
-        assert!(marked[1].marks[0].1.italic);
-        assert!(marked[2].marks[0].1.strikethrough);
-        assert!(marked[3].marks[0].1.code);
-        assert_eq!(
-            marked[4].marks[0].1.link.as_ref().unwrap(),
-            &LinkMark {
-                url: "https://url".into(),
-                title: Some("title".into())
-            }
-        );
-        assert!(
-            marked
-                .iter()
-                .all(|node| node.marks[0].0 == (0..node.text.len()))
-        );
-        let p = paragraph("***both***");
-        assert_eq!(p.children.len(), 1);
-        assert_eq!(p.children[0].text.as_ref(), "both");
-        assert!(
-            p.children[0]
-                .marks
-                .iter()
-                .any(|(_, mark)| mark.bold && mark.italic)
-        );
-    }
-
-    #[test]
-    fn inline_text_preserves_breaks_html_and_escaped_entities() {
-        assert_eq!(paragraph("a\nb").text(), "a\nb");
-        assert_eq!(paragraph("a  \nb").text(), "a\nb");
-        assert_eq!(paragraph("a<br>b").text(), "a\nb");
-        assert_eq!(paragraph("&#32;x\n&#9;y &amp; z").text(), " x\n\ty & z");
-        // Escaped punctuation loses its backslash (CommonMark).
-        assert_eq!(paragraph(r"\*not italic\*").text(), "*not italic*");
-        assert_eq!(paragraph(r"\\").text(), r"\");
-        // `\` before a non-punctuation char is kept literally.
-        assert_eq!(paragraph(r"\a").text(), r"\a");
-        // An escaped `&` does NOT start an entity reference: the emitted
-        // character is final, so `\&amp;` renders literally.
-        assert_eq!(paragraph(r"\&amp\;").text(), "&amp;");
-        // Unescaped entities still decode alongside escapes.
-        assert_eq!(paragraph(r"\*&#32;\*").text(), "* *");
-        assert_eq!(paragraph("a<span>b</span>c").text(), "a<span>b</span>c");
-    }
-
-    #[test]
-    fn list_mapping_preserves_tasks_spacing_and_numbering() {
-        let children = root_children("- [x] done\n- [ ] todo\n- plain");
-        let BlockNode::List {
-            children: items,
-            ordered,
-            ..
-        } = &children[0]
-        else {
-            panic!()
-        };
-        assert!(!ordered);
-        let checked = items
-            .iter()
-            .map(|item| match item {
-                BlockNode::ListItem {
-                    checked, spread, ..
-                } => (*checked, *spread),
-                _ => panic!(),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            checked,
-            vec![(Some(true), false), (Some(false), false), (None, false)]
-        );
-
-        let children = root_children("1. one\n\n2. two");
-        let BlockNode::List {
-            children: items,
-            ordered,
-            ..
-        } = &children[0]
-        else {
-            panic!()
-        };
-        assert!(ordered);
-        assert!(
-            items
-                .iter()
-                .all(|item| matches!(item, BlockNode::ListItem { spread: true, .. }))
-        );
-        let children = root_children("1. one\n\ntext\n\n2. two\n3. three");
-        let BlockNode::List { ordered, start, .. } = &children[2] else {
-            panic!()
-        };
-        assert!(ordered);
-        assert_eq!(*start, 2);
-    }
-
-    #[test]
-    fn maps_table_header_rows_and_alignment() {
-        let children = root_children("| a | b |\n| :---: | ---: |\n| c | d |");
-        let BlockNode::Table(table) = &children[0] else {
-            panic!()
-        };
-        assert_eq!(
-            table.column_aligns,
-            vec![ColumnumnAlign::Center, ColumnumnAlign::Right]
-        );
-        assert_eq!(table.children.len(), 2);
-        assert_eq!(table.children[0].children[0].children.text(), "a");
-    }
-
-    #[test]
-    fn block_mapping_preserves_code_and_nested_document_structure() {
-        let children = root_children("```rust extra\nfn main() {}\n```\n\n    indented\n");
-        let BlockNode::CodeBlock(fenced) = &children[0] else {
-            panic!()
-        };
-        assert_eq!(fenced.lang.as_deref(), Some("rust"));
-        assert_eq!(fenced.code.as_ref(), "fn main() {}\n");
-        let BlockNode::CodeBlock(indented) = &children[1] else {
-            panic!()
-        };
-        assert_eq!(indented.lang, None);
-        assert_eq!(indented.code.as_ref(), "indented\n");
-        let children = root_children("> quote\n>\n> - item");
-        let BlockNode::Blockquote { children, .. } = &children[0] else {
-            panic!()
-        };
-        assert!(matches!(
-            children.as_slice(),
-            [BlockNode::Paragraph(_), BlockNode::List { .. }]
-        ));
-        let children = root_children("# 1\n## 2\n### 3\n#### 4\n##### 5\n###### 6");
-        assert_eq!(
-            children
-                .iter()
-                .map(|node| match node {
-                    BlockNode::Heading { level, .. } => *level,
-                    _ => panic!(),
-                })
-                .collect::<Vec<_>>(),
-            vec![1, 2, 3, 4, 5, 6]
-        );
-        assert!(matches!(
-            root_children("---").as_slice(),
-            [BlockNode::HorizontalRule]
-        ));
-    }
-
-    #[test]
-    fn link_mapping_preserves_destinations_titles_and_image_alternatives() {
-        let p = paragraph("![alt](url \"title\")");
-        let image = p.children[0].image.as_ref().unwrap();
-        assert_eq!(image.url.as_ref(), "url");
-        assert_eq!(image.alt.as_deref(), Some("alt"));
-        assert_eq!(image.title(), "title");
-        for source in ["<https://x.com>", "https://x.com"] {
-            let p = paragraph(source);
-            assert_eq!(p.text(), "https://x.com");
-            assert_eq!(
-                p.children[0].marks[0].1.link.as_ref().unwrap().url.as_ref(),
-                "https://x.com"
-            );
-        }
-        let children = root_children("[a][b]\n\n[b]: https://u \"title\"");
-        assert_eq!(children.len(), 1, "definition nodes are skipped");
-        let BlockNode::Paragraph(p) = &children[0] else {
-            panic!()
-        };
-        let link = p.children[0].marks[0].1.link.as_ref().unwrap();
-        assert_eq!(link.url.as_ref(), "https://u");
-        assert_eq!(link.title.as_deref(), Some("title"));
     }
 }

@@ -74,50 +74,59 @@ fn selector(name: &CStr) -> Option<Sel> {
     (!value.is_null()).then_some(value)
 }
 
-fn can_send(receiver: Id, target: Sel) -> bool {
-    if receiver.is_null() || target.is_null() {
-        return false;
-    }
-    let Some(check) = selector(c"respondsToSelector:") else {
-        return false;
-    };
-    invoke!(i8, receiver, check, Sel => target) != 0
-}
-
-pub(super) fn send_id(receiver: Id, name: &CStr) -> Option<Id> {
-    let selector = selector(name)?;
-    if !can_send(receiver, selector) {
+fn sendable(receiver: Id, name: &CStr) -> Option<Sel> {
+    let target = selector(name)?;
+    if receiver.is_null() {
         return None;
     }
-    let value = invoke!(Id, receiver, selector);
-    (!value.is_null()).then_some(value)
+    let check = selector(c"respondsToSelector:")?;
+    (invoke!(i8, receiver, check, Sel => target) != 0).then_some(target)
+}
+
+macro_rules! senders {
+    ($($kind:ident $name:ident($($arg:ident: $ty:ty),*);)*) => {
+        $(senders!(@$kind $name($($arg: $ty),*));)*
+    };
+    (@id $name:ident($($arg:ident: $ty:ty),*)) => {
+        pub(super) fn $name(receiver: Id, name: &CStr $(, $arg: $ty)*) -> Option<Id> {
+            let selector = sendable(receiver, name)?;
+            let value = invoke!(Id, receiver, selector $(, $ty => $arg)*);
+            (!value.is_null()).then_some(value)
+        }
+    };
+    (@void $name:ident($($arg:ident: $ty:ty),*)) => {
+        pub(super) fn $name(receiver: Id, name: &CStr $(, $arg: $ty)*) -> bool {
+            sendable(receiver, name)
+                .map(|selector| invoke!((), receiver, selector $(, $ty => $arg)*))
+                .is_some()
+        }
+    };
+}
+
+senders! {
+    id send_id();
+    id send_id_id(value: Id);
+    id send_id_f64(value: f64);
+    id send_id_rect(rect: CGRect);
+    void send_void();
+    void send_void_id(value: Id);
+    void send_void_id_id(first: Id, second: Id);
+    void send_void_f64(value: f64);
+    void send_void_f32(value: f32);
+    void send_void_isize(value: isize);
+    void send_void_usize(value: usize);
+    void send_void_point(value: CGPoint);
+    void send_void_size(value: CGSize);
+    void send_void_rect(value: CGRect);
 }
 
 pub(super) fn send_id_cstr(receiver: Id, name: &CStr, value: *const c_char) -> Option<Id> {
-    let selector = selector(name)?;
-    if !can_send(receiver, selector) || value.is_null() {
+    let selector = sendable(receiver, name)?;
+    if value.is_null() {
         return None;
     }
     let result = invoke!(Id, receiver, selector, *const c_char => value);
     (!result.is_null()).then_some(result)
-}
-
-pub(super) fn send_id_id(receiver: Id, name: &CStr, value: Id) -> Option<Id> {
-    let selector = selector(name)?;
-    if !can_send(receiver, selector) {
-        return None;
-    }
-    let result = invoke!(Id, receiver, selector, Id => value);
-    (!result.is_null()).then_some(result)
-}
-
-pub(super) fn send_id_rect(receiver: Id, name: &CStr, rect: CGRect) -> Option<Id> {
-    let selector = selector(name)?;
-    if !can_send(receiver, selector) {
-        return None;
-    }
-    let value = invoke!(Id, receiver, selector, CGRect => rect);
-    (!value.is_null()).then_some(value)
 }
 
 pub(super) fn send_id_window_init(
@@ -128,10 +137,7 @@ pub(super) fn send_id_window_init(
     backing: usize,
     defer: bool,
 ) -> Option<Id> {
-    let selector = selector(name)?;
-    if !can_send(receiver, selector) {
-        return None;
-    }
+    let selector = sendable(receiver, name)?;
     let value = invoke!(
         Id,
         receiver,
@@ -144,122 +150,21 @@ pub(super) fn send_id_window_init(
     (!value.is_null()).then_some(value)
 }
 
-pub(super) fn send_void(receiver: Id, name: &CStr) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector);
-    true
-}
-
-pub(super) fn send_void_id(receiver: Id, name: &CStr, value: Id) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, Id => value);
-    true
-}
-
 pub(super) fn send_bool(receiver: Id, name: &CStr) -> Option<bool> {
-    let selector = selector(name)?;
-    if !can_send(receiver, selector) {
-        return None;
-    }
+    let selector = sendable(receiver, name)?;
     Some(invoke!(i8, receiver, selector) != 0)
 }
 
 pub(super) fn send_void_bool(receiver: Id, name: &CStr, value: bool) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, i8 => i8::from(value));
-    true
+    sendable(receiver, name)
+        .map(|selector| invoke!((), receiver, selector, i8 => i8::from(value)))
+        .is_some()
 }
 
-pub(super) fn send_void_f64(receiver: Id, name: &CStr, value: f64) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, f64 => value);
-    true
-}
-
-pub(super) fn send_void_f32(receiver: Id, name: &CStr, value: f32) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, f32 => value);
-    true
-}
-
-pub(super) fn send_void_isize(receiver: Id, name: &CStr, value: isize) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, isize => value);
-    true
-}
-
-pub(super) fn send_void_usize(receiver: Id, name: &CStr, value: usize) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, usize => value);
-    true
-}
-
-pub(super) fn send_void_point(receiver: Id, name: &CStr, value: CGPoint) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, CGPoint => value);
-    true
-}
-
-pub(super) fn send_void_size(receiver: Id, name: &CStr, value: CGSize) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, CGSize => value);
-    true
-}
-
-pub(super) fn send_void_rect(receiver: Id, name: &CStr, value: CGRect) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, CGRect => value);
-    true
+pub(super) fn send_void_rect_bool(receiver: Id, name: &CStr, value: CGRect, display: bool) -> bool {
+    sendable(receiver, name)
+        .map(|selector| invoke!((), receiver, selector, CGRect => value, i8 => i8::from(display)))
+        .is_some()
 }
 
 pub(super) fn dispatch_main(context: *mut c_void, work: DispatchFn) -> bool {
@@ -287,7 +192,6 @@ pub(super) fn dispatch_main_after(delay_ns: i64, work: DispatchFn) -> bool {
     true
 }
 
-// The C SDK defines dispatch_get_main_queue as this inline address operation.
 fn dispatch_get_main_queue() -> Id {
     (&raw const _dispatch_main_q).cast_mut().cast::<c_void>()
 }
@@ -307,7 +211,7 @@ pub(super) fn display_frame_for_ax_point(point: (f64, f64)) -> Option<DisplayGeo
     if error != 0 || count == 0 {
         display = main_display;
     }
-    if display == 0 {
+    if display == 0 || main_display == 0 {
         return None;
     }
     // SAFETY: display came from CoreGraphics and is valid for this bounds query.
@@ -318,25 +222,17 @@ pub(super) fn display_frame_for_ax_point(point: (f64, f64)) -> Option<DisplayGeo
         w: bounds.size.width,
         h: bounds.size.height,
     };
-    if main_display == 0 {
-        return None;
-    }
     // SAFETY: main_display came from CoreGraphics and is valid for this bounds query.
     let main_bounds = unsafe { CGDisplayBounds(main_display) };
     let appkit = Frame {
-        x: ax.x,
         y: main_bounds.origin.y + main_bounds.size.height - (ax.y + ax.h),
-        w: ax.w,
-        h: ax.h,
+        ..ax
     };
-    (ax.x.is_finite()
-        && ax.y.is_finite()
-        && ax.w.is_finite()
-        && ax.h.is_finite()
-        && appkit.x.is_finite()
-        && appkit.y.is_finite()
-        && appkit.w.is_finite()
-        && appkit.h.is_finite()
+    ([
+        ax.x, ax.y, ax.w, ax.h, appkit.x, appkit.y, appkit.w, appkit.h,
+    ]
+    .iter()
+    .all(|value| value.is_finite())
         && ax.w > 0.0
         && ax.h > 0.0)
         .then_some(DisplayGeometry { ax, appkit })
@@ -348,11 +244,6 @@ pub(super) fn status_window_level() -> isize {
     unsafe { CGWindowLevelForKey(STATUS_WINDOW_LEVEL_KEY) as isize }
 }
 
-/// `None` when the window is not on screen. Otherwise whether the frontmost
-/// window under `point`, among the window and those in front of it, belongs to
-/// the window's application, so its own menus and popovers count as showing
-/// the point. Other applications' layers from the Dock upward (menu bar,
-/// status items, this overlay, system shields) never count as cover.
 pub(super) fn window_shows_point(window_id: u32, point: Option<(f64, f64)>) -> Option<bool> {
     use core_foundation::base::{CFGetTypeID, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
@@ -430,7 +321,6 @@ pub(super) fn window_shows_point(window_id: u32, point: Option<(f64, f64)>) -> O
         return Some(false);
     };
     let owner = number(target, owner_key);
-    // The list runs front to back, ending with the window itself.
     let frontmost_under_point = windows.iter().copied().find(|dictionary| {
         let own = number(*dictionary, owner_key) == owner;
         let layer = number(*dictionary, layer_key).unwrap_or(0.0);
@@ -442,39 +332,6 @@ pub(super) fn window_shows_point(window_id: u32, point: Option<(f64, f64)>) -> O
     Some(frontmost_under_point.is_some_and(|dictionary| number(dictionary, owner_key) == owner))
 }
 
-pub(super) fn send_id_f64(receiver: Id, name: &CStr, value: f64) -> Option<Id> {
-    let selector = selector(name)?;
-    if !can_send(receiver, selector) {
-        return None;
-    }
-    let result = invoke!(Id, receiver, selector, f64 => value);
-    (!result.is_null()).then_some(result)
-}
-
-pub(super) fn send_void_id_id(receiver: Id, name: &CStr, first: Id, second: Id) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, Id => first, Id => second);
-    true
-}
-
-pub(super) fn send_void_rect_bool(receiver: Id, name: &CStr, value: CGRect, display: bool) -> bool {
-    let Some(selector) = selector(name) else {
-        return false;
-    };
-    if !can_send(receiver, selector) {
-        return false;
-    }
-    invoke!((), receiver, selector, CGRect => value, i8 => i8::from(display));
-    true
-}
-
-// These getters inspect the actual AppKit panel in the opt-in native regression.
-// CGRect's objc_msgSend return ABI here is specific to the arm64 runner.
 #[cfg(all(test, target_arch = "aarch64"))]
 pub(super) fn native_panel_state(window: Id) -> (CGRect, bool, bool, u32) {
     let frame = invoke!(CGRect, window, selector(c"frame").unwrap());

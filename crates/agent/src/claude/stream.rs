@@ -6,59 +6,39 @@ impl Mapper {
             Some(e) => e,
             None => return Vec::new(),
         };
-        match event.get("type").and_then(Value::as_str) {
+        match event.str_at("type") {
             Some("message_start") => {
-                self.current_message_id = event
-                    .get("message")
-                    .and_then(|m| m.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                self.current_message_id = event.str_ptr_owned("/message/id");
                 let message = &event["message"];
                 let mut events = self.observe_served_model(message, None);
                 events.extend(self.observe_request_usage(
-                    message.get("id").and_then(Value::as_str),
+                    message.str_at("id"),
                     message.get("usage"),
                     true,
                 ));
                 events
             }
-            // Claude 5 models stream a thinking block whose deltas carry no
-            // text, so the block's start is the only sign the model is
-            // thinking: a placeholder reasoning item renders as "Thinking…"
-            // until text or the next block arrives.
             Some("content_block_start")
-                if event.pointer("/content_block/type").and_then(Value::as_str)
-                    == Some("thinking") =>
+                if event.str_ptr("/content_block/type") == Some("thinking") =>
             {
-                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
-                vec![AgentEvent::ItemStarted(ThreadItem {
-                    id: self.block_item_id(index),
-                    parent_item_id: None,
-                    content: ItemContent::Reasoning {
-                        text: String::new(),
-                    },
-                })]
+                let index = event.u64_at("index").unwrap_or(0);
+                vec![AgentEvent::ItemStarted(ThreadItem::new(
+                    self.block_item_id(index),
+                    ItemContent::reasoning(String::new()),
+                ))]
             }
             Some("content_block_delta") => {
-                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let index = event.u64_at("index").unwrap_or(0);
                 let delta = match event.get("delta") {
                     Some(d) => d,
                     None => return Vec::new(),
                 };
-                let (kind, text) = match delta.get("type").and_then(Value::as_str) {
-                    Some("text_delta") => (
-                        DeltaKind::AssistantText,
-                        delta.get("text").and_then(Value::as_str),
-                    ),
+                let (kind, text) = match delta.str_at("type") {
+                    Some("text_delta") => (DeltaKind::AssistantText, delta.str_at("text")),
                     Some("thinking_delta") => (
                         DeltaKind::ReasoningText,
-                        delta
-                            .get("thinking")
-                            .and_then(Value::as_str)
-                            .or_else(|| delta.get("text").and_then(Value::as_str)),
+                        delta.str_at("thinking").or_else(|| delta.str_at("text")),
                     ),
-                    // input_json_delta and friends: tool input is reconstructed
-                    // from the (complete) `assistant` message instead.
                     _ => return Vec::new(),
                 };
                 let text = match text {
@@ -72,9 +52,7 @@ impl Mapper {
                 }]
             }
             Some("message_delta") => {
-                let mut events = self.observe_stop_reason(
-                    event.pointer("/delta/stop_reason").and_then(Value::as_str),
-                );
+                let mut events = self.observe_stop_reason(event.str_ptr("/delta/stop_reason"));
                 if let Some(usage) = event.get("usage") {
                     let id = self.current_message_id.clone();
                     events.extend(self.observe_request_usage(id.as_deref(), Some(usage), false));
@@ -85,8 +63,6 @@ impl Mapper {
         }
     }
 
-    /// Stream deltas are cumulative fields within one request, never increments.
-    /// Assistant messages can repeat an ID for parallel tool blocks.
     pub(super) fn observe_request_usage(
         &mut self,
         id: Option<&str>,
@@ -110,13 +86,11 @@ impl Mapper {
                 "cache_creation_input_tokens",
                 "output_tokens",
             ] {
-                if let Some(value) = fields.get(key).filter(|v| v.is_u64()) {
-                    // Non-streaming assistant output is a placeholder; never regress
-                    // the cumulative output already observed in the stream.
-                    if key != "output_tokens" || value.as_u64() >= self.request_usage[key].as_u64()
-                    {
-                        self.request_usage[key] = value.clone();
-                    }
+                if let Some(value) = fields.get(key).filter(|v| v.is_u64())
+                    && (key != "output_tokens"
+                        || value.as_u64() >= self.request_usage[key].as_u64())
+                {
+                    self.request_usage[key] = value.clone();
                 }
             }
         }
@@ -125,8 +99,6 @@ impl Mapper {
         self.latest_usage.input_tokens = mapped.input_tokens;
         self.latest_usage.cached_input_tokens = mapped.cached_input_tokens;
         self.latest_usage.output_tokens = mapped.output_tokens;
-        // Claude's context observation counts the latest request's input and caches.
-        // Output deltas describe generated traffic, not a new input observation.
         self.latest_usage.used_tokens = mapped.input_tokens.map(|input| {
             input
                 .saturating_add(mapped.cached_input_tokens.unwrap_or(0))
@@ -155,17 +127,13 @@ impl Mapper {
         }
     }
 
-    /// `message`'s model, when it is not the one Claude Code last reported;
-    /// `from` is the model Claude Code says it switched away from, where it
-    /// says one.
     pub(super) fn observe_served_model(
         &mut self,
         message: &Value,
         from: Option<&Value>,
     ) -> Vec<AgentEvent> {
         let Some(model) = message
-            .get("model")
-            .and_then(Value::as_str)
+            .str_at("model")
             .filter(|model| !model.is_empty() && *model != "<synthetic>")
         else {
             return Vec::new();
@@ -186,82 +154,51 @@ impl Mapper {
             Some(m) => m,
             None => return Vec::new(),
         };
-        let mut out = self.observe_request_usage(
-            message.get("id").and_then(Value::as_str),
-            message.get("usage"),
-            false,
-        );
-        let msg_id = message
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("msg")
-            .to_string();
+        let mut out = self.observe_request_usage(message.str_at("id"), message.get("usage"), false);
+        let msg_id = message.str_at("id").unwrap_or("msg").to_string();
         let state = self.assistant_messages.entry(msg_id.clone()).or_default();
-        let model = message.get("model").and_then(Value::as_str);
+        let model = message.str_at("model");
         let model_changed = state.model.as_deref() != model;
         if model_changed {
             state.model = model.map(str::to_owned);
         }
-        let content = message.get("content").and_then(Value::as_array);
+        let content = message.array_at("content");
         let first_index = state.blocks_seen;
         state.blocks_seen += content.map_or(0, Vec::len);
-        // Split assistant blocks retain the message_start model even after a
-        // fallback boundary; observing an unchanged header would undo the switch.
         if model_changed {
             out.extend(self.observe_served_model(message, None));
         }
-        out.extend(self.observe_stop_reason(message.get("stop_reason").and_then(Value::as_str)));
+        out.extend(self.observe_stop_reason(message.str_at("stop_reason")));
         let Some(content) = content else { return out };
-        // Thinking blocks the server tagged as narration carry its summary of
-        // the prose the model wrote to the user between tool calls; Claude Code
-        // shows them as messages, not as reasoning.
         let narration: Vec<u64> = msg
-            .get("narration_block_indexes")
-            .and_then(Value::as_array)
+            .array_at("narration_block_indexes")
             .map(|indexes| indexes.iter().filter_map(Value::as_u64).collect())
             .unwrap_or_default();
 
         for (offset, block) in content.iter().enumerate() {
             let index = first_index + offset;
-            match block.get("type").and_then(Value::as_str) {
+            match block.str_at("type") {
                 Some("text") => {
-                    let text = block.get("text").and_then(Value::as_str).unwrap_or("");
-                    out.push(AgentEvent::ItemCompleted(ThreadItem {
-                        id: format!("{msg_id}:{index}"),
-                        parent_item_id: None,
-                        content: ItemContent::AssistantMessage {
-                            text: text.to_string(),
-                            summarized: false,
-                        },
-                    }));
+                    let text = block.str_at("text").unwrap_or("");
+                    out.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                        format!("{msg_id}:{index}"),
+                        ItemContent::assistant(text),
+                    )));
                 }
                 Some("thinking") => {
-                    let text = block
-                        .get("thinking")
-                        .and_then(Value::as_str)
-                        .or_else(|| block.get("text").and_then(Value::as_str))
-                        .unwrap_or("");
-                    // The CLI redacts thinking content in this line even when it
-                    // streamed the deltas; completing with "" would blank the
-                    // reasoning the user just watched arrive.
+                    let text = block.first_str(&["thinking", "text"]).unwrap_or("");
                     let content = if text.trim().is_empty() {
                         None
                     } else if narration.contains(&(offset as u64)) {
-                        Some(ItemContent::AssistantMessage {
-                            text: text.to_string(),
-                            summarized: true,
-                        })
+                        Some(ItemContent::assistant_summarized(text, true))
                     } else {
-                        Some(ItemContent::Reasoning {
-                            text: text.to_string(),
-                        })
+                        Some(ItemContent::reasoning(text))
                     };
                     if let Some(content) = content {
-                        out.push(AgentEvent::ItemCompleted(ThreadItem {
-                            id: format!("{msg_id}:{index}"),
-                            parent_item_id: None,
+                        out.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                            format!("{msg_id}:{index}"),
                             content,
-                        }));
+                        )));
                     }
                 }
                 Some("tool_use") => {
@@ -295,18 +232,13 @@ impl Mapper {
     }
 
     pub(super) fn on_tool_use(&mut self, block: &Value) -> Vec<AgentEvent> {
-        let tool_use_id = match block.get("id").and_then(Value::as_str) {
+        let tool_use_id = match block.str_at("id") {
             Some(id) => id.to_string(),
             None => return Vec::new(),
         };
-        let name = block
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let name = block.str_at("name").unwrap_or("").to_string();
         let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
 
-        // TodoWrite drives the structured plan/task sidebar, not the timeline.
         if is_todo_tool(&name) {
             if let Some(steps) = todo_plan(&name, &input) {
                 return vec![AgentEvent::PlanUpdated {
@@ -327,11 +259,10 @@ impl Mapper {
         };
 
         self.tool_items.insert(tool_use_id.clone(), item);
-        vec![AgentEvent::ItemStarted(ThreadItem {
-            id: tool_use_id,
-            parent_item_id: None,
+        vec![AgentEvent::ItemStarted(ThreadItem::new(
+            tool_use_id,
             content,
-        })]
+        ))]
     }
 
     pub(super) fn on_user(&mut self, msg: &Value) -> Vec<AgentEvent> {
@@ -343,9 +274,9 @@ impl Mapper {
         let has_tool_result = content.is_some_and(|content| {
             content
                 .iter()
-                .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
+                .any(|block| block.str_at("type") == Some("tool_result"))
         });
-        if let Some(uuid) = msg.get("uuid").and_then(Value::as_str)
+        if let Some(uuid) = msg.str_at("uuid")
             && let Some(request_id) = self.steer_uuids.remove(uuid)
         {
             out.push(AgentEvent::SteerCheckpoint {
@@ -354,10 +285,8 @@ impl Mapper {
             });
         } else if self.awaiting_turn_checkpoint
             && !has_tool_result
-            && let (Some(turn_id), Some(checkpoint_id)) = (
-                self.current_turn_id.clone(),
-                msg.get("uuid").and_then(Value::as_str),
-            )
+            && let (Some(turn_id), Some(checkpoint_id)) =
+                (self.current_turn_id.clone(), msg.str_at("uuid"))
         {
             self.awaiting_turn_checkpoint = false;
             out.push(AgentEvent::TurnCheckpoint {
@@ -366,10 +295,10 @@ impl Mapper {
             });
         }
         for block in content.into_iter().flatten() {
-            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+            if block.str_at("type") != Some("tool_result") {
                 continue;
             }
-            let tool_use_id = match block.get("tool_use_id").and_then(Value::as_str) {
+            let tool_use_id = match block.str_at("tool_use_id") {
                 Some(id) => id.to_string(),
                 None => continue,
             };
@@ -379,18 +308,10 @@ impl Mapper {
                 Some(i) => i,
                 None => continue,
             };
-            // A background Agent's tool_result only acknowledges the launch;
-            // the subagent keeps running until its task_notification.
             if matches!(item, ToolItem::Subagent { .. })
-                && msg
-                    .pointer("/tool_use_result/status")
-                    .and_then(Value::as_str)
-                    == Some("async_launched")
+                && msg.str_ptr("/tool_use_result/status") == Some("async_launched")
             {
-                if let Some(agent_id) = msg
-                    .pointer("/tool_use_result/agentId")
-                    .and_then(Value::as_str)
-                {
+                if let Some(agent_id) = msg.str_ptr("/tool_use_result/agentId") {
                     self.task_tools
                         .insert(agent_id.to_owned(), tool_use_id.clone());
                     out.extend(self.link_background_tasks());
@@ -407,16 +328,9 @@ impl Mapper {
                 });
                 continue;
             }
-            let is_error = block
-                .get("is_error")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            // Where the session works after it entered or left a worktree:
-            // the worktree, and on leaving it the directory it worked in
-            // before, which `restoredCwd` names only as the shell's last cd.
+            let is_error = block.flag("is_error");
             let result_path = |key: &str| {
-                msg.pointer(&format!("/tool_use_result/{key}"))
-                    .and_then(Value::as_str)
+                msg.str_ptr(&format!("/tool_use_result/{key}"))
                     .map(PathBuf::from)
             };
             let moved_to = match &item {
@@ -442,8 +356,7 @@ impl Mapper {
             let mut parent_item_id = None;
             let backgrounded = launched_in_background && matches!(item, ToolItem::Command { .. });
             if let Some(task_id) = msg
-                .pointer("/tool_use_result/backgroundTaskId")
-                .and_then(Value::as_str)
+                .str_ptr("/tool_use_result/backgroundTaskId")
                 .filter(|_| backgrounded)
             {
                 self.task_tools
@@ -460,13 +373,7 @@ impl Mapper {
                             output: output.clone(),
                         },
                     );
-                    ItemContent::CommandExecution {
-                        command,
-                        input: Vec::new(),
-                        output,
-                        exit_code: None,
-                        status: ItemStatus::InProgress,
-                    }
+                    ItemContent::command(command, output, None, ItemStatus::InProgress)
                 }
                 item @ (ToolItem::Command { .. }
                 | ToolItem::File { .. }

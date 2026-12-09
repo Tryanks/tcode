@@ -4,8 +4,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// Invalidates derived projections on mutable access, including whole-value replacement.
-/// Values used here must not mutate projection inputs through shared references.
 pub struct Revisioned<T> {
     value: T,
     revision: u64,
@@ -52,17 +50,12 @@ fn next_revision() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A [`Revisioned`] map whose entries borrowed one at a time through
-/// [`RevisionedMap::get_mut`] are recorded by key instead of invalidating the
-/// whole map, so a projection over every entry can redo just the ones
-/// touched. Any other mutable access invalidates the whole map.
 pub struct RevisionedMap<V> {
     map: Revisioned<HashMap<String, V>>,
     touched: HashMap<String, u64>,
 }
 
 impl<V> RevisionedMap<V> {
-    /// Moved only by mutable access to the map as a whole.
     pub(super) fn revision(&self) -> u64 {
         self.map.revision()
     }
@@ -73,8 +66,6 @@ impl<V> RevisionedMap<V> {
         Some(value)
     }
 
-    /// Keys borrowed through [`RevisionedMap::get_mut`] at or after
-    /// `revision`, since the map as a whole last moved.
     pub(super) fn touched_since(&self, revision: u64) -> impl Iterator<Item = &str> {
         self.touched
             .iter()
@@ -106,8 +97,6 @@ impl<V> DerefMut for RevisionedMap<V> {
     }
 }
 
-/// The revision the next change will carry: anything stamped at or after it
-/// changed after this call.
 pub(super) fn upcoming_revision() -> u64 {
     NEXT.load(Ordering::Relaxed)
 }

@@ -1,25 +1,15 @@
-//! Touch selection: the grab handles and the edit menu a long press leaves
-//! behind, drawn over an [`crate::widgets::input::Input`], whose gesture
-//! gpui-base owns, or over the selection of a Markdown document, whose
-//! gesture [`crate::markdown::SelectionDocument`] owns.
-//!
-//! This module draws what the owner laid out: a handle at each end of the
-//! selection, and a row of commands above it. Adapted from gpui-component's
-//! Apache-2.0 `touch_selection` module, styled with tcode's own tokens.
-
+use crate::ui_prelude::*;
 mod edit_menu;
 mod handle;
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Bounds, ElementId, IntoElement, Pixels, Point, TouchPhase, Window};
+use gpui::{Bounds, Point, TouchPhase};
 use gpui_base::{SelectionEdge, TouchHandle, TouchSelectionSnapshot};
 
 pub(crate) use edit_menu::{EditMenu, EditMenuItem};
 pub(crate) use handle::{DragHandler, SelectionHandles, SnapshotSource};
 
-/// A touch selection as its owner laid it out: the carets at its ends,
-/// whether each is in view, and the state of its menu and handles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TouchSelectionLayout {
     pub(crate) start: Bounds<Pixels>,
@@ -45,13 +35,10 @@ impl TouchSelectionLayout {
         }
     }
 
-    /// Whether the selection is a bare caret, which gets a menu but no
-    /// handles.
     pub(crate) fn is_empty(&self) -> bool {
         self.start == self.end
     }
 
-    /// The smallest box holding the ends in view, for anchoring the menu.
     pub(crate) fn bounds(&self) -> Option<Bounds<Pixels>> {
         match (self.start_visible, self.end_visible) {
             (true, true) => Some(self.start.union(&self.end)),
@@ -75,12 +62,6 @@ impl From<TouchSelectionSnapshot> for TouchSelectionLayout {
     }
 }
 
-/// Draws one touch selection: its handles and, when open, its edit menu.
-///
-/// The handles read the selection's geometry as they paint, so they follow
-/// text that scrolls in the same frame. The menu is placed from the snapshot
-/// read here; it steps aside while the text scrolls, so a frame's lag in its
-/// anchor never shows.
 pub(crate) struct TouchSelectionOverlay {
     id: ElementId,
     source: SnapshotSource,
@@ -101,8 +82,6 @@ impl TouchSelectionOverlay {
         }
     }
 
-    /// Draws floating handles, dragged through `on_drag`. An owner whose
-    /// text paints its own handles in place leaves this unset.
     pub(crate) fn handles(
         mut self,
         on_drag: impl Fn(SelectionEdge, TouchPhase, Point<Pixels>, &mut Window, &mut App) + 'static,
@@ -111,17 +90,13 @@ impl TouchSelectionOverlay {
         self
     }
 
-    /// The commands the edit menu offers. With none, no menu is drawn.
     pub(crate) fn items(mut self, items: impl IntoIterator<Item = EditMenuItem>) -> Self {
         self.items.extend(items);
         self
     }
 
-    /// The elements to add to the owner: the handles, and the menu when it
-    /// is open. Each floats in window coordinates.
     pub(crate) fn into_elements(self, window: &Window, cx: &App) -> Vec<AnyElement> {
         let mut elements = Vec::with_capacity(2);
-        // The handles stay mounted after the selection goes, to fade out.
         if let Some(on_drag) = self.on_drag {
             elements.push(
                 SelectionHandles::new(self.id.clone(), self.source.clone(), on_drag)
@@ -132,11 +107,7 @@ impl TouchSelectionOverlay {
             return elements;
         };
 
-        // The menu stays mounted while there is a selection, so it fades in
-        // as it opens and out as it closes (a pan sets it aside).
         if let Some(mut anchor) = snapshot.bounds().filter(|_| !self.items.is_empty()) {
-            // Leave the knobs uncovered: the menu anchors to the selection
-            // plus the room its handles take above and below.
             if !snapshot.is_empty() {
                 anchor.origin.y -= TouchHandle::EXTENT;
                 anchor.size.height += TouchHandle::EXTENT * 2.;
@@ -155,9 +126,8 @@ impl TouchSelectionOverlay {
 #[cfg(test)]
 mod tests {
     use gpui::{
-        AppContext as _, Context, Entity, IntoElement, LongPressEvent, Modifiers,
-        ParentElement as _, Render, Styled as _, TestAppContext, TouchDragEvent, TouchPhase,
-        VisualTestContext, Window, div, point, px,
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, TouchDragEvent, TouchPhase, VisualTestContext, Window, div, point, px,
     };
     use gpui_base::{SelectionEdge, TouchHandle};
 
@@ -193,12 +163,7 @@ mod tests {
         };
     }
 
-    fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-    }
-
+    use crate::test_frames::{click_draw as tap, draw, long_press_at as long_press};
     fn mount(cx: &mut TestAppContext, multiline: bool) -> (Entity<Probe>, &mut VisualTestContext) {
         cx.update(crate::test_client::init);
         let (probe, cx) = cx.add_window_view(|window, cx| Probe {
@@ -207,32 +172,10 @@ mod tests {
                 .new(|cx| TextareaState::new(window, cx).default_value("quick select value")),
             multiline,
         });
-        // Each step is drawn once and checked at once, so the menu's motion
-        // is reduced and each is drawn at rest.
         cx.update(|_, cx| cx.set_reduce_motion(true));
         cx.run_until_parked();
         draw(cx);
         (probe, cx)
-    }
-
-    fn long_press(cx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
-        for phase in [TouchPhase::Started, TouchPhase::Ended] {
-            cx.simulate_event(LongPressEvent {
-                phase,
-                start_position: position,
-                position,
-            });
-            draw(cx);
-        }
-    }
-
-    fn tap(cx: &mut VisualTestContext, selector: &'static str) {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
-        cx.run_until_parked();
-        draw(cx);
     }
 
     fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
@@ -259,8 +202,6 @@ mod tests {
                 assert!(cx.debug_bounds(item).is_some(), "{item} is offered");
             }
 
-            // Select All keeps the handles and the menu over the whole text,
-            // which leaves Select All itself with nothing to offer.
             tap(cx, "edit-menu-select-all");
             assert_eq!(
                 with_state!(probe, cx, |state| state.selected_range()),
@@ -269,8 +210,6 @@ mod tests {
             assert!(cx.debug_bounds("edit-menu-copy").is_some());
             assert!(cx.debug_bounds("edit-menu-select-all").is_none());
 
-            // Copy goes through the input's action and closes the menu; the
-            // selection and its handles stay.
             tap(cx, "edit-menu-copy");
             assert_eq!(clipboard(cx).as_deref(), Some("quick select value"));
             assert!(cx.debug_bounds("edit-menu").is_none());
@@ -278,8 +217,6 @@ mod tests {
                 with_state!(probe, cx, |state| state.touch_selection()).expect("handles remain");
             assert!(!snapshot.is_menu_open());
 
-            // A touch on the start knob drags that end along the text; the
-            // release brings the menu back.
             let finger = TouchHandle::hit_bounds(SelectionEdge::Start, snapshot.start()).center();
             cx.simulate_event(TouchDragEvent {
                 phase: TouchPhase::Started,
@@ -308,8 +245,6 @@ mod tests {
             );
             assert!(cx.debug_bounds("edit-menu").is_some());
 
-            // Cut takes the selection with it; nothing is left to hold a
-            // handle or a menu.
             tap(cx, "edit-menu-cut");
             assert_eq!(
                 with_state!(probe, cx, |state| state.value().to_string()),

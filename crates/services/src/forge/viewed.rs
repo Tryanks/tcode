@@ -1,15 +1,9 @@
-//! Viewed marks Tcode keeps for hosts that have none it can read, on the machine, so every
-//! device connected to it sees the same marks. A mark holds the file's revision when it was
-//! viewed; a file at another revision now was viewed before a later push changed it.
-
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tcode_core::pull_request::PullRequestKey;
 use tcode_protocol::PullRequestViewedState;
 
-/// Marks by account, then pull request, then path, each with the revision it was viewed at.
 type Marks = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
 
-/// Each changed path's blob at the head side, from the diff's `index` lines.
 pub(crate) fn revisions(diff: &str) -> BTreeMap<String, String> {
     let mut revisions = BTreeMap::new();
     let mut path: Option<String> = None;
@@ -47,16 +41,11 @@ impl ViewedMarks {
 
     fn with<T>(&self, change: impl FnOnce(&mut Marks) -> T) -> T {
         let mut marks = self.marks.lock().unwrap();
-        let marks = marks.get_or_insert_with(|| {
-            std::fs::read(&self.path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default()
-        });
+        let marks =
+            marks.get_or_insert_with(|| crate::fs_tree::read_json(&self.path).unwrap_or_default());
         change(marks)
     }
 
-    /// Each current file's state, given the revision each path is at now.
     pub(crate) fn states(
         &self,
         account: &str,
@@ -108,10 +97,7 @@ impl ViewedMarks {
             if pulls.is_empty() {
                 marks.remove(account);
             }
-            let bytes = serde_json::to_vec(marks).map_err(std::io::Error::other)?;
-            let partial = self.path.with_extension("json.tmp");
-            std::fs::write(&partial, bytes)?;
-            std::fs::rename(partial, &self.path)
+            crate::fs_tree::write_json_atomic(&self.path, marks, false)
         })
     }
 }

@@ -1,19 +1,10 @@
-//! Pictures Tcode rasterizes itself from SVG: how large one is drawn and how
-//! many drawn ones are kept, for Mermaid diagrams and for the SVG of an HTML
-//! visual alike. `markdown::mermaid` says why they are rasterized here and
-//! not by GPUI's `img`.
-
+use crate::ui_prelude::*;
 use std::{collections::VecDeque, rc::Rc, sync::Arc};
 
-use gpui::{App, ImageSource, Pixels, RenderImage, Size, SvgRenderer};
+use gpui::{ImageSource, RenderImage, Size, SvgRenderer};
 
-/// The most pixels a picture is rasterized with, so a huge one does not
-/// take hundreds of megabytes; it is shown far smaller than that anyway.
 pub(crate) const MAX_PIXELS: f32 = 16_000_000.;
 
-/// The scale a picture of `natural` size is rasterized at when it is shown
-/// at up to `shown` times that size: twice what it is shown at, as GPUI
-/// rasterizes SVG, and within [`MAX_PIXELS`].
 pub(crate) fn scale(natural: Size<f32>, shown: f32) -> f32 {
     if natural.width <= 0. || natural.height <= 0. {
         return gpui::SMOOTH_SVG_SCALE_FACTOR;
@@ -26,7 +17,6 @@ pub(crate) fn scale(natural: Size<f32>, shown: f32) -> f32 {
     scale
 }
 
-/// `svg` drawn at `scale`, and the size it is shown at.
 pub(crate) fn rasterize(
     svg: &[u8],
     scale: f32,
@@ -52,12 +42,6 @@ pub(crate) fn rasterize(
     }
 }
 
-/// SVG rasterized with a font database read from Android's font directories.
-///
-/// GPUI's `SvgRenderer` takes its fonts from fontdb's `load_system_fonts()`,
-/// which loads nothing on Android (fontdb 0.24), so every `<text>` of a
-/// Mermaid diagram or an inline SVG was dropped there. Remove this once
-/// fontdb reads Android's fonts.
 #[cfg(target_os = "android")]
 pub(crate) mod android {
     use std::path::Path;
@@ -66,7 +50,6 @@ pub(crate) mod android {
     use gpui::{Pixels, RenderImage, Size};
     use resvg::usvg::{self, fontdb};
 
-    /// GPUI's `rasterize_tree` texture dimension cap.
     const MAX_SIZE: f32 = 8192.0;
 
     const FONT_DIRS: [&str; 3] = ["/system/fonts", "/product/fonts", "/system_ext/fonts"];
@@ -126,7 +109,6 @@ pub(crate) mod android {
             .and_then(|face| face.families.first().map(|(name, _)| name.clone()))
             .unwrap_or_else(|| "sans-serif".to_owned());
         let default_font_selector = usvg::FontResolver::default_font_selector();
-        // CSS keywords such as `system-ui` name no family fontdb knows.
         let select_font = Box::new(move |font: &usvg::Font, db: &mut Arc<fontdb::Database>| {
             default_font_selector(font, db).or_else(|| {
                 db.query(&fontdb::Query {
@@ -147,8 +129,6 @@ pub(crate) mod android {
         }
     }
 
-    /// fontdb names Microsoft's families for the generic ones, which Android
-    /// does not have.
     fn set_generic_families(db: &mut fontdb::Database) {
         let first = |db: &fontdb::Database, names: &[&str]| {
             names.iter().find_map(|name| {
@@ -176,7 +156,6 @@ pub(crate) mod android {
     }
 }
 
-/// A rasterized picture.
 #[derive(Clone)]
 pub(crate) struct Picture(Rc<PictureData>);
 
@@ -210,9 +189,6 @@ impl Picture {
 const RECENT_CAPACITY: usize = 32;
 const RECENT_BYTES: usize = 64 * 1024 * 1024;
 
-/// The most recent results of drawing pictures, for a document rebuilt or
-/// opened again and for a theme switched back: the last
-/// [`RECENT_CAPACITY`], within [`RECENT_BYTES`] of pixels.
 pub(crate) struct Recent<K, V> {
     entries: VecDeque<(K, V)>,
     bytes: usize,
@@ -220,7 +196,6 @@ pub(crate) struct Recent<K, V> {
 }
 
 impl<K: PartialEq, V: Clone> Recent<K, V> {
-    /// `weigh` is the bytes of pixels a result holds.
     pub(crate) fn new(weigh: fn(&V) -> usize) -> Self {
         Self {
             entries: VecDeque::new(),

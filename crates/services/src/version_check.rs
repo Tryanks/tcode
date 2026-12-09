@@ -1,5 +1,3 @@
-//! Update assessments and their host-facing adapters.
-
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -10,7 +8,6 @@ use serde::Deserialize;
 
 pub mod provider_updates;
 
-/// Tcode's own releases, read without a credential from GitHub, where Tcode is published.
 pub struct ReleaseFeed {
     api: Arc<GitHubApi>,
     cached: Mutex<Option<(String, Vec<u8>)>>,
@@ -23,7 +20,6 @@ impl ReleaseFeed {
         }
     }
 
-    /// The latest release as GitHub gave it, or why it could not be had.
     pub fn latest_json(&self) -> Result<Vec<u8>, String> {
         let mut cached = self.cached.lock().unwrap();
         let mut request = RestRequest::get("/repos/Tryanks/tcode/releases/latest");
@@ -62,9 +58,7 @@ impl ReleaseFeed {
 pub struct Assessment {
     pub latest: Option<String>,
     pub release_url: Option<String>,
-    /// True only when a parsed release is newer and permitted by prerelease policy.
     pub update_available: bool,
-    /// Why the latest release could not be had or read.
     pub failure: Option<String>,
 }
 
@@ -82,12 +76,6 @@ struct Version {
     prerelease: bool,
 }
 
-/// Assess the running version using a fetched GitHub release payload.
-///
-/// App release tags deliberately require exactly three numeric parts because
-/// they identify a precise published build; prerelease state also participates
-/// in the app's stable/prerelease update policy. Provider CLI output is looser
-/// and is parsed independently in `provider_updates`.
 pub fn check(current: &str, fetched_release_json: Result<&[u8], &str>) -> Assessment {
     let release = fetched_release_json
         .map_err(str::to_owned)
@@ -117,8 +105,6 @@ pub fn check(current: &str, fetched_release_json: Result<&[u8], &str>) -> Assess
         return assessment;
     };
 
-    // Preserve the release-metadata policy as well as the tag-based policy:
-    // stable builds do not opt into releases GitHub marks as prereleases.
     assessment.update_available = (!release.prerelease || current.contains('-'))
         && if latest_version.prerelease && !current_version.prerelease {
             false

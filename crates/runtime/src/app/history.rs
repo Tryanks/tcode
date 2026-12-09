@@ -12,7 +12,6 @@ use tcode_protocol::{
 };
 use tcode_services::store::{EventLog, LogRead, TurnIndex};
 
-/// Count serialized bytes without allocating a copy of a large record.
 struct ByteCount(usize);
 
 impl std::io::Write for ByteCount {
@@ -33,11 +32,7 @@ fn wire_len(value: &impl serde::Serialize) -> usize {
 }
 
 fn output_tail(text: &str) -> &str {
-    let mut start = text.len().saturating_sub(OUTPUT_PREVIEW_BYTES);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
+    &text[text.ceil_char_boundary(text.len().saturating_sub(OUTPUT_PREVIEW_BYTES))..]
 }
 
 fn oversized_output(event: &AgentEvent) -> bool {
@@ -77,9 +72,6 @@ static HISTORY_PREVIEW_VERSION: LazyLock<String> =
     LazyLock::new(|| format!("history-preview-{HISTORY_PREVIEW_POLICY}-{OUTPUT_PREVIEW_BYTES}"));
 const HISTORY_PREVIEW_CACHE_BYTES: usize = 16 * 1024;
 
-/// A record as clients receive it: tool and command output beyond
-/// [`OUTPUT_PREVIEW_BYTES`] stays on the host, read back with
-/// `Query::ReadItemOutput`.
 pub(super) fn wire_record(record: &StoredEvent) -> Cow<'_, StoredEvent> {
     let Some((event, elided)) = wire_event(&record.event) else {
         return Cow::Borrowed(record);
@@ -150,19 +142,9 @@ fn wire_event(event: &AgentEvent) -> Option<(AgentEvent, Option<u64>)> {
                 if !image.data_base64.is_empty()
                     && let Some(text) = &mut preview
                 {
-                    let mut matches = text.match_indices(image.data_base64.as_str());
-                    if let Some((first, matched)) = matches.next() {
-                        let mut replaced = String::with_capacity(text.len() - matched.len() + 7);
-                        replaced.push_str(&text[..first]);
-                        replaced.push_str("[image]");
-                        let mut end = first + matched.len();
-                        for (start, matched) in matches {
-                            replaced.push_str(&text[end..start]);
-                            replaced.push_str("[image]");
-                            end = start + matched.len();
-                        }
-                        replaced.push_str(&text[end..]);
-                        removed |= replaced.len() != text.len();
+                    let replaced = text.replace(image.data_base64.as_str(), "[image]");
+                    if replaced.len() != text.len() {
+                        removed = true;
                         *text = Cow::Owned(replaced);
                     }
                 }
@@ -253,21 +235,11 @@ fn wire_image(image: &agent::Attachment) -> agent::Attachment {
     }
 }
 
-/// The records that stand for the log cursors in `range`.
 struct Window {
     range: Range<usize>,
     records: Vec<StoredEvent>,
 }
 
-/// Choose the contiguous cursors a reply covers and the records it sends for
-/// them. Starting from the `backwards` end of `requested`, records are taken
-/// while the reply fits [`SESSION_WINDOW_BYTES`], and always at least one. A
-/// record whose reply alone is longer than `line_limit`, the longest line the
-/// receiving connection carries, is sent as [`AgentEvent::RecordWithheld`]
-/// with its size and its row (`rows[index]`), since a network connection
-/// closes on a longer line; it stays on the host, read whole through an
-/// original, and an in-process connection, which has no limit, gets it whole. Consecutive deltas of one item are merged into one, which folds
-/// the same because nothing between them moves the turn.
 fn wire_window(
     records: &[StoredEvent],
     rows: &[u64],
@@ -286,7 +258,6 @@ fn wire_window(
         } else {
             requested.start + offset
         };
-        // Separator; also leaves room for an empty array.
         let mut size = wire_len(&wire_record(&records[index])) + 1;
         if line_limit.is_some_and(|line_limit| overhead + size > line_limit) {
             let placeholder = records[index].withheld(size as u64 - 1, Some(rows[index]));
@@ -352,16 +323,9 @@ fn wire_window(
     }
 }
 
-/// What a window is cut from: the records of the rows before `end` of a log,
-/// all of them or only its last ones, with the turns of the whole log.
-///
-/// Cursors are row positions. A blank row holds no record, so a range of
-/// cursors can hold fewer records than it spans.
 struct LogView<'a> {
     records: &'a [StoredEvent],
-    /// Lower cursor covered by this read, including blank rows.
     from: u64,
-    /// The row each record is in, ascending.
     rows: &'a [u64],
     end: u64,
     covered_end: u64,
@@ -370,12 +334,6 @@ struct LogView<'a> {
 }
 
 impl LogView<'_> {
-    /// Move a window start back to the row that opens its turn. The client
-    /// folds only the records it holds, so a window that begins mid-turn
-    /// renders a partial first turn whose entries shift as earlier pages
-    /// arrive, while a window that begins where a turn begins opens its turns
-    /// exactly where the full log does. Rows that open no turn leave the
-    /// start unchanged.
     fn turn_aligned_start(&self, start: u64) -> u64 {
         let opened_before = self.turn_starts.partition_point(|&row| row <= start);
         opened_before
@@ -383,13 +341,10 @@ impl LogView<'_> {
             .map_or(start, |last| self.turn_starts[last])
     }
 
-    /// The index of the first record at or after row `position`.
     fn index(&self, position: u64) -> usize {
         self.rows.partition_point(|row| *row < position)
     }
 
-    /// The row a window whose first record is `index` starts at, when it
-    /// was asked to start at `requested`, the row of record `first`.
     fn start(&self, index: usize, first: usize, requested: u64) -> u64 {
         if index == first {
             requested.max(self.from)
@@ -398,13 +353,6 @@ impl LogView<'_> {
         }
     }
 
-    /// The window answering a subscription, which always reaches the end of
-    /// the log: the records from its cursor on when they fit one reply, and
-    /// otherwise, or without a cursor, a baseline: the tail from a turn start
-    /// about [`BASELINE_RECORDS`] rows back, cut to the byte budget from its
-    /// newest end. A client that missed more than a reply holds gets the
-    /// thread as a fresh subscriber does, in one reply, rather than every
-    /// record it missed over as many round trips.
     fn events_window(&self, subscription: &Subscription, line_limit: Option<usize>) -> ServerEvent {
         let continuation = subscription
             .after
@@ -419,8 +367,6 @@ impl LogView<'_> {
         }
     }
 
-    /// The records from `after` on, as many as fit one reply, or without it
-    /// the baseline [`Self::events_window`] describes.
     fn window(&self, topic: &Topic, after: Option<u64>, line_limit: Option<usize>) -> ServerEvent {
         let empty = HostMessage::Event(EventEnvelope {
             request_id: Some(u64::MAX),
@@ -497,48 +443,22 @@ impl LogView<'_> {
     }
 }
 
-/// The bytes a reply spends besides its records, measured on `empty`, a reply
-/// without records whose numbers are as long as any reply's.
 fn wire_overhead(empty: &HostMessage) -> usize {
     serde_json::to_vec(empty).expect("serializable reply").len() + 1
 }
 
-/// How far back a baseline reaches before its turn start and byte budget.
 const BASELINE_RECORDS: u64 = 400;
 
-/// The complete event log of one session, held in memory while the session
-/// is resident so history windows cost the page rather than a re-read of the
-/// stored log, plus the fold that decides where each window may start.
-///
-/// Memory policy: [`AppState::event_records`] holds a log for every live or
-/// parked session (bounded by the resident LRU) and for nothing else. A log
-/// is read off the mailbox ([`Hydration`]) when a client opens the session or
-/// when the session first appends in this process, and is dropped once the
-/// session leaves residency and the store writer has flushed every append
-/// queued from it ([`AppState::release_stale_session_logs`]): until then the
-/// log, not the store, is the whole conversation.
-///
-/// A turn-changes snapshot that a later one supersedes is held without its
-/// diffs, as the store keeps it, so no window sends them.
 #[derive(Clone)]
 pub(super) struct SessionLog {
     records: Vec<StoredEvent>,
     retained_bytes: usize,
-    /// The stored row each record is in, ascending.
     rows: Vec<u64>,
-    /// The rows of the records that opened the turns `fold` holds.
     turn_starts: TurnStarts,
-    /// `Timeline::fold_events(records)`, extended by every push so an append
-    /// can tell whether it opens a turn, and cloned by timeline loads instead
-    /// of folding the records again.
     fold: Timeline,
-    /// The record index of each turn's latest snapshot.
     snapshots: TurnSnapshots<usize>,
-    /// Item streams, by the row each record is in.
     streams: ItemStreams<u64>,
-    /// The stored row the next append takes.
     next_row: u64,
-    /// The end flushed by the release barrier in flight, if any.
     release_barrier: Option<u64>,
 }
 
@@ -561,9 +481,6 @@ impl SessionLog {
         session_log
     }
 
-    /// Append the record the store is about to append, returning the rows of
-    /// the streamed deltas it supersedes. The log keeps them: its fold is the
-    /// same either way.
     pub(super) fn push(&mut self, record: StoredEvent) -> Option<SupersededStream<u64>> {
         let row = self.next_row;
         self.next_row += 1;
@@ -598,17 +515,14 @@ impl SessionLog {
         &self.records
     }
 
-    /// The records in rows from `position` on.
     pub(super) fn records_from(&self, position: u64) -> &[StoredEvent] {
         &self.records[self.rows.partition_point(|row| *row < position)..]
     }
 
-    /// The pure fold of every record, before any `mark_idle`.
     pub(super) fn fold(&self) -> &Timeline {
         &self.fold
     }
 
-    /// Every accepted record with its row, as a store read of the same rows returns them.
     pub(super) fn event_log(&self) -> EventLog {
         EventLog {
             records: self.records.clone(),
@@ -617,7 +531,6 @@ impl SessionLog {
         }
     }
 
-    /// The row just past the last record: the log's end cursor.
     pub(super) fn end(&self) -> u64 {
         self.next_row
     }
@@ -673,7 +586,6 @@ impl SessionLog {
             .ok_or_else(|| ProtocolError::out_of_scope("image is outside this item"))
     }
 
-    /// The record in `row`, as a client receives it.
     pub(super) fn record(&self, row: u64) -> Result<StoredEvent, ProtocolError> {
         let index = self.rows.binary_search(&row).map_err(|_| ProtocolError {
             code: "not_found".into(),
@@ -718,7 +630,6 @@ impl SessionLog {
             .map_err(image_read_error)
     }
 
-    /// The whole output of one item, as the full log folds it.
     pub(super) fn item_output(
         &self,
         session_id: &str,
@@ -745,9 +656,6 @@ impl SessionLog {
     }
 }
 
-/// `response` when its reply fits one line of the asking client's connection,
-/// escapes included: a network connection closes on a longer one, so the client
-/// is told instead. An in-process client's connection has no line limit.
 fn whole_output_reply(
     response: QueryResponse,
     line_limit: Option<usize>,
@@ -773,9 +681,6 @@ fn whole_output_reply(
     Ok(response)
 }
 
-/// The last rows of a log, as many as a baseline window can use, read with
-/// the turn index of the whole log so the window is the one the whole log
-/// would give.
 pub(super) struct Tail {
     records: Vec<StoredEvent>,
     rows: Vec<u64>,
@@ -830,8 +735,6 @@ impl Tail {
             },
         )?;
         if after.is_some() && bytes > SESSION_WINDOW_BYTES {
-            // More follows the cursor than one reply holds: the subscriber
-            // gets the baseline instead (`LogView::events_window`).
             return Self::read_cut(read, None, page);
         }
         if after.is_none() {
@@ -854,24 +757,11 @@ impl Tail {
     }
 }
 
-/// A session's log being read and folded off the mailbox, and what waits for
-/// it. A session has at most one, and none while its log is resident.
-///
-/// The read covers the rows before the position the store writer found next
-/// in its queue order, so it holds every record whose append was queued
-/// before the hydration began and none queued after. Every record accepted
-/// for the session from then on is held in `pending`, in order, and takes the
-/// rows after that end.
 pub(super) struct Hydration {
     live: bool,
     pending: Vec<StoredEvent>,
-    /// Subscription replies, each with the longest line its connection
-    /// carries; one without a request id answers no request.
     replies: Vec<(Option<u64>, Subscription, Option<usize>)>,
-    /// Queries answered from the whole log.
     queries: Vec<LogQuery>,
-    /// The timeline load waiting for the log, with how many `pending` records
-    /// had been accepted when it was requested.
     timeline: Option<(TimelineLoad, usize)>,
 }
 
@@ -899,8 +789,6 @@ impl<T> LogAnswer<T> {
 }
 
 impl AppState {
-    /// The session's hydration, begun unless its log is being read already.
-    /// Callers check first that the log is not resident.
     pub(super) fn hydrate_log(
         &mut self,
         session_id: &str,
@@ -975,8 +863,6 @@ impl AppState {
         hydration
     }
 
-    /// Serve everything that waited for the log, in the order of its
-    /// records, and keep the log only if its session is resident.
     fn finish_hydration(
         &mut self,
         session_id: String,
@@ -1004,7 +890,6 @@ impl AppState {
                 for query in hydration.queries {
                     query(Err(&error));
                 }
-                // A message whose handoff waited for this log waits on.
                 let handoff_waits = self
                     .resident(&session_id)
                     .and_then(|active| active.handoff_message(cx.clock().wall()))
@@ -1025,8 +910,6 @@ impl AppState {
             session_id: session_id.clone(),
         };
         let live = hydration.live || (indexed && !hydration.replies.is_empty());
-        // Records a live log accepted are out already: a waiting subscription
-        // gets a window that holds them. Otherwise they follow the windows.
         if !live {
             self.reply_from_log(&log, &hydration.replies, cx);
         }
@@ -1063,7 +946,6 @@ impl AppState {
         if let Some((load, cursor, fold)) = folded {
             self.fold_timeline(session_id.clone(), load, cursor, fold, cx);
         }
-        // A message whose handoff waited for this log goes now.
         if self
             .resident(&session_id)
             .and_then(|active| active.handoff_message(cx.clock().wall()))
@@ -1090,8 +972,6 @@ impl AppState {
         }
     }
 
-    /// Send `window` as the reply to a subscription unless nobody is
-    /// subscribed any more, and acknowledge the request.
     fn reply_with(
         &self,
         window: ServerEvent,
@@ -1158,8 +1038,6 @@ impl AppState {
         });
     }
 
-    /// Answer `subscription` for a connection whose lines carry at most
-    /// `line_limit` bytes.
     pub(crate) fn reply_to_subscription(
         &mut self,
         request_id: Option<u64>,
@@ -1246,9 +1124,6 @@ impl AppState {
         }
     }
 
-    /// Accept a record for a session whose log is not resident. It is held
-    /// while the log is read, since its row comes after whatever the read
-    /// holds, and sent at once when the log is already live.
     pub(super) fn hold_record(&mut self, session_id: &str, record: StoredEvent, cx: &mut HostCx) {
         let hydration = self.hydrate_log(session_id, None, cx);
         let live = hydration.live;
@@ -1295,10 +1170,10 @@ impl AppState {
         }
         let task = cx.spawn_background(async move {
             answered.recv().await.unwrap_or_else(|_| {
-                Err(ProtocolError {
-                    code: "host_stopped".into(),
-                    message: "host stopped during history read".into(),
-                })
+                Err(ProtocolError::new(
+                    "host_stopped",
+                    "host stopped during history read",
+                ))
             })
         });
         (answer, task)
@@ -1334,7 +1209,6 @@ impl AppState {
         task
     }
 
-    /// The record in `row` of the session's log, as a client receives it.
     pub(super) fn session_record(
         &mut self,
         session_id: &str,
@@ -1371,8 +1245,6 @@ impl AppState {
                     .get(&read_id)
                     .map(|hydration| &hydration.pending[accepted..])
                     .unwrap_or_default();
-                // Turn starts do not describe the final turn's closing state.
-                // A later mention could reuse the id in a newly opened turn.
                 if suffix.iter().any(|record| {
                     record.item_id() == Some(addressed_id.as_str())
                         || matches!(record.event, AgentEvent::RewindCompleted { .. })
@@ -1418,10 +1290,7 @@ impl AppState {
         cx.spawn_background(async move {
             task.await
                 .map(QueryResponse::FileBytes)
-                .map_err(|error| ProtocolError {
-                    code: "preview_unavailable".into(),
-                    message: error.to_string(),
-                })
+                .map_err(|error| ProtocolError::new("preview_unavailable", error.to_string()))
         })
     }
 
@@ -1453,8 +1322,6 @@ impl AppState {
         decode_image_read(read, cx)
     }
 
-    /// The whole output of one item, for a client whose connection carries
-    /// lines of at most `line_limit` bytes.
     pub(crate) fn item_output(
         &mut self,
         session_id: &str,
@@ -1520,12 +1387,6 @@ impl AppState {
         )
     }
 
-    /// Queue a store-writer barrier for every cached log whose session left
-    /// residency, and drop the log once the barrier confirms every earlier
-    /// write committed: a cold read after that sees every append the log had
-    /// accepted. Appends that race the barrier re-arm it. A barrier that
-    /// reports a failed write, or a writer that is gone, keeps the log: it is
-    /// then the only complete copy of the conversation.
     pub(super) fn release_stale_session_logs(&mut self, cx: &mut HostCx) {
         let stale: Vec<(String, u64)> = self
             .event_records
@@ -1542,18 +1403,14 @@ impl AppState {
             self.enqueue_store_write(StoreWrite::Flush(completion), cx);
             let host_cx = cx.clone();
             HostCx::spawn_detached(cx, async move {
-                let flushed_ok = match completed.recv().await {
-                    Ok(Ok(())) => Ok(()),
-                    Ok(Err(error)) => Err(error),
-                    Err(_) => Err("the session store writer has stopped".to_owned()),
-                };
+                let flushed_ok =
+                    crate::host::await_barrier(completed, "the session store writer has stopped")
+                        .await;
                 host_cx.enqueue(move |state, cx| {
                     let Some(log) = state.event_records.get_mut(&session_id) else {
                         return;
                     };
                     if let Err(error) = flushed_ok {
-                        // The barrier stays armed, so the log is never offered
-                        // for release again.
                         log::warn!("keeping the in-memory history of {session_id}: {error}");
                         return;
                     }
@@ -1633,9 +1490,6 @@ mod tests {
             known_index: None,
         };
         let resident = SessionLog::new(store.read_log("thread").unwrap());
-        // The record after the cursor alone overflows a reply, so both the
-        // cold read and the resident log answer with the tail, in one reply
-        // that reaches the end of the log.
         let cold = Tail::read_cut(&cut, subscription.after, None)
             .unwrap()
             .unwrap()

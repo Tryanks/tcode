@@ -1,31 +1,14 @@
-//! What there is to know about the thread itself, shown while there is
-//! something: the thread it was forked from, and the threads its
-//! `notify_when` watches follow.
+use crate::ui_prelude::*;
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Role;
 
 use super::RailView;
-use crate::icon::IconName;
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// A thread the card names: its title, and its id while the index holds it.
 type Named = (String, Option<String>);
 
 #[derive(Clone)]
 struct Shown {
     source: Option<Named>,
-    /// Each watched thread's id, with the thread as the card names it.
     watched: Vec<(String, Named)>,
 }
 
@@ -47,28 +30,20 @@ fn shown(rail: &RailView, cx: &App) -> Option<Shown> {
     (source.is_some() || !watched.is_empty()).then_some(Shown { source, watched })
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     shown(rail, cx).is_some()
 }
 
-/// What the card shows below its header: the thread this one was forked
-/// from and the threads it watches, whose rows open them while they exist.
-/// Each watched thread can be stopped from its row.
 pub(super) fn body(
     rail: &RailView,
     _window: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail
+    let Shown { source, watched } = rail
         .motion
-        .keep::<Rc<RefCell<Option<Shown>>>>("rail-thread-shown");
-    if let Some(shown) = shown(rail, cx) {
-        last.replace(Some(shown));
-    }
-    let Shown { source, watched } = last.borrow().clone()?;
+        .keep_last("rail-thread-shown", shown(rail, cx))?;
     let fork = source.map(|(title, thread_id)| {
-        let label = crate::tr!("fork.forked_from", title = title.as_str()).into_owned();
+        let label = tr_s!("fork.forked_from", title = title.as_str());
         row(
             "rail-fork-origin".into(),
             IconName::GitBranch,
@@ -76,55 +51,38 @@ pub(super) fn body(
             thread_id,
             cx,
         )
-        .debug_selector(|| "fork-origin".into())
+        .dbg("fork-origin")
         .into_any_element()
     });
     let session_id = rail.session_id.clone();
     let watches = watched.into_iter().map(|(watched_id, (title, thread_id))| {
-        let label = crate::tr!("chat.rail_watching", title = title.as_str()).into_owned();
-        let row_id = SharedString::from(format!("rail-watching-{watched_id}"));
+        let label = tr_s!("chat.rail_watching", title = title.as_str());
+        let row_id = ss!("rail-watching-{watched_id}");
         let stop = session_id.clone().map(|session_id| {
-            Button::new(SharedString::from(format!(
-                "rail-stop-watching-{watched_id}"
-            )))
-            .motion(&rail.motion)
-            .ghost()
-            .xsmall()
-            .icon(IconName::EyeOff)
-            .aria_label(crate::tr!("chat.rail_stop_watching"))
-            .tooltip(crate::tr!("chat.rail_stop_watching"))
-            .on_click(cx.listener(move |rail, _, _, cx| {
-                let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
-                rail.workspace_store.update(cx, |store, _| {
-                    store.stop_watching_threads(session_id, vec![watched_id])
-                });
-            }))
+            Button::new(ss!("rail-stop-watching-{watched_id}"))
+                .motion(&rail.motion)
+                .ghost_xs()
+                .icon(IconName::EyeOff)
+                .aria_tooltip(tr!("chat.rail_stop_watching"))
+                .on_click(cx.listener(move |rail, _, _, cx| {
+                    let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
+                    rail.workspace_store.update(cx, |store, _| {
+                        store.stop_watching_threads(session_id, vec![watched_id])
+                    });
+                }))
         });
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .gap_1()
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(row(row_id, IconName::Eye, label, thread_id, cx)),
-            )
-            .children(stop)
-            .into_any_element()
+        kids!(
+            h_flex().full_min().gap_1().items_center(),
+            div()
+                .grow_min()
+                .child(row(row_id, IconName::Eye, label, thread_id, cx)),
+            ..stop
+        )
+        .into_any_element()
     });
-    Some(
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .children(fork)
-            .children(watches)
-            .into_any_element(),
-    )
+    Some(kids!(v_flex().full_min(), ..fork, ..watches).into_any_element())
 }
 
-/// A row naming another thread, which opens it while `thread_id` says it exists.
 fn row(
     id: SharedString,
     icon: IconName,
@@ -134,39 +92,32 @@ fn row(
 ) -> crate::material::Clickable<gpui::Div> {
     let radius = crate::material::radius_card(cx);
     let opens = thread_id.is_some();
-    crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
-        .relative()
-        .w_full()
-        .min_w_0()
-        .px_1()
-        .py_1()
-        .gap_1p5()
-        .items_center()
-        .rounded(radius)
-        .text_body(false, cx)
-        .when(!opens, |row| row.text_color(cx.theme().muted_foreground))
-        .when(opens, |row| {
-            row.cursor_pointer()
-                .child(crate::material::row_hover(radius, cx))
-        })
-        .child(
-            div()
-                .flex_none()
-                .text_color(cx.theme().muted_foreground)
-                .child(crate::icon::Icon::new(icon).xsmall()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(SharedString::from(label))),
-        )
-        .when_some(thread_id, |row, thread_id| {
-            row.on_click(cx.listener(move |rail, _, _, cx| {
-                let thread_id = thread_id.clone();
-                rail.workspace_store
-                    .update(cx, |store, cx| store.show_thread(thread_id, cx));
-            }))
-        })
+    kids!(
+        crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
+            .relative()
+            .full_min()
+            .px_1()
+            .py_1()
+            .gap_1p5()
+            .items_center()
+            .rounded(radius)
+            .text_body(false, cx)
+            .when(!opens, |row| row.muted_fg(cx))
+            .when(opens, |row| {
+                row.cursor_pointer()
+                    .child(crate::material::row_hover(radius, cx))
+            }),
+        div()
+            .flex_none()
+            .muted_fg(cx)
+            .child(crate::icon::Icon::new(icon).xsmall()),
+        fade_flex(SharedString::from(label))
+    )
+    .when_some(thread_id, |row, thread_id| {
+        row.on_click(cx.listener(move |rail, _, _, cx| {
+            let thread_id = thread_id.clone();
+            rail.workspace_store
+                .update(cx, |store, cx| store.show_thread(thread_id, cx));
+        }))
+    })
 }

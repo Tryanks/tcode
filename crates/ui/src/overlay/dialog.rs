@@ -1,34 +1,17 @@
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
-};
+use gpui::{ClickEvent, FocusHandle, RenderOnce, StyleRefinement, WeakFocusHandle};
 use gpui_base::motion::PresenceSample;
 
-use crate::{
-    icon::IconName,
-    motion::{self, PresencePhase},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{Button, ButtonVariant, ButtonVariants as _},
-};
+use crate::{motion, motion::PresencePhase, widgets::Button, widgets::ButtonVariant};
 use gpui_base::StyledExt as _;
 
 use super::OverlayExt as _;
 
-/// gpui-base's `Dialog` is an unstyled host with no width; these two widths
-/// are Tcode's, named here once. Forms take the default; content dialogs take
-/// [`Dialog::wide`], which matches the palette so the app has one wide
-/// overlay width.
 const DIALOG_WIDTH: f32 = 448.;
 const DIALOG_WIDE_WIDTH: f32 = 640.;
 
-/// gpui `list`/`uniform_list` need a definite height, and the dialog's own
-/// height cannot be read back from a builder; the two list dialogs (ACP
-/// agents, plugins) share this one height.
 pub(crate) const DIALOG_LIST_HEIGHT: f32 = 456.;
 
 type Decision = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool>;
@@ -36,12 +19,8 @@ type Closed = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type ContentBuilder = Rc<dyn Fn(DialogContent, &mut Window, &mut App) -> DialogContent>;
 
 pub(crate) struct ActiveDialog {
-    /// Unique per opening: a dialog opened again is a new one with its own
-    /// motion.
     pub id: usize,
     pub closing: bool,
-    /// The open dialogs below this one when it opened, fixed so its offset
-    /// and element ids hold while dialogs beneath it leave.
     pub layer: usize,
     pub focus_handle: FocusHandle,
     pub previous_focus_handle: Option<WeakFocusHandle>,
@@ -76,22 +55,8 @@ impl Default for DialogButtons {
 }
 
 impl DialogButtons {
-    pub fn ok_text(mut self, text: impl Into<SharedString>) -> Self {
-        self.ok_text = Some(text.into());
-        self
-    }
-    pub fn cancel_text(mut self, text: impl Into<SharedString>) -> Self {
-        self.cancel_text = Some(text.into());
-        self
-    }
-    pub fn ok_variant(mut self, variant: ButtonVariant) -> Self {
-        self.ok_variant = variant;
-        self
-    }
-    pub fn show_cancel(mut self, show: bool) -> Self {
-        self.show_cancel = show;
-        self
-    }
+    crate::builders!(into into => pub ok_text(impl Into<SharedString>), pub cancel_text(impl Into<SharedString>));
+    crate::builders!(val => pub ok_variant(ButtonVariant), pub show_cancel(bool));
     fn on_ok(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
@@ -137,8 +102,6 @@ impl Styled for DialogContent {
 
 impl RenderOnce for DialogContent {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // Its basis is the height a builder sets: under an auto-height
-        // dialog a zero basis would size it by its content alone.
         self.base.flex_auto().min_h_0().children(self.children)
     }
 }
@@ -159,12 +122,26 @@ impl DialogActions {
         }
     }
 
-    /// Actions on the left of the row, wrapping before they push the trailing
-    /// actions (the element's children) off the right edge.
     pub fn leading(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
         self.leading
             .extend(children.into_iter().map(IntoElement::into_any_element));
         self
+    }
+
+    pub fn cancel(self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        self.child(
+            Button::new(id)
+                .label(label)
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
+    }
+
+    pub fn cancel_primary(
+        cancel_id: impl Into<ElementId>,
+        cancel_label: impl Into<SharedString>,
+        primary: impl IntoElement,
+    ) -> Self {
+        Self::new().cancel(cancel_id, cancel_label).child(primary)
     }
 }
 
@@ -180,29 +157,19 @@ impl ParentElement for DialogActions {
     }
 }
 
-impl Styled for DialogActions {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(DialogActions => style);
 
 impl RenderOnce for DialogActions {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        gpui_base::h_flex()
+        kids!(gpui_base::h_flex()
             .items_center()
             .gap_2()
             .justify_end()
-            .refine_style(&self.style)
-            .when(!self.leading.is_empty(), |el| {
-                el.child(
-                    gpui_base::h_flex()
+            .refine_style(&self.style), if !self.leading.is_empty() => gpui_base::h_flex()
                         .flex_1()
                         .flex_wrap()
                         .gap_2()
-                        .children(self.leading),
-                )
-            })
-            .children(self.children)
+                        .children(self.leading), ..self.children)
     }
 }
 
@@ -212,8 +179,6 @@ enum DialogBase {
 }
 
 impl DialogBase {
-    // Internal fan-out straight into the base builder calls; a params struct
-    // would be used exactly once.
     #[allow(clippy::too_many_arguments)]
     fn render(
         self,
@@ -228,38 +193,29 @@ impl DialogBase {
         on_cancel: Decision,
         on_close: Closed,
     ) -> AnyElement {
+        macro_rules! configure {
+            ($base:expr) => {
+                $base
+                    .layer(layer, topmost)
+                    .focus_handle(focus)
+                    .close_on_escape(keyboard)
+                    .backdrop(backdrop)
+                    .popup(popup)
+                    .on_ok(move |event, window, cx| on_ok(event, window, cx))
+                    .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
+                    .on_close(move |event, window, cx| on_close(event, window, cx))
+                    .request_close(|_, window, cx| window.close_dialog(cx))
+            };
+        }
         match self {
-            Self::Dialog(base) => base
-                .layer(layer, topmost)
-                .focus_handle(focus)
-                .close_on_escape(keyboard)
-                .close_on_backdrop_press(overlay_closable)
-                .backdrop(backdrop)
-                .popup(popup)
-                .on_ok(move |event, window, cx| on_ok(event, window, cx))
-                .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
-                .on_close(move |event, window, cx| on_close(event, window, cx))
-                .request_close(|_, window, cx| window.close_dialog(cx))
-                .into_any_element(),
-            Self::Alert(base) => base
-                .layer(layer, topmost)
-                .focus_handle(focus)
-                .close_on_escape(keyboard)
-                .backdrop(backdrop)
-                .popup(popup)
-                .on_ok(move |event, window, cx| on_ok(event, window, cx))
-                .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
-                .on_close(move |event, window, cx| on_close(event, window, cx))
-                .request_close(|_, window, cx| window.close_dialog(cx))
-                .into_any_element(),
+            Self::Dialog(base) => {
+                configure!(base.close_on_backdrop_press(overlay_closable)).into_any_element()
+            }
+            Self::Alert(base) => configure!(base).into_any_element(),
         }
     }
 }
 
-/// A dialog's sheet form on gpui-base's [`gpui_base::Sheet`]. That host has no
-/// `Confirm` action, topmost switch or Escape switch of its own, which is why
-/// [`Dialog::sheet`] is kept to dialogs that do not close on Enter, and it
-/// announces no dialog, so the surface takes that role.
 struct SheetForm {
     focus: FocusHandle,
     close: super::SheetClose,
@@ -382,81 +338,29 @@ impl Dialog {
         this.overlay_closable = false;
         this
     }
-    pub fn title(mut self, title: impl IntoElement) -> Self {
-        self.title = Some(title.into_any_element());
-        self
-    }
-    pub fn content<F>(mut self, builder: F) -> Self
-    where
-        F: Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static,
-    {
-        self.content = Some(Rc::new(builder));
-        self
-    }
-    pub fn footer(mut self, footer: impl IntoElement) -> Self {
-        self.footer = Some(footer.into_any_element());
-        self
-    }
-    pub fn button_props(mut self, props: DialogButtons) -> Self {
-        self.button_props = props;
-        self
-    }
-    pub fn close_button(mut self, value: bool) -> Self {
-        self.close_button = value;
-        self
-    }
-
-    /// Span the whole window instead of floating a card: the surface brings
-    /// its own chrome, as the image viewer does.
-    pub fn fill(mut self) -> Self {
-        self.fill = true;
-        self
-    }
-
-    /// On a compact window, rise from the bottom edge as a sheet instead of
-    /// floating a card: for a short form the thumb and the keyboard work from
-    /// there. A dialog that closes on Enter stays a card (see the sheet's
-    /// host in `render`).
-    pub fn sheet(mut self) -> Self {
-        self.sheet = true;
-        self
-    }
+    crate::builders!(into into_any_element => pub title(impl IntoElement), pub footer(impl IntoElement));
+    crate::builders!(flag => pub fill, pub sheet);
+    crate::builders!(val => pub button_props(DialogButtons), pub close_button(bool), pub overlay_closable(bool), pub keyboard(bool));
+    crate::builders!(delegate button_props =>
+        pub on_ok(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static),
+        pub on_cancel(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static)
+    );
+    crate::builders!(rc => pub content(impl Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static));
+    crate::builders!(val => pub(crate) focus_handle(FocusHandle));
+    crate::builders!(some => pub(crate) presence(PresenceSample));
     pub fn w(mut self, width: impl Into<Pixels>) -> Self {
         self.width = width.into();
         self
-    }
-    pub fn width(self, width: impl Into<Pixels>) -> Self {
-        self.w(width)
-    }
-    /// The content-dialog width; forms keep the default.
-    pub fn wide(self) -> Self {
-        self.w(px(DIALOG_WIDE_WIDTH))
     }
     pub fn max_w(mut self, width: impl Into<Pixels>) -> Self {
         self.max_width = Some(width.into());
         self
     }
-    pub fn overlay_closable(mut self, value: bool) -> Self {
-        self.overlay_closable = value;
-        self
+    pub fn width(self, width: impl Into<Pixels>) -> Self {
+        self.w(width)
     }
-    pub fn keyboard(mut self, value: bool) -> Self {
-        self.keyboard = value;
-        self
-    }
-    pub fn on_ok(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_ok(handler);
-        self
-    }
-    pub fn on_cancel(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_cancel(handler);
-        self
+    pub fn wide(self) -> Self {
+        self.w(px(DIALOG_WIDE_WIDTH))
     }
     pub fn on_close(
         mut self,
@@ -470,15 +374,6 @@ impl Dialog {
         self.topmost = topmost;
         self
     }
-    pub(crate) fn focus_handle(mut self, focus: FocusHandle) -> Self {
-        self.focus_handle = focus;
-        self
-    }
-    /// The open/close motion the overlay host sampled for this dialog.
-    pub(crate) fn presence(mut self, presence: PresenceSample) -> Self {
-        self.presence = Some(presence);
-        self
-    }
 }
 
 impl ParentElement for Dialog {
@@ -486,21 +381,11 @@ impl ParentElement for Dialog {
         self.children.extend(elements);
     }
 }
-impl Styled for Dialog {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Dialog => style);
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let viewport = window.viewport_size();
-        // Every dialog carries a desktop design width, and the same views now
-        // open in phone-sized and browser viewports. Clamp here rather than at
-        // each call site: a wider-than-viewport dialog is also positioned
-        // off-screen, because `x` is derived from the same width. The height cap
-        // below keeps the footer actions reachable; `DialogContent` can shrink
-        // to nothing (`min_h_0`), so a scrolling body shrinks into it.
         let width = crate::sizing::fit_viewport(f32::from(self.width), viewport.width);
         let x = viewport.width / 2. - width / 2.;
         let inset = cx.theme().tokens.spacing.lg;
@@ -510,8 +395,6 @@ impl RenderOnce for Dialog {
             .is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         let y = viewport.height / 10. + inset * self.layer as f32;
         let as_sheet = self.sheet && crate::window_seam::window_is_compact(window, cx);
-        // Turning compact or wide, the surface glides from where the other
-        // form drew it; each form is placed against the window.
         let place = self.sheet.then(|| {
             window
                 .use_keyed_state("tcode-dialog-place", cx, |_, _| {
@@ -544,7 +427,6 @@ impl RenderOnce for Dialog {
         let content = self
             .content
             .map(|builder| builder(DialogContent::new(), window, cx));
-        // gpui-base's backdrop parent dismisses but does not block; the scrim stops wheels without occluding it.
         let backdrop = div()
             .absolute()
             .size_full()
@@ -559,9 +441,6 @@ impl RenderOnce for Dialog {
                     return el.inset_0().overflow_hidden();
                 }
                 if let Some(sheet) = &sheet {
-                    // The sheet reaches the screen's bottom edge, under the
-                    // home indicator and behind the keyboard; what it holds
-                    // stays above them.
                     return crate::material::sheet_chrome(el, cx)
                         .relative()
                         .w(viewport.width)
@@ -593,11 +472,10 @@ impl RenderOnce for Dialog {
             .refine_style(&self.style)
             .when(as_sheet, |el| {
                 el.role(gpui::Role::Dialog)
-                    .debug_selector(|| "dialog-sheet".into())
+                    .dbg("dialog-sheet")
                     .child(crate::material::sheet_grabber(cx))
             })
             .when_some(self.title, |el, title| {
-                // `pr_8` keeps a long title clear of the close button.
                 el.child(
                     div()
                         .pr_8()
@@ -609,34 +487,22 @@ impl RenderOnce for Dialog {
             .when_some(content, |el, content| el.child(content))
             .when(!self.children.is_empty(), |el| el.children(self.children))
             .when_some(self.footer, |el, footer| el.child(footer))
-            .when(self.close_button, |el| {
-                el.child(
-                    gpui_base::DialogClose::new()
-                        .absolute()
-                        .top_2()
-                        .right_2()
-                        .child(
-                            Button::new(("dialog-close-button", self.layer))
-                                .ghost()
-                                .small()
-                                .icon(IconName::Close),
-                        ),
-                )
-            });
-        // A leaving dialog keeps the open one's element tree, so its scroll
-        // and input state hold through the exit. It is inert by the base's
-        // own switches: not topmost, no Escape, no backdrop press. Focus has
-        // already gone back to the opener, so its focus trap confines nothing;
-        // the occluding scrim and the shield over the card keep the pointer
-        // from its controls, from focusing it, and from what lies beneath.
-        let popup = crate::material::raised(popup).when(exiting, |el| {
-            el.child(
-                div()
+            .child_if(self.close_button, || {
+                gpui_base::DialogClose::new()
                     .absolute()
-                    .inset_0()
-                    .occlude()
-                    .on_scroll(|_, _, cx| cx.stop_propagation()),
-            )
+                    .top_2()
+                    .right_2()
+                    .child(
+                        Button::new(("dialog-close-button", self.layer))
+                            .ghost_sm()
+                            .icon(IconName::Close),
+                    )
+            });
+        let popup = crate::material::raised(popup).child_if(exiting, || {
+            div()
+                .fill_abs()
+                .occlude()
+                .on_scroll(|_, _, cx| cx.stop_propagation())
         });
         let popup = match &place {
             Some(place) => place.part("surface", popup),
@@ -691,61 +557,20 @@ impl AlertDialog {
             button_props: DialogButtons::default(),
         }
     }
-    pub fn title(mut self, title: impl IntoElement) -> Self {
-        self.title = Some(title.into_any_element());
-        self
-    }
-    pub fn description(mut self, description: impl IntoElement) -> Self {
-        self.description = Some(description.into_any_element());
-        self
-    }
-    pub fn footer(mut self, footer: impl IntoElement) -> Self {
-        self.footer = Some(footer.into_any_element());
-        self
-    }
-    pub fn button_props(mut self, props: DialogButtons) -> Self {
-        self.button_props = props;
-        self
-    }
-    pub fn width(mut self, width: impl Into<Pixels>) -> Self {
-        self.base = self.base.width(width);
-        self
-    }
+    crate::builders!(into into_any_element => pub title(impl IntoElement), pub description(impl IntoElement), pub footer(impl IntoElement));
+    crate::builders!(val => pub button_props(DialogButtons));
+    crate::builders!(delegate base => pub width(width: impl Into<Pixels>), pub close_button(value: bool), pub keyboard(value: bool),
+        pub on_close(handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static));
+    crate::builders!(delegate button_props =>
+        pub on_ok(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static),
+        pub on_cancel(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static)
+    );
     pub fn wide(mut self) -> Self {
         self.base = self.base.wide();
         self
     }
     pub fn show_cancel(mut self, value: bool) -> Self {
         self.button_props.show_cancel = value;
-        self
-    }
-    pub fn close_button(mut self, value: bool) -> Self {
-        self.base = self.base.close_button(value);
-        self
-    }
-    pub fn keyboard(mut self, value: bool) -> Self {
-        self.base = self.base.keyboard(value);
-        self
-    }
-    pub fn on_ok(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_ok(handler);
-        self
-    }
-    pub fn on_cancel(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_cancel(handler);
-        self
-    }
-    pub fn on_close(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.base = self.base.on_close(handler);
         self
     }
 
@@ -757,7 +582,7 @@ impl AlertDialog {
                 .button_props
                 .cancel_text
                 .clone()
-                .unwrap_or_else(|| crate::tr!("settings.cancel").into_owned().into());
+                .unwrap_or_else(|| tr!("settings.cancel").into());
             Button::new("alert-cancel")
                 .label(label)
                 .on_click(move |event, window, cx| {
@@ -771,7 +596,7 @@ impl AlertDialog {
             .button_props
             .ok_text
             .clone()
-            .unwrap_or_else(|| crate::tr!("dialog.ok").into_owned().into());
+            .unwrap_or_else(|| tr!("dialog.ok").into());
         let ok = Button::new("alert-ok")
             .label(ok_label)
             .with_variant(self.button_props.ok_variant)
@@ -780,12 +605,10 @@ impl AlertDialog {
                     window.close_dialog(cx);
                 }
             });
-        let footer = self.footer.take().unwrap_or_else(|| {
-            DialogActions::new()
-                .children(cancel)
-                .child(ok)
-                .into_any_element()
-        });
+        let footer = self
+            .footer
+            .take()
+            .unwrap_or_else(|| kids!(DialogActions::new(), ..cancel, ok).into_any_element());
         let typography = &cx.theme().tokens.typography;
         self.base.button_props = self.button_props;
         self.base.title = None;
@@ -821,5 +644,52 @@ impl Styled for AlertDialog {
 impl RenderOnce for AlertDialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.build_surface(window, cx)
+    }
+}
+
+type ConfirmDecision = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+
+#[derive(Clone)]
+pub struct ConfirmSpec {
+    pub(crate) title: SharedString,
+    pub(crate) description: Option<SharedString>,
+    pub(crate) ok_text: SharedString,
+    pub(crate) cancel_text: Option<SharedString>,
+    pub(crate) ok_variant: ButtonVariant,
+    pub(crate) on_ok: ConfirmDecision,
+    pub(crate) on_cancel: Option<ConfirmDecision>,
+}
+
+impl ConfirmSpec {
+    pub fn new(
+        title: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        ok_text: impl Into<SharedString>,
+        on_ok: impl Fn(&mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            description: Some(description.into()),
+            ok_text: ok_text.into(),
+            cancel_text: None,
+            ok_variant: ButtonVariant::Primary,
+            on_ok: Rc::new(on_ok),
+            on_cancel: None,
+        }
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.ok_variant = ButtonVariant::Danger;
+        self
+    }
+
+    pub fn cancel_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.cancel_text = Some(text.into());
+        self
+    }
+
+    pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) -> bool + 'static) -> Self {
+        self.on_cancel = Some(Rc::new(handler));
+        self
     }
 }

@@ -2,8 +2,6 @@ use std::path::Path;
 use tcode_core::pull_request::{StackRebaseFailure, StackRebaseStep};
 use tcode_services::github::stack_rebase::{self, Identity, RebaseLayer};
 
-/// A bare repository standing in for GitHub, holding a three-layer stack cut from `main`, with
-/// `main` moved ahead since. Each layer changes its own file, so each has one commit of its own.
 struct Remote {
     _root: tempdir::Dir,
     path: std::path::PathBuf,
@@ -56,8 +54,6 @@ impl Remote {
             &root,
             &["init", "--quiet", "--bare", path.to_str().unwrap()],
         );
-        // One `git fast-import` writes the history: `main`'s first commit, each layer on the one
-        // below it, then `main` moved ahead.
         let data = |text: &str| format!("data {}\n{text}\n", text.len());
         let mut stream = String::new();
         let mut commit = |mark: usize,
@@ -156,7 +152,6 @@ impl Remote {
         let (_running, stop) = smol::channel::bounded(1);
         stack_rebase::cascade(
             self.path.to_str().unwrap(),
-            // An extra header keyed to a filesystem remote is never sent.
             "fixture-token",
             &Identity::new("Host", "host@example.test"),
             "main",
@@ -205,7 +200,6 @@ fn each_layer_moves_only_its_own_commits_onto_the_rebased_layer_below() {
             "Host <host@example.test>"
         );
     }
-    // Rebased already, the stack has nothing to move.
     let again = remote.rebase(&remote.layers());
     assert_eq!(again, vec![StackRebaseStep::AlreadyCurrent; 3]);
 }

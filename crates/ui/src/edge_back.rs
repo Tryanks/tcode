@@ -1,10 +1,9 @@
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{App, Pixels, Point, TouchPhase, Window, px};
+use gpui::{Point, TouchPhase};
 use gpui_base::motion::{Spring, spring};
 
-// gpui-base has no edge gesture or interactive NavStack/Sheet progress API.
-// Keep recognition shared here; focus, dismissal and settling remain base primitives.
 #[derive(Default)]
 pub(crate) struct BackProgress {
     pub travel: Pixels,
@@ -17,7 +16,6 @@ impl BackProgress {
         (f32::from(self.travel) / f32::from(self.width).max(1.)).clamp(0., 1.)
     }
 
-    /// Whether the travel alone commits, whatever the release speed.
     pub fn past_threshold(&self) -> bool {
         self.travel >= self.width / 3.
     }
@@ -32,8 +30,6 @@ impl BackProgress {
 }
 
 pub(crate) const SETTLE: Duration = Duration::from_millis(200);
-
-/// How far in from the screen's left edge a swipe inward is navigation's.
 pub(crate) const EDGE_WIDTH: Pixels = px(20.);
 
 pub(crate) fn settle(
@@ -52,9 +48,6 @@ pub(crate) fn settle(
     )
 }
 
-/// GPUI flings every released pan, a swipe it does not scroll too, and spends
-/// the next touch, a tap included, on catching that invisible fling. A touch
-/// that starts and cancels at once at the pan's `origin` catches it instead.
 pub(crate) fn catch_fling(origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
         for phase in [TouchPhase::Started, TouchPhase::Cancelled] {

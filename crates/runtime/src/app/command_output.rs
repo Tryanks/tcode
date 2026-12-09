@@ -1,19 +1,11 @@
-//! Command output rendered by the host and pushed on [`Topic::CommandOutput`].
-
 use super::*;
 use tcode_protocol::{CommandResponse, HostMessage, TerminalFrame};
 
-/// Each render replays the output's tail into a fresh emulator, so a growing
-/// command is pushed at a fraction of a live terminal's frame rate.
 pub(crate) const PUSH_INTERVAL: Duration = Duration::from_millis(100);
 
-/// One subscribed `(session, item, cols)` while any client holds it.
 pub(super) struct CommandOutputFeed {
-    /// Tells a completion for an earlier subscription of the same topic apart.
     generation: u64,
-    /// Advanced by every record that touches the item.
     revision: u64,
-    /// The revision the latest push render read.
     rendered: u64,
     rendering: bool,
     timer_armed: bool,
@@ -21,13 +13,9 @@ pub(super) struct CommandOutputFeed {
     held: Held,
 }
 
-/// What the topic's subscribers hold, which the next push continues from.
 enum Held {
     Nothing,
-    /// Every subscriber holds this screen, so a push sends what changed.
     Same(TerminalFrame),
-    /// A subscriber was answered with a screen the others do not hold, so
-    /// the next push sends the whole screen.
     Mixed,
 }
 
@@ -52,8 +40,6 @@ impl AppState {
         self.command_output_feeds.remove(topic);
     }
 
-    /// Answer a subscriber with the output as it stands now. A refused render
-    /// ends the subscription: the item is unknown or out of scope for everyone.
     pub(super) fn reply_command_output(
         &mut self,
         request_id: Option<u64>,
@@ -102,9 +88,6 @@ impl AppState {
         });
     }
 
-    /// A reply read at `revision` reached its subscriber. When the output
-    /// moved on while it rendered, a newer push may already have arrived there
-    /// and been overwritten by this reply, so the latest output goes out again.
     fn command_output_replied(&mut self, topic: &Topic, revision: u64, frame: &TerminalFrame) {
         let Some(feed) = self.command_output_feeds.get_mut(topic) else {
             return;
@@ -121,8 +104,6 @@ impl AppState {
         };
     }
 
-    /// A record touched `item_id`; every width subscribed to it is rendered
-    /// again.
     pub(super) fn command_output_changed(
         &mut self,
         session_id: &str,
@@ -149,8 +130,6 @@ impl AppState {
         }
     }
 
-    /// Render now when the last render started a [`PUSH_INTERVAL`] ago,
-    /// otherwise coalesce into one render at that boundary.
     fn schedule_command_output(&mut self, topic: &Topic, cx: &mut HostCx) {
         let Some(feed) = self.command_output_feeds.get_mut(topic) else {
             return;
@@ -222,11 +201,7 @@ impl AppState {
                     };
                     if let Some(event) = event {
                         feed.held = Held::Same(frame);
-                        cx.emit(HostEvent::Domain(EventEnvelope {
-                            request_id: None,
-                            topic: topic.clone(),
-                            event,
-                        }));
+                        cx.emit_domain(topic.clone(), event);
                     }
                 }
                 state.schedule_command_output(&topic, cx);

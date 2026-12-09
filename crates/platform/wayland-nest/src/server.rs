@@ -1,6 +1,3 @@
-//! The nested compositor: one client, software composition onto the host's
-//! surfaces, the session's pointer, and keys and text the host sends.
-
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io::{self, Read as _, Write as _};
@@ -59,7 +56,6 @@ use crate::{Event, Placement, ViewId};
 
 mod text_input;
 
-/// Text clipboard types, most preferred first.
 const TEXT_MIME_TYPES: [&str; 5] = [
     "text/plain;charset=utf-8",
     "UTF8_STRING",
@@ -68,15 +64,8 @@ const TEXT_MIME_TYPES: [&str; 5] = [
     "STRING",
 ];
 
-/// The socket's name, before the process id.
 const SOCKET_PREFIX: &str = "tcode-nest-";
 
-/// A running nested compositor.
-///
-/// Once its client has connected, the compositor thread outlives this handle
-/// and serves the client for the life of the process: GDK exits the process
-/// when its display connection is lost, and the embedded client is GTK in
-/// this process.
 pub struct Nest {
     socket: String,
     commands: Sender<Command>,
@@ -110,8 +99,6 @@ enum Command {
         text: String,
         cursor: Option<(usize, usize)>,
     },
-    /// The client's copy was read: the nest's own selection, which answers
-    /// from the host's clipboard, takes its place.
     OfferClipboard,
 }
 
@@ -130,8 +117,6 @@ impl Nest {
             .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))?;
         let socket = format!("{SOCKET_PREFIX}{}", std::process::id());
         let path = runtime.join(&socket);
-        // A run with this process id that ended before its client connected
-        // left its socket behind.
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -173,7 +158,6 @@ impl Nest {
         })
     }
 
-    /// The `WAYLAND_DISPLAY`-style name the embedded client connects to.
     pub fn socket_name(&self) -> &str {
         &self.socket
     }
@@ -196,56 +180,38 @@ impl Nest {
         });
     }
 
-    /// Sizes `view` and shows `placement.crop` of it on its surface; `None`
-    /// stops drawing it, for a surface the host has hidden. A hidden view's
-    /// client is not asked for frames.
     pub fn place(&self, view: ViewId, placement: Option<Placement>) {
         self.send(Command::Place { view, placement });
     }
 
-    /// Stops using the surface of `view`; returns once nothing of the nest
-    /// refers to it.
     pub fn detach(&self, view: ViewId) {
         let (done, wait) = std::sync::mpsc::channel();
         self.send(Command::Detach { view, done });
         let _ = wait.recv();
     }
 
-    /// Stops using the host's display; returns once nothing of the nest
-    /// refers to it. Views are no longer drawn.
     pub fn leave_host(&self) {
         let (done, wait) = std::sync::mpsc::channel();
         self.send(Command::LeaveHost { done });
         let _ = wait.recv();
     }
 
-    /// Presses or releases an evdev key on the view with keyboard focus.
     pub fn key(&self, code: u32, pressed: bool) {
         self.send(Command::Key { code, pressed });
     }
 
-    /// Types `c` on the view with keyboard focus as a key press, for a
-    /// character the nest's US layout ([`evdev_key`](crate::evdev_key))
-    /// cannot type. Unlike [`Nest::commit_text`], it reaches the client in
-    /// order with the keys around it.
     pub fn type_char(&self, c: char) {
         self.send(Command::Type(c));
     }
 
-    /// Gives the keyboard to `view`, or takes it away.
     pub fn focus(&self, view: Option<ViewId>) {
         self.send(Command::Focus(view));
     }
 
-    /// Inserts `text` into the focused view's text field, as an input method
-    /// commits it, ending any composition.
     pub fn commit_text(&self, text: String) {
         self.send(Command::CommitText(text));
     }
 
-    /// Shows `text` as the focused text field's composition, with its cursor
-    /// at the byte range `cursor` of `text` (`None` hides the cursor). Empty
-    /// `text` ends the composition without inserting anything.
     pub fn compose_text(&self, text: String, cursor: Option<Range<usize>>) {
         let cursor = cursor.map(|cursor| (cursor.start, cursor.end));
         self.send(Command::ComposeText { text, cursor });
@@ -258,31 +224,21 @@ impl Nest {
     }
 }
 
-/// The embedded client asking for the clipboard's text.
 pub struct Paste(OwnedFd);
 
 impl Paste {
-    /// Gives the client `text`; `None` when the clipboard holds no text.
     pub fn answer(self, text: Option<String>) {
         let Some(text) = text else {
             return;
         };
-        // The client reads from its own thread of control, in its own time.
         std::thread::spawn(move || {
             let _ = std::fs::File::from(self.0).write_all(text.as_bytes());
         });
     }
 }
 
-/// The evdev code of the key [`State::type_char`] rebinds: F24, which the
-/// host never sends since no key of a US layout types it.
 const SPARE_KEY: u32 = 194;
 
-/// The nest's keymap: US on an evdev PC keyboard, as the host's keys are
-/// translated to ([`crate::evdev_key`]), with `<FK24>` ([`SPARE_KEY`]) typing
-/// `spare`. Spelled out rather than taken from XKB_DEFAULT_* in the
-/// environment, which applies to the user's own keyboard, not to the codes
-/// the host sends.
 fn keymap(spare: Option<char>) -> String {
     let spare = spare
         .map(|c| format!("key <FK24> {{ [ U{:04X} ] }};", u32::from(c)))
@@ -297,8 +253,6 @@ fn keymap(spare: Option<char>) -> String {
     )
 }
 
-/// Runs the compositor until the handle is dropped with no client connected,
-/// or the event loop fails.
 fn run(
     listener: UnixListener,
     path: PathBuf,
@@ -358,7 +312,6 @@ fn run(
         .map_err(|error| io::Error::other(error.error))?;
 
     let _ = ready.send(Ok(()));
-    // With a client connected the thread must go on: see [`Nest`].
     while !(state.abandoned && state.client.is_none()) {
         event_loop
             .dispatch(None, &mut state)
@@ -385,36 +338,25 @@ impl ClientData for ClientState {
 
 struct Popup {
     surface: PopupSurface,
-    /// Position and size relative to the parent's window geometry.
     geometry: Rectangle<i32, Logical>,
     grab: bool,
 }
 
 struct Dialog {
     toplevel: ToplevelSurface,
-    /// The size it was last asked to take to fit the view, if it had to be.
     fitted: Option<Size<i32, Logical>>,
 }
 
 struct View {
     toplevel: ToplevelSurface,
     size: Option<Size<i32, Logical>>,
-    /// The client's windows that belong to this one (a file chooser, a
-    /// colour chooser), bottom to top. They are drawn in the middle of the
-    /// view, over its toplevel.
     dialogs: Vec<Dialog>,
-    /// Bottom to top, over the dialogs.
     popups: Vec<Popup>,
-    /// Frame callbacks for content not yet drawn on the host.
     callbacks: Vec<WlCallback>,
-    /// Frame callbacks of content drawn on the host, answered when the
-    /// session asks for the next frame.
     in_flight: Vec<WlCallback>,
     dirty: bool,
 }
 
-/// A surface's committed buffer, held until the client replaces it and read
-/// where it lies.
 struct Contents {
     surface: WlSurface,
     buffer: WlBuffer,
@@ -425,11 +367,8 @@ struct Contents {
 pub(crate) struct State {
     dh: DisplayHandle,
     handle: LoopHandle<'static, State>,
-    /// The session's side; `None` once the host has left.
     pub(crate) host: Option<Host>,
-    /// The one client the socket accepted.
     client: Option<ClientId>,
-    /// Whether the [`Nest`] handle is gone.
     abandoned: bool,
     compositor: CompositorState,
     xdg_shell: XdgShellState,
@@ -442,16 +381,12 @@ pub(crate) struct State {
     pointer: PointerHandle<State>,
     keyboard: KeyboardHandle<State>,
     views: HashMap<ViewId, View>,
-    /// Toplevels whose title has not named a view yet.
     unclaimed: Vec<ToplevelSurface>,
-    /// Sizes asked for before the view's toplevel appeared.
     requested: HashMap<ViewId, Size<i32, Logical>>,
     contents: HashMap<ObjectId, Contents>,
     keyboard_view: Option<ViewId>,
-    /// The character [`SPARE_KEY`] types, if it was rebound.
     spare: Option<char>,
     text_inputs: text_input::TextInputs,
-    /// The seat and type of a selection the client set, to be read.
     copied: Option<(Seat<State>, &'static str)>,
     commands: Sender<Command>,
     events: async_channel::Sender<Event>,
@@ -471,8 +406,6 @@ impl State {
         let shm = ShmState::new::<Self>(&dh, Vec::new());
         let data_device = DataDeviceState::new::<Self>(&dh);
         let outputs = OutputManagerState::new_with_xdg_output::<Self>(&dh);
-        // GTK fits windows to their monitor, so the output must be larger than
-        // any view.
         let output = Output::new(
             "nest".into(),
             PhysicalProperties {
@@ -499,7 +432,6 @@ impl State {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
         let pointer = seat.add_pointer();
-        // Key repeat is off: the host repeats keys itself and sends each repeat.
         let keyboard = seat
             .add_keyboard(
                 XkbConfig {
@@ -615,10 +547,6 @@ impl State {
         }
     }
 
-    /// Makes the nest's own selection the clipboard: one that asks the host
-    /// for its clipboard's text each time the client pastes. The nest cannot
-    /// watch the session's clipboard, and this way it never holds a copy
-    /// that could be out of date.
     fn offer_clipboard(&self) {
         let mime_types = TEXT_MIME_TYPES.map(String::from).to_vec();
         set_data_device_selection(&self.dh, &self.seat, mime_types, ());
@@ -643,13 +571,6 @@ impl State {
         );
     }
 
-    /// Binds [`SPARE_KEY`] to `c` and presses it.
-    ///
-    /// GTK 3 applies text-input-v3 text while it reads the Wayland
-    /// connection, ahead of the key events GDK has queued from the same
-    /// read, so a character committed that way could land before keys typed
-    /// just before it. Key events stay in order, and GDK reads a keymap
-    /// change in the same stream as the keys.
     fn type_char(&mut self, c: char) {
         if self.spare != Some(c) {
             let keyboard = self.keyboard.clone();
@@ -713,7 +634,6 @@ impl State {
                 view.callbacks.extend(callbacks);
                 view.dirty = true;
             }
-            // A surface of no view is drawn nowhere, so nothing paces it.
             None => {
                 let time = self.time();
                 for callback in callbacks {
@@ -723,8 +643,6 @@ impl State {
         }
     }
 
-    /// Asks a dialog larger than its view to be the view's size, so that all
-    /// of it can be reached: the view is all of the dialog that is shown.
     fn fit_dialog(&mut self, surface: &WlSurface) {
         let Some(id) = self.view_of(surface) else {
             return;
@@ -785,7 +703,6 @@ impl State {
         }
     }
 
-    /// The view whose toplevel, dialog or popup is `surface`.
     fn view_of(&self, surface: &WlSurface) -> Option<ViewId> {
         self.views.iter().find_map(|(id, view)| {
             (view.toplevel.wl_surface() == surface
@@ -801,7 +718,6 @@ impl State {
         })
     }
 
-    /// Binds toplevels whose title names a view.
     fn claim(&mut self) {
         let mut index = 0;
         while index < self.unclaimed.len() {
@@ -812,8 +728,6 @@ impl State {
                     .and_then(|data| data.lock().ok()?.title.clone())
             });
             let Some(id) = title.as_deref().and_then(ViewId::from_title) else {
-                // A window the client opened for one of a view's windows is
-                // that view's dialog.
                 let owner = self.unclaimed[index]
                     .parent()
                     .and_then(|parent| self.view_of(&parent));
@@ -856,8 +770,6 @@ impl State {
         }
     }
 
-    /// The size of `view`: what it was configured to once its client has
-    /// drawn, otherwise whatever it drew.
     fn view_size(&self, view: &View) -> Size<i32, Logical> {
         self.window_geometry(view.toplevel.wl_surface())
             .map(|geometry| geometry.size)
@@ -865,7 +777,6 @@ impl State {
             .unwrap_or_else(|| Size::from((1, 1)))
     }
 
-    /// The xdg window geometry of `surface` in its own coordinates.
     fn window_geometry(&self, surface: &WlSurface) -> Option<Rectangle<i32, Logical>> {
         let declared = compositor::with_states(surface, |states| {
             states
@@ -881,16 +792,12 @@ impl State {
         })
     }
 
-    /// Where the window geometry of `surface` (the view's toplevel, or one of
-    /// its dialogs or popups) starts, in the view's coordinates.
     fn window_origin(&self, view: &View, surface: &WlSurface) -> Point<i32, Logical> {
         if view
             .dialogs
             .iter()
             .any(|d| d.toplevel.wl_surface() == surface)
         {
-            // In the middle of the view; one larger than the view keeps its
-            // top left corner, where its title bar is, in sight.
             let size = self
                 .window_geometry(surface)
                 .map(|geometry| geometry.size)
@@ -916,8 +823,6 @@ impl State {
         parent + popup.geometry.loc
     }
 
-    /// Where `surface` (the view's toplevel, or one of its dialogs or popups)
-    /// has its origin, in the view's coordinates.
     fn surface_origin(&self, view: &View, surface: &WlSurface) -> Point<i32, Logical> {
         let own = self
             .window_geometry(surface)
@@ -926,11 +831,6 @@ impl State {
         self.window_origin(view, surface) - own
     }
 
-    /// Places a popup inside the view, letting the positioner's constraint
-    /// adjustments flip, slide or shrink it to fit (GTK scrolls a shrunken
-    /// menu). A view is drawn on one host surface, cropped to where the view
-    /// is shown, so a popup reaching past it would be cut off; showing it
-    /// beyond the view would take a host surface of its own.
     fn place_popup(
         &self,
         view: &View,
@@ -945,7 +845,6 @@ impl State {
         positioner.get_unconstrained_geometry(bounds)
     }
 
-    /// Reads the text the client last copied and hands it to the host.
     fn read_selection(&mut self) {
         let Some((seat, mime_type)) = self.copied.take() else {
             return;
@@ -963,8 +862,6 @@ impl State {
             log::error!("wayland nest: clipboard request failed: {error:?}");
             return;
         }
-        // The client writes from its own thread of control; reading here
-        // would block the compositor it is waiting on.
         let events = self.events.clone();
         let commands = self.commands.clone();
         std::thread::spawn(move || {
@@ -975,14 +872,10 @@ impl State {
                 }
                 Err(error) => log::error!("wayland nest: reading the client's copy: {error}"),
             }
-            // Only now: a client whose selection is replaced drops what it
-            // copied, read or not.
             let _ = commands.send(Command::OfferClipboard);
         });
     }
 
-    /// Draws every view that has something new to show and whose host
-    /// surface is due a frame.
     fn draw_views(&mut self) {
         let ids: Vec<ViewId> = self.views.keys().copied().collect();
         for id in ids {
@@ -1013,8 +906,6 @@ impl State {
         else {
             return;
         };
-        // New content waits for the session to ask for a frame; a view shown
-        // somewhere else is drawn there at once.
         let due = target.stale || (view.dirty && !target.awaits_session());
         if !due || placement.crop.width <= 0 || placement.crop.height <= 0 {
             return;
@@ -1070,8 +961,6 @@ impl State {
         );
     }
 
-    /// The session asked for the next frame of `id`: its client may draw
-    /// again.
     pub(crate) fn session_wants_frame(&mut self, id: ViewId) {
         let time = self.time();
         if let Some(view) = self.views.get_mut(&id) {
@@ -1081,7 +970,6 @@ impl State {
         }
     }
 
-    /// The topmost surface of `id` at `location`, with that surface's origin.
     fn surface_under(
         &self,
         id: ViewId,
@@ -1117,7 +1005,6 @@ impl State {
         ))
     }
 
-    /// The session's pointer is at `(x, y)` of `id`.
     pub(crate) fn pointer_motion(&mut self, id: ViewId, x: f64, y: f64) {
         let location = Point::from((x, y));
         let focus = self.surface_under(id, location);
@@ -1129,7 +1016,6 @@ impl State {
         self.pointer.clone().motion(self, focus, &event);
     }
 
-    /// The session's pointer left the view it was over.
     pub(crate) fn pointer_leave(&mut self) {
         let pointer = self.pointer.clone();
         let event = MotionEvent {
@@ -1141,11 +1027,6 @@ impl State {
         pointer.frame(self);
     }
 
-    /// A press outside a grabbing popup still goes to the client, as an
-    /// xdg_popup grab delivers presses on the client's own surfaces, and the
-    /// client closes the popup itself. After popup_done instead, a page whose
-    /// `<select>` popup it closed takes no more clicks or keys (WebKitGTK
-    /// 2.52, GTK 3.24.41).
     pub(crate) fn pointer_button(&mut self, button: u32, pressed: bool) {
         let event = ButtonEvent {
             serial: SERIAL_COUNTER.next_serial(),
@@ -1160,7 +1041,6 @@ impl State {
         self.pointer.clone().button(self, &event);
     }
 
-    /// Ends a group of the session's pointer events, with its scrolling.
     pub(crate) fn pointer_frame(&mut self, scroll: Option<AxisFrame>) {
         let pointer = self.pointer.clone();
         if let Some(scroll) = scroll {
@@ -1169,8 +1049,6 @@ impl State {
         pointer.frame(self);
     }
 
-    /// Gives the keyboard to the focused view's topmost grabbing popup, else
-    /// to its topmost dialog, else to its toplevel.
     fn refocus(&mut self) {
         let target = self.keyboard_view.and_then(|id| {
             let view = self.views.get(&id)?;
@@ -1204,8 +1082,6 @@ fn subsurface_offset(states: &SurfaceData) -> Point<i32, Logical> {
     }
 }
 
-/// Sets the pending configure of a view's toplevel. The tiled states keep GTK
-/// from drawing shadows or resize borders around it.
 fn configure(toplevel: &ToplevelSurface, size: Option<Size<i32, Logical>>) {
     toplevel.with_pending_state(|state| {
         state.size = size;
@@ -1269,9 +1145,6 @@ impl SeatHandler for State {
         self.focus_text_input(focused);
     }
 
-    /// GTK 3 sets its cursors as surfaces it draws, which name no shape; a
-    /// host running the client in its own process reads the cursor from the
-    /// toolkit instead.
     fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
 }
 
@@ -1293,11 +1166,6 @@ impl SelectionHandler for State {
                 .iter()
                 .find(|mime| offered.iter().any(|offer| offer == *mime))
         });
-        // smithay stores the new selection only after this returns, so it is
-        // read once the request is dispatched (see
-        // [`State::read_selection`]). A copy with no text in it has nothing
-        // for the host's clipboard, and the nest's selection takes its place
-        // at once.
         match text {
             Some(mime_type) => self.copied = Some((seat, *mime_type)),
             None => {
@@ -1324,9 +1192,6 @@ impl DataDeviceHandler for State {
     }
 }
 
-/// A drag the client starts is dropped on its own surfaces, which is all a
-/// page's drag and drop needs. Nothing is dragged between the view and the
-/// host's session: the nest has no part in the session's data device.
 impl ClientDndGrabHandler for State {}
 
 impl ServerDndGrabHandler for State {}

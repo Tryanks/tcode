@@ -1,5 +1,9 @@
 use super::normalize_host;
-use crate::settings::SettingsStore;
+use crate::{
+    forge::rest::{build_host_status, find_program, nonempty, parse_cli_json},
+    settings::SettingsStore,
+};
+use agent::JsonValueExt as _;
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
@@ -17,10 +21,8 @@ pub enum CredentialError {
     Disabled,
     CliMissing,
     NotSignedIn,
-    /// gh failed when asked for its login, in its own words.
     CliFailed(String),
     HostMismatch,
-    /// The token Tcode saved could not be read.
     SavedUnreadable,
 }
 
@@ -39,7 +41,6 @@ pub struct Credential {
     pub(super) host: String,
     pub(super) token: String,
     pub(super) fingerprint: String,
-    /// The fingerprint the host's checks are recorded under.
     verification: String,
     pub(super) source: CredentialSource,
 }
@@ -64,7 +65,6 @@ impl Credential {
     }
 }
 
-/// Why gh gave no answer.
 enum GhFailure {
     Missing,
     Ran(crate::forge::CliFailure),
@@ -91,13 +91,11 @@ pub struct Credentials {
     store: SettingsStore,
     environment: BTreeMap<String, String>,
     hosts: RwLock<BTreeMap<String, HostSettings>>,
-    /// The hosts gh last said it is signed in to.
     signed_in: RwLock<Vec<String>>,
     cache: Mutex<HashMap<(String, Option<String>), Cached>>,
 }
 
 impl Credentials {
-    /// The host's launch environment also supplies PATH for gh (including GUI shell repair).
     pub fn new(
         store: SettingsStore,
         environment: impl IntoIterator<Item = (String, String)>,
@@ -111,7 +109,6 @@ impl Credentials {
         })
     }
 
-    /// The GitHub hosts among `hosts` are the ones read.
     pub fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
         *self.hosts.write().unwrap() = hosts
             .into_iter()
@@ -119,12 +116,10 @@ impl Credentials {
             .collect();
     }
 
-    /// A variable of the launch environment gh runs with.
     pub(super) fn environment(&self, key: &str) -> Option<&str> {
         self.environment.get(key).map(String::as_str)
     }
 
-    /// The GitHub hosts besides github.com that settings, gh's logins or `GH_HOST` name.
     pub(super) fn known(&self) -> Vec<String> {
         let mut known: Vec<String> = self.hosts.read().unwrap().keys().cloned().collect();
         known.extend(self.signed_in.read().unwrap().iter().cloned());
@@ -177,7 +172,6 @@ impl Credentials {
             ));
         }
         let key = (host.clone(), choice.account.clone());
-        // Holding the lock coalesces keyring lookups; no HTTP runs under this lock.
         let mut cache = self.cache.lock().unwrap();
         cache.retain(|_, value| value.expires > Instant::now());
         if let Some(cached) = cache.get(&key) {
@@ -211,7 +205,6 @@ impl Credentials {
         value
     }
 
-    /// Records that the host answered (`true`) or refused a request sent with `credential`.
     pub(super) fn record(&self, credential: &Credential, accepted: bool) {
         crate::forge::account::record(
             &self.store,
@@ -247,7 +240,6 @@ impl Credentials {
         }
     }
 
-    /// The variables the host's environment token is read from, in order.
     fn environment_keys(&self, host: &str) -> Option<[&'static str; 2]> {
         if host == "github.com" || host.ends_with(".ghe.com") {
             Some(["GH_TOKEN", "GITHUB_TOKEN"])
@@ -275,15 +267,11 @@ impl Credentials {
     }
 
     fn gh_program(&self) -> Result<PathBuf, CredentialError> {
-        if let Some(path) = self.environment.get("PATH") {
-            for dir in std::env::split_paths(path) {
-                let program = dir.join(if cfg!(windows) { "gh.exe" } else { "gh" });
-                if program.is_file() {
-                    return Ok(program);
-                }
-            }
-        }
-        Err(CredentialError::CliMissing)
+        find_program(
+            &self.environment,
+            &[if cfg!(windows) { "gh.exe" } else { "gh" }],
+        )
+        .ok_or(CredentialError::CliMissing)
     }
 
     fn gh_token(&self, host: &str, account: Option<&str>) -> Result<String, CredentialError> {
@@ -291,8 +279,6 @@ impl Credentials {
         if let Some(account) = account {
             args.extend(["--user", account]);
         }
-        // Without a token for the host gh fails like any other error, saying "no oauth token
-        // found for <host>" (gh 2.103, `pkg/cmd/auth/token/token.go`); that is no login.
         match self.run_gh(&args) {
             Ok(output) => nonempty(output).ok_or(CredentialError::NotSignedIn),
             Err(GhFailure::Ran(failure))
@@ -314,7 +300,6 @@ impl Credentials {
             args,
             None,
             &environment,
-            // Ambient tokens must not let gh bypass the explicit GH_HOST binding.
             &[
                 "GH_TOKEN",
                 "GITHUB_TOKEN",
@@ -326,24 +311,15 @@ impl Credentials {
         .map_err(GhFailure::Ran)
     }
 
-    /// Discovery is safe to replicate: login names and source only, never a token or fingerprint.
     pub fn discover(&self) -> BTreeMap<String, HostStatus> {
-        // Signed out, gh still answers `{"hosts":{}}` (gh 2.103).
         let gh = self
             .run_gh(&["auth", "status", "--json", "hosts"])
             .map_err(CredentialError::from)
             .and_then(|text| {
-                serde_json::from_str::<serde_json::Value>(&text).map_err(|error| {
-                    CredentialError::CliFailed(format!(
-                        "gh auth status answered with what is not its JSON: {error}"
-                    ))
-                })
+                parse_cli_json::<serde_json::Value>("gh", "auth status", &text)
+                    .map_err(|e| CredentialError::CliFailed(e.description))
             });
-        let tools_missing = if gh == Err(CredentialError::CliMissing) {
-            vec!["gh".to_owned()]
-        } else {
-            Vec::new()
-        };
+        let cli_missing = gh == Err(CredentialError::CliMissing);
         let listing = match &gh {
             Err(CredentialError::CliFailed(said)) => Some(HostProblem::CliFailed {
                 tool: "gh".into(),
@@ -353,11 +329,10 @@ impl Credentials {
         };
         let accounts = gh.unwrap_or_default();
         let configured = self.hosts.read().unwrap().clone();
-        // Whether only settings name the host.
         let mut hosts: BTreeMap<String, bool> =
             configured.keys().map(|host| (host.clone(), true)).collect();
         hosts.insert("github.com".into(), false);
-        if let Some(logins) = accounts.get("hosts").and_then(|hosts| hosts.as_object()) {
+        if let Some(logins) = accounts["hosts"].as_object() {
             let signed_in: Vec<_> = logins
                 .keys()
                 .filter_map(|host| normalize_host(host).ok())
@@ -378,22 +353,13 @@ impl Credentials {
                     .store
                     .token(HostKind::Github, &host)
                     .is_ok_and(|token| token.and_then(nonempty).is_some());
-                let logins = accounts
-                    .get("hosts")
-                    .and_then(|hosts| hosts.get(&host))
-                    .and_then(|logins| logins.as_array());
-                let accounts: Vec<String> = logins
+                let logins = accounts["hosts"][&host].as_array();
+                let login_names: Vec<String> = logins
                     .into_iter()
                     .flatten()
-                    .filter_map(|login| {
-                        login
-                            .get("login")
-                            .and_then(|value| value.as_str())
-                            .map(str::to_owned)
-                    })
+                    .filter_map(|login| login.str_owned("login"))
                     .collect();
                 let read = self.get(&host);
-                // Without a login of its own, gh failing to list them leaves it unknown.
                 let failed = match &read {
                     Err(CredentialError::CliFailed(said)) => Some(HostProblem::CliFailed {
                         tool: "gh".into(),
@@ -402,30 +368,28 @@ impl Credentials {
                     _ => listing.clone(),
                 };
                 let credential = read.ok();
-                let (assessed, login) = credential
+                let (assessed, assessed_login) = credential
                     .as_ref()
-                    .map(|credential| {
+                    .map(|c| {
                         crate::forge::account::assessed(
                             &self.store,
                             HostKind::Github,
                             &host,
-                            &credential.source,
-                            &credential.verification,
+                            &c.source,
+                            &c.verification,
                         )
                     })
                     .unwrap_or_default();
-                let source = credential.map(|credential| credential.source);
-                // gh's login is the account chosen, else the one gh has active.
+                let source = credential.map(|c| c.source);
                 let login = match &source {
                     Some(CredentialSource::Cli { .. }) => choice.account.clone().or_else(|| {
-                        logins.into_iter().flatten().find_map(|login| {
-                            (login.get("active").and_then(|active| active.as_bool())
-                                == Some(true))
-                            .then(|| login.get("login")?.as_str().map(str::to_owned))
+                        logins
+                            .into_iter()
                             .flatten()
-                        })
+                            .find(|login| login.flag("active"))
+                            .and_then(|login| login.str_owned("login"))
                     }),
-                    _ => login,
+                    _ => assessed_login,
                 };
                 let env_overrides_account = matches!(source, Some(CredentialSource::Env { .. }))
                     && choice.account.is_some();
@@ -437,55 +401,40 @@ impl Credentials {
                         .map(|name| CredentialSource::Env { name: name.into() }),
                 );
                 order.push(CredentialSource::Cli { tool: "gh".into() });
-                let problem = match &source {
-                    _ if !choice.enabled => None,
-                    None if failed.is_some() => failed,
-                    None if tools_missing.is_empty() => Some(HostProblem::NotSignedIn {
-                        tool: "gh".into(),
-                        command: Some(format!("gh auth login --hostname {host}")),
-                    }),
-                    None => Some(HostProblem::NoCredential {
-                        tools_missing: tools_missing.clone(),
-                    }),
-                    Some(_) => assessed,
-                };
-                (
-                    host.clone(),
-                    HostStatus {
-                        kind: HostKind::Github,
-                        added,
-                        token_set,
-                        source,
-                        accounts,
-                        env_overrides_account,
-                        order,
-                        problem,
-                        token_url: Some(format!(
-                            "https://{host}/settings/tokens/new?scopes=repo,read:org&description=Tcode"
-                        )),
-                        access_token_url: None,
-                        token_scopes: vec!["repo".into(), "read:org".into()],
-                        login,
-                    },
-                )
+                let mut status = build_host_status(
+                    HostKind::Github,
+                    added,
+                    choice.enabled,
+                    token_set,
+                    source,
+                    failed,
+                    Some((
+                        "gh",
+                        (!cli_missing).then(|| format!("gh auth login --hostname {host}")),
+                    )),
+                    assessed,
+                    login,
+                    "",
+                    None,
+                    Some(format!(
+                        "https://{host}/settings/tokens/new?scopes=repo,read:org&description=Tcode"
+                    )),
+                    None,
+                    vec!["repo".into(), "read:org".into()],
+                );
+                status.accounts = login_names;
+                status.env_overrides_account = env_overrides_account;
+                status.order = order;
+                (host, status)
             })
             .collect()
     }
-}
-
-fn nonempty(value: String) -> Option<String> {
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// gh's variables name the token for each host: `GH_TOKEN` (then `GITHUB_TOKEN`) for
-    /// github.com and its data-residency hosts, `GH_ENTERPRISE_TOKEN` (then
-    /// `GITHUB_ENTERPRISE_TOKEN`) for the Enterprise Server `GH_HOST` names. A token saved in
-    /// Tcode goes before them, and a host turned off gets none.
     #[test]
     fn each_host_gets_the_token_that_is_for_it() {
         let root =

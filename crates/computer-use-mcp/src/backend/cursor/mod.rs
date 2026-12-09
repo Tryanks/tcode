@@ -1,7 +1,3 @@
-//! The agent cursor's platform-neutral half: which action currently owns the
-//! cursor, how long it stays, and the path it travels. Each platform overlay
-//! draws it and runs `QueuedCommand`s on its own UI thread.
-
 pub(crate) mod motion;
 
 use std::sync::Mutex;
@@ -16,9 +12,6 @@ static SUBMISSIONS: Mutex<Submissions> = Mutex::new(Submissions {
     owner: None,
 });
 
-// The producer and the overlay's UI thread share this ordering boundary.
-// Invalidation cannot race a producer into enqueueing an obsolete action after
-// the clear callback.
 pub(crate) struct Submissions {
     enabled: bool,
     revision: u64,
@@ -76,9 +69,6 @@ pub(crate) struct Publication {
 }
 
 impl Publication {
-    /// A call's cursor stays for as long as the call runs, however long its
-    /// actions and verification take, and then lingers. An action outside an
-    /// MCP call is over once it is delivered, so it lingers from its start.
     pub(crate) fn is_current(&self, now: Instant) -> bool {
         match &self.feedback {
             None => now < self.reserved_at + LINGER,
@@ -103,11 +93,6 @@ pub(crate) enum UiCommand {
     Clear,
 }
 
-// How long the cursor rests on its last point once a call has finished. The
-// agent's next act_ui only comes after it has read this result and replied,
-// commonly a few seconds later, so a shorter rest would fade the cursor out
-// and back in between the calls of one task; it still leaves soon after the
-// agent stops.
 pub(crate) const LINGER: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,8 +101,6 @@ pub(crate) enum OverlayActionKind {
     Point,
 }
 
-/// `enqueue` runs under the submission lock, so the clear it carries is
-/// ordered before any later action.
 pub(crate) fn set_enabled(on: bool, enqueue: impl FnOnce(QueuedCommand)) {
     let mut submissions = SUBMISSIONS.lock().unwrap();
     let was_enabled = submissions.enabled;
@@ -134,9 +117,6 @@ pub(crate) fn is_enabled() -> bool {
     SUBMISSIONS.lock().unwrap().enabled
 }
 
-// Reserve before the target's point lookup: an older, slow lookup cannot
-// overwrite a newer action or a disable/cancel that arrived while the lookup
-// was blocked.
 pub(crate) fn begin_action(
     feedback: Option<crate::feedback::FeedbackTicket>,
 ) -> Option<Publication> {
@@ -152,8 +132,6 @@ pub(crate) fn clear(owner: Option<u64>, action: Option<u64>, enqueue: impl FnOnc
     }
 }
 
-/// Runs `command` on the overlay's UI thread unless a newer action, a clear
-/// or a disable has superseded it, or its lifetime ran out in the queue.
 pub(crate) fn run_accepted(
     command: QueuedCommand,
     now: Instant,
@@ -165,13 +143,8 @@ pub(crate) fn run_accepted(
     }
 }
 
-/// Released once the cursor has reached an action's point, or at once when
-/// nothing will be drawn there, so input is delivered where the user just saw
-/// the cursor arrive.
 pub(crate) struct CursorArrival(Option<Receiver<()>>);
 
-// Bounds the wait if the UI thread is stalled; the cursor's longest planned
-// path is well inside it.
 const MAX_ARRIVAL_WAIT: Duration = Duration::from_secs(2);
 
 impl CursorArrival {
@@ -199,8 +172,6 @@ pub(crate) fn is_finite_point(point: Point) -> bool {
     point.0.is_finite() && point.1.is_finite()
 }
 
-/// An action without a point renews the cursor where it already is. `None`
-/// when the point is not drawable.
 pub(crate) fn action(
     publication: Publication,
     window_id: u32,
@@ -240,8 +211,6 @@ pub(crate) fn action(
     ))
 }
 
-/// The returned arrival is the drag's start: the drag itself is delivered
-/// while the cursor travels it.
 pub(crate) fn drag(
     publication: Publication,
     window_id: u32,

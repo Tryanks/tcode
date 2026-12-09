@@ -1,5 +1,3 @@
-//! Attached-browser configuration absent from wry's endpoint type. The bridge
-//! asks for no credentials: the paired connection is the authority.
 use tcode_traverse::preview::ProxyEntry;
 
 #[cfg(not(target_os = "windows"))]
@@ -12,12 +10,8 @@ pub(super) fn builder<'a>(
     };
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        // Every attached browser gets a separate nonpersistent WK store.
-        // Cookies are scoped by hostname, not by our allocated viewing ports.
         Ok(builder.with_incognito(true))
     }
-    // wry gives WebKitGTK's ephemeral context a custom proxy with no
-    // ignored hosts, so loopback goes through the bridge too.
     #[cfg(target_os = "linux")]
     {
         let origin = url::Url::parse(&_host.origin).map_err(|e| e.to_string())?;
@@ -33,9 +27,6 @@ pub(super) fn builder<'a>(
     }
 }
 
-/// WebView2's browser arguments: wry's defaults (no mini menu, no PDF or
-/// SmartScreen out-of-process UI), or for an attached browser, which is also
-/// in-private, the bridge as its proxy, loopback included.
 #[cfg(target_os = "windows")]
 pub(super) fn browser_arguments(host: Option<&ProxyEntry>) -> String {
     match host {

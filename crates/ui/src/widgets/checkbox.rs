@@ -1,20 +1,8 @@
-use crate::{
-    icon::{Icon, IconName},
-    sizing::{Sizable, Size},
-    theme::ActiveTheme as _,
-};
-use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, Interactivity, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Transformation,
-    Window, div, prelude::FluentBuilder as _, px, relative,
-};
+use crate::sizing::{Sizable, Size};
+use crate::ui_prelude::*;
+use gpui::{Interactivity, RenderOnce, StyleRefinement, Transformation, relative};
 use gpui_base::CheckboxIndicator;
 use gpui_base::StyledExt as _;
-use gpui_base::motion::{Transition, transition};
-use std::rc::Rc;
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Checkbox {
@@ -22,7 +10,6 @@ pub struct Checkbox {
     base: gpui_base::Checkbox,
     style: StyleRefinement,
     label: Option<SharedString>,
-    /// The name assistive technology reads when the visible text is in the children.
     aria_label: Option<SharedString>,
     children: Vec<AnyElement>,
     checked: bool,
@@ -47,26 +34,9 @@ impl Checkbox {
             on_click: None,
         }
     }
-    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
-        self
-    }
-    pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    pub fn on_click(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
+    crate::builders!(val => pub checked(bool), pub disabled(bool));
+    crate::builders!(into into => pub label(impl Into<SharedString>), pub aria_label(impl Into<SharedString>));
+    crate::builders!(rc => pub on_click(impl Fn(&bool, &mut Window, &mut App) + 'static));
 }
 impl Sizable for Checkbox {
     fn with_size(mut self, size: impl Into<Size>) -> Self {
@@ -74,11 +44,7 @@ impl Sizable for Checkbox {
         self
     }
 }
-impl Styled for Checkbox {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Checkbox => style);
 impl ParentElement for Checkbox {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);
@@ -102,54 +68,43 @@ impl RenderOnce for Checkbox {
             Size::Medium => px(16.),
         };
         let label = self.label.clone();
-        let settle = || Transition::new(GLIDE);
         let (rest_bg, rest_border, primary) =
             (cx.theme().background, cx.theme().input, cx.theme().primary);
-        let bg = transition(
+        let bg = crate::motion::step(
             (self.id.clone(), "box-bg"),
             if checked { primary } else { rest_bg },
-            settle(),
             window,
             cx,
         );
-        let border = transition(
+        let border = crate::motion::step(
             (self.id.clone(), "box-border"),
             if checked { primary } else { rest_border },
-            settle(),
             window,
             cx,
         );
-        // The check stays drawn while it fades and shrinks away.
-        let check = transition(
+        let check = crate::motion::step(
             (self.id.clone(), "check"),
             if checked { 1. } else { 0. },
-            settle(),
             window,
             cx,
         );
         let check_scale = 0.5 + 0.5 * check;
-        let dim = transition(
+        let dim = crate::motion::step(
             (self.id.clone(), "dim"),
             if self.disabled { 1. } else { 0. },
-            settle(),
             window,
             cx,
         );
-        let label_color = transition(
+        let label_color = crate::motion::step(
             (self.id.clone(), "label"),
             if self.disabled {
                 cx.theme().muted_foreground
             } else {
                 cx.theme().foreground
             },
-            settle(),
             window,
             cx,
         );
-        // gpui-base's Checkbox keeps its own focus handle, leaving only GPUI's
-        // `focus_visible`, which switches at once, to show the keyboard's
-        // focus: it is handed this handle instead, and the ring fades in and
-        // out over the box (`motion::focus_ring`).
         let focus = crate::motion::focus_ring::handle(&self.id, window, cx);
         let radius = cx.theme().tokens.radius.sm;
         self.base
@@ -182,16 +137,11 @@ impl RenderOnce for Checkbox {
                     .bg(bg)
                     .border_color(border)
                     .opacity(1. - 0.5 * dim)
-                    .when(check > 0., |this| {
-                        this.child(
-                            Icon::new(IconName::Check)
-                                .with_size(Size::Size(indicator_size))
-                                .text_color(cx.theme().primary_foreground.opacity(check))
-                                .transform(Transformation::scale(gpui::size(
-                                    check_scale,
-                                    check_scale,
-                                ))),
-                        )
+                    .child_if(check > 0., || {
+                        Icon::new(IconName::Check)
+                            .with_size(Size::Size(indicator_size))
+                            .text_color(cx.theme().primary_foreground.opacity(check))
+                            .transform(Transformation::scale(gpui::size(check_scale, check_scale)))
                     }),
                 &focus,
                 crate::motion::focus_ring::corners(radius),

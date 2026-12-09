@@ -1,39 +1,17 @@
-//! Reusable native-provider model picker used by settings surfaces.
-//!
-//! The profile tabs (one per provider profile, built-in or user-created),
-//! resolved model catalog, offline/custom-model handling, and selection event
-//! live here so settings surfaces do not grow subtly different pickers. One
-//! picker holds a single selection; another adds models to a list its owner
-//! keeps, one pick after another.
-
+use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-/// How long a model option takes to fold in or out as the list changes.
-const OPTIONS: std::time::Duration = std::time::Duration::from_millis(200);
-
-use crate::icon::{Icon, IconName};
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::tabs::{TabBar, TabItem};
-use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{PopoverState, h_flex, v_flex};
-
 use agent::ProviderKind;
+use gpui::{EventEmitter, Subscription};
+use gpui_base::PopoverState;
 use tcode_core::control::AgentScope;
 use tcode_core::settings::Settings;
 
 use crate::provider_card::profile_glyph;
 use crate::provider_status::{ProviderSnapshot, redact_email, signed_in_account};
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModelOption {
@@ -50,17 +28,11 @@ pub(crate) struct ProviderModelPicker {
     store: Entity<WorkspaceStore>,
     popover_id: &'static str,
     trigger_id: &'static str,
-    /// The active tab: a profile id (built-in or user-created).
     selected_profile: String,
     selected: Option<(ProviderKind, String, Option<String>)>,
-    /// What the trigger reads while nothing is chosen.
     unchosen: SharedString,
-    /// The picker adds to a list its owner keeps: this names its trigger, a
-    /// pick leaves it open, and it offers what the list does not hold yet.
     adding: Option<SharedString>,
-    /// What the owner's list holds already.
     taken: Vec<(ProviderKind, String, Option<String>)>,
-    /// Only what Settings → Control lets a thread be started on is offered.
     startable: bool,
     _store_subscription: Subscription,
 }
@@ -68,8 +40,6 @@ pub(crate) struct ProviderModelPicker {
 impl EventEmitter<ModelSelected> for ProviderModelPicker {}
 
 impl ProviderModelPicker {
-    /// A picker showing `selected`, a provider, model and profile, or
-    /// "Automatic" while nothing is chosen.
     pub fn selection(
         store: Entity<WorkspaceStore>,
         popover_id: &'static str,
@@ -90,7 +60,7 @@ impl ProviderModelPicker {
                 })
                 .unwrap_or_default(),
             selected,
-            unchosen: crate::tr!("model_picker.automatic").into_owned().into(),
+            unchosen: tr!("model_picker.automatic").into(),
             adding: None,
             taken: Vec::new(),
             startable: false,
@@ -98,8 +68,6 @@ impl ProviderModelPicker {
         }
     }
 
-    /// A picker that adds to a list its owner keeps: each pick is emitted and
-    /// the picker stays open for the next. `label` names its trigger.
     pub fn adding(
         store: Entity<WorkspaceStore>,
         popover_id: &'static str,
@@ -113,19 +81,16 @@ impl ProviderModelPicker {
         }
     }
 
-    /// What the trigger reads while nothing is chosen, in place of "Automatic".
     pub fn unchosen(mut self, label: impl Into<SharedString>) -> Self {
         self.unchosen = label.into();
         self
     }
 
-    /// Offer only what Settings → Control lets a thread be started on.
     pub fn startable(mut self) -> Self {
         self.startable = true;
         self
     }
 
-    /// What the owner's list holds, which an adding picker leaves out.
     pub fn set_taken(
         &mut self,
         taken: Vec<(ProviderKind, String, Option<String>)>,
@@ -151,8 +116,6 @@ impl ProviderModelPicker {
         }
     }
 
-    /// The models a profile tab lists now: what it offers, less what the
-    /// owner's list holds already.
     fn profile_options(&self, profile_id: &str, cx: &App) -> Vec<ModelOption> {
         let mut options = self.profile_offer(profile_id, cx);
         options.retain(|option| {
@@ -165,9 +128,6 @@ impl ProviderModelPicker {
         options
     }
 
-    /// The models a profile tab offers. Only enabled profiles are offered for
-    /// new selections; a disabled profile stays configurable in Settings but
-    /// never reaches the picker.
     fn profile_offer(&self, profile_id: &str, cx: &App) -> Vec<ModelOption> {
         let store = self.store.read(cx);
         let Some(profile) = store
@@ -223,8 +183,7 @@ impl ProviderModelPicker {
         if let Some(label) = &self.adding {
             return Button::new(self.trigger_id)
                 .ghost()
-                .outline()
-                .xsmall()
+                .outline_xs()
                 .icon(IconName::Plus)
                 .aria_label(label.clone());
         }
@@ -240,26 +199,17 @@ impl ProviderModelPicker {
             None => (self.unchosen.to_string(), None),
         };
         Button::new(self.trigger_id)
-            .ghost()
-            .outline()
-            .compact()
-            .child(
+            .ghost_outline_compact()
+            .child(kids!(
                 h_flex()
                     .w(px(230.))
                     .items_center()
                     .gap_2()
-                    .text_body(false, cx)
-                    .children(glyph)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(crate::widgets::fade_text(display)),
-                    )
-                    .child(
-                        Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground),
-                    ),
-            )
+                    .text_body(false, cx),
+                ..glyph,
+                div().grow_min().child(fade_text(display)),
+                crate::muted_icon(IconName::ChevronDown, cx)
+            ))
     }
 }
 
@@ -267,8 +217,6 @@ impl Render for ProviderModelPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picker = cx.entity();
         let popover = crate::material::overlay_popover(self.popover_id, cx);
-        // The plus sits at the right of its list's heading, so its models open
-        // under it leftwards.
         let popover = if self.adding.is_some() {
             popover.anchor(gpui::Anchor::TopRight)
         } else {
@@ -287,7 +235,6 @@ impl Render for ProviderModelPicker {
                 };
                 let store = picker.read(cx).store.clone();
                 if startable {
-                    // A profile Control leaves nothing of has no tab.
                     profiles.retain(|profile| {
                         !picker.read(cx).profile_offer(&profile.id, cx).is_empty()
                     });
@@ -299,24 +246,18 @@ impl Render for ProviderModelPicker {
                             ))
                             .p_1()
                             .child(crate::material::empty_row(
-                                crate::tr!("model_picker.none_startable"),
+                                tr!("model_picker.none_startable"),
                                 cx,
                             ))
                             .into_any_element();
                     }
                 }
-                // A deleted profile falls back to the first tab (built-ins
-                // always exist, so the list is never empty).
                 let current_profile = if profiles.iter().any(|p| p.id == selected_profile) {
                     selected_profile
                 } else {
                     profiles.first().map(|p| p.id.clone()).unwrap_or_default()
                 };
-                // The catalog is a viewport of its own; cap it against the
-                // window so a short one scrolls instead of overflowing it.
                 let catalog = crate::sizing::fit_viewport(300., window.viewport_size().height);
-                // Each profile's options keep a layer of their own, so a tab's
-                // list (and its scroll) fades out under the next one's.
                 let current_tab = profiles
                     .iter()
                     .position(|profile| profile.id == current_profile)
@@ -325,7 +266,6 @@ impl Render for ProviderModelPicker {
                     "settings-model-option-tabs",
                     current_tab,
                     profiles.len().max(1),
-                    CHANGE,
                     window,
                     cx,
                 );
@@ -347,7 +287,6 @@ impl Render for ProviderModelPicker {
                     .collect();
                 let rows = fade.fill().render(layers).w_full().h(catalog);
 
-                // Keep profile tabs in the same order as the settings cards.
                 let mut tabs = TabBar::new("provider-model-picker-tabs")
                     .segmented()
                     .w_full();
@@ -378,45 +317,45 @@ impl Render for ProviderModelPicker {
                     .as_ref()
                     .and_then(account_caption);
 
-                v_flex()
-                    .w(crate::sizing::fit_viewport(
-                        390.,
-                        window.viewport_size().width,
-                    ))
-                    .child(tabs)
-                    .when_some(account, |this, account| {
-                        this.child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .text_secondary(false, cx)
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(account)),
-                        )
-                    })
-                    .child(crate::material::faded_hairline(cx))
-                    .child(rows)
-                    .when(startable, |this| {
-                        this.child(crate::material::faded_hairline(cx)).child(
-                            div()
-                                .px_2()
-                                .py_1p5()
-                                .text_caption(cx)
-                                .child(crate::tr!("model_picker.startable_only")),
-                        )
-                    })
-                    .into_any_element()
+                kids!(
+                    v_flex()
+                        .w(crate::sizing::fit_viewport(
+                            390.,
+                            window.viewport_size().width,
+                        ))
+                        .child(tabs)
+                        .when_some(account, |this, account| {
+                            this.child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .text_secondary(false, cx)
+                                    .clip_min()
+                                    .child(fade_text(account)),
+                            )
+                        }),
+                    crate::material::faded_hairline(cx),
+                    rows
+                )
+                .when(startable, |this| {
+                    kids!(
+                        this,
+                        crate::material::faded_hairline(cx),
+                        div()
+                            .px_2()
+                            .py_1p5()
+                            .text_caption(cx)
+                            .child(tr!("model_picker.startable_only"))
+                    )
+                })
+                .into_any_element()
             })
     }
 }
 
-/// One profile's options: an option the catalog adds or drops folds into or
-/// out of the list as the others glide.
 fn option_list(
     tab: usize,
     options: Rc<[ModelOption]>,
-    // Why the profile's catalog could not be listed.
     unlisted: Option<String>,
     picker: &Entity<ProviderModelPicker>,
     popover: &Entity<PopoverState>,
@@ -433,20 +372,16 @@ fn option_list(
             .p_1()
             .child(crate::material::empty_row(
                 match &unlisted {
-                    Some(error) => crate::tr!("model_picker.models_unlisted", error = error),
-                    None if adding => crate::tr!("model_picker.all_added"),
-                    None => crate::tr!("model_picker.no_models"),
+                    Some(error) => tr!("model_picker.models_unlisted", error = error),
+                    None if adding => tr!("model_picker.all_added"),
+                    None => tr!("model_picker.no_models"),
                 },
                 cx,
             ))
             .into_any_element();
     }
-    let key = |option: &ModelOption| {
-        use std::hash::{Hash as _, Hasher as _};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (option.provider, &option.id, &option.profile_id).hash(&mut hasher);
-        hasher.finish()
-    };
+    let key =
+        |option: &ModelOption| crate::hash_key(&(option.provider, &option.id, &option.profile_id));
     let keys: Rc<[u64]> = available.iter().map(key).collect();
     let row = {
         let (selected, picker, popover) = (selected.clone(), picker.clone(), popover.clone());
@@ -472,24 +407,20 @@ fn option_list(
                 .into_any_element()
         }
     };
-    let leaving = {
-        let row = row.clone();
-        move |left: u64, _: &mut Window, cx: &mut App| {
-            let index = options.iter().position(|option| key(option) == left)?;
-            Some(row(index, &options[index], cx))
-        }
-    };
+    let leaving = clone_move!(row => move |left: u64, _: &mut Window, cx: &mut App| {
+        let index = options.iter().position(|option| key(option) == left)?;
+        Some(row(index, &options[index], cx))
+    });
     crate::scroll::VirtualList::measured(
         ("settings-model-options", tab),
         available.len(),
         move |index, _, cx| row(index, &available[index], cx),
     )
-    .keyed(keys, OPTIONS, leaving)
+    .keyed(keys, STEP, leaving)
     .scrollbar()
     .size_full()
     .pt_1()
     .px_1()
-    // The last row carries its gap.
     .pb(px(2.))
     .into_any_element()
 }
@@ -502,49 +433,34 @@ fn option_row(
     picker: &Entity<ProviderModelPicker>,
     popover: &Entity<PopoverState>,
     cx: &App,
-) -> AnyElement {
+) -> impl IntoElement {
     let picker = picker.clone();
     let popover = popover.clone();
     let selected = option.clone();
-    crate::material::accessible_clickable(
+    kids!(crate::material::accessible_clickable(
         crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx),
         ("settings-model-option", index),
         gpui::Role::MenuItem,
         option.name.clone(),
         cx,
     )
-    .debug_selector(|| format!("settings-model-option-{index}"))
+    .dbg(format!("settings-model-option-{index}"))
     .aria_selected(is_selected)
     .flex_none()
     .w_full()
     .items_center()
     .text_body(false, cx)
-    .cursor_pointer()
-    .child(profile_glyph(
+    .cursor_pointer(), profile_glyph(
         picker.read(cx).store.read(cx),
         option.provider,
         option.profile_id.as_deref(),
-    ))
-    .child(
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(
-                div()
+    ), kids!(v_flex()
+            .grow_min(), div()
                     .overflow_hidden()
-                    .child(crate::widgets::fade_text(option.name.clone())),
-            )
-            .child(
-                div()
+                    .child(fade_text(option.name.clone())), div()
                     .overflow_hidden()
                     .text_meta_mono(false, cx)
-                    .child(crate::widgets::fade_text(option.id.clone())),
-            ),
-    )
-    .when(is_selected, |row| row.child(Icon::new(IconName::Check)))
-    .when(adding, |row| {
-        row.child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground))
-    })
+                    .child(fade_text(option.id.clone()))), if is_selected => Icon::new(IconName::Check), if adding => crate::muted_icon(IconName::Plus, cx))
     .on_click(move |_, window, cx| {
         picker.update(cx, |picker, cx| {
             picker.selected_profile = option_profile_id(&selected);
@@ -557,8 +473,6 @@ fn option_row(
             }
             cx.emit(ModelSelected(selected.clone()));
         });
-        // An adding picker stays open for the next pick, and draws again
-        // without the one its owner just took.
         popover.update(cx, |state, cx| {
             if adding {
                 cx.notify();
@@ -567,11 +481,8 @@ fn option_row(
             }
         });
     })
-    .into_any_element()
 }
 
-/// The account a profile tab is signed in to: its redacted email, then its
-/// plan when the provider names one.
 fn account_caption(snapshot: &ProviderSnapshot) -> Option<String> {
     let auth = signed_in_account(snapshot)?;
     let email = redact_email(auth.email.as_deref()?.trim());
@@ -588,15 +499,12 @@ fn account_caption(snapshot: &ProviderSnapshot) -> Option<String> {
     )
 }
 
-/// The profile a selection belongs to: its explicit profile id, or the kind's
-/// built-in profile.
 fn selection_profile_id(provider: ProviderKind, profile_id: Option<&str>) -> String {
     profile_id
         .map(str::to_string)
         .unwrap_or_else(|| Settings::builtin_profile_id(provider).to_string())
 }
 
-/// The profile tab an option files under (see [`selection_profile_id`]).
 fn option_profile_id(option: &ModelOption) -> String {
     selection_profile_id(option.provider, option.profile_id.as_deref())
 }

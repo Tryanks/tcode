@@ -1,40 +1,18 @@
-//! The grab handles of an input's touch selection, adapted from
-//! gpui-component's Apache-2.0 `touch_selection/handle.rs`.
-
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderOnce, Styled as _, TouchDragEvent, TouchPhase, Window,
-    canvas, deferred, div,
+    Bounds, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Point, RenderOnce, TouchDragEvent, TouchPhase, canvas, deferred,
 };
 use gpui_base::{SelectionEdge, TouchHandle};
 
 use super::TouchSelectionLayout;
 
-use crate::theme::ActiveTheme as _;
-
-/// How long a surface drawn here takes to appear, and to leave.
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Reads the touch selection as laid out by the time the handles paint.
 pub(crate) type SnapshotSource = Rc<dyn Fn(&Window, &App) -> Option<TouchSelectionLayout>>;
-/// What a handle's owner gets told as the finger moves it.
 pub(crate) type DragHandler =
     Rc<dyn Fn(SelectionEdge, TouchPhase, Point<Pixels>, &mut Window, &mut App)>;
 
-/// The grab handles at the ends of an input's touch selection, floating
-/// above the text: its knobs reach past the field's edge, where the field's
-/// own clip would cut them off.
-///
-/// The handles read the selection's geometry as they paint, after the input
-/// has painted this frame, so they sit on the text as it is now rather than
-/// as it was a frame ago while it scrolls.
-///
-/// A handle claims the touch drag that begins on it before the window can
-/// take the drag for panning, and blocks the mouse so a stray tap on it does
-/// not reach the text underneath. A mouse can drag it too, which is how it is
-/// exercised without a touch screen.
 #[derive(IntoElement)]
 pub(crate) struct SelectionHandles {
     id: gpui::ElementId,
@@ -42,7 +20,6 @@ pub(crate) struct SelectionHandles {
     on_drag: DragHandler,
 }
 
-/// One handle laid out for this frame.
 struct LaidOutHandle {
     edge: SelectionEdge,
     caret: Bounds<Pixels>,
@@ -62,8 +39,6 @@ impl SelectionHandles {
         }
     }
 
-    /// Lays out a handle for each end of a non-empty selection that is in
-    /// view.
     fn layout(source: &SnapshotSource, window: &mut Window, cx: &mut App) -> Vec<LaidOutHandle> {
         let Some(snapshot) = source(window, cx) else {
             return Vec::new();
@@ -72,8 +47,6 @@ impl SelectionHandles {
         let mut handles = Vec::with_capacity(2);
         if !snapshot.is_empty() {
             for edge in [SelectionEdge::Start, SelectionEdge::End] {
-                // No handle for an end scrolled out of its owner, nor for one
-                // outside the window.
                 let caret = snapshot.edge(edge);
                 if !snapshot.is_edge_visible(edge) || !window_bounds.contains(&caret.origin) {
                     continue;
@@ -102,9 +75,6 @@ impl SelectionHandles {
         TouchHandle::paint(edge, caret, cx.theme().selection.alpha(opacity), window);
     }
 
-    /// The drag begins on whichever handle is under the finger or pointer;
-    /// its moves and its end are routed by which end is being dragged, so
-    /// they keep coming even if that handle is not laid out for a frame.
     fn listen(
         handles: &[LaidOutHandle],
         source: &SnapshotSource,
@@ -112,8 +82,6 @@ impl SelectionHandles {
         window: &mut Window,
     ) {
         for handle in handles {
-            // Touch: the drag is offered on the first touch, before it can
-            // become a tap, a long press or a pan.
             window.on_mouse_event({
                 let hitbox = handle.hitbox.clone();
                 let edge = handle.edge;
@@ -131,7 +99,6 @@ impl SelectionHandles {
                     on_drag(edge, TouchPhase::Started, event.position, window, cx);
                 }
             });
-            // Mouse: the same drag for a pointer.
             window.on_mouse_event({
                 let hitbox = handle.hitbox.clone();
                 let edge = handle.edge;
@@ -149,16 +116,9 @@ impl SelectionHandles {
             });
         }
 
-        // The drag in progress is read live: it may have begun after this
-        // frame painted, and its first moves must not be lost.
-        let dragging = {
-            let source = source.clone();
-            move |window: &Window, cx: &App| source(window, cx).and_then(|s| s.dragging)
-        };
-        window.on_mouse_event({
-            let on_drag = on_drag.clone();
-            let dragging = dragging.clone();
-            move |event: &TouchDragEvent, phase, window, cx| {
+        let dragging = clone_move!(source => move |window: &Window, cx: &App| source(window, cx).and_then(|s| s.dragging));
+        window.on_mouse_event(
+            clone_move!(on_drag, dragging => move |event: &TouchDragEvent, phase, window, cx| {
                 if !phase.bubble() || event.phase == TouchPhase::Started {
                     return;
                 }
@@ -167,12 +127,10 @@ impl SelectionHandles {
                 };
                 cx.stop_propagation();
                 on_drag(edge, event.phase, event.position, window, cx);
-            }
-        });
-        window.on_mouse_event({
-            let on_drag = on_drag.clone();
-            let dragging = dragging.clone();
-            move |event: &MouseMoveEvent, phase, window, cx| {
+            }),
+        );
+        window.on_mouse_event(
+            clone_move!(on_drag, dragging => move |event: &MouseMoveEvent, phase, window, cx| {
                 if !phase.bubble() || event.pressed_button != Some(MouseButton::Left) {
                     return;
                 }
@@ -180,11 +138,10 @@ impl SelectionHandles {
                     return;
                 };
                 on_drag(edge, TouchPhase::Moved, event.position, window, cx);
-            }
-        });
-        window.on_mouse_event({
-            let on_drag = on_drag.clone();
-            move |event: &MouseUpEvent, phase, window, cx| {
+            }),
+        );
+        window.on_mouse_event(
+            clone_move!(on_drag => move |event: &MouseUpEvent, phase, window, cx| {
                 if !phase.bubble() || event.button != MouseButton::Left {
                     return;
                 }
@@ -192,8 +149,8 @@ impl SelectionHandles {
                     return;
                 };
                 on_drag(edge, TouchPhase::Ended, event.position, window, cx);
-            }
-        });
+            }),
+        );
     }
 }
 
@@ -201,12 +158,8 @@ impl RenderOnce for SelectionHandles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let source = self.source;
         let on_drag = self.on_drag;
-        // The handles fade in once there is a selection to hold, and out
-        // where they last were once it is gone; a leaving handle takes no
-        // touch.
         let present = source(window, cx).is_some_and(|snapshot| !snapshot.is_empty());
-        let presence =
-            crate::motion::appear((self.id.clone(), "handles"), present, APPEAR, window, cx);
+        let presence = crate::motion::appear((self.id.clone(), "handles"), present, window, cx);
         let last = window
             .use_keyed_state((self.id, "handles-last"), cx, |_, _| {
                 Rc::new(std::cell::RefCell::new(Vec::new()))
@@ -215,26 +168,22 @@ impl RenderOnce for SelectionHandles {
             .clone();
         if !presence.should_render() {
             last.borrow_mut().clear();
-            return div().into_any_element();
+            return crate::empty();
         }
         let opacity = presence.progress;
         deferred(
             canvas(
-                {
-                    let source = source.clone();
-                    let last = last.clone();
-                    move |_, window, cx| {
-                        if !present {
-                            return Vec::new();
-                        }
-                        let handles = Self::layout(&source, window, cx);
-                        *last.borrow_mut() = handles
-                            .iter()
-                            .map(|handle| (handle.edge, handle.caret))
-                            .collect();
-                        handles
+                clone_move!(source, last => move |_, window, cx| {
+                    if !present {
+                        return Vec::new();
                     }
-                },
+                    let handles = Self::layout(&source, window, cx);
+                    *last.borrow_mut() = handles
+                        .iter()
+                        .map(|handle| (handle.edge, handle.caret))
+                        .collect();
+                    handles
+                }),
                 move |_, handles, window, cx| {
                     if present {
                         for handle in &handles {

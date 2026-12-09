@@ -1,21 +1,25 @@
 use super::*;
 
-/// One account profile, or the ACP agents, that an agent scope may hold: a space's, or
-/// what `tcode_control` starts threads on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AgentChoice {
     pub profile_id: String,
     pub provider: agent::ProviderKind,
     pub name: String,
-    /// Model id and display name.
     pub models: Vec<(String, String)>,
-    /// For the ACP profile: agent id and name.
     pub acp_agents: Vec<(String, String)>,
 }
 
+impl AgentChoice {
+    pub(crate) fn whole_grant(&self) -> tcode_protocol::AgentGrant {
+        tcode_protocol::AgentGrant {
+            profile_id: self.profile_id.clone(),
+            models: tcode_protocol::ModelGrant::Every,
+            acp_agents: self.acp_agents.iter().map(|(id, _)| id.clone()).collect(),
+        }
+    }
+}
+
 impl WorkspaceStore {
-    /// The host's agents a scope may hold: every enabled account profile with its models,
-    /// and its ACP agents.
     pub(crate) fn agent_choices(&self) -> Vec<AgentChoice> {
         let settings = self.settings_ref();
         let mut choices: Vec<AgentChoice> = self
@@ -41,7 +45,7 @@ impl WorkspaceStore {
                 )
                 .to_owned(),
                 provider: agent::ProviderKind::Acp,
-                name: crate::tr!("space_policy.acp_agents").into_owned(),
+                name: crate::tr_s!("space_policy.acp_agents"),
                 models: Vec::new(),
                 acp_agents: acp
                     .into_iter()
@@ -123,7 +127,6 @@ impl WorkspaceStore {
         self.providers_replica.providers_checking
     }
 
-    /// The latest usage fetch for a provider profile, when one has landed.
     pub fn provider_usage(&self, profile_id: &str) -> Option<tcode_core::usage::ProviderUsage> {
         self.providers_replica
             .provider_usage
@@ -131,13 +134,10 @@ impl WorkspaceStore {
             .cloned()
     }
 
-    /// A usage fetch is in flight for this profile.
     pub fn usage_checking(&self, profile_id: &str) -> bool {
         self.providers_replica.usage_checking.contains(profile_id)
     }
 
-    /// The harness of `profile_id`; `None` for a profile the host does not
-    /// list.
     pub fn provider_profile_kind(&self, profile_id: &str) -> Option<agent::ProviderKind> {
         if let Some(choice) = self.scoped_choice(profile_id) {
             return Some(choice.provider);
@@ -162,8 +162,6 @@ impl WorkspaceStore {
             .unwrap_or_default()
     }
 
-    /// The models a thread on `provider` picks from
-    /// ([`tcode_protocol::ProvidersStatus::thread_models`]).
     pub fn thread_models(
         &self,
         provider: agent::ProviderKind,
@@ -172,7 +170,6 @@ impl WorkspaceStore {
         self.providers_replica.thread_models(provider, acp_agent_id)
     }
 
-    /// Installed ACP agent `id`'s own models; none before it listed them.
     pub(crate) fn acp_models(&self, id: &str) -> &[agent::ModelSpec] {
         self.providers_replica
             .acp_models
@@ -180,7 +177,6 @@ impl WorkspaceStore {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Why the latest listing of `provider`'s models failed.
     pub(crate) fn models_error(&self, provider: agent::ProviderKind) -> Option<&str> {
         self.providers_replica
             .model_errors
@@ -236,9 +232,6 @@ impl WorkspaceStore {
             .profile_display_name_as(profile_id, email.as_deref())
     }
 
-    /// The profile as a list of its harness's profiles names it: what
-    /// [`Self::provider_profile_display_name`] puts beside the product, or
-    /// the whole name where there is nothing beside it.
     pub fn provider_profile_short_name(&self, profile_id: &str) -> String {
         if self.scoped_choice(profile_id).is_some() {
             return self.provider_profile_display_name(profile_id);
@@ -253,14 +246,10 @@ impl WorkspaceStore {
             .unwrap_or_else(|| self.provider_profile_display_name(profile_id))
     }
 
-    /// What the host says each harness is: the native ones, then each
-    /// installed ACP agent.
     pub fn harness_descriptions(&self) -> &[tcode_protocol::HarnessDescription] {
         &self.providers_replica.harnesses
     }
 
-    /// A user profile's own settings, without what it takes from its
-    /// harness; `None` for a built-in profile.
     pub fn provider_profile_own_settings(&self, profile_id: &str) -> Option<ProviderSettings> {
         self.settings_replica
             .profiles
@@ -268,8 +257,6 @@ impl WorkspaceStore {
             .map(|profile| profile.settings.clone())
     }
 
-    /// The threads that run on `profile_id` and fall back to the default
-    /// account once it is deleted.
     pub fn threads_using_profile(&self, profile_id: &str) -> usize {
         self.index_replica
             .0
@@ -325,14 +312,10 @@ impl WorkspaceStore {
         self.providers_replica.tcode_update.clone()
     }
 
-    /// The `0xRRGGBB` color a provider profile is drawn in; see
-    /// [`Settings::provider_color`].
     pub fn provider_profile_color(&self, profile_id: &str) -> u32 {
         self.settings_replica.provider_color(profile_id)
     }
 
-    /// Why the host's saved secrets could not be read.
-    /// What of `provider`'s model catalog could not be read.
     pub fn model_problems(&self, provider: agent::ProviderKind) -> &[String] {
         self.providers_replica
             .model_problems
@@ -383,8 +366,6 @@ impl WorkspaceStore {
         self.providers_replica.acp_marketplace_items.clone()
     }
 
-    /// A profile's plugin catalog listed from `cwd`, or from outside any
-    /// project when `cwd` is `None`.
     pub fn provider_plugin_catalog(
         &self,
         profile_id: &str,
@@ -395,7 +376,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// Every plugin catalog the host holds for this client.
     pub fn provider_plugin_catalogs(&self) -> &[tcode_protocol::ProviderPluginCatalog] {
         &self.providers_replica.plugins
     }

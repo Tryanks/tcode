@@ -29,6 +29,9 @@ uuid = { version = "1", features = ["v4"] }
 visualize-mcp = { path = "../visualize-mcp" }
 
 [dev-dependencies]
+agent = { path = "../agent", features = ["test-support"] }
+tcode-core = { path = "../core", features = ["test-support"] }
+tcode-protocol = { path = "../protocol", features = ["test-support"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 tcode-traverse = { path = "../traverse", default-features = false }
 

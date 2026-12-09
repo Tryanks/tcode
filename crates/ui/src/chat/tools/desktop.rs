@@ -1,26 +1,15 @@
-//! The desktop windows: Tcode's own computer-use server
-//! (`tcode_computer_use`), read in the formats it writes. An observation is
-//! the window it saw, its screenshot and its outline; an action transaction
-//! is its steps, each with the outcome the server reported.
-
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::ItemStatus;
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui_base::StyledExt as _;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::outline::{self, Node};
 use super::window::{Argument, Chip, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, output_section, thumbnails};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 const SERVER: &[&str] = &["tcode_computer_use"];
 
@@ -58,12 +47,10 @@ struct Element<'a> {
 
 #[derive(Deserialize)]
 struct ReadText<'a> {
-    /// Missing from a call the server refused for it.
     #[serde(default, borrow, rename = "ref")]
     reference: Option<&'a str>,
 }
 
-/// One action of a transaction, as `act_ui` takes it.
 #[derive(Deserialize)]
 struct Action {
     action: String,
@@ -85,7 +72,6 @@ struct Action {
     path: Option<Vec<[f64; 2]>>,
 }
 
-/// A condition `act_ui` verifies or `wait_for` waits on.
 #[derive(Deserialize, Default)]
 struct Condition {
     #[serde(default, rename = "ref")]
@@ -119,37 +105,24 @@ enum Tool<'a> {
 }
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
-    let on = |name: &str| call.served(SERVER, &[name]);
-    let tool = if on("find_roots") {
-        Tool::FindRoots(call.input().unwrap_or_default())
-    } else if on("observe_ui") {
-        Tool::Observe(call.input()?)
-    } else if on("search_ui") {
-        Tool::Search(call.input()?)
-    } else if on("expand_ui") {
-        Tool::Expand(call.input()?)
-    } else if on("inspect_ui") {
-        Tool::Inspect(call.input()?)
-    } else if on("act_ui") {
-        Tool::Act(call.input()?)
-    } else if on("wait_for") && call.input.get("state_id").is_some() {
-        Tool::Wait(call.input()?)
-    } else if on("read_text") {
-        Tool::ReadText(call.input()?)
-    } else {
-        return None;
+    let tool = match call.served_name(SERVER)? {
+        "find_roots" => Tool::FindRoots(call.input().unwrap_or_default()),
+        "observe_ui" => Tool::Observe(call.input()?),
+        "search_ui" => Tool::Search(call.input()?),
+        "expand_ui" => Tool::Expand(call.input()?),
+        "inspect_ui" => Tool::Inspect(call.input()?),
+        "act_ui" => Tool::Act(call.input()?),
+        "wait_for" if call.input.get("state_id").is_some() => Tool::Wait(call.input()?),
+        "read_text" => Tool::ReadText(call.input()?),
+        _ => return None,
     };
     Some(Box::new(Desktop { tool }))
 }
 
-/// Whether `call` observes a window: the one call whose result carries the
-/// screenshot the server read back.
 pub(in crate::chat) fn is_observation(call: &Call<'_>) -> bool {
     call.served(SERVER, &["observe_ui"])
 }
 
-/// The app and the window title of the root an observation's `output`
-/// reports; a title that is empty or only repeats the app is none.
 pub(in crate::chat) fn observed_root(output: &str) -> (Option<String>, Option<String>) {
     let root = fact(output, "root");
     let app = root.and_then(|root| attribute(&format!(" {root}"), "app"));
@@ -163,15 +136,12 @@ struct Desktop<'a> {
     tool: Tool<'a>,
 }
 
-/// A refusal, as the server words it: a backend error is JSON whose
-/// `message` says what went wrong; every other is its own text.
 fn refusal(output: &str) -> Option<String> {
     serde_json::from_str::<Value>(output.trim())
         .ok()
         .and_then(|value| value.get("message")?.as_str().map(str::to_owned))
 }
 
-/// The `key: value` facts an output opens with, before its outline.
 fn fact<'o>(output: &'o str, key: &str) -> Option<&'o str> {
     output
         .lines()
@@ -179,12 +149,10 @@ fn fact<'o>(output: &'o str, key: &str) -> Option<&'o str> {
         .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
 }
 
-/// The leading count of a fact: `elements: 6 interactive: 4` is 6.
 fn count(output: &str, key: &str) -> Option<usize> {
     fact(output, key)?.split_whitespace().next()?.parse().ok()
 }
 
-/// The `key="value"` pair in a line the server writes, unescaped.
 fn attribute(line: &str, key: &str) -> Option<String> {
     let start = line.find(&format!(" {key}=\""))? + key.len() + 3;
     let mut value = String::new();
@@ -199,8 +167,6 @@ fn attribute(line: &str, key: &str) -> Option<String> {
     None
 }
 
-/// The report an action transaction or a wait leads with, and what follows
-/// it: the successor's diff or outline, and the harness's notes.
 fn report(output: &str) -> Option<(Value, &str)> {
     let mut stream = serde_json::Deserializer::from_str(output).into_iter::<Value>();
     let value = stream.next()?.ok().filter(Value::is_object)?;
@@ -208,9 +174,6 @@ fn report(output: &str) -> Option<(Value, &str)> {
     Some((value, rest.trim_start_matches('\n')))
 }
 
-/// How an element the output names reads: its role and name, from any line
-/// of the output that lists it (the successor's outline, the harness's
-/// candidate targets).
 fn element_name(output: &str, reference: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let line = line.trim_start().strip_prefix("- ").unwrap_or(line);
@@ -241,8 +204,6 @@ impl Action {
         })
     }
 
-    /// What the action acted on, as its fields say: the element, the text
-    /// typed, the keys, the point.
     fn target(&self, output: &str) -> String {
         let element = self.reference.as_deref().map(|reference| {
             element_name(output, reference).unwrap_or_else(|| reference.to_owned())
@@ -303,7 +264,7 @@ impl Condition {
             parts.push(reference.clone());
         }
         if self.until.as_deref() == Some("absent") {
-            parts.push(crate::tr!("tools.until_absent").into_owned());
+            parts.push(tr_s!("tools.until_absent"));
         }
         parts.join(" ")
     }
@@ -402,13 +363,12 @@ impl Desktop<'_> {
                             .join(" → "),
                     ),
                 };
-                let steps = (act.actions.len() > 1).then(|| {
-                    Chip::Count(crate::tr!("tools.steps", count = act.actions.len()).into_owned())
-                });
+                let steps = (act.actions.len() > 1)
+                    .then(|| Chip::Count(tr_s!("tools.steps", count = act.actions.len())));
                 let didnt = report
                     .as_ref()
                     .filter(|report| report.get("outcome").and_then(Value::as_str) == Some("didnt"))
-                    .map(|_| Chip::Warning(crate::tr!("tools.outcome.didnt").into_owned()));
+                    .map(|_| Chip::Warning(tr_s!("tools.outcome.didnt")));
                 Header::new(IconName::Monitor, verb)
                     .argument(Argument::plain(argument))
                     .chip(steps)
@@ -419,7 +379,7 @@ impl Desktop<'_> {
                     .filter(|(report, _)| {
                         report.get("status").and_then(Value::as_str) == Some("timeout")
                     })
-                    .map(|_| Chip::Warning(crate::tr!("tools.timed_out").into_owned()));
+                    .map(|_| Chip::Warning(tr_s!("tools.timed_out")));
                 Header::new(IconName::Hourglass, Verb("wait_for"))
                     .argument(Argument::plain(condition.describe()))
                     .chip(timed_out)
@@ -440,8 +400,6 @@ impl Desktop<'_> {
         }
     }
 
-    /// The steps of a transaction: each action and what the server said of
-    /// it; those after the one it stopped at never ran.
     fn steps(&self, call: &Call<'_>, act: &Act, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
         let output = call.output.unwrap_or_default();
         let report = report(output).map(|(value, _)| value);
@@ -464,16 +422,10 @@ impl Desktop<'_> {
             let message = result.and_then(|step| step.get("message")?.as_str());
             let skipped = result.is_none() && stopped_at.is_some_and(|stop| number > stop);
             let (label, color) = match (outcome, skipped) {
-                (Some("worked"), _) => (Some(crate::tr!("tools.outcome.worked")), theme.success),
-                (Some("didnt"), _) => (Some(crate::tr!("tools.outcome.didnt")), theme.danger),
-                (Some(_), _) => (
-                    Some(crate::tr!("tools.outcome.unknown")),
-                    theme.muted_foreground,
-                ),
-                (None, true) => (
-                    Some(crate::tr!("tools.outcome.not_run")),
-                    theme.muted_foreground,
-                ),
+                (Some("worked"), _) => (Some(tr!("tools.outcome.worked")), theme.success),
+                (Some("didnt"), _) => (Some(tr!("tools.outcome.didnt")), theme.danger),
+                (Some(_), _) => (Some(tr!("tools.outcome.unknown")), theme.muted_foreground),
+                (None, true) => (Some(tr!("tools.outcome.not_run")), theme.muted_foreground),
                 (None, false) => (None, theme.muted_foreground),
             };
             let status = if result.is_some() {
@@ -486,24 +438,17 @@ impl Desktop<'_> {
             let selector = format!("tool-step-{}-{index}", call.id());
             let target = action.target(output);
             v_flex()
-                .w_full()
-                .min_w_0()
-                .debug_selector(move || selector.clone())
+                .full_min()
+                .dbg(selector)
                 .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_2()
-                        .child(
-                            div()
+                    kids!(h_flex()
+                        .full_min()
+                        .gap_2(), div()
                                 .flex_none()
                                 .w(px(16.))
                                 .text_right()
                                 .text_meta_mono(false, cx)
-                                .child(number.to_string()),
-                        )
-                        .child(
-                            div()
+                                .child(number.to_string()), div()
                                 .flex_none()
                                 .font_medium()
                                 .text_color(if skipped {
@@ -511,24 +456,12 @@ impl Desktop<'_> {
                                 } else {
                                     theme.foreground
                                 })
-                                .child(crate::widgets::fade_text(action.verb().text(status))),
-                        )
-                        .when(!target.is_empty(), |row| {
-                            row.child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
+                                .child(fade_text(action.verb().text(status))), if !target.is_empty() => div()
+                                    .clip_min()
                                     .text_color(theme.foreground.opacity(0.85))
-                                    .child(crate::widgets::fade_text(target)),
-                            )
-                        })
+                                    .child(fade_text(target)))
                         .when_some(label, |row, label| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .text_color(color)
-                                    .child(crate::widgets::fade_text(label)),
-                            )
+                            row.child(div().flex_none().text_color(color).child(fade_text(label)))
                         }),
                 )
                 .when_some(
@@ -539,7 +472,7 @@ impl Desktop<'_> {
                                 .pl(px(24.))
                                 .min_w_0()
                                 .text_color(theme.muted_foreground)
-                                .child(crate::widgets::fade_text(message.to_owned())),
+                                .child(fade_text(message.to_owned())),
                         )
                     },
                 )
@@ -551,49 +484,33 @@ impl Desktop<'_> {
                 .and_then(|report| report.get("expect")?.as_str())
                 .unwrap_or_default();
             let (label, color) = match status {
-                "verified" => (crate::tr!("tools.expect.verified"), theme.success),
-                "preexisting" => (crate::tr!("tools.expect.preexisting"), theme.success),
-                "failed" => (crate::tr!("tools.expect.failed"), theme.danger),
-                _ => (crate::tr!("tools.expect.pending"), theme.muted_foreground),
+                "verified" => (tr!("tools.expect.verified"), theme.success),
+                "preexisting" => (tr!("tools.expect.preexisting"), theme.success),
+                "failed" => (tr!("tools.expect.failed"), theme.danger),
+                _ => (tr!("tools.expect.pending"), theme.muted_foreground),
             };
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .gap_2()
-                .pl(px(24.))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(theme.muted_foreground)
-                        .child(crate::widgets::fade_text(crate::tr!("tools.expect.label"))),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(condition.describe())),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(color)
-                        .child(crate::widgets::fade_text(label)),
-                )
-                .into_any_element()
+            kids!(
+                h_flex().full_min().gap_2().pl(px(24.)),
+                div()
+                    .flex_none()
+                    .text_color(theme.muted_foreground)
+                    .child(fade_text(tr!("tools.expect.label"))),
+                fade_box(condition.describe()),
+                div().flex_none().text_color(color).child(fade_text(label))
+            )
+            .into_any_element()
         });
         section(
-            &crate::tr!("tools.steps_caption"),
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap_1()
-                .text_secondary(false, cx)
-                .debug_selector({
-                    let id = call.id().to_owned();
-                    move || format!("tool-steps-{id}")
-                })
-                .children(rows)
-                .children(expect),
+            &tr!("tools.steps_caption"),
+            kids!(
+                v_flex()
+                    .full_min()
+                    .gap_1()
+                    .text_secondary(false, cx)
+                    .dbg(format!("tool-steps-{}", call.id())),
+                ..rows,
+                ..expect
+            ),
             cx,
         )
         .into_any_element()
@@ -621,10 +538,8 @@ impl ToolView for Desktop<'_> {
         }
         let (text, control) = super::full_output(call, ctx);
         let tree = |nodes: &[Node], count: String, ctx: &mut ToolCtx<'_, '_>| {
-            outline::section_of(call, nodes, &crate::tr!("tools.ui_tree"), count, ctx)
+            outline::section_of(call, nodes, &tr!("tools.ui_tree"), count, ctx)
         };
-        // The output a structured view was read from stays one click away;
-        // with nothing read from it, it shows open.
         let raw = |structured: bool, ctx: &mut ToolCtx<'_, '_>| {
             let raw = text.trim();
             if raw.is_empty() {
@@ -633,7 +548,7 @@ impl ToolView for Desktop<'_> {
                 Some(super::raw_section(call.entry, raw, ctx))
             } else {
                 let body = bounded_text(call.entry, "output", raw, true, Bound::HEAD, ctx);
-                Some(section(&crate::tr!("tools.output"), body, ctx.app()).into_any_element())
+                Some(section(&tr!("tools.output"), body, ctx.app()).into_any_element())
             }
         };
         let sections: Vec<AnyElement> = match &self.tool {
@@ -643,7 +558,7 @@ impl ToolView for Desktop<'_> {
                 let list = outline::section_of(
                     call,
                     &nodes,
-                    &crate::tr!("tools.windows_caption"),
+                    &tr!("tools.windows_caption"),
                     super::counted("tools.windows", n),
                     ctx,
                 );
@@ -688,13 +603,10 @@ impl ToolView for Desktop<'_> {
                 let structured = tree.is_some();
                 tree.into_iter().chain(raw(structured, ctx)).collect()
             }
-            // The page of text it read, past the facts the server puts first
-            // (its ref, offsets, where to continue), which stay in the raw.
             Tool::ReadText(_) => match text.split_once("\n---\n") {
                 Some((_, page)) => {
                     let body = bounded_text(call.entry, "page", page, true, Bound::HEAD, ctx);
-                    let page =
-                        section(&crate::tr!("tools.output"), body, ctx.app()).into_any_element();
+                    let page = section(&tr!("tools.output"), body, ctx.app()).into_any_element();
                     std::iter::once(page).chain(raw(true, ctx)).collect()
                 }
                 None => raw(false, ctx).into_iter().collect(),
@@ -703,20 +615,8 @@ impl ToolView for Desktop<'_> {
         };
         super::body(sections.into_iter().chain(control))
     }
-
-    fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
-    }
 }
 
-/// A window `find_roots` lists: `@r1 window app="X" bundle_id="…" pid=1
-/// title="…" window_id=2 frame=(…)`.
 fn root_node(line: &str) -> Option<Node> {
     let (reference, rest) = line.split_once(' ')?;
     reference.strip_prefix("@r")?;

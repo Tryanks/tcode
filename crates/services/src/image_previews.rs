@@ -10,15 +10,11 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-/// Sources past these bounds get no preview; a client opens the original only when asked to.
 const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_DECODED_BYTES: u64 = 512 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 80;
 const MAX_PREVIEW_SIDE: u32 = 1024;
 
-/// A preview of the source's own shape for a `pixels` square: fitted inside it, or with `cover`
-/// reaching both of its edges for the client to clip. The original is the preview when it already
-/// has that size and is a still PNG or JPEG.
 pub fn read(path: &Path, pixels: u32, cover: bool, data_dir: &Path) -> io::Result<Vec<u8>> {
     let path = path.canonicalize()?;
     let identity = std::fs::metadata(&path)?;
@@ -55,7 +51,6 @@ pub fn read(path: &Path, pixels: u32, cover: bool, data_dir: &Path) -> io::Resul
     })
 }
 
-/// A preview covering a `width`×`height` tile, in the source's own shape.
 pub fn read_bytes(bytes: &[u8], width: u32, height: u32, data_dir: &Path) -> io::Result<Vec<u8>> {
     if bytes.len() as u64 > MAX_SOURCE_BYTES {
         return Err(io::Error::other("Image is too large to preview"));
@@ -68,12 +63,8 @@ pub fn read_bytes(bytes: &[u8], width: u32, height: u32, data_dir: &Path) -> io:
     })
 }
 
-/// How much of an image [`dimensions`] reads: its header and any orientation tag come first in
-/// the still formats a viewer shows.
 const HEADER_BYTES: u64 = 256 * 1024;
 
-/// The displayed width and height of the image `source` begins with, orientation applied, read
-/// from its header alone.
 pub fn dimensions(source: impl Read) -> Option<(u32, u32)> {
     let mut head = Vec::new();
     source.take(HEADER_BYTES).read_to_end(&mut head).ok()?;
@@ -90,7 +81,6 @@ pub fn dimensions(source: impl Read) -> Option<(u32, u32)> {
     })
 }
 
-/// Whether `orientation` swaps the stored width and height on display.
 fn turns(orientation: Orientation) -> bool {
     matches!(
         orientation,
@@ -109,12 +99,10 @@ static EVICTING: Mutex<()> = Mutex::new(());
 fn cache_key(mut hash: Sha256, width: u32, height: u32, cover: bool) -> [u8; 32] {
     hash.update(width.to_le_bytes());
     hash.update(height.to_le_bytes());
-    // 1 keyed the cropped previews this cache held before; a cover must never be served one.
     hash.update([if cover { 2 } else { 0 }]);
     hash.finalize().into()
 }
 
-/// Where the previews made of images are kept.
 pub fn previews_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("image-previews-v1")
 }
@@ -124,7 +112,6 @@ fn cached(
     key: [u8; 32],
     generate: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
-    // Concurrent tiles for the same source share generation without serializing every image.
     let _generation = GENERATING[usize::from(key[0]) % GENERATING.len()]
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -138,7 +125,6 @@ fn cached(
         return Ok(bytes);
     }
     let bytes = generate()?;
-    // A read-only or full data directory must not prevent displaying a preview.
     let _ = (|| -> io::Result<()> {
         let _eviction = EVICTING.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(&directory)?;
@@ -193,7 +179,6 @@ fn preview(
         ));
     }
     let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    // Animated sources decode their first frame; the original carries the animation.
     let jpeg = reader.format() == Some(ImageFormat::Jpeg);
     let (mut decoder, still): (Box<dyn ImageDecoder>, bool) = match reader.format() {
         Some(ImageFormat::Png) => {
@@ -261,8 +246,6 @@ fn preview(
     }
 }
 
-/// The size a `width`×`height` source is previewed at for a target box: inside it, or for a cover
-/// reaching both of its edges with neither side past [`MAX_PREVIEW_SIDE`]. Never enlarged.
 fn preview_size(
     (width, height): (u32, u32),
     (target_width, target_height): (u32, u32),
@@ -282,8 +265,6 @@ fn preview_size(
     (side(width), side(height))
 }
 
-/// Decodes a JPEG at the smallest DCT scale still at least `needed`, when one is smaller than the
-/// source.
 fn scaled_jpeg(
     bytes: &[u8],
     (width, height): (u32, u32),
@@ -308,7 +289,6 @@ fn scaled_jpeg(
     ) {
         return Ok(None);
     }
-    // scale() accepts either axis; both requests must exclude the next smaller DCT size.
     let request = if factor == 8 {
         (width.div_ceil(8), height.div_ceil(8))
     } else {
@@ -334,8 +314,6 @@ fn scaled_jpeg(
         .ok_or_else(|| io::Error::other("Invalid scaled JPEG dimensions"))
 }
 
-/// Scales `image` to `width`×`height`. A box filter first brings a large source near twice that
-/// size, so the Lanczos pass and its float rows stay small.
 fn scale<P: image::Pixel<Subpixel = u8> + 'static>(
     image: &impl GenericImageView<Pixel = P>,
     width: u32,
@@ -350,7 +328,6 @@ fn scale<P: image::Pixel<Subpixel = u8> + 'static>(
     image::imageops::resize(&reduced, width, height, FilterType::Lanczos3)
 }
 
-/// Averaging premultiplied colours keeps transparent pixels from darkening the edges they border.
 fn premultiply(image: &mut RgbaImage) {
     for pixel in image.pixels_mut() {
         let alpha = u16::from(pixel[3]);
@@ -453,7 +430,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Camera-resolution sources are previewed rather than handed to the client in full.
     #[test]
     fn sources_over_sixteen_megapixels_get_a_preview() {
         let source = encoded(image::GrayImage::new(4100, 4100), ImageFormat::Png);
@@ -462,8 +438,6 @@ mod tests {
         assert_eq!(decoded.dimensions(), (360, 360));
     }
 
-    /// A cover keeps the source's shape: the tile clips it, and the viewer it opens shows the
-    /// whole image while the original loads.
     #[test]
     fn covers_keep_the_source_shape() {
         let size = |preview: Vec<u8>| image::load_from_memory(&preview).unwrap().dimensions();
@@ -473,12 +447,10 @@ mod tests {
         let tile = read_bytes(&wide, 240, 160, &cache);
         let _ = std::fs::remove_dir_all(&cache);
         assert_eq!(size(tile.unwrap()), (256, 160));
-        // An extreme shape stops at the longest side a preview may have.
         let banner = encoded(image::RgbImage::new(8000, 200), ImageFormat::Png);
         assert_eq!(size(attachment_preview(&banner, 240, true)), (1024, 26));
     }
 
-    /// A viewer learns an original's size from the first bytes of a source too large to buffer.
     #[test]
     fn dimensions_come_from_the_header() {
         let noise = image::RgbImage::from_fn(1200, 900, |x, y| {
@@ -493,7 +465,6 @@ mod tests {
         assert_eq!(dimensions(&b"not an image"[..]), None);
     }
 
-    /// An opaque photo crosses the link as a JPEG.
     #[test]
     fn opaque_sources_are_previewed_as_jpeg() {
         let photo = image::RgbImage::from_fn(1600, 1000, |x, y| {
@@ -510,7 +481,6 @@ mod tests {
         assert_eq!(decoded.dimensions(), (512, 320));
     }
 
-    /// Transparency survives the preview, and an original that already fits is the preview.
     #[test]
     fn transparent_sources_stay_png() {
         let source = encoded(

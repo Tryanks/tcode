@@ -1,8 +1,5 @@
-//! Circular context-window meter math and compact token formatting.
-
 use agent::TokenUsage;
 
-/// The used tokens a meter reflects: the provider's reported total-in-use.
 pub fn used_tokens(usage: &TokenUsage) -> Option<u64> {
     if matches!(
         usage.freshness,
@@ -13,8 +10,6 @@ pub fn used_tokens(usage: &TokenUsage) -> Option<u64> {
     usage.used_tokens
 }
 
-/// Used-percentage of the context window (0..=100), or `None` when either the
-/// used count or the window size is unknown. Capped at 100.
 pub fn used_percentage(usage: &TokenUsage) -> Option<f32> {
     let used = used_tokens(usage)? as f32;
     let max = usage.context_window? as f32;
@@ -24,13 +19,10 @@ pub fn used_percentage(usage: &TokenUsage) -> Option<f32> {
     Some((used / max * 100.0).min(100.0))
 }
 
-/// Whether the meter is in the red "overloaded" band (>90%).
 pub fn is_overloaded(percentage: f32) -> bool {
     percentage > 90.0
 }
 
-/// One decimal below 10% (trim `.0`), otherwise a whole number.
-/// `None` or a non-finite input returns `None`.
 pub fn format_percentage(percentage: Option<f32>) -> Option<String> {
     let value = percentage?;
     if !value.is_finite() {
@@ -45,11 +37,9 @@ pub fn format_percentage(percentage: Option<f32>) -> Option<String> {
     }
 }
 
-/// Compact token count: `<1000` verbatim, `<10_000` as `x.yk`,
-/// `<1_000_000` as `Nk`, otherwise `x.ym`; trailing `.0` is omitted.
 pub fn format_tokens(value: Option<u64>) -> String {
     let Some(v) = value else {
-        return crate::tr!("composer.context_unknown").into_owned();
+        return crate::tr_s!("composer.context_unknown");
     };
     let v = v as f64;
     if v < 1_000.0 {

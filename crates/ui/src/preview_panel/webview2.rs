@@ -20,9 +20,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, CursorStyle, DevicePixels, DispatchEventResult, DispatchPhase, Element,
-    ElementId, Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Modifiers,
-    MouseButton, MouseDownEvent, NavigationDirection, Pixels, PlatformInput, Point, Render,
-    ScrollDelta, Size, Style, Window, WindowCompositionSurface,
+    Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, NavigationDirection, Pixels, PlatformInput, Point, Render, ScrollDelta, Size,
+    Style, Window, WindowCompositionSurface,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -41,21 +41,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{HSTRING, Interface as _, PCWSTR};
 
-/// One WebView2 environment for every page of a lifecycle: the user-data
-/// folder and browser arguments wry was given, created on first use.
 pub(super) struct Environment {
     user_data: PathBuf,
     arguments: String,
-    /// Removed with the environment: a proxied attachment's own profile.
     _temporary: Option<tempfile::TempDir>,
     created: async_lock::Mutex<Option<ICoreWebView2Environment>>,
 }
 
 impl Environment {
     pub(super) fn new(proxy: Option<&tcode_traverse::preview::ProxyEntry>) -> Result<Self, String> {
-        // Proxy arguments include an attachment-specific loopback port.
-        // WebView2 cannot share a user-data directory between environments
-        // with different arguments, even while an old creation is finishing.
         let local_profile = crate::client_data_dir()
             .ok_or_else(|| "client data directory was not set at startup".to_string())?
             .join("WebView2");
@@ -127,8 +121,6 @@ impl Environment {
     }
 }
 
-/// The user's UI language, which wry gives WebView2 for its own UI (context
-/// menu, error pages).
 fn user_language() -> String {
     use windows::Win32::Globalization::{
         GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME,
@@ -145,7 +137,6 @@ fn user_language() -> String {
     String::from_utf16_lossy(&name[..length.min(name.len())])
 }
 
-/// Create a page's composition controller in `parent`, the GPUI window.
 pub(super) async fn create(
     environment: Rc<Environment>,
     parent: HWND,
@@ -172,22 +163,18 @@ pub(super) async fn create(
         .map_err(|error| error.to_string())
 }
 
-/// The page of a controller not installed yet.
 pub(super) fn core_webview(
     controller: &ICoreWebView2CompositionController,
 ) -> windows_core::Result<ICoreWebView2> {
     unsafe { controller.cast::<ICoreWebView2Controller>()?.CoreWebView2() }
 }
 
-/// Close a controller whose page was never installed.
 pub(super) fn discard(controller: &ICoreWebView2CompositionController) {
     if let Ok(controller) = controller.cast::<ICoreWebView2Controller>() {
         let _ = unsafe { controller.Close() };
     }
 }
 
-/// The WebView2 objects of one page: what navigation, scripts and load
-/// errors drive.
 pub struct RawWebView {
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
@@ -228,7 +215,6 @@ impl RawWebView {
         unsafe { self.webview.Reload() }.map_err(|error| error.to_string())
     }
 
-    /// Run `script`; `callback` gets its JSON-encoded result.
     pub fn evaluate_script_with_callback(
         &self,
         script: &str,
@@ -249,45 +235,33 @@ impl Drop for RawWebView {
     }
 }
 
-/// What a page was last placed at, in the window's device pixels.
 #[derive(Clone, Copy, PartialEq)]
 struct Placed {
     document: Bounds<DevicePixels>,
-    /// The size WebView2 renders the page at: the document's, or larger.
     rendered: Size<DevicePixels>,
     portal: Bounds<DevicePixels>,
     shown: Bounds<DevicePixels>,
     scale: f32,
 }
 
-/// One page and its native surface, shared with the input and WebView2
-/// callbacks that run outside GPUI's updates.
 struct Page {
     raw: RawWebView,
     composition: ICoreWebView2CompositionController,
     surface: WindowCompositionSurface,
     parent: HWND,
-    /// The page's bounds in the window, in logical pixels, as laid out.
     bounds: Cell<Bounds<Pixels>>,
     scale: Cell<f32>,
     placed: Cell<Option<Placed>>,
-    /// How much larger the page is about to be while its size glides.
     ahead: Cell<Size<Pixels>>,
-    /// Whether the surface is drawn: the page wanted and some of it unclipped.
     portal_shown: Cell<bool>,
-    /// Whether GPUI last routed the pointer to the page.
     hovered: Cell<bool>,
     cursor: Cell<CursorStyle>,
     focused: Cell<bool>,
-    /// Whether the press being dispatched reached the page.
     pressed: Cell<bool>,
-    /// What a pixel scroll left below one wheel unit, per axis.
     wheel: Cell<Point<f32>>,
-    /// Redraw the page's entity: a hover or cursor change.
     changed: RefCell<Option<Box<dyn Fn()>>>,
 }
 
-/// The GPUI owner of one page, which the shared lifecycle holds.
 pub struct WebView {
     page: Rc<Page>,
     visible: bool,
@@ -295,7 +269,6 @@ pub struct WebView {
     _moved: gpui::Subscription,
 }
 
-/// A page put on its surface, not yet owned by an entity.
 pub(super) struct Prepared(Rc<Page>);
 
 impl Prepared {
@@ -305,7 +278,6 @@ impl Prepared {
 }
 
 impl WebView {
-    /// Put `controller`'s page on a new native surface of `window`.
     pub(super) fn prepare(
         controller: ICoreWebView2CompositionController,
         window: &mut Window,
@@ -360,8 +332,6 @@ impl WebView {
                 })
                 .detach();
         }));
-        // WebView2 places its popups (menus, pickers, IME candidates) from
-        // the parent window's position, which moves without a layout.
         let moved = cx.observe_window_bounds(window, |view, _, _| {
             let _ = unsafe { view.page.raw.controller.NotifyParentWindowPositionChanged() };
         });
@@ -381,13 +351,10 @@ impl WebView {
         self.visible
     }
 
-    /// Where the page was last laid out, in window coordinates.
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.page.bounds.get()
     }
 
-    /// Show or hide the page, keeping its document. A shown page is placed
-    /// when its element is next prepainted.
     pub fn set_visible(&mut self, visible: bool) -> Result<(), String> {
         if self.visible == visible {
             return Ok(());
@@ -401,8 +368,6 @@ impl WebView {
         unsafe { page.raw.controller.SetIsVisible(visible) }.map_err(|error| error.to_string())
     }
 
-    /// Give a hidden page the viewport it would have on screen, so a page
-    /// nobody is looking at still lays out at a real size.
     pub(super) fn stage(&self, size: Size<Pixels>) {
         let page = &self.page;
         let size = size.to_device_pixels(page.scale.get());
@@ -418,10 +383,6 @@ impl WebView {
         }
     }
 
-    /// While the page's size glides larger, render it at the size it is
-    /// heading for: WebView2 renders a new size a frame or more after it is
-    /// set, and the surface's clip, which follows at once, then reveals
-    /// rendered page instead of what lies beneath it.
     pub(super) fn lead(&self, ahead: Size<Pixels>) {
         self.page.ahead.set(ahead);
     }
@@ -495,8 +456,6 @@ fn visual_from(handle: Box<dyn Any>) -> windows_core::Result<IDCompositionVisual
 }
 
 impl Page {
-    /// Make the surface's visual the page's root, and route input and the
-    /// page's own events back here.
     fn attach(self: &Rc<Self>, composition: &gpui::WindowComposition) -> Result<(), String> {
         let describe = |error: windows_core::Error| error.to_string();
         let surface = self
@@ -526,7 +485,6 @@ impl Page {
                 .SetRasterizationScale(f64::from(self.scale.get()))
                 .map_err(describe)?;
         }
-        // Device loss gives the surface a new visual: the page moves to it.
         let page = Rc::downgrade(self);
         surface
             .set_compositor_recreated_callback(Rc::new(move |handle| {
@@ -591,8 +549,6 @@ impl Page {
     fn recreated(&self, handle: Box<dyn Any>) -> windows_core::Result<()> {
         let visual = visual_from(handle)?;
         unsafe { self.composition.SetRootVisualTarget(&visual)? };
-        // The new visual is placed as the surface was; the clip this page
-        // set on the old one goes again.
         self.clip(
             &visual,
             self.placed.get().filter(|_| self.portal_shown.get()),
@@ -611,9 +567,6 @@ impl Page {
         visual_from(handle).ok()
     }
 
-    /// Commit what this page set on the surface's visual, through the
-    /// surface: it commits its device whenever it places the visual, and a
-    /// root surface's parent is the window's origin.
     fn commit(&self) {
         if let Ok(surface) = self.surface.platform_surface()
             && let Err(error) = surface.set_parent_origin(Point::default())
@@ -622,9 +575,6 @@ impl Page {
         }
     }
 
-    /// Place the page at `document`, of which `shown` is unclipped, both in
-    /// window coordinates. Called while the page's element is prepainted,
-    /// so the surface stacks with it.
     fn place(&self, document: Bounds<Pixels>, shown: Bounds<Pixels>, window: &Window) {
         let scale = window.scale_factor();
         if shown.is_empty() {
@@ -673,14 +623,10 @@ impl Page {
         if moved || !was_shown {
             self.apply(portal, Some(placed));
         } else if let Ok(surface) = self.surface.platform_surface() {
-            // Unchanged, but placed while this frame prepaints the page, so
-            // the surface keeps stacking with it.
             let _ = surface.set_bounds(portal);
         }
     }
 
-    /// Clip the surface's visual to `placed`'s part shown, or to nothing,
-    /// and move the surface to `portal`, committing both together.
     fn apply(&self, portal: Bounds<DevicePixels>, placed: Option<Placed>) {
         let Ok(surface) = self.surface.platform_surface() else {
             return;
@@ -692,8 +638,6 @@ impl Page {
         if let Err(error) = surface.set_bounds(portal) {
             log::debug!("preview: failed to place a page's surface: {error:#}");
         }
-        // The surface commits when it moves; otherwise the clip is
-        // committed on its own.
         if !moved {
             self.commit();
         }
@@ -726,14 +670,12 @@ impl Page {
         }
     }
 
-    /// Give the keyboard back to GPUI's window, as wry's `focus_parent`.
     fn focus_parent(&self) {
         if self.focused.replace(false) {
             let _ = unsafe { SetFocus(Some(self.parent)) };
         }
     }
 
-    /// A point in the window, in the page's client pixels.
     fn client_point(&self, position: Point<Pixels>) -> POINT {
         let origin = self.bounds.get().origin;
         let scale = self.scale.get();
@@ -758,8 +700,6 @@ impl Page {
         }
     }
 
-    /// The pointer GPUI routes to the page's surface: over it, or captured
-    /// by a press that began on it.
     fn input(&self, event: &PlatformInput) -> DispatchEventResult {
         let handled = DispatchEventResult {
             propagate: false,
@@ -838,9 +778,6 @@ impl Page {
         handled
     }
 
-    /// GPUI's scroll back in wheel units: lines through the system's lines
-    /// (or, sideways, characters) per notch, as GPUI derived them; pixels at
-    /// Chromium's 100 pixels per notch.
     fn wheel(&self, delta: &ScrollDelta, shift: bool) -> Vec<(COREWEBVIEW2_MOUSE_EVENT_KIND, i32)> {
         const NOTCH: f32 = 120.;
         let (x, y) = match delta {
@@ -863,8 +800,6 @@ impl Page {
             events.push((COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, y_units as i32));
         }
         if x_units != 0. {
-            // Shift turns a vertical wheel sideways in GPUI; the page turns
-            // it again from the same notch and modifier.
             events.push(if shift {
                 (COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, x_units as i32)
             } else {
@@ -878,8 +813,6 @@ impl Page {
     }
 }
 
-/// The system's wheel setting GPUI scales a notch by; a page-at-a-time
-/// setting counts as the default three.
 fn system_wheel(
     setting: windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_ACTION,
 ) -> f32 {
@@ -904,8 +837,6 @@ enum Press {
     Up,
 }
 
-/// The WebView2 event for a button going down or up, and its mouse data.
-/// A second click is a double click, as Win32 reports it to a window.
 fn button_kind(button: MouseButton, press: Press) -> Option<(COREWEBVIEW2_MOUSE_EVENT_KIND, i32)> {
     let double = matches!(press, Press::Down(2));
     let down = matches!(press, Press::Down(_));
@@ -944,7 +875,6 @@ fn button_kind(button: MouseButton, press: Press) -> Option<(COREWEBVIEW2_MOUSE_
     Some((kind, data))
 }
 
-/// The keys and buttons Win32 would report held with a mouse event.
 fn virtual_keys(
     modifiers: &Modifiers,
     button: Option<MouseButton>,
@@ -971,8 +901,6 @@ fn virtual_keys(
     keys
 }
 
-/// The page's system cursor as GPUI's, the inverse of the cursors
-/// gpui-fast-windows loads for each style.
 fn cursor_style(id: u32) -> CursorStyle {
     let is = |cursor: PCWSTR| cursor.0 as usize == id as usize;
     if is(IDC_IBEAM) {
@@ -1002,24 +930,12 @@ impl Render for WebView {
     }
 }
 
-/// Where the page is laid out: it places the page's surface as it is
-/// prepainted, and while the page is shown takes its cursor and gives the
-/// keyboard back to GPUI on a press elsewhere.
 struct PageElement {
     view: Entity<WebView>,
 }
 
 impl Element for PageElement {
-    type RequestLayoutState = ();
-    type PrepaintState = bool;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), bool);
 
     fn request_layout(
         &mut self,
@@ -1081,8 +997,6 @@ impl Element for PageElement {
             if !page.focused.get() {
                 return;
             }
-            // Whether the press reached the page is known once it has
-            // been dispatched, after GPUI's own listeners.
             let page = page.clone();
             cx.defer(move |_| {
                 if !page.pressed.get() {

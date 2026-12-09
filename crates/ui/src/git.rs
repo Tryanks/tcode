@@ -1,5 +1,3 @@
-//! Git presentation with core-owned semantics and services-owned I/O.
-
 use tcode_core::git::{GitAction, GitHint};
 
 pub fn git_action_label_key(action: GitAction) -> &'static str {

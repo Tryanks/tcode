@@ -453,16 +453,24 @@ impl ComputerUseTools {
             .expect
             .as_ref()
             .is_some_and(|condition| condition_satisfied(&previous.tree, condition));
+        let immediate = if params.expect.is_none() {
+            Some("not_requested")
+        } else if expectation_preexisting {
+            Some("preexisting")
+        } else {
+            None
+        };
         let successor_result = tokio::select! {
             _ = context.ct.cancelled() => return tool_error("computer-use action cancelled"),
-            result = poll_successor(
+            result = poll_until(
                 &previous,
                 params.expect.as_ref(),
-                expectation_preexisting,
+                immediate,
+                "failed",
                 stopped_at.is_none(),
             ) => result,
         };
-        let (successor, expectation_status) = match successor_result {
+        let (successor, expectation_status, _) = match successor_result {
             Ok(result) => result,
             Err(error) => {
                 let report = json!({
@@ -603,9 +611,9 @@ impl ComputerUseTools {
         let _transaction = lane.lock().await;
         let waited = tokio::select! {
             _ = context.ct.cancelled() => return tool_error("wait_for cancelled"),
-            waited = poll_condition(&previous, &params.condition) => waited,
+            waited = poll_until(&previous, Some(&params.condition), None, "timeout", true) => waited,
         };
-        let (observed, matched, polls) = match waited {
+        let (observed, status, polls) = match waited {
             Ok(waited) => waited,
             Err(error) => return backend_error(error),
         };
@@ -614,7 +622,11 @@ impl ComputerUseTools {
             .lock()
             .unwrap()
             .insert_observation(observed.root, observed.tree);
-        let status = if matched { "matched" } else { "timeout" };
+        let status = if status == "verified" {
+            "matched"
+        } else {
+            "timeout"
+        };
         let report = json!({
             "state_id": successor.state_id,
             "previous_state_id": previous.state_id,
@@ -954,48 +966,19 @@ fn prepare_action(tree: &UiNode, action: &UiAction) -> Result<ActionRequest, Str
 
 /// The state after an action and whether it met `condition`; it is waited for
 /// only when `wait`, which a transaction whose step failed does not.
-async fn poll_successor(
+async fn poll_until(
     previous: &crate::state::Observation,
     condition: Option<&UiCondition>,
-    preexisting: bool,
+    immediate: Option<&'static str>,
+    timeout_status: &'static str,
     wait: bool,
-) -> Result<(RootObservation, &'static str), crate::backend::BackendError> {
+) -> Result<(RootObservation, &'static str, u64), crate::backend::BackendError> {
     let timeout = Duration::from_millis(
         condition
             .and_then(|condition| condition.timeout_ms)
             .unwrap_or(DEFAULT_TIMEOUT_MS),
     );
     let deadline = Instant::now().checked_add(if wait { timeout } else { Duration::ZERO });
-    loop {
-        let mut observed = crate::backend::observe(
-            &previous.root,
-            ObserveRequest {
-                semantic: true,
-                capture: CapturePolicy::Never,
-            },
-        )?;
-        outline::assign_refs_from_previous(&previous.tree, &mut observed.tree);
-        let status = match condition {
-            None => Some("not_requested"),
-            Some(_) if preexisting => Some("preexisting"),
-            Some(condition) if condition_satisfied(&observed.tree, condition) => Some("verified"),
-            Some(_) if past(deadline) => Some("failed"),
-            Some(_) => None,
-        };
-        if let Some(status) = status {
-            return Ok((observed, status));
-        }
-        tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
-    }
-}
-
-/// The last observation, whether it met the condition, and the polls taken.
-async fn poll_condition(
-    previous: &crate::state::Observation,
-    condition: &UiCondition,
-) -> Result<(RootObservation, bool, u64), crate::backend::BackendError> {
-    let timeout = Duration::from_millis(condition.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
-    let deadline = Instant::now().checked_add(timeout);
     let mut polls = 0_u64;
     loop {
         polls += 1;
@@ -1007,11 +990,17 @@ async fn poll_condition(
             },
         )?;
         outline::assign_refs_from_previous(&previous.tree, &mut observed.tree);
-        if condition_satisfied(&observed.tree, condition) {
-            return Ok((observed, true, polls));
-        }
-        if past(deadline) {
-            return Ok((observed, false, polls));
+        let status = match (immediate, condition) {
+            (Some(status), _) => Some(status),
+            (None, None) => Some("not_requested"),
+            (None, Some(condition)) if condition_satisfied(&observed.tree, condition) => {
+                Some("verified")
+            }
+            (None, Some(_)) if past(deadline) => Some(timeout_status),
+            (None, Some(_)) => None,
+        };
+        if let Some(status) = status {
+            return Ok((observed, status, polls));
         }
         tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
     }

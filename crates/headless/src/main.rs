@@ -37,16 +37,10 @@ const STATIC_BUNDLE: Option<StaticBundle> = Some(&[
 ]);
 #[cfg(not(feature = "web"))]
 const STATIC_BUNDLE: Option<StaticBundle> = None;
-
-/// The browser listener stays on loopback unless asked otherwise; devices
-/// reach the machine through Traverse.
 const DEFAULT_BROWSER_LISTEN: &str = "127.0.0.1:47420";
-/// The current invitation, for `pair` to print; absent while none is valid.
 const INVITATION_FILE: &str = "invitation.json";
-/// How often a running migration prints its progress.
 const MIGRATION_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Set by SIGINT or SIGTERM: cancels a startup migration, then stops `serve`.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 fn main() {
@@ -77,9 +71,6 @@ fn print_usage() {
     );
 }
 
-/// Every `--traverse` value in order: `official`, a self-hosted base URL, or
-/// `off` alone for none. Without the option the machine uses the official
-/// service.
 fn parse_traverse(values: Vec<String>) -> Result<Vec<ManifestSource>, String> {
     if values.is_empty() {
         return Ok(vec![ManifestSource::Official]);
@@ -136,7 +127,6 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     let store = SessionStore::open_host(data_dir)
         .map_err(|error| format!("could not open session store: {error}"))?;
     let remote_data_dir = store.root().clone();
-    // The password lives in the data dir, which may still have to move in.
     install_interrupt_handler();
     if migrate_store(&store)? == Migration::Cancelled {
         return Ok(());
@@ -159,7 +149,6 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     {
         set_password(&remote_data_dir, &password, false).map_err(|error| error.to_string())?;
     }
-    // Nothing else starts for a bind the listener would refuse anyway.
     check_bind(browser_listen, &remote_data_dir).map_err(|error| error.to_string())?;
     let machines = tcode_client::machines::MachineLink::new();
     let mut services = HostServices {
@@ -191,9 +180,6 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("could not start Traverse on UDP port {port}: {error}"))?,
     );
-    // The file follows every change for as long as the host runs; the
-    // thread ends with the host's event stream. A copy left by a serve that
-    // did not shut down goes first.
     let events = traverse_host.invitation_events();
     sync_invitation_file(&remote_data_dir, None, &[])?;
     let invitation_dir = remote_data_dir.clone();
@@ -230,8 +216,6 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     println!("Machine id: {}", traverse_host.endpoint_id());
     println!("UDP port: {port}");
     if relayed {
-        // An invite minted before the relay is known would name none; wait
-        // briefly, never indefinitely.
         traverse_host.wait_online(Duration::from_secs(5));
     }
     if traverse_host.pairing_enabled() {
@@ -252,9 +236,11 @@ fn serve_command(args: &[String]) -> Result<(), String> {
             "Set a password on first open"
         }
     );
-    for space in traverse_host.spaces() {
-        if let Some(link) = space.link {
-            println!("Space {}: {link}", space.name);
+    if let Ok(state) = traverse_host.hosting(tcode_protocol::HostingAction::State) {
+        for space in state.spaces {
+            if let Some(link) = space.link {
+                println!("Space {}: {link}", space.name);
+            }
         }
     }
     println!("Browser: http://{}/", server.local_addr());
@@ -298,9 +284,6 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Move an older build's data dir in and its threads into `tcode.db` before
-/// the host starts, printing progress; an interrupt cancels it, losing
-/// nothing, and the next start continues.
 fn migrate_store(store: &SessionStore) -> Result<Migration, String> {
     let open_error = |error: std::io::Error| format!("could not open session store: {error}");
     let needed = store.needs_migration().map_err(open_error)?;
@@ -374,7 +357,6 @@ fn set_password_command(args: &[String]) -> Result<(), String> {
         .ok_or("supply --password or TCODE_PASSWORD")?;
     let store = SessionStore::open_host(option_value(&values, "--data-dir").map(PathBuf::from))
         .map_err(|error| error.to_string())?;
-    // The move would stop at the password file this writes.
     if let Some(previous) = store
         .pending_relocation()
         .map_err(|error| error.to_string())?
@@ -397,9 +379,6 @@ fn set_password_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `serve` keeps the current invitation here for `pair` to print, with the
-/// machine's addresses for a person to type where nothing finds it; the
-/// link itself names none.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct InvitationFile {
     expires_unix: u64,
@@ -408,13 +387,8 @@ struct InvitationFile {
     addrs: Vec<String>,
 }
 
-/// How long the sources may take to settle before their first summary is
-/// printed anyway.
 const TRAVERSE_SETTLE: Duration = Duration::from_secs(30);
 
-/// Print each Traverse source's summary once the sources settle — every
-/// lookup checked and a home relay chosen — and again whenever it changes.
-/// Latencies and check times alone are not a change.
 fn log_traverse_status(events: impl IntoIterator<Item = Vec<TraverseSourceStatus>>) {
     let started = Instant::now();
     let mut printed = None;
@@ -442,7 +416,6 @@ fn log_traverse_status(events: impl IntoIterator<Item = Vec<TraverseSourceStatus
     }
 }
 
-/// What a summary line says, less the numbers that move on their own.
 fn traverse_shape(source: &TraverseSourceStatus) -> TraverseSourceStatus {
     let mut shape = source.clone();
     shape.manifest.fetched_unix = None;
@@ -455,7 +428,6 @@ fn traverse_shape(source: &TraverseSourceStatus) -> TraverseSourceStatus {
     shape
 }
 
-/// `Traverse official: manifest live · 3 relays · best 42 ms (eu) · home eu · lookup ok`.
 fn traverse_summary(source: &TraverseSourceStatus) -> String {
     let mut parts = vec![match &source.manifest.error {
         Some(error) => format!(
@@ -508,7 +480,6 @@ fn manifest_word(state: TraverseManifestState) -> &'static str {
     }
 }
 
-/// The manifest's region for a relay, else its host.
 fn relay_label(relay: &tcode_protocol::TraverseRelayStatus) -> String {
     relay.region.clone().unwrap_or_else(|| {
         url::Url::parse(&relay.url)
@@ -532,7 +503,6 @@ fn now_unix() -> u64 {
         .as_secs()
 }
 
-/// Write the invitation in effect, or remove the file when there is none.
 fn sync_invitation_file(
     data_dir: &Path,
     invitation: Option<&Invitation>,
@@ -577,7 +547,6 @@ fn pair_command(args: &[String]) -> Result<(), String> {
     print_invite(&invite, file.expires_unix - now_unix(), &file.addrs)
 }
 
-/// `addrs` are printed for a person to read, never put in the link.
 fn print_invite(invite: &PairInvite, remaining_secs: u64, addrs: &[String]) -> Result<(), String> {
     let url = pair_url(invite);
     let qr = QrCode::new(url.as_bytes()).map_err(|error| error.to_string())?;
@@ -623,7 +592,6 @@ fn select_agents(settings: &mut Settings, selection: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Every value given for a repeatable option, in order.
 fn option_values(args: &[String], name: &str) -> Vec<String> {
     args.windows(2)
         .filter(|pair| pair[0] == name)
@@ -646,8 +614,6 @@ fn reject_unknown_options(args: &[String], options_with_values: &[&str]) -> Resu
     Ok(())
 }
 
-/// The ends of the pipe the interrupt handler writes one byte to, so
-/// [`wait_for_interrupt`] can sleep in `read` until a signal arrives.
 #[cfg(unix)]
 static INTERRUPT_PIPE: [std::sync::atomic::AtomicI32; 2] = [
     std::sync::atomic::AtomicI32::new(-1),
@@ -669,7 +635,6 @@ fn install_interrupt_handler() {
         fn signal(signal: i32, handler: SignalHandler) -> SignalHandler;
     }
     extern "C" fn handle_interrupt(_: i32) {
-        // Only the first signal writes, so the byte never meets a full pipe.
         if !INTERRUPTED.swap(true, Relaxed) {
             let fd = INTERRUPT_PIPE[1].load(Relaxed);
             if fd >= 0 {
@@ -694,9 +659,6 @@ fn install_interrupt_handler() {
     }
 }
 
-/// Console interrupts keep their default effect: a migration they end is
-/// discarded by the next start, and the sources are untouched until it
-/// publishes.
 #[cfg(not(unix))]
 fn install_interrupt_handler() {}
 
@@ -708,7 +670,6 @@ fn wait_for_interrupt() {
         let mut byte = 0_u8;
         // SAFETY: reads at most one byte into a local.
         if fd < 0 || unsafe { read(fd, (&raw mut byte).cast(), 1) } == 0 {
-            // No pipe, or its write end is gone: fall back to looking.
             std::thread::sleep(Duration::from_millis(100));
         }
     }

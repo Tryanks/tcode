@@ -1,4 +1,3 @@
-//! Feedback ownership follows authenticated MCP sessions, not registration metadata.
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
@@ -75,9 +74,6 @@ impl FeedbackRun {
     pub(crate) fn is_current(&self) -> bool {
         self.ticket.is_current()
     }
-    /// A finished run, whether or not its actions worked, keeps the cursor for
-    /// its bounded idle tail, timed from now. Cancellation and a dropped
-    /// request clear their own current marker immediately.
     pub(crate) fn complete(&mut self) {
         self.completed = true;
         let _ = self.ticket.finished.set(Instant::now());
@@ -103,8 +99,6 @@ pub(crate) struct FeedbackTicket {
 }
 
 impl FeedbackTicket {
-    /// rmcp cancels a request's token when it sends the response, so the
-    /// token only speaks for the run until the run has finished.
     pub(crate) fn is_current(&self) -> bool {
         (self.finished().is_some()
             || !self
@@ -117,8 +111,6 @@ impl FeedbackTicket {
             })
     }
 
-    /// When the run that published this action finished; `None` while its
-    /// call is still acting or verifying.
     pub(crate) fn finished(&self) -> Option<Instant> {
         self.finished.get().copied()
     }

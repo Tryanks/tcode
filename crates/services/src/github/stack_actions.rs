@@ -1,16 +1,13 @@
-//! Writes to a GitHub native stack: the asynchronous merge of a layer with the layers below it,
-//! and the rebase of every unmerged layer onto the one below it. Each re-reads the stack first
-//! and goes ahead only at exactly the layers and heads the user confirmed.
-
 use super::{
     GitHubError, RequestOptions, RestRequest,
     api::Authentication,
     graphql::Document,
     pull_request_actions::rejection,
-    pull_request_reads::{PullRequestReads, Reader, is_revision, percent_encode},
+    pull_request_reads::{PullRequestReads, Reader, is_revision},
     pull_requests::decode_stack,
     stack_rebase::{self, Identity, RebaseLayer},
 };
+use crate::forge::percent_encode;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tcode_core::pull_request::{
@@ -22,7 +19,6 @@ use tcode_protocol::{
     PullRequestStackPushAccess,
 };
 
-/// What GitHub said of an asynchronous merge, on submission or when asked again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeStatus {
     Pending { id: String },
@@ -33,8 +29,6 @@ pub enum MergeStatus {
 
 pub use crate::forge::MergeSubmission;
 
-/// A rebase the host may start: the stack's base, its unmerged layers bottom first with the
-/// heads that were reviewed, and where to fetch and push them.
 #[derive(Clone)]
 pub struct RebasePlan {
     pub base: String,
@@ -79,7 +73,6 @@ fn merge_status(body: &Value) -> Option<MergeStatus> {
     })
 }
 
-/// What a finished asynchronous merge comes to.
 pub fn merge_outcome(status: &MergeStatus) -> Option<Outcome> {
     Some(match status {
         MergeStatus::Pending { .. } => return None,
@@ -91,8 +84,6 @@ pub fn merge_outcome(status: &MergeStatus) -> Option<Outcome> {
     })
 }
 
-/// The layers a write goes ahead with must be exactly `expected`, each at its confirmed head:
-/// a layer added, removed or reordered, or a head moved, rejects it before anything is sent.
 fn check_heads(
     layers: &[&PullRequestStackLayerState],
     expected: &[PullRequestStackHead],
@@ -122,8 +113,6 @@ fn check_heads(
 }
 
 impl Reader<'_> {
-    /// The stack the pull request is in, read now: `None` when it is in none. The listing names
-    /// the stack; its detail carries each layer's title as well as its head and state.
     fn fresh_stack(&self) -> Result<Option<FreshStack>, GitHubError> {
         let read = |path: String| {
             self.api.rest(
@@ -176,8 +165,6 @@ impl Reader<'_> {
         }))
     }
 
-    /// Whether the account may push to each layer's branch: a write role on its repository, or
-    /// a fork's branch that allows maintainers to push.
     fn push_access(
         &self,
         numbers: &[u64],
@@ -235,6 +222,54 @@ impl Reader<'_> {
             .collect())
     }
 
+    fn validated_stack(
+        &self,
+        stack: u64,
+        upto: Option<u64>,
+        heads: &[PullRequestStackHead],
+    ) -> Result<(String, Vec<PullRequestStackLayerState>), Rejection> {
+        let fresh = self
+            .fresh_stack()
+            .map_err(rejection)?
+            .ok_or(Rejection::StackChanged)?;
+        if fresh.number != stack {
+            return Err(Rejection::StackChanged);
+        }
+        let end = match upto {
+            Some(number) => {
+                let target = fresh
+                    .layers
+                    .iter()
+                    .position(|layer| layer.number == number)
+                    .ok_or(Rejection::StackChanged)?;
+                let selected = &fresh.layers[target];
+                if selected.state != PullRequestState::Open {
+                    return Err(Rejection::LayerNotOpen {
+                        number: selected.number,
+                        state: selected.state,
+                    });
+                }
+                target + 1
+            }
+            None => fresh.layers.len(),
+        };
+        let scope: Vec<_> = fresh.layers[..end]
+            .iter()
+            .filter(|layer| layer.state != PullRequestState::Merged)
+            .collect();
+        check_heads(&scope, heads)?;
+        if let Some(layer) = scope
+            .iter()
+            .find(|layer| layer.state != PullRequestState::Open)
+        {
+            return Err(Rejection::LayerNotOpen {
+                number: layer.number,
+                state: layer.state,
+            });
+        }
+        Ok((fresh.base, scope.into_iter().cloned().collect()))
+    }
+
     fn token(&self) -> Result<String, GitHubError> {
         match &self.options.authentication {
             Authentication::Pinned(credential) => Ok(credential.token.clone()),
@@ -244,7 +279,6 @@ impl Reader<'_> {
 }
 
 impl PullRequestReads {
-    /// The stack as GitHub has it now, with what a merge of `key` or a rebase would meet.
     pub fn stack_state(
         &self,
         key: &PullRequestKey,
@@ -278,10 +312,6 @@ impl PullRequestReads {
         })
     }
 
-    /// Submits GitHub's asynchronous merge of `key` and every unmerged layer below it, once a
-    /// fresh read of the stack shows exactly the confirmed scope at its confirmed heads, every
-    /// layer of it open and ready for review. A conflict naming an operation already running is
-    /// followed instead of submitting another.
     pub fn merge_stack(
         &self,
         key: &PullRequestKey,
@@ -305,48 +335,17 @@ impl PullRequestReads {
         method: PullRequestMergeMethod,
     ) -> Result<MergeSubmission, Rejection> {
         let reader = self.reader(key).map_err(rejection)?;
-        let fresh = reader
-            .fresh_stack()
-            .map_err(rejection)?
-            .ok_or(Rejection::StackChanged)?;
-        let Some(target) = fresh
-            .layers
-            .iter()
-            .position(|layer| layer.number == key.number)
-        else {
-            return Err(Rejection::StackChanged);
-        };
-        if fresh.number != stack {
-            return Err(Rejection::StackChanged);
-        }
-        let selected = &fresh.layers[target];
-        if selected.state != PullRequestState::Open {
-            return Err(Rejection::LayerNotOpen {
-                number: selected.number,
-                state: selected.state,
-            });
-        }
-        let scope: Vec<_> = fresh.layers[..=target]
-            .iter()
-            .filter(|layer| layer.state != PullRequestState::Merged)
-            .collect();
-        check_heads(&scope, heads)?;
-        if let Some(layer) = scope
-            .iter()
-            .find(|layer| layer.state != PullRequestState::Open)
-        {
-            return Err(Rejection::LayerNotOpen {
-                number: layer.number,
-                state: layer.state,
-            });
-        }
+        let (_, scope) = reader.validated_stack(stack, Some(key.number), heads)?;
         if let Some(layer) = scope.iter().find(|layer| layer.draft) {
             return Err(Rejection::LayerDraft {
                 number: layer.number,
             });
         }
         let layers: Vec<_> = scope.iter().map(|layer| layer.number).collect();
-        let head = selected.head.clone().ok_or(Rejection::StackChanged)?;
+        let head = scope
+            .last()
+            .and_then(|layer| layer.head.clone())
+            .ok_or(Rejection::StackChanged)?;
         let body = json!({
             "merge_method": method_name(method),
             "merge_action": "default",
@@ -382,8 +381,6 @@ impl PullRequestReads {
         };
         let parsed: Value = response.json().unwrap_or_default();
         if response.status == 409 {
-            // GitHub keeps one merge request per stack; the one it names is followed, never
-            // a second submitted.
             return match parsed["details"]["uuid"]
                 .as_str()
                 .or(parsed["uuid"].as_str())
@@ -406,12 +403,10 @@ impl PullRequestReads {
             Some(status) => {
                 MergeSubmission::Done(merge_outcome(&status).unwrap_or(Outcome::Uncertain))
             }
-            // Something answered, and the merge may be under way.
             None => MergeSubmission::Done(Outcome::Uncertain),
         })
     }
 
-    /// Asks GitHub once what became of operation `id`.
     pub fn merge_status(&self, key: &PullRequestKey, id: &str) -> Result<MergeStatus, GitHubError> {
         let reader = self.reader(key)?;
         let raw: Value = reader
@@ -432,9 +427,6 @@ impl PullRequestReads {
         merge_status(&raw).ok_or(GitHubError::InvalidResponse)
     }
 
-    /// The rebase `key`'s stack may start: a fresh read shows exactly the confirmed unmerged
-    /// layers at their confirmed heads, all open, the account may push to every one of them, and
-    /// the host's Git has a name and an email to commit with. Nothing is written.
     pub fn plan_stack_rebase(
         &self,
         key: &PullRequestKey,
@@ -442,28 +434,7 @@ impl PullRequestReads {
         heads: &[PullRequestStackHead],
     ) -> Result<RebasePlan, Rejection> {
         let reader = self.reader(key).map_err(rejection)?;
-        let fresh = reader
-            .fresh_stack()
-            .map_err(rejection)?
-            .ok_or(Rejection::StackChanged)?;
-        if fresh.number != stack {
-            return Err(Rejection::StackChanged);
-        }
-        let unmerged: Vec<_> = fresh
-            .layers
-            .iter()
-            .filter(|layer| layer.state != PullRequestState::Merged)
-            .collect();
-        check_heads(&unmerged, heads)?;
-        if let Some(layer) = unmerged
-            .iter()
-            .find(|layer| layer.state != PullRequestState::Open)
-        {
-            return Err(Rejection::LayerNotOpen {
-                number: layer.number,
-                state: layer.state,
-            });
-        }
+        let (base, unmerged) = reader.validated_stack(stack, None, heads)?;
         let numbers: Vec<_> = unmerged.iter().map(|layer| layer.number).collect();
         let access = reader.push_access(&numbers).map_err(rejection)?;
         let denied: Vec<_> = numbers
@@ -480,7 +451,7 @@ impl PullRequestReads {
         }
         let identity = stack_rebase::identity().ok_or(Rejection::NoGitIdentity)?;
         Ok(RebasePlan {
-            base: fresh.base,
+            base,
             layers: unmerged
                 .iter()
                 .map(|layer| RebaseLayer {
@@ -500,8 +471,6 @@ impl PullRequestReads {
 }
 
 impl RebasePlan {
-    /// Runs the planned rebase until it ends or `stop` stops it, telling `progress` each layer's
-    /// step, and answers how it ended.
     pub fn run(
         &self,
         stop: &stack_rebase::Stop,
@@ -520,7 +489,6 @@ impl RebasePlan {
     }
 }
 
-/// What the layers' final steps come to.
 pub fn rebase_outcome(layers: &[RebaseLayer], steps: &[StackRebaseStep]) -> Outcome {
     let numbers = |wanted: fn(&StackRebaseStep) -> bool| -> Vec<u64> {
         layers

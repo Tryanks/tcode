@@ -24,20 +24,11 @@ pub(super) fn capture_window(root: &RootInfo) -> Result<Vec<u8>, BackendError> {
         .arg("png")
         .arg(&path)
         .output()
-        .map_err(|error| {
-            BackendError::new(
-                BackendErrorCode::CaptureFailed,
-                format!("failed to spawn screencapture: {error}"),
-            )
-        })
+        .map_err(|error| capture_failed(format!("failed to spawn screencapture: {error}")))
         .and_then(|output| {
             if output.status.success() {
-                let png = std::fs::read(&path).map_err(|error| {
-                    BackendError::new(
-                        BackendErrorCode::CaptureFailed,
-                        format!("failed to read captured PNG: {error}"),
-                    )
-                })?;
+                let png = std::fs::read(&path)
+                    .map_err(|error| capture_failed(format!("failed to read captured PNG: {error}")))?;
                 png_to_scaled_jpeg(&png)
             } else {
                 let stderr = String::from_utf8_lossy(&output.stderr);
@@ -47,13 +38,10 @@ pub(super) fn capture_window(root: &RootInfo) -> Result<Vec<u8>, BackendError> {
                 } else {
                     format!(": {stderr}")
                 };
-                Err(BackendError::new(
-                    BackendErrorCode::CaptureFailed,
-                    format!(
-                        "screencapture exited with {}{detail}; when Screen Recording is granted in System Settings yet capture is refused, the grant is not in effect for this Tcode process, which happens after Tcode's executable changed on disk, so restart Tcode",
-                        output.status
-                    ),
-                ))
+                Err(capture_failed(format!(
+                    "screencapture exited with {}{detail}; when Screen Recording is granted in System Settings yet capture is refused, the grant is not in effect for this Tcode process, which happens after Tcode's executable changed on disk, so restart Tcode",
+                    output.status
+                )))
             }
         });
     let _ = std::fs::remove_file(path);
@@ -61,13 +49,8 @@ pub(super) fn capture_window(root: &RootInfo) -> Result<Vec<u8>, BackendError> {
 }
 
 fn png_to_scaled_jpeg(png: &[u8]) -> Result<Vec<u8>, BackendError> {
-    let image =
-        image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|error| {
-            BackendError::new(
-                BackendErrorCode::CaptureFailed,
-                format!("failed to decode captured PNG: {error}"),
-            )
-        })?;
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .map_err(|error| capture_failed(format!("failed to decode captured PNG: {error}")))?;
     let (width, height) = image.dimensions();
     let (scaled_width, scaled_height) = scaled_dimensions(width, height);
     let image = if (scaled_width, scaled_height) == (width, height) {
@@ -79,16 +62,10 @@ fn png_to_scaled_jpeg(png: &[u8]) -> Result<Vec<u8>, BackendError> {
             image::imageops::FilterType::Lanczos3,
         )
     };
-    let rgb = image.to_rgb8();
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
-        .encode_image(&rgb)
-        .map_err(|error| {
-            BackendError::new(
-                BackendErrorCode::CaptureFailed,
-                format!("failed to encode captured JPEG: {error}"),
-            )
-        })?;
+        .encode_image(&image.to_rgb8())
+        .map_err(|error| capture_failed(format!("failed to encode captured JPEG: {error}")))?;
     Ok(jpeg)
 }
 
@@ -100,9 +77,12 @@ fn scaled_dimensions(width: u32, height: u32) -> (u32, u32) {
     let area = u64::from(width) * u64::from(height);
     let area_scale = (MAX_PIXEL_AREA as f64 / area as f64).sqrt();
     let scale = 1.0_f64.min(long_edge_scale).min(area_scale);
-    let scaled_width = (f64::from(width) * scale).floor().max(1.0) as u32;
-    let scaled_height = (f64::from(height) * scale).floor().max(1.0) as u32;
-    (scaled_width, scaled_height)
+    let scaled = |edge: u32| (f64::from(edge) * scale).floor().max(1.0) as u32;
+    (scaled(width), scaled(height))
+}
+
+fn capture_failed(message: String) -> BackendError {
+    BackendError::new(BackendErrorCode::CaptureFailed, message)
 }
 
 #[cfg(test)]

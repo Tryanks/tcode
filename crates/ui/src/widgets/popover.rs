@@ -1,17 +1,10 @@
 use crate::material;
 use crate::motion::PresencePhase;
-use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::{Button, ButtonVariants as _};
-use gpui::{
-    Anchor, AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement, RenderOnce, StyleRefinement, Styled, Window,
-    prelude::FluentBuilder as _,
-};
-use gpui::{
-    Focusable as _, Role, SharedString, StatefulInteractiveElement, Task, deferred, div, px,
-};
+use crate::motion::STEP;
+use crate::ui_prelude::*;
+use crate::widgets::Button;
+use gpui::{Anchor, FocusHandle, MouseButton, RenderOnce, StyleRefinement};
+use gpui::{Focusable as _, Role, Task, deferred};
 use gpui_base::StyledExt as _;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,13 +12,6 @@ use std::time::Duration;
 
 pub use gpui_base::PopoverState;
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a surface drawn here takes to appear, and to leave.
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Styled tcode facade over the headless gpui-base popover.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -70,51 +56,30 @@ impl Popover {
             on_open_change: None,
         }
     }
-    /// Present the same picker state and content in a touch-sized bottom sheet.
+    crate::builders!(into => pub anchor(impl Into<Anchor>));
     pub fn bottom_sheet(mut self, title: impl Into<SharedString>) -> Self {
         self.sheet_title = Some(title.into());
         self
     }
-    pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
-        self.anchor = anchor.into();
-        self
+    pub fn bottom_sheet_if(self, compact: bool, title: impl Into<SharedString>) -> Self {
+        if compact {
+            self.bottom_sheet(title)
+        } else {
+            self
+        }
     }
-    pub fn mouse_button(mut self, button: MouseButton) -> Self {
-        self.mouse_button = button;
-        self
+    pub fn trigger_opt(self, trigger: Option<super::Button>) -> Self {
+        match trigger {
+            Some(trigger) => self.trigger(trigger),
+            None => self,
+        }
     }
-    pub fn default_open(mut self, open: bool) -> Self {
-        self.default_open = open;
-        self
-    }
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = Some(open);
-        self
-    }
-    pub fn overlay_closable(mut self, value: bool) -> Self {
-        self.overlay_closable = value;
-        self
-    }
-    pub fn appearance(mut self, value: bool) -> Self {
-        self.appearance = value;
-        self
-    }
-    /// Open while the pointer rests on the trigger or the content, after
-    /// gpui-base `HoverCard`'s open and close delays, instead of on a press.
-    /// It takes no focus, as a hover card does not.
-    pub fn open_on_hover(mut self) -> Self {
-        self.hover = true;
-        self
-    }
+    crate::builders!(val => pub mouse_button(MouseButton), pub default_open(bool), pub overlay_closable(bool), pub appearance(bool));
+    crate::builders!(some => pub open(bool));
+    crate::builders!(set => pub open_on_hover: hover = true);
+    crate::builders!(rc => pub on_open_change(impl Fn(&bool, &mut Window, &mut App) + 'static));
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.tracked_focus = Some(focus.clone());
-        self
-    }
-    pub fn on_open_change(
-        mut self,
-        callback: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_open_change = Some(Rc::new(callback));
         self
     }
     pub fn trigger(mut self, trigger: super::Button) -> Self {
@@ -152,11 +117,7 @@ impl ParentElement for Popover {
         self.children.extend(elements);
     }
 }
-impl Styled for Popover {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Popover => style);
 
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -167,10 +128,6 @@ impl RenderOnce for Popover {
             return self.render_hover(window, cx);
         }
 
-        // gpui-base's `overlay_closable` dismisses on the outside press and
-        // lets it through: it would also focus, select or press what the
-        // popup uncovered. A press that closes a picker or a menu does
-        // nothing else, so the press and its release are consumed here.
         let dismissal = crate::overlay::OutsideDismissal::new(self.id.clone(), window, cx);
         let release = dismissal.clone();
         let closable = self.overlay_closable;
@@ -186,17 +143,14 @@ impl RenderOnce for Popover {
             }
         });
         let open = state.read(cx).is_open();
-        // Whether the popover has been open since it last left. One that has
-        // not samples nothing, so a mounted, closed trigger asks for no frames.
         let shown = window
             .use_keyed_state((self.id.clone(), "shown"), cx, |_, _| {
                 Rc::new(Cell::new(false))
             })
             .read(cx)
             .clone();
-        let presence = (open || shown.get()).then(|| {
-            crate::motion::appear((self.id.clone(), "presence"), open, APPEAR, window, cx)
-        });
+        let presence = (open || shown.get())
+            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, window, cx));
         let leaving =
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
@@ -208,34 +162,25 @@ impl RenderOnce for Popover {
         let trigger = self.trigger.map(|trigger| {
             let state = state.clone();
             move |open: bool, window: &Window, cx: &App| {
-                // gpui-base Popover::trigger installs no activation callback
-                // on the trigger element.
                 let toggle: SheetToggle = Rc::new(move |window, cx| {
                     state.update(cx, |state, cx| state.toggle_open(window, cx));
                     cx.notify(parent);
                 });
-                div()
-                    .child(trigger(open, Some(toggle), window, cx))
-                    .child(release.release_listener())
-                    .into_any_element()
+                kids!(
+                    div(),
+                    trigger(open, Some(toggle), window, cx),
+                    release.release_listener()
+                )
+                .into_any_element()
             }
         });
 
         if leaving && let Some(trigger) = trigger {
-            // gpui-base's Popover mounts content only while open and has no
-            // exit of its own, so while the content leaves this draws the same
-            // Popup tree base draws when open — the same element ids, so state
-            // inside the content carries over — with base's closed trigger
-            // wiring repeated, and the content inert.
             let content =
                 content.map(|builder| state.update(cx, |state, cx| builder(state, window, cx)));
-            let surface = surface(appearance, progress, cx)
-                .children(content)
-                .children(children)
+            let surface = kids!(surface(appearance, progress, cx), ..content, ..children)
                 .refine_style(&style)
-                // Above the content: a leaving surface takes no hover or press
-                // for its own controls.
-                .child(div().absolute().inset_0().occlude());
+                .child(div().fill_abs().occlude());
             let confirm = state.clone();
             return gpui_base::Popup::new(self.id, trigger(false, window, cx))
                 .anchor(self.anchor)
@@ -267,37 +212,30 @@ impl RenderOnce for Popover {
             .content(move |state, window, cx| {
                 let popover = cx.entity();
                 let content = content.map(|builder| builder(state, window, cx));
-                // Content that dismisses its popover while it is built (an
-                // empty menu) leaves at once rather than fading out.
                 if !state.is_open() {
                     shown.set(false);
                 }
-                surface(appearance, progress, cx)
-                    .when(closable, |el| {
+                kids!(
+                    surface(appearance, progress, cx).when(closable, |el| {
                         el.on_mouse_down_out(move |_, window, cx| {
                             dismissal.consume(window, cx);
                             popover.update(cx, |state, cx| state.dismiss(window, cx));
                             cx.notify(parent);
                         })
-                    })
-                    .children(content)
-                    .children(children)
-                    .refine_style(&style)
+                    }),
+                    ..content,
+                    ..children
+                )
+                .refine_style(&style)
             })
-            // Keep the base in this render scope so the activation callback
-            // and gpui-base resolve the same keyed PopoverState.
             .render(window, cx)
             .into_any_element()
     }
 }
 
-/// gpui-base `HoverCard`'s open and close delays, which it does not export.
 const HOVER_OPEN_DELAY: Duration = Duration::from_millis(600);
 const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(300);
 
-/// Whether a hover-opened popover is open, with gpui-base `HoverCard`'s
-/// rules: it opens once the pointer has rested on the trigger, and closes
-/// once the pointer has been off both the trigger and the content.
 #[derive(Default)]
 struct HoverIntent {
     open: bool,
@@ -336,26 +274,20 @@ impl HoverIntent {
         } else {
             HOVER_CLOSE_DELAY
         };
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let stays = open || (!this.on_trigger && !this.on_content);
-                if this.epoch == epoch && stays && this.open != open {
-                    this.open = open;
-                    cx.notify();
-                    if let Some(callback) = this.on_open_change.clone() {
-                        callback(&open, window, cx);
-                    }
+        self.task = Some(cx.spawn_in_after(window, delay, move |this, window, cx| {
+            let stays = open || (!this.on_trigger && !this.on_content);
+            if this.epoch == epoch && stays && this.open != open {
+                this.open = open;
+                cx.notify();
+                if let Some(callback) = this.on_open_change.clone() {
+                    callback(&open, window, cx);
                 }
-            });
+            }
         }));
     }
 }
 
 impl Popover {
-    /// gpui-base's `HoverCard` unmounts its content the frame it closes and
-    /// has no presence hook, so a hover card is drawn here: the same
-    /// `Popup` the card draws, with this popover's surface and exit.
     fn render_hover(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let intent = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| {
             HoverIntent::default()
@@ -368,15 +300,12 @@ impl Popover {
             })
             .read(cx)
             .clone();
-        let presence = (open || shown.get()).then(|| {
-            crate::motion::appear((self.id.clone(), "presence"), open, APPEAR, window, cx)
-        });
+        let presence = (open || shown.get())
+            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, window, cx));
         let leaving =
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
         let progress = presence.map_or(1., |presence| presence.progress);
-        // On a phone there is no hover; like gpui-base's card, nothing opens
-        // it there but its own trigger's press.
         let hoverable = !gpui_base::is_mobile();
         let trigger = div()
             .id("hover-trigger")
@@ -391,34 +320,30 @@ impl Popover {
         if !open && !leaving {
             return popup.into_any_element();
         }
-        // The content builder's state; nothing opens it, so it takes no focus.
         let state = window.use_keyed_state((id, "hover-content"), cx, |_, cx| {
             PopoverState::new(false, cx)
         });
         let content = self
             .content
             .map(|builder| state.update(cx, |state, cx| builder(state, window, cx)));
-        let surface = surface(self.appearance, progress, cx)
-            .children(content)
-            .children(self.children)
-            .refine_style(&self.style)
-            .when(open && hoverable, |surface| {
-                surface.on_hover(window.listener_for(&intent, |intent, hovered, window, cx| {
-                    intent.hover_content(*hovered, window, cx)
-                }))
-            })
-            // Above the content: a leaving surface takes no hover or press
-            // for its own controls.
-            .when(leaving, |surface| {
-                surface.child(div().absolute().inset_0().occlude())
-            });
+        let surface = kids!(
+            surface(self.appearance, progress, cx),
+            ..content,
+            ..self.children
+        )
+        .refine_style(&self.style)
+        .when(open && hoverable, |surface| {
+            surface.on_hover(window.listener_for(&intent, |intent, hovered, window, cx| {
+                intent.hover_content(*hovered, window, cx)
+            }))
+        })
+        .child_if(leaving, || div().fill_abs().occlude());
         popup
             .content(div().id("content").child(surface))
             .into_any_element()
     }
 }
 
-/// The desktop popover's surface at `progress` of its appear motion.
 fn surface(
     appearance: bool,
     progress: f32,
@@ -473,40 +398,28 @@ impl Popover {
             window,
             cx,
         );
-        let presence = gpui_base::motion::Presence::new(
-            gpui::SharedString::from(format!("{:?}-sheet", self.id)),
-            open,
-        )
-        .transition(gpui_base::motion::Transition::new(GLIDE))
-        .sample(window, cx);
+        let presence = gpui_base::motion::Presence::new(ss!("{:?}-sheet", self.id), open)
+            .transition(gpui_base::motion::Transition::new(STEP))
+            .sample(window, cx);
         let progress = presence.progress;
-        let toggle: SheetToggle = Rc::new({
-            let state = state.clone();
-            move |window, cx| {
-                state.update(cx, |state, cx| state.toggle_open(window, cx));
-                cx.notify(parent);
-            }
-        });
+        let toggle: SheetToggle = Rc::new(clone_move!(state => move |window, cx| {
+            state.update(cx, |state, cx| state.toggle_open(window, cx));
+            cx.notify(parent);
+        }));
         let mut root = div()
             .id(self.id)
-            .on_click({
-                let toggle = toggle.clone();
-                move |_, window, cx| {
-                    cx.stop_propagation();
-                    toggle(window, cx)
-                }
-            })
+            .on_click(clone_move!(toggle => move |_, window, cx| {
+                cx.stop_propagation();
+                toggle(window, cx)
+            }))
             .when_some(self.trigger, |el, trigger| {
                 el.child(trigger(open, Some(toggle), window, cx))
             })
             .child(dismissal.release_listener());
-        // Presence initially samples a closed sheet as a zero-opacity exit.
-        // Do not mount invisible hit targets over the trigger.
         if presence.should_render() && (open || progress > 0.) {
             let viewport = window.viewport_size();
             let insets = crate::window_seam::content_insets_gliding("sheet-seam", None, window, cx);
             let max_height = crate::overlay::sheet_max_height(&insets, window);
-            // The grabber, the title row and the hairline above the content.
             let chrome_height =
                 px(material::SHEET_GRABBER_HEIGHT + material::SHEET_TITLE_HEIGHT + 1.);
             let close = state.clone();
@@ -514,64 +427,53 @@ impl Popover {
             let content = self
                 .content
                 .map(|content| state.update(cx, |state, cx| content(state, window, cx)));
-            let surface = material::sheet_contour(gpui_base::v_flex(), cx)
-                .id("touch-picker-sheet")
-                .debug_selector(|| "touch-picker-sheet".into())
-                .role(Role::Group)
-                .aria_label(self.sheet_title.clone().unwrap_or_default())
-                .occlude()
-                .opacity(progress)
-                .w(viewport.width)
-                .max_w(viewport.width)
-                .flex_none()
-                // The sheet reaches the screen's bottom edge, under the home
-                // indicator and behind the keyboard; what it holds stays
-                // above them.
-                .max_h(max_height + insets.bottom)
-                .pb(insets.bottom)
-                .text_color(cx.theme().foreground)
-                .child(material::sheet_grabber(cx))
-                .child(
+            let surface = kids!(
+                material::sheet_contour(gpui_base::v_flex(), cx)
+                    .id_dbg("touch-picker-sheet")
+                    .role(Role::Group)
+                    .aria_label(self.sheet_title.clone().unwrap_or_default())
+                    .occlude()
+                    .opacity(progress)
+                    .w(viewport.width)
+                    .max_w(viewport.width)
+                    .flex_none()
+                    .max_h(max_height + insets.bottom)
+                    .pb(insets.bottom)
+                    .fg(cx),
+                material::sheet_grabber(cx),
+                kids!(
                     gpui_base::h_flex()
                         .h(px(material::SHEET_TITLE_HEIGHT))
                         .flex_none()
                         .px(px(material::COMPACT_PAGE_INSET))
                         .items_center()
-                        .text_body(true, cx)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_title(cx)
-                                .overflow_hidden()
-                                .children(self.sheet_title.map(super::fade_text)),
-                        )
-                        .child(
-                            Button::new("touch-picker-close")
-                                .text()
-                                .touch(true)
-                                .label(crate::tr!("mobile.cancel"))
-                                .on_click(move |_, window, cx| {
-                                    close.update(cx, |state, cx| state.dismiss(window, cx));
-                                    cx.notify(parent);
-                                }),
-                        ),
-                )
-                .child(material::faded_hairline(cx))
-                .child(
+                        .text_body(true, cx),
                     div()
-                        .id("touch-picker-content")
-                        .debug_selector(|| "touch-picker-content".into())
+                        .grow_min()
+                        .text_title(cx)
+                        .overflow_hidden()
+                        .children(self.sheet_title.map(super::fade_text)),
+                    Button::new("touch-picker-close")
+                        .text()
+                        .touch(true)
+                        .label(tr!("mobile.cancel"))
+                        .on_click(move |_, window, cx| {
+                            close.update(cx, |state, cx| state.dismiss(window, cx));
+                            cx.notify(parent);
+                        })
+                ),
+                material::faded_hairline(cx),
+                kids!(
+                    div()
+                        .id_dbg("touch-picker-content")
                         .w_full()
-                        // A bounded vertical area inside the sheet, with its
-                        // own resolved height: a diagonal pan stays on its
-                        // axis, and an edge hands the gesture on.
                         .max_h((max_height - chrome_height).max(px(0.)))
                         .overflow_y_scroll_area()
-                        .p(px(material::COMPACT_PAGE_INSET))
-                        .children(content)
-                        .children(self.children),
-                );
+                        .p(px(material::COMPACT_PAGE_INSET)),
+                    ..content,
+                    ..self.children
+                )
+            );
             let request_close = state.clone();
             root = root.child(
                 deferred(
@@ -585,10 +487,8 @@ impl Popover {
                         })
                         .overlay(
                             div()
-                                .id("touch-picker-backdrop")
-                                .debug_selector(|| "touch-picker-backdrop".into())
-                                .absolute()
-                                .inset_0()
+                                .id_dbg("touch-picker-backdrop")
+                                .fill_abs()
                                 .occlude()
                                 .bg(material::scrim(progress * (1. - drag_progress), cx)),
                         )
@@ -663,9 +563,7 @@ mod tests {
                 .debug_selector(|| "outside-trigger".into());
             let trigger = match self.kind {
                 Kind::Dropdown => button
-                    .dropdown_menu(|menu, _, _| {
-                        menu.menu("Choose", Box::new(gpui_base::actions::Cancel))
-                    })
+                    .dropdown_menu(|menu, _, _| menu.menu("Choose", gpui_base::actions::Cancel))
                     .into_any_element(),
                 kind => Popover::new("outside-popover")
                     .when(matches!(kind, Kind::Sheet), |popover| {
@@ -788,8 +686,6 @@ mod tests {
         window.update(|window, cx| window.draw(cx).clear(cx));
         let trigger = window.debug_bounds("sheet-trigger").expect("trigger");
         window.simulate_click(trigger.center(), gpui::Modifiers::default());
-        // Let the 180ms present transition finish so the sheet is at its
-        // resting position before the option is hit-tested.
         window.update(|window, cx| window.draw(cx).clear(cx));
         window.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(

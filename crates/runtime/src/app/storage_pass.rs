@@ -7,25 +7,14 @@ use tcode_services::store::{
 
 use super::*;
 
-/// How long blob files nothing names are kept before collection, so a blob
-/// written for a row about to commit is never taken.
 const BLOB_GRACE: Duration = Duration::from_secs(60 * 60);
-/// How long a pass that ran out of disk waits before trying again.
 const NO_SPACE_RETRY: Duration = Duration::from_secs(15 * 60);
-/// How often clients hear how far a running move has come.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 
-/// The background pass over the store: train the row dictionary, move an
-/// older build's threads in, retire its file, compact marked threads and
-/// collect unnamed blobs. Every write is one bounded step through the store
-/// writer, queued only once the one before it finished, so the pass never
-/// delays the writes queued behind it by more than one step.
 pub(super) struct StoragePassRun {
     stop: Arc<AtomicBool>,
 }
 
-/// A step for the store writer, answered with what it did and how long it
-/// held the writer.
 pub(super) enum StorageJob {
     Commit(StorageStep),
     Compact(Box<CompactionPlan>),
@@ -71,7 +60,6 @@ enum Finish {
 }
 
 impl AppState {
-    /// Start the pass unless it is running.
     pub(crate) fn start_storage_pass(&mut self, cx: &mut HostCx) {
         if self.storage_pass.is_some() {
             return;
@@ -114,21 +102,16 @@ impl AppState {
             return;
         }
         self.storage_migration.clone_from(&migration);
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::StorageMigration,
-            event: ServerEvent::StorageMigrationReplaced(migration),
-        }));
+        cx.emit_domain(
+            Topic::StorageMigration,
+            ServerEvent::StorageMigrationReplaced(migration),
+        );
     }
 }
 
-/// Tells the host's clients how far moving an older build's threads has
-/// come, at most once every [`REPORT_EVERY`].
 #[derive(Default)]
 struct MoveReport {
     reported: Option<Instant>,
-    /// The progress could not be read the last time it was asked; the
-    /// failure was reported then.
     unreadable: bool,
 }
 
@@ -164,7 +147,6 @@ impl MoveReport {
     }
 }
 
-/// Run one job through the store writer, recording how long it held it.
 async fn write(
     host_cx: &HostCx,
     job: StorageJob,
@@ -250,7 +232,6 @@ async fn pass(
         source,
         compactions,
     } = work;
-    // Moving is what clients see; the steps after it are short or routine.
     let mut report = (source && !moves.is_empty()).then(MoveReport::default);
     if let Some(report) = report.as_mut() {
         report.report(store, host_cx).await;
@@ -447,7 +428,6 @@ async fn pass(
     Finish::Done
 }
 
-/// Commit a prepared step; `None` when it failed or the writer stopped.
 async fn commit(host_cx: &HostCx, step: StorageStep, totals: &mut Totals) -> Option<StepOutcome> {
     match write(host_cx, StorageJob::Commit(step), totals).await {
         Ok(StorageJobDone::Committed(outcome)) => Some(outcome),
@@ -459,8 +439,6 @@ async fn commit(host_cx: &HostCx, step: StorageStep, totals: &mut Totals) -> Opt
     }
 }
 
-/// A step of the pass that failed, reported to the host's clients with the
-/// store's own words: what it left undone stays undone until the next start.
 fn failed(host_cx: &HostCx, totals: &mut Totals, message: String) {
     totals.failed += 1;
     host_cx.enqueue(move |state, cx| state.report_error(RuntimeError::External(message), cx));

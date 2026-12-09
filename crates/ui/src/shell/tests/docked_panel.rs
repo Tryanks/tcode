@@ -35,6 +35,13 @@ fn one_pane(width: f32, cx: &mut VisualTestContext) {
     crate::test_frames::draw_settled(cx);
 }
 
+fn press_control(selector: &'static str, cx: &mut VisualTestContext) {
+    let control = bounds(selector, cx);
+    cx.simulate_mouse_move(control.center(), None, gpui::Modifiers::default());
+    draw(cx);
+    tap_settle(control.center(), cx);
+}
+
 /// A panel opens beside its conversation. The composer keeps the keyboard,
 /// and Escape, which means something else in a docked panel, does not close
 /// it.

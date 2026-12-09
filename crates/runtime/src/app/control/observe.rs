@@ -17,393 +17,105 @@ const PAGE_LIMIT: u32 = 50;
 const PAGE_CAP: u32 = 100;
 const SEARCH_LIMIT: u32 = 20;
 const SEARCH_CAP: u32 = 50;
-/// Room a search answer keeps for the notes on what fitting it left out.
 const SEARCH_NOTE_ROOM: usize = 512;
-/// How many collapsed threads, and how many left-out thread ids, a review lists by name.
 const REVIEW_LIST_CAP: usize = 100;
-/// A thread active this recently is still in progress for a review, whatever its run state.
 const JUST_ACTIVE_MS: u64 = 10 * 60 * 1000;
 const REVIEW_WINDOW_MS: u64 = 7 * DAY_MS;
 const DAY_MS: u64 = 86_400_000;
 
-#[derive(Debug, Clone, Serialize)]
-struct PullRequestRow {
-    key: String,
-    url: String,
-    state: Option<PullRequestState>,
+control_dtos! {
+    struct PullRequestRow @debug @clone { key: String, url: String, state: Option<PullRequestState> }
+    struct WorktreeFacts @debug @clone { cwd: PathBuf, kind: &'static str, ?branch: String, ?base: String, dirty: Option<bool>, ?git_error: String }
+    struct ThreadRow @debug @clone {
+        id: String, title: String, project_id: Option<String>, provider: &'static str,
+        ?profile_id: String, ?acp_agent_id: String, model: Option<String>, state: ThreadState,
+        settled_at: Option<u64>, archived_at: Option<u64>, pinned: bool, follow_up: Option<FollowUp>,
+        parked: bool, last_activity_at: Option<u64>, last_human_message_at: Option<u64>,
+        parent_session_id: Option<String>, pull_requests: Vec<PullRequestRow>,
+        started_by: Option<StartedBy>, ?worktree: WorktreeFacts,
+    }
+    struct ThreadPage @debug { threads: Vec<ThreadRow>, total: usize, next_cursor: Option<String>, omitted: Vec<String> }
+    struct SettlementRuleFacts @debug @clone {
+        after_days: Option<f64>, after_days_source: &'static str,
+        on_merge: bool, on_merge_source: &'static str,
+    }
+    pub(super) struct SettlementExplanation @debug @clone {
+        would_auto_settle: bool, due_at: Option<u64>, reasons: Vec<&'static str>,
+        *running_on_machines: String, rule: SettlementRuleFacts,
+    }
+    struct QueueCounts @debug @default { human: usize, agent: usize, server: usize, scheduled: usize }
+    struct PendingApproval @debug { id: String, kind: &'static str, options: Vec<ApprovalChoice> }
+    struct ApprovalChoice @debug { id: String, label: String, kind: agent::ApprovalOptionKind }
+    struct PendingInput @debug { request_id: String, questions: usize }
+    struct Lineage @debug {
+        parent_session_id: Option<String>, children: Vec<String>, pending_fork: bool,
+        forked_from: Option<String>, imported_from: Option<String>, native_subagent: bool,
+        ?remote_parent: tcode_core::control::RemoteParent, *remote_children: tcode_core::control::RemoteChild,
+    }
+    struct TerminalRow @debug { id: u64, label: String }
+    struct ThreadDetail @debug {
+        #[serde(flatten)] thread: ThreadRow, settlement: SettlementExplanation,
+        activity: SessionActivity, queue: QueueCounts, pending_approvals: Vec<PendingApproval>,
+        pending_input: Option<PendingInput>, control: Option<tcode_protocol::ControlStatus>,
+        lineage: Lineage, ?report: tcode_core::settlement::AgentReport,
+        *watches: tcode_core::control::ControlWatch, terminals: Vec<TerminalRow>, omitted: Vec<String>,
+    }
+    struct SearchHitRow @debug { anchor: String, thread_id: String, title: String, turn: usize, kind: SearchKind, snippet: String }
+    struct ThreadCount @debug { thread_id: String, hits: usize, *turns: TurnCount }
+    struct TurnCount @debug { turn: usize, hits: usize }
+    struct SearchAnswer @debug {
+        query: String, hits: Vec<SearchHitRow>, threads: Vec<ThreadCount>, total: usize,
+        truncated: bool, next_cursor: Option<String>, redacted: usize, omitted: Vec<String>,
+    }
+    struct DiffFile @debug { path: String, kind: agent::FileChangeKind }
+    struct GitAnswer @debug @default {
+        ?thread_id: String, ?project_id: String, cwd: PathBuf, ?status: GitStatus,
+        ?files: Vec<DiffFile>, ?diff: String, ?branches: Vec<String>, ?current_branch: String,
+        ?error: String, redacted: usize, omitted: Vec<String>,
+    }
+    struct PullRequestAnswer<'a> @debug { key: String, pull_request: &'a ThreadPullRequestLink, omitted: Vec<String> }
+    struct GoalFacts @debug { pause: bool, live: bool }
+    struct RewindFacts @debug {
+        modes: &'static [agent::RewindMode], first_turn_conversation: bool,
+        steer_targets: bool, later_history: agent::LaterHistory,
+    }
+    struct CapsFacts @debug {
+        steering: bool, fork: bool, fork_at: bool, native_rewind: Option<RewindFacts>,
+        manual_compaction: bool, goals: Option<GoalFacts>, per_turn_effort: bool,
+        mcp_servers: bool, native_computer_use: bool,
+    }
+    struct ModelRow @debug { id: String, display_name: String, is_default: bool }
+    struct ProfileRow @debug {
+        id: String, display_name: String, enabled: bool, status: Option<ProviderSnapshot>,
+        usage: Option<tcode_core::usage::ProviderUsage>, env_names: Vec<String>,
+        custom_models: Vec<String>, hidden_models: Vec<String>, ?startable_models: Vec<String>,
+    }
+    struct AcpAgentRow @debug { id: String, name: String, version: String, enabled: bool }
+    struct ProviderRow @debug {
+        kind: &'static str, caps: CapsFacts, version: Option<ProtocolProviderVersionStatus>,
+        models: Vec<ModelRow>, models_loading: bool, ?models_error: String,
+        profiles: Vec<ProfileRow>, *acp_agents: AcpAgentRow,
+    }
+    struct TerminalAnswer @debug {
+        terminal_id: u64, thread_id: String, title: String, exited: bool,
+        exit_code: Option<i32>, text: String, redacted: usize, omitted: Vec<String>,
+    }
+    struct LastTurn @debug @clone { status: Option<TurnStatus>, assistant_message: Option<String> }
+    struct ReviewCandidate @debug {
+        #[serde(flatten)] thread: ThreadRow, settlement: SettlementExplanation,
+        last_turn: Option<LastTurn>, pending_approval: bool, pending_input: bool,
+        manual_unsettle: bool, idle_days: Option<u64>,
+    }
+    struct CollapsedRow @debug { id: String, title: String, reason: &'static str, ?parent_session_id: String }
+    struct Coverage @debug { projects: usize, threads: usize, without_enough_data: usize, window_since: u64 }
+    struct UnattributedWorktree @debug { project_id: String, root: PathBuf }
+    struct ReviewAnswer @debug {
+        candidates: Vec<ReviewCandidate>, collapsed: Vec<CollapsedRow>,
+        unattributed_dirty_worktrees: Vec<UnattributedWorktree>, coverage: Coverage,
+        redacted: usize, omitted: Vec<String>,
+    }
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct WorktreeFacts {
-    cwd: PathBuf,
-    /// `dedicated` for a worktree Tcode created for the thread, else `checkout`.
-    kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    base: Option<String>,
-    /// Uncommitted changes right now; `None` outside a git repository or when not read.
-    dirty: Option<bool>,
-    /// git's own error when it could not read whether there are any.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    git_error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct ThreadRow {
-    id: String,
-    title: String,
-    project_id: Option<String>,
-    provider: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    profile_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    acp_agent_id: Option<String>,
-    model: Option<String>,
-    state: ThreadState,
-    settled_at: Option<u64>,
-    archived_at: Option<u64>,
-    pinned: bool,
-    follow_up: Option<FollowUp>,
-    parked: bool,
-    last_activity_at: Option<u64>,
-    last_human_message_at: Option<u64>,
-    parent_session_id: Option<String>,
-    pull_requests: Vec<PullRequestRow>,
-    started_by: Option<StartedBy>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    worktree: Option<WorktreeFacts>,
-}
-
-#[derive(Debug, Serialize)]
-struct ThreadPage {
-    threads: Vec<ThreadRow>,
-    total: usize,
-    next_cursor: Option<String>,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct SettlementRuleFacts {
-    after_days: Option<f64>,
-    /// `project` when the thread's project overrides the setting, else `settings`.
-    after_days_source: &'static str,
-    on_merge: bool,
-    on_merge_source: &'static str,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub(super) struct SettlementExplanation {
-    would_auto_settle: bool,
-    /// Unix ms at which automatic settlement would settle the thread.
-    due_at: Option<u64>,
-    /// Every fact that keeps automatic settlement from applying, as `settlement_reason` keys.
-    reasons: Vec<&'static str>,
-    /// The subagents on other machines that still run and so hold it, as
-    /// `<thread_id>@<machine_id>`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    running_on_machines: Vec<String>,
-    rule: SettlementRuleFacts,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct QueueCounts {
-    human: usize,
-    agent: usize,
-    server: usize,
-    scheduled: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct PendingApproval {
-    id: String,
-    kind: &'static str,
-    /// The native choices, by the id `respond_approval` takes.
-    options: Vec<ApprovalChoice>,
-}
-
-#[derive(Debug, Serialize)]
-struct ApprovalChoice {
-    id: String,
-    label: String,
-    kind: agent::ApprovalOptionKind,
-}
-
-#[derive(Debug, Serialize)]
-struct PendingInput {
-    request_id: String,
-    questions: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct Lineage {
-    parent_session_id: Option<String>,
-    children: Vec<String>,
-    pending_fork: bool,
-    forked_from: Option<String>,
-    imported_from: Option<String>,
-    native_subagent: bool,
-    /// The thread on another machine that started this one as its subagent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    remote_parent: Option<tcode_core::control::RemoteParent>,
-    /// The threads this one started on other machines, with what it last heard of them.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    remote_children: Vec<tcode_core::control::RemoteChild>,
-}
-
-#[derive(Debug, Serialize)]
-struct TerminalRow {
-    id: u64,
-    label: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ThreadDetail {
-    #[serde(flatten)]
-    thread: ThreadRow,
-    settlement: SettlementExplanation,
-    activity: SessionActivity,
-    queue: QueueCounts,
-    pending_approvals: Vec<PendingApproval>,
-    pending_input: Option<PendingInput>,
-    control: Option<tcode_protocol::ControlStatus>,
-    lineage: Lineage,
-    /// What a subagent owes the thread that started it for that thread's latest message;
-    /// its delivery is in `activity.agent`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    report: Option<tcode_core::settlement::AgentReport>,
-    /// The wakes notify_when registered for this thread, by their ids.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    watches: Vec<tcode_core::control::ControlWatch>,
-    terminals: Vec<TerminalRow>,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct SearchHitRow {
-    anchor: String,
-    thread_id: String,
-    title: String,
-    turn: usize,
-    kind: SearchKind,
-    snippet: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ThreadCount {
-    thread_id: String,
-    hits: usize,
-    /// Absent where the answer had no room for them.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    turns: Vec<TurnCount>,
-}
-
-#[derive(Debug, Serialize)]
-struct TurnCount {
-    turn: usize,
-    hits: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct SearchAnswer {
-    query: String,
-    hits: Vec<SearchHitRow>,
-    threads: Vec<ThreadCount>,
-    total: usize,
-    truncated: bool,
-    next_cursor: Option<String>,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct DiffFile {
-    path: String,
-    kind: agent::FileChangeKind,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct GitAnswer {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thread_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project_id: Option<String>,
-    cwd: PathBuf,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<GitStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    files: Option<Vec<DiffFile>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    diff: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    branches: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    current_branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct PullRequestAnswer<'a> {
-    key: String,
-    pull_request: &'a ThreadPullRequestLink,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct GoalFacts {
-    pause: bool,
-    live: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct RewindFacts {
-    modes: &'static [agent::RewindMode],
-    /// The conversation can be restored to before the first turn.
-    first_turn_conversation: bool,
-    steer_targets: bool,
-    later_history: agent::LaterHistory,
-}
-
-#[derive(Debug, Serialize)]
-struct CapsFacts {
-    steering: bool,
-    fork: bool,
-    fork_at: bool,
-    /// What a rewind can restore, when the provider has one.
-    native_rewind: Option<RewindFacts>,
-    manual_compaction: bool,
-    goals: Option<GoalFacts>,
-    per_turn_effort: bool,
-    /// MCP servers, and so `tcode_control`, reach the provider's sessions.
-    mcp_servers: bool,
-    native_computer_use: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ModelRow {
-    id: String,
-    display_name: String,
-    is_default: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ProfileRow {
-    id: String,
-    display_name: String,
-    enabled: bool,
-    status: Option<ProviderSnapshot>,
-    usage: Option<tcode_core::usage::ProviderUsage>,
-    /// Names only: values are never returned.
-    env_names: Vec<String>,
-    custom_models: Vec<String>,
-    hidden_models: Vec<String>,
-    /// The only models `tcode_control` may start a thread on with this profile, where
-    /// Settings → Control names them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    startable_models: Option<Vec<String>>,
-}
-
-#[derive(Debug, Serialize)]
-struct AcpAgentRow {
-    id: String,
-    name: String,
-    version: String,
-    enabled: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ProviderRow {
-    kind: &'static str,
-    caps: CapsFacts,
-    version: Option<ProtocolProviderVersionStatus>,
-    models: Vec<ModelRow>,
-    models_loading: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    models_error: Option<String>,
-    profiles: Vec<ProfileRow>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    acp_agents: Vec<AcpAgentRow>,
-}
-
-#[derive(Debug, Serialize)]
-struct TerminalAnswer {
-    terminal_id: u64,
-    thread_id: String,
-    title: String,
-    exited: bool,
-    exit_code: Option<i32>,
-    text: String,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct LastTurn {
-    status: Option<TurnStatus>,
-    /// The latest assistant message, redacted and fenced as data.
-    assistant_message: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct ReviewCandidate {
-    #[serde(flatten)]
-    thread: ThreadRow,
-    settlement: SettlementExplanation,
-    last_turn: Option<LastTurn>,
-    pending_approval: bool,
-    pending_input: bool,
-    /// The thread is held active by a manual unsettle (or by pinning it while settled).
-    manual_unsettle: bool,
-    /// Whole days since the last activity, for an unsettled thread.
-    idle_days: Option<u64>,
-}
-
-#[derive(Debug, Serialize)]
-struct CollapsedRow {
-    id: String,
-    title: String,
-    /// `running`, `just_active` or `orchestrate_child`.
-    reason: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent_session_id: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct Coverage {
-    projects: usize,
-    threads: usize,
-    without_enough_data: usize,
-    /// Settled threads were included only when active at or after this unix ms.
-    window_since: u64,
-}
-
-#[derive(Debug, Serialize)]
-struct UnattributedWorktree {
-    project_id: String,
-    root: PathBuf,
-}
-
-#[derive(Debug, Serialize)]
-struct ReviewAnswer {
-    candidates: Vec<ReviewCandidate>,
-    collapsed: Vec<CollapsedRow>,
-    unattributed_dirty_worktrees: Vec<UnattributedWorktree>,
-    coverage: Coverage,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-fn to_value(value: &impl Serialize) -> Result<serde_json::Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
-}
-
-/// Fit `answer` to [`RESPONSE_CAP`]: the page of hits, with its cursor moved back to the
-/// first hit left off, in the room the threads' counts leave it, which is at most a
-/// quarter; then each thread's count while they fit; then each thread's turns, whole, while
-/// they fit. What was left out is named.
 fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>) {
     let room = RESPONSE_CAP - SEARCH_NOTE_ROOM;
     let (rows, turns): (Vec<ThreadCount>, Vec<_>) = threads
@@ -475,12 +187,10 @@ fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>
     }
 }
 
-/// How a pull request is named to the model: `host/repository#number`.
 pub(super) fn pull_request_label(key: &PullRequestKey) -> String {
     format!("{}/{}#{}", key.host, key.repository, key.number)
 }
 
-/// The visible link a model names by its label or URL.
 pub(super) fn find_pull_request<'a>(
     meta: &'a SessionMeta,
     key: &str,
@@ -517,7 +227,6 @@ fn worktree_facts(meta: &SessionMeta) -> WorktreeFacts {
     }
 }
 
-/// Live uncommitted changes in `cwd`, from the owner of the GitStatus topic.
 fn dirty_state(cwd: &Path) -> Result<Option<bool>, String> {
     let status = tcode_services::git::read_status(cwd)?;
     Ok(status.is_repo.then_some(status.has_working_tree_changes))
@@ -546,7 +255,6 @@ fn dirty_states(
     states
 }
 
-/// `"<activity>:<id>"`: the last row of a page in `list_threads` order.
 fn parse_cursor(cursor: &str) -> Result<(u64, &str), String> {
     cursor
         .split_once(':')
@@ -554,7 +262,6 @@ fn parse_cursor(cursor: &str) -> Result<(u64, &str), String> {
         .ok_or_else(|| format!("invalid cursor: {cursor}"))
 }
 
-/// The last `max` bytes of `text`, starting at a line where one starts within them.
 fn tail(text: &str, max: usize) -> (&str, bool) {
     if text.len() <= max {
         return (text, false);
@@ -579,7 +286,6 @@ fn approval_kind(kind: &agent::ApprovalKind) -> &'static str {
     }
 }
 
-/// The latest turn's status and assistant message, from a timeline holding at least that turn.
 fn last_turn(thread_id: &str, timeline: &Timeline) -> (LastTurn, usize) {
     let message = timeline
         .entries
@@ -608,8 +314,6 @@ fn last_turn(thread_id: &str, timeline: &Timeline) -> (LastTurn, usize) {
     )
 }
 
-/// The stored latest turn of a thread that is not resident, folded from its rows alone;
-/// `None` when its log has no turn.
 fn stored_last_turn(
     store: &SessionStore,
     thread_id: &str,
@@ -693,7 +397,6 @@ impl AppState {
         Ok(serde_json::json!({ "projects": projects }))
     }
 
-    /// The time a thread is ordered and filtered by: its last activity, else its creation.
     fn activity_at(&self, meta: &SessionMeta) -> u64 {
         self.thread_activity
             .get(&meta.id)
@@ -735,8 +438,6 @@ impl AppState {
         }
     }
 
-    /// Why automatic settlement does or does not apply to a thread, from the same holds,
-    /// rule and due time the settlement evaluator uses, plus the automatic-only protections.
     pub(super) fn settlement_explanation(
         &self,
         meta: &SessionMeta,
@@ -898,7 +599,7 @@ impl AppState {
             .collect();
         let total = matching.len();
         if !include_worktree {
-            return Answer::Now(to_value(&ThreadPage {
+            return Answer::Now(to_json(&ThreadPage {
                 threads,
                 total,
                 next_cursor,
@@ -914,7 +615,7 @@ impl AppState {
             for worktree in threads.iter_mut().filter_map(|row| row.worktree.as_mut()) {
                 worktree.read_dirty(&dirty);
             }
-            to_value(&ThreadPage {
+            to_json(&ThreadPage {
                 threads,
                 total,
                 next_cursor,
@@ -990,12 +691,7 @@ impl AppState {
             control: self.control_status(&meta),
             lineage: Lineage {
                 parent_session_id: meta.parent_session_id.clone(),
-                children: self
-                    .sessions
-                    .iter()
-                    .filter(|child| child.parent_session_id.as_deref() == Some(meta.id.as_str()))
-                    .map(|child| child.id.clone())
-                    .collect(),
+                children: self.child_session_ids(&meta.id),
                 pending_fork: meta.pending_fork.is_some(),
                 forked_from: meta
                     .fork_origin
@@ -1014,7 +710,7 @@ impl AppState {
             ],
             thread,
         };
-        to_value(&detail)
+        to_json(&detail)
     }
 
     pub(super) fn op_search(
@@ -1029,8 +725,6 @@ impl AppState {
         }
         let scope = params.scope.clone().unwrap_or(ControlScope::Project);
         let mut omitted = Vec::new();
-        // Threads the call names are searched wherever they are; left to itself the search
-        // covers the scope and the caller's own Orchestrate children.
         let searched = |meta: &SessionMeta| match &params.thread_ids {
             Some(ids) => ids.contains(&meta.id) && self.open_to(caller, meta),
             None => {
@@ -1071,7 +765,7 @@ impl AppState {
             offset,
         };
         if filter.kinds.as_ref().is_some_and(Vec::is_empty) {
-            return Answer::Now(to_value(&SearchAnswer {
+            return Answer::Now(to_json(&SearchAnswer {
                 query,
                 hits: Vec::new(),
                 threads: Vec::new(),
@@ -1121,7 +815,7 @@ impl AppState {
             };
             fit_search(&mut answer, filter.offset, results.threads);
             answer.redacted = redactions.iter().take(answer.hits.len()).sum();
-            to_value(&answer)
+            to_json(&answer)
         }))
     }
 
@@ -1222,7 +916,7 @@ impl AppState {
                     );
                 }
             }
-            to_value(&answer)
+            to_json(&answer)
         }))
     }
 
@@ -1241,7 +935,7 @@ impl AppState {
                 params.key, params.thread_id
             )
         })?;
-        to_value(&PullRequestAnswer {
+        to_json(&PullRequestAnswer {
             key: pull_request_label(&link.key),
             pull_request: link,
             omitted: vec![
@@ -1370,11 +1064,9 @@ impl AppState {
                 (caller.space.is_none() && control_agents.is_every()) || !row.profiles.is_empty()
             })
             .collect();
-        Ok(serde_json::json!({ "providers": to_value(&providers)? }))
+        Ok(serde_json::json!({ "providers": to_json(&providers)? }))
     }
 
-    /// Settings hold no secret values (those live in the keychain-backed secret store), so the
-    /// whole document is readable; `keys` narrows it to top-level fields.
     pub(super) fn op_get_settings(
         &mut self,
         _caller: &Caller,
@@ -1382,9 +1074,8 @@ impl AppState {
         _cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let mut settings = self.settings.clone();
-        // Keys this build does not know are not described anywhere and may hold anything.
         settings.unknown.clear();
-        let mut settings = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
+        let mut settings = to_json(&settings)?;
         strip_env_values(&mut settings);
         if let Some(keys) = params.keys
             && let serde_json::Value::Object(fields) = &mut settings
@@ -1439,7 +1130,7 @@ impl AppState {
                 "the screen was cut to its last {RESPONSE_CAP} bytes"
             ));
         }
-        to_value(&TerminalAnswer {
+        to_json(&TerminalAnswer {
             terminal_id: id,
             thread_id: owner,
             title: meta.title,
@@ -1507,7 +1198,6 @@ impl AppState {
                 collapsed.push(collapse("just_active"));
                 continue;
             }
-            // A thread the host has read and found nothing in has an entry too.
             let activity_known = self
                 .thread_activity
                 .get(&meta.id)
@@ -1559,8 +1249,6 @@ impl AppState {
                         redacted += count;
                         candidate.last_turn = Some(last);
                     }
-                    // A thread whose activity is known but whose log yields no turn lacks data;
-                    // one without known activity was counted already.
                     Ok(None) if candidate.thread.last_activity_at.is_some() => {
                         without_enough_data += 1;
                     }
@@ -1619,7 +1307,7 @@ impl AppState {
                     }
                 ));
             }
-            to_value(&ReviewAnswer {
+            to_json(&ReviewAnswer {
                 candidates,
                 collapsed,
                 unattributed_dirty_worktrees,
@@ -1636,8 +1324,6 @@ impl AppState {
     }
 }
 
-/// Blank every environment variable's value under an `env` key, whatever shape the list
-/// has (`{name, value}` entries or `[name, value]` pairs); the names stay.
 fn strip_env_values(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(fields) => {
@@ -1666,7 +1352,6 @@ fn strip_env_values(value: &mut serde_json::Value) {
     }
 }
 
-/// Redact every string in `value` in place; how many secrets were replaced.
 fn redact_strings(value: &mut serde_json::Value) -> usize {
     match value {
         serde_json::Value::String(text) => {

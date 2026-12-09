@@ -1,9 +1,3 @@
-//! Full-text search over persisted session event logs.
-//!
-//! Each thread's searchable entries are extracted from its folded log once and
-//! kept in the store with the identity of that log: a search folds only the
-//! threads whose log changed since, and reads stored text for the rest.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -16,12 +10,8 @@ use tcode_protocol::{SessionContentHits, SessionSearchHit};
 use crate::store::{EventLog, IndexedEntry, SearchMatch, SessionStore};
 use crate::thread_index::IndexedLog;
 
-/// The rules entries are extracted by. A change to them, or to what the fold
-/// settles an entry to show, must change this so every thread is extracted
-/// again.
 const EXTRACTION_VERSION: u32 = 7;
 
-/// The kind of entry a search hit comes from, as a filter names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchKind {
@@ -35,7 +25,6 @@ pub enum SearchKind {
 }
 
 impl SearchKind {
-    /// The kind's stored and wire name, as serde writes it.
     fn name(self) -> String {
         serde_json::to_value(self)
             .ok()
@@ -43,7 +32,6 @@ impl SearchKind {
             .unwrap_or_default()
     }
 
-    /// A stored name; one this build does not know reads as `Other`.
     fn parse(name: &str) -> Self {
         use serde::de::IntoDeserializer;
         let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
@@ -52,7 +40,6 @@ impl SearchKind {
     }
 }
 
-/// One final, folded timeline entry that contributes to content search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchableEntry {
     pub entry_id: String,
@@ -62,7 +49,6 @@ pub struct SearchableEntry {
     pub text: String,
 }
 
-/// What a scoped search is narrowed to and which page of it is wanted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchFilter {
     pub kinds: Option<Vec<SearchKind>>,
@@ -73,29 +59,22 @@ pub struct SearchFilter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchHit {
     pub hit: SessionSearchHit,
-    /// The log row that first recorded the entry: the hit's anchor.
     pub position: u64,
     pub kind: SearchKind,
 }
 
-/// The requested page of hits and the counts over every hit the filter
-/// admits, so a caller sees where matches cluster before paging.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
-    /// Every thread with a hit, in the order searched.
     pub threads: Vec<ThreadHits>,
     pub total: usize,
-    /// A thread that could not be searched, and why, one per entry.
     pub unreadable: Vec<String>,
 }
 
-/// How many hits one thread holds, and in which of its turns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadHits {
     pub thread_id: String,
     pub hits: usize,
-    /// (turn, hits in that turn), in the thread's order.
     pub turns: Vec<(usize, usize)>,
 }
 
@@ -103,12 +82,8 @@ fn unreadable_session(meta: &SessionMeta, error: &std::io::Error) -> String {
     format!("{} ({}): {error}", meta.title, meta.id)
 }
 
-/// Content search over one [`SessionStore`].
 pub struct SessionSearch {
     store: SessionStore,
-    /// The store's event generation of each thread whose entries were last
-    /// found current, so a search compares a log's stored identity once per
-    /// change to it in this process rather than on every query.
     verified: Mutex<HashMap<String, u64>>,
 }
 
@@ -120,9 +95,6 @@ impl SessionSearch {
         }
     }
 
-    /// Search sessions in the supplied order, returning at most `limit` hits,
-    /// whether more matched, and every thread that could not be searched.
-    /// Empty and whitespace-only queries intentionally return no content hits.
     pub fn search(
         &self,
         sessions: &[SessionMeta],
@@ -136,7 +108,6 @@ impl SessionSearch {
         }
         let folded = query.to_lowercase();
         let hits = &mut answer.hits;
-        // One hit past `limit` says that more matched; it is not returned.
         for meta in sessions {
             if let Err(error) = self.refresh(&meta.id) {
                 answer.unreadable.push(unreadable_session(meta, &error));
@@ -162,8 +133,6 @@ impl SessionSearch {
         answer
     }
 
-    /// [`SessionSearch::search`] narrowed by `filter`, counting every hit it
-    /// admits and returning the page `filter` asks for.
     pub fn search_filtered(
         &self,
         sessions: &[SessionMeta],
@@ -185,7 +154,6 @@ impl SessionSearch {
                 thread_id: meta.id.clone(),
                 ..ThreadHits::default()
             };
-            // Where each of this thread's turns sits in `thread.turns`.
             let mut turn_rows: HashMap<usize, usize> = HashMap::new();
             let visited = self
                 .store
@@ -198,9 +166,6 @@ impl SessionSearch {
                     {
                         return true;
                     }
-                    // A hit past the page is only counted, so it needs no snippet,
-                    // only the check a snippet makes that the match begins on a
-                    // character; stored text is already collapsed as a snippet's is.
                     let on_page =
                         results.total >= filter.offset && results.hits.len() < filter.limit;
                     let snippet = if on_page {
@@ -243,8 +208,6 @@ impl SessionSearch {
         results
     }
 
-    /// Extract the entries of each thread in `ids` whose log changed since,
-    /// stopping at the first store failure, which a search meets again.
     pub fn index(&self, ids: &[String]) {
         let started = std::time::Instant::now();
         let mut extracted = 0;
@@ -266,8 +229,6 @@ impl SessionSearch {
         }
     }
 
-    /// Extract `id`'s entries again unless they came from its log as it is,
-    /// telling whether it did.
     fn refresh(&self, id: &str) -> std::io::Result<bool> {
         let generation = self.store.event_generation(id);
         let verified = |search: &Self| {
@@ -330,16 +291,10 @@ fn protocol_hit(
     }
 }
 
-/// Whitespace collapsed as in a snippet ([`match_snippet`]), which is all of
-/// an entry a hit shows.
 fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Fold persisted events and extract the final searchable representation.
-///
-/// Folding first deduplicates streaming deltas and item lifecycle updates, so
-/// callers index what the chat ultimately displays rather than every wire event.
 pub fn extract_searchable_entries(log: &EventLog) -> Vec<SearchableEntry> {
     let indexed = IndexedLog::build(log);
     let mut entries = Vec::new();
@@ -361,8 +316,6 @@ pub fn extract_searchable_entries(log: &EventLog) -> Vec<SearchableEntry> {
     entries
 }
 
-/// Tool and command output are not indexed: they dominate a log's bytes and
-/// are searched inside one item instead.
 fn searchable_text(content: &EntryContent) -> Option<(SearchKind, String)> {
     let item = match content {
         EntryContent::Item(item) => item,
@@ -436,7 +389,6 @@ fn join_parts<'a>(parts: impl Iterator<Item = &'a str>) -> String {
         .join(" ")
 }
 
-/// Return a compact, whitespace-normalized snippet for a case-insensitive hit.
 pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> Option<String> {
     let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let query = query.trim().to_lowercase();
@@ -466,14 +418,8 @@ pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> Option<String
     Some(snippet)
 }
 
-/// Where `text` matches `lower_query` lowercased: the match the stored folded
-/// text holds, at the first character of `text` it begins on, through the last
-/// character it reaches. Linear in `text`, which may be a long tool input.
 fn case_insensitive_range(text: &str, lower_query: &str) -> Option<(usize, usize)> {
     let folded = text.to_lowercase();
-    // Where each character starts in `folded`, and in `text`. `to_lowercase`
-    // differs from lowering each character alone only for a final sigma, whose
-    // two forms are the same length, so these offsets are `folded`'s.
     let mut starts = Vec::with_capacity(text.len() + 1);
     let mut at = 0;
     for (index, ch) in text.char_indices() {
@@ -498,52 +444,49 @@ fn case_insensitive_range(text: &str, lower_query: &str) -> Option<(usize, usize
 mod tests {
     use std::path::PathBuf;
 
-    use agent::{AgentEvent, ItemStatus, ProviderKind, ThreadItem};
+    use agent::test_support::{ev, item};
+    use agent::{ItemStatus, ProviderKind};
     use serde_json::json;
     use tcode_core::project::SessionMeta;
-    use tcode_core::session::StoredEvent;
 
     use crate::store::Mutation;
 
     use super::*;
 
-    fn completed(id: &str, content: ItemContent) -> StoredEvent {
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        })
-        .into()
+    struct Dir(PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
-    /// A query matches an entry as the entry's text lowercased the Unicode
-    /// way with its whitespace collapsed, whatever is stored to answer it.
-    #[test]
-    fn a_query_matches_what_the_entry_shows_lowercased() {
+    fn open_search() -> (Dir, SessionStore, SessionSearch) {
         let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
         let store = SessionStore::open_at(root.clone()).unwrap();
-        let meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
+        let search = SessionSearch::new(store.clone());
+        (Dir(root), store, search)
+    }
+
+    fn meta(title: &str) -> SessionMeta {
+        let mut m = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
+        m.title = title.into();
+        m
+    }
+
+    #[test]
+    fn a_query_matches_what_the_entry_shows_lowercased() {
+        let (_dir, store, search) = open_search();
+        let meta = meta("");
         for (id, text) in [
             ("ascii", "Fix   the\nLOGIN flow"),
             ("umlaut", "ÄRGER über die Straße"),
             ("dotted", "İstanbul ÄBC"),
         ] {
             store
-                .append_event(
-                    &meta.id,
-                    2,
-                    &completed(
-                        id,
-                        ItemContent::AssistantMessage {
-                            text: text.into(),
-                            summarized: false,
-                        },
-                    )
-                    .event,
-                )
+                .append_event(&meta.id, 2, &ev::assistant(id, text))
                 .unwrap();
         }
-        let search = SessionSearch::new(store.clone());
         let sessions = std::slice::from_ref(&meta);
         let hits = |query: &str| {
             search
@@ -561,100 +504,61 @@ mod tests {
             hits("ärger ÜBER"),
             [("umlaut".into(), "ÄRGER über die Straße".into())]
         );
-        assert_eq!(hits("STRAßE").len(), 1);
-        assert_eq!(hits("İSTANBUL").len(), 1);
-        assert_eq!(hits("äbc").len(), 1);
+        assert_eq!(
+            (
+                hits("STRAßE").len(),
+                hits("İSTANBUL").len(),
+                hits("äbc").len()
+            ),
+            (1, 1, 1)
+        );
         store.close().unwrap();
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn search_indexes_final_visible_content_and_refreshes_after_append_or_removal() {
-        let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
-        let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
-        meta.title = "Authentication cleanup".into();
-        let search = SessionSearch::new(store.clone());
+        let (dir, store, search) = open_search();
+        let meta = meta("Authentication cleanup");
         let sessions = std::slice::from_ref(&meta);
         assert!(search.search(sessions, "auth.rs", 10).hits.is_empty());
 
         let events = [
-            AgentEvent::TurnStarted {
-                turn_id: "first".into(),
-            },
-            completed(
+            ev::turn_started("first"),
+            ev::completed(agent::ThreadItem::new(
                 "user",
                 ItemContent::UserMessage {
                     text: "Where is auth.rs?".into(),
                     attachments: vec!["diagram.png".into()],
                 },
-            )
-            .event,
-            completed(
+            )),
+            ev::completed(item::cmd_done(
                 "command",
-                ItemContent::CommandExecution {
-                    command: "rg auth.rs crates".into(),
-                    input: Vec::new(),
-                    output: "DO_NOT_INDEX output".into(),
-                    exit_code: Some(0),
-                    status: ItemStatus::Completed,
-                },
-            )
-            .event,
-            completed(
+                "rg auth.rs crates",
+                "DO_NOT_INDEX output",
+                Some(0),
+            )),
+            ev::completed(item::tool(
                 "tool",
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: "read_file".into(),
-                    input: json!({"path":"auth.rs"}),
-                    output: Some("DO_NOT_INDEX output".into()),
-                    status: ItemStatus::Completed,
-                    family: None,
-                },
-            )
-            .event,
-            completed(
-                "reasoning",
-                ItemContent::Reasoning {
-                    text: "DO_NOT_INDEX reasoning".into(),
-                },
-            )
-            .event,
-            AgentEvent::ItemStarted(ThreadItem {
-                id: "assistant".into(),
-                parent_item_id: None,
-                content: ItemContent::AssistantMessage {
-                    text: "obsolete draft".into(),
-                    summarized: false,
-                },
-            }),
-            completed(
-                "assistant",
-                ItemContent::AssistantMessage {
-                    text: "I updated crates/runtime/src/auth.rs".into(),
-                    summarized: false,
-                },
-            )
-            .event,
-            AgentEvent::TurnCompleted {
-                turn_id: "first".into(),
-                status: agent::TurnStatus::Completed,
-                usage: None,
-            },
+                "read_file",
+                json!({"path":"auth.rs"}),
+                Some("DO_NOT_INDEX output"),
+                ItemStatus::Completed,
+            )),
+            ev::completed(item::reasoning("reasoning", "DO_NOT_INDEX reasoning")),
+            ev::started(item::assistant("assistant", "obsolete draft")),
+            ev::assistant("assistant", "I updated crates/runtime/src/auth.rs"),
+            ev::turn_done("first"),
         ];
         for event in &events {
             store.append_event(&meta.id, 1, event).unwrap();
         }
         let hits = search.search(sessions, " AUTH.RS ", 10).hits;
-        assert_eq!(
+        let ids: Vec<_> = hits.iter().map(|h| h.entry_id.as_str()).collect();
+        assert_eq!(ids, ["user", "command", "tool", "assistant"]);
+        assert!(
             hits.iter()
-                .map(|hit| hit.entry_id.as_str())
-                .collect::<Vec<_>>(),
-            ["user", "command", "tool", "assistant"]
+                .all(|h| h.session_id == meta.id && h.session_title == meta.title && h.turn == 0)
         );
-        assert!(hits.iter().all(|hit| hit.session_id == meta.id
-            && hit.session_title == meta.title
-            && hit.turn == 0));
         assert_eq!(hits[3].snippet, "I updated crates/runtime/src/auth.rs");
         assert_eq!(search.search(sessions, "auth.rs", 2).hits.len(), 2);
         assert_eq!(
@@ -670,34 +574,16 @@ mod tests {
         assert!(search.search(sessions, "auth.rs", 0).hits.is_empty());
 
         store
-            .append_event(
-                &meta.id,
-                2,
-                &AgentEvent::TurnStarted {
-                    turn_id: "second".into(),
-                },
-            )
+            .append_event(&meta.id, 2, &ev::turn_started("second"))
             .unwrap();
         store
-            .append_event(
-                &meta.id,
-                3,
-                &completed(
-                    "next",
-                    ItemContent::AssistantMessage {
-                        text: "auth.rs verified".into(),
-                        summarized: false,
-                    },
-                )
-                .event,
-            )
+            .append_event(&meta.id, 3, &ev::assistant("next", "auth.rs verified"))
             .unwrap();
         let updated = search.search(sessions, "auth.rs", 10).hits;
-        assert_eq!(updated.len(), 5);
-        assert_eq!(updated[4].entry_id, "next");
-        assert_eq!(updated[4].turn, 1);
-        // A replaced log of the same shape (line count, length) is still seen
-        // as changed.
+        assert_eq!(
+            (updated.len(), updated[4].entry_id.as_str(), updated[4].turn),
+            (5, "next", 1)
+        );
         let replaced = String::from_utf8(store.read_event_log(&meta.id).unwrap())
             .unwrap()
             .replace("auth.rs", "xyzw.rs");
@@ -716,137 +602,58 @@ mod tests {
             ("   ", "visible", None),
             ("visible", "missing", None),
         ] {
-            let snippet_meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
+            let sm = SessionMeta::new(ProviderKind::Codex, dir.0.clone(), None);
             store
-                .append_event(
-                    &snippet_meta.id,
-                    4,
-                    &completed(
-                        "snippet",
-                        ItemContent::AssistantMessage {
-                            text: text.into(),
-                            summarized: false,
-                        },
-                    )
-                    .event,
-                )
+                .append_event(&sm.id, 4, &ev::assistant("snippet", text))
                 .unwrap();
-            let hits = search
-                .search(std::slice::from_ref(&snippet_meta), query, 10)
-                .hits;
+            let got = search.search(std::slice::from_ref(&sm), query, 10).hits;
+            let snippets: Vec<_> = got.iter().map(|h| h.snippet.as_str()).collect();
             assert_eq!(
-                hits.iter()
-                    .map(|hit| hit.snippet.as_str())
-                    .collect::<Vec<_>>(),
+                snippets,
                 expected.into_iter().collect::<Vec<_>>(),
                 "{text:?}: {query:?}"
             );
         }
-        let snippet_meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
+        let sm = SessionMeta::new(ProviderKind::Codex, dir.0.clone(), None);
+        let long_text = format!("{} AUTH.rs {}", "before ".repeat(40), "after ".repeat(40));
         store
-            .append_event(
-                &snippet_meta.id,
-                5,
-                &completed(
-                    "long",
-                    ItemContent::AssistantMessage {
-                        text: format!("{} AUTH.rs {}", "before ".repeat(40), "after ".repeat(40)),
-                        summarized: false,
-                    },
-                )
-                .event,
-            )
+            .append_event(&sm.id, 5, &ev::assistant("long", &long_text))
             .unwrap();
-        let hits = search
-            .search(std::slice::from_ref(&snippet_meta), "auth.RS", 10)
-            .hits;
+        let hits = search.search(std::slice::from_ref(&sm), "auth.RS", 10).hits;
         assert_eq!(hits.len(), 1);
         assert!(hits[0].snippet.contains("AUTH.rs"));
         assert!(hits[0].snippet.starts_with('…') && hits[0].snippet.ends_with('…'));
-        let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A scoped search counts every hit the filter admits per thread and per
-    /// turn, pages through them in log order, and anchors each hit to the row
-    /// that recorded its entry.
     #[test]
     fn search_filtered_scopes_to_threads_and_kinds_and_counts_per_turn() {
-        let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
-        let a = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
-        let b = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
-        let user = |id: &str, text: &str| {
-            completed(
-                id,
-                ItemContent::UserMessage {
-                    text: text.into(),
-                    attachments: Vec::new(),
-                },
-            )
-            .event
-        };
-        let reply = |id: &str, text: &str| {
-            completed(
-                id,
-                ItemContent::AssistantMessage {
-                    text: text.into(),
-                    summarized: false,
-                },
-            )
-            .event
-        };
-        let turn = |id: &str, done: bool| {
-            if done {
-                AgentEvent::TurnCompleted {
-                    turn_id: id.into(),
-                    status: agent::TurnStatus::Completed,
-                    usage: None,
-                }
-            } else {
-                AgentEvent::TurnStarted { turn_id: id.into() }
-            }
-        };
+        let (_dir, store, search) = open_search();
+        let (a, b) = (meta(""), meta(""));
         let events_a = [
-            user("u0", "auth.rs is broken"),
-            turn("one", false),
-            completed(
-                "c0",
-                ItemContent::CommandExecution {
-                    command: "rg auth.rs".into(),
-                    input: Vec::new(),
-                    output: "auth.rs:1".into(),
-                    exit_code: Some(0),
-                    status: ItemStatus::Completed,
-                },
-            )
-            .event,
-            reply("a0", "auth.rs fixed"),
-            turn("one", true),
-            user("u1", "more auth.rs"),
-            turn("two", false),
-            completed(
+            ev::user("u0", "auth.rs is broken"),
+            ev::turn_started("one"),
+            ev::completed(item::cmd_done("c0", "rg auth.rs", "auth.rs:1", Some(0))),
+            ev::assistant("a0", "auth.rs fixed"),
+            ev::turn_done("one"),
+            ev::user("u1", "more auth.rs"),
+            ev::turn_started("two"),
+            ev::completed(item::tool(
                 "t1",
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: "read_file".into(),
-                    input: json!({"path": "auth.rs"}),
-                    output: Some("auth.rs output".into()),
-                    status: ItemStatus::Completed,
-                    family: None,
-                },
-            )
-            .event,
-            turn("two", true),
+                "read_file",
+                json!({"path": "auth.rs"}),
+                Some("auth.rs output"),
+                ItemStatus::Completed,
+            )),
+            ev::turn_done("two"),
         ];
         for (ts, event) in events_a.iter().enumerate() {
             store.append_event(&a.id, ts as u64, event).unwrap();
         }
         store
-            .append_event(&b.id, 1, &reply("b0", "auth.rs in b"))
+            .append_event(&b.id, 1, &ev::assistant("b0", "auth.rs in b"))
             .unwrap();
-        let search = SessionSearch::new(store.clone());
         let sessions = [a.clone(), b.clone()];
-        let all = |limit: usize, offset: usize| SearchFilter {
+        let all = |limit, offset| SearchFilter {
             kinds: None,
             limit,
             offset,
@@ -856,26 +663,27 @@ mod tests {
         assert_eq!(results.total, 6);
         assert_eq!(
             results.threads,
-            vec![
+            [
                 ThreadHits {
                     thread_id: a.id.clone(),
                     hits: 5,
-                    turns: vec![(0, 3), (1, 2)],
+                    turns: vec![(0, 3), (1, 2)]
                 },
                 ThreadHits {
                     thread_id: b.id.clone(),
                     hits: 1,
-                    turns: vec![(0, 1)],
+                    turns: vec![(0, 1)]
                 },
             ]
         );
+        let rows: Vec<_> = results
+            .hits
+            .iter()
+            .map(|h| (h.hit.entry_id.as_str(), h.position, h.kind))
+            .collect();
         assert_eq!(
-            results
-                .hits
-                .iter()
-                .map(|hit| (hit.hit.entry_id.as_str(), hit.position, hit.kind))
-                .collect::<Vec<_>>(),
-            vec![
+            rows,
+            [
                 ("u0", 0, SearchKind::UserMessage),
                 ("c0", 2, SearchKind::CommandExecution),
                 ("a0", 3, SearchKind::AssistantMessage),
@@ -897,34 +705,27 @@ mod tests {
         assert_eq!(kinds.total, 2);
         assert_eq!(
             kinds.threads,
-            vec![ThreadHits {
+            [ThreadHits {
                 thread_id: a.id.clone(),
                 hits: 2,
-                turns: vec![(0, 1), (1, 1)],
+                turns: vec![(0, 1), (1, 1)]
             }]
         );
-        assert!(
-            kinds
-                .hits
-                .iter()
-                .all(|hit| hit.kind == SearchKind::UserMessage)
-        );
+        assert!(kinds.hits.iter().all(|h| h.kind == SearchKind::UserMessage));
 
         let page = search.search_filtered(&sessions, "auth.rs", &all(2, 2));
+        let page_ids: Vec<_> = page.hits.iter().map(|h| h.hit.entry_id.as_str()).collect();
+        assert_eq!((page_ids, page.total), (vec!["a0", "u1"], 6));
         assert_eq!(
-            page.hits
-                .iter()
-                .map(|hit| hit.hit.entry_id.as_str())
-                .collect::<Vec<_>>(),
-            ["a0", "u1"]
+            search
+                .search_filtered(&sessions, "auth.rs", &all(10, 5))
+                .hits
+                .len(),
+            1
         );
-        assert_eq!(page.total, 6);
-        let last = search.search_filtered(&sessions, "auth.rs", &all(10, 5));
-        assert_eq!(last.hits.len(), 1);
         let whole = search.search(&sessions, "auth.rs", 6);
-        assert_eq!((whole.hits.len(), whole.truncated), (6, false));
         let cut = search.search(&sessions, "auth.rs", 5);
+        assert_eq!((whole.hits.len(), whole.truncated), (6, false));
         assert_eq!((cut.hits.len(), cut.truncated), (5, true));
-        let _ = std::fs::remove_dir_all(root);
     }
 }

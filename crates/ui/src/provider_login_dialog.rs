@@ -1,35 +1,22 @@
-//! Sign in to a profile's native account. The host runs the provider CLI's
-//! own sign-in; this dialog shows where it stands and hands it the code the
-//! sign-in page shows. The page opens on the device showing the dialog, which
-//! need not be the host.
-
-use crate::overlay::{DialogActions, OverlayExt as _};
+use crate::overlay::DialogActions;
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::ui_prelude::*;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use agent::ProviderKind;
-use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Subscription;
 use tcode_core::provider_status::{AuthStatus, ProviderLogin};
+
+crate::tr_scope!("providers.login.");
 
 pub(crate) struct ProviderLoginDialog {
     store: Entity<WorkspaceStore>,
     provider: ProviderKind,
     profile_id: String,
     code: Entity<InputState>,
-    /// Whether the host has reported this sign-in; before it has, a snapshot
-    /// without one means the sign-in has not started rather than ended.
     seen_login: bool,
     _subscriptions: [Subscription; 2],
 }
 
-/// Start the profile's sign-in on the host and show it.
 pub(crate) fn open(
     store: Entity<WorkspaceStore>,
     provider: ProviderKind,
@@ -43,7 +30,6 @@ pub(crate) fn open(
     show(store, provider, profile_id, window, cx);
 }
 
-/// Show a sign-in the host started on its own.
 pub(crate) fn show(
     store: Entity<WorkspaceStore>,
     provider: ProviderKind,
@@ -54,16 +40,12 @@ pub(crate) fn show(
     let dialog = cx.new(|cx| {
         ProviderLoginDialog::new(store.clone(), provider, profile_id.clone(), window, cx)
     });
-    window.open_dialog(cx, move |builder, _, cx| {
-        let content = dialog.clone();
-        let cancel = dialog.clone();
+    window.open_sheet_dialog(cx, dialog, move |builder, dialog, _, cx| {
         let name = store.read(cx).provider_profile_display_name(&profile_id);
         builder
-            .sheet()
-            .title(crate::tr!("providers.login.title", name = name).into_owned())
-            .content(move |body, _, _| body.child(content.clone()))
+            .title(ts!("title", name = name))
             .on_cancel(move |_, _, cx| {
-                cancel.update(cx, |dialog, cx| dialog.cancel(cx));
+                dialog.update(cx, |dialog, cx| dialog.cancel(cx));
                 true
             })
     });
@@ -77,9 +59,7 @@ impl ProviderLoginDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let code = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::tr!("providers.login.code_hint"))
-        });
+        let code = cx.new(|cx| InputState::new(window, cx).placeholder(t!("code_hint")));
         let subscriptions = [
             cx.subscribe_in(
                 &store,
@@ -150,8 +130,6 @@ impl ProviderLoginDialog {
             .update(cx, |store, _| store.cancel_provider_login(profile_id));
     }
 
-    /// The host's sign-in state, or, once the sign-in ended without signing
-    /// in, a failure with nothing more to say.
     fn shown(&self, cx: &App) -> Shown {
         let Some(snapshot) = self
             .store
@@ -181,7 +159,6 @@ impl ProviderLoginDialog {
 enum Shown {
     Waiting,
     Code(Option<String>),
-    /// The one-time code to enter on the sign-in page.
     Device(Option<String>, String),
     Failed(Option<String>),
 }
@@ -191,128 +168,90 @@ impl Render for ProviderLoginDialog {
         let mut actions = DialogActions::new().child(
             Button::new("provider-login-cancel")
                 .ghost()
-                .label(crate::tr!("settings.cancel"))
+                .label(tr!("settings.cancel"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.cancel(cx);
                     window.close_dialog(cx);
                 })),
         );
         let body = match self.shown(cx) {
-            Shown::Waiting => v_flex().child(
-                div().text_secondary(false, cx).child(
-                    crate::tr!(
-                        "providers.login.waiting",
-                        name = self.provider.display_name()
-                    )
-                    .into_owned(),
+            Shown::Waiting => v_flex().child(crate::typography::secondary(
+                tr!(
+                    "providers.login.waiting",
+                    name = self.provider.display_name()
                 ),
-            ),
+                false,
+                cx,
+            )),
             Shown::Code(url) => {
                 actions = actions.child(
                     Button::new("provider-login-continue")
                         .primary()
-                        .label(crate::tr!("providers.login.continue"))
+                        .label(t!("continue"))
                         .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                 );
                 v_flex()
                     .gap_4()
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("providers.login.instructions")),
-                    )
+                    .child(crate::typography::secondary(t!("instructions"), false, cx))
                     .when_some(url, |body, url| {
                         let copy = url.clone();
-                        body.child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("provider-login-open")
-                                        .label(crate::tr!("providers.login.open_browser"))
-                                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                                )
-                                .child(
-                                    Button::new("provider-login-copy")
-                                        .ghost()
-                                        .label(crate::tr!("providers.login.copy_link"))
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copy.clone(),
-                                            ))
-                                        }),
-                                ),
-                        )
-                    })
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_caption(cx)
-                                    .child(crate::tr!("providers.login.code")),
-                            )
-                            .child(Input::new(&self.code)),
-                    )
-            }
-            Shown::Device(url, code) => {
-                let copy = code.clone();
-                v_flex()
-                    .gap_4()
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("providers.login.device_instructions")),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .debug_selector(|| "provider-login-device-code".into())
-                                    .text_title(cx)
-                                    .text_code(cx)
-                                    .child(code),
-                            )
-                            .child(
-                                Button::new("provider-login-copy-code")
-                                    .ghost()
-                                    .label(crate::tr!("providers.login.copy_code"))
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy.clone(),
-                                        ))
-                                    }),
-                            ),
-                    )
-                    .when_some(url, |body, url| {
-                        body.child(
+                        body.child(kids!(
+                            h_flex().gap_2(),
                             Button::new("provider-login-open")
-                                .label(crate::tr!("providers.login.open_browser"))
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
+                                .label(t!("open_browser"))
+                                .click_url(url),
+                            Button::new("provider-login-copy")
+                                .ghost()
+                                .label(t!("copy_link"))
+                                .click_copy(copy)
+                        ))
                     })
+                    .child(kids!(
+                        v_flex().gap_1p5(),
+                        crate::fade_caption(t!("code"), cx),
+                        Input::new(&self.code)
+                    ))
             }
+            Shown::Device(url, code) => kids!(
+                v_flex().gap_4(),
+                crate::fade_secondary(t!("device_instructions"), false, cx),
+                kids!(
+                    h_flex().gap_2().items_center(),
+                    div()
+                        .dbg("provider-login-device-code")
+                        .text_title(cx)
+                        .text_code(cx)
+                        .child(code.clone()),
+                    Button::new("provider-login-copy-code")
+                        .ghost()
+                        .label(t!("copy_code"))
+                        .click_copy(code)
+                )
+            )
+            .when_some(url, |body, url| {
+                body.child(
+                    Button::new("provider-login-open")
+                        .label(t!("open_browser"))
+                        .click_url(url),
+                )
+            }),
             Shown::Failed(message) => {
                 actions = actions.child(
                     Button::new("provider-login-retry")
                         .primary()
-                        .label(crate::tr!("providers.login.retry"))
-                        .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                        .label(t!("retry"))
+                        .click(cx, |this, _, _, cx| this.retry(cx)),
                 );
                 v_flex().when_some(message, |body, message| {
                     body.child(
                         div()
                             .text_secondary(false, cx)
                             .text_color(cx.theme().danger)
-                            .child(
-                                crate::tr!("providers.login.failed", message = message)
-                                    .into_owned(),
-                            ),
+                            .child(t!("failed", message = message)),
                     )
                 })
             }
         };
-        v_flex().gap_4().child(body).child(actions)
+        kids!(v_flex().gap_4(), body, actions)
     }
 }

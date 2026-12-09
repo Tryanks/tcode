@@ -1,8 +1,6 @@
-//! Provider CLI probing and process execution.
-
 use std::path::PathBuf;
 
-use agent::{LaunchEnv, ProviderKind};
+use agent::{JsonValueExt as _, LaunchEnv, ProviderKind};
 use tcode_core::provider_status::{
     AuthStatus, ProviderAuth, ProviderProbeDiagnostic, ProviderSnapshot, ProviderStatusKind,
 };
@@ -12,50 +10,38 @@ use crate::provider_auth::{
     parse_opencode_auth,
 };
 
-/// Trimmed stdout of a run that succeeded.
+async fn capture_env(
+    program: &str,
+    args: &[&str],
+    env: &[(String, String)],
+    require_ok: bool,
+    fallback_stderr: bool,
+) -> Option<String> {
+    let output = provider_command(program, env)
+        .args(args)
+        .output()
+        .await
+        .ok()?;
+    if require_ok && !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !stdout.is_empty() {
+        return Some(stdout);
+    }
+    fallback_stderr
+        .then(|| String::from_utf8_lossy(&output.stderr).trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
 pub async fn run_capture_env(
     program: &str,
     args: &[&str],
     env: &[(String, String)],
 ) -> Option<String> {
-    let output = provider_command(program, env)
-        .args(args)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!text.is_empty()).then_some(text)
+    capture_env(program, args, env, true, false).await
 }
 
-/// [`run_capture_env`], reading stderr when stdout is empty: which stream
-/// `cursor-agent status` and `grok models` answer on has not been checked
-/// against either CLI.
-async fn run_capture_either_env(
-    program: &str,
-    args: &[&str],
-    env: &[(String, String)],
-) -> Option<String> {
-    let output = provider_command(program, env)
-        .args(args)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !text.is_empty() {
-        return Some(text);
-    }
-    let text = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-/// `<program> --version`'s answer on stdout, or what it printed otherwise:
-/// its exit status and its error output, as the CLI wrote them.
 async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, Option<String>> {
     let output = provider_command(program, env)
         .arg("--version")
@@ -79,20 +65,6 @@ async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, 
     }))
 }
 
-/// Trimmed stdout whatever the exit status, for a CLI whose exit status only
-/// restates the answer it prints.
-async fn run_stdout_env(program: &str, args: &[&str], env: &[(String, String)]) -> Option<String> {
-    let output = provider_command(program, env)
-        .args(args)
-        .output()
-        .await
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-/// A provider CLI child with the profile's environment applied, never told
-/// it runs inside another Claude Code session.
 pub(crate) fn provider_command(program: &str, env: &[(String, String)]) -> smol::process::Command {
     let mut cmd = crate::process::async_command(program);
     cmd.env_remove("CLAUDECODE")
@@ -103,7 +75,6 @@ pub(crate) fn provider_command(program: &str, env: &[(String, String)]) -> smol:
     cmd
 }
 
-/// Probe one provider's installation, version, and authentication state.
 pub async fn probe_provider(
     provider: ProviderKind,
     binary: Option<PathBuf>,
@@ -141,10 +112,9 @@ pub async fn probe_provider(
     let (version, supported_from) = read_version(provider, raw_version);
 
     let auth = match provider {
-        // `claude auth status` exits 1 when signed out.
         ProviderKind::ClaudeCode => {
             let plan_name = claude_account_plan_name(&launch_env);
-            run_stdout_env(&program, &["auth", "status", "--json"], &env)
+            capture_env(&program, &["auth", "status", "--json"], &env, false, false)
                 .await
                 .as_deref()
                 .and_then(|json| parse_claude_auth(json, plan_name.as_deref()))
@@ -159,8 +129,6 @@ pub async fn probe_provider(
             let json = path.and_then(|path| std::fs::read_to_string(path).ok());
             json.as_deref().and_then(parse_aggregator_auth)
         }
-        // OpenCode 2.x keeps credentials in its database; a private server
-        // lists them without starting the shared background service.
         ProviderKind::OpenCode => run_capture_env(
             &program,
             &["auth", "list", "--standalone", "--format", "json"],
@@ -170,17 +138,16 @@ pub async fn probe_provider(
         .as_deref()
         .and_then(parse_opencode_auth),
         ProviderKind::Cursor => {
-            run_capture_either_env(&program, &["status", "--format", "json"], &env)
+            capture_env(&program, &["status", "--format", "json"], &env, true, true)
                 .await
                 .as_deref()
                 .and_then(|json| parse_cursor_auth(json, cursor_key_configured(&env)))
         }
-        ProviderKind::Grok => run_capture_either_env(&program, &["models"], &env)
+        ProviderKind::Grok => capture_env(&program, &["models"], &env, true, true)
             .await
             .as_deref()
             .and_then(parse_grok_models_auth),
         ProviderKind::Antigravity => probe_antigravity_auth(binary, launch_env, &env).await,
-        // Authentication over ACP is surfaced by the session protocol.
         ProviderKind::Acp => None,
     };
 
@@ -191,9 +158,6 @@ pub async fn probe_provider(
     }
 }
 
-/// What `--version` printed, as the version it names, and the oldest release
-/// Tcode supports when that version is older. A version that cannot be read
-/// is kept as printed and is not taken for an old one.
 fn read_version(provider: ProviderKind, printed: String) -> (String, Option<String>) {
     let format = |(major, minor, patch): (u32, u32, u32)| format!("{major}.{minor}.{patch}");
     match crate::version_check::provider_updates::parse_version(&printed) {
@@ -205,45 +169,33 @@ fn read_version(provider: ProviderKind, printed: String) -> (String, Option<Stri
     }
 }
 
-/// `cursor-agent status --format json` reports only the stored login: it says
-/// `unauthenticated` while CURSOR_API_KEY or CURSOR_AUTH_TOKEN signs the CLI
-/// in, so it counts as signed out only when neither is set.
 fn parse_cursor_auth(json: &str, key_configured: bool) -> Option<ProviderAuth> {
     let status: serde_json::Value = serde_json::from_str(json).ok()?;
-    if status.get("isAuthenticated") == Some(&serde_json::Value::Bool(true)) {
+    if status.flag("isAuthenticated") {
         return Some(ProviderAuth {
             status: AuthStatus::Authenticated,
             label: None,
             email: status
-                .pointer("/userInfo/email")
-                .and_then(serde_json::Value::as_str)
+                .str_ptr("/userInfo/email")
                 .filter(|email| !email.is_empty())
                 .map(str::to_string),
         });
     }
-    (status.get("status").and_then(serde_json::Value::as_str) == Some("unauthenticated")
-        && !key_configured)
-        .then_some(ProviderAuth {
+    (status.str_at("status") == Some("unauthenticated") && !key_configured).then_some(
+        ProviderAuth {
             status: AuthStatus::Unauthenticated,
             label: None,
             email: None,
-        })
+        },
+    )
 }
 
-/// Whether Cursor's child sees an API key or auth token, from the profile's
-/// environment or the one it inherits.
 fn cursor_key_configured(env: &[(String, String)]) -> bool {
-    ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"].iter().any(|key| {
-        match env.iter().rev().find(|(name, _)| name == key) {
-            Some((_, value)) => !value.is_empty(),
-            None => std::env::var_os(key).is_some_and(|value| !value.is_empty()),
-        }
-    })
+    ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]
+        .iter()
+        .any(|key| env_lookup(env, key).is_some_and(|v| !v.is_empty()))
 }
 
-/// The first line of `grok models`. Only the states observed from Grok 1.0.46
-/// are recognized; the API-key line reports a configured key, which Grok does
-/// not validate there.
 fn parse_grok_models_auth(output: &str) -> Option<ProviderAuth> {
     let (status, label) = match output.lines().next()?.trim() {
         "You are not authenticated." => (AuthStatus::Unauthenticated, None),
@@ -257,13 +209,15 @@ fn parse_grok_models_auth(output: &str) -> Option<ProviderAuth> {
     })
 }
 
-fn env_configured(env: &[(String, String)], key: &str) -> Option<String> {
+fn env_lookup(env: &[(String, String)], key: &str) -> Option<String> {
     match env.iter().rev().find(|(name, _)| name == key) {
-        Some((_, value)) => (!value.trim().is_empty()).then(|| value.clone()),
-        None => std::env::var(key)
-            .ok()
-            .filter(|value| !value.trim().is_empty()),
+        Some((_, value)) => Some(value.clone()),
+        None => std::env::var(key).ok(),
     }
+}
+
+fn env_configured(env: &[(String, String)], key: &str) -> Option<String> {
+    env_lookup(env, key).filter(|value| !value.trim().is_empty())
 }
 
 async fn probe_antigravity_auth(
@@ -355,9 +309,6 @@ mod tests {
         assert_eq!(result.diagnostic, Some(ProviderProbeDiagnostic::MissingCli));
     }
 
-    /// `cursor-agent status --format json` as the real binary answers it signed out
-    /// (`agent/tests/fixtures/cursor/PROVENANCE.md`) reads as signed out only while neither
-    /// `CURSOR_API_KEY` nor `CURSOR_AUTH_TOKEN` signs the CLI in.
     #[test]
     fn a_recorded_signed_out_cursor_is_unauthenticated_only_without_a_key_or_token() {
         let recorded = include_str!("../../agent/tests/fixtures/cursor/status_signed_out.json");
@@ -389,14 +340,6 @@ mod tests {
         }
     }
 
-    /// A CLI older than its harness's oldest supported release says which
-    /// release that is; a current one, a harness with none named, and output
-    /// no version can be read from say nothing. Each line has the shape that
-    /// CLI's `--version` prints: Claude Code 2.1.322 `<v> (Claude Code)`,
-    /// codex-cli 0.167.0 `codex-cli <v>`, OpenCode 2.2.7 `opencode v<v>`,
-    /// pi 1.5.2 `<v>`, Grok `grok <v> (<build>)`
-    /// (`agent/tests/fixtures/grok/README.md`) and Cursor `<date>-<build>`
-    /// (`agent/tests/fixtures/cursor/PROVENANCE.md`); the numbers are made up.
     #[test]
     fn an_older_cli_names_the_oldest_supported_release() {
         for (provider, printed, version, supported_from) in [

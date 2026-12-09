@@ -1,11 +1,3 @@
-//! The nest as a client of the session's compositor, on the host's own
-//! Wayland connection: where views are drawn, when, and where the session's
-//! pointer is.
-//!
-//! The nest thread has an event queue of its own on that connection, so the
-//! host's dispatching never sees these objects and the nest never waits for
-//! the host's thread.
-
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io;
@@ -35,7 +27,6 @@ use crate::compose::Canvas;
 use crate::server::State;
 use crate::{Placement, ViewId};
 
-/// A pointer to an object of the host's connection, sent to the nest thread.
 pub(crate) struct HostPtr(pub NonNull<c_void>);
 
 // SAFETY: libwayland's display and proxies may be used from any thread; the
@@ -49,9 +40,7 @@ pub(crate) struct Host {
     shm: WlShm,
     pointer: Option<WlPointer>,
     pub targets: HashMap<ViewId, Target>,
-    /// The view the session's pointer is over.
     pointed: Option<ViewId>,
-    /// The scrolling of the pointer frame being received.
     scroll: Option<AxisFrame>,
 }
 
@@ -76,8 +65,6 @@ impl Host {
         let shm = globals
             .bind::<WlShm, _, _>(&qh, 1..=1, ())
             .map_err(io::Error::other)?;
-        // Version 5 groups a pointer's events into frames; 8 counts wheel
-        // steps in 120ths.
         if let Err(error) = globals.bind::<WlSeat, _, _>(&qh, 5..=8, ()) {
             log::warn!("wayland nest: the session has no seat for the pointer: {error}");
         }
@@ -96,7 +83,6 @@ impl Host {
         })
     }
 
-    /// Stops using the host's connection.
     pub(crate) fn leave(self, handle: &LoopHandle<'_, State>) {
         handle.remove(self.source);
     }
@@ -140,7 +126,6 @@ impl Host {
             .find_map(|(view, target)| (target.surface == *surface).then_some(*view))
     }
 
-    /// A position on the pointed view's host surface, in the view.
     fn view_position(&self, x: f64, y: f64) -> Option<(ViewId, f64, f64)> {
         let view = self.pointed?;
         let placement = self.targets.get(&view)?.placement?;
@@ -153,20 +138,15 @@ impl Host {
     }
 }
 
-/// The host surface a view is drawn on.
 pub(crate) struct Target {
     surface: WlSurface,
     buffers: Vec<ShmBuffer>,
-    /// Where the view is shown; `None` while it is hidden.
     pub placement: Option<Placement>,
-    /// The session's callback for the last frame committed with one.
     frame: Option<WlCallback>,
-    /// Whether the placement changed since the last commit.
     pub stale: bool,
 }
 
 impl Target {
-    /// Whether the session has yet to ask for the frame after the last one.
     pub(crate) fn awaits_session(&self) -> bool {
         self.frame.is_some()
     }
@@ -177,15 +157,11 @@ impl Target {
         }
         self.stale = placement.is_some();
         if placement.is_none() {
-            // A hidden surface is unmapped, and the session answers no
-            // callback of a surface it does not show.
             self.frame = None;
         }
         self.placement = placement;
     }
 
-    /// Draws the placement's crop with `draw` and commits it. Returns whether
-    /// the commit asked the session for a frame callback.
     pub(crate) fn present(
         &mut self,
         host: &Host,
@@ -232,7 +208,6 @@ struct ShmBuffer {
     map: MmapMut,
     width: i32,
     height: i32,
-    /// Whether the session may still read the buffer.
     busy: Arc<AtomicBool>,
 }
 
@@ -354,9 +329,6 @@ impl Dispatch<WlSeat, ()> for State {
     }
 }
 
-/// The session's pointer, passed on as the session reports it: every
-/// `wl_pointer` of a client hears the pointer on that client's surfaces, the
-/// host's own among them, and the views' surfaces are the ones followed here.
 impl Dispatch<WlPointer, ()> for State {
     fn event(
         state: &mut Self,
@@ -425,7 +397,6 @@ impl Dispatch<WlPointer, ()> for State {
                 axis: WEnum::Value(axis),
                 ..
             } => state.scroll(|frame| frame.stop(smithay_axis(axis))),
-            // What a seat older than version 8 sends for a wheel step.
             wl_pointer::Event::AxisDiscrete {
                 axis: WEnum::Value(axis),
                 discrete,
@@ -446,7 +417,6 @@ impl Dispatch<WlPointer, ()> for State {
 }
 
 impl State {
-    /// Adds to the scrolling of the pointer frame being received.
     fn scroll(&mut self, add: impl FnOnce(AxisFrame) -> AxisFrame) {
         let time = self.time();
         if let Some(host) = self.host.as_mut() {

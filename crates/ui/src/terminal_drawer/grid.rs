@@ -144,8 +144,6 @@ pub(crate) fn paint_terminal_grid(
     cursor_bounds
 }
 
-/// Lay out a whole grid with no row cache. The live drawer keeps a cache per
-/// terminal; this is for one-shot renders of stored command output.
 pub(crate) fn layout_grid(
     state: &TerminalModel,
     palette: TerminalPalette,
@@ -292,7 +290,6 @@ pub(super) fn layout_row(
     cursor_cell: Option<(usize, usize)>,
 ) -> RowPaintData {
     let mut paint = RowPaintData::default();
-    // Each run's text grows cell by cell before it is shared.
     let mut runs: Vec<(usize, String, usize, GridTextStyle)> = Vec::new();
     let mut previous_cell_had_extras = false;
     for col in 0..state.cols() {
@@ -316,15 +313,10 @@ pub(super) fn layout_row(
             push_background(&mut paint.selections, col, palette.selection);
         }
 
-        // A wide spacer still participates in backgrounds and hit-testing,
-        // but never contributes a glyph to the shaped text.
         if cell.width == CellWidth::Spacer {
             continue;
         }
 
-        // Alacritty stores emoji variation/modifier codepoints as extras;
-        // its following placeholder space is not an independently painted
-        // character.
         let blank = cell.text.is_empty();
         if blank && previous_cell_had_extras {
             previous_cell_had_extras = false;

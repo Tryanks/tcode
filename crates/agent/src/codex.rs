@@ -1,6 +1,4 @@
-//! Codex provider: a small client for the newline-delimited JSON protocol used
-//! by `codex app-server`.
-
+use crate::JsonValueExt as _;
 use crate::{
     ApprovalPolicy, ApprovalReviewer, ForkPoint, LaterHistory, PermissionSandbox,
     PermissionSummary, RewindFailure, RewindFailureReason, RewindMode, Speed, approval_class,
@@ -10,7 +8,7 @@ use std::io::BufWriter;
 #[cfg(test)]
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin};
 
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
@@ -26,8 +24,8 @@ use crate::{
     OptionDescriptor, OptionSelection, PlanStep, PlanStepStatus, ProviderCommand,
     ProviderCommandKind, ProviderKind, ResumeCursor, SelectOption, SessionCommand, SessionHandle,
     SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput, TurnOptions, TurnStatus,
-    UserInputDelivery, UserInputOption, UserInputQuestion, file_changes_from_unified_diff,
-    permission_control, selection_str,
+    UserInputDelivery, UserInputQuestion, file_changes_from_unified_diff, permission_control,
+    selection_str,
 };
 
 mod items;
@@ -42,14 +40,8 @@ mod model_windows;
 pub(crate) mod plugins;
 pub use developer_instructions::PREVIEW_BROWSER_INSTRUCTIONS;
 
-/// The `additionalContext` key [`SessionOptions::instructions`] ride under.
 const INSTRUCTIONS_CONTEXT_KEY: &str = "tcode";
-
-/// The id of Codex's permission control ([`permission_control`]).
 const PERMISSIONS_OPTION_ID: &str = "permissions";
-
-const ELICITATION_URL_ACK_LABEL: &str = "I've opened the link";
-const ELICITATION_URL_CANCEL_LABEL: &str = "Cancel";
 
 fn permission_params(value: &str, turn: bool) -> Result<Value, String> {
     let (sandbox, policy, reviewer) = match value {
@@ -88,22 +80,18 @@ fn requested_permission(selections: &[OptionSelection]) -> String {
 }
 
 fn effective_permission(result: &Value) -> String {
-    let profile = result
-        .pointer("/activePermissionProfile/id")
-        .and_then(Value::as_str);
-    if let Some(id) = profile.filter(|id| !id.starts_with(':')) {
+    if let Some(id) = result
+        .str_ptr("/activePermissionProfile/id")
+        .filter(|id| !id.starts_with(':'))
+    {
         return format!("profile:{id}");
     }
     let sandbox = result
         .get("sandboxPolicy")
         .or_else(|| result.get("sandbox"))
-        .and_then(|sandbox| sandbox.get("type"))
-        .and_then(Value::as_str);
-    let policy = result.get("approvalPolicy").and_then(Value::as_str);
-    let reviewer = result
-        .get("approvalsReviewer")
-        .and_then(Value::as_str)
-        .unwrap_or("user");
+        .and_then(|sandbox| sandbox.str_at("type"));
+    let policy = result.str_at("approvalPolicy");
+    let reviewer = result.str_at("approvalsReviewer").unwrap_or("user");
     match (sandbox, policy, reviewer) {
         (Some("workspaceWrite"), Some("on-request"), "user") => "ask".into(),
         (Some("workspaceWrite"), Some("on-request"), "auto_review" | "guardian_subagent") => {
@@ -122,10 +110,7 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
     let sandbox = settings
         .get("sandboxPolicy")
         .or_else(|| settings.get("sandbox"))
-        .and_then(|sandbox| sandbox.get("type"))
-        .and_then(Value::as_str);
-    // `v2/SandboxPolicy.ts`, `AskForApproval.ts` and `ApprovalsReviewer.ts`
-    // (codex 0.167.0); the reviewer is `user` when unset.
+        .and_then(|sandbox| sandbox.str_at("type"));
     let sandbox = match sandbox {
         Some("readOnly") => Some(PermissionSandbox::ReadOnly),
         Some("workspaceWrite") => Some(PermissionSandbox::WorkspaceWrite),
@@ -145,21 +130,16 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
         }
         _ => None,
     };
-    let reviewer = match settings.get("approvalsReviewer").and_then(Value::as_str) {
+    let reviewer = match settings.str_at("approvalsReviewer") {
         Some("auto_review" | "guardian_subagent") => Some(ApprovalReviewer::AutoReview),
         Some("user") | None => Some(ApprovalReviewer::User),
         _ => None,
     };
     let profile = settings
-        .pointer("/activePermissionProfile/id")
-        .and_then(Value::as_str)
+        .str_ptr("/activePermissionProfile/id")
         .or_else(|| effective.strip_prefix("profile:"));
     SelectOption {
-        value: effective.into(),
-        label: profile.unwrap_or("Current permissions").into(),
-        description: None,
         unavailable: Some("Inherited permission configuration".into()),
-        speed: None,
         summary: Some(PermissionSummary {
             profile: profile.map(str::to_owned),
             sandbox,
@@ -167,7 +147,7 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
             reviewer,
         }),
         approval: approval_class(ProviderKind::Codex, PERMISSIONS_OPTION_ID, effective),
-        apply: None,
+        ..SelectOption::new(effective, profile.unwrap_or("Current permissions"))
     }
 }
 
@@ -181,11 +161,11 @@ fn permission_descriptor(
         unreachable!()
     };
     for profile in profiles {
-        let Some(id) = profile.get("id").and_then(Value::as_str) else {
+        let Some(id) = profile.str_at("id") else {
             continue;
         };
         if id.starts_with(':') {
-            if profile.get("allowed").and_then(Value::as_bool) == Some(false) {
+            if profile.bool_at("allowed") == Some(false) {
                 for option in options.iter_mut().filter(|option| match id {
                     ":workspace" => matches!(option.value.as_str(), "ask" | "auto_review"),
                     ":read-only" => option.value == "read_only",
@@ -201,20 +181,13 @@ fn permission_descriptor(
         if options.iter().any(|option| option.value == value) {
             continue;
         }
+        let approval = approval_class(ProviderKind::Codex, PERMISSIONS_OPTION_ID, &value);
         options.push(SelectOption {
-            label: id.into(),
-            description: profile
-                .get("description")
-                .and_then(Value::as_str)
-                .filter(|description| !description.is_empty())
-                .map(str::to_owned),
-            unavailable: (profile.get("allowed").and_then(Value::as_bool) == Some(false))
+            description: profile.non_empty_owned("description"),
+            unavailable: (profile.bool_at("allowed") == Some(false))
                 .then(|| "Not allowed by your configuration".into()),
-            speed: None,
-            summary: None,
-            approval: approval_class(ProviderKind::Codex, PERMISSIONS_OPTION_ID, &value),
-            apply: None,
-            value,
+            approval,
+            ..SelectOption::new(value, id)
         });
     }
     if !options.iter().any(|option| option.value == effective) {
@@ -223,7 +196,6 @@ fn permission_descriptor(
     descriptor
 }
 
-/// Starts an app-server process and waits until its thread is ready.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     crate::spawn_session(
         ProviderKind::Codex,
@@ -234,84 +206,200 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     .await
 }
 
-/// Spawn `codex app-server`, page through `model/list` (initial `{}`, then
-/// `{cursor}` until `nextCursor` is empty), read the account's rate limits
-/// when `read_usage`, and tear the process down. Every `codex app-server`
-/// fetches Codex's model catalog over the network as it starts (0.174.0),
-/// whatever it is then asked, so the one started for the models answers for
-/// the usage too.
+const SQLITE_RACE: &str = "failed to initialize sqlite state runtime";
+const SQLITE_RACE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+pub(super) struct RpcClient {
+    child: Option<ProcessTree<Child>>,
+    stdin: Option<BufWriter<ChildStdin>>,
+    lines: Receiver<ChildOutput>,
+    stderr_tail: StderrTail,
+    next_id: i64,
+}
+
+impl RpcClient {
+    async fn start(
+        binary_path: Option<&Path>,
+        launch_env: &LaunchEnv,
+        processes: Option<&crate::SessionProcesses>,
+        retry_sqlite_race: bool,
+    ) -> Result<Self, AgentError> {
+        match Self::start_once(binary_path, launch_env, processes).await {
+            Err(AgentError::Protocol(message))
+                if retry_sqlite_race && message.contains(SQLITE_RACE) =>
+            {
+                log::warn!("codex app-server lost the first-start sqlite race; retrying once");
+                smol::Timer::after(SQLITE_RACE_RETRY_DELAY).await;
+                Self::start_once(binary_path, launch_env, processes).await
+            }
+            started => started,
+        }
+    }
+
+    async fn start_once(
+        binary_path: Option<&Path>,
+        launch_env: &LaunchEnv,
+        processes: Option<&crate::SessionProcesses>,
+    ) -> Result<Self, AgentError> {
+        let (child, stdin, lines, stderr_tail) = spawn_server(binary_path, &[], launch_env)?;
+        let child = match processes {
+            Some(processes) => processes.hold(child),
+            None => child,
+        };
+        let mut client = Self {
+            child: Some(child),
+            stdin: Some(stdin),
+            lines,
+            stderr_tail,
+            next_id: 2,
+        };
+        let stdin = client.stdin.as_mut().expect("the server has not stopped");
+        match initialize(stdin, &client.lines).await {
+            Ok(()) => Ok(client),
+            Err(error) => client.close(Err(error)).await,
+        }
+    }
+
+    pub(super) async fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, AgentError> {
+        self.requests(vec![(method, params)])
+            .await?
+            .pop()
+            .expect("one reply per request")
+    }
+
+    pub(super) async fn requests(
+        &mut self,
+        batch: Vec<(&str, Value)>,
+    ) -> Result<Vec<Result<Value, AgentError>>, AgentError> {
+        let first = self.next_id;
+        let stdin = self.stdin.as_mut().expect("the server has not stopped");
+        for (method, params) in &batch {
+            send_json(
+                stdin,
+                &json!({ "id": self.next_id, "method": method, "params": params }),
+            )?;
+            self.next_id += 1;
+        }
+        let mut replies: Vec<Option<Result<Value, AgentError>>> =
+            batch.iter().map(|_| None).collect();
+        let mut pending = replies.len();
+        while pending > 0 {
+            let line = match self.lines.recv().await {
+                Ok(ChildOutput::Line(line)) => line,
+                Ok(ChildOutput::Eof) | Err(_) => {
+                    return Err(AgentError::Protocol(EXITED_BEFORE_ANSWERING.into()));
+                }
+                Ok(ChildOutput::Error(error)) => return Err(AgentError::Protocol(error)),
+            };
+            let value: Value = serde_json::from_str(&line).map_err(|error| {
+                AgentError::Protocol(format!("invalid JSON from codex: {error}: {line}"))
+            })?;
+            if value.get("method").is_some() {
+                continue;
+            }
+            let Some(slot) = value
+                .i64_at("id")
+                .and_then(|id| usize::try_from(id - first).ok())
+                .and_then(|index| replies.get_mut(index))
+                .filter(|slot| slot.is_none())
+            else {
+                continue;
+            };
+            *slot = Some(match value.get("error") {
+                Some(error) => Err(AgentError::Provider(describe_rpc_error(error))),
+                None => value.get("result").cloned().ok_or_else(|| {
+                    AgentError::Protocol(format!("response omitted result: {line}"))
+                }),
+            });
+            pending -= 1;
+        }
+        Ok(replies.into_iter().flatten().collect())
+    }
+
+    async fn close<T>(mut self, result: Result<T, AgentError>) -> Result<T, AgentError> {
+        match (self.child.take(), self.stdin.take(), result) {
+            (Some(child), Some(stdin), Err(error)) => {
+                let (mut child, exit) = exit_status_once_gone(child, &error).await;
+                stop_child(&mut child, stdin);
+                Err(enrich_startup_error(error, exit, &mut self.stderr_tail))
+            }
+            (Some(mut child), Some(stdin), other) => {
+                stop_child(&mut child, stdin);
+                other
+            }
+            (_, _, other) => other,
+        }
+    }
+}
+
+impl Drop for RpcClient {
+    fn drop(&mut self) {
+        if let (Some(mut child), Some(stdin)) = (self.child.take(), self.stdin.take()) {
+            stop_child(&mut child, stdin);
+        }
+    }
+}
+
+pub(super) async fn with_rpc<T>(
+    binary_path: Option<&Path>,
+    launch_env: &LaunchEnv,
+    processes: Option<&crate::SessionProcesses>,
+    retry_sqlite_race: bool,
+    work: impl AsyncFnOnce(&mut RpcClient) -> Result<T, AgentError>,
+) -> Result<T, AgentError> {
+    let mut client =
+        RpcClient::start(binary_path, launch_env, processes, retry_sqlite_race).await?;
+    let result = work(&mut client).await;
+    client.close(result).await
+}
+
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
     read_usage: bool,
     processes: &crate::SessionProcesses,
 ) -> Result<(Vec<ModelSpec>, Option<Result<Value, AgentError>>), AgentError> {
-    let (child, mut stdin, lines, mut stderr_tail) =
-        spawn_server(binary_path.as_deref(), &[], &launch_env)?;
-    let child = processes.hold(child);
-    let result = async {
-        initialize(&mut stdin, &lines).await?;
-        let mut next_id = 2;
-        let entries =
-            list_models_raw(&mut stdin, &lines, &mut next_id, false, &mut Vec::new()).await?;
-        let usage = match read_usage {
-            true => Some(request_rate_limits(&mut stdin, &lines, next_id).await),
-            false => None,
-        };
-        Ok((map_models(&entries, &launch_env), usage))
-    }
-    .await;
-    finish_one_shot(child, stdin, &mut stderr_tail, result).await
+    with_rpc(
+        binary_path.as_deref(),
+        &launch_env,
+        Some(processes),
+        false,
+        async |client| {
+            let stdin = client.stdin.as_mut().expect("the server has not stopped");
+            let entries = list_models_raw(
+                stdin,
+                &client.lines,
+                &mut client.next_id,
+                false,
+                &mut Vec::new(),
+            )
+            .await?;
+            let usage = match read_usage {
+                true => Some(client.request("account/rateLimits/read", json!({})).await),
+                false => None,
+            };
+            Ok((map_models(&entries, &launch_env), usage))
+        },
+    )
+    .await
 }
 
-/// Read the account-wide rate limits from `codex app-server` and tear the
-/// process down after the single request completes.
 pub async fn read_rate_limits(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
 ) -> Result<Value, AgentError> {
-    let (child, mut stdin, lines, mut stderr_tail) =
-        spawn_server(binary_path.as_deref(), &[], &launch_env)?;
-    let result = async {
-        initialize(&mut stdin, &lines).await?;
-        request_rate_limits(&mut stdin, &lines, 2).await
-    }
-    .await;
-    finish_one_shot(child, stdin, &mut stderr_tail, result).await
-}
-
-async fn request_rate_limits(
-    stdin: &mut BufWriter<ChildStdin>,
-    lines: &Receiver<ChildOutput>,
-    id: i64,
-) -> Result<Value, AgentError> {
-    send_json(
-        stdin,
-        &json!({ "id": id, "method": "account/rateLimits/read", "params": {} }),
-    )?;
-    wait_for_response(lines, id).await
-}
-
-/// Stop a server started for one request, and fold its death into the
-/// request's error.
-async fn finish_one_shot<T>(
-    child: ProcessTree<Child>,
-    stdin: BufWriter<ChildStdin>,
-    stderr_tail: &mut StderrTail,
-    result: Result<T, AgentError>,
-) -> Result<T, AgentError> {
-    match result {
-        Ok(value) => {
-            let mut child = child;
-            stop_child(&mut child, stdin);
-            Ok(value)
-        }
-        Err(err) => {
-            let (mut child, status) = exit_status_once_gone(child, &err).await;
-            stop_child(&mut child, stdin);
-            Err(enrich_startup_error(err, status, stderr_tail))
-        }
-    }
+    with_rpc(
+        binary_path.as_deref(),
+        &launch_env,
+        None,
+        false,
+        async |client| client.request("account/rateLimits/read", json!({})).await,
+    )
+    .await
 }
 
 async fn initialize(
@@ -333,13 +421,8 @@ async fn initialize(
     send_json(stdin, &json!({ "method": "initialized" }))
 }
 
-/// Codex's home: `CODEX_HOME` as the CLI launched with `launch_env` sees it,
-/// else `~/.codex`.
-// What a new account copies of another's home: never `auth.json`, the
-// sessions or the history, which belong to the account they were made in.
 const INHERITED_CONFIG: [&str; 4] = ["config.toml", "AGENTS.md", "prompts", "skills"];
 
-/// Copy the user's configuration from one `CODEX_HOME` into another. Blocking.
 pub fn inherit_config(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut ancestors = std::collections::HashSet::new();
     INHERITED_CONFIG.iter().try_for_each(|name| {
@@ -348,17 +431,9 @@ pub fn inherit_config(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
-    launch_env
-        .child_path(ProviderKind::Codex, "CODEX_HOME")
-        .or_else(|| {
-            launch_env
-                .child_home(ProviderKind::Codex)
-                .map(|home| home.join(".codex"))
-        })
+    launch_env.config_dir(ProviderKind::Codex, "CODEX_HOME", ".codex")
 }
 
-/// The `model/list` entries the picker shows, each with the context windows
-/// Codex caches under the home `launch_env` gives it.
 fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
     let windows = home_dir(launch_env)
         .map(|home| model_windows::read(&home))
@@ -366,45 +441,38 @@ fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
     entries
         .iter()
         .filter_map(|model| {
-            let slug = model.get("model").and_then(Value::as_str);
+            let slug = model.str_at("model");
             map_model(model, slug.and_then(|slug| windows.get(slug)))
         })
         .collect()
 }
 
-/// Every `model/list` entry, page after page (initial `{}`, then `{cursor}`
-/// until `nextCursor` is empty); `include_hidden` adds the models hidden from
-/// the picker.
-async fn list_models_raw(
+async fn paginate_data(
     stdin: &mut BufWriter<ChildStdin>,
     lines: &Receiver<ChildOutput>,
     next_id: &mut i64,
-    include_hidden: bool,
+    method: &str,
+    mut base_params: Value,
     said: &mut Vec<String>,
 ) -> Result<Vec<Value>, AgentError> {
     let mut entries = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let mut params = match &cursor {
-            Some(cursor) => json!({ "cursor": cursor }),
-            None => json!({}),
-        };
-        if include_hidden {
-            params["includeHidden"] = json!(true);
+        if let Some(cursor) = &cursor {
+            base_params["cursor"] = json!(cursor);
         }
         let id = *next_id;
         *next_id += 1;
         send_json(
             stdin,
-            &json!({ "id": id, "method": "model/list", "params": params }),
+            &json!({ "id": id, "method": method, "params": base_params }),
         )?;
         let response = wait_for_answer(lines, id, said).await?;
-        if let Some(data) = response.get("data").and_then(Value::as_array) {
+        if let Some(data) = response.array_at("data") {
             entries.extend(data.iter().cloned());
         }
         cursor = response
-            .get("nextCursor")
-            .and_then(Value::as_str)
+            .str_at("nextCursor")
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         if cursor.is_none() {
@@ -413,108 +481,72 @@ async fn list_models_raw(
     }
 }
 
-/// Map one `model/list` entry to a [`ModelSpec`]; `None` for hidden models.
+async fn list_models_raw(
+    stdin: &mut BufWriter<ChildStdin>,
+    lines: &Receiver<ChildOutput>,
+    next_id: &mut i64,
+    include_hidden: bool,
+    said: &mut Vec<String>,
+) -> Result<Vec<Value>, AgentError> {
+    let params = if include_hidden {
+        json!({ "includeHidden": true })
+    } else {
+        json!({})
+    };
+    paginate_data(stdin, lines, next_id, "model/list", params, said).await
+}
+
 fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Option<ModelSpec> {
-    if model
-        .get("hidden")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if model.flag("hidden") {
         return None;
     }
-    let id = model.get("model").and_then(Value::as_str)?.to_owned();
-    let display_name = codex_display_name(
-        model
-            .get("displayName")
-            .and_then(Value::as_str)
-            .unwrap_or(&id),
-    );
-    let is_default = model
-        .get("isDefault")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let id = model.str_at("model")?.to_owned();
+    let display_name = codex_display_name(model.str_at("displayName").unwrap_or(&id));
+    let is_default = model.flag("isDefault");
 
     let mut options = Vec::new();
 
-    if let Some(efforts) = model
-        .get("supportedReasoningEfforts")
-        .and_then(Value::as_array)
-    {
+    if let Some(efforts) = model.array_at("supportedReasoningEfforts") {
         let select_options: Vec<SelectOption> = efforts
             .iter()
             .filter_map(|entry| {
-                let value = entry
-                    .get("reasoningEffort")
-                    .and_then(Value::as_str)?
-                    .to_owned();
+                let value = entry.str_at("reasoningEffort")?.to_owned();
                 let label = reasoning_effort_label(&value);
                 let description = entry
-                    .get("description")
-                    .and_then(Value::as_str)
+                    .str_at("description")
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 Some(SelectOption {
-                    unavailable: None,
-                    value,
-                    label,
                     description,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
+                    ..SelectOption::new(value, label)
                 })
             })
             .collect();
         if !select_options.is_empty() {
-            let default_value = model
-                .get("defaultReasoningEffort")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            options.push(OptionDescriptor::Select {
-                role: crate::OptionRole::Effort,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                id: crate::EFFORT_OPTION_ID.into(),
-                label: "Reasoning".into(),
-                options: select_options,
-                default_value,
-                minimum: None,
-            });
+            let default_value = model.str_at("defaultReasoningEffort").map(str::to_owned);
+            options.push(
+                OptionDescriptor::select(crate::EFFORT_OPTION_ID, "Reasoning", select_options)
+                    .with_role(crate::OptionRole::Effort)
+                    .with_default(default_value),
+            );
         }
     }
 
     let tiers = service_tiers(model);
     if !tiers.is_empty() {
         let default_value = model
-            .get("defaultServiceTier")
-            .and_then(Value::as_str)
+            .str_at("defaultServiceTier")
             .filter(|d| tiers.iter().any(|t| t.value == *d))
             .map(str::to_owned)
             .unwrap_or_else(|| "default".into());
         let mut select_options = Vec::with_capacity(tiers.len() + 1);
-        select_options.push(SelectOption {
-            unavailable: None,
-            value: "default".into(),
-            label: "Standard".into(),
-            description: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
-        });
+        select_options.push(SelectOption::new("default", "Standard"));
         select_options.extend(tiers);
-        options.push(OptionDescriptor::Select {
-            role: crate::OptionRole::Speed,
-            apply: Default::default(),
-            recommended: None,
-            permissive: None,
-            id: "serviceTier".into(),
-            label: "Service Tier".into(),
-            options: select_options,
-            default_value: Some(default_value),
-            minimum: None,
-        });
+        options.push(
+            OptionDescriptor::select("serviceTier", "Service Tier", select_options)
+                .with_role(crate::OptionRole::Speed)
+                .with_default(Some(default_value)),
+        );
     }
     options.push(context_window_descriptor(windows));
 
@@ -526,22 +558,10 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
     })
 }
 
-/// The `contextWindow` selector: the native window (default) and the largest
-/// one Codex accepts for `model_context_window`. Without cached windows the
-/// selector has no presets and the custom size stands alone.
 fn context_window_descriptor(windows: Option<&model_windows::ModelWindows>) -> OptionDescriptor {
     let preset = |tokens: u64| {
         let label = crate::context_window::format(tokens);
-        SelectOption {
-            value: label.to_ascii_lowercase(),
-            label,
-            description: None,
-            unavailable: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
-        }
+        SelectOption::new(label.to_ascii_lowercase(), label)
     };
     let (options, default_value) = match windows {
         Some(windows) => {
@@ -554,46 +574,28 @@ fn context_window_descriptor(windows: Option<&model_windows::ModelWindows>) -> O
         }
         None => (Vec::new(), None),
     };
-    OptionDescriptor::Select {
-        role: crate::OptionRole::ContextWindow,
-        apply: Default::default(),
-        recommended: None,
-        permissive: None,
-        id: crate::context_window::OPTION_ID.into(),
-        label: "Context Window".into(),
-        options,
-        default_value,
-        minimum: None,
-    }
+    OptionDescriptor::select(crate::context_window::OPTION_ID, "Context Window", options)
+        .with_role(crate::OptionRole::ContextWindow)
+        .with_default(default_value)
 }
 
 fn service_tiers(model: &Value) -> Vec<SelectOption> {
-    if let Some(tiers) = model.get("serviceTiers").and_then(Value::as_array)
+    if let Some(tiers) = model.array_at("serviceTiers")
         && !tiers.is_empty()
     {
         return tiers
             .iter()
             .filter_map(|tier| {
-                let value = tier.get("id").and_then(Value::as_str)?.to_owned();
-                let label = tier
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&value)
-                    .to_owned();
+                let value = tier.str_at("id")?.to_owned();
+                let label = tier.str_at("name").unwrap_or(&value).to_owned();
                 let description = tier
-                    .get("description")
-                    .and_then(Value::as_str)
+                    .str_at("description")
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 Some(SelectOption {
-                    unavailable: None,
                     speed: tier_speed(&value, &label),
-                    value,
-                    label,
                     description,
-                    summary: None,
-                    approval: None,
-                    apply: None,
+                    ..SelectOption::new(value, label)
                 })
             })
             .collect();
@@ -601,9 +603,6 @@ fn service_tiers(model: &Value) -> Vec<SelectOption> {
     Vec::new()
 }
 
-/// Which service tiers are Codex's fast mode, as ChatGPT.app (26.1103) tells
-/// them: the `priority` or `fast` id or a tier named Fast, and the
-/// `ultrafast` id or a tier named Ultrafast.
 fn tier_speed(id: &str, name: &str) -> Option<Speed> {
     let name = name.trim().to_ascii_lowercase();
     if matches!(id, "priority" | "fast") || name == "fast" {
@@ -615,8 +614,6 @@ fn tier_speed(id: &str, name: &str) -> Option<Speed> {
     }
 }
 
-/// Format model ids for display: `gpt…` → `GPT…`, capitalizing the letter
-/// after each hyphen.
 fn codex_display_name(raw: &str) -> String {
     let base = if raw.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("gpt")) {
         format!("GPT{}", &raw[3..])
@@ -651,17 +648,13 @@ fn reasoning_effort_label(effort: &str) -> String {
     .to_owned()
 }
 
-/// Selected reasoning effort (option id `reasoningEffort`).
 fn codex_effort(selections: &[OptionSelection]) -> Option<String> {
     selection_str(selections, crate::EFFORT_OPTION_ID)
 }
 
-/// What `model/list` says of each model's reasoning effort (`v2/Model.ts`).
 #[derive(Default)]
 struct ModelEfforts {
-    /// Slug → its supported efforts and its default one.
     models: HashMap<String, (Vec<String>, String)>,
-    /// The slug the list marks `isDefault`.
     default_model: Option<String>,
 }
 
@@ -670,20 +663,19 @@ impl ModelEfforts {
         let mut efforts = Self::default();
         for entry in entries {
             let (Some(slug), Some(default)) = (
-                entry.get("model").and_then(Value::as_str),
-                entry.get("defaultReasoningEffort").and_then(Value::as_str),
+                entry.str_at("model"),
+                entry.str_at("defaultReasoningEffort"),
             ) else {
                 continue;
             };
             let supported = entry
-                .get("supportedReasoningEfforts")
-                .and_then(Value::as_array)
+                .array_at("supportedReasoningEfforts")
                 .into_iter()
                 .flatten()
-                .filter_map(|option| option.get("reasoningEffort").and_then(Value::as_str))
+                .filter_map(|option| option.str_at("reasoningEffort"))
                 .map(str::to_owned)
                 .collect();
-            if entry.get("isDefault").and_then(Value::as_bool) == Some(true) {
+            if entry.flag("isDefault") {
                 efforts.default_model = Some(slug.to_owned());
             }
             efforts
@@ -693,10 +685,6 @@ impl ModelEfforts {
         efforts
     }
 
-    /// The effort a turn of `model` runs at, in ChatGPT.app's order: the one
-    /// chosen or configured when the model supports it, else the model's
-    /// default; for a model the list does not have, the chosen or configured
-    /// one, else the default model's default, and only then `medium`.
     fn resolve(&self, model: &str, chosen: Option<&str>) -> String {
         match self.models.get(model) {
             Some((supported, default)) => chosen
@@ -714,37 +702,25 @@ impl ModelEfforts {
     }
 }
 
-/// Selected service tier (option id `serviceTier`).
 fn codex_service_tier(selections: &[OptionSelection]) -> Option<String> {
     selection_str(selections, "serviceTier")
 }
 
-/// Per-thread `config` overrides for `thread/start`, `thread/resume` and
-/// `thread/fork`: nothing is written to the user's `config.toml`. A selected
-/// context window becomes `model_context_window`, which Codex clamps to the
-/// model's largest window and compacts against.
 fn thread_config(selections: &[OptionSelection]) -> Option<Value> {
     let window = crate::context_window::selected(&[], selections)?;
     Some(json!({ "model_context_window": window }))
 }
 
-/// How soon after a turn ends the list is read, so a command ending with it
-/// is not listed.
 const BACKGROUND_TERMINAL_TURN_END_READ: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// How often a thread with a running background terminal reads the list again.
 const BACKGROUND_TERMINAL_READ_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 enum PendingRequest {
-    /// `thread/revert` for [`SessionCommand::Rewind`]; the checkpoint is the
-    /// native id of the turn reverted with everything after it.
     Revert {
         checkpoint_id: String,
     },
     TurnStart {
         permission: String,
         settings: Option<Value>,
-        /// The `cwd` the request carried.
         moved_to: Option<PathBuf>,
     },
     Interrupt,
@@ -761,17 +737,10 @@ enum PendingRequest {
     },
     InjectItems,
     Compact,
-    /// `thread/goal/set` or `thread/goal/clear`; the result arrives again as
-    /// `thread/goal/updated` / `thread/goal/cleared`.
     GoalChange,
-    /// `thread/goal/get` at startup: the snapshot a resumed thread pushes may
-    /// arrive while startup still waits for its own responses.
     GoalSnapshot,
-    /// [`SessionCommand::ReadAccountUsage`]: the result goes to its asker.
     AccountUsage(Sender<Result<Value, String>>),
     BackgroundTerminalList,
-    /// `thread/backgroundTerminals/terminate` or `clean`; either way the list
-    /// is read again.
     BackgroundTerminalStop {
         method: &'static str,
     },
@@ -782,34 +751,13 @@ struct PendingApproval {
     replies: HashMap<String, Value>,
     cancel_reply: Value,
     cancel_interrupt: Option<Value>,
-    /// The command or file change the approval would let run.
     item_id: Option<String>,
 }
 
 struct PendingElicitation {
     rpc_id: Value,
     questions: Vec<UserInputQuestion>,
-    fields: Vec<ElicitField>,
-}
-
-struct ElicitField {
-    key: String,
-    kind: ElicitFieldKind,
-    /// Listed in the schema's `required`.
-    required: bool,
-    /// Display label → wire value for titled enums.
-    values: HashMap<String, String>,
-}
-
-#[derive(Clone, Copy)]
-enum ElicitFieldKind {
-    Text,
-    Number,
-    Integer,
-    Boolean,
-    Enum,
-    MultiEnum,
-    UrlAck,
+    fields: Vec<crate::elicitation::FormField>,
 }
 
 struct Actor {
@@ -821,19 +769,12 @@ struct Actor {
     events: Sender<AgentEvent>,
     thread_id: String,
     cwd: PathBuf,
-    /// The model turns run on, for `collaborationMode.settings.model`.
     model: String,
-    /// The model a session without a chosen one runs on.
     default_model: String,
-    /// Session reasoning effort (`reasoningEffort` selection), if any.
     effort: Option<String>,
-    /// The effort Codex's configuration sets, if any: the thread's
-    /// `reasoningEffort` as `thread/start`, `resume` or `fork` reported it.
     config_effort: Option<String>,
     model_efforts: ModelEfforts,
-    /// Session service tier (`serviceTier` selection), if any.
     service_tier: Option<String>,
-    /// What the thread started with that only a new thread changes.
     thread_config: Option<Value>,
     requested_permission: String,
     effective_permission: String,
@@ -842,58 +783,28 @@ struct Actor {
     pending_requests: HashMap<i64, PendingRequest>,
     approvals: HashMap<String, PendingApproval>,
     guardian_denials: HashMap<String, Value>,
-    /// Pending `item/tool/requestUserInput` requests: canonical request_id → the
-    /// server-to-client JSON-RPC id we must reply to.
     user_inputs: HashMap<String, Value>,
-    /// Pending `mcpServer/elicitation/request`s: canonical request_id → the
-    /// JSON-RPC id and field typing needed to rebuild a typed response.
     elicitations: HashMap<String, PendingElicitation>,
-    /// Open `request_user_input_async` questions of the running turn, under
-    /// the request id of the latest asking message. The model keeps working;
-    /// answers go back as a `turn/steer` carrying Codex's reply envelope, and
-    /// the turn's end discards whatever is still unanswered.
     async_questions: Option<(String, Vec<UserInputQuestion>)>,
     items: HashMap<String, ThreadItem>,
     subagents: HashMap<String, CodexSubagent>,
-    /// Subagents a completed turn left running, reported as backgrounded.
     backgrounded_subagents: HashSet<String>,
     background_terminals: Vec<crate::BackgroundTask>,
-    /// The commands whose background terminals the user stopped.
     stopped_commands: HashSet<String>,
-    /// What was written to each running command's stdin since its last
-    /// finished line ([`typed_lines`]).
     terminal_input: HashMap<String, String>,
-    /// When to read the list again, while any terminal runs.
     background_terminal_read: Option<std::time::Instant>,
-    /// Stable parent capsule for each provider-native child thread. Codex 0.150
-    /// gives completion activities a fresh item id, so the activity id cannot
-    /// be the lifecycle identity after spawn.
     subagent_parent_by_thread: HashMap<String, String>,
-    /// An activity item may come with both `item/started` and `item/completed`;
-    /// its provider identity keeps it to one canonical transition.
     seen_subagent_activities: HashSet<String>,
     usage_by_turn: HashMap<String, TokenUsage>,
     active_turn: Option<String>,
     retry: Option<crate::TurnRetry>,
     last_turn_options: Option<TurnOptions>,
     interrupted: bool,
-    /// Steers the server acknowledged but has not yet consumed, as
-    /// `(request_id, text)`. `turn/steer` only enqueues the input; the turn
-    /// loop drains it before its next model request and echoes it back as a
-    /// `userMessage` item, which is the real acceptance signal.
     pending_steers: Vec<(String, String)>,
-    /// The directory [`SessionCommand::MoveTo`] named, sent as `turn/start.cwd`
-    /// until Codex takes a turn there: the thread runs there from then on.
     moved_to: Option<PathBuf>,
-    /// [`SessionOptions::instructions`], sent as `turn/start.additionalContext`.
     instructions: Option<String>,
-    /// A retry's `turn/start` with empty input is on its way: the turn it
-    /// starts has no prompt to rewind to.
     continuing: bool,
-    /// Turns that continue a failed one rather than answer a prompt.
     continuations: HashSet<String>,
-    /// The `summary` of each `configWarning`. Codex says each again to the
-    /// thread as a `warning` with the same text (0.169.0), shown once.
     config_warnings: HashSet<String>,
 }
 
@@ -1020,8 +931,6 @@ async fn run_actor(
     actor
         .emit_model_settings(&model, effort.as_deref(), reported_tier.as_deref())
         .await;
-    // Replace the composer's cached `/` + `$` menu data even when discovery is
-    // empty, so removed prompts/skills do not linger from a prior session.
     actor
         .events
         .emit(AgentEvent::ProviderCommands {
@@ -1128,9 +1037,7 @@ impl SessionActor for Actor {
                 }
                 let Some(turn_id) = self.active_turn.clone() else {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: "cannot interrupt: no active Codex turn".into(),
-                        })
+                        .warn("cannot interrupt: no active Codex turn")
                         .await;
                     return Ok(());
                 };
@@ -1166,10 +1073,9 @@ impl SessionActor for Actor {
                                     decision,
                                 })
                                 .await;
-                            if let (Some(thread_id), Some(turn_id)) = (
-                                params.get("threadId").and_then(Value::as_str),
-                                params.pointer("/event/turn_id").and_then(Value::as_str),
-                            ) {
+                            if let (Some(thread_id), Some(turn_id)) =
+                                (params.str_at("threadId"), params.str_ptr("/event/turn_id"))
+                            {
                                 self.request(
                                     "turn/interrupt",
                                     json!({"threadId":thread_id,"turnId":turn_id}),
@@ -1183,9 +1089,7 @@ impl SessionActor for Actor {
                 }
                 let Some(pending) = self.approvals.get(&request_id) else {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: format!("unknown Codex approval request id: {request_id}"),
-                        })
+                        .warn(format!("unknown Codex approval request id: {request_id}"))
                         .await;
                     return Ok(());
                 };
@@ -1229,12 +1133,12 @@ impl SessionActor for Actor {
                 answers,
             } => {
                 if let Some(json_rpc_id) = self.user_inputs.remove(&request_id) {
-                    // Native result shape: `{answers: {<qid>: {answers: [<strings>]}}}`
-                    // — a single string is wrapped into a 1-element array.
                     let mut wire_answers = serde_json::Map::new();
                     for (qid, value) in &answers {
-                        wire_answers
-                            .insert(qid.clone(), json!({ "answers": strings(Some(value)) }));
+                        wire_answers.insert(
+                            qid.clone(),
+                            json!({ "answers": crate::tool_output::value_strings(Some(value)) }),
+                        );
                     }
                     send_json(
                         &mut self.stdin,
@@ -1242,43 +1146,40 @@ impl SessionActor for Actor {
                     )
                     .map_err(|e| e.to_string())?;
                 } else if let Some(pending) = self.elicitations.get_mut(&request_id) {
-                    let result = match elicitation_result(&pending.fields, &answers) {
-                        Ok(result) => result,
-                        Err(unusable) => {
-                            // Nothing is sent until the answers fit the schema: a decline
-                            // would tell the server the user refused.
-                            for question in &mut pending.questions {
-                                question.prefill = answers
-                                    .get(&question.id)
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned);
-                            }
-                            let headers: Vec<&str> = pending
-                                .questions
-                                .iter()
-                                .filter(|question| unusable.contains(&question.id))
-                                .map(|question| question.header.as_str())
-                                .collect();
-                            let questions = pending.questions.clone();
-                            self.events
-                                .emit(AgentEvent::Warning {
-                                    message: format!(
+                    let result =
+                        match crate::elicitation::encode_codex_result(&pending.fields, &answers) {
+                            Ok(result) => result,
+                            Err(unusable) => {
+                                for question in &mut pending.questions {
+                                    question.prefill = answers
+                                        .get(&question.id)
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned);
+                                }
+                                let headers: Vec<&str> = pending
+                                    .questions
+                                    .iter()
+                                    .filter(|question| unusable.contains(&question.id))
+                                    .map(|question| question.header.as_str())
+                                    .collect();
+                                let questions = pending.questions.clone();
+                                self.events
+                                    .warn(format!(
                                         "Check these answers and try again: {}",
                                         headers.join(", ")
-                                    ),
-                                })
-                                .await;
-                            self.events
-                                .emit(AgentEvent::UserInputRequested {
-                                    request_id,
-                                    parent_item_id: None,
-                                    questions,
-                                    delivery: UserInputDelivery::Blocking,
-                                })
-                                .await;
-                            return Ok(());
-                        }
-                    };
+                                    ))
+                                    .await;
+                                self.events
+                                    .emit(AgentEvent::UserInputRequested {
+                                        request_id,
+                                        parent_item_id: None,
+                                        questions,
+                                        delivery: UserInputDelivery::Blocking,
+                                    })
+                                    .await;
+                                return Ok(());
+                            }
+                        };
                     let rpc_id = pending.rpc_id.clone();
                     self.elicitations.remove(&request_id);
                     send_json(&mut self.stdin, &json!({ "id": rpc_id, "result": result }))
@@ -1293,9 +1194,7 @@ impl SessionActor for Actor {
                         .await?;
                 } else {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: format!("unknown Codex user-input request id: {request_id}"),
-                        })
+                        .warn(format!("unknown Codex user-input request id: {request_id}"))
                         .await;
                     return Ok(());
                 }
@@ -1307,9 +1206,6 @@ impl SessionActor for Actor {
                     .await;
                 Ok(())
             }
-            // `turn/start` carries the model and effort on every turn, and the
-            // service tier "for this turn and subsequent turns" (0.167.0); the
-            // context window is thread config, set only when the thread starts.
             SessionCommand::ApplySettings {
                 model,
                 option_selections,
@@ -1366,16 +1262,6 @@ impl SessionActor for Actor {
                 text,
                 attachments,
             } => {
-                // Native same-turn steering: `turn/steer` injects the message
-                // into the ALREADY-RUNNING turn (the model picks it up at its
-                // next input checkpoint) and resolves with the *same* turnId —
-                // no new turn is started, so there is no extra `turn/started`
-                // and our turn accounting stays intact.
-                //
-                // `expectedTurnId` is a required precondition: the app-server
-                // rejects the request when it does not match the active turn,
-                // which is exactly the race we want to lose loudly rather than
-                // silently start a second turn.
                 let Some(turn_id) = self.active_turn.clone() else {
                     self.events
                         .emit(AgentEvent::SteerRejected { request_id })
@@ -1400,8 +1286,6 @@ impl SessionActor for Actor {
                 checkpoint_id,
                 mode: RewindMode::Conversation,
             } => {
-                // The server shuts the thread's runtime down first, which
-                // interrupts a running turn, and reloads it under the same id.
                 let params = json!({
                     "threadId": self.thread_id,
                     "beforeTurnId": checkpoint_id,
@@ -1422,7 +1306,6 @@ impl SessionActor for Actor {
                 }
                 Ok(())
             }
-            // Progress arrives as the `contextCompaction` item, mid-turn or on its own.
             SessionCommand::Compact => self.request(
                 "thread/compact/start",
                 json!({ "threadId": self.thread_id }),
@@ -1484,7 +1367,6 @@ impl SessionActor for Actor {
         self.background_terminal_read
     }
 
-    /// The actor loop calls this once [`Self::wake_at`] has come.
     async fn wake(&mut self) -> Result<(), String> {
         if self.background_terminal_read.take().is_some() {
             return self.read_background_terminals();
@@ -1509,9 +1391,6 @@ fn mcp_args(registrations: &[crate::McpRegistration]) -> Vec<String> {
         .collect()
 }
 
-/// Append the child's exit status and captured stderr to a process-death
-/// message, so the error shows the provider's own words instead of a bare
-/// "exited".
 fn describe_child_failure(
     base: String,
     status: Option<std::process::ExitStatus>,
@@ -1524,10 +1403,6 @@ fn describe_child_failure(
     stderr_tail.append_to(message, "\nstderr:\n")
 }
 
-/// Fold the child's death into a startup error. Protocol errors and I/O
-/// errors (an EPIPE means the child died mid-handshake) both make the process
-/// itself the story; Spawn/Provider errors already carry their own
-/// explanation and pass through untouched.
 fn enrich_startup_error(
     err: AgentError,
     status: Option<std::process::ExitStatus>,
@@ -1558,44 +1433,27 @@ fn spawn_server(
     extra_args: &[String],
     launch_env: &LaunchEnv,
 ) -> Result<Spawned, AgentError> {
-    // Absolute path: bare names break once a child sets its own cwd.
     let binary = crate::resolve_binary(binary_path, "codex")?;
     let mut cmd = crate::process::harness_command(&binary);
-    cmd.arg("app-server")
-        .args(extra_args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // Per-provider environment (Settings → Harnesses): custom variables and the
-    // `CODEX_HOME` override (the account-scoped "shadow home", when set).
-    for (key, value) in launch_env.pairs(ProviderKind::Codex) {
-        cmd.env(key, value);
+    cmd.arg("app-server").args(extra_args);
+    if let Some(home) = &launch_env.home
+        && let Err(err) = std::fs::create_dir_all(home)
+    {
+        log::warn!("could not create CODEX_HOME {}: {err}", home.display());
     }
-    if let Some(home) = &launch_env.home {
-        // Codex refuses to start against a CODEX_HOME that does not exist.
-        if let Err(err) = std::fs::create_dir_all(home) {
-            log::warn!("could not create CODEX_HOME {}: {err}", home.display());
-        }
-    }
-    crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-    let mut child = ProcessTree::new(
-        cmd.spawn()
-            .map_err(|err| AgentError::Spawn(err.to_string()))?,
-    );
-    let stdin = BufWriter::new(
-        child
-            .stdin
-            .take()
-            .ok_or_else(|| AgentError::Spawn("missing child stdin".into()))?,
-    );
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Spawn("missing child stdout".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| AgentError::Spawn("missing child stderr".into()))?;
+    let crate::process::PipedChild {
+        child,
+        stdin,
+        stdout,
+        stderr,
+    } = crate::process::spawn_piped_sync(
+        &mut cmd,
+        ProviderKind::Codex,
+        launch_env,
+        &binary,
+        "codex",
+        None,
+    )?;
     let (rx, reader) = spawn_line_reader(
         stdout,
         "codex-app-server-stdout",
@@ -1607,30 +1465,23 @@ fn spawn_server(
     stderr_tail
         .spawn(stderr, "codex-app-server-stderr", "codex app-server")
         .map_err(|err| AgentError::Spawn(err.to_string()))?;
-    Ok((child, stdin, rx, stderr_tail))
+    Ok((child, BufWriter::new(stdin), rx, stderr_tail))
 }
 
 struct OpenedThread {
     thread_id: String,
-    /// Why `thread/revert` refuses this thread, when it does: only paginated
-    /// threads that are written to disk can be reverted.
     unrevertable: Option<RewindFailureReason>,
     model: String,
     default_model: String,
     config_effort: Option<String>,
-    /// `serviceTier` as the answer gave it: the tier in effect, `None` for none.
     service_tier: Option<String>,
     model_efforts: ModelEfforts,
-    /// The models `model/list` offers the picker; `None` when it failed.
     models: Option<Vec<ModelSpec>>,
     next_id: i64,
     provider_commands: Vec<ProviderCommand>,
     permission_descriptor: OptionDescriptor,
     effective_permission: String,
     warnings: Vec<String>,
-    /// What Codex wrote while the thread opened besides the answers awaited:
-    /// the configuration's warnings and deprecations, the thread's own
-    /// notifications. The actor reads them first.
     said: Vec<String>,
 }
 
@@ -1683,34 +1534,22 @@ async fn initialize_and_open_thread(
     let mut said = Vec::new();
     let result = wait_for_answer(lines, 2, &mut said).await?;
     let thread_id = result
-        .pointer("/thread/id")
-        .and_then(Value::as_str)
+        .str_ptr("/thread/id")
         .ok_or_else(|| {
             AgentError::Protocol(format!("{method} response omitted thread.id: {result}"))
         })?
         .to_owned();
     let model = result
-        .get("model")
-        .and_then(Value::as_str)
+        .str_at("model")
         .ok_or_else(|| AgentError::Protocol(format!("{method} response omitted model: {result}")))?
         .to_owned();
-    let config_effort = result
-        .get("reasoningEffort")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let service_tier = result
-        .get("serviceTier")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let config_effort = result.str_owned("reasoningEffort");
+    let service_tier = result.str_owned("serviceTier");
     let effective_permission = effective_permission(&result);
     let unrevertable = (result.pointer("/thread/ephemeral") == Some(&json!(true))
         || result.pointer("/thread/historyMode") != Some(&json!("paginated")))
     .then_some(RewindFailureReason::Unsupported);
 
-    // The thread is open either way: a failed listing is reported once the
-    // session has started. The app-server expands a `$name` mention in plain
-    // turn text itself; it has no request to list or run `~/.codex/prompts`
-    // files, so those are not offered.
     let mut warnings = Vec::new();
     let mut next_id = 3;
     let profiles = request_permission_profiles(&opts.cwd, stdin, lines, &mut next_id, &mut said)
@@ -1738,8 +1577,6 @@ async fn initialize_and_open_thread(
                 (ModelEfforts::default(), None)
             }
         };
-    // Without a chosen model Codex ran the configured one or its default; a
-    // chosen one hides which, and the list's default stands in.
     let default_model = match &opts.model {
         None => model.clone(),
         Some(_) => model_efforts
@@ -1771,7 +1608,6 @@ fn resume_thread_id(resume: &ResumeCursor) -> Result<&str, AgentError> {
     })
 }
 
-/// `thread/resume`, or `thread/fork` when the session forks the thread.
 fn resume_request(
     resume: &ResumeCursor,
     fork: Option<&ForkPoint>,
@@ -1804,30 +1640,17 @@ async fn request_permission_profiles(
     next_id: &mut i64,
     said: &mut Vec<String>,
 ) -> Result<Vec<Value>, AgentError> {
-    let mut cursor = Value::Null;
-    let mut profiles = Vec::new();
-    loop {
-        let id = *next_id;
-        *next_id += 1;
-        send_json(
-            stdin,
-            &json!({"id":id, "method":"permissionProfile/list", "params":{"cwd":cwd.to_string_lossy(), "cursor":cursor}}),
-        )?;
-        let result = wait_for_answer(lines, id, said).await?;
-        if let Some(entries) = result.get("data").and_then(Value::as_array) {
-            profiles.extend(entries.iter().cloned());
-        }
-        cursor = result.get("nextCursor").cloned().unwrap_or(Value::Null);
-        if cursor.as_str().is_none_or(str::is_empty) {
-            break;
-        }
-    }
-    Ok(profiles)
+    paginate_data(
+        stdin,
+        lines,
+        next_id,
+        "permissionProfile/list",
+        json!({ "cwd": cwd.to_string_lossy(), "cursor": Value::Null }),
+        said,
+    )
+    .await
 }
 
-/// Query `skills/list` for `cwd` and map the entries into `Skill`-kind
-/// [`ProviderCommand`]s. The response shape (verified against codex 0.144.1) is
-/// `{data: [{cwd, skills: [{name, description, interface:{…}}]}]}`.
 async fn request_codex_skills(
     cwd: &Path,
     stdin: &mut BufWriter<ChildStdin>,
@@ -1843,20 +1666,18 @@ async fn request_codex_skills(
     Ok(parse_codex_skills(&result))
 }
 
-/// Flatten a `skills/list` response into `Skill`-kind [`ProviderCommand`]s
-/// (deduped by name, empty names dropped).
 fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    let Some(entries) = result.get("data").and_then(Value::as_array) else {
+    let Some(entries) = result.array_at("data") else {
         return out;
     };
     for entry in entries {
-        let Some(skills) = entry.get("skills").and_then(Value::as_array) else {
+        let Some(skills) = entry.array_at("skills") else {
             continue;
         };
         for skill in skills {
-            let Some(name) = skill.get("name").and_then(Value::as_str) else {
+            let Some(name) = skill.str_at("name") else {
                 continue;
             };
             let name = name.trim();
@@ -1864,8 +1685,7 @@ fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
                 continue;
             }
             let description = skill
-                .get("description")
-                .and_then(Value::as_str)
+                .str_at("description")
                 .map(str::to_owned)
                 .filter(|s| !s.is_empty());
             out.push(ProviderCommand {
@@ -1878,12 +1698,8 @@ fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
     out
 }
 
-/// Render a JSON-RPC error object with everything the server sent — message,
-/// code, and the `data` payload — falling back to the raw JSON when even the
-/// message is missing. Losing any of it makes provider failures undiagnosable.
-/// Why `thread/revert` refused, from its JSON-RPC error.
 fn revert_failure_reason(error: &Value) -> RewindFailureReason {
-    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+    let message = error.str_at("message").unwrap_or("");
     if message.contains("ephemeral") || message.contains("paginated") {
         RewindFailureReason::Unsupported
     } else if message.contains("no rollout") {
@@ -1894,11 +1710,11 @@ fn revert_failure_reason(error: &Value) -> RewindFailureReason {
 }
 
 fn describe_rpc_error(error: &Value) -> String {
-    let Some(message) = error.get("message").and_then(Value::as_str) else {
+    let Some(message) = error.str_at("message") else {
         return error.to_string();
     };
     let mut out = message.to_owned();
-    if let Some(code) = error.get("code").and_then(Value::as_i64) {
+    if let Some(code) = error.i64_at("code") {
         out.push_str(&format!(" (code {code})"));
     }
     if let Some(data) = error.get("data").filter(|data| !data.is_null()) {
@@ -1911,8 +1727,6 @@ async fn wait_for_response(lines: &Receiver<ChildOutput>, id: i64) -> Result<Val
     wait_for_answer(lines, id, &mut Vec::new()).await
 }
 
-/// The answer to request `id`. Every other line Codex writes meanwhile goes to
-/// `said`, in order.
 async fn wait_for_answer(
     lines: &Receiver<ChildOutput>,
     id: i64,
@@ -1928,9 +1742,7 @@ async fn wait_for_answer(
                 let value: Value = serde_json::from_str(&line).map_err(|err| {
                     AgentError::Protocol(format!("invalid JSON from codex: {err}: {line}"))
                 })?;
-                if value.get("id").and_then(Value::as_i64) != Some(id)
-                    || value.get("method").is_some()
-                {
+                if value.i64_at("id") != Some(id) || value.get("method").is_some() {
                     said.push(line);
                     continue;
                 }
@@ -1966,11 +1778,6 @@ const STDOUT_CLOSED: &str = "codex stdout closed during startup";
 const EXITED: &str = "codex exited during startup";
 const EXITED_BEFORE_ANSWERING: &str = "codex exited before answering";
 
-/// The exit status of a child that `err` shows has closed its pipes: its
-/// stdout reached EOF, or writing to its stdin broke. It is exiting, and
-/// becomes waitable a moment later; waiting keeps `stop_child`'s kill from
-/// standing in for the status it exits with. A child any other failure
-/// leaves is still running, and `stop_child` stops it.
 async fn exit_status_once_gone(
     mut child: ProcessTree<Child>,
     err: &AgentError,
@@ -2012,12 +1819,7 @@ impl Actor {
         match smol::fs::read(&path).await {
             Ok(bytes) => {
                 *image = crate::tool_output::image(
-                    Some(match path.extension().and_then(|ext| ext.to_str()) {
-                        Some("jpg" | "jpeg") => "image/jpeg",
-                        Some("webp") => "image/webp",
-                        Some("gif") => "image/gif",
-                        _ => "image/png",
-                    }),
+                    Some(crate::tool_output::image_mime_for_extension(&path)),
                     &base64::engine::general_purpose::STANDARD.encode(bytes),
                 );
                 self.items.insert(item.id.clone(), item.clone());
@@ -2028,15 +1830,9 @@ impl Actor {
 
     async fn handle_auto_review(&mut self, params: &Value) {
         let review = params.get("review").unwrap_or(&Value::Null);
-        let status = review
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("inProgress");
-        let rationale = review
-            .get("rationale")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let Some(id) = params.get("reviewId").and_then(Value::as_str) else {
+        let status = review.str_at("status").unwrap_or("inProgress");
+        let rationale = review.str_at("rationale").unwrap_or_default();
+        let Some(id) = params.str_at("reviewId") else {
             return;
         };
         let summary = auto_review_action_summary(params.get("action").unwrap_or(&Value::Null));
@@ -2046,21 +1842,16 @@ impl Actor {
         }
         let family = ToolFamily::Review {
             action: summary,
-            risk: review
-                .get("riskLevel")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            risk: review.str_at("riskLevel").map(str::to_owned),
         };
         let item_status = match status {
             "inProgress" => ItemStatus::InProgress,
             "approved" => ItemStatus::Completed,
             _ => ItemStatus::Failed,
         };
-        let item = ThreadItem {
-            id: id.into(),
-            // parent_item_id routes items to subagent mirrors; the reviewed action stays in this chat.
-            parent_item_id: None,
-            content: ItemContent::ToolCall {
+        let item = ThreadItem::new(
+            id,
+            ItemContent::ToolCall {
                 image_reads: Vec::new(),
                 name: "Auto-reviewer".into(),
                 input,
@@ -2068,7 +1859,7 @@ impl Actor {
                 status: item_status,
                 family: Some(Box::new(family)),
             },
-        };
+        );
         self.events
             .emit(if item_status == ItemStatus::InProgress {
                 AgentEvent::ItemStarted(item)
@@ -2082,25 +1873,25 @@ impl Actor {
         let Some(event) = guardian_event(params) else {
             return;
         };
-        let Some(id) = event.get("id").and_then(Value::as_str) else {
+        let Some(id) = event.str_at("id") else {
             return;
         };
         let request_id = format!("guardian:{id}");
         if self.guardian_denials.contains_key(&request_id) {
             return;
         }
-        self.guardian_denials.insert(request_id.clone(), json!({
-            "threadId":params.get("threadId").and_then(Value::as_str).unwrap_or(&self.thread_id),
-            "event":event,
-        }));
+        self.guardian_denials.insert(
+            request_id.clone(),
+            json!({
+                "threadId":params.str_at("threadId").unwrap_or(&self.thread_id),
+                "event":event,
+            }),
+        );
         self.events
             .emit(AgentEvent::ApprovalRequested(ApprovalRequest {
                 id: request_id,
                 parent_item_id: None,
-                turn_id: params
-                    .get("turnId")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                turn_id: params.str_at("turnId").map(str::to_owned),
                 kind: ApprovalKind::ToolUse {
                     name: "Codex auto-review".into(),
                     input: params.get("action").cloned().unwrap_or(Value::Null),
@@ -2108,19 +1899,15 @@ impl Actor {
                 },
                 reason: None,
                 blocked_path: None,
-                options: vec![ApprovalOption {
-                    id: "thread/approveGuardianDeniedAction".into(),
-                    label: "Approve this action".into(),
-                    kind: ApprovalOptionKind::AllowOnce,
-                }],
+                options: vec![ApprovalOption::new(
+                    "thread/approveGuardianDeniedAction",
+                    "Approve this action",
+                    ApprovalOptionKind::AllowOnce,
+                )],
             }))
             .await;
     }
 
-    /// The effort and service tier `model`'s thread is set to, as Codex
-    /// reported them (`reasoningEffort` or `effort`, and `serviceTier`,
-    /// 0.167.1): no effort runs the model's default, as ChatGPT.app takes it,
-    /// and no tier the standard one.
     async fn emit_model_settings(&mut self, model: &str, effort: Option<&str>, tier: Option<&str>) {
         let effort = self.model_efforts.resolve(model, effort);
         self.events
@@ -2140,13 +1927,9 @@ impl Actor {
             .await;
     }
 
-    /// A `thread/settings/updated` the thread's settings changed by: its
-    /// model, effort and tier here, its permissions by
-    /// [`Self::emit_permissions`].
     async fn emit_thread_settings(&mut self, settings: &Value) {
         let model = settings
-            .get("model")
-            .and_then(Value::as_str)
+            .str_at("model")
             .map_or_else(|| self.model.clone(), str::to_owned);
         self.events
             .emit(AgentEvent::SessionModel {
@@ -2155,8 +1938,8 @@ impl Actor {
             .await;
         self.emit_model_settings(
             &model,
-            settings.get("effort").and_then(Value::as_str),
-            settings.get("serviceTier").and_then(Value::as_str),
+            settings.str_at("effort"),
+            settings.str_at("serviceTier"),
         )
         .await;
     }
@@ -2199,9 +1982,6 @@ impl Actor {
             })
             .await;
     }
-    /// Compaction drops the developer message carrying the instructions, and Codex sends
-    /// `additionalContext` again only when it changes; put it back as Codex rendered it, mid-turn
-    /// included.
     fn restore_instructions(&mut self) {
         let Some(instructions) = &self.instructions else {
             return;
@@ -2222,8 +2002,6 @@ impl Actor {
         }
     }
 
-    /// Codex says nothing when a terminal ends, so the list is read when a
-    /// turn ends and again while any runs (`background_terminal_read`).
     fn read_background_terminals(&mut self) -> Result<(), String> {
         let thread_id = self.thread_id.clone();
         self.request(
@@ -2236,25 +2014,17 @@ impl Actor {
     async fn on_background_terminals(&mut self, result: &Value) {
         let now = crate::now_unix_millis();
         let tasks: Vec<crate::BackgroundTask> = result
-            .get("data")
-            .and_then(Value::as_array)
+            .array_at("data")
             .into_iter()
             .flatten()
             .filter_map(|terminal| {
-                let id = terminal.get("processId").and_then(Value::as_str)?;
+                let id = terminal.str_at("processId")?;
                 let known = self.background_terminals.iter().find(|task| task.id == id);
                 Some(crate::BackgroundTask {
                     id: id.to_owned(),
-                    name: terminal
-                        .get("command")
-                        .and_then(Value::as_str)
-                        .unwrap_or(id)
-                        .to_owned(),
+                    name: terminal.str_at("command").unwrap_or(id).to_owned(),
                     kind: crate::BackgroundKind::Command,
-                    item_id: terminal
-                        .get("itemId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    item_id: terminal.str_at("itemId").map(str::to_owned),
                     started_at: known.map_or(now, |known| known.started_at),
                     started_reported: false,
                 })
@@ -2265,9 +2035,6 @@ impl Actor {
         if tasks == self.background_terminals {
             return;
         }
-        // Codex returns a command's call once it yields and says nothing of
-        // its terminal going on but this list: the call it names went on in
-        // the background.
         let backgrounded: Vec<String> = tasks
             .iter()
             .filter_map(|task| task.item_id.clone())
@@ -2316,8 +2083,6 @@ impl Actor {
         }
     }
 
-    /// The user's Retry of a turn that failed on an overloaded server: the
-    /// thread goes on with empty input, as ChatGPT.app's Retry does.
     fn retry_turn(&mut self) -> Result<(), String> {
         if self
             .pending_requests
@@ -2369,8 +2134,6 @@ impl Actor {
         if let Some(tier) = &self.service_tier {
             params["serviceTier"] = json!(tier);
         }
-        // Codex sends an entry to the model when its value changes, as a `<key>value</key>`
-        // developer message beside the thread's developer instructions.
         if let Some(instructions) = &self.instructions {
             params["additionalContext"] = json!({
                 INSTRUCTIONS_CONTEXT_KEY: {"kind": "application", "value": instructions},
@@ -2410,10 +2173,10 @@ impl Actor {
         };
         if value.get("method").is_some() && value.get("id").is_some() {
             self.handle_server_request(&value).await;
-        } else if let Some(method) = value.get("method").and_then(Value::as_str) {
+        } else if let Some(method) = value.str_at("method") {
             self.handle_notification(method, value.get("params").unwrap_or(&Value::Null))
                 .await;
-        } else if let Some(id) = value.get("id").and_then(Value::as_i64) {
+        } else if let Some(id) = value.i64_at("id") {
             let pending = self.pending_requests.remove(&id);
             let reread_background_terminals =
                 matches!(pending, Some(PendingRequest::BackgroundTerminalStop { .. }));
@@ -2432,7 +2195,6 @@ impl Actor {
                 self.finish_revert(checkpoint_id, &value).await;
                 return;
             }
-            // An experimental API: a build without it simply lists nothing.
             if let Some(PendingRequest::BackgroundTerminalList) = &pending {
                 match value.get("result") {
                     Some(result) => self.on_background_terminals(result).await,
@@ -2441,8 +2203,6 @@ impl Actor {
                 return;
             }
             if let Some(PendingRequest::GoalSnapshot) = &pending {
-                // A build without goals, or with the feature off, rejects the
-                // request; that is simply a thread without a goal.
                 match value.pointer("/result/goal") {
                     Some(goal) => {
                         self.events
@@ -2466,8 +2226,6 @@ impl Actor {
             if let Some(PendingRequest::Steer { request_id, .. }) = &pending
                 && (value.get("error").is_some() || value.get("result").is_none())
             {
-                // `expectedTurnId` no longer matches: the turn ended before the
-                // steer reached the server, so the input was never enqueued.
                 self.events
                     .emit(AgentEvent::SteerRejected {
                         request_id: request_id.clone(),
@@ -2506,9 +2264,7 @@ impl Actor {
                         if moved_to.is_some() && moved_to == self.moved_to {
                             self.moved_to = None;
                         }
-                        if let Some(turn_id) =
-                            value.pointer("/result/turn/id").and_then(Value::as_str)
-                        {
+                        if let Some(turn_id) = value.str_ptr("/result/turn/id") {
                             self.active_turn.get_or_insert_with(|| turn_id.to_owned());
                         }
                         self.effective_permission = settings
@@ -2544,9 +2300,6 @@ impl Actor {
         }
     }
 
-    /// `thread/revert` answered. The reverted thread's runtime was shut down
-    /// and reloaded: a turn it interrupted is over even when its end was not
-    /// relayed, and the server cancelled the requests it had open.
     async fn finish_revert(&mut self, checkpoint_id: String, response: &Value) {
         let event = if let Some(error) = response.get("error") {
             AgentEvent::RewindFailed {
@@ -2589,10 +2342,6 @@ impl Actor {
         self.events.emit(event).await;
     }
 
-    /// Codex echoes user input as a `userMessage` item only once the turn loop
-    /// has drained it into the model context. Match the echo's text against
-    /// the acknowledged steers (oldest first) rather than assuming FIFO, since
-    /// the turn's own prompt echo can land after a fast steer was sent.
     async fn accept_echoed_steer(&mut self, item: &Value) {
         let echoed = user_message_text(item);
         let Some(position) = self
@@ -2608,12 +2357,6 @@ impl Actor {
             .await;
     }
 
-    /// A `turn/start` the runtime already accepted was rejected by the server
-    /// (JSON-RPC error or missing result): no `turn/started` will follow, so no
-    /// `turn/completed` ever arrives and the runtime's turn flag would stay set
-    /// forever. Synthesize the terminal event the protocol will never send. The
-    /// `active_turn` guard keeps a late duplicate response from failing a turn
-    /// that did start.
     async fn fail_rejected_turn_start(&mut self, pending: Option<&PendingRequest>) {
         if !matches!(pending, Some(PendingRequest::TurnStart { .. })) || self.active_turn.is_some()
         {
@@ -2629,9 +2372,6 @@ impl Actor {
             .await;
     }
 
-    /// `serverRequest/resolved`: Codex no longer waits on one of its requests.
-    /// One Tcode answered is already gone; one still here was settled by Codex
-    /// itself, as when the turn it belongs to ends or is interrupted.
     async fn on_server_request_resolved(&mut self, params: &Value) {
         let Some(id) = params.get("requestId") else {
             return;
@@ -2644,11 +2384,6 @@ impl Actor {
                     decision: ApprovalDecision::Cancel,
                 })
                 .await;
-            // Codex started the item when it asked, and on settling the
-            // request itself, as a turn's end does, drops the item without
-            // completing it (`on_command_execution_request_approval_response`
-            // and its file-change twin in `bespoke_event_handling.rs`
-            // return on a turn-transition error): it never ran.
             let Some(mut item) = approval
                 .item_id
                 .and_then(|item_id| self.items.get(&item_id).cloned())
@@ -2678,14 +2413,8 @@ impl Actor {
         self.events.emit(event).await;
     }
 
-    /// `item/commandExecution/terminalInteraction`: what was written to a
-    /// running command's stdin. Each line it finishes joins the command's
-    /// `input`.
     async fn on_terminal_interaction(&mut self, params: &Value) {
-        let (Some(item_id), Some(stdin)) = (
-            params.get("itemId").and_then(Value::as_str),
-            params.get("stdin").and_then(Value::as_str),
-        ) else {
+        let (Some(item_id), Some(stdin)) = (params.str_at("itemId"), params.str_at("stdin")) else {
             return;
         };
         let buffer = self.terminal_input.entry(item_id.to_owned()).or_default();
@@ -2708,10 +2437,7 @@ impl Actor {
     }
 
     async fn emit_delta(&self, params: &Value, kind: DeltaKind) {
-        if let (Some(item_id), Some(text)) = (
-            params.get("itemId").and_then(Value::as_str),
-            params.get("delta").and_then(Value::as_str),
-        ) {
+        if let (Some(item_id), Some(text)) = (params.str_at("itemId"), params.str_at("delta")) {
             self.events
                 .emit(AgentEvent::Delta {
                     item_id: item_id.into(),

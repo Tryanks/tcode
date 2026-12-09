@@ -1,10 +1,8 @@
 use super::*;
 
 impl WorkspaceStore {
-    /// Apply one envelope from the host and tell whoever it concerns.
     pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut Context<Self>) {
         let event = match envelope.event {
-            // Presented by whoever subscribes; nothing the store holds changes.
             ServerEvent::Runtime(event) => return cx.emit(event),
             event => event,
         };
@@ -20,7 +18,6 @@ impl WorkspaceStore {
                     }
                 }
             }
-            // Its grid and label revisions are moved on as it applies.
             Reach::Terminal(terminal_id) => cx.emit(TerminalChange { terminal_id }),
             Reach::Preview(session_ids) => {
                 for session_id in session_ids {
@@ -31,7 +28,6 @@ impl WorkspaceStore {
         cx.emit(change);
     }
 
-    /// Apply `envelope` to the replicas: what it reached.
     pub(super) fn apply_domain_event(
         &mut self,
         envelope: EventEnvelope,
@@ -136,7 +132,6 @@ impl WorkspaceStore {
             &envelope_topic
         };
         let mut reach = Reach::Store;
-        // What the replicas keep is moved into them rather than copied.
         let event = match (topic, event) {
             (
                 Topic::SessionEvents { session_id },
@@ -167,9 +162,6 @@ impl WorkspaceStore {
                 None
             }
             (Topic::SessionEvents { session_id }, ServerEvent::SessionEvent(record)) => {
-                // A turn's start and end change what reaches past the thread
-                // (its conversation state, its recovery card); a record in
-                // between changes the thread's log alone.
                 let within_turn = !matches!(
                     record.event,
                     agent::AgentEvent::TurnStarted { .. }
@@ -247,6 +239,8 @@ impl WorkspaceStore {
                 }
                 (Topic::Index, ServerEvent::IndexUpsertSession(meta)) => {
                     title_draft(meta);
+                    self.family_tasks.remove(&meta.id);
+                    self.family_unread.remove(&meta.id);
                     if let Some(archived) = &mut self.archived_replica {
                         archived.sessions.retain(|archived| archived.id != meta.id);
                     }
@@ -348,9 +342,6 @@ impl WorkspaceStore {
                         self.load_family(&session_id, cx);
                     }
                     self.close_unshown_pull_requests();
-                    // Client state for a conversation the index no longer lists has
-                    // nothing left to return to: a deleted project takes its draft's
-                    // state, a deleted or archived thread its own.
                     let (sessions, projects) = &self.index_replica;
                     self.conversation_ui
                         .retain(|destination, _| match destination {
@@ -366,7 +357,7 @@ impl WorkspaceStore {
                     });
                     self.restore_index_selection(cx);
                     self.apply_index_summary(&snapshot.summary, cx);
-                    if self.archived_holds > 0 {
+                    if self.archived_holds.active() {
                         self.load_archived_sessions(cx);
                     }
                 }
@@ -391,15 +382,11 @@ impl WorkspaceStore {
                             }
                         }
                         self.restore_index_selection(cx);
-                        if self.archived_holds > 0 {
+                        if self.archived_holds.active() {
                             self.load_archived_sessions(cx);
                         }
                     } else {
-                        let _ = self.host.subscribe(Subscription {
-                            topic: index_topic.clone(),
-                            after: None,
-                            known_index: None,
-                        });
+                        let _ = self.host.subscribe(Subscription::new(index_topic.clone()));
                     }
                 }
                 (Topic::Index, ServerEvent::IndexSummaryReplaced(summary)) => {
@@ -446,7 +433,7 @@ impl WorkspaceStore {
                     cx.emit((**state).clone())
                 }
                 (Topic::StorageMigration, ServerEvent::StorageMigrationReplaced(migration))
-                    if self.storage_migration_holds > 0 =>
+                    if self.storage_migration_holds.active() =>
                 {
                     self.storage_migration.clone_from(migration);
                 }
@@ -454,7 +441,7 @@ impl WorkspaceStore {
                     self.apply_project_moves(state, cx);
                 }
                 (Topic::DiskUsage, ServerEvent::DiskUsageReplaced(usage))
-                    if self.disk_usage_holds > 0 =>
+                    if self.disk_usage_holds.active() =>
                 {
                     self.disk_usage.clone_from(usage);
                 }
@@ -493,9 +480,6 @@ impl WorkspaceStore {
                             let conversations = self.conversation_ui.len();
                             self.sync_terminal_topics(cx);
                             self.sync_conversation_ui(session_id);
-                            // A status that moves the thread's conversation
-                            // state, or first brings it, reaches past the
-                            // thread.
                             if !loaded
                                 && self.conversation_ui.len() == conversations
                                 && self.threads[session_id].destination == destination
@@ -505,9 +489,6 @@ impl WorkspaceStore {
                                     &[Part::Status, Part::Timeline, Part::Entries],
                                 );
                             }
-                            // The host owns the drawer, which lives only with its
-                            // running terminals: a conversation that loads shows it
-                            // as the host has it, not as this client last left it.
                             if loaded
                                 && let Some(ui) = self.thread_conversation_ui_mut(Some(session_id))
                             {
@@ -574,10 +555,6 @@ impl WorkspaceStore {
                 .remember_known_index(&index_topic, self.cached_index_fingerprint());
             self.reconcile_destination(cx);
             self.removed_session = None;
-            // A thread kept on screen (its failed send still offers Retry)
-            // keeps its replicas until the user leaves it. So does a draft:
-            // one holding nothing leaves the index as it leaves the screen,
-            // and is still the page its project's next new thread opens on.
             if let Some(session_id) = index_removal
                 && !self.threads.get(&session_id).is_some_and(|thread| {
                     thread.open || thread.status.as_ref().is_some_and(|status| status.draft)
@@ -590,8 +567,6 @@ impl WorkspaceStore {
         reach
     }
 
-    /// A window of the thread's log, answering its subscription or a page:
-    /// whether anything after it in the envelope still applies.
     pub(super) fn apply_session_snapshot(
         &mut self,
         session_id: &str,
@@ -631,14 +606,11 @@ impl WorkspaceStore {
         thread.total_turns = None;
         let held = &mut thread.history;
         match held {
-            // Continues the held cursor.
             Some(held) if continuation == Some(from) && held.end == from => {
                 held.extend(records, end);
             }
             _ => *held = Some(history::HeldHistory::new(from, end, records)),
         }
-        // The window reaches the end of the log: the replica is at the
-        // host's position, and live records continue it.
         thread.catching_up = false;
         self.host.remember_after(topic, end);
         thread.total_turns = Some(total_turns);
@@ -652,9 +624,6 @@ impl WorkspaceStore {
         true
     }
 
-    /// One record streamed live into an open thread: whether it applied.
-    /// Apply a record streamed into an open thread's log: `None` when it was
-    /// not, else whether it changed the fold's items ([`Part::Entries`]).
     pub(super) fn apply_live_record(
         &mut self,
         session_id: &str,
@@ -663,15 +632,10 @@ impl WorkspaceStore {
     ) -> Option<bool> {
         let baseline = self.baseline_topics.contains(topic);
         let thread = self.open_thread_mut(session_id)?;
-        // Until its window arrives the thread may hold an earlier
-        // visit's records, which the window continues: a record sent
-        // before the window is part of it.
         if thread.catching_up || !baseline || thread.timeline.is_none() {
             return None;
         }
         let held = thread.history.as_ref()?;
-        // A record withheld live does not say its row: it is the one that
-        // takes the held log's end.
         if let agent::AgentEvent::RecordWithheld {
             row: row @ None, ..
         } = &mut record.event
@@ -682,8 +646,6 @@ impl WorkspaceStore {
         self.host.remember_after(topic, after);
         self.apply_conversation_event(session_id, &record.event);
         let thread = self.threads.get_mut(session_id).expect("open thread");
-        // Text streamed into an item it continues changes no item; a delta
-        // that brings its item first does.
         let mut items = !matches!(record.event, agent::AgentEvent::Delta { .. });
         if let Some(mut timeline) = thread.timeline.take() {
             let entries = timeline.entries.len();
@@ -702,14 +664,12 @@ impl WorkspaceStore {
     }
 }
 
-/// A draft has no title of its own: the lists name it by the first line of
-/// what its composer holds, or as the new thread it is while that is nothing.
 pub(super) fn title_draft(meta: &mut SessionMeta) {
     const SHOWN: usize = 120;
     if let Some(text) = &meta.draft_text {
         meta.title = match text.lines().map(str::trim).find(|line| !line.is_empty()) {
             Some(line) => line.chars().take(SHOWN).collect(),
-            None => crate::tr!("chat.new_thread").into_owned(),
+            None => crate::tr_s!("chat.new_thread"),
         };
     }
 }

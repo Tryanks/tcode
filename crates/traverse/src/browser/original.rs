@@ -6,7 +6,6 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use super::{Request, Shared};
 use crate::http::response;
 
-/// The bound on an original that makes no progress.
 const IDLE: Duration = Duration::from_secs(60);
 
 pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -20,7 +19,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         .and_then(|header| header.strip_prefix("Bearer "))
         .unwrap_or_default()
         .to_owned();
-    // Marked by every revocation and token rotation from here on.
     let mut devices_changed = shared.devices_changed.subscribe();
     let device = shared.auth.lock().unwrap().device_id_for_token(&token);
     let Some(device) = device else {
@@ -50,8 +48,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let Some(target) = target else {
         return response(stream, "400 Bad Request", "text/plain", b"invalid target").await;
     };
-    // An original may wait for a slot as long as the browser still wants it;
-    // aborting the fetch closes the connection.
     let transfer = tokio::select! {
         transfer = shared.mux.open_original(
             format!("browser:{device}"),
@@ -121,11 +117,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         let mut position = 0_u64;
         let mut held = Vec::new();
         while position < len {
-            let block = tokio::time::timeout(IDLE, source.blocks.recv())
-                .await
-                .map_err(io::Error::other)?
-                .map_err(io::Error::other)?
-                .map_err(|error| io::Error::other(error.message))?;
+            let block = recv_block(&source.blocks).await?;
             if block.is_empty() {
                 return Err(io::Error::other("original ended short"));
             }
@@ -144,11 +136,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             position = next;
         }
         if len > 0 {
-            let completion = tokio::time::timeout(IDLE, source.blocks.recv())
-                .await
-                .map_err(io::Error::other)?
-                .map_err(io::Error::other)?
-                .map_err(|error| io::Error::other(error.message))?;
+            let completion = recv_block(&source.blocks).await?;
             if !completion.is_empty() {
                 return Err(io::Error::other("missing original completion"));
             }
@@ -161,7 +149,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let revoked = async {
         loop {
-            // Cannot fail: `shared` holds the sender.
             let _ = devices_changed.changed().await;
             if shared.auth.lock().unwrap().device_id_for_token(&token) != Some(device) {
                 break;
@@ -174,8 +161,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-/// Resolves once the browser closes the connection; it sends nothing after
-/// its request.
 async fn closed<S: AsyncRead + Unpin>(stream: &mut S) {
     let mut byte = [0];
     while let Ok(1..) = stream.read(&mut byte).await {}
@@ -194,6 +179,16 @@ fn parse_range(value: &str, len: u64) -> Option<(u64, u64)> {
         end.parse::<u64>().ok()?.saturating_add(1).min(len)
     };
     (end > start).then_some((start, end))
+}
+
+async fn recv_block(
+    blocks: &async_channel::Receiver<Result<Vec<u8>, ProtocolError>>,
+) -> io::Result<Vec<u8>> {
+    tokio::time::timeout(IDLE, blocks.recv())
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?
+        .map_err(|error| io::Error::other(error.message))
 }
 
 async fn write_progress<S: AsyncWrite + Unpin>(stream: &mut S, mut bytes: &[u8]) -> io::Result<()> {

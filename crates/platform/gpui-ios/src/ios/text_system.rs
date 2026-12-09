@@ -1,9 +1,3 @@
-//! CoreText-backed shaping and glyph rasterization.
-//!
-//! CoreText falls back by the system's preferred languages. A font's
-//! `fallbacks` go first, as on GPUI's macOS backend, so the app can choose the
-//! forms its own language reads.
-
 use anyhow::{Result, anyhow};
 use core_foundation::{
     array::{CFArray, CFArrayRef},
@@ -41,7 +35,7 @@ use font_kit::{
 };
 use gpui::{
     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
-    FontStyle, FontWeight, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
+    FontStyle, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
     SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedRun, Size, TextRenderingMode, point, px, size,
     swap_rgba_pa_to_bgra,
 };
@@ -49,15 +43,12 @@ use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use pathfinder_geometry::{
     rect::{RectF, RectI},
     transform2d::Transform2F,
-    vector::Vector2F,
 };
 use smallvec::SmallVec;
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 const CG_IMAGE_ALPHA_ONLY: u32 = 7;
 
-/// iOS text implementation using the same CoreText shaping model as GPUI's
-/// macOS backend.
 pub(crate) struct IosTextSystem(RwLock<TextSystemState>);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -139,8 +130,12 @@ impl PlatformTextSystem for IosTextSystem {
         let index = font_kit::matching::find_best_match(
             &properties,
             &Properties {
-                style: font_style(font.style),
-                weight: font_weight(font.weight),
+                style: match font.style {
+                    FontStyle::Normal => FontKitStyle::Normal,
+                    FontStyle::Italic => FontKitStyle::Italic,
+                    FontStyle::Oblique => FontKitStyle::Oblique,
+                },
+                weight: FontKitWeight(font.weight.0),
                 stretch: Default::default(),
             },
         )?;
@@ -171,9 +166,8 @@ impl PlatformTextSystem for IosTextSystem {
     }
 
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
-        Ok(vector_size(
-            self.0.read().fonts[font_id.0].advance(glyph_id.0)?,
-        ))
+        let advance = self.0.read().fonts[font_id.0].advance(glyph_id.0)?;
+        Ok(size(advance.x(), advance.y()))
     }
 
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
@@ -249,13 +243,8 @@ impl TextSystemState {
             {
                 font = with_cascade(&font, fallbacks.fallback_list());
             }
-            let id = FontId(self.fonts.len());
-            if let Some(name) = font.postscript_name() {
-                self.ids_by_postscript_name.insert(name.clone(), id);
-                self.postscript_names.insert(id, name);
-            }
-            self.fonts.push(font);
-            result.push(id);
+            let name = font.postscript_name();
+            result.push(self.push_font(font, name));
         }
 
         if result.is_empty() {
@@ -270,10 +259,16 @@ impl TextSystemState {
             return *id;
         }
 
+        self.push_font(font_kit_font(&font.copy_to_CGFont()), Some(name))
+    }
+
+    fn push_font(&mut self, font: FontKitFont, name: Option<String>) -> FontId {
         let id = FontId(self.fonts.len());
-        self.ids_by_postscript_name.insert(name.clone(), id);
-        self.postscript_names.insert(id, name);
-        self.fonts.push(font_kit_font(&font.copy_to_CGFont()));
+        if let Some(name) = name {
+            self.ids_by_postscript_name.insert(name.clone(), id);
+            self.postscript_names.insert(id, name);
+        }
+        self.fonts.push(font);
         id
     }
 
@@ -314,18 +309,16 @@ impl TextSystemState {
         let width = bitmap_size.width.0 as usize;
         let height = bitmap_size.height.0 as usize;
         let emoji = params.is_emoji;
-        let bytes_per_pixel = if emoji { 4 } else { 1 };
+        let (bytes_per_pixel, color_space, alpha) = if emoji {
+            (
+                4,
+                CGColorSpace::create_device_rgb(),
+                kCGImageAlphaPremultipliedLast,
+            )
+        } else {
+            (1, CGColorSpace::create_device_gray(), CG_IMAGE_ALPHA_ONLY)
+        };
         let mut bytes = vec![0; width * height * bytes_per_pixel];
-        let color_space = if emoji {
-            CGColorSpace::create_device_rgb()
-        } else {
-            CGColorSpace::create_device_gray()
-        };
-        let alpha = if emoji {
-            kCGImageAlphaPremultipliedLast
-        } else {
-            CG_IMAGE_ALPHA_ONLY
-        };
         let context = CGContext::create_bitmap_context(
             Some(bytes.as_mut_ptr().cast()),
             width,
@@ -355,10 +348,7 @@ impl TextSystemState {
         let shift = params
             .subpixel_variant
             .map(|value| value as f32 / SUBPIXEL_VARIANTS_X as f32);
-        let native = self.fonts[params.font_id.0].native_font();
-        // SAFETY: Both core-text versions wrap the same retained CTFontRef.
-        let native = unsafe { CTFont::wrap_under_get_rule(native.as_concrete_TypeRef().cast()) };
-        native
+        core_text_font(&self.fonts[params.font_id.0])
             .clone_with_font_size(f32::from(params.font_size) as CGFloat)
             .draw_glyphs(
                 &[params.glyph_id.0 as CGGlyph],
@@ -395,8 +385,6 @@ impl TextSystemState {
             max_ascent = max_ascent.max(metrics.ascent * scale);
             max_descent = max_descent.max(-metrics.descent * scale);
 
-            // Alternating the least significant size bit prevents CoreText
-            // from joining ligatures across GPUI font-run boundaries.
             let run_size = if index % 2 == 0 {
                 f32::from(font_size).next_up()
             } else {
@@ -509,13 +497,8 @@ unsafe extern "C" {
     fn CFLocaleCopyPreferredLanguages() -> CFArrayRef;
 }
 
-/// `font` cascading to `families`, each at its weight and slant, before the
-/// system's own cascade for the preferred languages: a cascade list replaces
-/// the default one rather than extending it.
 fn with_cascade(font: &FontKitFont, families: &[String]) -> FontKitFont {
-    // SAFETY: Both core-text versions wrap the same retained CTFontRef.
-    let native =
-        unsafe { CTFont::wrap_under_get_rule(font.native_font().as_concrete_TypeRef().cast()) };
+    let native = core_text_font(font);
     // SAFETY: CoreText exports this process-lifetime `CFStringRef` key.
     let weight = unsafe { trait_number(&native.all_traits(), kCTFontWeightTrait) }.unwrap_or(0.0);
     let slant = if native.symbolic_traits().is_italic() {
@@ -571,26 +554,27 @@ fn with_cascade(font: &FontKitFont, families: &[String]) -> FontKitFont {
             descriptor.as_concrete_TypeRef(),
         ))
     };
-    // SAFETY: font-kit uses core-text 21, which wraps the same CTFontRef as
-    // core-text 22. The get rule retains it before `cascaded` is dropped.
-    let cascaded = unsafe {
-        font_kit::loaders::core_text::NativeFont::wrap_under_get_rule(
-            cascaded.as_concrete_TypeRef().cast(),
-        )
-    };
     // SAFETY: `cascaded` is a retained CoreText font.
-    unsafe { FontKitFont::from_native_font(&cascaded) }
+    unsafe { FontKitFont::from_native_font(&font_kit_native(&cascaded)) }
+}
+
+fn core_text_font(font: &FontKitFont) -> CTFont {
+    // SAFETY: Both core-text versions wrap the same retained CTFontRef.
+    unsafe { CTFont::wrap_under_get_rule(font.native_font().as_concrete_TypeRef().cast()) }
+}
+
+fn font_kit_native(font: &CTFont) -> font_kit::loaders::core_text::NativeFont {
+    // SAFETY: font-kit uses core-text 21, which wraps the same CTFontRef as
+    // core-text 22. The get rule retains it before `font` is dropped.
+    unsafe {
+        font_kit::loaders::core_text::NativeFont::wrap_under_get_rule(
+            font.as_concrete_TypeRef().cast(),
+        )
+    }
 }
 
 fn font_kit_font(font: &core_graphics::font::CGFont) -> FontKitFont {
-    let native = core_text::font::new_from_CGFont(font, 16.0);
-    // SAFETY: font-kit uses core-text 21, which wraps the same CTFontRef as
-    // core-text 22. The get rule retains it before `native` is dropped.
-    let native = unsafe {
-        font_kit::loaders::core_text::NativeFont::wrap_under_get_rule(
-            native.as_concrete_TypeRef().cast(),
-        )
-    };
+    let native = font_kit_native(&core_text::font::new_from_CGFont(font, 16.0));
     // SAFETY: `native` owns a retained CoreText font.
     unsafe { FontKitFont::from_core_text_font_no_path(native) }
 }
@@ -609,26 +593,6 @@ fn rect_i_bounds(rect: RectI) -> Bounds<DevicePixels> {
     )
 }
 
-fn vector_size(vector: Vector2F) -> Size<f32> {
-    size(vector.x(), vector.y())
-}
-
-fn font_weight(weight: FontWeight) -> FontKitWeight {
-    FontKitWeight(weight.0)
-}
-
-fn font_style(style: FontStyle) -> FontKitStyle {
-    match style {
-        FontStyle::Normal => FontKitStyle::Normal,
-        FontStyle::Italic => FontKitStyle::Italic,
-        FontStyle::Oblique => FontKitStyle::Oblique,
-    }
-}
-
-/// `zed-font-kit` delegates these lookups to `core-text`, whose trait
-/// accessors unwrap every dictionary value. iOS system fonts legitimately
-/// omit neutral traits such as slant, so read them leniently and use CoreText's
-/// documented neutral value (`0`) when an entry is absent.
 fn lenient_font_properties(font: &FontKitFont) -> Properties {
     let native = font.native_font();
     let traits = native.all_traits();
@@ -640,10 +604,8 @@ fn lenient_font_properties(font: &FontKitFont) -> Properties {
             trait_number(&traits, kCTFontWidthTrait).unwrap_or(0.0) as f32,
         )
     };
-    let symbolic = native.symbolic_traits();
-
     Properties {
-        style: if symbolic.is_italic() {
+        style: if native.symbolic_traits().is_italic() {
             FontKitStyle::Italic
         } else if slant > 0.0 {
             FontKitStyle::Oblique

@@ -1,6 +1,4 @@
-//! The thread's side rail: cards stacked in the room a wide chat leaves
-//! right of its content column, each showing what it holds.
-
+use crate::ui_prelude::*;
 mod agents;
 mod changes;
 pub(super) mod commands;
@@ -15,73 +13,35 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
 
-use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::WeakEntity;
 use gpui_base::StyledExt as _;
 use tcode_core::ui::RightTab;
 
 use super::{ChatView, TimelineView};
-use crate::icon::{Icon, IconName};
 use crate::material::{
     CARD_INSET, CHAT_CONTENT_MAX_WIDTH, CHAT_CONTENT_MIN_PADDING, CHAT_RAIL_EDGE, CHAT_RAIL_GAP,
     CHAT_RAIL_NARROWEST, CHAT_RAIL_WIDEST, CHAT_SIDE_GRIP, PANEL_CONTENT_MIN_WIDTH,
 };
-use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::window_state::WindowState;
 
-/// How long the rail, or a card in it, takes to come in or go.
-const SHOW: Duration = Duration::from_millis(200);
-
-/// How far right of its place what takes the slot comes in from and leaves
-/// to.
 const SLIDE: f32 = 16.;
 
-/// How the thread's body sits at its width: what takes the slot right of its
-/// content column (the side rail, or an agent shown beside the thread on a
-/// card), how wide that is, and how far the content column moves left to
-/// make room for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct BodyLayout {
-    /// The body's width.
     body: Pixels,
-    /// See [`Self::rail`].
     rail: bool,
-    /// See [`Self::width`].
     width: Pixels,
-    /// The right inset that keeps the column clear of the rail all the way in.
     reach: Pixels,
-    /// How far in the rail is, from absent to at rest.
     presence: f32,
-    /// See [`Self::side`].
     side: bool,
-    /// See [`Self::side_width`].
     side_width: Pixels,
-    /// The right inset that keeps the column clear of the agent's card.
     side_reach: Pixels,
-    /// How far in the agent's card is.
     side_presence: f32,
 }
 
 impl BodyLayout {
-    /// The layout of a body `width` wide, below its header, with an agent
-    /// beside the thread at `side_share` of it, if one is. Whatever takes
-    /// the slot right of the column sits in the gutter right of the centred
-    /// column where it fits there, and the column never moves for it;
-    /// narrower, the column moves left just as far as it needs, and never so
-    /// far that it narrows; narrower still, or compact, nothing takes the
-    /// slot. The rail fills its gutter up to its widest; the agent's card
-    /// takes its share, within its narrowest and what the column leaves, and
-    /// the rail gives way to it. The card holds its edge's grip in the slot
-    /// with it ([`CHAT_SIDE_GRIP`]), so the column clears that too.
     pub(super) fn of(
         width: Pixels,
         has_cards: bool,
@@ -126,36 +86,26 @@ impl BodyLayout {
         }
     }
 
-    /// Whether the rail shows: it fits, has a card to show, and no agent
-    /// beside the thread takes its slot.
     pub(super) fn rail(&self) -> bool {
         self.rail
     }
 
-    /// How wide the rail is, which its cards lay out their bodies at.
     pub(super) fn width(&self) -> Pixels {
         self.width
     }
 
-    /// Whether an agent beside the thread takes the rail's slot: one is,
-    /// and its card fits there at its narrowest. One that does not fit
-    /// covers the thread instead.
     pub(super) fn side(&self) -> bool {
         self.side
     }
 
-    /// How wide the agent's card in the slot is.
     pub(super) fn side_width(&self) -> Pixels {
         self.side_width
     }
 
-    /// How far in the agent's card is, from absent to at rest.
     pub(super) fn side_presence(&self) -> f32 {
         self.side_presence
     }
 
-    /// The share of the body an agent's card dragged to `width` takes,
-    /// within the widths it can have.
     pub(super) fn side_share_at(&self, width: Pixels) -> f32 {
         let body = f32::from(self.body);
         if body <= 0. {
@@ -167,8 +117,6 @@ impl BodyLayout {
             / body
     }
 
-    /// The layout with its rail `presence` and the agent's card
-    /// `side_presence` of the way in.
     pub(super) fn at(self, presence: f32, side_presence: f32) -> Self {
         Self {
             presence,
@@ -177,18 +125,10 @@ impl BodyLayout {
         }
     }
 
-    /// The right inset the rows, the deliveries, the composer and the jump
-    /// to the latest row add to their own, so the column centres left of
-    /// what takes the slot; while one gives way to the other, it moves from
-    /// one's inset to the other's. Applied as padding only: the list and the
-    /// column keep their widths, so no row is measured again as the slot
-    /// changes hands.
     pub(super) fn shift(&self) -> Pixels {
         self.blend(self.reach, self.side_reach)
     }
 
-    /// `rail` as far as the rail is in and `side` as far as the agent's
-    /// card is; while one gives way to the other, from one to the other.
     fn blend(&self, rail: Pixels, side: Pixels) -> Pixels {
         let rail = rail * self.presence;
         let side = side * self.side_presence;
@@ -201,38 +141,25 @@ impl BodyLayout {
     }
 }
 
-/// What the slot takes from the body for something `width` wide in it: its
-/// gap from the column and its edge.
 const fn span(width: f32) -> f32 {
     width + CHAT_RAIL_GAP + CHAT_RAIL_EDGE
 }
 
-/// The narrowest the column gets for the rail beside it: what a new window
-/// leaves it with the sidebar at its width there, so the cards show as it
-/// opens. A wider window keeps the widest column.
 const RAIL_COLUMN_MIN: f32 = crate::shell::DEFAULT_WINDOW_WIDTH
     - crate::shell::SIDEBAR_WIDTH
     - CHAT_CONTENT_MIN_PADDING
     - span(CHAT_RAIL_NARROWEST);
 
-/// Whether something `width` wide fits in the slot of a body `body` wide,
-/// beside a column `column` wide moved left as far as the page inset.
 fn fits(body: f32, width: f32, column: f32) -> bool {
     body >= column + CHAT_CONTENT_MIN_PADDING + span(width)
 }
 
-/// How far the column moves left in a body `body` wide for something
-/// `width` wide in the slot: nothing while it fits in the gutter right of
-/// the centred column, and never so far that the column narrows below
-/// `column`.
 fn reach(body: f32, width: f32, column: f32) -> f32 {
     (CHAT_CONTENT_MAX_WIDTH + 2. * span(width) - body)
         .clamp(0., span(width) - CHAT_CONTENT_MIN_PADDING)
         .min((body - column - 2. * CHAT_CONTENT_MIN_PADDING).max(0.))
 }
 
-/// The widest an agent's card in the slot of a body `body` wide is: as wide
-/// as the widest column leaves.
 fn side_widest(body: f32) -> f32 {
     body - CHAT_CONTENT_MAX_WIDTH
         - CHAT_CONTENT_MIN_PADDING
@@ -241,10 +168,6 @@ fn side_widest(body: f32) -> f32 {
         - CHAT_SIDE_GRIP
 }
 
-/// The slot right of the content column that the rail or an agent's card
-/// takes, `width` wide and `presence` of the way in, in a [`Slots`]: from
-/// the header's bottom edge down to the bottom of the composer's card. It
-/// fades and slides in from the right, and out to it.
 pub(super) fn slot(width: Pixels, presence: f32) -> gpui::Div {
     div()
         .absolute()
@@ -255,31 +178,13 @@ pub(super) fn slot(width: Pixels, presence: f32) -> gpui::Div {
         .opacity(presence)
 }
 
-/// What takes the slot, over the whole of the thread's body under its
-/// header (`slots`), ending where the composer's card does: `below_card`
-/// above the body's bottom, which the composer measures as it is laid out
-/// ([`crate::composer::Composer::below_card`]). The column beside the slot
-/// keeps clear of it ([`BodyLayout::shift`]), the composer's included.
-///
-/// Taffy cannot place one box by another's descendant, so this is laid out
-/// after the body, from the composer's measurement of this frame; it must
-/// come after the composer among the body's children.
 pub(super) struct Slots {
     pub(super) below_card: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(super) slots: Vec<AnyElement>,
 }
 
 impl gpui::Element for Slots {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<AnyElement>);
 
     fn request_layout(
         &mut self,
@@ -343,7 +248,6 @@ impl gpui::Element for Slots {
     }
 }
 
-/// A card the rail can show, in the order it shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RailCard {
     Goal,
@@ -368,7 +272,6 @@ impl RailCard {
         Self::Thread,
     ];
 
-    /// Its key among the rail's cards and in the view's expansion state.
     fn key(self) -> &'static str {
         match self {
             Self::Goal => "goal",
@@ -384,14 +287,14 @@ impl RailCard {
 
     fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Goal => crate::tr!("chat.rail_goal"),
-            Self::Plan => crate::tr!("chat.rail_plan"),
-            Self::Agents => crate::tr!("chat.rail_agents"),
-            Self::Commands => crate::tr!("chat.rail_commands"),
-            Self::Screen => crate::tr!("chat.rail_screen"),
-            Self::Changes => crate::tr!("chat.rail_changes"),
-            Self::PullRequests => crate::tr!("chat.rail_pull_requests"),
-            Self::Thread => crate::tr!("chat.rail_thread"),
+            Self::Goal => tr!("chat.rail_goal"),
+            Self::Plan => tr!("chat.rail_plan"),
+            Self::Agents => tr!("chat.rail_agents"),
+            Self::Commands => tr!("chat.rail_commands"),
+            Self::Screen => tr!("chat.rail_screen"),
+            Self::Changes => tr!("chat.rail_changes"),
+            Self::PullRequests => tr!("chat.rail_pull_requests"),
+            Self::Thread => tr!("chat.rail_thread"),
         }
     }
 
@@ -408,8 +311,6 @@ impl RailCard {
         }
     }
 
-    /// The right panel's tab that shows what the card does, which the card
-    /// gives way to while it is open.
     fn tab(self) -> Option<RightTab> {
         match self {
             Self::Goal | Self::Commands | Self::Screen | Self::Thread => None,
@@ -433,8 +334,6 @@ impl RailCard {
         }
     }
 
-    /// What its header says beside its title, where that is a fact the
-    /// top of its body does not already show.
     fn summary(self, rail: &RailView, cx: &App) -> Option<SharedString> {
         match self {
             Self::Goal => goal::summary(rail, cx),
@@ -446,23 +345,14 @@ impl RailCard {
         }
     }
 
-    /// Whether its body is a list that scrolls itself inside the card, with
-    /// the card's inset, rather than content the card scrolls.
     fn lists_itself(self) -> bool {
         self == Self::Agents
     }
 
-    /// Whether its body is content of a height of its own (a picture and
-    /// its caption, a clamped objective and verdict) rather than rows that
-    /// grow with what the thread holds: the rail gives it all of that
-    /// height while the other cards' bodies can scroll to make room.
     fn rigid(self) -> bool {
         matches!(self, Self::Goal | Self::Screen)
     }
 
-    /// The rows of its body, when they never scroll: in less height than
-    /// they all take the card shows as many as fit and counts the rest. The
-    /// body holds the card's inset itself.
     fn fit(self, rail: &RailView, cx: &App) -> Option<stack::Fit> {
         match self {
             Self::Commands => Some(commands::fit(rail, cx)),
@@ -495,46 +385,23 @@ impl RailCard {
     }
 }
 
-/// The rail, drawn by a view of its own in the chat's body.
-///
-/// [`Slots`] and [`stack::RailStack`] lay the cards out as layouts of their
-/// own, in prepaint. gpui-fast builds a nested view again alone only where
-/// its layout hangs under the layout of the view around it, so a view drawn
-/// in a card (a running command's spinner, which turns every frame, and its
-/// clock, which ticks every second) builds the nearest view around those
-/// layouts again with it. That is this view, not the chat with its header,
-/// timeline and composer.
 pub(super) struct RailView {
     workspace_store: Entity<WorkspaceStore>,
     window_state: Entity<WindowState>,
     session_id: Option<String>,
     chat: WeakEntity<ChatView>,
-    /// The lead, while the chat is an agent's shown beside it.
     lead: Option<WeakEntity<ChatView>>,
     timeline: Entity<TimelineView>,
-    /// The motion of what the rail draws, in the chat's scene.
     motion: crate::motion::owned::Owned,
-    /// Where the rail's agents were drawn, for an agent opened from one to
-    /// grow out of it. The chat resolves them with its own.
     pub(super) origins: crate::motion::expand::Origins,
-    /// How the chat's body sits this frame and the cards it shows, as the
-    /// chat last handed them.
     layout: RailLayout,
-    /// Where the composer's card ends: see [`Slots`].
     below_card: Rc<Cell<Pixels>>,
-    /// Open/closed keys of the rail's collapsibles.
     expanded: HashSet<String>,
-    /// The screenshots the Screen card steps through.
     screen: screen::Screenshots,
-    /// The commands the Commands card lists.
     commands: commands::Commands,
-    /// The piece of background work the timeline pointed out, by its call,
-    /// which the Commands or Agents card marks.
     background_highlight: Option<String>,
 }
 
-/// How the chat's body sits this frame ([`BodyLayout`]), and the cards
-/// the rail shows in it.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct RailLayout {
     pub(super) body: BodyLayout,
@@ -569,7 +436,6 @@ impl RailView {
         }
     }
 
-    /// Show `session_id`'s thread, or none: its collapsibles start closed.
     pub(super) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         self.session_id = session_id;
         self.expanded.clear();
@@ -577,7 +443,6 @@ impl RailView {
         cx.notify();
     }
 
-    /// Mark the piece of background work the call `item_id` started.
     pub(super) fn highlight_background(&mut self, item_id: Option<String>, cx: &mut Context<Self>) {
         if self.background_highlight != item_id {
             self.background_highlight = item_id;
@@ -585,7 +450,6 @@ impl RailView {
         }
     }
 
-    /// The thread's background work, while its harness runs any.
     fn background(&self, cx: &App) -> Option<super::background::Background> {
         super::background::Background::of(
             self.workspace_store.read(cx),
@@ -594,7 +458,6 @@ impl RailView {
         )
     }
 
-    /// Where the rail draws pieces of the background work.
     fn background_place(&self, cx: &mut Context<Self>) -> Option<super::background::Place> {
         let rail = cx.entity().downgrade();
         Some(super::background::Place {
@@ -611,18 +474,14 @@ impl RailView {
         })
     }
 
-    /// The rail is an agent's shown beside `lead`.
     pub(super) fn set_lead(&mut self, lead: WeakEntity<ChatView>) {
         self.lead = Some(lead);
     }
 
-    /// How the chat lays its body out this frame, and the cards it shows.
     pub(super) fn set_layout(&mut self, layout: RailLayout) {
         self.layout = layout;
     }
 
-    /// List again what the Screen and Commands cards show, from the
-    /// thread's items and background work as they are now.
     pub(super) fn sync(&mut self, cx: &App) {
         changes::forget(self);
         let (screen, commands) = (&mut self.screen, &mut self.commands);
@@ -645,8 +504,6 @@ impl RailView {
         }
     }
 
-    /// The chat an agent opened from the rail shows beside its thread: see
-    /// [`super::side::agent_host`].
     fn agent_host(&self, cx: &App) -> Option<Entity<ChatView>> {
         super::side::agent_host(
             &self.chat,
@@ -670,8 +527,6 @@ impl Render for RailView {
 }
 
 impl RailView {
-    /// The cards the rail shows for the thread now: those the host reports
-    /// something for, less any whose tab the right panel shows beside it.
     pub(super) fn cards(&self, cx: &App) -> Vec<RailCard> {
         let store = self.workspace_store.read(cx);
         let panel = Some(store.panel_state_for(self.session_id.as_deref()))
@@ -687,24 +542,18 @@ impl RailView {
             .collect()
     }
 
-    /// The rail in the slot right of the column, sliding and fading in and
-    /// out with the layout's presence, showing the cards the chat handed.
     fn render_rail(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let RailLayout { body, cards } = &self.layout;
         let presence = body.presence;
-        // Laid out from the frame it starts to come in, unseen: an agent
-        // closing shrinks toward its row from the frame after.
         if (presence <= 0. && !body.rail) || self.window_state.read(cx).compact {
             return None;
         }
-        // A card that goes keeps its place while it folds away.
         let cards = RailCard::ALL
             .into_iter()
             .filter_map(|card| {
                 let shown = self.motion.shown(
                     format!("rail-card-{}", card.key()),
                     cards.contains(&card).then_some(()),
-                    SHOW,
                     window,
                     cx,
                 )?;
@@ -717,17 +566,12 @@ impl RailView {
             gap: cx.theme().tokens.spacing.sm,
         };
         Some(
-            slot(body.width, presence)
-                .debug_selector(|| "chat-rail".into())
-                .child(crate::motion::faded::faded(presence, stack))
-                .when(!body.rail, |rail| rail.child(crate::motion::shield()))
+            kids!(slot(body.width, presence)
+                .dbg("chat-rail"), crate::motion::faded::faded(presence, stack), if !body.rail => crate::motion::shield())
                 .into_any_element(),
         )
     }
 
-    /// One card, `presence` of the way in: its header names it and sums
-    /// it up, and its body shows below in whatever height the rail gives
-    /// it, scrolling inside it or fitting its rows to it.
     fn render_rail_card(
         &self,
         card: RailCard,
@@ -738,54 +582,37 @@ impl RailView {
     ) -> stack::StackCard {
         let key = card.key();
         let summary = card.summary(self, cx);
-        let header = crate::material::card_header_row(cx)
-            .debug_selector(move || format!("rail-card-{key}"))
-            .relative()
-            .opacity(presence)
-            .child(
-                Icon::new(card.icon())
-                    .small()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_body(false, cx)
-                    .font_medium()
-                    .text_color(cx.theme().foreground)
-                    .child(crate::widgets::fade_text(card.title())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_secondary(false, cx)
-                    // A new summary cross-fades over the one it replaces. No
-                    // summary is still a line tall: this box clips what
-                    // leaves to the one that stays, and a card leaving has
-                    // none.
-                    .child(self.motion.cross_fade_part(
-                        format!("rail-card-summary-{key}"),
-                        summary.unwrap_or_default(),
-                        SHOW,
-                        window,
-                        cx,
-                        |summary, _, _| {
-                            crate::widgets::fade_text(summary.clone()).into_any_element()
-                        },
-                    )),
-            )
-            .into_any_element();
+        let header = kids!(
+            crate::material::card_header_row(cx)
+                .dbg(format!("rail-card-{key}"))
+                .relative()
+                .opacity(presence),
+            Icon::new(card.icon()).small().muted_fg(cx),
+            div()
+                .flex_none()
+                .text_body(false, cx)
+                .font_medium()
+                .fg(cx)
+                .child(fade_text(card.title())),
+            div()
+                .grow_clip()
+                .text_secondary(false, cx)
+                .child(self.motion.cross_fade_part(
+                    format!("rail-card-summary-{key}"),
+                    summary.unwrap_or_default(),
+                    window,
+                    cx,
+                    |summary, _, _| fade_text(summary.clone()).into_any_element(),
+                ),)
+        )
+        .into_any_element();
         let fit = card.fit(self, cx);
         let body = card.body(self, window, cx).map(|body| {
             div()
-                .id(SharedString::from(format!("rail-card-body-{key}")))
+                .id(ss!("rail-card-body-{key}"))
                 .relative()
                 .size_full()
                 .opacity(presence)
-                // The body takes the wheel over it rather than the timeline
-                // under the rail.
                 .occlude()
                 .map(|region| {
                     if card.lists_itself() || fit.is_some() {
@@ -802,8 +629,7 @@ impl RailView {
                         )
                     }
                 })
-                // What is leaving takes no clicks.
-                .when(leaving, |body| body.child(crate::motion::shield()))
+                .child_if(leaving, crate::motion::shield)
                 .into_any_element()
         });
         stack::StackCard {
@@ -811,7 +637,7 @@ impl RailView {
                 .p_0()
                 .size_full()
                 .opacity(presence)
-                .debug_selector(move || format!("rail-card-frame-{key}"))
+                .dbg(format!("rail-card-frame-{key}"))
                 .block_mouse_except_scroll()
                 .into_any_element(),
             header,
@@ -835,8 +661,6 @@ mod tests {
     use crate::test_frames::draw_settled;
     use crate::window_state::WindowState;
 
-    /// A thread with a long goal and a long plan, whose latest turn ran
-    /// `commands` commands.
     fn timeline(commands: usize) -> Timeline {
         let mut timeline = synthetic_markdown_timeline(2);
         timeline.goal = Some(Goal {
@@ -862,8 +686,6 @@ mod tests {
         timeline
     }
 
-    /// A chat window short enough that a few cards fill its rail, showing
-    /// the first of two threads with `timeline`, settled.
     fn short_rail(
         cx: &mut TestAppContext,
         timeline: impl Fn() -> Timeline,
@@ -885,8 +707,6 @@ mod tests {
         cx.debug_bounds(selector.to_owned().leak())
     }
 
-    /// In a rail too short for every command, the commands card lists the
-    /// newest ones and counts the rest.
     #[gpui::test]
     fn a_short_rail_lists_the_newest_commands_and_counts_the_rest(cx: &mut TestAppContext) {
         const COMMANDS: usize = 30;

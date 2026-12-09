@@ -1,28 +1,11 @@
-//! The replicated terminal projection.
-//!
-//! The host owns the emulator; a client renders this projection and encodes
-//! input from the replicated mode bits with [`mappings`]. Cells are already
-//! resolved (no interned grid tables, no parser state), so a subscriber that
-//! attaches at any moment reproduces the host grid exactly.
-
 use std::path::PathBuf;
-
-use serde::{Deserialize, Serialize};
 
 pub mod mappings;
 
-/// The most columns, and the most rows, a host gives a terminal: a resize
-/// asking for more is held to it, so no client can make the host allocate an
-/// arbitrarily large grid.
 pub const MAX_TERMINAL_CELLS: u16 = 1000;
-
-/// The height, in points, of a thread's terminal drawer until its edge is
-/// dragged, and again once the edge is double clicked.
 pub const DEFAULT_TERMINAL_HEIGHT: f32 = 240.;
 
 bitflags::bitflags! {
-    /// Mirror of rio's `crosswords::Mode`. The wire carries the raw bits;
-    /// `term`'s projection tests assert both definitions still agree.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct TerminalMode: u32 {
         const SHOW_CURSOR             = 1;
@@ -58,7 +41,6 @@ bitflags::bitflags! {
 }
 
 bitflags::bitflags! {
-    /// Mirror of rio's `ansi::KeyboardModes` (the kitty keyboard protocol).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct KeyboardModes: u8 {
         const DISAMBIGUATE_ESC_CODES  = 0b0000_0001;
@@ -73,14 +55,11 @@ impl KeyboardModes {
     pub const NO_MODE: Self = Self::empty();
 }
 
-/// Everything an input encoder needs, carried as raw bits so the client never
-/// links a parser to learn them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalModes {
-    pub mode: u32,
-    pub keyboard: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modify_other_keys: Option<u8>,
+crate::wire::wire_types! {
+    pub struct TerminalModes @copy @default { pub mode: u32, pub keyboard: u8, ? pub modify_other_keys: u8 }
+    pub enum CursorShape @copy @default @snake { #[default] Block, Underline, Beam, Hidden }
+    pub struct TerminalCursor @copy { pub row: u16, pub col: u16, ~ pub shape: CursorShape, ! pub blinking: bool }
+    pub enum TerminalColor @copy @hash @tagged { Foreground, Background, Cursor, Indexed(u8), Rgb { r: u8, g: u8, b: u8 } }
 }
 
 impl TerminalModes {
@@ -93,42 +72,7 @@ impl TerminalModes {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CursorShape {
-    #[default]
-    Block,
-    Underline,
-    Beam,
-    Hidden,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalCursor {
-    /// Row within the host's visible screen (its viewport is always pinned to
-    /// the bottom; a client's own scroll offset is local).
-    pub row: u16,
-    pub col: u16,
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub shape: CursorShape,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub blinking: bool,
-}
-
-/// A resolved cell color. Theme-dependent slots stay symbolic; everything else
-/// is a palette index or literal RGB.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum TerminalColor {
-    Foreground,
-    Background,
-    Cursor,
-    Indexed(u8),
-    Rgb { r: u8, g: u8, b: u8 },
-}
-
 bitflags::bitflags! {
-    /// Mirror of rio's `StyleFlags`, minus its derived aliases.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct CellFlags: u16 {
         const INVERSE          = 1 << 0;
@@ -150,16 +94,29 @@ bitflags::bitflags! {
     }
 }
 
-/// A resolved cell style. Index 0 of every style table is the default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct TerminalStyle {
-    pub fg: TerminalColor,
-    pub bg: TerminalColor,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub underline_color: Option<TerminalColor>,
-    /// Raw [`CellFlags`] bits.
-    #[serde(default, skip_serializing_if = "is_zero_u16")]
-    pub flags: u16,
+crate::wire::wire_types! {
+    pub struct TerminalStyle @copy @hash { pub fg: TerminalColor, pub bg: TerminalColor, ? pub underline_color: TerminalColor, ~ pub flags: u16 }
+    pub enum CellWidth @copy @default @snake { #[default] Narrow, Wide, Spacer }
+    pub struct TerminalLink { pub uri: String, ? pub id: String }
+    pub struct TerminalCell @default { ~ pub text: String, ~ pub width: CellWidth, ~ pub style: u16, ? pub link: TerminalLink }
+    pub struct TerminalRow @default { * pub cells: TerminalCell, ! pub wrapped: bool }
+    pub struct TerminalRowUpdate { pub index: u16, pub row: TerminalRow }
+    pub enum TerminalHistoryUpdate @tagged { Appended(Vec<TerminalRow>), Replaced(Vec<TerminalRow>) }
+    pub struct TerminalExit @copy { pub exited: bool, ? pub code: i32 }
+    pub struct TerminalClipboard { ! pub selection: bool, pub text: String }
+    pub struct TerminalFrame @default {
+        pub cols: u16, pub rows: u16, pub modes: TerminalModes, ? pub cursor: TerminalCursor,
+        pub styles: Vec<TerminalStyle>, pub visible: Vec<TerminalRow>, * pub history: TerminalRow,
+        ~ pub lines_evicted: u64, pub title: String, ? pub working_directory: PathBuf,
+        ! pub exited: bool, ? pub exit_code: i32,
+    }
+    pub struct TerminalDelta @default {
+        pub cols: u16, pub rows: u16, pub modes: TerminalModes, ? pub cursor: TerminalCursor,
+        ~ pub lines_evicted: u64, * pub styles: TerminalStyle, ~ pub scrolled: u16,
+        * pub rows_replaced: TerminalRowUpdate, ? pub history: TerminalHistoryUpdate,
+        ? pub title: String, ? pub working_directory: PathBuf, ? pub exit: TerminalExit,
+        ! pub bell: bool, ? pub clipboard: TerminalClipboard,
+    }
 }
 
 impl Default for TerminalStyle {
@@ -179,150 +136,9 @@ impl TerminalStyle {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CellWidth {
-    #[default]
-    Narrow,
-    /// The left half of a double-width character.
-    Wide,
-    /// The reserved right half of a double-width character.
-    Spacer,
-}
-
-/// An OSC 8 hyperlink attached to a cell.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalLink {
-    pub uri: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-}
-
-/// One grid cell. Everything is skipped at its default, so a blank cell is `{}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalCell {
-    /// The base character plus any combining marks. Empty means a blank cell.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub text: String,
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub width: CellWidth,
-    /// Index into the owning message's style table.
-    #[serde(default, skip_serializing_if = "is_zero_u16")]
-    pub style: u16,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<TerminalLink>,
-}
-
-/// One grid row. Trailing default cells are omitted; a reader pads to `cols`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalRow {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cells: Vec<TerminalCell>,
-    /// The line continues on the next row rather than ending there.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub wrapped: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalRowUpdate {
-    pub index: u16,
-    pub row: TerminalRow,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum TerminalHistoryUpdate {
-    /// Rows that scrolled off the screen since the previous delta.
-    Appended(Vec<TerminalRow>),
-    /// The whole retained scrollback, after a burst too large to stream.
-    Replaced(Vec<TerminalRow>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalExit {
-    pub exited: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalClipboard {
-    /// OSC 52 primary selection rather than the system clipboard.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub selection: bool,
-    pub text: String,
-}
-
-/// The complete replicated grid.
-///
-/// Sent on subscribe for a live terminal, and as every
-/// [`crate::ServerEvent::CommandOutputReplaced`] for a command's output.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalFrame {
-    pub cols: u16,
-    pub rows: u16,
-    pub modes: TerminalModes,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<TerminalCursor>,
-    pub styles: Vec<TerminalStyle>,
-    pub visible: Vec<TerminalRow>,
-    /// Retained scrollback, oldest first, capped at [`HISTORY_LIMIT`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub history: Vec<TerminalRow>,
-    /// Lines the host dropped from its own scrollback before `history`.
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub lines_evicted: u64,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub working_directory: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub exited: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i32>,
-}
-
-/// An incremental update to a [`TerminalFrame`].
-///
-/// Dimensions, cursor, modes and eviction count are unconditional: they are a
-/// few dozen bytes and they remove every "did this change?" flag from the
-/// contract. Everything else appears only when it changed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalDelta {
-    pub cols: u16,
-    pub rows: u16,
-    pub modes: TerminalModes,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<TerminalCursor>,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub lines_evicted: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub styles: Vec<TerminalStyle>,
-    /// The screen scrolled up this many rows: its rows move up before
-    /// `rows_replaced` applies, and as many blank rows enter at the bottom.
-    #[serde(default, skip_serializing_if = "is_zero_u16")]
-    pub scrolled: u16,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rows_replaced: Vec<TerminalRowUpdate>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history: Option<TerminalHistoryUpdate>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub working_directory: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit: Option<TerminalExit>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub bell: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clipboard: Option<TerminalClipboard>,
-}
-
-/// Scrollback rows retained by the host projection and by every client.
 pub const HISTORY_LIMIT: usize = 1000;
 
 impl TerminalFrame {
-    /// Apply a delta in place. Used by clients and by the host's own retained
-    /// projection, so both sides advance through identical state.
     pub fn apply(&mut self, delta: &TerminalDelta) {
         self.cols = delta.cols;
         self.rows = delta.rows;
@@ -363,14 +179,11 @@ impl TerminalFrame {
         }
     }
 
-    /// The style a cell resolves to.
     pub fn style(&self, cell: &TerminalCell) -> TerminalStyle {
         self.styles[usize::from(cell.style)]
     }
 }
 
-/// Merge a message-local style table into `table`, returning the index each
-/// message-local id maps to.
 fn remap_styles(table: &mut Vec<TerminalStyle>, local: &[TerminalStyle]) -> Vec<u16> {
     if table.is_empty() {
         table.push(TerminalStyle::default());
@@ -394,20 +207,4 @@ fn restyle_row(mut row: TerminalRow, styles: &[u16]) -> TerminalRow {
         cell.style = styles[usize::from(cell.style)];
     }
     row
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-fn is_zero_u16(value: &u16) -> bool {
-    *value == 0
-}
-
-fn is_zero_u64(value: &u64) -> bool {
-    *value == 0
-}
-
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
 }

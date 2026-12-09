@@ -1,5 +1,3 @@
-//! Import conversation history from supported external coding agents.
-
 mod claude;
 mod codex;
 mod scan;
@@ -16,9 +14,6 @@ use crate::store::{Mutation, SessionStore};
 use tcode_core::project::{Project, SessionMeta};
 pub use tcode_protocol::{ExternalHistory, ExternalThread, RecentDir, SourceTool};
 
-/// Where each tool keeps its history, and the Tcode profile whose CLI keeps
-/// it there (`None` for a harness's built-in profile); empty where there is
-/// none to scan, as for a host with no home directory.
 #[derive(Debug, Clone)]
 pub struct ExternalRoots {
     pub claude_projects: Vec<(Option<String>, PathBuf)>,
@@ -27,10 +22,6 @@ pub struct ExternalRoots {
 }
 
 impl ExternalRoots {
-    /// The history in each Claude Code config directory and Codex home a
-    /// profile's CLI runs with: `projects/` in the one, `sessions/` and
-    /// `archived_sessions/` in the other. A directory two profiles share is
-    /// scanned once, for the first.
     pub fn in_config_dirs(
         claude: Vec<(Option<String>, PathBuf)>,
         codex: Vec<(Option<String>, PathBuf)>,
@@ -95,7 +86,6 @@ struct ConvertedThread {
     external_id: String,
     created_ms: u64,
     updated_ms: u64,
-    /// The name the source tool itself gives the thread.
     title: Option<String>,
     entries: Vec<ConvertedEntry>,
 }
@@ -104,15 +94,12 @@ struct ConvertedThread {
 enum ConvertedEntry {
     Item {
         ts: u64,
-        /// When the source recorded the item's end, for one whose start it
-        /// recorded first: the item then took the time between the two.
         finished_ts: Option<u64>,
         item: Box<ThreadItem>,
     },
     Compacted {
         ts: u64,
     },
-    /// The plan a call set, which a live session shows as the plan.
     Plan {
         ts: u64,
         explanation: Option<String>,
@@ -179,8 +166,6 @@ pub fn import_thread(
             _ => None,
         })
     };
-    // Harness-injected user messages (`<task-notification>`, `<system-reminder>`,
-    // …) make terrible titles: prefer the first human-looking message.
     let title_user = user_messages()
         .find(|text| !text.trim_start().starts_with('<'))
         .or_else(|| user_messages().next());
@@ -212,7 +197,6 @@ pub fn import_thread(
     )];
     let mut open_turn: Option<String> = None;
     let mut turn_number = 0_u64;
-    // Items started and not yet ended, by when they end.
     let mut ending = Vec::<(u64, ThreadItem)>::new();
     for entry in converted.entries {
         let ts = match &entry {
@@ -288,8 +272,6 @@ pub fn import_thread(
         ));
     }
 
-    // The transcript and its meta commit together, so a failure never leaves
-    // an orphan log behind.
     let mut mutations = Vec::with_capacity(events.len() + 1);
     for (ts, event) in &events {
         match Mutation::append_event(&meta.id, *ts, event) {
@@ -307,8 +289,6 @@ pub fn import_thread(
     ImportOutcome::Imported
 }
 
-/// The ends of the started items in `ending` that come by `until`, or all
-/// of them, each at its own time.
 fn end_items(
     events: &mut Vec<(u64, AgentEvent)>,
     ending: &mut Vec<(u64, ThreadItem)>,
@@ -347,8 +327,6 @@ fn file_modified_ms(path: &std::path::Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// The files under `root` that `predicate` takes; a directory that cannot be
-/// read is added to `unreadable`, and a missing `root` holds nothing.
 fn collect_files(
     root: &std::path::Path,
     predicate: &impl Fn(&std::path::Path) -> bool,
@@ -370,8 +348,6 @@ fn collect_files(
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            // Not followed through symlinks: a link back to an ancestor would
-            // make the walk branch without end.
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 visit(&path, predicate, files, unreadable);
             } else if predicate(&path) {

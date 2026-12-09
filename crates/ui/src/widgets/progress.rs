@@ -1,18 +1,9 @@
-use crate::{
-    sizing::{Sizable, Size},
-    theme::ActiveTheme as _,
-};
-use gpui::{
-    Animation, AnimationExt as _, App, ElementId, Hsla, IntoElement, ParentElement as _,
-    RenderOnce, StyleRefinement, Styled, Window, prelude::FluentBuilder as _, px, relative,
-};
+use crate::sizing::{Sizable, Size};
+use crate::ui_prelude::*;
+use gpui::{Animation, AnimationExt as _, Hsla, RenderOnce, StyleRefinement, relative};
 use gpui_base::StyledExt as _;
-use gpui_base::motion::{Transition, transition};
 use gpui_base::{ProgressIndicator, ProgressTrack};
 use std::time::Duration;
-
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Progress {
@@ -53,19 +44,12 @@ impl Sizable for Progress {
         self
     }
 }
-impl Styled for Progress {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Progress => style);
 impl RenderOnce for Progress {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // A bar that changes colour with its value (a usage meter crossing a
-        // threshold) glides between them with the fill.
-        let color = transition(
+        let color = crate::motion::step(
             (self.id.clone(), "color"),
             self.color.unwrap_or(cx.theme().primary),
-            Transition::new(GLIDE),
             window,
             cx,
         );
@@ -77,55 +61,45 @@ impl RenderOnce for Progress {
             Size::Size(v) => v,
         };
         let value = self.value;
-        let shown = transition(
-            (self.id.clone(), "value"),
-            value,
-            Transition::new(GLIDE),
-            window,
-            cx,
-        );
+        let shown = crate::motion::step((self.id.clone(), "value"), value, window, cx);
         let reduce_motion = cx.reduce_motion();
-        gpui_base::Progress::new(self.id)
-            .value(value)
-            .indeterminate(self.loading)
-            .w_full()
-            .relative()
-            .h(height)
-            .rounded(height / 2.)
-            .refine_style(&self.style)
-            .child(
-                ProgressTrack::new()
-                    .absolute()
-                    .size_full()
-                    .rounded(height / 2.)
-                    .bg(color.opacity(0.2)),
-            )
-            .child(
-                ProgressIndicator::new()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .h_full()
-                    .rounded(height / 2.)
-                    .bg(color)
-                    .map(|this| {
-                        if self.loading && reduce_motion {
-                            // A still segment in the middle of the track says
-                            // "working" without the sweep.
-                            this.left(relative(0.35))
-                                .w(relative(0.3))
-                                .into_any_element()
-                        } else if self.loading {
-                            this.with_animation(
-                                "progress-loading",
-                                Animation::new(Duration::from_secs(1)).repeat(),
-                                |this, delta| this.left(relative(delta * 0.7)).w(relative(0.3)),
-                            )
+        kids!(
+            gpui_base::Progress::new(self.id)
+                .value(value)
+                .indeterminate(self.loading)
+                .w_full()
+                .relative()
+                .h(height)
+                .rounded(height / 2.)
+                .refine_style(&self.style),
+            ProgressTrack::new()
+                .absolute()
+                .size_full()
+                .rounded(height / 2.)
+                .bg(color.opacity(0.2)),
+            ProgressIndicator::new()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .rounded(height / 2.)
+                .bg(color)
+                .map(|this| {
+                    if self.loading && reduce_motion {
+                        this.left(relative(0.35))
+                            .w(relative(0.3))
                             .into_any_element()
-                        } else {
-                            this.w(relative(shown / 100.)).into_any_element()
-                        }
-                    }),
-            )
+                    } else if self.loading {
+                        this.with_animation(
+                            "progress-loading",
+                            Animation::new(Duration::from_secs(1)).repeat(),
+                            |this, delta| this.left(relative(delta * 0.7)).w(relative(0.3)),
+                        )
+                        .into_any_element()
+                    } else {
+                        this.w(relative(shown / 100.)).into_any_element()
+                    }
+                })
+        )
     }
 }

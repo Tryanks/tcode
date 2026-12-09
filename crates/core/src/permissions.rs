@@ -1,18 +1,11 @@
-//! Computer-use permission facts, reported by the machine running the agent.
-
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionKind {
-    Accessibility,
-    ScreenRecording,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PermissionStatus {
-    pub accessibility: bool,
-    pub screen_recording: bool,
+crate::serde_types! {
+    pub enum PermissionKind @copy @eq @snake { Accessibility, ScreenRecording }
+    pub struct PermissionStatus @copy @default @eq { accessibility: bool, screen_recording: bool }
+    pub enum ComputerUsePermissions @copy @eq @tag("platform", "status") {
+        MacOs(PermissionStatus),
+        NotRequired,
+        Unsupported,
+    }
 }
 
 impl PermissionStatus {
@@ -22,17 +15,4 @@ impl PermissionStatus {
             PermissionKind::ScreenRecording => self.screen_recording,
         }
     }
-
-    pub fn all_granted(&self) -> bool {
-        self.accessibility && self.screen_recording
-    }
-}
-
-/// Platform semantics are supplied by the host, never inferred by a client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "platform", content = "status", rename_all = "snake_case")]
-pub enum ComputerUsePermissions {
-    MacOs(PermissionStatus),
-    NotRequired,
-    Unsupported,
 }

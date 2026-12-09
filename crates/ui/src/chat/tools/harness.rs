@@ -1,21 +1,11 @@
-//! Windows for the harness's own calls about the session rather than the
-//! workspace: the tools it loaded, the skill it launched, and its automatic
-//! reviewer's verdict on an action.
-
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{ItemStatus, ToolFamily};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div,
-};
-use gpui_base::h_flex;
 
 use super::window::{Argument, Chip, Header, Verb, first_line, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 enum Kind<'a> {
     LoadTools {
@@ -23,7 +13,6 @@ enum Kind<'a> {
         tools: &'a [String],
     },
     Skill(&'a str),
-    /// A reviewer's verdict on an action. Its rationale is the call's output.
     Review {
         action: &'a str,
         risk: Option<&'a str>,
@@ -70,7 +59,7 @@ impl ToolView for Harness<'_> {
                     _ => Verb("review_denied"),
                 };
                 let risk = risk.map(|risk| {
-                    let label = crate::tr!("tools.risk", level = risk).into_owned();
+                    let label = tr_s!("tools.risk", level = risk);
                     if risk == "low" {
                         Chip::Count(label)
                     } else {
@@ -97,7 +86,7 @@ impl ToolView for Harness<'_> {
                 let names = tools.iter().enumerate().map(|(index, tool)| {
                     let selector = format!("tool-loaded-{}-{index}", call.id());
                     div()
-                        .debug_selector(move || selector.clone())
+                        .dbg(selector)
                         .font_family(theme.mono_font_family.clone())
                         .text_color(theme.foreground.opacity(0.85))
                         .child(tool.clone())
@@ -109,7 +98,7 @@ impl ToolView for Harness<'_> {
                     .flex_wrap()
                     .text_secondary(false, cx)
                     .children(names);
-                let loaded = section(&crate::tr!("tools.loaded"), list, cx).into_any_element();
+                let loaded = section(&tr!("tools.loaded"), list, cx).into_any_element();
                 let raw = (!output.trim().is_empty())
                     .then(|| super::raw_section(call.entry, output, ctx));
                 super::body(std::iter::once(loaded).chain(raw))
@@ -119,7 +108,7 @@ impl ToolView for Harness<'_> {
                 let text = (!rationale.is_empty()).then(|| {
                     let text =
                         bounded_text(call.entry, "output", rationale, false, Bound::HEAD, ctx);
-                    section(&crate::tr!("tools.rationale"), text, ctx.app()).into_any_element()
+                    section(&tr!("tools.rationale"), text, ctx.app()).into_any_element()
                 });
                 super::body(text)
             }
@@ -128,17 +117,13 @@ impl ToolView for Harness<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
         match self.kind {
             Kind::LoadTools { tools, .. } => {
-                copy(&mut items, "chat.copy_output", &tools.join("\n"))
+                copy_pairs([("chat.copy_output", tools.join("\n").as_str())])
             }
-            Kind::Skill(_) | Kind::Review { .. } => copy(
-                &mut items,
-                "chat.copy_output",
-                call.output.unwrap_or_default(),
-            ),
+            Kind::Skill(_) | Kind::Review { .. } => {
+                copy_pairs([("chat.copy_output", call.output.unwrap_or_default())])
+            }
         }
-        items
     }
 }

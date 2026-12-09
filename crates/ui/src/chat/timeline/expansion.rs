@@ -1,7 +1,5 @@
 use super::*;
 
-/// Target minimum time for the latest activity and its immediate predecessor.
-/// An activity with two settled successors folds immediately instead.
 const AUTO_ACTIVITY_MIN_VISIBILITY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,9 +20,6 @@ enum AutoActivityExpansion {
 #[derive(Debug, Default)]
 pub(in crate::chat) struct AutoActivityExpansions {
     entries_by_session: HashMap<String, HashMap<String, AutoActivityExpansion>>,
-    /// Expandable details already present when the active session is hydrated.
-    /// Each key is consumed on first render so later live updates use the
-    /// ordinary minimum-visibility state machine.
     session_snapshot: Option<AutoActivitySessionSnapshot>,
     next_generation: u64,
 }
@@ -32,8 +27,6 @@ pub(in crate::chat) struct AutoActivityExpansions {
 #[derive(Debug)]
 struct AutoActivitySessionSnapshot {
     session_key: String,
-    /// `None` while the session status has switched but its asynchronous
-    /// timeline snapshot has not arrived yet.
     pending_keys: Option<HashSet<String>>,
 }
 
@@ -140,9 +133,6 @@ impl AutoActivityExpansions {
         }
 
         if recency == AutoActivityRecency::Older {
-            // During rapid bursts, keep at most the current detail and its
-            // immediate predecessor open; a pending timer must not hold an
-            // activity open after a second successor arrives.
             self.insert(session_key, key, AutoActivityExpansion::Collapsed);
             return AutoActivityObservation {
                 expanded: false,
@@ -290,9 +280,6 @@ impl TimelineView {
     }
 
     fn remeasure_expanded(&mut self, turn: usize, cx: &mut Context<Self>) {
-        // The next frame refreshes the cached turn fingerprint; the direct
-        // remeasure covers collapsibles whose state is intentionally not
-        // fingerprinted.
         self.timeline_stale = true;
         self.remeasure_turn(turn);
         cx.notify();
@@ -345,68 +332,96 @@ impl TimelineView {
 mod tests {
     use super::*;
     use crate::chat::tests::*;
-    use crate::test_frames::draw_settled;
-    use gpui::TestAppContext;
+    use crate::test_frames::{draw_settled, resize};
+    use agent::test_support::ev;
+    use gpui::{TestAppContext, VisualTestContext};
 
-    /// A successor with nothing to show yet does not take an open detail's
-    /// place: the latest command stays open while the edit after it waits
-    /// for its diff, and folds as the edit opens on it.
-    #[gpui::test]
-    fn an_edit_before_its_diff_leaves_the_latest_open(cx: &mut TestAppContext) {
-        use agent::{FileChange, FileChangeKind, ItemStatus};
-        use gpui::{VisualTestContext, px, size};
-
-        let mut threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
+    fn open_pair(
+        cx: &mut TestAppContext,
+    ) -> (TwoThreads, Entity<ChatView>, &mut VisualTestContext) {
+        let threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
         cx.update(|cx| cx.set_reduce_motion(true));
         let window_state = cx.new(|_| WindowState::default());
-        let store = threads.store.clone();
-        let thread = threads.first.clone();
-        let (_view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
-            ChatView::new(
-                store.clone(),
-                window_state,
-                Some(thread.clone()),
-                window,
-                cx,
-            )
+        let (store, first) = (threads.store.clone(), threads.first.clone());
+        let (view, cx) = add_chat_window(cx, |window, cx| {
+            ChatView::new(store, window_state, Some(first), window, cx)
         });
-        let cx: &mut VisualTestContext = cx;
-        cx.simulate_resize(size(px(1_024.), px(900.)));
+        resize(cx, 1_024., 900.);
+        (threads, view, cx)
+    }
+
+    fn start_turn(
+        threads: &mut TwoThreads,
+        thread: &str,
+        cx: &mut VisualTestContext,
+    ) -> ScriptedHandles {
         let turn = scripted_turn(
             &threads.scripts,
-            &mut threads.driver,
-            &thread,
+            &mut threads.live.driver,
+            thread,
             agent::ProviderKind::ClaudeCode,
             cx,
         );
-        let send = |threads: &mut TwoThreads,
-                    event: agent::AgentEvent,
-                    cx: &mut VisualTestContext| {
-            let (agent::AgentEvent::ItemStarted(item) | agent::AgentEvent::ItemCompleted(item)) =
-                &event
-            else {
-                unreachable!("an item event")
-            };
-            let expected = item.content.clone();
-            turn.1.try_send(event).unwrap();
-            let store = threads.store.clone();
-            threads.driver.wait_until(cx, "the item", |cx| {
-                store.read_with(cx, |store, cx| {
-                    store
-                        .with_timeline_for(
-                            store.sole_thread().as_deref(),
-                            |timeline| {
-                                timeline.entries.iter().any(|entry| {
-                                    entry.content == EntryContent::Item(expected.clone())
-                                })
-                            },
-                            cx,
-                        )
-                        .unwrap_or(false)
-                })
-            });
-            draw_settled(cx);
+        turn.1.try_send(ev::turn_started("turn")).unwrap();
+        turn
+    }
+
+    fn send_item(
+        threads: &mut TwoThreads,
+        turn: &ScriptedHandles,
+        event: agent::AgentEvent,
+        cx: &mut VisualTestContext,
+    ) {
+        let (agent::AgentEvent::ItemStarted(item) | agent::AgentEvent::ItemCompleted(item)) =
+            &event
+        else {
+            unreachable!("an item event")
         };
+        let (id, content) = (item.id.clone(), item.content.clone());
+        turn.1.try_send(event).unwrap();
+        let store = threads.store.clone();
+        threads.live.driver.wait_until(cx, "the item", |cx| {
+            store.read_with(cx, |store, cx| {
+                store
+                    .with_timeline_for(
+                        store.sole_thread().as_deref(),
+                        |timeline| {
+                            timeline.entries.iter().any(|entry| {
+                                entry.id == id
+                                    && entry.content == EntryContent::Item(content.clone())
+                            })
+                        },
+                        cx,
+                    )
+                    .unwrap_or(false)
+            })
+        });
+        draw_settled(cx);
+    }
+
+    fn cmd_event(id: &str) -> agent::AgentEvent {
+        let EntryContent::Item(ref content) = command_with_output(id).content else {
+            unreachable!("a command is an item")
+        };
+        ev::completed(agent::ThreadItem {
+            id: id.into(),
+            parent_item_id: None,
+            content: content.clone(),
+        })
+    }
+
+    fn advance(ms: u64, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        draw_settled(cx);
+    }
+
+    #[gpui::test]
+    fn an_edit_before_its_diff_leaves_the_latest_open(cx: &mut TestAppContext) {
+        use agent::{FileChange, FileChangeKind, ItemStatus};
+
+        let (mut threads, _view, cx) = open_pair(cx);
+        let first = threads.first.clone();
+        let turn = start_turn(&mut threads, &first, cx);
         let edit = |status: ItemStatus, diff: Option<&str>| agent::ThreadItem {
             id: "edit".into(),
             parent_item_id: None,
@@ -422,40 +437,25 @@ mod tests {
             },
         };
 
-        turn.1
-            .try_send(agent::AgentEvent::TurnStarted {
-                turn_id: "turn".into(),
-            })
-            .unwrap();
-        let EntryContent::Item(command) = command_with_output("done").content.clone() else {
-            unreachable!("a command is an item")
-        };
-        send(
-            &mut threads,
-            agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-                id: "done".into(),
-                parent_item_id: None,
-                content: command,
-            }),
-            cx,
-        );
+        send_item(&mut threads, &turn, cmd_event("done"), cx);
         assert!(command_open(cx, "done").is_some());
 
-        send(
+        send_item(
             &mut threads,
-            agent::AgentEvent::ItemStarted(edit(ItemStatus::InProgress, None)),
+            &turn,
+            ev::started(edit(ItemStatus::InProgress, None)),
             cx,
         );
-        cx.executor().advance_clock(Duration::from_millis(1_000));
-        draw_settled(cx);
+        advance(1_000, cx);
         assert!(
             command_open(cx, "done").is_some(),
             "an edit with nothing to show folded the command before it"
         );
 
-        send(
+        send_item(
             &mut threads,
-            agent::AgentEvent::ItemCompleted(edit(
+            &turn,
+            ev::completed(edit(
                 ItemStatus::Completed,
                 Some("--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"),
             )),
@@ -469,106 +469,30 @@ mod tests {
         threads.shutdown(cx);
     }
 
-    /// A command's half-second is its own thread's: a collapse pending for a
-    /// command in the thread the pane leaves neither closes nor shortens a
-    /// command of the same id in the thread it binds to.
     #[gpui::test]
     fn a_pending_collapse_stays_with_its_thread(cx: &mut TestAppContext) {
-        use gpui::{VisualTestContext, px, size};
-
-        let mut threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let window_state = cx.new(|_| WindowState::default());
-        let store = threads.store.clone();
-        let (view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
-            ChatView::new(
-                store.clone(),
-                window_state,
-                Some(threads.first.clone()),
-                window,
-                cx,
-            )
-        });
-        let cx: &mut VisualTestContext = cx;
-        cx.simulate_resize(size(px(1_024.), px(900.)));
+        let (mut threads, view, cx) = open_pair(cx);
         let (first, second) = (threads.first.clone(), threads.second.clone());
-        // Each thread's turn is a provider's, which runs the commands.
-        let start = |threads: &mut TwoThreads, thread: &str, cx: &mut VisualTestContext| {
-            let turn = scripted_turn(
-                &threads.scripts,
-                &mut threads.driver,
-                thread,
-                agent::ProviderKind::ClaudeCode,
-                cx,
-            );
-            turn.1
-                .try_send(agent::AgentEvent::TurnStarted {
-                    turn_id: "turn".into(),
-                })
-                .unwrap();
-            turn
-        };
-        let run = |threads: &mut TwoThreads,
-                   turn: &ScriptedHandles,
-                   id: &str,
-                   cx: &mut VisualTestContext| {
-            let EntryContent::Item(content) = &command_with_output(id).content else {
-                unreachable!("a command is an item")
-            };
-            turn.1
-                .try_send(agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-                    id: id.into(),
-                    parent_item_id: None,
-                    content: content.clone(),
-                }))
-                .unwrap();
-            let store = threads.store.clone();
-            threads.driver.wait_until(cx, "the command", |cx| {
-                store.read_with(cx, |store, cx| {
-                    store
-                        .with_timeline_for(
-                            store.sole_thread().as_deref(),
-                            |timeline| {
-                                timeline
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| entry.id == id)
-                                    .count()
-                            },
-                            cx,
-                        )
-                        .is_some_and(|runs| runs > 0)
-                })
-            });
-            draw_settled(cx);
-        };
-        let wait = |duration: u64, cx: &mut VisualTestContext| {
-            cx.executor().advance_clock(Duration::from_millis(duration));
-            draw_settled(cx);
-        };
 
-        let first_turn = start(&mut threads, &first, cx);
-        run(&mut threads, &first_turn, "shared", cx);
-        // The first thread's command is superseded: it folds in half a second.
-        run(&mut threads, &first_turn, "newer", cx);
+        let first_turn = start_turn(&mut threads, &first, cx);
+        send_item(&mut threads, &first_turn, cmd_event("shared"), cx);
+        send_item(&mut threads, &first_turn, cmd_event("newer"), cx);
         assert!(command_open(cx, "shared").is_some());
 
-        // The pane moves to the second thread before it does, and a command
-        // of the same id starts there later.
         threads.bind(&view, &second, cx);
-        let second_turn = start(&mut threads, &second, cx);
+        let second_turn = start_turn(&mut threads, &second, cx);
         draw_settled(cx);
-        wait(300, cx);
-        run(&mut threads, &second_turn, "shared", cx);
+        advance(300, cx);
+        send_item(&mut threads, &second_turn, cmd_event("shared"), cx);
         assert!(command_open(cx, "shared").is_some());
-        wait(100, cx);
-        run(&mut threads, &second_turn, "next", cx);
-        wait(200, cx);
+        advance(100, cx);
+        send_item(&mut threads, &second_turn, cmd_event("next"), cx);
+        advance(200, cx);
         assert!(
             command_open(cx, "shared").is_some(),
             "the first thread's collapse ran out the second thread's command"
         );
-        wait(400, cx);
+        advance(400, cx);
         assert!(
             command_open(cx, "shared").is_none(),
             "the second thread's command stayed past its own minimum"

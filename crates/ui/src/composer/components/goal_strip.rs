@@ -2,26 +2,18 @@ use super::super::*;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use agent::{Goal, GoalStatus};
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a part drawn here takes to cross-fade to another of its states.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// The word a goal's status reads as.
 pub(crate) fn status_label(status: GoalStatus) -> String {
     match status {
-        GoalStatus::Active => crate::tr!("composer.goal_active"),
-        GoalStatus::Paused => crate::tr!("composer.goal_paused"),
-        GoalStatus::Blocked => crate::tr!("composer.goal_blocked"),
-        GoalStatus::UsageLimited => crate::tr!("composer.goal_usage_limited"),
-        GoalStatus::BudgetLimited => crate::tr!("composer.goal_budget_limited"),
-        GoalStatus::Complete => crate::tr!("composer.goal_complete"),
+        GoalStatus::Active => tr!("composer.goal_active"),
+        GoalStatus::Paused => tr!("composer.goal_paused"),
+        GoalStatus::Blocked => tr!("composer.goal_blocked"),
+        GoalStatus::UsageLimited => tr!("composer.goal_usage_limited"),
+        GoalStatus::BudgetLimited => tr!("composer.goal_budget_limited"),
+        GoalStatus::Complete => tr!("composer.goal_complete"),
     }
     .into_owned()
 }
 
-/// The glyph and colour a goal's status shows in.
 fn status_mark(status: GoalStatus, cx: &App) -> (IconName, Hsla) {
     let theme = cx.theme();
     match status {
@@ -34,49 +26,36 @@ fn status_mark(status: GoalStatus, cx: &App) -> (IconName, Hsla) {
     }
 }
 
-/// Time, tokens and checks, whichever the harness reports.
 pub(crate) fn usage_line(goal: &Goal) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(secs) = goal.time_used_secs.filter(|secs| *secs > 0) {
         parts.push(crate::chat::model::format_elapsed_seconds(secs * 1000));
     }
     match (goal.tokens_used, goal.token_budget) {
-        (used, Some(budget)) => parts.push(
-            crate::tr!(
-                "composer.goal_tokens_of_budget",
-                used = crate::context_meter::format_tokens(Some(used.unwrap_or(0))),
-                budget = crate::context_meter::format_tokens(Some(budget))
-            )
-            .into_owned(),
-        ),
-        (Some(used), None) if used > 0 => parts.push(
-            crate::tr!(
-                "composer.goal_tokens",
-                used = crate::context_meter::format_tokens(Some(used))
-            )
-            .into_owned(),
-        ),
+        (used, Some(budget)) => parts.push(tr_s!(
+            "composer.goal_tokens_of_budget",
+            used = crate::context_meter::format_tokens(Some(used.unwrap_or(0))),
+            budget = crate::context_meter::format_tokens(Some(budget))
+        )),
+        (Some(used), None) if used > 0 => parts.push(tr_s!(
+            "composer.goal_tokens",
+            used = crate::context_meter::format_tokens(Some(used))
+        )),
         _ => {}
     }
     if let Some(checks) = goal.checks.filter(|checks| *checks > 0) {
-        parts.push(crate::tr!("composer.goal_checks", count = checks).into_owned());
+        parts.push(tr_s!("composer.goal_checks", count = checks));
     }
     parts.join(" · ")
 }
 
 impl Composer {
-    /// The harness's standing goal: what it works toward, how far it got, and
-    /// the pause, edit and clear controls the harness offers.
-    ///
-    /// A new status cross-fades its glyph and glides its colour; the pause
-    /// control folds in and away with the statuses that offer it, and the
-    /// last check's reason folds in under the objective.
     pub(in super::super) fn render_goal_strip(
         &self,
         goal: &Goal,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement {
         let state = self.composer_state(cx);
         let goal = goal.clone();
         let control = state.goal_control;
@@ -101,7 +80,6 @@ impl Composer {
                 goal.last_check
                     .clone()
                     .filter(|_| goal.status != GoalStatus::Complete),
-                SHOW,
                 window,
                 cx,
             )
@@ -112,24 +90,18 @@ impl Composer {
                         .pt_0p5()
                         .line_clamp(2)
                         .text_secondary(touch, cx)
-                        .child(crate::tr!(
+                        .child(tr!(
                             "composer.goal_last_check",
                             reason = shown.value.as_str()
                         )),
                 )
             });
         let objective = goal.objective.clone();
-        let status_icon = crate::motion::status_icon(
-            self.motion_id("goal-status"),
-            icon,
-            color,
-            CHANGE,
-            window,
-            cx,
-        );
+        let status_icon =
+            crate::motion::status_icon(self.motion_id("goal-status"), icon, color, window, cx);
         let pause = self
             .motion
-            .shown(self.motion_key("goal-pause"), pause, SHOW, window, cx)
+            .shown(self.motion_key("goal-pause"), pause, window, cx)
             .map(|shown| {
                 let (status, label) = shown.value;
                 let icon = if status == GoalStatus::Paused {
@@ -140,13 +112,12 @@ impl Composer {
                 shown.fold_across(
                     Button::new("goal-pause")
                         .motion(&self.button_motion())
-                        .debug_selector(|| "goal-pause".into())
-                        .ghost()
-                        .xsmall()
+                        .dbg("goal-pause")
+                        .ghost_xs()
                         .touch(touch)
                         .icon(icon)
                         .disabled(!enabled)
-                        .tooltip(crate::tr!(label))
+                        .tooltip(tr!(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.workspace_store.update(cx, |store, _cx| {
                                 store.set_goal_for(
@@ -159,85 +130,63 @@ impl Composer {
                 )
             });
 
-        let header = h_flex()
-            .w_full()
-            .gap_1()
-            .items_center()
-            .text_secondary(touch, cx)
-            .child(status_icon)
-            .child(
-                div()
-                    .flex_none()
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "composer.goal_header",
-                        status = status_label(goal.status)
-                    ))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(usage)),
-            )
-            .children(pause)
-            .child(
-                Button::new("goal-edit")
-                    .motion(&self.button_motion())
-                    .debug_selector(|| "goal-edit".into())
-                    .ghost()
-                    .xsmall()
-                    .touch(touch)
-                    .icon(IconName::Pencil)
-                    .disabled(!enabled)
-                    .tooltip(crate::tr!("composer.goal_edit"))
-                    .on_click(cx.listener({
-                        let objective = objective.clone();
-                        move |this, _, window, cx| this.edit_goal(&objective, window, cx)
-                    })),
-            )
-            .child(
-                Button::new("goal-clear")
-                    .motion(&self.button_motion())
-                    .debug_selector(|| "goal-clear".into())
-                    .ghost()
-                    .xsmall()
-                    .touch(touch)
-                    .icon(IconName::Close)
-                    .disabled(!enabled)
-                    .tooltip(crate::tr!("composer.goal_clear"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace_store.update(cx, |store, _cx| {
-                            store.clear_goal_for(this.session_id.clone().unwrap_or_default())
-                        });
-                    })),
-            );
+        let header = kids!(
+            h_flex()
+                .w_full()
+                .gap_1()
+                .items_center()
+                .text_secondary(touch, cx),
+            status_icon,
+            div().flex_none().child(fade_text(tr!(
+                "composer.goal_header",
+                status = status_label(goal.status)
+            ))),
+            fade_flex(usage),
+            ..pause,
+            Button::new("goal-edit")
+                .motion(&self.button_motion())
+                .dbg("goal-edit")
+                .ghost_xs()
+                .touch(touch)
+                .icon(IconName::Pencil)
+                .disabled(!enabled)
+                .tooltip(tr!("composer.goal_edit"))
+                .on_click(cx.listener({
+                    let objective = objective.clone();
+                    move |this, _, window, cx| this.edit_goal(&objective, window, cx)
+                })),
+            Button::new("goal-clear")
+                .motion(&self.button_motion())
+                .dbg("goal-clear")
+                .ghost_xs()
+                .touch(touch)
+                .icon(IconName::Close)
+                .disabled(!enabled)
+                .tooltip(tr!("composer.goal_clear"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.workspace_store.update(cx, |store, _cx| {
+                        store.clear_goal_for(this.session_id.clone().unwrap_or_default())
+                    });
+                }))
+        );
 
-        v_flex()
-            .id("goal-strip")
-            .w_full()
-            .px_1()
-            .child(header)
-            .child(
-                div()
-                    .w_full()
-                    .pt_0p5()
-                    .line_clamp(3)
-                    .text_body(touch, cx)
-                    .text_color(foreground)
-                    .child(objective.clone()),
-            )
-            .children(last_check)
-            .context_menu(move |menu, _, _| {
-                menu.menu(
-                    crate::tr!("chat.copy_text").into_owned(),
-                    Box::new(CopyText(objective.clone())),
-                )
-            })
-            .into_any_element()
+        kids!(
+            v_flex().id("goal-strip").w_full().px_1(),
+            header,
+            div()
+                .w_full()
+                .pt_0p5()
+                .line_clamp(3)
+                .text_body(touch, cx)
+                .text_color(foreground)
+                .child(objective.clone()),
+            ..last_check
+        )
+        .context_menu(move |menu, _, _| {
+            menu.menu(tr_s!("chat.copy_text"), CopyText(objective.clone()))
+        })
     }
 
-    /// Put `/goal <objective>` in the composer with the objective selected.
     pub(in super::super) fn edit_goal(
         &mut self,
         objective: &str,

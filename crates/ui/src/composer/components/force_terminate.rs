@@ -1,16 +1,6 @@
-//! The way out when a harness stops answering: a stop that has gone
-//! unanswered for a while offers to kill its process, after saying what that
-//! loses.
-
 use super::super::*;
-use crate::widgets::button::ButtonVariant;
 
-/// How long a stop goes unanswered before the force terminate is offered. A
-/// harness that answers at all answers within seconds.
 pub(crate) const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl Composer {
     pub(in super::super) fn render_force_terminate(
@@ -45,55 +35,39 @@ impl Composer {
                 .read(cx)
                 .harness_name_for(self.session_id.as_deref(), cx)
         });
-        let shown = self.motion.shown(
-            self.motion_key("force-terminate"),
-            harness,
-            SHOW,
-            window,
-            cx,
-        )?;
+        let shown = self
+            .motion
+            .shown(self.motion_key("force-terminate"), harness, window, cx)?;
         let harness = shown.value.clone();
-        let row = h_flex()
-            .w_full()
-            .px_2()
-            .gap_1()
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_secondary(self.compact, cx)
-                    .child(
-                        crate::tr!("composer.stop_unanswered", harness = harness.as_str())
-                            .into_owned(),
-                    ),
-            )
-            .child(
-                Button::new("force-terminate")
-                    .motion(&self.button_motion())
-                    .debug_selector(|| "force-terminate".into())
-                    .danger()
-                    .xsmall()
-                    .touch(self.compact)
-                    .label(crate::tr!("composer.force_terminate").into_owned())
-                    .disabled(!self.interactive(cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let session_id = this.session_id.clone().unwrap_or_default();
-                        confirm_force_terminate(
-                            &this.workspace_store,
-                            session_id,
-                            harness.clone(),
-                            window,
-                            cx,
-                        )
-                    })),
-            );
+        let row = kids!(
+            h_flex().w_full().px_2().gap_1().items_center(),
+            div()
+                .grow_min()
+                .text_secondary(self.compact, cx)
+                .child(tr!("composer.stop_unanswered", harness = harness.as_str())),
+            Button::new("force-terminate")
+                .motion(&self.button_motion())
+                .dbg("force-terminate")
+                .danger()
+                .xsmall()
+                .touch(self.compact)
+                .label(tr!("composer.force_terminate"))
+                .disabled(!self.interactive(cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let session_id = this.session_id.clone().unwrap_or_default();
+                    confirm_force_terminate(
+                        &this.workspace_store,
+                        session_id,
+                        harness.clone(),
+                        window,
+                        cx,
+                    )
+                }))
+        );
         Some(super::super::column_fold(&shown, row))
     }
 }
 
-/// Ask before killing `harness`, the process of `session_id`'s thread, saying
-/// what that loses, and kill it on the user's word.
 pub(crate) fn confirm_force_terminate(
     store: &Entity<WorkspaceStore>,
     session_id: String,
@@ -102,28 +76,21 @@ pub(crate) fn confirm_force_terminate(
     cx: &mut App,
 ) {
     let store = store.clone();
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let store = store.clone();
-        let session_id = session_id.clone();
-        alert
-            .title(crate::tr!(
-                "composer.force_terminate_title",
-                harness = harness.as_str()
-            ))
-            .description(crate::tr!(
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            tr!("composer.force_terminate_title", harness = harness.as_str()),
+            tr!(
                 "composer.force_terminate_description",
                 harness = harness.as_str()
-            ))
-            .button_props(
-                DialogButtons::default()
-                    .ok_variant(ButtonVariant::Danger)
-                    .ok_text(crate::tr!("composer.force_terminate"))
-                    .cancel_text(crate::tr!("composer.force_terminate_cancel"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, _, cx| {
+            ),
+            tr!("composer.force_terminate"),
+            move |_, cx| {
                 store.update(cx, |store, _cx| store.force_terminate(session_id.clone()));
                 true
-            })
-    });
+            },
+        )
+        .danger()
+        .cancel_text(tr!("composer.force_terminate_cancel")),
+    );
 }

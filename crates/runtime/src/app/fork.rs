@@ -7,15 +7,10 @@ use tcode_services::store::CloneBound;
 use super::sessions::fork_refusal;
 use super::*;
 
-/// How [`AppState::make_fork`] makes a thread from another.
 pub(super) struct ForkPlan {
     point: ForkPoint,
     bound: Option<CloneBound>,
-    /// The branch the new thread takes up, which is the session the restore
-    /// points in its log came from. A fork is a new session.
     branch: Option<String>,
-    /// The session a handoff left, when the fork is of that one and not of
-    /// the session the source is in.
     left: Option<LeftBackend>,
 }
 
@@ -26,15 +21,10 @@ struct LeftBackend {
 }
 
 impl AppState {
-    /// Whether this thread can fork through a turn and whether one can start
-    /// now.
     pub(super) fn fork_status(&self, active: &ActiveSession) -> Option<ForkStatus> {
         if Self::conversation_read_only(&active.meta) {
             return None;
         }
-        // A branch not started yet holds the source's cursor, not its session's.
-        // A thread Tcode rewound or forked itself holds its conversation in
-        // its log alone until the next message.
         let own = active.meta.provider.caps().fork_at
             && (active.meta.resume_cursor.is_some() || active.meta.handoff_due)
             && !matches!(active.meta.pending_fork, Some(ForkPoint::Branch { .. }));
@@ -44,9 +34,6 @@ impl AppState {
         })
     }
 
-    /// How a fork through the finished turn `at` names can be made now: from
-    /// the next prompt's restore point, or as all of the session when no
-    /// prompt follows and none is on its way.
     pub(super) fn fork_plan(&self, active: &ActiveSession, at: &ForkAt) -> Option<ForkPlan> {
         let status = self.fork_status(active)?;
         if status.blocked {
@@ -56,8 +43,6 @@ impl AppState {
         if timeline.turns.get(at.turn)?.provider_checkpoint_id != at.checkpoint_id {
             return None;
         }
-        // `fork_edge` answers for a session a handoff left only where it can
-        // be gone on in.
         let left = timeline.left_session(at.turn).and_then(|left| {
             Some(LeftBackend {
                 provider: left.provider,
@@ -87,7 +72,6 @@ impl AppState {
             }
             ForkEdge::LeftEnd { turn } => (ForkPoint::Tail, Some(CloneBound::BeforeTurn(turn))),
             ForkEdge::End if active.turn_in_flight => return None,
-            // A fork not started yet still names the point it was made from.
             ForkEdge::End => (
                 active.meta.pending_fork.clone().unwrap_or(ForkPoint::Tail),
                 None,
@@ -101,12 +85,6 @@ impl AppState {
         })
     }
 
-    /// Duplicate a stored transcript and arrange for its next provider start to
-    /// fork the source's native session, or, for a harness with no fork
-    /// ([`agent::Caps::relayed_history`]), to start a session anew that the
-    /// first message hands the transcript to. The fork stays idle until its
-    /// first user turn, exactly like a cold-opened stored thread. A thread
-    /// that cannot be forked now answers why.
     pub fn fork_thread(&mut self, id: &str, cx: &mut HostCx) -> Result<String, &'static str> {
         let resident = self.resident(id);
         let source = resident
@@ -117,7 +95,6 @@ impl AppState {
             return Err(error);
         }
         let source = source.clone();
-        // A fork not started yet still names the point it was made from.
         let point = source.pending_fork.clone().unwrap_or(ForkPoint::Tail);
         Ok(self.make_fork(
             &source,
@@ -131,10 +108,6 @@ impl AppState {
         ))
     }
 
-    /// A new thread holding everything through the finished turn `at` names,
-    /// through the harness's own fork. The source goes on as it is, a later
-    /// turn running there included: the fork is made by a process of its own
-    /// at the new thread's first send.
     pub fn fork_thread_at(&mut self, id: &str, at: &ForkAt, cx: &mut HostCx) -> Option<String> {
         let active = self.resident(id)?;
         let plan = self.fork_plan(active, at)?;
@@ -142,9 +115,6 @@ impl AppState {
         Some(self.make_fork(&source, plan, cx))
     }
 
-    /// The branch the rewind whose divider opened `turn` left, once it can no
-    /// longer be undone in the thread: while it can, the thread may still go
-    /// back to that branch, which two threads cannot both go on in.
     pub(super) fn rewound_branch(
         active: &ActiveSession,
         turn: usize,
@@ -165,10 +135,6 @@ impl AppState {
             })
     }
 
-    /// Go on in the branch a rewind left, in a thread of its own: the one
-    /// already on it, or a new one holding that branch's turns, which are the
-    /// log before the rewind. The thread goes on in the harness's kept
-    /// session, not a copy of it.
     pub fn open_rewound_branch(
         &mut self,
         id: &str,
@@ -205,10 +171,6 @@ impl AppState {
         ))
     }
 
-    /// A branch thread that rewound and sent has left the branch it was
-    /// opened on for a session of its own: its claim goes, so that branch,
-    /// which the harness keeps, can be opened again as a thread of its own.
-    /// Until the send the thread can still return to it, and keeps it.
     pub(super) fn release_left_branch(&mut self, id: &str, cx: &mut HostCx) {
         let Some(session) = self.resident(id) else {
             return;
@@ -228,14 +190,11 @@ impl AppState {
         if !left {
             return;
         }
-        let Some(session) = self.resident_mut(id) else {
-            return;
-        };
-        if let Some(origin) = &mut session.meta.fork_origin {
-            origin.branch = None;
-        }
-        let meta = session.meta.clone();
-        self.persist_meta(&meta, cx);
+        self.mutate_resident_meta(id, false, cx, |meta| {
+            if let Some(origin) = &mut meta.fork_origin {
+                origin.branch = None;
+            }
+        });
     }
 
     fn make_fork(&mut self, source: &SessionMeta, plan: ForkPlan, cx: &mut HostCx) -> String {
@@ -248,8 +207,6 @@ impl AppState {
         fork.resume_cursor = source.resume_cursor.clone();
         fork.session_transfer_from = source.session_transfer_from.clone();
         if let Some(left) = plan.left {
-            // The fork is of the session that ran the turn, on the backend
-            // that holds it and with the options the thread had there.
             fork.provider = left.provider;
             fork.model = left.model;
             fork.option_selections = left.session.options;
@@ -259,9 +216,6 @@ impl AppState {
             fork.session_transfer_from = None;
         }
         if fork.provider.caps().relayed_history {
-            // A harness with no fork of its own is asked for none: the copy
-            // of the log is the fork, which its first message hands to a
-            // session started anew.
             fork.resume_cursor = None;
             fork.session_transfer_from = None;
             fork.handoff_due = true;
@@ -274,9 +228,6 @@ impl AppState {
             title: source.title.clone(),
             branch: plan.branch,
         });
-        // `worktree` deliberately stays absent: it is an ownership/cleanup
-        // marker. The cwd may be shared, but the fork must not own the source's
-        // generated worktree or offer to delete it.
 
         let fork_id = fork.id.clone();
         self.upsert_session_in_memory(fork.clone());
@@ -293,15 +244,10 @@ impl AppState {
         self.queue_activity_load(&fork_id, cx);
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
-            let result = completed
-                .recv()
-                .await
-                .unwrap_or_else(|_| Err("session store writer stopped".into()));
+            let result =
+                crate::host::await_barrier(completed, "session store writer stopped").await;
             host_cx.enqueue(move |state, cx| match result {
                 Ok(()) => {
-                    // The parent's restore points do not address a new session.
-                    // A branch keeps them, but not the return from a rewind in
-                    // the rows it was copied with: that left another session.
                     let closing = if new_session {
                         AgentEvent::CheckpointsCleared
                     } else {
@@ -311,15 +257,9 @@ impl AppState {
                     state.select_session(&fork.id, cx);
                     state.reply_to_subscription(
                         None,
-                        tcode_protocol::Subscription {
-                            known_index: None,
-                            topic: Topic::SessionEvents {
-                                session_id: fork.id.clone(),
-                            },
-                            after: None,
-                        },
-                        // Every subscriber of the fork gets this window, so it
-                        // fits the line of any network connection.
+                        tcode_protocol::Subscription::new(Topic::SessionEvents {
+                            session_id: fork.id.clone(),
+                        }),
                         Some(tcode_protocol::MAX_LINE_BYTES),
                         cx,
                     );

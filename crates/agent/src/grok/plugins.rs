@@ -1,24 +1,17 @@
-//! Grok Build's native plugin management, driven through `grok plugin …`
-//! with one child process per command.
-//!
-//! Grok installs plugins for the user only, so every installation is in the
-//! user scope. Enablement is left out: no `grok plugin` read reports it, and
-//! `grok inspect` reports a disabled plugin as enabled.
-
 use std::path::PathBuf;
 
-use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-use crate::plugin_command::grok::{op_args, operand};
-use crate::{
-    AgentError, CommandAcceptance, MarketplaceAction, PluginAction, PluginContext,
-    PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
-    PluginSourceKind, ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri,
-    native_message,
+use crate::plugin_command::{
+    cli::{self, CliOutput, args},
+    grok::{op_args, operand},
+    marketplace_remove_actions,
 };
-
-const DETAILS_CONCURRENCY: usize = 4;
+use crate::{
+    AgentError, CommandAcceptance, PluginAction, PluginContext, PluginInstallation, PluginListing,
+    PluginOp, PluginOpOutcome, PluginScope, PluginSource, PluginSourceKind, ProviderKind,
+    ProviderPluginEntry, ProviderPluginMarketplace,
+};
 
 pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, AgentError> {
     let (plugins, marketplaces) = smol::future::zip(
@@ -26,8 +19,12 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         run_cli(context, &args(&["plugin", "marketplace", "list", "--json"])),
     )
     .await;
-    let plugins = parse_listed(&succeeded(plugins?)?)?;
-    let marketplaces = parse_marketplaces(&succeeded(marketplaces?)?)?;
+    let plugins: Vec<Listed> = cli::parse_json(&plugins?.into_stdout()?, "grok plugin list")?;
+    let marketplaces: Vec<ListedMarketplace> = cli::parse_json(
+        &marketplaces?.into_stdout()?,
+        "grok plugin marketplace list",
+    )?;
+    let marketplaces = map_marketplaces(marketplaces);
     let mut listing = listing(plugins, marketplaces);
 
     let installed: Vec<(usize, String)> = listing
@@ -37,33 +34,20 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         .filter(|(_, entry)| !entry.installations.is_empty())
         .map(|(index, entry)| (index, entry.name.clone()))
         .collect();
-    for chunk in installed.chunks(DETAILS_CONCURRENCY) {
-        let tasks: Vec<_> = chunk
-            .iter()
-            .map(|(index, name)| {
-                let context = context.clone();
-                let (index, name) = (*index, name.clone());
-                smol::spawn(async move {
-                    let details = match operand(&name) {
-                        Ok(name) => run_cli(&context, &["plugin".into(), "details".into(), name])
-                            .await
-                            .and_then(succeeded),
-                        Err(error) => Err(error),
-                    };
-                    (index, details)
-                })
-            })
-            .collect();
-        for task in tasks {
-            let (index, details) = task.await;
-            let entry = &mut listing.entries[index];
-            match details {
-                Ok(text) => apply_details(entry, &text),
-                Err(error) => entry
-                    .diagnostics
-                    .push(("details_error".into(), native_message(&error))),
-            }
+    for ((index, _), details) in cli::fetch_details(&installed, |(_, name)| {
+        let context = context.clone();
+        async move {
+            let name = operand(&name)?;
+            run_cli(&context, &["plugin".into(), "details".into(), name])
+                .await
+                .and_then(CliOutput::into_stdout)
         }
+    })
+    .await
+    {
+        cli::apply_detail(&mut listing.entries[index], details, |entry, text| {
+            apply_details(entry, &text)
+        });
     }
     Ok(listing)
 }
@@ -80,110 +64,48 @@ pub(crate) async fn run(
                 InstallStep::Finished(outcome) => Ok(outcome),
                 InstallStep::Trust => {
                     argv.push("--trust".into());
-                    message_outcome(run_cli(context, &argv).await?)
+                    run_cli(context, &argv).await?.into_done_outcome()
                 }
             }
         }
         PluginOp::Update { .. } => {
-            let stdout = succeeded(run_cli(context, &argv).await?)?;
+            let stdout = run_cli(context, &argv).await?.into_stdout()?;
             Ok(update_outcome(&stdout))
         }
-        _ => message_outcome(run_cli(context, &argv).await?),
+        _ => run_cli(context, &argv).await?.into_done_outcome(),
     }
 }
 
-fn args(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| (*part).to_string()).collect()
-}
-
+#[cfg(test)]
 fn management_command(
     context: &PluginContext,
     args: &[String],
 ) -> Result<std::process::Command, AgentError> {
-    let binary = crate::resolve_binary(context.binary_path.as_deref(), "grok")?;
-    let mut command = crate::process::command(binary);
-    command.args(args).current_dir(&context.cwd);
-    for (key, value) in context.launch_env.pairs(ProviderKind::Grok) {
-        command.env(key, value);
-    }
-    Ok(command)
-}
-
-struct CliOutput {
-    success: bool,
-    status: String,
-    stdout: String,
-    stderr: String,
+    cli::command(ProviderKind::Grok, "grok", context, args, &[])
 }
 
 async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, AgentError> {
-    let display = format!("grok {}", args.join(" "));
-    // The command runs until it ends or the user stops it, which drops this
-    // and stops the command.
-    let output = crate::process::tree_output(management_command(context, args)?)
-        .await
-        .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))?;
-    Ok(CliOutput {
-        success: output.status.success(),
-        status: output.status.to_string(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
-}
-
-fn succeeded(output: CliOutput) -> Result<String, AgentError> {
-    if output.success {
-        Ok(output.stdout)
-    } else {
-        Err(failure(&output))
-    }
-}
-
-/// A failed command in the CLI's own words.
-fn failure(output: &CliOutput) -> AgentError {
-    let message = [output.stderr.trim(), output.stdout.trim()]
-        .into_iter()
-        .find(|text| !text.is_empty())
-        .map_or_else(|| output.status.clone(), str::to_string);
-    AgentError::Provider(message)
-}
-
-fn message_outcome(output: CliOutput) -> Result<PluginOpOutcome, AgentError> {
-    let stdout = succeeded(output)?;
-    let message = stdout.trim();
-    Ok(PluginOpOutcome::Done {
-        diagnostics: if message.is_empty() {
-            Vec::new()
-        } else {
-            vec![("message".into(), message.to_string())]
-        },
-    })
+    cli::run(ProviderKind::Grok, "grok", context, args, &[]).await
 }
 
 enum InstallStep {
     Finished(PluginOpOutcome),
-    /// Re-run with `--trust`: a person accepted exactly the challenge Grok
-    /// shows now.
     Trust,
 }
 
-/// What an install run without `--trust` leaves to do.
 fn install_step(untrusted: CliOutput, accepted: Option<&str>) -> Result<InstallStep, AgentError> {
     if untrusted.success {
-        return message_outcome(untrusted).map(InstallStep::Finished);
+        return untrusted.into_done_outcome().map(InstallStep::Finished);
     }
     match trust_challenge(&untrusted.stderr) {
         Some(challenge) if accepted == Some(challenge.sha256.as_str()) => Ok(InstallStep::Trust),
         Some(challenge) => Ok(InstallStep::Finished(PluginOpOutcome::AcceptCommand(
             challenge,
         ))),
-        None => Err(failure(&untrusted)),
+        None => Err(AgentError::Provider(untrusted.message())),
     }
 }
 
-/// Without `--trust`, `install` explains what installing activates and prints
-/// the command that proceeds. That command is what a person accepts, bound to
-/// the whole explanation: if any of it changes, it is shown again.
 fn trust_challenge(stderr: &str) -> Option<CommandAcceptance> {
     let native_text = stderr.trim();
     let (_, proceed) = native_text.split_once("re-run with --trust:")?;
@@ -202,7 +124,6 @@ fn trust_challenge(stderr: &str) -> Option<CommandAcceptance> {
     })
 }
 
-/// `<repo>: updated (<old> -> <new>)`, one line per updated repository.
 fn update_outcome(stdout: &str) -> PluginOpOutcome {
     let message = stdout.trim();
     let parsed = message
@@ -226,53 +147,17 @@ fn update_outcome(stdout: &str) -> PluginOpOutcome {
     }
 }
 
-/// One row of `grok plugin list --json --available`.
-#[derive(Deserialize)]
-struct Listed {
-    status: String,
-    name: String,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    marketplace: Option<String>,
-    /// The installed repository; one repository can hold several plugins.
-    #[serde(default)]
-    repo_key: Option<String>,
-    #[serde(default)]
-    path: Option<PathBuf>,
+crate::wire::wire_types! {
+    struct Listed {
+        status: String, name: String, ? version: String, ? description: String,
+        ? marketplace: String, ? repo_key: String, ? path: PathBuf
+    }
+    struct ListedMarketplace { name: String, kind: String, = source: ListedMarketplaceSource }
+    struct ListedMarketplaceSource @default { ? path: String, ? url: String }
 }
 
-#[derive(Deserialize)]
-struct ListedMarketplace {
-    name: String,
-    kind: String,
-    #[serde(default)]
-    source: ListedMarketplaceSource,
-}
-
-#[derive(Deserialize, Default)]
-struct ListedMarketplaceSource {
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    url: Option<String>,
-}
-
-fn parse_listed(stdout: &str) -> Result<Vec<Listed>, AgentError> {
-    serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!("unexpected `grok plugin list` output: {error}"))
-    })
-}
-
-fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
-    let listed: Vec<ListedMarketplace> = serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!(
-            "unexpected `grok plugin marketplace list` output: {error}"
-        ))
-    })?;
-    Ok(listed
+fn map_marketplaces(listed: Vec<ListedMarketplace>) -> Vec<ProviderPluginMarketplace> {
+    listed
         .into_iter()
         .map(|marketplace| ProviderPluginMarketplace {
             kind: match marketplace.kind.as_str() {
@@ -288,12 +173,10 @@ fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, Ag
             name: marketplace.name,
             location: None,
         })
-        .collect())
+        .collect()
 }
 
 fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) -> PluginListing {
-    // A plugin installed from a path or a URL takes its kind from its details
-    // ([`apply_details`]).
     let source_kind = |plugin: &Listed| {
         plugin
             .marketplace
@@ -328,12 +211,9 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
         if !installed {
             actions.push(PluginAction::Install { scope });
         } else {
-            // A path install is a live link that `update` leaves as it is.
             if plugin.marketplace.is_some() {
                 actions.push(PluginAction::Update { scope });
             }
-            // Uninstalling one plugin of a multi-plugin repository needs
-            // `--confirm` and removes them all.
             let shared = plugin.repo_key.as_deref().is_some_and(|repository| {
                 repositories
                     .iter()
@@ -352,7 +232,6 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
             },
             name: plugin.name.clone(),
             version: plugin.version.clone(),
-            latest_version: None,
             description: plugin.description.clone(),
             source: PluginSource {
                 marketplace: plugin.marketplace.clone(),
@@ -369,29 +248,12 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
             } else {
                 Vec::new()
             },
-            enabled: Tri::Unknown,
-            declared: None,
-            always_on: None,
-            errors: Vec::new(),
             actions,
-            diagnostics: Vec::new(),
+            ..ProviderPluginEntry::default()
         });
     }
 
-    let mut marketplace_actions = vec![MarketplaceAction::Add];
-    for marketplace in &marketplaces {
-        marketplace_actions.push(MarketplaceAction::Remove {
-            marketplace: marketplace.name.clone(),
-            uninstalls: entries
-                .iter()
-                .filter(|entry| {
-                    !entry.installations.is_empty()
-                        && entry.source.marketplace.as_deref() == Some(marketplace.name.as_str())
-                })
-                .map(|entry| entry.id.clone())
-                .collect(),
-        });
-    }
+    let marketplace_actions = marketplace_remove_actions(&marketplaces, &entries);
     PluginListing {
         entries,
         marketplaces,
@@ -400,10 +262,6 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
     }
 }
 
-/// `plugin details` has no `--json`, and it counts component directories
-/// rather than naming components, so its text stays a native diagnostic. Its
-/// `kind:` line (`local: <path>` or `git: <url>`) is the only place Grok says
-/// what a plugin installed from a path or a URL is.
 fn apply_details(entry: &mut ProviderPluginEntry, text: &str) {
     let detail = |key: &str| {
         text.lines()
@@ -428,31 +286,22 @@ fn apply_details(entry: &mut ProviderPluginEntry, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{MarketplaceAction, Tri, native_message};
+
+    use crate::plugin_command::test_helpers::output;
 
     fn fixture(name: &str) -> String {
-        let path = format!(
-            "{}/tests/fixtures/plugins/grok/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+        crate::plugin_command::test_helpers::fixture("grok", name)
     }
 
-    fn output(stdout: &str, stderr: &str, success: bool) -> CliOutput {
-        CliOutput {
-            success,
-            status: if success {
-                "exit status: 0"
-            } else {
-                "exit status: 1"
-            }
-            .into(),
-            stdout: stdout.into(),
-            stderr: stderr.into(),
-        }
+    fn parse_listed(stdout: &str) -> Result<Vec<Listed>, AgentError> {
+        cli::parse_json(stdout, "grok plugin list")
     }
 
-    /// Recorded after installing `alpha@mkt` (local marketplace), `zeta@tools`
-    /// (git marketplace) and the two-plugin repository `multi` from a path.
+    fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
+        cli::parse_json(stdout, "grok plugin marketplace list").map(map_marketplaces)
+    }
+
     #[test]
     fn listing_names_plugins_as_the_cli_takes_them_and_offers_what_it_can_carry_out() {
         let listed = parse_listed(&fixture("plugin-list-available.json")).unwrap();
@@ -512,10 +361,6 @@ mod tests {
         );
         assert_eq!(listing.entries[3].source.kind, PluginSourceKind::Git);
 
-        // Each plugin of a path-installed repository is a live link that
-        // `update` leaves alone, and uninstalling one needs `--confirm`. As in
-        // `list`, its kind comes from its details, which Grok prints per
-        // repository.
         for multi in &mut listing.entries[1..3] {
             apply_details(multi, &fixture("details-delta.txt"));
             assert_eq!(multi.source.kind, PluginSourceKind::LocalPath);
@@ -529,8 +374,6 @@ mod tests {
         assert_eq!(beta.description.as_deref(), Some("Skill only"));
         assert_eq!(beta.actions, [PluginAction::Install { scope: user }]);
 
-        // Removing a marketplace uninstalls its plugins, which the host asks
-        // about first.
         assert_eq!(
             listing.marketplace_actions,
             [
@@ -558,8 +401,6 @@ mod tests {
                 && text.contains("components: 1 skill dir(s), 1 command dir(s)")));
     }
 
-    /// Recorded after installing the same two-plugin repository from a
-    /// `file://` URL instead of its path.
     #[test]
     fn a_repository_installed_from_a_url_is_a_git_checkout() {
         let listed = parse_listed(&fixture("plugin-list-git-install.json")).unwrap();
@@ -593,7 +434,6 @@ mod tests {
             install_step(refused(), Some(&challenge.sha256)).unwrap(),
             InstallStep::Trust
         ));
-        // An acceptance of anything other than what Grok shows now is asked again.
         let stale = "0".repeat(64);
         assert!(matches!(
             install_step(refused(), Some(&stale)).unwrap(),

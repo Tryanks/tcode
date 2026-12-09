@@ -63,10 +63,7 @@ pub(super) fn resolve_selection(
 }
 
 fn error(code: &str, message: &str) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 #[derive(Clone, PartialEq)]
@@ -130,9 +127,6 @@ impl ExecutionState {
     }
 }
 
-/// Registered executions include starts still preparing asynchronously and title tasks.
-/// Settings updates and channel submissions hold the same lock, so a checked input
-/// cannot cross a settings change before it enters the adapter's command channel.
 #[derive(Default)]
 pub(super) struct ProviderExecutions {
     executions: Vec<Weak<Mutex<ExecutionState>>>,
@@ -174,7 +168,6 @@ impl ProviderExecutions {
                 return false;
             };
             let mut state = execution.lock().unwrap();
-            // A new account reusing a deleted account's id does not own its live process.
             if state.availability.as_ref().is_err_and(|error| {
                 matches!(error.code.as_str(), "unknown_profile" | "unknown_acp_agent")
             }) {
@@ -233,7 +226,6 @@ pub(super) struct PreparedExecution {
 pub(super) struct ProviderHandle {
     pub(super) commands: ProviderCommands,
     pub(super) events: smol::channel::Receiver<AgentEvent>,
-    /// [`agent::SessionHandle::started_anew`].
     pub(super) started_anew: bool,
 }
 
@@ -295,10 +287,7 @@ impl ProviderCommands {
         }
         self.commands
             .try_send(command)
-            .map_err(|error| ProtocolError {
-                code: "provider_unavailable".into(),
-                message: error.to_string(),
-            })
+            .map_err(|error| ProtocolError::new("provider_unavailable", error.to_string()))
     }
 
     pub(super) fn is_closed(&self) -> bool {

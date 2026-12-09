@@ -1,26 +1,18 @@
-//! What a thread here owes a thread on another machine of the group: the report and the
-//! requests of a subagent that thread started here, and the firings of the watches it put
-//! on threads here.
 use tcode_core::control::{RemoteChildState, RemoteParent, RemoteWatch};
 use tcode_core::settlement::AgentReport;
 use tcode_protocol::MachineRequest;
 
 use crate::app::*;
 
-/// What names the sending of report `report` of `child_id`.
 pub(super) fn report_key(child_id: &str, report: &str) -> String {
     format!("report:{child_id}:{report}")
 }
 
-/// The other machine no longer takes it: its thread is gone, archived, or no longer waits
-/// on this one.
 fn not_taken(error: &ProtocolError) -> bool {
     error.code == "out_of_scope"
 }
 
 impl AppState {
-    /// Send the report `child_id` keeps for its lead on another machine, which keeps it
-    /// until that lead's harness has taken it.
     pub(in crate::app) fn send_report_to_lead(&mut self, child_id: &str, cx: &mut HostCx) {
         let Some(meta) = self.find_meta(child_id) else {
             return;
@@ -75,14 +67,11 @@ impl AppState {
                         }
                     });
                 }
-                // Kept, and sent again on the next contact with that machine.
                 Err(_) => {}
             },
         );
     }
 
-    /// The reports this machine's threads keep for leads on `machine`, or on every machine,
-    /// that the lead's machine has not queued yet.
     pub(super) fn send_reports_to_leads(&mut self, machine: Option<&str>, cx: &mut HostCx) {
         let due: Vec<String> = self
             .sessions
@@ -110,8 +99,6 @@ impl AppState {
         }
     }
 
-    /// A subagent's approval request or question for its lead on another machine, sent
-    /// once: it lives no longer than the subagent's provider.
     pub(in crate::app) fn send_callback_to_lead(
         &mut self,
         child: &SessionMeta,
@@ -131,8 +118,6 @@ impl AppState {
         self.call_machine(&parent.machine, None, request, false, cx, |_, _, _| {});
     }
 
-    /// Threads `ids` here are archived or deleted: the leads elsewhere of those that still
-    /// owed a report hear they will get none, once, and no longer wait on them.
     pub(in crate::app) fn remote_children_gone<'a>(
         &mut self,
         ids: impl IntoIterator<Item = &'a str>,
@@ -167,12 +152,10 @@ impl AppState {
         }
     }
 
-    /// Send the watch firings `thread` keeps for threads on other machines.
     pub(in crate::app) fn send_watch_firings(&mut self, thread: Option<&str>, cx: &mut HostCx) {
         self.send_watch_firings_where(thread, None, cx);
     }
 
-    /// Send the watch firings kept for threads on `machine`, or on every machine.
     pub(super) fn send_watch_firings_to(&mut self, machine: Option<&str>, cx: &mut HostCx) {
         self.send_watch_firings_where(None, machine, cx);
     }

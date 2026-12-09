@@ -1,14 +1,3 @@
-//! A prompt Antigravity leaves open with nothing more to say.
-//!
-//! `agy acp` can stop sending updates in the middle of a turn while its
-//! process lives on, and leave the turn's `session/prompt` unanswered for
-//! good; a `session/cancel` then goes unanswered too, so the thread would
-//! stay working, or stopping, until the process were killed (reported to
-//! T3 Code as pingdotgg/t3code#30271, and its fix taken here at the
-//! maintainer's word). A turn that hears nothing from the agent for
-//! [`SILENCE`] while nothing it waits on is open fails, and the process is
-//! ended, so the next message starts the session again.
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,32 +5,24 @@ use smol::channel::Sender;
 
 use super::subagents::ProactiveTracker;
 use crate::acp_session::{State, TurnEnd};
-use crate::{AgentEvent, Clock, SessionProcesses, TurnStatus};
+use crate::{AgentEvent, Clock, MutexExt as _, SessionProcesses, TurnStatus};
 
-/// How long an open turn may go without a word from the agent.
 pub(super) const SILENCE: Duration = Duration::from_secs(15 * 60);
 
-/// How often the silence is measured: the most it can run over [`SILENCE`].
 const CHECK: Duration = Duration::from_secs(60);
 
-/// When the agent was last heard from in the open turn.
 #[derive(Default)]
 pub(super) struct Watchdog {
     heard: Mutex<Option<Instant>>,
 }
 
 impl Watchdog {
-    /// The agent said something about the session.
     pub(super) fn hear(&self, now: Instant) {
-        *self.heard.lock().unwrap_or_else(|held| held.into_inner()) = Some(now);
+        *self.heard.lock_recover() = Some(now);
     }
 
-    /// Whether the open turn has heard nothing for [`SILENCE`] at `now`.
-    /// While the agent waits on something, a question to the user, a tool
-    /// of the turn or a subagent, the silence is its own and the count starts
-    /// over when it ends.
     pub(super) fn silent(&self, state: &State, subagents: bool, now: Instant) -> bool {
-        let mut heard = self.heard.lock().unwrap_or_else(|held| held.into_inner());
+        let mut heard = self.heard.lock_recover();
         if state.turn().is_none() {
             *heard = None;
             return false;
@@ -60,9 +41,6 @@ impl Watchdog {
     }
 }
 
-/// Fail the session's open turn once it falls [`Watchdog::silent`], and end
-/// the agent's process. Runs on the session's connection, the thread its
-/// notifications are handled on, and waits on the host's clock.
 pub(super) async fn run(
     watchdog: Arc<Watchdog>,
     state: Arc<Mutex<State>>,
@@ -74,11 +52,8 @@ pub(super) async fn run(
     loop {
         clock.timer_at(clock.now() + CHECK).await;
         let ended = {
-            let mut state = state.lock().unwrap_or_else(|held| held.into_inner());
-            let subagents = proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .subagents_running;
+            let mut state = state.lock_recover();
+            let subagents = proactive.lock_recover().subagents_running;
             match state.turn().map(str::to_owned) {
                 Some(turn) if watchdog.silent(&state, subagents, clock.now()) => {
                     let usage = state.usage();
@@ -132,10 +107,6 @@ mod tests {
         let _ = state.apply_update(update);
     }
 
-    /// An open turn fails after fifteen minutes with no word from the agent,
-    /// counted from what it last said; a tool of the turn still running, or a
-    /// subagent, is waited on, and the count starts over when it ends. With
-    /// no turn open there is nothing to fail.
     #[test]
     fn an_open_turn_fails_after_fifteen_silent_minutes_with_nothing_running() {
         let start = Instant::now();

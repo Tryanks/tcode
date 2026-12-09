@@ -1,21 +1,15 @@
-//! Pictures of a preview page — what is on screen, one element, or the whole
-//! document — as each engine can take them. A picture an engine cannot take
-//! is refused with the reason, never approximated.
-
-use gpui::{App, Entity};
+use crate::ui_prelude::*;
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
 use gpui_webview::WebView;
 use serde_json::Value;
 use tcode_protocol::PreviewResponse;
 
+use super::ReplyTx;
 #[cfg(target_os = "android")]
 use super::android::WebView;
 #[cfg(target_os = "windows")]
 use super::webview2::WebView;
 
-use super::ReplyTx;
-
-/// The largest picture taken, in pixels.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 const MAX_PIXELS: f64 = 16_000_000.;
 
@@ -25,8 +19,6 @@ pub(super) enum Region {
     FullPage,
 }
 
-/// An element's box as the page agent measured it, in CSS pixels of the
-/// viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ElementBox {
     x: f64,
@@ -44,7 +36,6 @@ pub(super) struct ElementBox {
 }
 
 impl ElementBox {
-    /// The agent's `rect` answer.
     pub(super) fn from_agent(value: &Value) -> Option<Self> {
         let number = |key: &str| value[key].as_f64();
         Some(Self {
@@ -60,7 +51,6 @@ impl ElementBox {
         })
     }
 
-    /// The part of the box inside the viewport: `(x, y, width, height)`.
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     fn visible(&self) -> Option<(f64, f64, f64, f64)> {
         let left = self.x.max(0.);
@@ -73,11 +63,9 @@ impl ElementBox {
 
 const NO_AREA: &str = "the element has no visible area to capture";
 
-/// Answer `reply` with a picture of `region` of `view`'s page.
 pub(super) fn capture(view: &Entity<WebView>, region: Region, reply: ReplyTx, cx: &mut App) {
     let picture = imp::capture(view, region, cx);
     cx.spawn(async move |_| {
-        // The engine's picture is waited for until the caller stops waiting.
         let result = futures_lite::future::or(async { Some(picture.await) }, async {
             reply.closed().await;
             None
@@ -98,14 +86,12 @@ fn png(bytes: Vec<u8>) -> PreviewResponse {
     }
 }
 
-/// A picture to come, as PNG bytes.
 type Picture = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>>>>;
 
 fn ready(result: Result<Vec<u8>, String>) -> Picture {
     Box::pin(std::future::ready(result))
 }
 
-/// A picture an engine's callback delivers.
 #[cfg(not(target_os = "android"))]
 fn delivered() -> (async_channel::Sender<Result<Vec<u8>, String>>, Picture) {
     let (tx, rx) = async_channel::bounded(1);
@@ -137,8 +123,6 @@ mod imp {
 
     pub(super) fn capture(view: &Entity<WebView>, region: Region, cx: &App) -> Picture {
         let webview = view.read(cx).raw().webview();
-        // The native frame, not the GPUI bounds: a hidden browser has never
-        // been laid out by GPUI, only staged offscreen.
         let frame = webview.frame();
         if frame.size.width <= 0. || frame.size.height <= 0. {
             return ready(Err("preview browser has no visible area".into()));
@@ -173,8 +157,6 @@ mod imp {
             };
             let _ = tx.try_send(result);
         });
-        // wry's iOS WKWebView binding declares no snapshot method, and
-        // objc2-web-kit's configuration is macOS only.
         unsafe {
             let configuration: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
                 rect.map(|rect| {
@@ -303,24 +285,22 @@ mod imp {
         }
     }
 
-    /// What is on screen: `CapturePreview`.
     fn preview(webview: &ICoreWebView2) -> Picture {
         let stream = match unsafe { CreateStreamOnHGlobal(Default::default(), true) } {
             Ok(stream) => stream,
             Err(error) => return ready(Err(format!("cannot buffer the screenshot: {error}"))),
         };
         let (tx, picture) = delivered();
-        let handler = CapturePreviewCompletedHandler::create(Box::new({
-            let stream = stream.clone();
-            move |result: windows_core::Result<()>| {
+        let handler = CapturePreviewCompletedHandler::create(Box::new(
+            clone_move!(stream => move |result: windows_core::Result<()>| {
                 let _ = tx.try_send(
                     result
                         .map_err(|error| format!("WebView2 CapturePreview failed: {error}"))
                         .and_then(|()| read_all(&stream)),
                 );
                 Ok(())
-            }
-        }));
+            }),
+        ));
         if let Err(error) = unsafe {
             webview.CapturePreview(
                 COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
@@ -354,9 +334,6 @@ mod imp {
         Ok(bytes)
     }
 
-    /// An element's box, or the whole document, from DevTools'
-    /// `Page.captureScreenshot`, which renders beyond the viewport:
-    /// `CapturePreview` takes only what is on screen.
     fn devtools_shot(webview: ICoreWebView2, clip: Option<(f64, f64, f64, f64)>) -> Picture {
         Box::pin(async move {
             let (x, y, width, height) = match clip {
@@ -439,8 +416,6 @@ mod imp {
         picture
     }
 
-    /// The snapshot as PNG, cut to `crop` (CSS pixels, the snapshot's user
-    /// space).
     fn encode(
         surface: &cairo::Surface,
         crop: Option<(f64, f64, f64, f64)>,

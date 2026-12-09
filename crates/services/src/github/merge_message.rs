@@ -1,5 +1,3 @@
-//! Leaving agents' credits out of the message GitHub would write for a merge or squash.
-
 const AGENT_EMAILS: [&str; 7] = [
     "noreply@anthropic.com",
     "claude@anthropic.com",
@@ -34,9 +32,6 @@ const AGENT_SITES: [&str; 9] = [
     "antigravity.google",
 ];
 
-/// The message without standalone agent `Co-authored-by` lines and "Generated with …" footers.
-/// People's credits, prose and anything quoted in code stay, and a message with nothing to
-/// remove comes back unchanged.
 pub fn remove_agent_credits(message: &str) -> String {
     let newline = if message.contains("\r\n") {
         "\r\n"
@@ -80,7 +75,6 @@ pub fn remove_agent_credits(message: &str) -> String {
         return message.to_owned();
     }
     let mut text = kept.join(newline);
-    // Blank lines the credits leave at the end go with them.
     loop {
         let trimmed = text.trim_end_matches([' ', '\t']);
         let Some(rest) = trimmed.strip_suffix('\n') else {
@@ -92,7 +86,6 @@ pub fn remove_agent_credits(message: &str) -> String {
     text
 }
 
-/// A code fence's marker and what follows it, for a line that opens or closes one.
 fn fence_delimiter(line: &str) -> Option<(&str, &str)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 {
@@ -104,7 +97,6 @@ fn fence_delimiter(line: &str) -> Option<(&str, &str)> {
     (length >= 3).then(|| rest.split_at(length))
 }
 
-/// The line's text without its list marker.
 fn credit_text(line: &str) -> &str {
     let text = line.trim();
     match text.strip_prefix(['-', '*']) {
@@ -131,7 +123,6 @@ fn is_agent_author(line: &str) -> bool {
     if email.is_empty() || email.contains('>') || !AGENT_EMAILS.contains(&email.as_str()) {
         return false;
     }
-    // GitHub's generic noreply address is also people's; only Copilot's name makes it an agent.
     let name = name.trim().to_lowercase();
     email != "noreply@github.com" || name == "github copilot" || name == "copilot"
 }
@@ -158,7 +149,6 @@ fn is_generated_footer(line: &str) -> bool {
     AGENT_NAMES.contains(&rest)
 }
 
-/// Markdown links to an agent's site, reduced to their text.
 fn unlink_agent_sites(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -180,7 +170,6 @@ fn unlink_agent_sites(text: &str) -> String {
     out
 }
 
-/// The label and length of `[label](https://site/…)` at the start of `text`.
 fn agent_link(text: &str) -> Option<(&str, usize)> {
     let close = text.find(']')?;
     let label = &text[1..close];

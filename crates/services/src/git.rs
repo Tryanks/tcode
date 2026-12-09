@@ -1,5 +1,4 @@
-//! App-owned Git process and filesystem infrastructure.
-
+use std::ffi::OsStr;
 use std::path::Path;
 
 use agent::{FileChange, FileChangeKind};
@@ -9,21 +8,8 @@ pub use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
 const MAX_RAW_DIFF_BYTES: usize = 200 * 1024;
 pub const MAX_FILE_TEXT_BYTES: u64 = 512 * 1024;
 
-fn working_tree_diff_args(ignore_whitespace: bool) -> Vec<String> {
-    let mut args = vec!["diff".into(), "HEAD".into()];
-    if ignore_whitespace {
-        args.push("-w".into());
-    }
-    args.push("--".into());
-    args
-}
-
-fn merge_base_args(base: &str) -> Vec<String> {
-    vec!["merge-base".into(), base.into(), "HEAD".into()]
-}
-
-fn branch_diff_args(merge_base: &str, ignore_whitespace: bool) -> Vec<String> {
-    let mut args = vec!["diff".into(), format!("{merge_base}...HEAD")];
+fn diff_args(revision: String, ignore_whitespace: bool) -> Vec<String> {
+    let mut args = vec!["diff".into(), revision];
     if ignore_whitespace {
         args.push("-w".into());
     }
@@ -37,17 +23,51 @@ struct ParsedFileChange {
     new_path: Option<String>,
 }
 
-fn git_command(cwd: &Path) -> std::process::Command {
+pub(crate) fn git_command(cwd: &Path) -> std::process::Command {
     let mut command = crate::process::command("git");
     command.env("GIT_OPTIONAL_LOCKS", "0").current_dir(cwd);
     command
 }
 
-fn git_output(cwd: &Path, args: &[String]) -> Result<std::process::Output, String> {
+fn git_output<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Result<std::process::Output, String> {
     git_command(cwd)
         .args(args)
         .output()
         .map_err(|error| error.to_string())
+}
+
+fn git_raw(cwd: &Path, args: &[String]) -> Result<Vec<u8>, String> {
+    let out = git_output(cwd, args)?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+pub(crate) fn run_output(mut command: std::process::Command, what: &str) -> Result<String, String> {
+    let out = command.output().map_err(|e| format!("git {what}: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!(
+            "git {what} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+pub(crate) fn run_git_os<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Result<String, String> {
+    let mut command = git_command(cwd);
+    command.args(args);
+    run_output(command, &format_args(args))
+}
+
+fn format_args<S: AsRef<OsStr>>(args: &[S]) -> String {
+    args.iter()
+        .map(|arg| arg.as_ref().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn append_capped(raw: &mut Vec<u8>, bytes: &[u8], truncated: &mut bool) {
@@ -139,11 +159,9 @@ fn split_git_patch(raw: &str, cwd: &Path, repo_prefix: &str) -> Vec<ParsedFileCh
 }
 
 fn repo_prefix(cwd: &Path) -> String {
-    let args = vec!["rev-parse".into(), "--show-prefix".into()];
-    git_output(cwd, &args)
+    git_raw(cwd, &["rev-parse".into(), "--show-prefix".into()])
         .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|out| String::from_utf8(out).ok())
         .map(|prefix| prefix.trim().to_string())
         .unwrap_or_default()
 }
@@ -211,21 +229,21 @@ fn load_file_texts(
         .collect()
 }
 
-/// The local branches and the one a branch diff defaults to, or git's error.
 fn git_branches(cwd: &Path) -> Result<(Vec<String>, Option<String>), String> {
     let mut branches = list_git_branches(cwd)?;
-    let origin_args = vec![
-        "symbolic-ref".into(),
-        "--quiet".into(),
-        "--short".into(),
-        "refs/remotes/origin/HEAD".into(),
-    ];
-    let origin_default = git_output(cwd, &origin_args)
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let origin_default = git_raw(
+        cwd,
+        &[
+            "symbolic-ref".into(),
+            "--quiet".into(),
+            "--short".into(),
+            "refs/remotes/origin/HEAD".into(),
+        ],
+    )
+    .ok()
+    .and_then(|out| String::from_utf8(out).ok())
+    .map(|value| value.trim().to_string())
+    .filter(|value| !value.is_empty());
     if let Some(origin) = &origin_default
         && !branches.contains(origin)
     {
@@ -257,67 +275,40 @@ pub fn load_git_diff(
             };
         }
     };
+    let used_base = (scope == GitDiffScope::Branch).then(|| {
+        base.map(str::to_owned)
+            .or(default_base)
+            .unwrap_or_else(|| "HEAD".into())
+    });
+    let err = |error| GitDiffResult {
+        error: Some(error),
+        branches: branches.clone(),
+        base: used_base.clone(),
+        ..GitDiffResult::default()
+    };
     let mut base_revision = None;
-    let mut used_base = None;
-    let args = match scope {
-        GitDiffScope::WorkingTree => working_tree_diff_args(ignore_whitespace),
-        GitDiffScope::Branch => {
-            // Without a base, in a checkout with no branch to default to, the diff is HEAD's.
-            let base = used_base.insert(
-                base.map(str::to_owned)
-                    .or(default_base)
-                    .unwrap_or_else(|| "HEAD".into()),
-            );
-            let merge_base = match git_output(cwd, &merge_base_args(base)) {
-                Ok(output) if output.status.success() => {
-                    String::from_utf8_lossy(&output.stdout).trim().to_string()
-                }
-                Ok(output) => {
-                    return GitDiffResult {
-                        error: Some(String::from_utf8_lossy(&output.stderr).trim().to_string()),
-                        branches,
-                        base: used_base,
-                        ..GitDiffResult::default()
-                    };
-                }
-                Err(error) => {
-                    return GitDiffResult {
-                        error: Some(error),
-                        branches,
-                        base: used_base,
-                        ..GitDiffResult::default()
-                    };
-                }
+    let args = match &used_base {
+        None => diff_args("HEAD".into(), ignore_whitespace),
+        Some(base) => {
+            let merge_base = match git_raw(cwd, &["merge-base".into(), base.clone(), "HEAD".into()])
+            {
+                Ok(out) => String::from_utf8_lossy(&out).trim().to_string(),
+                Err(error) => return err(error),
             };
-            let args = branch_diff_args(&merge_base, ignore_whitespace);
+            let args = diff_args(format!("{merge_base}...HEAD"), ignore_whitespace);
             base_revision = Some(merge_base);
             args
         }
     };
-    let output = match git_output(cwd, &args) {
-        Ok(output) if output.status.success() => output,
-        Ok(output) => {
-            return GitDiffResult {
-                error: Some(String::from_utf8_lossy(&output.stderr).trim().to_string()),
-                branches,
-                base: used_base,
-                ..GitDiffResult::default()
-            };
-        }
-        Err(error) => {
-            return GitDiffResult {
-                error: Some(error),
-                branches,
-                base: used_base,
-                ..GitDiffResult::default()
-            };
-        }
+    let stdout = match git_raw(cwd, &args) {
+        Ok(stdout) => stdout,
+        Err(error) => return err(error),
     };
     let mut raw = Vec::new();
     let mut truncated = false;
-    append_capped(&mut raw, &output.stdout, &mut truncated);
+    append_capped(&mut raw, &stdout, &mut truncated);
     if scope == GitDiffScope::WorkingTree && !truncated {
-        let untracked_args = vec![
+        let untracked_args: Vec<String> = vec![
             "ls-files".into(),
             "--others".into(),
             "--exclude-standard".into(),
@@ -359,7 +350,6 @@ pub fn load_git_diff(
     }
 }
 
-/// Read the branch from a checkout, linked worktree, submodule, or its subdirectory.
 pub fn read_git_branch(cwd: &Path) -> Option<String> {
     let git = cwd.ancestors().find_map(|root| {
         let path = root.join(".git");
@@ -382,8 +372,6 @@ pub fn read_git_branch(cwd: &Path) -> Option<String> {
     }
 }
 
-/// Parse `git for-each-ref` output into a list of branch names (blank lines
-/// dropped, whitespace trimmed).
 fn parse_branch_list(output: &str) -> Vec<String> {
     output
         .lines()
@@ -393,82 +381,41 @@ fn parse_branch_list(output: &str) -> Vec<String> {
         .collect()
 }
 
-/// The local git branches of `cwd`, or git's error.
 pub fn list_git_branches(cwd: &Path) -> Result<Vec<String>, String> {
-    let args = [
-        "for-each-ref".into(),
-        "--format=%(refname:short)".into(),
-        "refs/heads".into(),
-    ];
-    let output = git_output(cwd, &args)?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
-    Ok(parse_branch_list(&String::from_utf8_lossy(&output.stdout)))
+    let stdout = git_raw(
+        cwd,
+        &[
+            "for-each-ref".into(),
+            "--format=%(refname:short)".into(),
+            "refs/heads".into(),
+        ],
+    )?;
+    Ok(parse_branch_list(&String::from_utf8_lossy(&stdout)))
 }
 
-/// Why a `git checkout` was refused.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckoutError {
-    /// The working tree has uncommitted changes.
     Dirty,
-    /// git failed (spawn error or non-zero checkout).
     Git(String),
 }
 
-/// Check out `branch` in `cwd` iff the working tree is clean.
 pub fn checkout_if_clean(cwd: &Path, branch: &str) -> Result<(), CheckoutError> {
-    let status = crate::process::command("git")
-        .args(["status", "--porcelain"])
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| CheckoutError::Git(format!("git status failed: {e}")))?;
-    if !status.status.success() {
-        let stderr = String::from_utf8_lossy(&status.stderr);
-        return Err(CheckoutError::Git(format!(
-            "git status failed: {}",
-            stderr.trim()
-        )));
-    }
-    if !status.stdout.is_empty() {
+    if !run_git(cwd, &["status", "--porcelain"])
+        .map_err(CheckoutError::Git)?
+        .is_empty()
+    {
         return Err(CheckoutError::Dirty);
     }
-    let checkout = crate::process::command("git")
-        .args(["checkout", branch])
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| CheckoutError::Git(format!("git checkout failed: {e}")))?;
-    if !checkout.status.success() {
-        let stderr = String::from_utf8_lossy(&checkout.stderr);
-        return Err(CheckoutError::Git(format!(
-            "git checkout failed: {}",
-            stderr.trim()
-        )));
-    }
+    run_git(cwd, &["checkout", branch]).map_err(CheckoutError::Git)?;
     Ok(())
 }
 
 pub fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let out = git_command(cwd)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
+    run_git_os(cwd, args)
 }
 
-/// Whether `cwd` is inside a work tree: `false` where git says it is not a repository, and
-/// git's error, or why git could not run, otherwise.
 pub(crate) fn is_git_repo(cwd: &Path) -> Result<bool, String> {
     let args = ["rev-parse", "--is-inside-work-tree"];
-    // Git's own words decide "not a repository", so they are read untranslated.
     let out = git_command(cwd)
         .env("LC_ALL", "C")
         .args(args)
@@ -484,14 +431,10 @@ pub(crate) fn is_git_repo(cwd: &Path) -> Result<bool, String> {
     }
 }
 
-/// The repository state of `cwd`; the default outside a repository, and git's
-/// own error when it cannot tell, or cannot read the status or the changed lines.
 pub fn read_status(cwd: &Path) -> Result<GitStatus, String> {
     if !is_git_repo(cwd)? {
         return Ok(GitStatus::default());
     }
-    // `-z` prints paths unquoted; `status.relativePaths=false` makes them
-    // relative to the repository root, as `--no-relative` does for numstat.
     let porcelain = run_git(
         cwd,
         &[
@@ -538,9 +481,6 @@ fn read_numstat(cwd: &Path) -> Result<Vec<(String, u32, u32)>, String> {
     Ok(out)
 }
 
-/// Rows of `git diff --numstat -z`, in the format git-diff(1) gives for it: a
-/// renamed or copied entry leaves the path empty and is followed by its
-/// preimage and postimage paths, each in its own NUL-terminated field.
 fn parse_numstat(text: &str, out: &mut Vec<(String, u32, u32)>) {
     let mut fields = text.split('\0');
     while let Some(field) = fields.next() {
@@ -558,7 +498,6 @@ fn parse_numstat(text: &str, out: &mut Vec<(String, u32, u32)>) {
         let Some(path) = path else {
             break;
         };
-        // A binary file has `-` for both counts: git counts no lines in it.
         let (Ok(insertions), Ok(deletions)) = (insertions.parse(), deletions.parse()) else {
             continue;
         };
@@ -672,10 +611,6 @@ pub fn stage_for_commit(cwd: &Path, included: Option<&[String]>) -> Result<(), S
     }
 }
 
-/// Pathspecs naming exactly the [`read_status`] paths, which are relative to
-/// the repository root whatever directory of it `cwd` is: `top` anchors them
-/// there and `literal` keeps a `*` or `[` in a file name from matching others
-/// (gitglossary(7), "pathspec").
 fn status_pathspecs(paths: &[String]) -> Vec<String> {
     paths
         .iter()
@@ -684,12 +619,12 @@ fn status_pathspecs(paths: &[String]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
     use tcode_core::git::GitFileEntry;
 
-    fn run(root: &Path, args: &[&str]) {
+    pub(crate) fn run(root: &Path, args: &[&str]) {
         let output = crate::process::command("git")
             .args(args)
             .current_dir(root)
@@ -707,7 +642,7 @@ mod tests {
         );
     }
 
-    fn scratch_repo(prefix: &str) -> (PathBuf, PathBuf) {
+    pub(crate) fn scratch_repo(prefix: &str) -> (PathBuf, PathBuf) {
         let temp = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         let root = temp.join("repo");
         std::fs::create_dir_all(&root).unwrap();
@@ -722,8 +657,6 @@ mod tests {
             ],
         );
         run(&root, &["config", "core.autocrlf", "false"]);
-        // Production merge-back commits in this repo; CI runners have no
-        // global git identity, so pin one at the repo level.
         run(&root, &["config", "user.name", "tcode"]);
         run(&root, &["config", "user.email", "tcode@localhost"]);
         std::fs::write(root.join("tracked.txt"), "initial\n").unwrap();
@@ -867,9 +800,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// From a subdirectory, status names every change by its path from the
-    /// repository root, unquoted, with the line counts git gives for it, and a
-    /// commit of a selection takes exactly those paths.
     #[test]
     fn status_from_a_subdirectory_names_paths_that_commit_selects() {
         let (temp, root) = scratch_repo("tcode-status-subdirectory-test");
@@ -923,8 +853,6 @@ mod tests {
             .into_iter()
             .map(|file| file.path)
             .collect();
-        // Staging the selection resets the index first, so the unselected
-        // rename is back to a deletion and an untracked file.
         assert_eq!(
             remaining,
             [
@@ -939,8 +867,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// The branch counts as the default one only when `origin/HEAD` names it:
-    /// a remote that names none leaves it unknown, whatever the branch is called.
     #[test]
     fn status_tracks_the_upstream_and_the_branch_origin_head_names() {
         let (temp, root) = scratch_repo("tcode-status-upstream-test");
@@ -971,8 +897,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// A branch diff asked for without a base is read against the branch `origin/HEAD` names,
-    /// though a `main` exists, and says which base it used.
     #[test]
     fn a_branch_diff_defaults_to_the_base_origin_head_names() {
         let (temp, root) = scratch_repo("tcode-diff-default-base-test");
@@ -999,8 +923,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// A folder git says is no repository has the empty status; one git cannot run in is the
-    /// reason, not "no repository".
     #[test]
     fn no_repository_is_told_apart_from_git_failing_to_run() {
         let temp = std::env::temp_dir().join(format!("tcode-no-repo-{}", uuid::Uuid::new_v4()));
@@ -1010,7 +932,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// A repository whose status git cannot read is git's error, not a clean tree.
     #[test]
     fn a_status_git_cannot_read_is_its_error() {
         let (temp, root) = scratch_repo("tcode-status-unreadable-test");

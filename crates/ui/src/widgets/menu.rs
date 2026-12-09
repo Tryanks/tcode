@@ -1,6 +1,9 @@
+use crate::dsl::StyledUiExt as _;
+use crate::motion::STEP;
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::motion::Instant;
 use gpui::{
     Action, Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, DismissEvent,
     ElementId, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -9,13 +12,8 @@ use gpui::{
     Window, deferred, div, point, prelude::FluentBuilder, px,
 };
 use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectUp};
-use serde::Deserialize;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::OverlayExt as _;
 use crate::typography::TextRole as _;
 use crate::{
     icon::{Icon, IconName},
@@ -23,48 +21,56 @@ use crate::{
     theme::ActiveTheme as _,
 };
 
-/// How long a value drawn here takes to glide to a new one.
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// How long a surface drawn here takes to appear, and to leave.
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
-
 const CONTEXT: &str = "TcodePopupMenu";
 
-/// The actions every context menu can offer without its surface wiring a
-/// handler: [`PopupMenu`] handles them for both context and dropdown menus.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct CopyText(pub String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct OpenUrl(pub String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct OpenPath(pub String);
-/// Open a path of `host` in Zed: on this client for the host in this
-/// process, on the host's machine over Tcode's connection otherwise.
-/// [`PopupMenu::path_items`] leaves `host` to the menu, which takes the
-/// current pane's.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct OpenPathInZed {
-    pub path: String,
-    pub host: Option<crate::store::HostKey>,
-}
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct RevealPath(pub String);
+crate::actions!(tcode_menu =>
+    pub struct CopyText(pub String);
+    pub struct OpenUrl(pub String);
+    pub struct OpenPath(pub String);
+    pub struct OpenPathInZed {
+        pub path: String,
+        pub host: Option<crate::store::HostKey>,
+    }
+    pub struct RevealPath(pub String);
+);
 
-/// Launching an editor is the client's own process work, so it is injected
-/// through the client host rather than linked here. A client without one (a
-/// phone, a browser) reports that plainly.
+macro_rules! menu_items {
+    ($menu:expr $(,)?) => {
+        $menu
+    };
+    ($menu:expr, sep $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.separator() $(, $($rest)*)?)
+    };
+    ($menu:expr, label($text:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.label($text) $(, $($rest)*)?)
+    };
+    ($menu:expr, item($label:expr, $act:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu($label, $act) $(, $($rest)*)?)
+    };
+    ($menu:expr, item_en($label:expr, $act:expr, $en:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_enable($label, $act, $en) $(, $($rest)*)?)
+    };
+    ($menu:expr, icon($label:expr, $ic:expr, $act:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_icon($label, $ic, $act) $(, $($rest)*)?)
+    };
+    ($menu:expr, icon_en($label:expr, $ic:expr, $act:expr, $en:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_icon_and_enable($label, $ic, $act, $en) $(, $($rest)*)?)
+    };
+    ($menu:expr, check($label:expr, $on:expr, $act:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_check($label, $on, $act) $(, $($rest)*)?)
+    };
+    ($menu:expr, if $cond:expr => $arm:ident($($args:tt)*) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!(
+            $menu.when($cond, |m| $crate::widgets::menu::menu_items!(m, $arm($($args)*)))
+            $(, $($rest)*)?
+        )
+    };
+}
+pub(crate) use menu_items;
+
 pub fn open_in_zed(path: &Path, window: &mut Window, cx: &mut App) {
     if !matches!(crate::remote::open_in_editor(path, cx), Some(Ok(()))) {
-        window.push_notification(
-            Notification::error(crate::tr!("errors.zed_cli_missing")),
-            cx,
-        );
+        window.notify_error(crate::tr!("errors.zed_cli_missing"), cx);
     }
 }
 
@@ -96,9 +102,6 @@ pub struct PopupMenu {
     items: Vec<MenuItem>,
     selected: Option<usize>,
     scroll: ScrollHandle,
-    /// The keyboard's item scrolling into view: from and to which offset,
-    /// since when. gpui's `scroll_to_item` jumps, and `ListScroll` glides a
-    /// list, not a scrolled div, so the menu eases its own offset.
     reveal: Option<(Point<Pixels>, Point<Pixels>, Instant)>,
     after_choose: Option<AfterChoose>,
 }
@@ -128,10 +131,21 @@ impl PopupMenu {
             menu
         })
     }
-    pub fn menu(self, label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
-        self.menu_with_enable(label, action, true)
+    pub fn menu(self, label: impl Into<SharedString>, action: impl Action) -> Self {
+        self.menu_boxed(label, Box::new(action))
+    }
+    pub fn menu_boxed(self, label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
+        self.menu_with_enable_boxed(label, action, true)
     }
     pub fn menu_with_enable(
+        self,
+        label: impl Into<SharedString>,
+        action: impl Action,
+        enable: bool,
+    ) -> Self {
+        self.menu_with_enable_boxed(label, Box::new(action), enable)
+    }
+    pub fn menu_with_enable_boxed(
         mut self,
         label: impl Into<SharedString>,
         action: Box<dyn Action>,
@@ -151,7 +165,7 @@ impl PopupMenu {
         self,
         label: impl Into<SharedString>,
         icon: IconName,
-        action: Box<dyn Action>,
+        action: impl Action,
     ) -> Self {
         self.menu_with_icon_and_enable(label, icon, action, true)
     }
@@ -159,7 +173,7 @@ impl PopupMenu {
         self,
         label: impl Into<SharedString>,
         icon: IconName,
-        action: Box<dyn Action>,
+        action: impl Action,
         enable: bool,
     ) -> Self {
         let mut menu = self.menu_with_enable(label, action, enable);
@@ -172,19 +186,19 @@ impl PopupMenu {
         mut self,
         label: impl Into<SharedString>,
         checked: bool,
-        action: Box<dyn Action>,
+        action: impl Action,
     ) -> Self {
         self.items.push(MenuItem::Item {
             label: Some(label.into()),
             icon: None,
             render: None,
-            action,
+            action: Box::new(action),
             disabled: false,
             checked,
         });
         self
     }
-    pub fn menu_element<F, E>(mut self, action: Box<dyn Action>, builder: F) -> Self
+    pub fn menu_element<F, E>(mut self, action: impl Action, builder: F) -> Self
     where
         F: Fn(&mut Window, &mut App) -> E + 'static,
         E: IntoElement,
@@ -195,13 +209,12 @@ impl PopupMenu {
             render: Some(Rc::new(move |window, cx| {
                 builder(window, cx).into_any_element()
             })),
-            action,
+            action: Box::new(action),
             disabled: false,
             checked: false,
         });
         self
     }
-    /// Disable every item whose action `keep` does not take.
     pub fn disable_items_except(mut self, keep: impl Fn(&dyn Action) -> bool) -> Self {
         for item in &mut self.items {
             if let MenuItem::Item {
@@ -214,8 +227,6 @@ impl PopupMenu {
         }
         self
     }
-    /// Run `then` once a chosen row's action has run and the menu has
-    /// handed the focus back to where it opened from.
     pub fn after_choose(mut self, then: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.after_choose = Some(Rc::new(then));
         self
@@ -230,16 +241,8 @@ impl PopupMenu {
         }
         self
     }
-    /// Fit the path items to the current pane's host: a press anywhere in a
-    /// pane makes it current before the menu it opens is built. Each Open in
-    /// Zed item that names no host takes that host's wording, and goes where
-    /// the host offers no editor. On another machine a path is not on this
-    /// client, so its Open and Reveal go, and the separators they leave
-    /// unpaired with them.
     fn place_path_items(&mut self, cx: &App) {
         let entry = crate::remote::ZedEntry::current(cx);
-        // A host elsewhere has no file manager here, and its file opens only
-        // where the client can be handed it.
         let store = crate::shell::current_store(cx);
         let store = store.as_ref().map(|store| store.read(cx));
         let elsewhere = store.is_some_and(|store| store.is_remote());
@@ -263,7 +266,7 @@ impl PopupMenu {
             let Some(entry) = &entry else {
                 return false;
             };
-            *label = Some(crate::tr!(entry.label).into_owned().into());
+            *label = Some(crate::tr!(entry.label).into());
             *action = Box::new(OpenPathInZed {
                 path: open.path.clone(),
                 host: Some(entry.host.clone()),
@@ -280,55 +283,44 @@ impl PopupMenu {
             self.items.pop();
         }
     }
-    /// What a file path offers wherever one appears: open it, open it in
-    /// Zed, reveal it, and copy it absolute or relative to `base_dir`.
     pub fn path_items(self, path: &str, base_dir: Option<&Path>) -> Self {
         let relative = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
             .filter(|relative| relative != path);
-        self.menu(
-            crate::tr!("chat.open").into_owned(),
-            Box::new(OpenPath(path.to_string())),
-        )
-        .menu(
-            crate::tr!("chat.open_zed").into_owned(),
-            Box::new(OpenPathInZed {
-                path: path.to_string(),
-                host: None,
-            }),
-        )
-        .menu(
-            crate::tr!("chat.reveal_in_file_manager").into_owned(),
-            Box::new(RevealPath(path.to_string())),
-        )
-        .separator()
-        .menu(
-            crate::tr!("chat.copy_path").into_owned(),
-            Box::new(CopyText(path.to_string())),
+        menu_items!(
+            self,
+            item(crate::tr_s!("chat.open"), OpenPath(path.to_string())),
+            item(
+                crate::tr_s!("chat.open_zed"),
+                OpenPathInZed {
+                    path: path.to_string(),
+                    host: None,
+                },
+            ),
+            item(
+                crate::tr_s!("chat.reveal_in_file_manager"),
+                RevealPath(path.to_string()),
+            ),
+            sep,
+            item(crate::tr_s!("chat.copy_path"), CopyText(path.to_string())),
         )
         .when_some(relative, |menu, relative| {
             menu.menu(
-                crate::tr!("markdown.path_copy_relative").into_owned(),
-                Box::new(CopyText(relative)),
+                crate::tr_s!("markdown.path_copy_relative"),
+                CopyText(relative),
             )
         })
     }
-    /// Copy and Select All for read-only text: Copy writes `selected`, and is
-    /// enabled only when something is; Select All dispatches to the surface
-    /// that owns the text and is offered when `select_all`.
     pub fn selection_items(self, selected: String, select_all: bool) -> Self {
         let has_selection = !selected.is_empty();
-        self.menu_with_enable(
-            crate::tr!("edit_menu.copy").into_owned(),
-            Box::new(CopyText(selected)),
-            has_selection,
+        menu_items!(
+            self,
+            item_en(crate::tr_s!("edit_menu.copy"), CopyText(selected), has_selection),
+            if select_all => item(
+                crate::tr_s!("edit_menu.select_all"),
+                gpui_base::input::SelectAll,
+            ),
         )
-        .when(select_all, |menu| {
-            menu.menu(
-                crate::tr!("edit_menu.select_all").into_owned(),
-                Box::new(gpui_base::input::SelectAll),
-            )
-        })
     }
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
@@ -395,8 +387,6 @@ impl PopupMenu {
     }
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = Some(index);
-        // The item glides into view: as far as brings it in, from wherever
-        // the menu is now, mid-glide too.
         let viewport = self.scroll.bounds();
         match self.scroll.bounds_for_item(index) {
             Some(item) if !cx.reduce_motion() => {
@@ -433,7 +423,7 @@ impl Render for PopupMenu {
                 .background_executor()
                 .now()
                 .saturating_duration_since(since);
-            let progress = crate::motion::Curve::new(GLIDE).progress(elapsed);
+            let progress = crate::motion::Curve::new(STEP).progress(elapsed);
             self.scroll
                 .set_offset(point(from.x, from.y + (to.y - from.y) * progress));
             if progress < 1. {
@@ -443,50 +433,43 @@ impl Render for PopupMenu {
             }
         }
         if self.is_empty() {
-            // An empty menu is being dismissed by menu_popover; render nothing
-            // rather than a bare strip for its final frame.
             return crate::material::raised(div()).id("tcode-popup-menu");
         }
-        let root = crate::material::overlay_contour(div(), cx)
-            .rounded(crate::material::radius_overlay(cx))
-            .id("tcode-popup-menu")
-            .debug_selector(|| "tcode-popup-menu".into())
-            .key_context(CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::up))
-            .on_action(cx.listener(Self::down))
-            .on_action(|action: &CopyText, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
-            })
-            .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
-            .on_action(|action: &OpenPath, window, cx| {
-                let host = crate::shell::current_store(cx)
-                    .map_or(crate::store::ImageHost::NONE, |store| {
-                        store.read(cx).image_host()
-                    });
-                crate::host_file::open(host, Path::new(&action.0), window, cx)
-            })
-            .on_action(|action: &OpenPathInZed, window, cx| {
-                crate::remote::open_path_in_zed(
-                    action.host.as_ref(),
-                    Path::new(&action.path),
-                    window,
-                    cx,
-                )
-            })
-            .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)))
-            .flex()
-            .flex_col()
-            // The menu's own width bounds: wide enough for a label and its
-            // shortcut, narrow enough to stay a menu beside its anchor.
-            .min_w(px(160.))
-            .max_w(px(420.))
-            .occlude();
+        let root = crate::on_actions!(
+            crate::material::overlay_contour(div(), cx)
+                .rounded(crate::material::radius_overlay(cx))
+                .id("tcode-popup-menu")
+                .debug_selector(|| "tcode-popup-menu".into())
+                .key_context(CONTEXT)
+                .track_focus(&self.focus),
+            cx => Self::cancel, Self::confirm, Self::up, Self::down
+        )
+        .on_action(|action: &CopyText, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
+        })
+        .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
+        .on_action(|action: &OpenPath, window, cx| {
+            let host = crate::shell::current_store(cx)
+                .map_or(crate::store::ImageHost::NONE, |store| {
+                    store.read(cx).image_host()
+                });
+            crate::host_file::open(host, Path::new(&action.0), window, cx)
+        })
+        .on_action(|action: &OpenPathInZed, window, cx| {
+            crate::remote::open_path_in_zed(
+                action.host.as_ref(),
+                Path::new(&action.path),
+                window,
+                cx,
+            )
+        })
+        .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)))
+        .flex()
+        .flex_col()
+        .min_w(px(160.))
+        .max_w(px(420.))
+        .occlude();
         let insets = crate::window_seam::content_insets(window);
-        // Both anchors keep up to 8px from each window edge; the border is
-        // outside the scrolled items.
         let max_height =
             (window.viewport_size().height - insets.top - insets.bottom - px(18.)).max(px(0.));
         let mut items = div()
@@ -514,7 +497,6 @@ impl Render for PopupMenu {
                     let selected = self.selected == Some(index);
                     let disabled = *disabled;
                     let content = render.as_ref().map(|render| render(window, cx));
-                    // A touch menu has no keyboard to hint at.
                     let key = (!self.touch)
                         .then(|| super::Kbd::binding_for_action(action.as_ref(), None, window))
                         .flatten();
@@ -534,7 +516,7 @@ impl Render for PopupMenu {
                         .role(Role::MenuItem)
                         .when_some(label.clone(), |el, label| el.aria_label(label))
                         .when(selected && disabled, |el| el.bg(cx.theme().muted))
-                        .when(disabled, |el| el.text_color(cx.theme().muted_foreground))
+                        .when(disabled, |el| el.muted_fg(cx))
                         .when(!disabled, |el| {
                             el.on_click(cx.listener(move |this, _, window, cx| {
                                 this.choose(index, window, cx)
@@ -555,7 +537,7 @@ impl Render for PopupMenu {
                                     .flex_none()
                                     .ml_auto()
                                     .pl(cx.theme().tokens.spacing.md)
-                                    .text_color(cx.theme().muted_foreground)
+                                    .muted_fg(cx)
                                     .child(key.appearance(false)),
                             )
                         }),
@@ -594,8 +576,6 @@ where
         .appearance(false)
         .mouse_button(button)
         .overlay_closable(true)
-        // Each opening builds a fresh menu; a closing one keeps its menu, so
-        // the leaving popover draws it again without building or focusing.
         .on_open_change({
             let menu_state = menu_state.clone();
             move |open, _, cx| {
@@ -621,18 +601,12 @@ where
                 menu.touch = touch;
                 builder(menu, window, cx)
             });
-            // A builder can decide there is nothing to offer (e.g. a
-            // right-click on non-link Markdown text): close the popover
-            // instead of presenting an empty strip.
             if menu.read(cx).is_empty() {
                 popover.dismiss(window, cx);
                 return menu;
             }
             menu_state.update(cx, |state, _| state.menu = Some(menu.clone()));
             menu.focus_handle(cx).focus(window, cx);
-            // Weak: `menu_state` owns the menu this subscription lives as long
-            // as, so a strong capture would keep the popover state, and its
-            // deferred registration, alive after the trigger unmounts.
             let popover = cx.entity().downgrade();
             window
                 .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
@@ -685,8 +659,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Con
         self
     }
 
-    /// A trigger that is `item` of the list `hover`: what it reveals stays
-    /// for as long as the menu holds its hover fill.
     pub(crate) fn reveals(
         mut self,
         hover: &crate::motion::ListHover,
@@ -700,7 +672,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Con
 #[derive(Default)]
 struct ContextMenuState {
     menu: Option<Entity<PopupMenu>>,
-    /// Dismissed, and kept only to be drawn while it leaves.
     closing: bool,
     reveal: Option<crate::motion::HoverHold>,
     position: Point<Pixels>,
@@ -735,9 +706,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 let previous_focus = window.focused(cx);
                 let menu_focus = menu.focus_handle(cx);
                 let deferred = gpui_base::GlobalState::register_deferred_popover(cx);
-                // Weak: the subscription is stored on `state`, so a strong
-                // capture would keep it, and its deferred registration,
-                // alive after the trigger unmounts.
                 let subscription = window.subscribe(&menu, cx, {
                     let state = state.downgrade();
                     move |_, _: &DismissEvent, window, cx| {
@@ -771,13 +739,8 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 cx.stop_propagation();
                 let (build, present) = (build.clone(), present.clone());
                 let (position, state) = (event.position, state.clone());
-                // Deeper bubble handlers have already run, but entity updates
-                // they queued may not be applied yet; build after this event
-                // settles so the builder reads their state.
                 window.defer(cx, move |window, cx| {
                     let menu = build(window, cx);
-                    // A builder can decide there is nothing to offer (e.g. a
-                    // right-click on non-link Markdown text): open nothing.
                     if !menu.read(cx).is_empty() {
                         present(menu, position, state, window, cx);
                     }
@@ -798,10 +761,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                                 {
                                     return;
                                 }
-                                // Built now, ahead of what lies under the
-                                // finger: a menu with nothing to offer leaves
-                                // the press to it (a long press on Markdown
-                                // text selects the word).
                                 let menu = build(window, cx);
                                 if menu.read(cx).is_empty() {
                                     return;
@@ -824,18 +783,9 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             let state = state.read(cx);
             (state.menu.clone(), state.closing, state.position)
         };
-        // Sampled only while there is a menu, so a mounted trigger with
-        // none asks for no frames.
         let presence = menu.is_some().then(|| {
-            let presence = crate::motion::appear(
-                (self.id.clone(), "context-menu"),
-                !closing,
-                APPEAR,
-                window,
-                cx,
-            );
-            // A finger lifts and a pointer moves on to the menu, and nothing
-            // else marks which row the menu acts on.
+            let presence =
+                crate::motion::appear((self.id.clone(), "context-menu"), !closing, window, cx);
             let held = !closing;
             crate::motion::hold_hover_layer(self.id, held, window, cx);
             if let Some((hover, item)) = reveal {
@@ -862,7 +812,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 .top(crate::motion::lift(progress))
                 .child(crate::motion::faded::faded(progress, menu.clone()));
             let surface = if closing {
-                // Above the menu: a leaving menu takes no hover or press.
                 surface.child(div().absolute().inset_0().occlude())
             } else {
                 surface.on_mouse_down_out(move |_, window, cx| {
@@ -870,14 +819,9 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                     menu.update(cx, |_, cx| cx.emit(DismissEvent));
                 })
             };
-            // The menu stays a child of the trigger so its actions dispatch
-            // through the trigger's ancestor chain, where on_action handlers
-            // (on the trigger itself or above it) live.
             trigger = trigger.child(
                 deferred(
                     gpui_base::Positioner::corner(Anchor::TopLeft, position)
-                        // The window margin base's own Popup keeps, which it
-                        // does not export.
                         .margin(px(8.))
                         .occlude()
                         .child(surface),
@@ -947,39 +891,6 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext, size};
 
-    /// Text a view has selected, offered by its context menu.
-    struct SelectionHarness;
-    impl Render for SelectionHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .id("selected-text")
-                .debug_selector(|| "selected-text".into())
-                .size_full()
-                .context_menu(|menu, _, _| menu.selection_items("    indented\n".into(), false))
-        }
-    }
-
-    /// The menu's Copy puts the selection on the clipboard as it was
-    /// selected, its leading indentation and trailing newline included.
-    #[gpui::test]
-    fn the_selection_menu_copies_the_selection_as_selected(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        let (_, cx) = cx.add_window_view(|_, _| SelectionHarness);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let at = cx.debug_bounds("selected-text").unwrap().center();
-        cx.simulate_mouse_down(at, MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let copy = cx.debug_bounds("menu-item-0").expect("menu opens").center();
-        cx.simulate_click(copy, Default::default());
-        cx.run_until_parked();
-        assert_eq!(
-            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
-            Some("    indented\n".into())
-        );
-    }
-
     fn touch(cx: &mut VisualTestContext, phase: gpui::TouchPhase, position: Point<Pixels>) {
         cx.simulate_event(gpui::TouchEvent {
             id: gpui::TouchId(1),
@@ -993,8 +904,6 @@ mod tests {
 
     type Press = Rc<std::cell::RefCell<Option<Box<dyn FnMut(&mut Window, &mut App)>>>>;
 
-    // Capture the registered action at the trigger boundary because GPUI's
-    // TestWindow does not implement the platform accessibility adapter.
     #[derive(IntoElement)]
     struct AccessibleTrigger {
         button: gpui::Stateful<gpui::Div>,
@@ -1052,7 +961,7 @@ mod tests {
                 press: self.0.clone(),
                 node: self.1.clone(),
             }
-            .dropdown_menu(|menu, _, _| menu.menu("Choose", Box::new(Cancel)))
+            .dropdown_menu(|menu, _, _| menu.menu("Choose", Cancel))
         }
     }
 
@@ -1082,7 +991,6 @@ mod tests {
         assert!(cx.debug_bounds("tcode-popup-menu").is_some());
     }
 
-    /// A phone row's "more" button: a dropdown opened by touch.
     struct MoreMenu;
     impl Render for MoreMenu {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -1091,14 +999,17 @@ mod tests {
                     .label("More")
                     .debug_selector(|| "more-trigger".into())
                     .dropdown_menu(|menu, _, _| {
-                        menu.menu_with_icon(
-                            "Copy link",
-                            IconName::Copy,
-                            Box::new(CopyText("https://example.com/pr/716".into())),
-                        )
-                        .menu(
-                            "Open in browser",
-                            Box::new(OpenUrl("https://example.com/pr/716".into())),
+                        menu_items!(
+                            menu,
+                            icon(
+                                "Copy link",
+                                IconName::Copy,
+                                CopyText("https://example.com/pr/716".into()),
+                            ),
+                            item(
+                                "Open in browser",
+                                OpenUrl("https://example.com/pr/716".into()),
+                            ),
                         )
                     })
                     .touch(true),

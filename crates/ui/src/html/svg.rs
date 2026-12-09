@@ -1,31 +1,19 @@
-//! The pictures of an HTML visual: inline `<svg>` and `data:image/*`, drawn
-//! on the background executor and held while the visual shows them.
-//!
-//! An inline `<svg>` is rewritten before `usvg` draws it, because `usvg`
-//! knows nothing of the page around it: `var(--...)` and `currentColor`
-//! take their values from the element, the page's `<style>` rules are put
-//! inside it, and whatever would make `usvg` read a file is taken out.
-
+use crate::ui_prelude::*;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use base64::Engine as _;
-use gpui::{Context, Hsla, Pixels, RenderImage, SharedString, Size, SvgRenderer, Task, px, size};
+use gpui::{Hsla, RenderImage, Size, SvgRenderer, Task, size};
 
 use super::HtmlState;
 use super::color::{hsla_to_css, parse_color_for_mode};
 use super::css::{Vars, number, resolve_vars_in_text};
 use super::raster::{self, Picture, Recent};
 
-/// The longest SVG text handed to the rasterizer. Every `var()` in it is
-/// replaced and the page's stylesheets are added to it, so its length is not
-/// its author's.
 const MAX_SVG_BYTES: usize = 4 * 1024 * 1024;
 
-/// The size an `<svg>` that names none is drawn at.
 const UNSIZED: Size<f32> = Size {
     width: 480.0,
     height: 240.0,
@@ -37,7 +25,6 @@ pub(crate) enum RasterState {
     Failed(SharedString),
 }
 
-/// One drawing of one picture: what is drawn, and the scale it is drawn at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RasterKey {
     pub(crate) content: u64,
@@ -45,9 +32,6 @@ pub(crate) struct RasterKey {
 }
 
 impl RasterKey {
-    /// An SVG of `natural` size shown `shown` times that large. The scale
-    /// goes up in powers of two, so a visual resized a little keeps the
-    /// picture it has.
     pub(crate) fn svg(content: u64, natural: Size<f32>, shown: f32) -> (Self, f32) {
         let step = if shown.is_finite() && shown > 0.0 {
             2f32.powf(shown.log2().ceil())
@@ -62,7 +46,6 @@ impl RasterKey {
         (key, scale)
     }
 
-    /// A picture with pixels of its own, drawn as it is.
     pub(crate) fn image(content: u64) -> Self {
         Self { content, scale: 0 }
     }
@@ -78,7 +61,6 @@ thread_local! {
 
 type Drawn = Result<(Arc<RenderImage>, Size<Pixels>), SharedString>;
 
-/// The pictures one visual shows, and those on their way.
 #[derive(Default)]
 pub(crate) struct MediaSlots {
     resolved: HashMap<RasterKey, RasterState>,
@@ -99,8 +81,6 @@ impl MediaSlots {
         self.resolved.contains_key(&key)
     }
 
-    /// The drawing `key` names, held here or drawn recently; failing that,
-    /// the same picture at another scale, to show until this one is drawn.
     pub(crate) fn find(&self, key: RasterKey) -> Option<(RasterKey, RasterState)> {
         if let Some(state) = self.resolved.get(&key) {
             return Some((key, state.clone()));
@@ -116,14 +96,11 @@ impl MediaSlots {
             .map(|(held, state)| (*held, state.clone()))
     }
 
-    /// Let go of every drawing but those the last frame used.
     pub(crate) fn retain(&mut self, used: &HashSet<RasterKey>) {
         self.resolved.retain(|key, _| used.contains(key));
         self.in_flight.retain(|key, _| used.contains(key));
     }
 
-    /// Hold the drawing `key` names: the recent one, or `draw`'s, made on the
-    /// background executor.
     pub(crate) fn ensure(
         &mut self,
         key: RasterKey,
@@ -158,12 +135,8 @@ impl MediaSlots {
     }
 }
 
-/// What is shown for a picture its decoder or rasterizer would not draw,
-/// with the reason it gave.
 fn failed(error: impl std::fmt::Display) -> SharedString {
-    crate::tr!("html.picture_failed", error = error)
-        .into_owned()
-        .into()
+    tr_s!("html.picture_failed", error = error).into()
 }
 
 pub(crate) fn draw_svg(xml: &str, scale: f32, renderer: &SvgRenderer) -> Drawn {
@@ -177,16 +150,11 @@ pub(crate) struct PreparedSvg {
 
 impl PreparedSvg {
     pub(crate) fn content(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        "svg".hash(&mut hasher);
-        self.xml.hash(&mut hasher);
-        hasher.finish()
+        crate::hash_key(&("svg", &self.xml))
     }
 }
 
-/// What of the page around it an inline `<svg>` is drawn with.
 pub(crate) struct SvgPage<'a> {
-    /// The text colour of the element, which `currentColor` is.
     pub(crate) color: Hsla,
     pub(crate) vars: &'a Vars,
     pub(crate) dark: bool,
@@ -195,8 +163,6 @@ pub(crate) struct SvgPage<'a> {
 }
 
 impl SvgPage<'_> {
-    /// The families `usvg` sets the page's text in: the theme's font names
-    /// a face of the system's that `usvg` finds by its fallbacks only.
     fn sans(&self) -> String {
         (!self.font_sans.is_empty())
             .then_some(self.font_sans)
@@ -207,9 +173,6 @@ impl SvgPage<'_> {
             + "sans-serif"
     }
 
-    /// `text` as `usvg` reads it: the custom properties and `currentColor`
-    /// by their values, the theme's fonts as families it can look up, and a
-    /// colour only CSS writes as one SVG writes. `None` past `limit`.
     fn resolve(&self, text: &str, limit: usize) -> Option<String> {
         let mono = format!("'{}', monospace", self.font_mono);
         let text = replace_ascii_case_insensitive(text, "var(--font-sans)", &self.sans());
@@ -220,8 +183,6 @@ impl SvgPage<'_> {
         Some(self.with_plain_colors(&text))
     }
 
-    /// `color-mix()` and `light-dark()`, which `usvg` reads as no colour and
-    /// paints black, as the colours they come to.
     fn with_plain_colors(&self, text: &str) -> String {
         let bytes = text.as_bytes();
         let mut out = String::with_capacity(text.len());
@@ -261,8 +222,6 @@ impl SvgPage<'_> {
     }
 }
 
-/// The page's stylesheets as an inline `<svg>` of `page` takes them. A sheet
-/// that would not fit, or would end the section it is put in, is left out.
 pub(crate) fn page_css(stylesheets: &[String], page: &SvgPage<'_>) -> String {
     let mut css = String::new();
     for sheet in stylesheets {
@@ -277,8 +236,6 @@ pub(crate) fn page_css(stylesheets: &[String], page: &SvgPage<'_>) -> String {
     css
 }
 
-/// Whether an `<svg>` is written to take no room: a sheet of `<symbol>`s
-/// other `<svg>`s draw from.
 pub(crate) fn draws_nothing(raw_svg: &str) -> bool {
     let open = open_tag_end(raw_svg).map_or(raw_svg, |gt| &raw_svg[..gt]);
     let zero = |name: &str| {
@@ -290,7 +247,6 @@ pub(crate) fn draws_nothing(raw_svg: &str) -> bool {
     zero("width") || zero("height")
 }
 
-/// The `<symbol>`s of an `<svg>` that have a name, each with its text.
 pub(crate) fn symbols_of(raw_svg: &str) -> Vec<(String, String)> {
     let bytes = raw_svg.as_bytes();
     let mut symbols = Vec::new();
@@ -312,8 +268,6 @@ pub(crate) fn symbols_of(raw_svg: &str) -> Vec<(String, String)> {
     symbols
 }
 
-/// An `<svg>` that draws a `<symbol>` of another `<svg>` of the page, with
-/// that symbol in it: `usvg` draws one `<svg>` and knows no other.
 pub(crate) fn with_symbols<'a>(raw_svg: &'a str, symbols: &[(String, String)]) -> Cow<'a, str> {
     if symbols.is_empty() || !raw_svg.contains("href") {
         return Cow::Borrowed(raw_svg);
@@ -342,9 +296,6 @@ pub(crate) fn with_symbols<'a>(raw_svg: &'a str, symbols: &[(String, String)]) -
     }
 }
 
-/// An `<svg>` that names no size and no view box, with the size the
-/// page's styles give it: what it draws is then drawn to that size, as a
-/// browser draws it, and not to the size of an `<svg>` that has none.
 pub(crate) fn with_css_size<'a>(
     raw_svg: &'a str,
     width: Option<f32>,
@@ -371,15 +322,10 @@ pub(crate) fn with_css_size<'a>(
     ))
 }
 
-/// `xml` with `fill` on each `<text>` that neither has one nor is inside an
-/// element that has: text is the page's text colour where a browser would
-/// paint it black, which a dark theme could not show. An attribute, so that
-/// whatever the page says of the text's paint is said over it.
 fn with_text_fill(xml: &str, color: &str) -> String {
     let bytes = xml.as_bytes();
     let mut out = String::with_capacity(xml.len() + 64);
     let mut copied = 0;
-    // For each element open here, whether it or one around it has a fill.
     let mut filled: Vec<bool> = Vec::new();
     let mut at = 0;
     while let Some(found) = bytes[at..].iter().position(|&b| b == b'<') {
@@ -424,16 +370,6 @@ fn with_text_fill(xml: &str, color: &str) -> String {
     out
 }
 
-/// Preprocess an inline `<svg>` for `usvg`/`resvg`:
-/// - resolves `var(--...)` custom properties
-/// - replaces `currentColor` with the element's resolved foreground color
-/// - takes out references to anything outside the text itself
-/// - ensures `xmlns="http://www.w3.org/2000/svg"` is present
-/// - puts `css`, the [`page_css`], inside it so classes inside SVG work
-/// - puts `paint`, what the page's rules give the `<svg>` itself, on it
-/// - determines natural dimensions from `width`/`height`/`viewBox`
-///
-/// `None` when the result would be longer than [`MAX_SVG_BYTES`].
 pub(crate) fn prepare_svg(
     raw_svg: &str,
     page: &SvgPage<'_>,
@@ -447,8 +383,6 @@ pub(crate) fn prepare_svg(
 
     let natural = extract_svg_dimensions(&xml);
 
-    // Ensure `<svg ...>` carries xmlns, default color, and explicit pixel dimensions
-    // (usvg cannot rasterize percentage dimensions like `width="100%"` reliably without a viewport).
     if let Some(gt) = open_tag_end(&xml) {
         let open_tag = &xml[..gt];
         let mut additions = String::new();
@@ -503,17 +437,14 @@ pub(crate) fn prepare_svg(
 }
 
 pub(crate) fn data_image_content(src: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    "data-img".hash(&mut hasher);
-    src.hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&("data-img", src))
 }
 
 pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
     let (meta, payload) = data_uri
         .strip_prefix("data:")
         .and_then(|rest| rest.split_once(','))
-        .ok_or_else(|| crate::tr!("html.data_uri_malformed").into_owned())?;
+        .ok_or_else(|| tr_s!("html.data_uri_malformed"))?;
     let meta_lower = meta.to_ascii_lowercase();
     let bytes = if meta_lower.contains(";base64") {
         base64::engine::general_purpose::STANDARD
@@ -536,14 +467,10 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
             .map_err(failed)
     };
     let (w, h) = reader()?.into_dimensions().map_err(failed)?;
-    // A few kilobytes of compressed picture can name gigabytes of pixels.
     if w as f32 * h as f32 > raster::MAX_PIXELS {
-        return Err(crate::tr!("html.image_too_large", width = w, height = h)
-            .into_owned()
-            .into());
+        return Err(tr_s!("html.image_too_large", width = w, height = h).into());
     }
     let mut bgra = reader()?.decode().map_err(failed)?.into_rgba8();
-    // Convert RGBA -> BGRA as GPUI's `RenderImage` expects.
     for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -552,15 +479,6 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
     Ok((render_image, size(px(w as f32), px(h as f32))))
 }
 
-/// `svg` without what makes `usvg` read anything but the text it is given.
-///
-/// `usvg` reads the file an `<image>` names, relative or absolute, and a
-/// document type can declare entities that spell such a name where it cannot
-/// be seen. So the document type goes, and with it every entity but XML's
-/// own, and so does every `href` (`xlink:href`, or under any other prefix)
-/// that is neither a `data:` address nor a `#fragment` of this text. The
-/// search is by text, not by element: it also takes an `href="…"` written
-/// out in a text node or a comment, which draws nothing.
 fn without_external_references(svg: &str) -> String {
     let svg = without_doctype(svg);
     let bytes = svg.as_bytes();
@@ -646,8 +564,6 @@ fn find_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> Option<usize> 
         .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
-/// Where the first tag of `svg` ends: its `>`, past any inside a quoted
-/// attribute value.
 fn open_tag_end(svg: &str) -> Option<usize> {
     let mut quote = 0u8;
     for (i, b) in svg.bytes().enumerate() {
@@ -664,7 +580,6 @@ fn open_tag_end(svg: &str) -> Option<usize> {
     None
 }
 
-/// Extract intrinsic `(width, height)` from `<svg>`'s `width`/`height`/`viewBox`.
 pub(crate) fn extract_svg_dimensions(svg: &str) -> Size<f32> {
     let open = open_tag_end(svg).map_or(svg, |gt| &svg[..gt]);
     let attr_w = read_svg_attr(open, "width").and_then(parse_svg_number);
@@ -680,7 +595,6 @@ pub(crate) fn extract_svg_dimensions(svg: &str) -> Size<f32> {
         (_, Some(h), _) => size(h * 1.5, h),
         _ => UNSIZED,
     };
-    // A quotient of two numbers in range may be out of it.
     let drawable = |side: f32| side.is_finite() && side >= 1.0;
     if drawable(natural.width) && drawable(natural.height) {
         natural
@@ -798,8 +712,6 @@ mod tests {
     use crate::html::tests::show;
     use gpui::{ImageSource, TestAppContext, px};
 
-    /// The pixels of the one picture `html` draws, which no test window
-    /// paints: read from the picture as `img` reads them to draw it.
     fn pixels(html: &str, cx: &mut TestAppContext) -> Vec<u8> {
         let (host, cx) = show(html, cx);
         let state = host.read_with(cx, |host, _| host.state.clone());
@@ -831,8 +743,6 @@ mod tests {
 
     #[gpui::test]
     fn an_svg_draws_a_symbol_of_another(cx: &mut TestAppContext) {
-        // A sheet of symbols that takes no room, and an icon drawn from it
-        // at the size the page's styles give it: one picture, the icon's.
         let html = r##"<style>.i{width:8px;height:8px}</style>
             <svg width="0" height="0" style="position:absolute"><symbol id="dot" viewBox="0 0 1 1"><rect width="1" height="1" fill="#ff0000"/></symbol></svg>
             <svg class="i"><use href="#dot"/></svg>"##;
@@ -845,7 +755,6 @@ mod tests {
         let html = r##"<svg width="8" height="8"><rect width="8" height="8"
             fill="color-mix(in srgb, #ffffff 50%, transparent)"/></svg>"##;
         let drawn = pixels(html, cx);
-        // Half of white over nothing, and not the black an unread paint is.
         assert!(
             drawn
                 .chunks(4)
@@ -886,8 +795,6 @@ mod tests {
         let blank = |pixels: &[u8]| pixels.iter().all(|byte| *byte == 0);
         for html in named {
             let mut cx = cx.new_app();
-            // A document type's entity fails the picture; anything else
-            // draws it without the file.
             let (host, vcx) = show(&html, &mut cx);
             let state = host.read_with(vcx, |host, _| host.state.clone());
             let failed = state.read_with(vcx, |state, _| {
@@ -902,7 +809,6 @@ mod tests {
                 "{html} drew the file"
             );
         }
-        // The same picture written into the visual is drawn.
         use base64::Engine as _;
         let inline = format!(
             "data:image/png;base64,{}",

@@ -1,5 +1,7 @@
 use super::*;
+use tcode_protocol::SettingsPatch;
 
+crate::tr_scope!("settings.");
 impl SettingsPage {
     pub(super) fn render_general(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let language = DevicePreferences::language(cx);
@@ -22,18 +24,11 @@ impl SettingsPage {
         ))) {
             device.push(self.system_notifications_row(cx));
         }
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.appearance_section"),
-                appearance,
-                cx,
-            ))
-            .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.device_section"),
-                device,
-                cx,
-            ))
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            crate::settings_rows::settings_group(t!("appearance_section"), appearance, cx,),
+            crate::settings_rows::settings_group(t!("device_section"), device, cx,)
+        )
     }
 
     pub(super) fn render_maintenance(
@@ -46,46 +41,32 @@ impl SettingsPage {
             .read(cx)
             .settings()
             .inactive_frame_throttle_disabled;
-        let frame_throttle_reset = crate::settings_rows::reset_action(
-            "reset-inactive-frame-throttle",
-            throttle_disabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.set_inactive_frame_throttle_disabled(false),
-                    cx,
-                )
-            }),
-        );
-        let performance = vec![self.toggle_row(
-            "inactive-frame-throttle",
-            crate::tr!("settings.inactive_frame_throttle.title"),
-            crate::tr!("settings.inactive_frame_throttle.description"),
-            // Stored inverted: checked = enabled.
-            !throttle_disabled,
-            frame_throttle_reset,
+        let performance = vec![self.bool_setting(
+            ("inactive-frame-throttle", "reset-inactive-frame-throttle"),
+            (
+                t!("inactive_frame_throttle.title"),
+                t!("inactive_frame_throttle.description"),
+            ),
+            (!throttle_disabled, true),
             cx,
-            |store, checked| store.set_inactive_frame_throttle_disabled(!checked),
+            |checked| SettingsPatch::InactiveFrameThrottleDisabled(!checked),
         )];
         let migration = self.store.read(cx).storage_migration().cloned();
-        let migration = crate::motion::shown("storage-migration", migration, SHOW, window, cx)
+        let migration = crate::motion::shown("storage-migration", migration, window, cx)
             .map(|shown| shown.fold(self.storage_migration_group(&shown.value, cx)));
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .children(migration)
-            .children(self.disk_usage_groups(window, cx))
-            .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.performance_section"),
-                performance,
-                cx,
-            ))
-            .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.reset_section"),
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            ..migration,
+            ..self.disk_usage_groups(window, cx),
+            crate::settings_rows::settings_group(t!("performance_section"), performance, cx,),
+            crate::settings_rows::settings_group(
+                t!("reset_section"),
                 vec![self.restore_all_row(cx)],
                 cx,
-            ))
+            )
+        )
     }
 
-    /// The host moving an older build's threads into its current storage.
     pub(super) fn storage_migration_group(
         &self,
         migration: &tcode_protocol::StorageMigration,
@@ -93,64 +74,45 @@ impl SettingsPage {
     ) -> gpui::Div {
         let compact = self.window_state.read(cx).compact;
         let percent = 100. * migration.moved as f32 / migration.total.max(1) as f32;
-        let row = crate::material::group_row_stacked(cx)
-            .debug_selector(|| "storage-migration".into())
-            .child(
-                gpui_base::h_flex()
-                    .w_full()
-                    .items_start()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "settings.storage_migration.title"
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_meta_mono(compact, cx)
-                            .child(format!("{}%", percent.floor() as u32)),
-                    ),
-            )
-            .child(
-                crate::widgets::progress::Progress::new("storage-migration-progress")
-                    .small()
-                    .value(percent),
-            )
-            .when(migration.waiting_for_space, |row| {
-                row.child(
-                    div()
-                        .text_secondary(compact, cx)
-                        .child(crate::tr!("settings.storage_migration.waiting_for_space")),
-                )
-            });
+        let row = kids!(crate::material::group_row_stacked(cx)
+        .dbg("storage-migration"), kids!(gpui_base::h_flex()
+                .w_full()
+                .items_start()
+                .justify_between()
+                .gap_3(), crate::typography::caption(
+                    fade_text(t!("storage_migration.title")),
+                    cx,
+                ), div()
+                        .flex_none()
+                        .text_meta_mono(compact, cx)
+                        .child(format!("{}%", percent.floor() as u32))), crate::widgets::progress::Progress::new("storage-migration-progress")
+                .small()
+                .value(percent), if migration.waiting_for_space => crate::typography::secondary(
+                t!("storage_migration.waiting_for_space"),
+                compact,
+                cx,
+            ));
         crate::settings_rows::settings_group(
-            crate::tr!("settings.storage_migration.section"),
+            t!("storage_migration.section"),
             vec![row.into_any_element()],
             cx,
         )
     }
 
-    /// The whole-settings escape hatch: the per-item buttons cover single
-    /// settings, this one covers the rest and keeps its confirm dialog.
     pub(super) fn restore_all_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let row = self.flip_row("restore-all", cx);
         let layout = row.row(
             crate::settings_rows::row_labels(
-                crate::tr!("settings.reset_all"),
-                Some(crate::tr!("settings.restore_description").into()),
+                t!("reset_all"),
+                Some(t!("restore_description").into()),
                 None,
                 row.compact(),
                 cx,
             ),
             Button::new("restore-defaults")
                 .danger()
-                .outline()
-                .small()
-                .label(crate::tr!("settings.restore"))
+                .outline_sm()
+                .label(t!("restore"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.confirm_restore(window, cx);
                 })),
@@ -161,30 +123,26 @@ impl SettingsPage {
 
     pub(super) fn title_generation_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.store.read(cx).settings().title_generation.is_some();
-        let reset = crate::settings_rows::reset_action(
+        let reset = self.reset_patch(
             "reset-title-generation",
             chosen,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_title_generation(None), cx);
-            }),
-        );
-        let row = self.flip_row("title-generation", cx);
-        let layout = row.row(
-            crate::settings_rows::row_labels(
-                crate::tr!("settings.title_generation.title"),
-                Some(crate::tr!("settings.title_generation.description").into()),
-                reset,
-                row.compact(),
-                cx,
-            ),
-            self.title_model_picker.clone(),
+            SettingsPatch::TitleGeneration(None),
             cx,
         );
-        row.render(layout)
+        self.labeled_row(
+            "title-generation",
+            (
+                t!("title_generation.title"),
+                t!("title_generation.description"),
+            ),
+            reset,
+            None,
+            |_, _| self.title_model_picker.clone().into_any_element(),
+            cx,
+        )
     }
 
     pub(super) fn device_name_row(&self, overridden: bool, cx: &mut Context<Self>) -> AnyElement {
-        let compact = self.window_state.read(cx).compact;
         let reset = crate::settings_rows::reset_action(
             "reset-device-name",
             overridden,
@@ -194,42 +152,34 @@ impl SettingsPage {
                 this.device_name_input.push(name, window, cx);
             }),
         );
-        let row = self.flip_row("device-name", cx);
-        let layout = row
-            .row(
-                crate::settings_rows::row_labels(
-                    crate::tr!("settings.device_name.title"),
-                    Some(crate::tr!("settings.device_name.description").into()),
-                    reset,
-                    compact,
-                    cx,
-                ),
+        self.labeled_row(
+            "device-name",
+            (t!("device_name.title"), t!("device_name.description")),
+            reset,
+            Some("settings-device-name-row"),
+            |row, cx| {
                 row.field(
                     Input::new(&self.device_name_input.state)
-                        .placeholder(crate::tr!("settings.device_name.placeholder")),
+                        .placeholder(t!("device_name.placeholder")),
                     cx,
-                ),
-                cx,
-            )
-            .debug_selector(|| "settings-device-name-row".into());
-        row.render(layout)
+                )
+                .into_any_element()
+            },
+            cx,
+        )
     }
 
-    /// Whether this device also posts a system notification when a thread
-    /// starts waiting on an approval while Tcode is away. GPUI has no
-    /// notification center on phones or in a browser, so only a desktop
-    /// shows the row.
     pub(super) fn system_notifications_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = DevicePreferences::system_notifications(cx);
         let compact = self.window_state.read(cx).compact;
         ToggleRow::new(
             "system-notifications",
-            crate::tr!("settings.system_notifications.title"),
+            t!("system_notifications.title"),
             enabled,
             compact,
             |enabled: &bool, _, cx| DevicePreferences::set_system_notifications(*enabled, cx),
         )
-        .description(crate::tr!("settings.system_notifications.description"))
+        .description(t!("system_notifications.description"))
         .reset(crate::settings_rows::reset_action(
             "reset-system-notifications",
             enabled,
@@ -252,25 +202,27 @@ impl SettingsPage {
                 this.remote_attachment_limit_input.push(limit, window, cx);
             }),
         );
-        let row = self.flip_row("remote-attachment-limit", cx);
-        let layout = row
-            .row(
-                crate::settings_rows::row_labels(
-                    crate::tr!("settings.remote_attachment_limit.title"),
-                    Some(crate::tr!("settings.remote_attachment_limit.description").into()),
-                    reset,
-                    row.compact(),
-                    cx,
-                ),
+        self.labeled_row(
+            "remote-attachment-limit",
+            (
+                t!("remote_attachment_limit.title"),
+                t!("remote_attachment_limit.description"),
+            ),
+            reset,
+            Some("settings-remote-attachment-limit-row"),
+            |_, _| {
                 crate::widgets::input::NumberInput::new(&self.remote_attachment_limit_input.state)
-                    .accessibility_label(crate::tr!("settings.remote_attachment_limit.title")),
-                cx,
-            )
-            .debug_selector(|| "settings-remote-attachment-limit-row".into());
-        row.render(layout)
+                    .accessibility_label(t!("remote_attachment_limit.title"))
+                    .into_any_element()
+            },
+            cx,
+        )
     }
 
-    pub(super) fn render_tcode_update_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tcode_update_popover(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
         let status = self.store.read(cx).tcode_update_status();
         let version = status.latest.unwrap_or_default();
         let release_url = status.release_url.unwrap_or_default();
@@ -279,39 +231,22 @@ impl SettingsPage {
             .p_3()
             .trigger(
                 Button::new("tcode-update-available")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(Icon::empty().path("icons/download.svg"))
-                    .label(crate::tr!(
-                        "providers.tcode_update_available",
-                        version = version
-                    ))
-                    .tooltip(crate::tr!("providers.tcode_update_aria")),
+                    .label(tr!("providers.tcode_update_available", version = version))
+                    .tooltip(tr!("providers.tcode_update_aria")),
             )
             .content(move |_, _, cx| {
                 let release_url = release_url.clone();
-                v_flex()
-                    // A reading measure for the message; gpui-base has no popover width.
-                    .w(px(320.))
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_title(cx)
-                            .child(crate::tr!("providers.tcode_update_title")),
-                    )
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("providers.tcode_update_message")),
-                    )
-                    .child(
-                        Button::new("view-tcode-release")
-                            .primary()
-                            .small()
-                            .label(crate::tr!("providers.view_release"))
-                            .on_click(move |_, _, cx| cx.open_url(&release_url)),
-                    )
+                kids!(
+                    v_flex().w(px(320.)).gap_2(),
+                    crate::typography::title(tr!("providers.tcode_update_title"), cx,),
+                    crate::typography::secondary(tr!("providers.tcode_update_message"), false, cx,),
+                    Button::new("view-tcode-release")
+                        .primary_sm()
+                        .label(tr!("providers.view_release"))
+                        .on_click(move |_, _, cx| cx.open_url(&release_url))
+                )
             })
-            .into_any_element()
     }
 }

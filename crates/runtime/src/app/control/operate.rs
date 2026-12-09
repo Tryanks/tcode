@@ -19,15 +19,12 @@ use tcode_protocol::{Command, CommandResponse, PullRequestAction, PullRequestAct
 
 type ActionWork = Pin<Box<dyn Future<Output = Result<Option<serde_json::Value>, String>> + Send>>;
 
-/// What `start_thread` found before making a thread.
 enum StartPlan {
-    /// A retry of a call that already started this thread.
     Started(StartThreadResponse),
     Install {
         meta: Box<SessionMeta>,
         message: String,
         attachments: Vec<Attachment>,
-        /// Provision a dedicated worktree at `meta.cwd` first.
         isolate: bool,
     },
 }
@@ -41,10 +38,6 @@ fn batch(target: &str, outcome: Outcome, reason: impl Into<String>) -> BatchResu
     }
 }
 
-fn to_json(value: impl serde::Serialize) -> Result<serde_json::Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
-}
-
 fn request_key(caller: &Caller, tool: &str, request_id: &str) -> String {
     match &caller.machine {
         Some(remote) => format!(
@@ -56,7 +49,7 @@ fn request_key(caller: &Caller, tool: &str, request_id: &str) -> String {
 }
 
 fn action_now(thread_id: &str, outcome: Outcome, reason: impl Into<String>) -> Answer {
-    Answer::Now(to_json(ActionResponse {
+    Answer::Now(to_json(&ActionResponse {
         thread_id: thread_id.to_owned(),
         outcome,
         reason: Some(reason.into()),
@@ -64,7 +57,6 @@ fn action_now(thread_id: &str, outcome: Outcome, reason: impl Into<String>) -> A
     }))
 }
 
-/// Answer once `work` finishes.
 fn action_later(thread_id: String, work: ActionWork, cx: &HostCx) -> Answer {
     Answer::Later(cx.spawn_background(async move {
         let response = match work.await {
@@ -81,12 +73,10 @@ fn action_later(thread_id: String, work: ActionWork, cx: &HostCx) -> Answer {
                 output: None,
             },
         };
-        to_json(response)
+        to_json(&response)
     }))
 }
 
-/// A linked pull request of `meta` named by its URL, `owner/repo#number` or
-/// `host/owner/repo#number`.
 fn linked_key(meta: &SessionMeta, name: &str) -> Option<PullRequestKey> {
     let name = name.trim().to_ascii_lowercase();
     meta.pull_requests
@@ -101,81 +91,20 @@ fn linked_key(meta: &SessionMeta, name: &str) -> Option<PullRequestKey> {
         .map(|link| link.key.clone())
 }
 
-/// The refusal for an option that decides what runs without the user's approval, which only
-/// the user changes.
 fn approval_option_refusal(provider: ProviderKind, id: &str) -> Option<String> {
     agent::option_governs_approvals(provider, id).then(|| {
         format!("refused: option {id} sets the permission mode, which only the user changes")
     })
 }
 
-/// The settings an agent may change: display preferences. Everything else touches
-/// authority (approvals, computer use, browser evaluation, plugins, child approval, whether
-/// threads are given `tcode_control` or `tcode_visualize`, hosting, credentials), automation
-/// (settlement rules and tiers, resuming, the title model) or UI state (sidebar, last
-/// project), and stays the user's. The match is exhaustive so a new setting is decided
-/// here, not allowed by default.
 pub(super) fn settings_patch_never_exposed(patch: &SettingsPatch) -> bool {
-    match patch {
-        SettingsPatch::Language(_)
-        | SettingsPatch::ThemeMode(_)
-        | SettingsPatch::WordWrapDiffs(_)
-        | SettingsPatch::LiveCommandPanelDisabled(_)
-        | SettingsPatch::InactiveFrameThrottleDisabled(_)
-        | SettingsPatch::ScrollToLatestOnSend(_)
-        | SettingsPatch::ShortenLongCommands(_) => false,
-        SettingsPatch::SourceControlHost { .. }
-        | SettingsPatch::RemoveSourceControlHost { .. }
-        | SettingsPatch::SkipDeleteConfirmation(_)
-        | SettingsPatch::ProviderUpdateChecksDisabled(_)
-        | SettingsPatch::ResumeOnLimitReset(_)
-        | SettingsPatch::BackgroundCommandsOnSteer(_)
-        | SettingsPatch::AutoSettleAfterDays(_)
-        | SettingsPatch::AutoSettleOnMerge(_)
-        | SettingsPatch::ProjectSettlement { .. }
-        | SettingsPatch::ProjectMergeMethod { .. }
-        | SettingsPatch::RemoveAgentCreditsOnMerge(_)
-        | SettingsPatch::OrchestrateChildApproval(_)
-        | SettingsPatch::OrchestrateChildWorktrees(_)
-        | SettingsPatch::ComputerUseEnabled(_)
-        | SettingsPatch::ComputerUseImageMode(_)
-        | SettingsPatch::ComputerUseAllowInput(_)
-        | SettingsPatch::ComputerUseShowAgentCursor(_)
-        | SettingsPatch::BrowserEnabled(_)
-        | SettingsPatch::BrowserHomeUrl(_)
-        | SettingsPatch::BrowserAllowEvaluate(_)
-        | SettingsPatch::ControlEnabled(_)
-        | SettingsPatch::ControlMachines(_)
-        | SettingsPatch::ControlAgents(_)
-        | SettingsPatch::VisualizeEnabled(_)
-        | SettingsPatch::ModelGuide(_)
-        | SettingsPatch::SaveCollaboration(_)
-        | SettingsPatch::RemoveCollaboration { .. }
-        | SettingsPatch::SettlementAutomation(_)
-        | SettingsPatch::TitleGeneration(_)
-        | SettingsPatch::SidebarLayout(_)
-        | SettingsPatch::RemoteHostingEnabled(_)
-        | SettingsPatch::Traverse(_)
-        | SettingsPatch::RemoteHostName(_)
-        | SettingsPatch::LastProject(_)
-        | SettingsPatch::NewProjectDir(_)
-        | SettingsPatch::ProjectStart(_)
-        | SettingsPatch::ProjectStartCustom(_) => true,
-    }
+    !patch.is_display_preference()
 }
 
-#[derive(Serialize)]
-struct TerminalAnswer {
-    thread_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    terminal_id: Option<u64>,
-    status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<&'static str>,
+control_dtos! {
+    struct TerminalAnswer { thread_id: String, ?terminal_id: u64, status: &'static str, ?note: &'static str }
 }
 
-/// `cwd`, relative to `root`, as a directory inside it; absolute paths, `..` and links that
-/// lead out are refused.
 fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
     let relative = Path::new(cwd);
     let outside = || "refused: cwd must be inside the project".to_string();
@@ -204,8 +133,6 @@ fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
 }
 
 impl AppState {
-    /// `paths` as attachments the caller may send: the same rule a space client's attachment
-    /// passes, over the projects the caller may name.
     fn agent_attachments(
         &self,
         caller: &Caller,
@@ -235,9 +162,6 @@ impl AppState {
             .collect()
     }
 
-    /// Why an agent may not write to `target`, if it may not: archived threads, read-only
-    /// subagent mirrors and unsent drafts. A draft is what the user has not sent yet: a
-    /// message into one would start their thread for them.
     fn agent_write_refusal(&self, target: &str) -> Option<String> {
         let Some(meta) = self.find_meta(target) else {
             return Some("unknown thread".into());
@@ -254,14 +178,30 @@ impl AppState {
         None
     }
 
-    /// The owners the pipe calls act on resident threads; a stored one is loaded in the
-    /// background, as a message to it would be.
     fn ensure_resident(&mut self, target: &str, cx: &mut HostCx) {
         if self.resident(target).is_none()
             && let Some(meta) = self.find_meta(target)
         {
             self.load_background_session(meta, cx);
         }
+    }
+
+    fn idempotent(
+        &mut self,
+        caller: &Caller,
+        tool: &str,
+        request_id: Option<&str>,
+        build: impl FnOnce(&mut Self) -> Result<serde_json::Value, String>,
+    ) -> Result<serde_json::Value, String> {
+        let key = request_id.map(|id| request_key(caller, tool, id));
+        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
+            return Ok(answer);
+        }
+        let answer = build(self)?;
+        if let Some(key) = key {
+            self.remember_answer(key, answer.clone());
+        }
+        Ok(answer)
     }
 
     pub(super) fn op_start_thread(
@@ -272,7 +212,7 @@ impl AppState {
     ) -> Answer {
         match self.prepare_start_thread(caller, params, cx) {
             Err(error) => Answer::Now(Err(error)),
-            Ok(StartPlan::Started(response)) => Answer::Now(to_json(response)),
+            Ok(StartPlan::Started(response)) => Answer::Now(to_json(&response)),
             Ok(StartPlan::Install {
                 meta,
                 message,
@@ -288,8 +228,6 @@ impl AppState {
                 let caller = caller.clone();
                 let host_cx = cx.clone();
                 let data_dir = self.store.root().clone();
-                // Carried through once begun, whether the caller waits or not: a
-                // worktree made is a thread installed, which a retry finds.
                 let (started, start) = smol::channel::bounded(1);
                 HostCx::spawn_detached(cx, async move {
                     let (path, child_id) = (meta.cwd.clone(), meta.id.clone());
@@ -319,8 +257,6 @@ impl AppState {
         }
     }
 
-    /// Everything `start_thread` decides before the thread exists: the earlier thread a retry
-    /// names, or the new thread's meta and first message.
     fn prepare_start_thread(
         &mut self,
         caller: &Caller,
@@ -483,7 +419,6 @@ impl AppState {
             .collect();
         if subagent {
             match &caller.machine {
-                // An ordinary root thread here: only its report goes back.
                 Some(remote) => {
                     meta.remote_parent = Some(tcode_core::control::RemoteParent {
                         machine: remote.peer.id.clone(),
@@ -518,9 +453,6 @@ impl AppState {
         })
     }
 
-    /// A thread under a collaboration starts as subagents the collaboration's collaborators
-    /// only, each at a reasoning effort the collaboration allows it: the one it allows is
-    /// written into `options` when the start names none.
     fn collaboration_allows_collaborator(
         &self,
         caller: &Caller,
@@ -589,7 +521,6 @@ impl AppState {
         ))
     }
 
-    /// The thread an earlier `start_thread` call with this `request_id` started.
     fn started_by_request(&self, caller: &Caller, request_id: &str) -> Option<StartThreadResponse> {
         let machine = caller.machine.as_ref().map(|remote| &remote.peer.id);
         let meta = self.sessions.iter().find(|meta| {
@@ -599,17 +530,7 @@ impl AppState {
                     && by.machine.as_ref() == machine
             })
         })?;
-        Some(StartThreadResponse {
-            thread_id: meta.id.clone(),
-            created: false,
-            title: meta.title.clone(),
-            cwd: meta.cwd.display().to_string(),
-            subagent: meta.has_lead(),
-            worktree_branch: meta
-                .worktree
-                .as_ref()
-                .map(|worktree| worktree.branch.clone()),
-        })
+        Some(start_thread_response(meta, false))
     }
 
     fn finish_start_thread(
@@ -620,12 +541,10 @@ impl AppState {
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        // A worktree is made off the host thread: a retry or the caller's archive may have
-        // come in meanwhile. A worktree left unused is the orphan sweep's.
         if let Some(by) = &meta.started_by
             && let Some(started) = self.started_by_request(caller, &by.request_id)
         {
-            return to_json(started);
+            return to_json(&started);
         }
         if caller.machine.is_none()
             && !self
@@ -634,24 +553,14 @@ impl AppState {
         {
             return Err("this thread was archived before its subagent could start".into());
         }
-        let response = StartThreadResponse {
-            thread_id: meta.id.clone(),
-            created: true,
-            title: meta.title.clone(),
-            cwd: meta.cwd.display().to_string(),
-            subagent: meta.has_lead(),
-            worktree_branch: meta
-                .worktree
-                .as_ref()
-                .map(|worktree| worktree.branch.clone()),
-        };
+        let response = start_thread_response(&meta, true);
         let id = if meta.has_lead() {
             self.install_subagent(meta, message, attachments, cx)
         } else {
             self.install_background_thread(meta, message, attachments, cx)
         };
         self.audit(caller, &id, action::START_THREAD, None, cx);
-        to_json(response)
+        to_json(&response)
     }
 
     pub(super) fn op_send_message(
@@ -660,34 +569,30 @@ impl AppState {
         params: SendMessageParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let key = params
-            .request_id
-            .as_deref()
-            .map(|id| request_key(caller, "send_message", id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
-            return Ok(answer);
-        }
-        let attachment_paths = self.agent_attachments(caller, params.attachments, cx)?;
-        if params.text.trim().is_empty() && attachment_paths.is_empty() {
-            return Err("text is empty".into());
-        }
-        let attachments = read_attachments(attachment_paths)?;
-        let mut results = Vec::new();
-        for target in &params.thread_ids {
-            results.push(self.send_agent_message(
-                caller,
-                target,
-                params.text.clone(),
-                attachments.clone(),
-                &params.mode,
-                cx,
-            ));
-        }
-        let answer = to_json(BatchResponse { results })?;
-        if let Some(key) = key {
-            self.remember_answer(key, answer.clone());
-        }
-        Ok(answer)
+        self.idempotent(
+            caller,
+            "send_message",
+            params.request_id.as_deref(),
+            |this| {
+                let attachment_paths = this.agent_attachments(caller, params.attachments, cx)?;
+                if params.text.trim().is_empty() && attachment_paths.is_empty() {
+                    return Err("text is empty".into());
+                }
+                let attachments = read_attachments(attachment_paths)?;
+                let mut results = Vec::new();
+                for target in &params.thread_ids {
+                    results.push(this.send_agent_message(
+                        caller,
+                        target,
+                        params.text.clone(),
+                        attachments.clone(),
+                        &params.mode,
+                        cx,
+                    ));
+                }
+                to_json(&BatchResponse { results })
+            },
+        )
     }
 
     fn send_agent_message(
@@ -723,9 +628,6 @@ impl AppState {
         if let Err(error) = self.validate_command_target(&command) {
             return batch(target, Outcome::Skipped, error.message);
         }
-        // A steer joins the running turn at once, so it must not go into one
-        // the caller's space would not let a message start; a queued message
-        // waits instead ([`Self::queued_held`]).
         if matches!(mode, SendMode::Steer)
             && let Some(space) = &caller.space
             && let Err(error) = self.session_setup_allowed(&space.policy, target)
@@ -786,9 +688,6 @@ impl AppState {
         }
     }
 
-    /// A message to the caller's own subagent is new work it owes a report for: a report not
-    /// yet delivered for the previous message is not the answer to this one. Whether one was
-    /// superseded; `None` for any other target.
     fn open_subagent_expectation(
         &mut self,
         caller: &Caller,
@@ -801,7 +700,6 @@ impl AppState {
         }
         let superseded = meta.report().pending();
         let mut expectation = ChildExpectation::opened(cx.clock().unix_secs());
-        // A report made before this message answers the previous one.
         expectation.delivered_item = self
             .loaded_child_timeline(target)
             .and_then(Timeline::last_report)
@@ -824,10 +722,7 @@ impl AppState {
             target,
             |session| {
                 session.push_queued(text, attachments);
-                session.stamp_context_window_change(default_window);
-                let queued = session.queue.last_mut().unwrap();
-                queued.origin = MessageOrigin::Agent;
-                queued.space = space;
+                session.stamp_origin(default_window, MessageOrigin::Agent, space);
             },
             cx,
         );
@@ -846,10 +741,7 @@ impl AppState {
             return;
         };
         session.push_scheduled(text, attachments, UNIX_EPOCH + Duration::from_secs(at));
-        session.stamp_context_window_change(default_window);
-        let queued = session.queue.last_mut().unwrap();
-        queued.origin = MessageOrigin::Agent;
-        queued.space = cx.space.clone();
+        session.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
         let idle = matches!(session.runtime, Runtime::Idle);
         self.reactivate_session(target, cx);
         if idle {
@@ -864,22 +756,18 @@ impl AppState {
         params: ControlThreadParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let key = params
-            .request_id
-            .as_deref()
-            .map(|id| request_key(caller, "control_thread", id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
-            return Ok(answer);
-        }
-        let mut results = Vec::new();
-        for change in params.changes {
-            results.push(self.run_change(caller, change, cx));
-        }
-        let answer = to_json(ControlThreadResponse { results })?;
-        if let Some(key) = key {
-            self.remember_answer(key, answer.clone());
-        }
-        Ok(answer)
+        self.idempotent(
+            caller,
+            "control_thread",
+            params.request_id.as_deref(),
+            |this| {
+                let mut results = Vec::new();
+                for change in params.changes {
+                    results.push(this.run_change(caller, change, cx));
+                }
+                to_json(&ControlThreadResponse { results })
+            },
+        )
     }
 
     fn run_change(&mut self, caller: &Caller, change: RunChange, cx: &mut HostCx) -> RunResult {
@@ -894,8 +782,6 @@ impl AppState {
         }
     }
 
-    /// One `control_thread` change through the owner the pipe's command calls: what happened
-    /// and a fork's new id, or the outcome and reason it did not apply.
     fn apply_run_op(
         &mut self,
         caller: &Caller,
@@ -923,7 +809,6 @@ impl AppState {
                     "not your subagent: cancel stops only your own".into(),
                 ));
             }
-            // A thread another machine's thread started is no agent of a thread here.
             if caller.machine.is_none() {
                 self.validate_command_target(&Command::CancelAgent { session_id })
                     .map_err(|error| skipped(error.message))?;
@@ -932,16 +817,45 @@ impl AppState {
             self.audit(caller, target, action::CANCEL, None, cx);
             return Ok(("cancelled; its result is not delivered", None));
         }
-        let (command, key, detail) = match &op {
-            RunOp::Interrupt => (Command::Interrupt { session_id }, action::INTERRUPT, None),
-            RunOp::Retry { turn } => (
-                Command::RetryTurn {
-                    session_id,
-                    turn_id: turn.clone(),
-                },
-                action::RETRY,
-                Some(turn.clone()),
-            ),
+        let validate = |state: &Self, command: &Command| {
+            state
+                .validate_command_target(command)
+                .map_err(|error| skipped(error.message))
+        };
+        let mut new_thread_id = None;
+        let (done, key, detail) = match op {
+            RunOp::Interrupt => {
+                validate(self, &Command::Interrupt { session_id })?;
+                let running = self
+                    .resident(target)
+                    .is_some_and(|session| session.turn_in_flight || session.timeline.turn_running);
+                let preparing = !running
+                    && self
+                        .resident(target)
+                        .is_some_and(|session| session.preparing_turn());
+                self.interrupt(target, false, cx)
+                    .map_err(|error| failed(error.message))?;
+                let msg = if running {
+                    "interrupted"
+                } else if preparing {
+                    "the provider is still getting ready; its queued messages stay queued"
+                } else {
+                    "nothing was running"
+                };
+                (msg, action::INTERRUPT, None)
+            }
+            RunOp::Retry { turn } => {
+                validate(
+                    self,
+                    &Command::RetryTurn {
+                        session_id,
+                        turn_id: turn.clone(),
+                    },
+                )?;
+                self.retry_turn(target, turn.clone(), cx)
+                    .map_err(|error| failed(error.message))?;
+                ("retrying", action::RETRY, Some(turn))
+            }
             RunOp::Compact => {
                 if !meta.provider.caps().manual_compaction {
                     return Err(skipped(format!(
@@ -949,84 +863,113 @@ impl AppState {
                         meta.provider.display_name()
                     )));
                 }
-                (
-                    Command::CompactContext { session_id },
-                    action::COMPACT,
+                validate(self, &Command::CompactContext { session_id })?;
+                self.compact_context(target, cx)
+                    .map_err(|error| failed(error.message))?;
+                ("compacting", action::COMPACT, None)
+            }
+            RunOp::SetModel { model } => {
+                validate(
+                    self,
+                    &Command::SetActiveModel {
+                        session_id,
+                        provider: meta.provider,
+                        model: Some(model.clone()),
+                        profile_id: meta.profile_id.clone(),
+                    },
+                )?;
+                self.control_agents_allow(
+                    meta.provider,
+                    meta.profile_id.as_deref(),
                     None,
+                    Some(&model),
+                )
+                .map_err(skipped)?;
+                self.set_active_model(
+                    target,
+                    meta.provider,
+                    Some(model.clone()),
+                    meta.profile_id.clone(),
+                    cx,
+                );
+                self.release_policy_holds(target, cx);
+                (
+                    "model set; it takes effect from the next turn",
+                    action::SET_MODEL,
+                    Some(model),
                 )
             }
-            RunOp::SetModel { model } => (
-                Command::SetActiveModel {
-                    session_id,
-                    provider: meta.provider,
-                    model: Some(model.clone()),
-                    profile_id: meta.profile_id.clone(),
-                },
-                action::SET_MODEL,
-                Some(model.clone()),
-            ),
             RunOp::SetOption { id, value } => {
-                if let Some(refusal) = approval_option_refusal(meta.provider, id) {
+                if let Some(refusal) = approval_option_refusal(meta.provider, &id) {
                     return Err(failed(refusal));
                 }
-                (
-                    Command::SetActiveOption {
+                validate(
+                    self,
+                    &Command::SetActiveOption {
                         session_id,
                         id: id.clone(),
                         value: Some(value.clone()),
                     },
-                    action::SET_OPTION,
-                    Some(id.clone()),
-                )
+                )?;
+                self.set_active_option(target, &id, Some(value), cx);
+                self.release_policy_holds(target, cx);
+                ("option set", action::SET_OPTION, Some(id))
             }
-            RunOp::Fork => {
-                if let Some(refusal) = fork_refusal(Self::session_fork_availability(
-                    &meta,
-                    self.resident(target),
-                )) {
-                    return Err(failed(refusal.into()));
-                }
-                (
-                    Command::ForkThread {
-                        id: session_id,
-                        at: None,
-                    },
-                    action::FORK,
-                    None,
-                )
-            }
-            RunOp::ForkAt { turn } => {
-                let turn = *turn;
-                let active = self.resident(target).ok_or_else(|| {
-                    failed("this thread's history is not loaded on the host".into())
-                })?;
-                let checkpoint_id = active
-                    .timeline
-                    .turns
-                    .get(turn)
-                    .ok_or_else(|| failed(format!("there is no turn {turn}")))?
-                    .provider_checkpoint_id
-                    .clone();
-                let at = tcode_protocol::ForkAt {
-                    turn,
-                    checkpoint_id,
+            RunOp::Fork | RunOp::ForkAt { .. } => {
+                let (at, detail) = match op {
+                    RunOp::Fork => {
+                        if let Some(refusal) = fork_refusal(Self::session_fork_availability(
+                            &meta,
+                            self.resident(target),
+                        )) {
+                            return Err(failed(refusal.into()));
+                        }
+                        (None, None)
+                    }
+                    RunOp::ForkAt { turn } => {
+                        let active = self.resident(target).ok_or_else(|| {
+                            failed("this thread's history is not loaded on the host".into())
+                        })?;
+                        let checkpoint_id = active
+                            .timeline
+                            .turns
+                            .get(turn)
+                            .ok_or_else(|| failed(format!("there is no turn {turn}")))?
+                            .provider_checkpoint_id
+                            .clone();
+                        let at = tcode_protocol::ForkAt {
+                            turn,
+                            checkpoint_id,
+                        };
+                        if self.fork_plan(active, &at).is_none() {
+                            return Err(failed(format!(
+                                "this thread cannot fork through turn {turn}"
+                            )));
+                        }
+                        (Some(at), Some(turn.to_string()))
+                    }
+                    _ => unreachable!(),
                 };
-                if self.fork_plan(active, &at).is_none() {
-                    return Err(failed(format!(
-                        "this thread cannot fork through turn {turn}"
-                    )));
-                }
-                (
-                    Command::ForkThread {
+                validate(
+                    self,
+                    &Command::ForkThread {
                         id: session_id,
-                        at: Some(at),
+                        at: at.clone(),
                     },
-                    action::FORK,
-                    Some(turn.to_string()),
-                )
+                )?;
+                let fork = match at {
+                    Some(at) => self
+                        .fork_thread_at(target, &at, cx)
+                        .ok_or_else(|| failed("the fork could not be made".into())),
+                    None => self
+                        .fork_thread(target, cx)
+                        .map_err(|refusal| failed(refusal.into())),
+                };
+                new_thread_id = Some(fork?);
+                ("forked", action::FORK, detail)
             }
             RunOp::SteerQueued { id } | RunOp::DropQueued { id } => {
-                let id = *id;
+                let drop_msg = matches!(op, RunOp::DropQueued { .. });
                 let editable = self
                     .resident(target)
                     .and_then(|session| {
@@ -1039,93 +982,17 @@ impl AppState {
                         "queued message {id} is being delivered or is the host's own"
                     )));
                 }
-                if matches!(op, RunOp::DropQueued { .. }) {
-                    (
-                        Command::DropQueued { session_id, id },
-                        action::DROP_QUEUED,
-                        Some(id.to_string()),
-                    )
+                if drop_msg {
+                    validate(self, &Command::DropQueued { session_id, id })?;
+                    self.drop_queued(target, id, cx);
+                    ("dropped", action::DROP_QUEUED, Some(id.to_string()))
                 } else {
-                    (
-                        Command::SteerQueued { session_id, id },
-                        action::STEER_QUEUED,
-                        Some(id.to_string()),
-                    )
+                    validate(self, &Command::SteerQueued { session_id, id })?;
+                    self.steer_queued(target, id, cx);
+                    ("steered", action::STEER_QUEUED, Some(id.to_string()))
                 }
             }
             RunOp::Cancel => unreachable!("cancel is answered above"),
-        };
-        self.validate_command_target(&command)
-            .map_err(|error| skipped(error.message))?;
-        let mut new_thread_id = None;
-        let done = match command {
-            Command::Interrupt { .. } => {
-                let running = self
-                    .resident(target)
-                    .is_some_and(|session| session.turn_in_flight || session.timeline.turn_running);
-                let preparing = !running
-                    && self
-                        .resident(target)
-                        .is_some_and(|session| session.preparing_turn());
-                // The queued messages are the user's; an agent's stop leaves them queued.
-                self.interrupt(target, false, cx)
-                    .map_err(|error| failed(error.message))?;
-                if running {
-                    "interrupted"
-                } else if preparing {
-                    "the provider is still getting ready; its queued messages stay queued"
-                } else {
-                    "nothing was running"
-                }
-            }
-            Command::RetryTurn { turn_id, .. } => {
-                self.retry_turn(target, turn_id, cx)
-                    .map_err(|error| failed(error.message))?;
-                "retrying"
-            }
-            Command::CompactContext { .. } => {
-                self.compact_context(target, cx)
-                    .map_err(|error| failed(error.message))?;
-                "compacting"
-            }
-            Command::SetActiveModel {
-                provider,
-                model,
-                profile_id,
-                ..
-            } => {
-                self.control_agents_allow(provider, profile_id.as_deref(), None, model.as_deref())
-                    .map_err(skipped)?;
-                self.set_active_model(target, provider, model, profile_id, cx);
-                self.release_policy_holds(target, cx);
-                "model set; it takes effect from the next turn"
-            }
-            Command::SetActiveOption { id, value, .. } => {
-                self.set_active_option(target, &id, value, cx);
-                self.release_policy_holds(target, cx);
-                "option set"
-            }
-            Command::ForkThread { at, .. } => {
-                let fork = match at {
-                    Some(at) => self
-                        .fork_thread_at(target, &at, cx)
-                        .ok_or_else(|| failed("the fork could not be made".into())),
-                    None => self
-                        .fork_thread(target, cx)
-                        .map_err(|refusal| failed(refusal.into())),
-                };
-                new_thread_id = Some(fork?);
-                "forked"
-            }
-            Command::SteerQueued { id, .. } => {
-                self.steer_queued(target, id, cx);
-                "steered"
-            }
-            Command::DropQueued { id, .. } => {
-                self.drop_queued(target, id, cx);
-                "dropped"
-            }
-            _ => unreachable!("every run op maps to one of these commands"),
         };
         self.audit(caller, target, key, detail, cx);
         Ok((done, new_thread_id))
@@ -1170,7 +1037,7 @@ impl AppState {
                 thread,
                 Box::pin(async move {
                     let response = linking.await.map_err(|error| error.message)?;
-                    Ok(Some(to_json(response)?))
+                    Ok(Some(to_json(&response)?))
                 }),
                 cx,
             );
@@ -1222,7 +1089,7 @@ impl AppState {
                 return match result {
                     Ok(()) => {
                         self.audit(caller, &thread, audit_key, label, cx);
-                        Answer::Now(to_json(ActionResponse {
+                        Answer::Now(to_json(&ActionResponse {
                             thread_id: thread,
                             outcome: Outcome::Applied,
                             reason: None,
@@ -1278,7 +1145,7 @@ impl AppState {
                 {
                     return Err(format!("rejected: {}", to_json(rejection)?));
                 }
-                Ok(Some(to_json(response)?))
+                Ok(Some(to_json(&response)?))
             }),
             cx,
         )
@@ -1339,7 +1206,7 @@ impl AppState {
                             RuntimeNotice::WorktreeMergeFailed { .. } => {
                                 Err(to_json(&notice)?.to_string())
                             }
-                            notice => Ok(Some(to_json(notice)?)),
+                            notice => Ok(Some(to_json(&notice)?)),
                         }
                     }),
                     cx,
@@ -1416,7 +1283,7 @@ impl AppState {
                 cx,
             );
         }
-        to_json(CreateProjectResponse {
+        to_json(&CreateProjectResponse {
             project_id: project.id,
             name: project.name,
             root: project.root.display().to_string(),
@@ -1424,56 +1291,50 @@ impl AppState {
         })
     }
 
-    /// Move a thread into another project; a thread may move itself, keeping the turn that
-    /// asked ([`AppState::move_session_by`]).
     pub(super) fn op_move_thread(
         &mut self,
         caller: &Caller,
         params: MoveThreadParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let key = params
-            .request_id
-            .as_deref()
-            .map(|id| request_key(caller, "move_thread", id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
-            return Ok(answer);
-        }
-        let project = self
-            .projects
-            .iter()
-            .find(|project| project.id == params.project_id)
-            .cloned()
-            .ok_or_else(|| format!("unknown project: {}", params.project_id))?;
-        let cwd = cwd_inside(&project.root, params.cwd.as_deref().unwrap_or("."))?;
-        let before = self
-            .find_meta(&params.thread_id)
-            .map(|meta| (meta.project_id, meta.cwd));
-        let by_own_turn = params.thread_id == caller.thread_id;
-        self.move_session_by(&params.thread_id, &project.id, cwd, by_own_turn, cx)
-            .map_err(refusal)?;
-        let meta = self
-            .find_meta(&params.thread_id)
-            .ok_or("the thread disappeared")?;
-        if before != Some((meta.project_id.clone(), meta.cwd.clone())) {
-            self.audit(
-                caller,
-                &params.thread_id,
-                action::MOVE,
-                Some(format!("{} ({})", project.name, project.root.display())),
-                cx,
-            );
-        }
-        let answer = to_json(MoveThreadResponse {
-            thread_id: meta.id,
-            project_id: project.id,
-            project_name: project.name,
-            cwd: meta.cwd.display().to_string(),
-        })?;
-        if let Some(key) = key {
-            self.remember_answer(key, answer.clone());
-        }
-        Ok(answer)
+        self.idempotent(
+            caller,
+            "move_thread",
+            params.request_id.as_deref(),
+            |this| {
+                let project = this
+                    .projects
+                    .iter()
+                    .find(|project| project.id == params.project_id)
+                    .cloned()
+                    .ok_or_else(|| format!("unknown project: {}", params.project_id))?;
+                let cwd = cwd_inside(&project.root, params.cwd.as_deref().unwrap_or("."))?;
+                let before = this
+                    .find_meta(&params.thread_id)
+                    .map(|meta| (meta.project_id, meta.cwd));
+                let by_own_turn = params.thread_id == caller.thread_id;
+                this.move_session_by(&params.thread_id, &project.id, cwd, by_own_turn, cx)
+                    .map_err(refusal)?;
+                let meta = this
+                    .find_meta(&params.thread_id)
+                    .ok_or("the thread disappeared")?;
+                if before != Some((meta.project_id.clone(), meta.cwd.clone())) {
+                    this.audit(
+                        caller,
+                        &params.thread_id,
+                        action::MOVE,
+                        Some(format!("{} ({})", project.name, project.root.display())),
+                        cx,
+                    );
+                }
+                to_json(&MoveThreadResponse {
+                    thread_id: meta.id,
+                    project_id: project.id,
+                    project_name: project.name,
+                    cwd: meta.cwd.display().to_string(),
+                })
+            },
+        )
     }
 
     pub(super) fn op_terminal(
@@ -1555,8 +1416,6 @@ impl AppState {
         Ok(serde_json::json!(answer))
     }
 
-    /// The call may name `thread_id`; a terminal id is only as reachable as the thread
-    /// whose panel holds it.
     fn terminal_in_thread(&self, terminal_id: u64, thread_id: &str) -> Result<(), String> {
         if self.terminal_owner(terminal_id) == Some(thread_id) {
             Ok(())
@@ -1567,8 +1426,6 @@ impl AppState {
         }
     }
 
-    /// Rewind a thread through its harness and answer with what the harness
-    /// did, once it has.
     pub(super) fn op_rewind(
         &mut self,
         caller: &Caller,
@@ -1703,9 +1560,6 @@ impl AppState {
         Ok(serde_json::json!({ "applied": name }))
     }
 
-    /// Write the guide of the model the calling thread was opened to research, as that
-    /// thread's and now. Which models a collaboration names and what it has them do stay
-    /// the user's.
     pub(super) fn op_set_model_guide(
         &mut self,
         caller: &Caller,
@@ -1738,6 +1592,20 @@ impl AppState {
             cx,
         );
         Ok(serde_json::json!({ "stored": stored }))
+    }
+}
+
+fn start_thread_response(meta: &SessionMeta, created: bool) -> StartThreadResponse {
+    StartThreadResponse {
+        thread_id: meta.id.clone(),
+        created,
+        title: meta.title.clone(),
+        cwd: meta.cwd.display().to_string(),
+        subagent: meta.has_lead(),
+        worktree_branch: meta
+            .worktree
+            .as_ref()
+            .map(|worktree| worktree.branch.clone()),
     }
 }
 

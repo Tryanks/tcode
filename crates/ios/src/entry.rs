@@ -1,5 +1,3 @@
-//! GPUI application lifetime and the `tcode_ios_start` entry point.
-
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -12,12 +10,16 @@ thread_local! {
     static APPLICATION: OnceCell<ApplicationHandle> = const { OnceCell::new() };
 }
 
-pub(crate) fn refresh_windows() {
+fn update_app(f: impl FnOnce(&mut gpui::App)) {
     APPLICATION.with(|slot| {
         if let Some(app) = slot.get() {
-            app.to_async().update(|cx| cx.refresh_windows());
+            app.to_async().update(f);
         }
     });
+}
+
+pub(crate) fn refresh_windows() {
+    update_app(|cx| cx.refresh_windows());
 }
 
 #[unsafe(no_mangle)]
@@ -37,7 +39,6 @@ pub extern "C" fn tcode_ios_start() {
                     host.clone(),
                     ShellOptions {
                         window: WindowOptions {
-                            // UIKit owns the geometry; the shell reads it back.
                             window_bounds: None,
                             titlebar: None,
                             window_background: WindowBackgroundAppearance::Opaque,
@@ -46,12 +47,10 @@ pub extern "C" fn tcode_ios_start() {
                         theme_json: Cow::Owned(tcode_ui::flattened_theme_json()),
                         activate: true,
                         system_locale,
-                        // UIKit suspends the app; the shell reconnects on return.
                         lifecycle: Some(gpui_ios::platform()),
                         setup: ShellSetup {
                             initial: tcode_ui::last_host_target(host.as_ref()),
                             initial_pairing_error: None,
-                            // A phone runs no host of its own.
                             local: None,
                             local_failure: None,
                             local_settings: None,
@@ -69,17 +68,15 @@ pub extern "C" fn tcode_ios_start() {
     });
 }
 
-/// Whether the window has a sheet or page that can answer an edge gesture.
 #[unsafe(no_mangle)]
 pub extern "C" fn tcode_ios_can_swipe_back() -> u8 {
     APPLICATION.with(|slot| {
         slot.get()
-            .is_some_and(|app| app.update(|cx| tcode_ui::can_swipe_back(cx)))
+            .is_some_and(|app| app.update(tcode_ui::can_swipe_back))
             .into()
     })
 }
 
-/// Continuous UIKit edge-pan samples; the shared UI owns progress and commit.
 #[unsafe(no_mangle)]
 pub extern "C" fn tcode_ios_edge_back(phase: u8, travel: f32, velocity: f32) {
     let phase = match phase {
@@ -88,10 +85,5 @@ pub extern "C" fn tcode_ios_edge_back(phase: u8, travel: f32, velocity: f32) {
         2 => gpui::TouchPhase::Ended,
         _ => gpui::TouchPhase::Cancelled,
     };
-    APPLICATION.with(|slot| {
-        if let Some(app) = slot.get() {
-            app.to_async()
-                .update(|cx| tcode_ui::update_edge_back(phase, travel, velocity, cx));
-        }
-    });
+    update_app(|cx| tcode_ui::update_edge_back(phase, travel, velocity, cx));
 }

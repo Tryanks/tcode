@@ -1,43 +1,21 @@
-//! An edge bounce that carries on when its view is drawn under a new parent.
-//!
-//! gpui-base's `ScrollBounce` keeps its stretch and the spring that returns
-//! it in element state keyed by the whole id path, and its physics is
-//! private: a view drawn under another parent (a pane zoomed over the column,
-//! a window turning compact) starts the bounce over at rest, so an edge on
-//! its way back snapped home. [`Bounce`] watches the displacement the bounce
-//! draws each frame and, on the frame it finds it drawn under a new parent,
-//! takes what was left home itself on the view's clock: gpui-base's own
-//! spring (critically damped at the bounce's response) from the place and
-//! speed the edge had. Remove it once gpui-base can key a bounce's state by
-//! an owner instead of an element path.
-
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
+use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-use gpui::{
-    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Window, point, px,
-};
+use gpui::{Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId, point};
 use gpui_base::ScrollBounceMotion;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
-/// A bounce's displacement kept by the view that draws it; see [`Bounce`].
+use super::Instant;
+
 #[derive(Clone, Default)]
 pub(crate) struct BounceState(Rc<RefCell<State>>);
 
 #[derive(Default)]
 struct State {
-    /// The id path the bounce was last drawn under.
     parent: Option<GlobalElementId>,
-    /// What gpui-base displaced the content by on the last frame and the one
-    /// before it, and when.
     seen: [Option<(f32, Instant)>; 2],
-    /// A displacement left behind under the old parent, on its way home.
     carried: Option<Carried>,
 }
 
@@ -48,17 +26,12 @@ struct Carried {
     at: Instant,
 }
 
-/// gpui-base's return spring's rate, for the motion `page_viewport` gives
-/// its bounce.
 fn omega() -> Option<f32> {
     let seconds = ScrollBounceMotion::default().response().as_secs_f32();
     (seconds > 0.).then(|| std::f32::consts::TAU / seconds)
 }
 
 impl Carried {
-    /// Where an edge that was at `last` after `before` is heading: the
-    /// position and speed of the critically damped spring through both, or
-    /// let go at rest from `last` when there is only the one.
     fn from(last: (f32, Instant), before: Option<(f32, Instant)>, omega: f32) -> Self {
         let (position, at) = last;
         let released = -omega * position;
@@ -80,7 +53,6 @@ impl Carried {
         }
     }
 
-    /// Advanced to `now`, as gpui-base steps its spring; `None` once home.
     fn step(self, now: Instant, omega: f32) -> Option<Self> {
         let seconds = now.saturating_duration_since(self.at).as_secs_f32();
         let decay = (-omega * seconds).exp();
@@ -95,10 +67,6 @@ impl Carried {
     }
 }
 
-/// A bounce whose displacement, when it is drawn under a new parent, is
-/// carried home; made by [`BounceState::render`]. Clipped to its own bounds,
-/// as the bounce clips its content, so what is carried uncovers the edge it
-/// stretched rather than the page past it.
 pub(crate) struct Bounce {
     id: ElementId,
     state: BounceState,
@@ -107,95 +75,33 @@ pub(crate) struct Bounce {
 }
 
 impl BounceState {
-    /// The bounce `bounce` makes around `child`, which it must take as its
-    /// own child as it is handed over: what it draws `child` displaced by is
-    /// read from where it draws it.
     pub(crate) fn render<E: IntoElement>(
         &self,
         id: impl Into<ElementId>,
         child: impl IntoElement,
-        bounce: impl FnOnce(Probe) -> E,
+        bounce: impl FnOnce(AnyElement) -> E,
     ) -> Bounce {
         let probe = Rc::new(Cell::new(None));
+        let at = probe.clone();
+        let probed = super::wrap_prepaint(
+            None,
+            child.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                at.set(Some(bounds.top()));
+                child.as_mut().expect("child").prepaint(window, cx);
+            },
+        );
         Bounce {
             id: super::child_id(&id.into(), "kept"),
             state: self.clone(),
-            probe: probe.clone(),
-            bounce: bounce(Probe {
-                at: probe,
-                child: child.into_any_element(),
-            })
-            .into_any_element(),
+            probe,
+            bounce: bounce(probed).into_any_element(),
         }
     }
 }
 
-/// A bounce's child, recording where the bounce drew it.
-pub(crate) struct Probe {
-    at: Rc<Cell<Option<Pixels>>>,
-    child: AnyElement,
-}
-
-impl Element for Probe {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.at.set(Some(bounds.top()));
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
 impl Element for Bounce {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), (), this => Some(this.id.clone()));
 
     fn request_layout(
         &mut self,
@@ -233,8 +139,6 @@ impl Element for Bounce {
                         && let [Some(last), before] = state.seen
                         && last.0 != 0.
                     {
-                        // What the old parent still drew, plus what it was
-                        // still carrying, goes home from here.
                         let carried = state
                             .carried
                             .and_then(|carried| carried.step(last.1, omega))

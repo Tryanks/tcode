@@ -1,5 +1,6 @@
 use super::*;
 use crate::markdown::SelectionGesture;
+use crate::motion::STEP;
 use gpui::WeakEntity;
 
 mod expansion;
@@ -24,8 +25,6 @@ pub(super) use residency::{
     PendingMarkdownBuild, tail_row_window, transcript_selection, viewport_row_window,
 };
 
-/// A row that left while the reader looked: what it was drawn from, kept
-/// until it has folded away against the row above it.
 #[derive(Clone)]
 pub(super) struct LeftRow {
     pub(super) row: TimelineRow,
@@ -33,202 +32,88 @@ pub(super) struct LeftRow {
     pub(super) own: Vec<Arc<TimelineEntry>>,
 }
 
-/// The answers chosen so far to a child's questions on a lead's card.
 pub(in crate::chat) struct CallbackDraft {
     pub(in crate::chat) child_id: String,
     pub(in crate::chat) request_id: String,
     pub(in crate::chat) questions: Vec<agent::UserInputQuestion>,
-    /// The question shown.
     pub(in crate::chat) index: usize,
     pub(in crate::chat) selections: HashMap<String, Vec<String>>,
-    /// The typed answer to the question shown.
     pub(in crate::chat) input: Entity<crate::widgets::input::TextareaState>,
     pub(in crate::chat) _events: gpui::Subscription,
 }
 
-/// A conversation's timeline: its rows in their virtual list, everything
-/// that moves them (arrivals, folds, the followed tail, a reveal, a glide to
-/// a turn or to the end), and the state they are drawn from.
-///
-/// A view of its own, which the chat embeds: gpui-fast builds a view again
-/// when it asks for a frame or something it read changes, and draws the
-/// views around it from last frame. A row's motion or a record streamed in
-/// builds the timeline alone, not the chat's header, composer or rail.
 pub(crate) struct TimelineView {
     pub(in crate::chat) workspace_store: Entity<WorkspaceStore>,
     pub(in crate::chat) window_state: Entity<WindowState>,
-    /// The thread the timeline shows, the chat's.
     pub(in crate::chat) session_id: Option<String>,
-    /// The chat that embeds the timeline, and for an agent's chat shown
-    /// beside its lead, the lead's: what an agent opened from a row shows
-    /// beside, and whose drawer a diff opens in.
     chat: WeakEntity<ChatView>,
     lead: Option<WeakEntity<ChatView>>,
-    /// Where the chat lays the timeline out, as it last handed it.
     layout: TimelineLayout,
-    /// The chat's scene, which the messages' reveals are drawn in.
     pub(in crate::chat) scene: crate::motion::Epoch,
-    /// The motion of everything the timeline draws, in the chat's scene;
-    /// see [`ChatView::motion`].
     pub(in crate::chat) motion: crate::motion::owned::Owned,
     pub(in crate::chat) list_state: ListState,
-    /// The marks left of the content column: see [`spine::SpineView`].
     spine: Entity<spine::SpineView>,
-    /// The list as the handle its bounce scrolls.
     followed: crate::scroll::FollowedList,
-    /// The timeline changed since the list last mirrored it. GPUI's list
-    /// resolves wheel and pan packets against the row indices it painted, so
-    /// rows are only spliced during a frame, never between two frames.
     pub(in crate::chat) timeline_stale: bool,
-    /// The store's revision of the thread's timeline as the list last
-    /// mirrored it: a record streamed in moves it on without notifying the
-    /// store.
     timeline_revision: Option<u64>,
-    /// The room above the first held row that stands for the turns not held
-    /// yet, so the scrollbar spans the whole thread rather than what is held.
     pub(in crate::chat) history_placeholder_height: gpui::Pixels,
-    /// The mean height of a held turn, at which the reservation counts each
-    /// turn not held.
     history_turn_height: Option<gpui::Pixels>,
-    /// The turns not held as the last render counted them.
     history_unheld: Option<usize>,
-    /// The held turns changed since the turn height was measured. It is
-    /// measured again once, after the frame that lays out the change: a
-    /// height that followed every frame would move the scrollbar while a
-    /// reply streams in.
     history_turn_height_stale: bool,
-    /// Whether the previously synced window still had unloaded history above
-    /// it, so the final page reaching the start of the log still completes a
-    /// partial first turn in place.
     had_unloaded_history: bool,
-    /// Distance to scroll back once a page has filled the reservation the
-    /// reader had scrolled into. Applied by the render after the frame that
-    /// measured the page, never between frames: GPUI resolves the wheel and
-    /// pan packets of a moving finger against the anchor it painted, so a
-    /// scroll applied between two frames is either overwritten by the next
-    /// packet or would have to give up when one arrived first.
     pub(in crate::chat) reservation_scroll_back: Option<ReservationScrollBack>,
-    /// The anchor was carried into rows not yet measured.
     pub(in crate::chat) carried_anchor: bool,
     pub(in crate::chat) rows: Vec<TimelineRow>,
     pub(in crate::chat) turn_index_cache: TurnIndexCache,
-    /// Rows that arrived or left while the reader looked, by identity,
-    /// until they have risen in or folded away.
     pub(in crate::chat) rows_motion: crate::motion::list_rows::ListRows<bool, LeftRow>,
-    /// The folds of the rows that left below the row being drawn, for a
-    /// collapsed live Work Log to draw between its header and its live
-    /// window, where they stood; whatever it leaves goes below the row.
     pub(in crate::chat) row_folds: Vec<AnyElement>,
-    /// Where the timeline's shared elements (a steer, a turn's status) were
-    /// drawn, so one that moves to another row travels there.
     pub(in crate::chat) shared: crate::motion::shared::SharedMoves,
-    /// Where what opens an agent beside the thread was drawn in the rows,
-    /// for the agent's card to grow out of it and shrink back into it. The
-    /// chat keeps its own for what it draws, and resolves in both.
     pub(in crate::chat) side_origins: crate::motion::expand::Origins,
-    /// The store's fold count for the thread at the last sync: a different
-    /// one means the rows came from a fold, not from a live record.
     pub(in crate::chat) timeline_folds: u64,
-    /// A Work Log was expanded or collapsed since the last sync, so the rows
-    /// it gains or loses are the reader's own doing, not arrivals.
     pub(in crate::chat) rows_regrouped: bool,
-    /// The delivery bubbles the chat drew as of the last frame: the timeline
-    /// row that replaces one is the same message, already on screen.
     pub(in crate::chat) shown_deliveries: Vec<String>,
-    /// The plan item whose block carries the decision its agent waits on.
-    /// The row signature does not see approvals, so a change remeasures the
-    /// rows of the plans gaining and losing it.
     pub(in crate::chat) deciding_plan: Option<String>,
-    /// The answers begun on each card of a child's question, by card key,
-    /// while the child waits on it.
     pub(in crate::chat) callback_drafts: RefCell<HashMap<String, CallbackDraft>>,
-    /// Whether the lead's status had come, the children's requests pending in
-    /// it, and how many its log says were settled, as of the last frame.
     pub(in crate::chat) callback_requests: (bool, Vec<(String, String)>, usize),
     pub(in crate::chat) md_states: HashMap<String, MdState>,
-    /// The pages of the visualizations near the screen, resident and evicted
-    /// as the messages' Markdown is.
     pub(in crate::chat) visuals: HashMap<String, components::visualize::Visual>,
-    /// The transcript's one text selection, across its messages; each
-    /// message is the entry at its index in the timeline. It goes when the
-    /// focus leaves the whole chat.
     pub(in crate::chat) selection: Entity<SelectionDocument>,
-    /// The first and last entries, by id and index, as of the last sync:
-    /// where they stand now says how far a page of history (or the pages
-    /// dropped above the tail) moved every entry, and so the selection.
     entry_ends: Option<[(String, usize); 2]>,
-    /// While a selection's gesture lasts, the list holds still; this is
-    /// whether it was following its tail when the gesture began.
     selection_hold: Option<bool>,
     pub(in crate::chat) pending_md_builds: HashMap<String, PendingMarkdownBuild>,
     pub(in crate::chat) next_md_build_generation: u64,
     pub(in crate::chat) markdown_visible_rows: Range<usize>,
     pub(in crate::chat) markdown_scroll_top: Option<usize>,
-    /// The rows the timeline paints in the frame being drawn: GPUI's list
-    /// prepaints only the rows on screen.
     pub(in crate::chat) painted_rows: Rc<Cell<Option<(usize, usize)>>>,
-    /// The first row painted while following the tail.
     pub(in crate::chat) painted_tail_start: Option<usize>,
-    /// Open/closed keys for collapsibles other than activity details.
     pub(in crate::chat) expanded: HashSet<String>,
-    /// The rewind panel a message opened, while it is open.
     pub(in crate::chat) rewind_panel: Option<rewind::RewindPanelState>,
     pub(in crate::chat) auto_activity_expansions: AutoActivityExpansions,
     pub(in crate::chat) command_panels: RefCell<CommandPanelCache>,
     pub(in crate::chat) inline_diffs: InlineDiffCache,
     pub(in crate::chat) tool_texts: tools::DerivedTexts,
-    /// Whole tool outputs fetched for the open session, by item id.
     pub(in crate::chat) full_outputs: HashMap<String, FullOutput>,
-    /// Records withheld for their size being read whole, by row.
     pub(in crate::chat) withheld_loads: HashMap<u64, WithheldLoad>,
-    /// The output a Copy waits for, copied once it has loaded.
     pub(in crate::chat) copy_when_loaded: Option<String>,
-    /// The timeline item the pointer is over: a message whose actions fade
-    /// in, or a header, a row or a link whose hover fill or underline does.
     pub(in crate::chat) hover: crate::motion::ListHover,
-    /// The timeline's glide to a turn or to its end; the reader's own
-    /// scroll stops it.
     pub(in crate::chat) list_scroll: crate::motion::ListScroll,
-    /// The thread and delivery key of a message sent while the reader was
-    /// scrolled back, until it gets through or is refused.
     pub(in crate::chat) sent_message: Option<(String, String)>,
     pub(in crate::chat) session_key: Option<String>,
-    /// The turn the reader jumped to (a palette hit, a thread anchor), by
-    /// its turn number in the whole thread: a history page moves the held
-    /// window's turn indices under it. Marked until the thread changes, the
-    /// keyboard is put to use elsewhere, or a press lands inside it.
     pub(in crate::chat) highlighted_turn: Option<usize>,
-    /// The call a row of the background work last pointed out, marked a
-    /// while.
     pub(in crate::chat) located: Option<String>,
     located_unmark: Option<gpui::Task<()>>,
-    /// Keyed `plan`, `user:<id>`, `assistant:<id>` or `error:<id>`.
     pub(in crate::chat) copied: CopiedMark,
-    /// A system scrolling screenshot is driving the timeline: where it was
-    /// before the capture moved it. History paging and tail following stay
-    /// off until the capture ends so the origin keeps meaning the same pixel.
     pub(in crate::chat) capture: Option<CaptureSession>,
-    /// The stores of the machines this thread started threads on, and how
-    /// the cards of those threads read as of the last change to one.
     machines: crate::machines::Followed,
     machine_lines: Vec<(String, crate::machines::Standing, Vec<String>, bool)>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Where the chat lays its timeline out this frame, handed by the chat as
-/// its body is laid out, before the rows are.
 #[derive(Clone, Default, PartialEq)]
 pub(in crate::chat) struct TimelineLayout {
-    /// The body's width, and how far past its right edge the list runs,
-    /// under the panel: see [`ChatView::list_overhang`].
     pub(in crate::chat) width: gpui::Pixels,
     pub(in crate::chat) overhang: gpui::Pixels,
-    /// How far the column's centre moves left, clear of the rail or the
-    /// agent's card.
     pub(in crate::chat) shift: gpui::Pixels,
-    /// Height of the phone row floating over the foot of the timeline, as
-    /// far as it has risen in: zero while it is absent. The last row's
-    /// padding holds it so the tail clears it.
     pub(in crate::chat) strip: gpui::Pixels,
     pub(in crate::chat) cwd: PathBuf,
     pub(in crate::chat) is_draft: bool,
@@ -244,12 +129,6 @@ impl TimelineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // GPUI's list, not gpui-base's `VirtualList`, which takes every row's
-        // size up front: a row's height here is known only once it is laid out.
-        // Every held row is measured, not only those near the screen: a row
-        // the list has not laid out counts as no height, so the scrollbar
-        // would span only what has been seen, and jump as the reader reaches
-        // the rest.
         let height = f32::from(window.bounds().size.height);
         let overdraw = timeline_overdraw(height);
         let list_state = ListState::new(0, ListAlignment::Bottom, px(overdraw)).measure_all();
@@ -302,7 +181,7 @@ impl TimelineView {
             carried_anchor: false,
             rows: Vec::new(),
             turn_index_cache: TurnIndexCache::default(),
-            rows_motion: crate::motion::list_rows::ListRows::over(ROWS_IN).in_scene(scene),
+            rows_motion: crate::motion::list_rows::ListRows::over(STEP).in_scene(scene),
             row_folds: Vec::new(),
             shared: crate::motion::shared::SharedMoves::in_scene(scene),
             side_origins: crate::motion::expand::Origins::in_scene(scene),
@@ -349,8 +228,6 @@ impl TimelineView {
         this
     }
 
-    /// Show `session_id`'s thread, or none; the next sync finds the thread
-    /// changed.
     pub(in crate::chat) fn set_session(
         &mut self,
         session_id: Option<String>,
@@ -363,26 +240,14 @@ impl TimelineView {
         cx.notify();
     }
 
-    /// The timeline is an agent's shown beside `lead`.
     pub(in crate::chat) fn set_lead(&mut self, lead: WeakEntity<ChatView>) {
         self.lead = Some(lead);
     }
 
-    /// Text being selected holds still under the pointer: while a selection's
-    /// gesture lasts, the list does not follow its tail, so a reply streaming
-    /// in does not move the text being selected. Afterwards a click that
-    /// selected nothing goes on following as before; a selection keeps the
-    /// reader where it is, the following paused as a scroll up pauses it, to
-    /// resume at the bottom. Pausing alone would not hold: the list resumes
-    /// at the next layout that finds it at its bottom, as a press there is.
     fn hold_still_for_selection(&mut self, gesture: SelectionGesture, cx: &mut Context<Self>) {
         match gesture {
             SelectionGesture::Began => {
                 self.selection_hold = Some(self.list_state.is_following_tail());
-                // A bottom-aligned list at its end keeps the end in view
-                // whatever its mode, so the text is held by the row and
-                // offset at the top: what the list has scrolled, in pixels,
-                // which it reports at its end too, measured from the start.
                 let scrolled = -self.list_state.scroll_px_offset_for_scrollbar().y;
                 self.list_state.set_follow_mode(FollowMode::Normal);
                 self.list_state.scroll_to(ListOffset::default());
@@ -403,9 +268,6 @@ impl TimelineView {
         }
     }
 
-    /// Where the chat lays the timeline out this frame, handed as the chat
-    /// renders, before the timeline is built in the same frame: a notify
-    /// would build it again on the next frame as well.
     pub(in crate::chat) fn set_layout(&mut self, layout: TimelineLayout) {
         if layout.strip != self.layout.strip
             && let Some(last) = self.rows.len().checked_sub(1)
@@ -415,18 +277,14 @@ impl TimelineView {
         self.layout = layout;
     }
 
-    /// Whether the timeline is an agent's shown beside its lead.
     pub(in crate::chat) fn is_side(&self) -> bool {
         self.lead.is_some()
     }
 
-    /// The lead of the agent whose timeline this is.
     pub(in crate::chat) fn side_lead(&self) -> Option<Entity<ChatView>> {
         self.lead.as_ref()?.upgrade()
     }
 
-    /// The chat an agent opened from a row shows beside its thread: see
-    /// [`super::side::agent_host`].
     pub(in crate::chat) fn agent_host(&self, cx: &App) -> Option<Entity<ChatView>> {
         super::side::agent_host(
             &self.chat,
@@ -437,26 +295,18 @@ impl TimelineView {
         )
     }
 
-    /// The jumped-to turn's mark goes; its colour transition fades it out.
     pub(in crate::chat) fn dismiss_highlight(&mut self, cx: &mut Context<Self>) {
         if self.highlighted_turn.take().is_some() {
             cx.notify();
         }
     }
 
-    /// Land every message's reveal: the chat's scene shows, and what arrived
-    /// while it readied itself unseen is there as it is on its first frame.
     pub(in crate::chat) fn settle_reveals(&self, cx: &mut App) {
         for md in self.md_states.values() {
             md.settle(cx);
         }
     }
 
-    /// Whether the timeline can be drawn at rest for the chat's scene: its
-    /// thread held whole (not loading, not catching up) and mirrored, its
-    /// rows drawn (measured, at their anchor) and the Markdown of the ones
-    /// on screen built, its diagrams drawn. The chat reads it only until its
-    /// scene shows, drawing itself again with the timeline meanwhile.
     pub(in crate::chat) fn scene_ready(&self, cx: &App) -> bool {
         let Some(session_id) = self.session_id.as_deref() else {
             return true;
@@ -507,7 +357,6 @@ impl Render for TimelineView {
         if self.carried_anchor {
             self.carried_anchor = !settle_carried_anchor(&self.list_state);
             if self.carried_anchor {
-                // The next frame may be idle otherwise; make it render.
                 let timeline = cx.entity().downgrade();
                 window.on_next_frame(move |_, cx| {
                     let _ = timeline.update(cx, |_, cx| cx.notify());
@@ -515,18 +364,10 @@ impl Render for TimelineView {
             }
         }
         self.list_scroll.step(&self.list_state, window, cx);
-        // The jump goes as soon as the glide it starts is under way.
         let show_jump_to_latest =
             jump_to_latest_visible(&self.list_state) && !self.list_scroll.running();
         self.sync_markdown_scroll_position(cx);
         self.apply_reservation_scroll_back(window, cx);
-        // Measure after this frame's list layout, including the initial tail
-        // frame and frames caused by prepends. No scroll event is required.
-        // Deferred, it runs once the frame being drawn is done, with no frame
-        // of its own: a next-frame callback would wake the display for one
-        // more frame after every render. The timeline is only read, and the
-        // store updated only when the report changes it: an update of either
-        // builds the timeline again.
         let timeline = cx.entity().downgrade();
         window.defer(cx, move |_, cx| {
             let Some(timeline) = timeline.upgrade() else {
@@ -578,7 +419,6 @@ impl Render for TimelineView {
             self.list_state.remeasure_items(0..1);
             if anchor.item_ix == 0 && !following {
                 if self.sees_only_reservation(anchor.offset_in_item) {
-                    // The reservation may now end above the reader.
                     self.carried_anchor = true;
                 } else {
                     self.list_state.scroll_to(ListOffset {
@@ -592,7 +432,6 @@ impl Render for TimelineView {
             self.history_placeholder_height = placeholder;
         }
         let element = self.render_timeline(window, cx);
-        // What a row replacing a bubble is checked against, at its next sync.
         self.shown_deliveries = self
             .workspace_store
             .read(cx)
@@ -601,8 +440,7 @@ impl Render for TimelineView {
             .map(|(key, ..)| key)
             .collect();
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .w_full()
             .relative()
             .child(element)
@@ -612,10 +450,6 @@ impl Render for TimelineView {
 }
 
 impl TimelineView {
-    /// The padding left and right of the content column inside the list's
-    /// width: the page inset on both sides, and on the right also the shift
-    /// clear of the slot and the list's overhang under the panel. The rows
-    /// and the scrollbar's track are both framed by it.
     pub(super) fn column_insets(&self, cx: &App) -> (gpui::Pixels, gpui::Pixels) {
         let inset = px(if self.window_state.read(cx).compact {
             crate::material::COMPACT_PAGE_INSET
@@ -625,7 +459,6 @@ impl TimelineView {
         (inset, inset + self.layout.shift + self.layout.overhang)
     }
 
-    /// The list under its scrollbar, or a fresh phone draft's empty state.
     fn render_timeline(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
         let TimelineLayout {
@@ -636,17 +469,12 @@ impl TimelineView {
             ..
         } = self.layout;
         let cwd = cwd.clone();
-        // A fresh phone draft shows its project/model context above the focused composer.
         if compact && is_draft && self.rows.is_empty() {
             return self.render_compact_draft_empty(&cwd, cx);
         }
         let timeline = self.render_timeline_list(&cwd, cx);
-        // GPUI's scrollbar extent excludes List padding, while wheel and
-        // tail-resume calculations include it. Keep the inset outside the
-        // list so every input path shares the same bottom and pixel offset.
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .relative()
             .when(overhang > px(0.), |timeline| timeline.w(width + overhang))
             .pb(timeline_bottom_inset(cx))
@@ -658,15 +486,12 @@ impl TimelineView {
                         SelectionArea::new(&self.selection, timeline)
                             .flex()
                             .flex_col()
-                            .flex_1()
-                            .min_h_0(),
+                            .grow_min_h(),
                         |content| {
                             crate::scroll::page_viewport("timeline-bounce", &self.followed, content)
                         },
                     ),
             )
-            // The spine stands at the conversation's left edge, whatever
-            // the column does.
             .when(!compact && !self.is_side(), |timeline| {
                 timeline.child(
                     div()
@@ -681,9 +506,6 @@ impl TimelineView {
             .when(!window.is_inspector_picking(cx), |timeline| {
                 let side = self.is_side();
                 let (left, right) = self.column_insets(cx);
-                // The track stands just right of the content column, framed
-                // as the rows frame theirs, so it moves with the column and
-                // with nothing else: not with what takes the slot beside it.
                 timeline.child(
                     v_flex()
                         .absolute()
@@ -698,18 +520,14 @@ impl TimelineView {
                             div()
                                 .relative()
                                 .flex_1()
-                                .w_full()
-                                .min_w_0()
+                                .full_min()
                                 .max_w(px(CONTENT_MAX_WIDTH))
                                 .child(
                                     div()
-                                        .debug_selector(move || {
-                                            if side {
-                                                "chat-side-track"
-                                            } else {
-                                                "chat-track"
-                                            }
-                                            .into()
+                                        .dbg(if side {
+                                            "chat-side-track"
+                                        } else {
+                                            "chat-track"
                                         })
                                         .absolute()
                                         .top_0()
@@ -729,11 +547,6 @@ impl TimelineView {
             .into_any_element()
     }
 
-    /// The turn the reader is at, among those held, of the rows `painted`:
-    /// the last with the thread's end on screen and the first with its
-    /// start, and between them the one whose opening message is nearest the
-    /// middle of the screen, or with none on screen, the one the middle of
-    /// the screen is in.
     fn turn_being_read(&self, painted: Range<usize>) -> Option<usize> {
         let viewport = self.list_state.viewport_bounds();
         let middle = viewport.center().y;
@@ -743,8 +556,6 @@ impl TimelineView {
                 .filter(|row| row.top() < viewport.bottom() && row.bottom() > viewport.top())
         };
         let last = self.rows.len().checked_sub(1)?;
-        // The scrollbar's geometry, which keeps size hints for rows not
-        // measured, as the jump to the latest row reads it.
         let (reach, offset) = (
             self.list_state.max_offset_for_scrollbar().y,
             self.list_state.scroll_px_offset_for_scrollbar().y,
@@ -776,9 +587,6 @@ impl TimelineView {
         Some(self.rows.get(index)?.turn)
     }
 
-    /// After the list's layout: the jump to the latest row follows the
-    /// geometry the list's prepaint settled on, the command panels their
-    /// screens, and the Markdown the rows the frame painted.
     fn render_settle_canvas(
         &self,
         show_jump_to_latest: bool,
@@ -790,17 +598,12 @@ impl TimelineView {
         let painted = self.painted_rows.clone();
         gpui::canvas(
             move |_, window, cx| {
-                // List prepaint may change geometry after render
-                // (resize, splice, or markdown remeasurement).
-                // Reconcile the sibling control after that layout.
                 if (jump_to_latest_visible(&list) && !glide.running()) != show_jump_to_latest {
                     let view = view.clone();
                     window.defer(cx, move |_, cx| {
                         let _ = view.update(cx, |_, cx| cx.notify());
                     });
                 }
-                // Only update the timeline when the frame changed something:
-                // an update builds it again.
                 let painted = painted.get();
                 window.defer(cx, move |_, cx| {
                     let Some(view) = view.upgrade() else {
@@ -837,15 +640,9 @@ impl TimelineView {
     }
 }
 
-/// Vertical rhythm between turns. Turns are separated by space and typographic
-/// hierarchy alone — there is deliberately no rule/divider under the user bubble.
 pub(super) const TURN_GAP: f32 = 36.;
-
-/// Vertical rhythm between the segments of one turn.
 pub(super) const SEGMENT_GAP: f32 = 16.;
 
-// ListState retains measured row heights, so variable-height turns use the same
-// pixel geometry as scrolling rather than treating a long turn as one short row.
 pub(super) fn history_screens_covered(list: &ListState, leading: gpui::Pixels) -> Option<f32> {
     let height = list.viewport_bounds().size.height;
     (height > px(0.)).then(|| {
@@ -856,16 +653,10 @@ pub(super) fn history_screens_covered(list: &ListState, leading: gpui::Pixels) -
 
 pub(super) fn jump_to_latest_visible(list: &ListState) -> bool {
     let height = list.viewport_bounds().size.height;
-    // The scrollbar geometry retains size hints for invalidated rows. Unlike
-    // is_scrolled_to_end(), it does not require every offscreen row to have
-    // been measured. Prepending shifts the extent and offset together.
     height > px(0.)
         && list.max_offset_for_scrollbar().y + list.scroll_px_offset_for_scrollbar().y > height
 }
 
-/// Move an anchor whose offset passes the end of its row onto the row that
-/// offset lands in. A remeasure of the anchor row would otherwise clamp the
-/// offset to that row's height. False while a row it passes is unmeasured.
 pub(super) fn settle_carried_anchor(list: &ListState) -> bool {
     if list.is_following_tail() {
         return true;
@@ -891,9 +682,6 @@ pub(super) fn settle_carried_anchor(list: &ListState) -> bool {
     settled
 }
 
-/// Pixels between the top of the content and the top of the viewport. A list
-/// anchored past its last row reports the whole content height; on screen it
-/// is scrolled no further than the end.
 pub(super) fn capture_scrolled(list: &ListState) -> gpui::Pixels {
     (-list.scroll_px_offset_for_scrollbar().y).min(list.max_offset_for_scrollbar().y)
 }
@@ -901,32 +689,16 @@ pub(super) fn capture_scrolled(list: &ListState) -> gpui::Pixels {
 pub(super) struct CaptureSession {
     anchor: ListOffset,
     following: bool,
-    /// The row at the top of the viewport when the capture began; capture
-    /// offsets are measured from it. A row, not a pixel count: rows measured
-    /// for the first time during the capture change every pixel count above
-    /// them.
     origin: ListOffset,
 }
 
-/// One tile's scroll, in pixels from the capture's starting top.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CaptureScroll {
-    /// The offset reached: smaller than asked past the end of the measured
-    /// content, larger above its start.
     pub reached: gpui::Pixels,
-    /// Whether the scroll changed the list, so the frame on screen is stale.
     pub moved: bool,
 }
 
-/// The timeline as the surface of the platform's scrolling screenshot.
-///
-/// The capturer works in pixels relative to the viewport at the start of the
-/// capture: it asks for the content that would sit `offset` below that top,
-/// the timeline scrolls there as far as measured content allows, and the
-/// platform reads back the next painted frame. The history reservation above
-/// the first turn is blank and never captured.
 impl TimelineView {
-    /// The timeline's on-screen rectangle, when it has something to capture.
     pub(crate) fn capture_viewport(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
         let bounds = self.list_state.viewport_bounds();
         (!self.rows.is_empty() && bounds.size.height > px(0.) && bounds.size.width > px(0.))
@@ -941,14 +713,7 @@ impl TimelineView {
             let list = &self.list_state;
             let anchor = list.logical_scroll_top();
             let following = list.is_following_tail();
-            // Layout re-arms tail following whenever the bottom comes into
-            // view, which the capture's last tile does; `Normal` keeps the
-            // list where the capture put it.
             list.set_follow_mode(FollowMode::Normal);
-            // An anchor past the last row is laid out from the end, but
-            // `scroll_by` counts its pixel offset from the top of every row:
-            // a scroll relative to it would land a viewport short. Re-anchor
-            // at the row on screen first.
             if anchor.item_ix >= list.item_count() {
                 list.scroll_by(-list.viewport_bounds().size.height);
             }
@@ -957,7 +722,6 @@ impl TimelineView {
                 following,
                 origin: list.logical_scroll_top(),
             });
-            // Rows still rising settle at once: a tile shows each row whole.
             self.rows_motion.clear();
             self.reservation_scroll_back = None;
             cx.notify();
@@ -965,8 +729,6 @@ impl TimelineView {
         true
     }
 
-    /// Scroll so the content `offset` pixels below the capture's starting top
-    /// is at the top of the viewport. `None` outside a capture.
     pub(crate) fn capture_scroll(
         &mut self,
         offset: gpui::Pixels,
@@ -975,11 +737,7 @@ impl TimelineView {
         let session = self.capture.as_ref()?;
         let list = &self.list_state;
         let before = list.logical_scroll_top();
-        // Pixel counts are only comparable within one measurement of the
-        // rows, so the origin's is taken now, along with the target's.
         list.scroll_to(session.origin);
-        // `scroll_by` counts from the top of every row even past the end,
-        // where layout shows the list scrolled no further than the end.
         let origin = -list.scroll_px_offset_for_scrollbar().y;
         let end = list.max_offset_for_scrollbar().y;
         let target = (origin + offset)
@@ -999,8 +757,6 @@ impl TimelineView {
         })
     }
 
-    /// Whether a frame painted now shows the rows' content rather than a
-    /// Markdown placeholder still being built.
     pub(crate) fn capture_settled(&self) -> bool {
         self.pending_md_builds.is_empty()
     }
@@ -1019,11 +775,8 @@ impl TimelineView {
 }
 
 impl TimelineView {
-    /// Mirror timeline markdown text into synchronous [`MarkdownState`] entities.
     pub(super) fn sync_markdown_states(&mut self, cx: &mut Context<Self>) {
         self.timeline_stale = false;
-        // ListState owns follow intent: user scrolling pauses Tail until the
-        // bottom is reached again. Content updates must not override that pause.
         let session_key = self.session_id.clone();
         let session_changed = session_key != self.session_key;
         if session_changed {
@@ -1052,20 +805,12 @@ impl TimelineView {
             .workspace_store
             .read(cx)
             .timeline_folds_for(self.session_id.as_deref());
-        // Rows arrive live only from records streamed into the timeline the
-        // reader is looking at. A fold (opening the thread, catching up on
-        // what it missed, a page of history) brings rows that were already
-        // there; the store holds the timeline still while it catches up, and
-        // folds once it has.
         let regrouped = std::mem::take(&mut self.rows_regrouped);
-        // The reader sees the rows change: a live record, or a Work Log they
-        // expanded or collapsed.
         let seen = !session_changed
             && folds == self.timeline_folds
             && self.capture.is_none()
             && !cx.reduce_motion();
         self.timeline_folds = folds;
-        // A collapsed Work Log's rows fold away from what they showed.
         let old_rows = (seen && regrouped).then(|| self.rows.clone());
         let (list_sync, activity_snapshot_keys, entries_moved) = self
             .workspace_store
@@ -1097,8 +842,6 @@ impl TimelineView {
                 );
                 (list_sync, None, entries_moved(&mut self.entry_ends, &[]))
             });
-        // The selection numbers entries by their place in the window, so it
-        // moves with them; another thread's goes below.
         if !session_changed {
             match entries_moved {
                 Some(0) => {}
@@ -1153,8 +896,6 @@ impl TimelineView {
                 self.history_unheld = None;
                 self.list_state.reset(count);
                 if session_changed {
-                    // Reset also clears stale item focus handles. A newly opened
-                    // session always starts actively following its tail.
                     self.list_state.set_follow_mode(FollowMode::Tail);
                 }
             }
@@ -1168,8 +909,6 @@ impl TimelineView {
                 let carried_offset = (!following
                     && carried.iter().any(|range| range.contains(&anchor.item_ix)))
                 .then_some(anchor.offset_in_item);
-                // Rows above every row: an earlier history page, or the
-                // records that complete the partial first turn.
                 let prepended = splices
                     .first()
                     .filter(|(range, _)| old_len > 0 && *range == (0..0))
@@ -1183,17 +922,11 @@ impl TimelineView {
                     .map(|old| self.rows_leaving(&old, cx))
                     .unwrap_or_default();
                 for (range, count) in splices.iter().rev() {
-                    // The row above a splice changes its padding (the former
-                    // last row hands its edge padding to the new one); its
-                    // cached height must not keep it.
                     if range.start > 0 {
                         self.list_state
                             .remeasure_items(range.start - 1..range.start);
                     }
                     self.list_state.splice(range.clone(), *count);
-                    // A page requested before a capture began still lands
-                    // during it; the capture's anchors name the same rows as
-                    // before.
                     if let Some(capture) = &mut self.capture {
                         for offset in [&mut capture.anchor, &mut capture.origin] {
                             if range.end <= offset.item_ix {
@@ -1205,9 +938,6 @@ impl TimelineView {
                     }
                 }
                 if let Some(count) = prepended {
-                    // The edge padding and the reservation move to the new
-                    // first turn. Remove them from the former first turn
-                    // without moving its content.
                     self.list_state.remeasure_items(count..count + 1);
                     if anchor.item_ix == 0 && !following {
                         self.keep_reading(anchor, count);
@@ -1216,10 +946,6 @@ impl TimelineView {
                 for index in remeasure {
                     self.list_state.remeasure_items(index..index + 1);
                 }
-                // A splice over the anchor moves it to the first new row at
-                // offset zero; the carried content starts where the old row
-                // did, so the old offset still names the same pixel. It may
-                // pass that row's end until `settle_carried_anchor` measures it.
                 if let Some(offset) = carried_offset {
                     self.list_state.scroll_to(ListOffset {
                         item_ix: self.list_state.logical_scroll_top().item_ix,
@@ -1228,8 +954,6 @@ impl TimelineView {
                     self.carried_anchor = true;
                 }
                 let arrived = if regrouped {
-                    // An expanded live window was the collapsed run's, on
-                    // screen already.
                     arrived
                         .into_iter()
                         .filter(|(index, _)| {
@@ -1253,8 +977,6 @@ impl TimelineView {
 
         let requested_row = requested_turn.and_then(|turn| rows_of_turn(&self.rows, turn).next());
         if let (Some(turn), Some(row)) = (requested_turn, requested_row) {
-            // Within the thread on screen the jump glides there; a thread
-            // opened at a turn starts there.
             self.jump_to_row(row, !session_changed, cx);
             self.highlighted_turn = Some(
                 self.workspace_store
@@ -1272,8 +994,6 @@ impl TimelineView {
         self.sync_deciding_plan(cx);
     }
 
-    /// Invalidate the measured heights of every row of `turn`.
-    /// What this thread keeps of the threads it started on other machines.
     fn remote_children(&self, cx: &App) -> Vec<tcode_core::control::RemoteChild> {
         self.session_id
             .as_deref()
@@ -1282,7 +1002,6 @@ impl TimelineView {
             .unwrap_or_default()
     }
 
-    /// Follow the stores of the machines this thread started threads on.
     fn follow_machines(&mut self, cx: &mut Context<Self>) {
         let machines: Vec<String> = self
             .remote_children(cx)
@@ -1300,13 +1019,9 @@ impl TimelineView {
             cx,
         );
         self.machines = followed;
-        // What this thread's host keeps of them changes with its own record.
         self.remeasure_machine_cards(cx);
     }
 
-    /// The cards of the threads this thread started on other machines, as
-    /// they read now: when one gained or lost a line, the turns that hold
-    /// them are measured again. Whether any changed.
     fn remeasure_machine_cards(&mut self, cx: &mut Context<Self>) -> bool {
         let lines: Vec<_> =
             self.remote_children(cx)
@@ -1365,8 +1080,6 @@ impl TimelineView {
         }
     }
 
-    /// Invalidate the measured height of the row that renders the activity
-    /// `entry_id`; an expanded Work Log gives each activity a row of its own.
     pub(in crate::chat) fn remeasure_activity(&self, turn: usize, entry_id: &str, cx: &App) {
         match self.row_of_activity(turn, entry_id, cx) {
             Some(row) => self.list_state.remeasure_items(row..row + 1),
@@ -1374,7 +1087,6 @@ impl TimelineView {
         }
     }
 
-    /// The row that renders the activity `entry_id` of `turn`.
     fn row_of_activity(&self, turn: usize, entry_id: &str, cx: &App) -> Option<usize> {
         self.workspace_store
             .read(cx)
@@ -1395,8 +1107,6 @@ impl TimelineView {
             .flatten()
     }
 
-    /// Brings the row that renders the activity `entry_id` of `turn` to the
-    /// top of the timeline, gliding there.
     pub(in crate::chat) fn scroll_to_activity(
         &mut self,
         turn: usize,
@@ -1411,8 +1121,6 @@ impl TimelineView {
         cx.notify();
     }
 
-    /// Brings the call `item_id` into view and marks it a while: the row of
-    /// the background work that names it was pressed.
     pub(in crate::chat) fn locate(&mut self, item_id: &str, cx: &mut Context<Self>) {
         let turn = self
             .workspace_store
@@ -1432,8 +1140,6 @@ impl TimelineView {
         let Some(turn) = turn else {
             return;
         };
-        // A collapsed work log opens to show this call; one already expanded or
-        // in the live tail window stays as it is.
         let segment = self.row_of_activity(turn, item_id, cx).and_then(|row| {
             let row = self.rows.get(row)?;
             if row.part != RowPart::Segment {
@@ -1448,7 +1154,6 @@ impl TimelineView {
                         timeline
                             .entries
                             .get(start)
-                            // A card stands outside the work log.
                             .filter(|entry| crate::chat::tools::subagent::card(entry).is_none())
                             .map(|entry| entry.id.clone())
                     },
@@ -1478,8 +1183,6 @@ impl TimelineView {
         }));
     }
 
-    /// Puts `row` at the top of the timeline, gliding there or at once, and
-    /// stops following the tail.
     fn jump_to_row(&mut self, row: usize, glide: bool, cx: &mut Context<Self>) {
         self.reservation_scroll_back = None;
         self.list_state.pause_following_tail();
@@ -1501,9 +1204,6 @@ impl TimelineView {
         self.markdown_scroll_top = Some(row);
     }
 
-    /// The composer just put a message in the outbox. A reader scrolled
-    /// back from the end is taken there once it gets through, unless they
-    /// turned that off; a reader following the tail is already there.
     pub(in crate::chat) fn await_sent_message(&mut self, cx: &App) {
         let store = self.workspace_store.read(cx);
         self.sent_message = self
@@ -1513,7 +1213,6 @@ impl TimelineView {
                 !self.list_state.is_following_tail() && store.settings().scroll_to_latest_on_send
             })
             .and_then(|session| {
-                // The newest delivery still on its way is the one just sent.
                 let key = store
                     .delivery_messages_for(Some(&session), cx)
                     .into_iter()
@@ -1523,10 +1222,6 @@ impl TimelineView {
             });
     }
 
-    /// Glide to the end once the message sent from behind it gets through:
-    /// the host has it and the thread holds it, in the timeline or in the
-    /// queue behind a running turn. A send the host refused stays where the
-    /// reader is.
     pub(in crate::chat) fn land_sent_message(&mut self, cx: &App) {
         let Some((session, key)) = &self.sent_message else {
             return;
@@ -1558,27 +1253,18 @@ impl TimelineView {
     }
 }
 
-/// The walk back into a page that replaced the reservation the reader had
-/// scrolled into. See [`TimelineView::apply_reservation_scroll_back`].
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ReservationScrollBack {
     distance: gpui::Pixels,
-    /// A frame has laid the page out since the walk back was requested, so
-    /// `scroll_by` can count its rows.
     measured: bool,
 }
 
 impl TimelineView {
-    /// Whether the turn height the reservation counts at is to be measured.
     fn history_turn_height_due(&self) -> bool {
         self.history_unheld.is_some()
             && (self.history_turn_height_stale || self.history_turn_height.is_none())
     }
 
-    /// The mean height of a held turn, from the rows the last layout
-    /// measured: none while a row has not been laid out yet, nor while the
-    /// rows fit the viewport, which leaves the scrollbar no extent to read
-    /// it from, nor while a drag holds that extent at its start.
     fn measure_history_turn_height(&self) -> Option<gpui::Pixels> {
         let list = &self.list_state;
         let turns = self.rows.last()?.turn + 1;
@@ -1590,11 +1276,6 @@ impl TimelineView {
         (held > px(0.)).then(|| held / turns as f32)
     }
 
-    /// The reservation for the turns not held: each counted at the mean
-    /// height of a held turn. Until a layout has measured one, or when the
-    /// unheld history is only the start of the first held turn, a screen's
-    /// height: the window's, which this render already knows; the list's own
-    /// height is only measured by this frame's layout.
     fn history_reservation_height(&mut self, window: &Window, cx: &App) -> gpui::Pixels {
         let store = self.workspace_store.read(cx);
         let session_id = self.session_id.as_deref();
@@ -1612,19 +1293,10 @@ impl TimelineView {
         }
     }
 
-    /// Space above the first turn's content: the edge padding plus the history
-    /// reservation. Both move to the new first row when a page lands.
     pub(super) fn leading_space(&self) -> gpui::Pixels {
         px(TIMELINE_EDGE_PADDING) + self.history_placeholder_height
     }
 
-    /// Hold a reader who rested at `anchor` on the row now at `row`. The
-    /// first row carries the leading space, so a reader there who stays at
-    /// the first row keeps the offset; one whose row has moved down, and who
-    /// sees it, keeps the pixel inside the padding or the reservation, which
-    /// now belongs to the rows above. A list anchor cannot precede its row
-    /// (rows above it stay unpainted), so the render after the next frame
-    /// walks back over them once layout has measured them.
     fn keep_reading(&mut self, anchor: ListOffset, row: usize) {
         if anchor.item_ix != 0 || row == 0 {
             self.list_state.scroll_to(ListOffset {
@@ -1634,9 +1306,6 @@ impl TimelineView {
             return;
         }
         if self.sees_only_reservation(anchor.offset_in_item) {
-            // No held row is on screen to keep in place, so the reader keeps
-            // their place in the thread, as the scrollbar shows it, even
-            // where the page now stands there instead of the reservation.
             self.list_state.scroll_to(anchor);
             self.carried_anchor = true;
             return;
@@ -1658,17 +1327,10 @@ impl TimelineView {
         }
     }
 
-    /// Whether a reader `offset` into the first row sees only the
-    /// reservation, and none of the held rows below it.
     fn sees_only_reservation(&self, offset: gpui::Pixels) -> bool {
         offset + self.list_state.viewport_bounds().size.height <= self.leading_space()
     }
 
-    /// Walk back over a landed page inside the render that follows the frame
-    /// which measured it. The walk is a relative scroll, so packets that moved
-    /// the reader in between (a finger still panning, or a fling ticking on
-    /// the frame) stay applied: those resolved against the painted anchor,
-    /// and the anchor painted after this render carries the walk back.
     pub(super) fn apply_reservation_scroll_back(
         &mut self,
         window: &mut Window,
@@ -1679,7 +1341,6 @@ impl TimelineView {
         };
         if !back.measured {
             back.measured = true;
-            // The next frame may be idle otherwise; make it render.
             let chat = cx.entity().downgrade();
             window.on_next_frame(move |_, cx| {
                 let _ = chat.update(cx, |_, cx| cx.notify());
@@ -1689,8 +1350,6 @@ impl TimelineView {
         let back = self.reservation_scroll_back.take().expect("checked above");
         let list = &self.list_state;
         let anchor = list.logical_scroll_top();
-        // Following the tail or resting past the end means the reader left
-        // for the bottom in between; the walk back would pull them off it.
         if self.capture.is_none() && !list.is_following_tail() && anchor.item_ix < list.item_count()
         {
             list.scroll_by(-back.distance);
@@ -1698,11 +1357,6 @@ impl TimelineView {
     }
 }
 
-/// The breathing room between the timeline and the composer. A phone has
-/// none: its rows already inset themselves and the screen is short. The
-/// header gets none on any screen: it has no divider, so the eye measures the
-/// room under its title to the first thing below, and only
-/// [`TIMELINE_EDGE_PADDING`] keeps the first row off it.
 pub(super) fn timeline_bottom_inset(cx: &App) -> gpui::Pixels {
     if crate::window_seam::is_mobile(cx) {
         px(0.)
@@ -1711,18 +1365,13 @@ pub(super) fn timeline_bottom_inset(cx: &App) -> gpui::Pixels {
     }
 }
 
-/// Desktop timeline inset below the list, in pixels.
 pub(super) const TIMELINE_BOTTOM_INSET: f32 = 8.;
 
-/// How many places every entry moved since `ends` were taken (a page of
-/// history landing above them, or the pages above the tail dropped), and
-/// `ends` taken anew; none when neither of them is still there.
 fn entries_moved(
     ends: &mut Option<[(String, usize); 2]>,
     entries: &[Arc<TimelineEntry>],
 ) -> Option<i64> {
     let moved = ends.as_ref().map_or(Some(0), |ends| {
-        // The last first: a record streamed in leaves it where it was.
         ends.iter().rev().find_map(|(id, at)| {
             let now = if entries.get(*at).is_some_and(|entry| entry.id == *id) {
                 *at
@@ -1739,12 +1388,6 @@ fn entries_moved(
     moved
 }
 
-/// Padding inside the list on its first and last row, in pixels. Unlike
-/// `TIMELINE_BOTTOM_INSET` it scrolls with the content: the header and composer still
-/// clip the timeline flush, but a reader at either end sees a little air
-/// between the edge turn and the chrome. It lives on the rows rather than on
-/// the List element, so the scrollbar, the wheel and tail-resume all measure
-/// the same extent.
 pub(super) const TIMELINE_EDGE_PADDING: f32 = 8.;
 
 #[cfg(test)]

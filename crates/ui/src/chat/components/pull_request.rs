@@ -1,84 +1,47 @@
-//! What a pull request takes in the flow: the record of a call that linked
-//! one to the thread, and a watch's wake, which is a card.
-
-use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
-use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use crate::ui_prelude::*;
+use gpui::{ClickEvent, Role};
+use gpui_base::StyledExt as _;
 use tcode_core::pull_request::PullRequestBadgeState;
 use tcode_core::pull_request_watch::{WatchChangeKind, WatchNotice};
 
 use super::changed_files::ClickHandler;
 
-/// How long what is drawn here only some of the time takes to come in or go.
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
 const BODY_MAX_HEIGHT: f32 = 320.;
-
-/// The record's event line and link, a half step over the caption size.
 const RECORD_LINE: f32 = 12.5;
-/// The time at the event line's end, a step under the line it ends.
 const RECORD_TIME: f32 = 11.5;
 const RECORD_GLYPH: f32 = 15.;
-/// The text's inset from the rule down the record's left edge.
 const RECORD_INSET: f32 = 12.;
 
-/// What a linked pull request's record shows.
 pub(crate) struct PullRequestRecord {
-    /// What the call did.
     pub(crate) said: SharedString,
-    /// When, in the reader's local time.
     pub(crate) at: Option<SharedString>,
-    /// Its title, or `repository#number` while the thread has read none.
     pub(crate) title: SharedString,
-    /// `repository #number`, or its host while the thread has read none.
     pub(crate) place: SharedString,
-    /// Its head and base branches, once the thread has read them.
     pub(crate) branches: Option<(SharedString, SharedString)>,
-    /// Opens it in the thread's Pull requests panel, `None` once the thread
-    /// no longer shows it.
     pub(crate) on_open: Option<ClickHandler>,
 }
 
-/// The record of a call that linked a pull request, as it stood then: no
-/// surface and no state, checks or review, which only the panel it opens
-/// keeps current. A rule down its left edge sets it off from the flow.
 pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let typography = &theme.tokens.typography;
-    let event = h_flex()
-        .w_full()
-        .min_w_0()
-        .items_center()
-        .gap(px(7.))
-        .child(
-            Icon::new(IconName::GitPullRequest)
-                .size(px(RECORD_GLYPH))
-                .text_color(theme.muted_foreground),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .child(crate::widgets::fade_text(record.said)),
-        )
-        .children(record.at.map(|at| {
+    let event = kids!(
+        h_flex().full_min().items_center().gap(px(7.)),
+        Icon::new(IconName::GitPullRequest)
+            .size(px(RECORD_GLYPH))
+            .text_color(theme.muted_foreground),
+        div().min_w_0().child(fade_text(record.said)),
+        ..record.at.map(|at| {
             div()
                 .flex_none()
                 .ml_auto()
                 .font_family(typography.mono.clone())
                 .text_size(px(RECORD_TIME))
                 .child(at)
-        }));
+        })
+    );
     let title = div()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .mt(px(4.))
         .mb(px(1.))
         .text_token(&typography.sm)
@@ -86,24 +49,25 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .text_color(theme.foreground)
         .child(record.title);
     let meta = h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .flex_wrap()
         .items_center()
         .gap(px(4.))
         .text_token(&typography.xs)
         .child(record.place)
         .when_some(record.branches, |meta, (head, base)| {
-            meta.child("·").child(
+            kids!(
+                meta,
+                "·",
                 div()
                     .min_w_0()
                     .font_family(typography.mono.clone())
-                    .child(SharedString::from(format!("{head} → {base}"))),
+                    .child(ss!("{head} → {base}"))
             )
         });
     let link = record.on_open.map(|on_open| {
         let selector = format!("pull-request-record-open-{id}");
-        let label = SharedString::from(crate::tr!("pull_requests.record_open").into_owned());
+        let label = SharedString::from(tr_s!("pull_requests.record_open"));
         crate::material::accessible_clickable(
             div(),
             SharedString::from(selector.clone()),
@@ -115,30 +79,29 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .cursor_pointer()
         .text_color(theme.primary)
         .on_click(move |event, window, cx| on_open(event, window, cx))
-        .debug_selector(move || selector)
-        .child(SharedString::from(format!("{label} ›")))
+        .dbg(selector)
+        .child(ss!("{label} ›"))
     });
     let selector = format!("pull-request-record-{id}");
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .py(px(2.))
-        .pl(px(RECORD_INSET))
-        .border_l_2()
-        .border_color(theme.border)
-        .text_token(&typography.xs)
-        .text_size(px(RECORD_LINE))
-        .text_color(theme.muted_foreground)
-        .debug_selector(move || selector)
-        .child(event)
-        .child(title)
-        .child(meta)
-        .children(link)
-        .into_any_element()
+    kids!(
+        v_flex()
+            .full_min()
+            .py(px(2.))
+            .pl(px(RECORD_INSET))
+            .border_l_2()
+            .border_color(theme.border)
+            .text_token(&typography.xs)
+            .text_size(px(RECORD_LINE))
+            .text_color(theme.muted_foreground)
+            .dbg(selector),
+        event,
+        title,
+        meta,
+        ..link
+    )
+    .into_any_element()
 }
 
-/// The tone a wake asks for: something to fix while the watch goes on, or
-/// only news.
 fn tone(notice: &WatchNotice) -> CardTone {
     match notice {
         WatchNotice::Update { kinds, .. }
@@ -156,7 +119,6 @@ fn tone(notice: &WatchNotice) -> CardTone {
     }
 }
 
-/// The glyph and colour of what weighs most in a wake.
 fn glyph(notice: &WatchNotice, cx: &App) -> (IconName, gpui::Hsla) {
     let theme = cx.theme();
     match notice {
@@ -184,8 +146,6 @@ fn glyph(notice: &WatchNotice, cx: &App) -> (IconName, gpui::Hsla) {
     }
 }
 
-/// A watch's wake of the thread, one line naming the pull request and what
-/// changed. The message it sent the model is the card's to open, whole.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_card(
     key: &str,
@@ -205,68 +165,62 @@ pub(crate) fn update_card(
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         let muted = cx.theme().muted_foreground;
-        let header = crate::material::accessible_clickable(
-            event_card::header(true, cx),
-            SharedString::from(format!("pull-request-update-toggle-{key}")),
-            Role::Button,
-            SharedString::from(format!("{title} · {kinds}")),
-            cx,
-        )
-        .aria_expanded(expanded)
-        .cursor_pointer()
-        .on_click(on_toggle)
-        .child(event_card::icon_tile(IconName::GitPullRequest, cx))
-        .child(event_card::header_text(title.clone(), None, cx))
-        .child(event_card::status(
-            Some(Icon::new(glyph).text_color(color).into_any_element()),
-            kinds.clone(),
-            color,
-            cx,
-        ))
-        .child(
+        let header = kids!(
+            crate::material::accessible_clickable(
+                event_card::header(true, cx),
+                ss!("pull-request-update-toggle-{key}"),
+                Role::Button,
+                ss!("{title} · {kinds}"),
+                cx,
+            )
+            .aria_expanded(expanded)
+            .cursor_pointer()
+            .on_click(on_toggle),
+            event_card::icon_tile(IconName::GitPullRequest, cx),
+            event_card::header_text(title.clone(), None, cx),
+            event_card::status(
+                Some(Icon::new(glyph).text_color(color).into_any_element()),
+                kinds.clone(),
+                color,
+                cx,
+            ),
             crate::widgets::Chevron::owned_icon(
                 &motion,
-                SharedString::from(format!("pull-request-update-chevron-{key}")),
+                ss!("pull-request-update-chevron-{key}"),
                 expanded,
                 window,
                 cx,
             )
-            .text_color(muted),
+            .text_color(muted)
         );
-        let body = motion
-            .shown(
-                format!("pull-request-update-fold-{key}"),
-                expanded.then_some(()),
-                SHOW,
-                window,
-                cx,
-            )
-            .map(|fold| {
-                fold.fold(
-                    event_card::section(cx).child(
+        let body = event_card::fold_section(
+            &motion,
+            format!("pull-request-update-fold-{key}"),
+            expanded,
+            window,
+            cx,
+            |_, cx| {
+                div()
+                    .id(ss!("pull-request-update-body-{key}"))
+                    .w_full()
+                    .max_h(px(BODY_MAX_HEIGHT))
+                    .overflow_y_scroll_area()
+                    .child(
                         div()
-                            .id(SharedString::from(format!(
-                                "pull-request-update-body-{key}"
-                            )))
                             .w_full()
-                            .max_h(px(BODY_MAX_HEIGHT))
-                            .overflow_y_scroll_area()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .text_body(false, cx)
-                                    .text_color(muted)
-                                    .child(message.clone()),
-                            ),
-                    ),
-                )
-            });
+                            .text_body(false, cx)
+                            .text_color(muted)
+                            .child(message.clone()),
+                    )
+            },
+        );
         let selector = key.clone();
-        event_card::event_card(tone, cx)
-            .debug_selector(move || selector)
-            .child(header)
-            .children(body)
-            .into_any_element()
+        kids!(
+            event_card::event_card(tone, cx).dbg(selector),
+            header,
+            ..body
+        )
+        .into_any_element()
     })
     .into_any_element()
 }

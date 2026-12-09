@@ -1,24 +1,11 @@
-//! Exporting a thread.
-//!
-//! Rendering belongs to the host: it owns the event log and the store-flush
-//! barrier, and it answers with complete bytes. Delivery belongs to the client,
-//! because "where does this file go" is a question about the machine the user is
-//! sitting at — which, over a remote link, is not the host. A desktop client
-//! saves through the platform panel, a browser downloads a Blob, and every
-//! client can copy the text. Nothing is written on the host.
-
+use crate::ui_prelude::*;
 use std::path::PathBuf;
 
-use gpui::{App, ClipboardItem, Context, Entity, Window};
+use gpui::ClipboardItem;
 use tcode_protocol::ThreadExportFormat;
 
-use crate::overlay::{DialogActions, Notification, OverlayExt as _};
+use crate::overlay::{DialogActions, Notification};
 use crate::store::{ThreadExportArtifact, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use gpui::{IntoElement, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
-use gpui_base::v_flex;
 
 pub(crate) fn prompt_thread_export<V: 'static>(
     store: Entity<WorkspaceStore>,
@@ -28,8 +15,6 @@ pub(crate) fn prompt_thread_export<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    // The host's cwd means nothing on this machine, so a remote export starts
-    // the save panel where the user actually is.
     let start_directory = if store.read(cx).is_remote() {
         std::env::current_dir().unwrap_or_default()
     } else {
@@ -38,22 +23,16 @@ pub(crate) fn prompt_thread_export<V: 'static>(
     let request = store.update(cx, |store, cx| {
         store.render_thread_export(session_id, format, cx)
     });
-    cx.spawn_in(window, async move |this, cx| {
-        let result = request.await;
-        let _ = this.update_in(cx, |_view, window, cx| match result {
+    cx.spawn_in_then(
+        window,
+        request,
+        move |_view, result, window, cx| match result {
             Ok(artifact) => open_delivery_dialog(store, artifact, start_directory, window, cx),
-            Err(error) => window.push_notification(
-                Notification::error(crate::tr!("errors.export_thread", error = error)),
-                cx,
-            ),
-        });
-    })
-    .detach();
+            Err(error) => window.notify_error(tr!("errors.export_thread", error = error), cx),
+        },
+    );
 }
 
-/// Offer every delivery this client can actually perform. A client with no save
-/// panel and no platform download shows Copy alone rather than a button that
-/// would report a success that never happened.
 fn open_delivery_dialog(
     store: Entity<WorkspaceStore>,
     artifact: ThreadExportArtifact,
@@ -62,12 +41,11 @@ fn open_delivery_dialog(
     cx: &mut App,
 ) {
     let name = artifact.suggested_name.clone();
-    let summary = crate::tr!(
+    let summary = tr_s!(
         "export.ready",
         name = name.clone(),
         size = format_size(artifact.bytes.len() as u64)
-    )
-    .into_owned();
+    );
     let can_download = store.read(cx).supports_artifact_delivery();
     window.open_dialog(cx, move |builder, _, _| {
         let summary = summary.clone();
@@ -78,34 +56,30 @@ fn open_delivery_dialog(
         let directory = directory.clone();
         builder
             .sheet()
-            .title(crate::tr!("export.title").into_owned())
+            .title(tr_s!("export.title"))
             .content(move |content, _, cx| {
                 content.child(
                     v_flex().gap_1().child(
                         div()
                             .text_body(false, cx)
-                            .text_color(cx.theme().muted_foreground)
+                            .muted_fg(cx)
                             .child(summary.clone()),
                     ),
                 )
             })
             .footer(
                 DialogActions::new()
-                    .child(
-                        Button::new("export-cancel")
-                            .label(crate::tr!("export.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
+                    .cancel("export-cancel", tr!("export.cancel"))
                     .child(
                         Button::new("export-copy")
-                            .label(crate::tr!("export.copy"))
+                            .label(tr!("export.copy"))
                             .on_click(move |_, window, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     String::from_utf8_lossy(&copy_artifact.bytes).into_owned(),
                                 ));
                                 window.close_dialog(cx);
                                 window.push_notification(
-                                    Notification::success(crate::tr!("export.copied")),
+                                    Notification::success(tr!("export.copied")),
                                     cx,
                                 );
                             }),
@@ -115,7 +89,7 @@ fn open_delivery_dialog(
                         let store = download_store.clone();
                         actions.child(
                             Button::new("export-download")
-                                .label(crate::tr!("export.download"))
+                                .label(tr!("export.download"))
                                 .on_click(move |_, window, cx| {
                                     let result = store.read(cx).deliver_artifact(
                                         &artifact.suggested_name,
@@ -125,17 +99,14 @@ fn open_delivery_dialog(
                                     window.close_dialog(cx);
                                     match result {
                                         Ok(()) => window.push_notification(
-                                            Notification::success(crate::tr!(
+                                            Notification::success(tr!(
                                                 "export.downloaded",
                                                 name = artifact.suggested_name.clone()
                                             )),
                                             cx,
                                         ),
-                                        Err(error) => window.push_notification(
-                                            Notification::error(crate::tr!(
-                                                "errors.export_thread",
-                                                error = error
-                                            )),
+                                        Err(error) => window.notify_error(
+                                            tr!("errors.export_thread", error = error),
                                             cx,
                                         ),
                                     }
@@ -148,7 +119,7 @@ fn open_delivery_dialog(
                         actions.child(
                             Button::new("export-save")
                                 .primary()
-                                .label(crate::tr!("export.save"))
+                                .label(tr!("export.save"))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     save_to_disk(artifact.clone(), directory.clone(), window, cx);
@@ -160,7 +131,6 @@ fn open_delivery_dialog(
     });
 }
 
-/// Whether this build has a platform save panel.
 const NATIVE_SAVE_PANEL: bool = cfg!(feature = "native-dialogs");
 
 #[cfg(feature = "native-dialogs")]
@@ -170,9 +140,6 @@ fn save_to_disk(
     window: &mut Window,
     cx: &mut App,
 ) {
-    // The platform save panel owns destination selection and overwrite
-    // confirmation; nothing is written before it returns `Some`. A dismissed
-    // panel is a decision, not a failure, so it reports nothing.
     let receiver = cx.prompt_for_new_path(&directory, Some(&artifact.suggested_name));
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
@@ -192,7 +159,7 @@ fn save_to_disk(
         };
         let _ = handle.update(cx, |_, window, cx| match outcome {
             Ok(destination) => window.push_notification(
-                Notification::success(crate::tr!(
+                Notification::success(tr!(
                     "export.saved",
                     name = destination
                         .file_name()
@@ -201,16 +168,12 @@ fn save_to_disk(
                 )),
                 cx,
             ),
-            Err(error) => window.push_notification(
-                Notification::error(crate::tr!("errors.export_thread", error = error)),
-                cx,
-            ),
+            Err(error) => window.notify_error(tr!("errors.export_thread", error = error), cx),
         });
     })
     .detach();
 }
 
-/// Unreachable: the Save action is only rendered when `NATIVE_SAVE_PANEL`.
 #[cfg(not(feature = "native-dialogs"))]
 fn save_to_disk(
     _artifact: ThreadExportArtifact,

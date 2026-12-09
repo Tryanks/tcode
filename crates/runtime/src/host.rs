@@ -1,9 +1,3 @@
-//! Dedicated-thread host execution seam.
-//!
-//! `AppState` is a plain `Send` value owned by the host loop. UI clients can
-//! reach it only through serialized protocol messages. Background completions use
-//! the same mailbox via [`HostCx::enqueue`].
-
 use std::future::Future;
 
 use tcode_protocol::{
@@ -21,14 +15,8 @@ pub enum HostEvent {
 
 pub(crate) type HostFn = Box<dyn FnOnce(&mut AppState, &mut HostCx) + Send + 'static>;
 
-/// A runtime task handle independent of any UI executor.
 pub type HostTask<T> = smol::Task<T>;
 
-/// The only execution/event context accepted by [`AppState`] methods.
-///
-/// Clones are `Send` and may be held by background work. All state mutation
-/// returns through `mailbox`; emitted events enter the serialized host-output
-/// stream.
 type CompletedCommands = std::collections::HashMap<
     String,
     std::collections::VecDeque<(
@@ -43,11 +31,7 @@ pub struct HostCx {
     events: smol::channel::Sender<String>,
     pub(crate) principal: Principal,
     pub(crate) author: Option<tcode_core::session::Author>,
-    /// The space whose policy governs work admitted now: a member's own
-    /// request, or a `tcode_control` call made during a member's turn.
     pub(crate) space: Option<String>,
-    /// Who a message admitted now comes from; `None` for what a provider
-    /// reports on its own.
     pub(crate) origin: Option<tcode_core::session::MessageOrigin>,
     pub(crate) delivery_key: Option<String>,
     pub(crate) completed: std::sync::Arc<std::sync::Mutex<CompletedCommands>>,
@@ -73,7 +57,6 @@ impl HostCx {
         }
     }
 
-    /// The host's time, which everything it does by time reads.
     pub fn clock(&self) -> &crate::clock::HostClock {
         &self.clock
     }
@@ -88,6 +71,14 @@ impl HostCx {
             },
         };
         self.send_message(HostMessage::Event(envelope));
+    }
+
+    pub(crate) fn emit_domain(&mut self, topic: Topic, event: ServerEvent) {
+        self.emit(HostEvent::Domain(EventEnvelope {
+            request_id: None,
+            topic,
+            event,
+        }));
     }
 
     pub(crate) fn send_message(&self, message: HostMessage) {
@@ -108,8 +99,6 @@ impl HostCx {
         smol::spawn(fut)
     }
 
-    /// The approved `smol::unblock` site for the runtime: blocking work is
-    /// scheduled here so the host owns every pool hand-off.
     #[allow(clippy::disallowed_methods)]
     pub fn unblock<R, F>(&self, f: F) -> HostTask<R>
     where
@@ -139,5 +128,42 @@ impl HostCx {
 
     pub fn spawn_detached(&self, fut: impl Future<Output = ()> + Send + 'static) {
         self.spawn_background(fut).detach();
+    }
+
+    pub(crate) fn ready<T: Send + 'static>(&self, value: T) -> HostTask<T> {
+        self.spawn_background(async move { value })
+    }
+
+    pub(crate) fn unblock_then<T, F, G>(&self, work: F, apply: G)
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+        G: FnOnce(&mut AppState, T, &mut HostCx) + Send + 'static,
+    {
+        let host = self.clone();
+        self.spawn_detached(async move {
+            let result = host.unblock(work).await;
+            host.enqueue(move |state, cx| apply(state, result, cx));
+        });
+    }
+
+    pub(crate) async fn enqueue_or_closed<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut AppState, &mut HostCx) -> R + Send + 'static,
+        message: &str,
+    ) -> Result<R, tcode_protocol::ProtocolError> {
+        self.enqueue_and_wait(f)
+            .await
+            .map_err(|()| tcode_protocol::ProtocolError::new("transport_closed", message))
+    }
+}
+
+pub(crate) async fn await_barrier(
+    rx: smol::channel::Receiver<Result<(), String>>,
+    closed: &str,
+) -> Result<(), String> {
+    match rx.recv().await {
+        Ok(res) => res,
+        Err(_) => Err(closed.to_owned()),
     }
 }

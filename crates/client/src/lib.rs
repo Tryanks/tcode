@@ -1,5 +1,3 @@
-//! Transport-agnostic client endpoint for a tcode host.
-
 pub mod attachment;
 pub mod heartbeat;
 pub mod host;
@@ -24,15 +22,9 @@ use tcode_protocol::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
-    /// Up, and how the link is carried when the transport can tell. A path
-    /// change is a new `Connected` value, so it reaches every consumer
-    /// through the state channel like any other change.
     Connected {
         path: Option<tcode_protocol::PathInfo>,
     },
-    /// The link is up and the baseline is being loaded over it. The path is
-    /// the same as `Connected` carries and a path change is a new `Syncing`
-    /// value; only entering `Syncing` from another state restarts a sync.
     Syncing {
         path: Option<tcode_protocol::PathInfo>,
     },
@@ -51,25 +43,17 @@ impl ConnectionState {
     }
 }
 
-/// Transport-neutral cause of a connection failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionFailure {
-    /// The transport's own account of why, when it can tell; a browser does
-    /// not expose why a WebSocket failed.
     Unreachable(Option<String>),
     Timeout,
     AuthenticationRejected,
     ProtocolMismatch,
     HostClosed,
-    /// The device is still paired, but the machine admits none of its
-    /// group's other devices now.
     AccessClosed,
 }
 
 impl ConnectionFailure {
-    /// Whether dialling again cannot help until something changes on either
-    /// side. A machine closed to its group's devices stays closed until its
-    /// user opens it.
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -77,7 +61,6 @@ impl ConnectionFailure {
         )
     }
 
-    /// Older hosts did not send machine-readable rejection reasons.
     pub fn hello_rejected(reason: Option<&str>) -> Self {
         match reason {
             Some("token") => Self::AuthenticationRejected,
@@ -104,12 +87,7 @@ struct Write {
     entry: outbox::Entry,
     sent: bool,
     adopted: bool,
-    /// Saved where a relaunch finds it, or never saved at all (a secret, or a
-    /// link without storage). Only a durable write goes on the wire, so a
-    /// write the host may have seen is always one a relaunch would redeliver.
     durable: bool,
-    /// What this write adds to the saved snapshot and to the wire, measured
-    /// once at admission so the outbox bound costs nothing per enqueue.
     stored_bytes: usize,
     wire_bytes: usize,
 }
@@ -146,7 +124,6 @@ impl Write {
 struct Delivery {
     writes: VecDeque<Write>,
     storage: Option<Arc<dyn outbox::Storage>>,
-    /// The saved snapshot no longer matches `writes`.
     dirty: bool,
     failed: VecDeque<(outbox::Entry, ProtocolError)>,
     acknowledged: VecDeque<outbox::Entry>,
@@ -166,12 +143,8 @@ struct HostLinkInner {
     events_tx: async_channel::Sender<EventEnvelope>,
     events_rx: async_channel::Receiver<EventEnvelope>,
     delivery_changes: (async_channel::Sender<()>, async_channel::Receiver<()>),
-    /// Work for the pump from outside it: a write to save or send, a new
-    /// deadline to arm.
     pump_work: (async_channel::Sender<()>, async_channel::Receiver<()>),
     next_id: AtomicU64,
-    // Keep intent changes and recovery replay atomic: a cloned recovery intent
-    // must not be sent after a newer unsubscribe or cursor change.
     subscription_transition: Mutex<()>,
     subscribed_topics: Mutex<HashMap<Topic, Subscription>>,
     subscription_requests: Mutex<HashMap<Topic, SubscriptionRequest>>,
@@ -180,13 +153,11 @@ struct HostLinkInner {
     connection_state_rx: async_channel::Receiver<ConnectionState>,
 }
 
-/// A client endpoint whose only transport contract is a pair of NDJSON channels.
 #[derive(Clone)]
 pub struct HostLink {
     inner: Arc<HostLinkInner>,
 }
 
-/// A request owns its waiter, including when its future is cancelled.
 struct PendingRequest {
     link: HostLink,
     id: u64,
@@ -207,7 +178,6 @@ impl HostLink {
         let (connection_state_tx, connection_state_rx) = async_channel::unbounded();
         let to_host: outgoing::Outgoing = to_host.into();
         let pump_work = async_channel::bounded(1);
-        // A write the transport refused goes out as soon as it takes a line.
         to_host.on_space(pump_work.0.clone());
         Self {
             inner: Arc::new(HostLinkInner {
@@ -265,13 +235,6 @@ impl HostLink {
         OriginalTransfer::new(opener, target)
     }
 
-    /// Decode and route host output until its transport channel closes.
-    ///
-    /// The owner of the transport is responsible for running exactly one pump.
-    ///
-    /// A command waits for its Ack for as long as the link is up: the
-    /// transport decides when the link is lost, and losing it fails or
-    /// resends what is outstanding.
     pub async fn pump(&self) {
         enum Input {
             Line(Result<String, async_channel::RecvError>),
@@ -363,11 +326,6 @@ impl HostLink {
         self.inner.events_tx.close();
     }
 
-    /// Save the outbox when it changed, without holding it locked while the
-    /// storage writes, so admitting a write never waits on the disk. Unsaved
-    /// writes are saved at once, since they are held off the wire until then;
-    /// a pruned Ack waits until no host line is ready, so a burst of Acks
-    /// costs one write.
     fn save_outbox(&self) {
         let (storage, entries, saving) = {
             let mut delivery = self.inner.delivery.lock().unwrap();
@@ -395,8 +353,6 @@ impl HostLink {
                     write.durable |= saving.contains(&write.id);
                 }
             }
-            // A write that could not be saved was never sent: it fails like
-            // a rejected one, and Retry admits it again under a new key.
             Err(error) => {
                 log::error!("could not save the outbox: {}", error.message);
                 let mut index = 0;
@@ -427,7 +383,6 @@ impl HostLink {
         self.flush_outbox();
     }
 
-    /// Restore before starting the pump or admitting new work.
     pub fn restore_outbox(&self, storage: Arc<dyn outbox::Storage>) -> Result<(), ProtocolError> {
         let entries = storage.load()?;
         let mut delivery = self.inner.delivery.lock().unwrap();
@@ -468,8 +423,6 @@ impl HostLink {
     pub fn retire_acknowledged_message(&self, key: &str) {
         let mut delivery = self.inner.delivery.lock().unwrap();
         delivery.acknowledged.retain(|entry| entry.key != key);
-        // A replica can arrive before its command receipt. Remember adoption
-        // on the pending write so its later receipt cannot revive a placeholder.
         for write in &mut delivery.writes {
             if write.entry.key == key {
                 write.adopted = true;
@@ -519,12 +472,7 @@ impl HostLink {
         let state = command
             .contains_secret()
             .then(|| self.inner.connection_state.lock().unwrap());
-        if state.as_ref().is_some_and(|state| {
-            !matches!(
-                **state,
-                ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
-            )
-        }) {
+        if state.as_ref().is_some_and(|state| !is_live_state(state)) {
             return Err(error(
                 "disconnected",
                 "Saving a secret requires a connection",
@@ -534,8 +482,6 @@ impl HostLink {
             key: uuid::Uuid::new_v4().to_string(),
             command,
         };
-        // Measuring the write also rejects an unencodable platform path
-        // before it can block the FIFO.
         let mut write = Write::new(id, entry, true)?;
         let mut delivery = self.inner.delivery.lock().unwrap();
         let saved = delivery.storage.is_some() && write.stored_bytes > 0;
@@ -554,10 +500,7 @@ impl HostLink {
         for write in &evicted {
             delivery.failed.push_back((
                 write.entry.clone(),
-                error(
-                    "outbox_full",
-                    "The oldest pending write exceeded the outbox limit",
-                ),
+                outbox_full_error("The oldest pending write exceeded the outbox limit"),
             ));
         }
         while delivery.failed.len() > outbox::MAX_ITEMS {
@@ -572,8 +515,7 @@ impl HostLink {
             if let Some(waiter) = self.inner.pending.lock().unwrap().remove(&write.id) {
                 let _ = waiter.sender.try_send(HostMessage::Ack {
                     id: write.id,
-                    result: Err(error(
-                        "outbox_full",
+                    result: Err(outbox_full_error(
                         "The oldest pending write exceeded the outbox limit",
                     )),
                 });
@@ -581,23 +523,14 @@ impl HostLink {
         }
         self.flush_outbox();
         if rejected {
-            Err(error("outbox_full", "Write exceeds the outbox byte limit"))
+            Err(outbox_full_error("Write exceeds the outbox byte limit"))
         } else {
             Ok(())
         }
     }
 
-    /// Send every unsent retained write in queue order without waiting for
-    /// Acks: the transport stream and the host both preserve line order, so
-    /// a write costs a one-way trip instead of a round trip. Sent writes form
-    /// a prefix of the queue; a full outgoing channel or a write not saved yet
-    /// ends the pass and the rest go out on a later flush. A reconnect clears `sent` on every entry
-    /// and the whole queue is redelivered under its original keys.
     fn flush_outbox(&self) {
-        if !matches!(
-            self.connection_state(),
-            ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
-        ) {
+        if !is_live_state(&self.connection_state()) {
             return;
         }
         let mut delivery = self.inner.delivery.lock().unwrap();
@@ -661,12 +594,10 @@ impl HostLink {
         let (sender, receiver) = async_channel::bounded(1);
         let query = matches!(payload, ClientPayload::Query(_));
         let state_guard = query.then(|| self.inner.connection_state.lock().unwrap());
-        if state_guard.as_ref().is_some_and(|state| {
-            !matches!(
-                **state,
-                ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
-            )
-        }) {
+        if state_guard
+            .as_ref()
+            .is_some_and(|state| !is_live_state(state))
+        {
             return Err(error("disconnected", "Read requires a connection"));
         }
         self.inner.pending.lock().unwrap().insert(
@@ -714,8 +645,6 @@ impl HostLink {
         }
     }
 
-    /// Send `command` now, in order with every other line; the future
-    /// answers with the host's Ack.
     pub fn command(
         &self,
         command: Command,
@@ -784,9 +713,6 @@ impl HostLink {
         self.send_payload(id, ClientPayload::Subscribe(subscription))
     }
 
-    /// A newer cursor supersedes an older subscription reply, including replies
-    /// already queued for the UI when it advanced its replica. Check on application,
-    /// not just in the transport pump, to avoid a stale tail resetting live records.
     pub fn subscription_reply_is_current(&self, envelope: &EventEnvelope) -> bool {
         envelope
             .request_id
@@ -803,7 +729,6 @@ impl HostLink {
             .map(|request| request.id)
     }
 
-    /// One correlated snapshot per request, including an empty continuation.
     pub fn consume_session_snapshot(
         &self,
         topic: &Topic,
@@ -845,13 +770,11 @@ impl HostLink {
         self.send_payload(id, ClientPayload::Unsubscribe(subscription))
     }
 
-    /// Advance recovery memory without asking the host to resend an empty tail.
     pub fn remember_after(&self, topic: &Topic, after: u64) {
         let _transition = self.inner.subscription_transition.lock().unwrap();
         let Some(subscription) = self.advance_after(topic, after) else {
             return;
         };
-        // Supersede already queued replies without creating another wire request.
         let id = self.next_id();
         self.inner.subscription_requests.lock().unwrap().insert(
             subscription.topic.clone(),
@@ -863,7 +786,6 @@ impl HostLink {
         );
     }
 
-    /// Remember the applied index fingerprint for recovery without sending a request.
     pub fn remember_known_index(&self, topic: &Topic, fingerprint: Option<String>) {
         let _transition = self.inner.subscription_transition.lock().unwrap();
         if let Some(subscription) = self.inner.subscribed_topics.lock().unwrap().get_mut(topic) {
@@ -891,7 +813,6 @@ impl HostLink {
             .collect()
     }
 
-    /// Decoded host events. Correlated responses never enter this stream.
     pub fn events(&self) -> async_channel::Receiver<EventEnvelope> {
         self.inner.events_rx.clone()
     }
@@ -965,9 +886,6 @@ impl HostLink {
             _ => false,
         };
         if restores_subscriptions {
-            // Scope is answered synchronously by the host. Keep it ahead of the
-            // other baselines so the store can recognize this recovery even if
-            // its separate connection-state queue is delayed.
             let mut subscriptions = self.subscriptions();
             subscriptions.sort_by_key(|subscription| subscription.topic != Topic::Scope);
             for subscription in subscriptions {
@@ -987,11 +905,6 @@ impl HostLink {
         self.inner.connection_state_rx.clone()
     }
 
-    /// Close this client attachment without asking the host to shut down.
-    ///
-    /// Closing both transport directions wakes [`Self::pump`], fails pending
-    /// requests, and tells reconnecting adapters to stop. The host and any
-    /// other links attached to it keep running.
     pub fn close(&self) {
         self.inner.to_host.close();
         self.inner.from_host.close();
@@ -1002,26 +915,37 @@ impl HostLink {
     pub async fn shutdown(&self) -> Result<(), ProtocolError> {
         let result = self.command(Command::ShutdownAllAndFlush).await;
         self.close();
-        match result? {
-            CommandResponse::Unit => Ok(()),
-            other => Err(ProtocolError {
-                code: "unexpected_response".into(),
-                message: format!("expected unit shutdown ack, got {other:?}"),
-            }),
-        }
+        expect_unit_shutdown(result)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn shutdown_blocking(&self) -> Result<(), ProtocolError> {
         let result = self.command_blocking(Command::ShutdownAllAndFlush);
         self.close();
-        match result? {
-            CommandResponse::Unit => Ok(()),
-            other => Err(ProtocolError {
-                code: "unexpected_response".into(),
-                message: format!("expected unit shutdown ack, got {other:?}"),
-            }),
-        }
+        expect_unit_shutdown(result)
+    }
+}
+
+fn is_live_state(state: &ConnectionState) -> bool {
+    matches!(
+        state,
+        ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
+    )
+}
+
+fn outbox_full_error(message: &str) -> ProtocolError {
+    error("outbox_full", message)
+}
+
+fn expect_unit_shutdown(
+    result: Result<CommandResponse, ProtocolError>,
+) -> Result<(), ProtocolError> {
+    match result? {
+        CommandResponse::Unit => Ok(()),
+        other => Err(ProtocolError {
+            code: "unexpected_response".into(),
+            message: format!("expected unit shutdown ack, got {other:?}"),
+        }),
     }
 }
 
@@ -1033,17 +957,11 @@ fn unexpected_response(expected: &str, actual: &HostMessage) -> ProtocolError {
 }
 
 fn transport_error(error: impl std::fmt::Display) -> ProtocolError {
-    ProtocolError {
-        code: "transport_closed".into(),
-        message: error.to_string(),
-    }
+    ProtocolError::new("transport_closed", error.to_string())
 }
 
 fn error(code: &str, message: &str) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 fn snapshot(delivery: &Delivery) -> Vec<outbox::Entry> {
@@ -1055,8 +973,6 @@ fn snapshot(delivery: &Delivery) -> Vec<outbox::Entry> {
         .collect()
 }
 
-/// The larger of the saved snapshot's size and the queue's size on the
-/// wire, as `serde_json` writes the snapshot: `[`, the entries joined by `,`, `]`.
 fn outbox_bytes(delivery: &Delivery) -> usize {
     let (stored, entries, wire) = delivery.writes.iter().fold(
         (0_usize, 0_usize, 0_usize),
@@ -1078,7 +994,6 @@ mod tests {
     use super::*;
     use tcode_protocol::ServerEvent;
 
-    /// Platform storage; the flag makes every save fail, as a full disk does.
     #[derive(Default)]
     struct MemoryStorage(Mutex<Vec<outbox::Entry>>, std::sync::atomic::AtomicBool);
     impl outbox::Storage for MemoryStorage {
@@ -1094,22 +1009,72 @@ mod tests {
         }
     }
 
-    /// Whatever the host may have received, a relaunch redelivers: a write
-    /// goes on the wire only once it is saved, and one the storage cannot
-    /// keep fails without ever being sent.
+    fn cx() -> std::task::Context<'static> {
+        std::task::Context::from_waker(std::task::Waker::noop())
+    }
+
+    fn unbounded_link() -> (
+        HostLink,
+        async_channel::Receiver<String>,
+        async_channel::Sender<String>,
+    ) {
+        let (to_host, outgoing) = async_channel::unbounded();
+        let (incoming, from_host) = async_channel::unbounded();
+        (HostLink::new(to_host, from_host), outgoing, incoming)
+    }
+
+    fn stored_link() -> (
+        Arc<MemoryStorage>,
+        HostLink,
+        async_channel::Receiver<String>,
+        async_channel::Sender<String>,
+    ) {
+        let storage = Arc::new(MemoryStorage::default());
+        let (link, outgoing, incoming) = unbounded_link();
+        link.restore_outbox(storage.clone()).unwrap();
+        (storage, link, outgoing, incoming)
+    }
+
+    fn set_reconnecting(link: &HostLink) {
+        link.set_connection_state(ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: None,
+        });
+    }
+
+    fn set_syncing(link: &HostLink) {
+        link.set_connection_state(ConnectionState::Syncing { path: None });
+    }
+
+    fn poll_pending<F: std::future::Future>(fut: std::pin::Pin<&mut F>) {
+        assert!(fut.poll(&mut cx()).is_pending());
+    }
+
+    fn poll_ready<F: std::future::Future>(fut: std::pin::Pin<&mut F>) -> F::Output {
+        match fut.poll(&mut cx()) {
+            std::task::Poll::Ready(out) => out,
+            std::task::Poll::Pending => panic!("future unexpectedly pending"),
+        }
+    }
+
+    fn push_ack<F: std::future::Future>(
+        incoming: &async_channel::Sender<String>,
+        pump: std::pin::Pin<&mut F>,
+        id: u64,
+        result: Result<CommandResponse, ProtocolError>,
+    ) {
+        incoming.try_send(ack(id, result)).unwrap();
+        poll_pending(pump);
+    }
+
     #[test]
     fn a_write_is_sent_only_once_saved_and_one_that_cannot_be_saved_fails_unsent() {
-        let storage = Arc::new(MemoryStorage::default());
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        link.restore_outbox(storage.clone()).unwrap();
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let (storage, link, outgoing, _incoming) = stored_link();
         let mut pump = std::pin::pin!(link.pump());
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        poll_pending(pump.as_mut());
         link.dispatch(rename(0)).unwrap();
         assert!(outgoing.try_recv().is_err(), "sent before it was saved");
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        poll_pending(pump.as_mut());
         let saved = storage.0.lock().unwrap().clone();
         assert_eq!(saved.len(), 1);
         assert_eq!(
@@ -1119,12 +1084,12 @@ mod tests {
 
         storage.1.store(true, Ordering::Relaxed);
         let mut second = std::pin::pin!(link.command(rename(1)));
-        assert!(second.as_mut().poll(&mut cx).is_pending());
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
-        assert!(matches!(
-            second.as_mut().poll(&mut cx),
-            std::task::Poll::Ready(Err(error)) if error.code == "outbox_storage"
-        ));
+        poll_pending(second.as_mut());
+        poll_pending(pump.as_mut());
+        assert_eq!(
+            poll_ready(second.as_mut()).unwrap_err().code,
+            "outbox_storage"
+        );
         assert!(outgoing.try_recv().is_err(), "an unsaved write was sent");
         assert_eq!(pending_titles(&link), ["0"]);
         assert!(matches!(
@@ -1132,17 +1097,12 @@ mod tests {
             [(outbox::Entry { command: Command::RenameSession { title, .. }, .. }, _)] if title == "1"
         ));
         link.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
     #[test]
     fn secrets_keep_reconnect_delivery_keys_without_entering_the_persisted_outbox() {
-        let storage = Arc::new(MemoryStorage::default());
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        link.restore_outbox(storage.clone()).unwrap();
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let (storage, link, outgoing, incoming) = stored_link();
         let mut pump = std::pin::pin!(link.pump());
         for command in [
             Command::SetHostToken {
@@ -1169,36 +1129,25 @@ mod tests {
             },
         ] {
             link.dispatch(command.clone()).unwrap();
-            let request =
-                tcode_protocol::decode_client_line(&outgoing.try_recv().unwrap()).unwrap();
-            assert!(request.key.is_some());
-            assert_eq!(request.payload, ClientPayload::Command(command));
+            let req = request(&outgoing);
+            assert!(req.key.is_some());
+            assert_eq!(req.payload, ClientPayload::Command(command));
             assert!(storage.0.lock().unwrap().is_empty());
-            link.set_connection_state(ConnectionState::Reconnecting {
-                attempt: 1,
-                reason: None,
-            });
-            link.set_connection_state(ConnectionState::Syncing { path: None });
-            let replay = tcode_protocol::decode_client_line(&outgoing.try_recv().unwrap()).unwrap();
-            assert_eq!(replay.key, request.key);
-            assert_eq!(replay.payload, request.payload);
-            incoming
-                .try_send(
-                    encode_line(&HostMessage::Ack {
-                        id: replay.id,
-                        result: Ok(CommandResponse::Unit),
-                    })
-                    .unwrap(),
-                )
-                .unwrap();
-            assert!(pump.as_mut().poll(&mut cx).is_pending());
+            set_reconnecting(&link);
+            set_syncing(&link);
+            let replay = request(&outgoing);
+            assert_eq!(replay.key, req.key);
+            assert_eq!(replay.payload, req.payload);
+            push_ack(
+                &incoming,
+                pump.as_mut(),
+                replay.id,
+                Ok(CommandResponse::Unit),
+            );
             assert!(link.pending_commands().is_empty());
             assert!(storage.0.lock().unwrap().is_empty());
         }
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
+        set_reconnecting(&link);
         assert!(
             link.dispatch(Command::SetHostToken {
                 host: "github.com".into(),
@@ -1209,11 +1158,9 @@ mod tests {
         );
         assert!(storage.0.lock().unwrap().is_empty());
         link.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
-    /// Typing into a terminal while the link is down neither evicts a
-    /// message waiting to be sent nor leaves keys for a relaunch to replay.
     #[test]
     fn terminal_input_while_offline_keeps_pending_messages_and_saves_nothing() {
         let storage = Arc::new(MemoryStorage::default());
@@ -1221,11 +1168,7 @@ mod tests {
         let (_incoming, from_host) = async_channel::unbounded();
         let link = HostLink::new(to_host, from_host);
         link.restore_outbox(storage.clone()).unwrap();
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        set_reconnecting(&link);
         let mut pump = std::pin::pin!(link.pump());
         link.dispatch(rename(0)).unwrap();
         for _ in 0..outbox::MAX_ITEMS {
@@ -1238,7 +1181,7 @@ mod tests {
                 height: 240.,
             });
         }
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        poll_pending(pump.as_mut());
         assert_eq!(pending_titles(&link), ["0"]);
         assert!(link.failed_commands().is_empty());
         let saved = storage.0.lock().unwrap().clone();
@@ -1250,80 +1193,51 @@ mod tests {
             }]
         ));
         link.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
     #[test]
     fn durable_writes_recreate_in_order_and_oldest_surplus_fails() {
-        let storage = Arc::new(MemoryStorage::default());
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        link.restore_outbox(storage.clone()).unwrap();
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        let mut first = std::pin::pin!(link.command(Command::RenameSession {
-            session_id: "one".into(),
-            title: "0".into()
-        }));
-        assert!(first.as_mut().poll(&mut cx).is_pending());
+        let (storage, link, _outgoing, _incoming) = stored_link();
+        set_reconnecting(&link);
+        let mut first = std::pin::pin!(link.command(rename(0)));
+        poll_pending(first.as_mut());
         for i in 1..=256 {
-            link.dispatch(Command::RenameSession {
-                session_id: "one".into(),
-                title: i.to_string(),
-            })
-            .unwrap();
+            link.dispatch(rename(i)).unwrap();
         }
-        assert!(
-            matches!(first.as_mut().poll(&mut cx), std::task::Poll::Ready(Err(error)) if error.code == "outbox_full")
-        );
-        // The link's pump saves what was admitted, as it runs in the app.
+        assert_eq!(poll_ready(first.as_mut()).unwrap_err().code, "outbox_full");
         let mut saving = std::pin::pin!(link.pump());
-        assert!(saving.as_mut().poll(&mut cx).is_pending());
+        poll_pending(saving.as_mut());
         let entries = storage.0.lock().unwrap().clone();
         assert_eq!(entries.len(), 256);
         link.close();
-        assert!(saving.as_mut().poll(&mut cx).is_ready());
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let recreated = HostLink::new(to_host, from_host);
+        poll_ready(saving.as_mut());
+        let (recreated, outgoing, incoming) = unbounded_link();
         recreated.restore_outbox(storage.clone()).unwrap();
-        recreated.set_connection_state(ConnectionState::Syncing { path: None });
+        set_syncing(&recreated);
         let mut pump = std::pin::pin!(recreated.pump());
-        // Every restored write is on the wire before the first Ack arrives.
         let requests: Vec<_> = entries
             .iter()
             .enumerate()
             .map(|(index, entry)| {
-                let line = outgoing.try_recv().unwrap();
-                let request = tcode_protocol::decode_client_line(&line).unwrap();
-                assert_eq!(request.key.as_deref(), Some(entry.key.as_str()));
-                assert!(
-                    matches!(&request.payload, ClientPayload::Command(Command::RenameSession { title, .. }) if *title == (index + 1).to_string())
-                );
-                request
+                let req = request(&outgoing);
+                assert_eq!(req.key.as_deref(), Some(entry.key.as_str()));
+                assert!(matches!(
+                    &req.payload,
+                    ClientPayload::Command(Command::RenameSession { title, .. })
+                        if *title == (index + 1).to_string()
+                ));
+                req
             })
             .collect();
         assert!(outgoing.try_recv().is_err());
-        for (index, request) in requests.iter().enumerate() {
-            incoming
-                .try_send(
-                    encode_line(&HostMessage::Ack {
-                        id: request.id,
-                        result: Ok(CommandResponse::Unit),
-                    })
-                    .unwrap(),
-                )
-                .unwrap();
-            assert!(pump.as_mut().poll(&mut cx).is_pending());
+        for (index, req) in requests.iter().enumerate() {
+            push_ack(&incoming, pump.as_mut(), req.id, Ok(CommandResponse::Unit));
             assert_eq!(storage.0.lock().unwrap().len(), entries.len() - index - 1);
         }
         assert!(recreated.pending_commands().is_empty());
         recreated.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
     fn rename(title: usize) -> Command {
@@ -1353,83 +1267,70 @@ mod tests {
 
     #[test]
     fn retained_writes_are_pipelined_and_acks_clear_them_wherever_they_sit() {
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let (link, outgoing, incoming) = unbounded_link();
         let mut pump = std::pin::pin!(link.pump());
         let mut futures: Vec<_> = (0..3)
             .map(|title| Box::pin(link.command(rename(title))))
             .collect();
-        // The request is admitted on first poll.
         for future in &mut futures {
-            assert!(future.as_mut().poll(&mut cx).is_pending());
+            poll_pending(future.as_mut());
         }
         let requests: Vec<_> = (0..3).map(|_| request(&outgoing)).collect();
         assert!(outgoing.try_recv().is_err(), "all three were sent unacked");
-        let ids: Vec<_> = requests.iter().map(|request| request.id).collect();
+        let ids: Vec<_> = requests.iter().map(|r| r.id).collect();
         let keys: Vec<_> = link
             .pending_commands()
             .into_iter()
             .map(|(key, _)| Some(key))
             .collect();
         assert_eq!(
-            requests
-                .iter()
-                .map(|request| request.key.clone())
-                .collect::<Vec<_>>(),
+            requests.iter().map(|r| r.key.clone()).collect::<Vec<_>>(),
             keys
         );
         assert_eq!(pending_titles(&link), ["0", "1", "2"]);
-        // A rejection of the middle write, arriving before the first Ack, fails only itself.
-        incoming
-            .try_send(ack(ids[1], Err(error("rejected", "no"))))
-            .unwrap();
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        push_ack(
+            &incoming,
+            pump.as_mut(),
+            ids[1],
+            Err(error("rejected", "no")),
+        );
         assert_eq!(pending_titles(&link), ["0", "2"]);
-        assert!(matches!(
-            futures[1].as_mut().poll(&mut cx),
-            std::task::Poll::Ready(Err(error)) if error.code == "rejected"
-        ));
+        assert_eq!(
+            poll_ready(futures[1].as_mut()).unwrap_err().code,
+            "rejected"
+        );
         assert_eq!(link.failed_commands().len(), 1);
         for (index, id) in [(0, ids[0]), (2, ids[2])] {
-            incoming
-                .try_send(ack(id, Ok(CommandResponse::Unit)))
-                .unwrap();
-            assert!(pump.as_mut().poll(&mut cx).is_pending());
-            assert!(matches!(
-                futures[index].as_mut().poll(&mut cx),
-                std::task::Poll::Ready(Ok(CommandResponse::Unit))
-            ));
+            push_ack(&incoming, pump.as_mut(), id, Ok(CommandResponse::Unit));
+            assert_eq!(
+                poll_ready(futures[index].as_mut()).unwrap(),
+                CommandResponse::Unit
+            );
         }
         assert!(link.pending_commands().is_empty());
         assert!(outgoing.try_recv().is_err(), "nothing was resent");
         link.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
     #[test]
     fn reconnect_resends_every_unacked_write_in_order_under_its_original_key() {
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let (link, outgoing, incoming) = unbounded_link();
         let mut pump = std::pin::pin!(link.pump());
         for title in 0..3 {
             link.dispatch(rename(title)).unwrap();
         }
         let first: Vec<_> = (0..3).map(|_| request(&outgoing)).collect();
-        incoming
-            .try_send(ack(first[0].id, Ok(CommandResponse::Unit)))
-            .unwrap();
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        push_ack(
+            &incoming,
+            pump.as_mut(),
+            first[0].id,
+            Ok(CommandResponse::Unit),
+        );
         assert_eq!(pending_titles(&link), ["1", "2"]);
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
+        set_reconnecting(&link);
         assert!(outgoing.try_recv().is_err(), "nothing goes out while down");
-        link.set_connection_state(ConnectionState::Syncing { path: None });
+        set_syncing(&link);
         let resent: Vec<_> = (0..2).map(|_| request(&outgoing)).collect();
         assert!(outgoing.try_recv().is_err());
         for (original, again) in first[1..].iter().zip(&resent) {
@@ -1437,7 +1338,7 @@ mod tests {
             assert_eq!(original.payload, again.payload);
         }
         link.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
     #[test]
@@ -1445,59 +1346,58 @@ mod tests {
         let (to_host, outgoing) = async_channel::bounded(2);
         let (incoming, from_host) = async_channel::unbounded();
         let link = HostLink::new(to_host, from_host);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let mut pump = std::pin::pin!(link.pump());
         for title in 0..4 {
             link.dispatch(rename(title)).unwrap();
         }
         assert_eq!(pending_titles(&link), ["0", "1", "2", "3"]);
         let first = request(&outgoing);
-        // The Ack frees one slot; the flush it triggers sends exactly the next write.
-        incoming
-            .try_send(ack(first.id, Ok(CommandResponse::Unit)))
-            .unwrap();
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        push_ack(
+            &incoming,
+            pump.as_mut(),
+            first.id,
+            Ok(CommandResponse::Unit),
+        );
         let second = request(&outgoing);
         let third = request(&outgoing);
         assert!(outgoing.try_recv().is_err());
-        incoming
-            .try_send(ack(second.id, Ok(CommandResponse::Unit)))
-            .unwrap();
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        push_ack(
+            &incoming,
+            pump.as_mut(),
+            second.id,
+            Ok(CommandResponse::Unit),
+        );
         let fourth = request(&outgoing);
         let titles: Vec<_> = [first, second, third, fourth]
             .iter()
-            .map(|request| match &request.payload {
+            .map(|r| match &r.payload {
                 ClientPayload::Command(Command::RenameSession { title, .. }) => title.clone(),
                 other => panic!("unexpected {other:?}"),
             })
             .collect();
         assert_eq!(titles, ["0", "1", "2", "3"]);
         link.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
-    /// With no periodic tick, a write the transport's queue refused goes out
-    /// as soon as the transport takes a line, with no host line to prompt it.
     #[test]
     fn a_write_the_transport_refused_goes_out_when_it_takes_a_line() {
         let (to_host, transport) = outgoing::channel();
         let (_incoming, from_host) = async_channel::unbounded();
         let link = HostLink::new(to_host, from_host);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let mut pump = std::pin::pin!(link.pump());
         for _ in 0..outgoing::MAX_LINES {
             link.dispatch(Command::OpenLatestSession).unwrap();
         }
         link.dispatch(rename(0)).unwrap();
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        poll_pending(pump.as_mut());
         let mut taken = Vec::new();
         while let Some(line) = smol::future::block_on(smol::future::poll_once(transport.recv())) {
             taken.push(line.unwrap());
         }
         assert_eq!(taken.len(), outgoing::MAX_LINES, "the write went out early");
         transport.sent(&taken[0]);
-        assert!(pump.as_mut().poll(&mut cx).is_pending());
+        poll_pending(pump.as_mut());
         let line = smol::future::block_on(smol::future::poll_once(transport.recv()))
             .expect("the refused write was not sent")
             .unwrap();
@@ -1506,35 +1406,22 @@ mod tests {
             ClientPayload::Command(Command::RenameSession { .. })
         ));
         link.close();
-        assert!(pump.as_mut().poll(&mut cx).is_ready());
+        poll_ready(pump.as_mut());
     }
 
     #[test]
     fn inflight_query_fails_immediately_on_disconnect() {
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
+        let (link, outgoing, _incoming) = unbounded_link();
         let mut query = std::pin::pin!(link.query(Query::Ping));
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(query.as_mut().poll(&mut cx).is_pending());
+        poll_pending(query.as_mut());
         outgoing.try_recv().unwrap();
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
-        match query.as_mut().poll(&mut cx) {
-            std::task::Poll::Ready(Err(error)) => assert_eq!(error.code, "disconnected"),
-            other => panic!("query must fail on disconnect, got {other:?}"),
-        }
+        set_reconnecting(&link);
+        assert_eq!(poll_ready(query.as_mut()).unwrap_err().code, "disconnected");
     }
 
-    /// A pull request write resent after its answer was lost could post twice, so a lost
-    /// connection fails it, and reconnecting sends nothing again.
     #[test]
     fn a_pull_request_action_in_flight_fails_on_disconnect_and_is_not_resent() {
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
+        let (link, outgoing, _incoming) = unbounded_link();
         let mut action = std::pin::pin!(link.command(Command::RunPullRequestAction {
             session_id: "one".into(),
             key: serde_json::from_value(
@@ -1545,18 +1432,14 @@ mod tests {
                 body: "Once".into(),
             },
         }));
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(action.as_mut().poll(&mut cx).is_pending());
+        poll_pending(action.as_mut());
         assert_eq!(request(&outgoing).key, None);
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
-        match action.as_mut().poll(&mut cx) {
-            std::task::Poll::Ready(Err(error)) => assert_eq!(error.code, "disconnected"),
-            other => panic!("the action must fail on disconnect, got {other:?}"),
-        }
-        link.set_connection_state(ConnectionState::Syncing { path: None });
+        set_reconnecting(&link);
+        assert_eq!(
+            poll_ready(action.as_mut()).unwrap_err().code,
+            "disconnected"
+        );
+        set_syncing(&link);
         assert!(outgoing.try_recv().is_err(), "nothing was resent");
         assert!(link.pending_commands().is_empty());
     }
@@ -1573,25 +1456,16 @@ mod tests {
         assert_eq!(error.code, "queue_full");
     }
 
-    /// A path change while the baseline loads is a new `Syncing` value for
-    /// the screen, not a lost link: nothing is resubscribed, so the reply
-    /// already in flight stays current.
     #[test]
     fn a_path_change_while_syncing_does_not_restart_the_sync() {
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let subscription = Subscription {
-            known_index: None,
-            topic: Topic::SessionEvents {
-                session_id: "one".into(),
-            },
-            after: None,
-        };
+        let (link, outgoing, _incoming) = unbounded_link();
+        let subscription = Subscription::new(Topic::SessionEvents {
+            session_id: "one".into(),
+        });
         link.subscribe(subscription.clone()).unwrap();
         outgoing.try_recv().unwrap();
-        link.set_connection_state(ConnectionState::Syncing { path: None });
-        let request = tcode_protocol::decode_client_line(&outgoing.try_recv().unwrap()).unwrap();
+        set_syncing(&link);
+        let req = request(&outgoing);
         assert!(outgoing.try_recv().is_err());
         let lan = tcode_protocol::PathInfo {
             direct: true,
@@ -1608,7 +1482,7 @@ mod tests {
             ConnectionState::Syncing { path: Some(lan) }
         );
         let reply = EventEnvelope {
-            request_id: Some(request.id),
+            request_id: Some(req.id),
             topic: subscription.topic,
             event: ServerEvent::SessionSnapshot {
                 total: 0,
@@ -1643,34 +1517,19 @@ mod tests {
 
     #[test]
     fn reconnect_replays_the_cursor_applied_by_the_store() {
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Scope,
-            after: None,
-        })
-        .unwrap();
+        let (link, outgoing, _incoming) = unbounded_link();
+        link.subscribe(Subscription::new(Topic::Scope)).unwrap();
         outgoing.try_recv().unwrap();
         let topic = Topic::SessionEvents {
             session_id: "one".into(),
         };
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: topic.clone(),
-            after: None,
-        })
-        .unwrap();
+        link.subscribe(Subscription::new(topic.clone())).unwrap();
         outgoing.try_recv().unwrap();
         link.remember_after(&topic, 7);
         assert!(outgoing.try_recv().is_err(), "remembering asks for nothing");
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
-        link.set_connection_state(ConnectionState::Syncing { path: None });
-        let scope = tcode_protocol::decode_client_line(&outgoing.try_recv().unwrap()).unwrap();
+        set_reconnecting(&link);
+        set_syncing(&link);
+        let scope = request(&outgoing);
         assert!(matches!(
             scope.payload,
             ClientPayload::Subscribe(Subscription {
@@ -1679,7 +1538,7 @@ mod tests {
             })
         ));
 
-        let replay = tcode_protocol::decode_client_line(&outgoing.try_recv().unwrap()).unwrap();
+        let replay = request(&outgoing);
         assert_eq!(
             replay.payload,
             ClientPayload::Subscribe(Subscription {
