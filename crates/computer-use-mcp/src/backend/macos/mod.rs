@@ -57,7 +57,6 @@ pub fn list_roots(filters: &RootFilters) -> Result<Vec<RootInfo>, BackendError> 
         let window_id = dictionary_i64(dictionary, unsafe { kCGWindowNumber })
             .and_then(|id| u32::try_from(id).ok())
             .unwrap_or_default();
-        // Skip our own windows before any AX query touches them.
         if pid == 0 || window_id == 0 || pid == std::process::id() {
             continue;
         }
@@ -89,8 +88,6 @@ pub fn list_roots(filters: &RootFilters) -> Result<Vec<RootInfo>, BackendError> 
             roots.push(root);
         }
     }
-    // CGWindowListCopyWindowInfo is documented front-to-back. Preserve that
-    // ordering so the first result is the frontmost eligible root.
     Ok(roots)
 }
 
@@ -127,7 +124,6 @@ pub fn perform_action(
     perform_action_with_feedback(root, request, None, false)
 }
 
-/// `paced` delivers the input only once the agent cursor has reached its point.
 pub(crate) fn perform_action_with_feedback(
     root: &RootInfo,
     request: &ActionRequest,
@@ -336,9 +332,6 @@ pub(crate) fn perform_action_with_feedback(
             let (x, y) = action_point(root, request)?;
             Ok(
                 match background(root, |dispatcher| dispatcher.move_mouse(x, y)) {
-                    // AppKit delivers hover through tracking areas, which it
-                    // drives from the real pointer; whether it also feeds them
-                    // an event posted to the process is not established.
                     Ok(()) => ActionResult::unknown(
                         "a mouse-move event was posted directly to the target pid; hover that the app tracks with AppKit tracking areas may not respond to it, and the user's own pointer over the window replaces it, so observe to check",
                         Delivery::BackgroundPid,
@@ -366,8 +359,6 @@ fn background(
     action(&dispatcher)
 }
 
-/// A keyboard step's result: keys whose background delivery could not start
-/// did not reach the app, and the step says why.
 fn keyboard_result(
     background_attempt: Result<(), BackendError>,
     action_name: &str,
@@ -413,8 +404,6 @@ fn reflect_overlay(
             }
         }
         ActionKind::TypeText | ActionKind::SetText | ActionKind::Keypress => {
-            // Untargeted typing and key chords are valid backend actions; they
-            // keep the cursor where the previous action on this window left it.
             let point = action_point(root, request).ok();
             overlay::show_action(publication, root.window_id, K::Point, point, paced)
         }
@@ -467,7 +456,6 @@ fn action_point(root: &RootInfo, request: &ActionRequest) -> Result<(f64, f64), 
     ))
 }
 
-/// Whether the window `root` was listed as is still open in its process.
 fn window_exists(root: &RootInfo) -> bool {
     let Some(array) =
         core_graphics::window::copy_window_info(kCGWindowListOptionIncludingWindow, root.window_id)

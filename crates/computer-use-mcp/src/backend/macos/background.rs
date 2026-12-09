@@ -104,8 +104,6 @@ impl BackgroundDispatcher {
             .into_iter()
             .enumerate()
         {
-            // Each press of a run carries its own place in it, as a pointer's
-            // do: an app that acts on a double click then acts once.
             let click_state = index as i64 + 1;
             self.post_mouse(&down, point, click_state, 1.0);
             thread::sleep(Duration::from_millis(30));
@@ -118,10 +116,6 @@ impl BackgroundDispatcher {
         Ok(())
     }
 
-    /// Chromium swallows the first click a background window receives as its
-    /// activation click. This click at (-1, -1) lies outside every window, so
-    /// it is the one swallowed there, and lands on nothing in an app that would
-    /// take it as a real click.
     fn prime(&self) -> Result<(), BackendError> {
         let point = CGPoint::new(-1.0, -1.0);
         let Some((down, up)) = input::click_events(point.x, point.y, MouseButton::Left, 1)?
@@ -288,9 +282,6 @@ impl TapContext {
     }
 }
 
-/// Holds its own reference to the tap thread's run loop and ports: invalidating
-/// the ports can let that thread return from its run loop and exit, which frees
-/// the run loop and ports it owns before `drop` has finished stopping them.
 pub(super) struct TapRuntime {
     ports: [CFMachPort; 2],
     run_loop: CFRunLoop,

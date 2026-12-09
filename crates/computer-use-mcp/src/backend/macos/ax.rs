@@ -187,8 +187,6 @@ impl Target {
     }
 }
 
-/// The bundle identifier of the application running as `pid`; `None` for a
-/// process without one.
 pub(super) fn bundle_identifier(pid: u32) -> Option<String> {
     // SAFETY: all selectors and return types below are stable Foundation/AppKit
     // APIs. The autorelease pool bounds temporary Objective-C objects created
@@ -411,7 +409,6 @@ fn add_chromium_notification(
 }
 
 struct ObserverRunLoop {
-    /// Its own reference: the observer thread frees its run loop if it exits.
     run_loop: CFRunLoop,
     first_source: usize,
 }
@@ -522,8 +519,6 @@ pub(super) fn observe_tree(root: &RootInfo) -> Result<UiNode, BackendError> {
     Ok(tree)
 }
 
-/// The name an observation gives an element, and that acting on its ref
-/// finds it by again.
 fn element_title(element: AXUIElementRef) -> String {
     attribute_string(element, "AXTitle")
         .or_else(|| attribute_string(element, "AXLabel"))
@@ -605,8 +600,6 @@ fn locate_window_in_application(
     application: AXUIElementRef,
     root: &RootInfo,
 ) -> Result<OwnedCf, BackendError> {
-    // The best-scoring window of the process would otherwise stand in for
-    // a closed one under the closed one's identity.
     if !super::window_exists(root) {
         return Err(BackendError::new(
             BackendErrorCode::RootNotFound,
@@ -667,18 +660,12 @@ struct WalkContext {
     root_frame: Frame,
 }
 
-/// The elements a walk has entered, compared as AX identities.
-///
-/// Each element is retained for the walk: a child array is released once
-/// its subtree is walked, and the next array the system hands out can reuse
-/// a freed element's address, so an address alone cannot stand for a node.
 #[derive(Default)]
 struct VisitedElements {
     buckets: HashMap<usize, Vec<OwnedCf>>,
 }
 
 impl VisitedElements {
-    /// Records `element`; `false` when an equal element was already recorded.
     fn insert(&mut self, element: AXUIElementRef) -> bool {
         let value = element as CFTypeRef;
         // SAFETY: the caller holds `element` live for the call.
@@ -698,9 +685,6 @@ impl VisitedElements {
     }
 }
 
-/// The subtree under `root`, depth first, ending once [`MAX_NODES`] nodes are
-/// read. The walk keeps its own stack: a web area's tree can be deeper than
-/// the thread's stack would allow one frame per level.
 fn walk_tree(root: AXUIElementRef, context: &mut WalkContext) -> Option<UiNode> {
     let mut stack = vec![read_element(root, context)?];
     loop {
@@ -735,7 +719,6 @@ fn walk_tree(root: AXUIElementRef, context: &mut WalkContext) -> Option<UiNode> 
     }
 }
 
-/// One element's node, without its children yet, and the children to walk.
 fn read_element(
     element: AXUIElementRef,
     context: &mut WalkContext,
@@ -779,8 +762,6 @@ fn read_element(
     Some((node, children.into_iter()))
 }
 
-/// Up to `maximum` of an element's children, and how many it has. An element
-/// that has no children attribute, or no value for it, has none.
 fn copy_children(
     element: AXUIElementRef,
     maximum: usize,
@@ -791,8 +772,6 @@ fn copy_children(
     }
 }
 
-/// Up to `maximum` elements of an attribute and how many it has, or the AX
-/// error code of a failed copy.
 fn try_copy_attribute_elements(
     element: AXUIElementRef,
     attribute_name: &str,
@@ -1032,10 +1011,6 @@ fn ax_error_name(code: AXError) -> &'static str {
 mod tests {
     use super::*;
 
-    /// The system hands out a fresh object for every element reference, and
-    /// reuses a released one's address: a walk that told nodes apart by
-    /// address dropped the first child of a group whose address a freed
-    /// sibling's child had used.
     #[test]
     fn visited_elements_are_told_apart_by_identity_not_address() {
         let element = |pid: i32| {

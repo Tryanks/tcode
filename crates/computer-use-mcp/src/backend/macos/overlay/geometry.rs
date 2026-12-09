@@ -6,8 +6,6 @@ pub(super) struct DisplayGeometry {
     pub(super) appkit: Frame,
 }
 
-/// Converts an AX global point (y-down) into AppKit global coordinates
-/// (y-up), using the display containing the point as the flip axis.
 pub(super) fn ax_screen_to_appkit(point: (f64, f64), display: DisplayGeometry) -> (f64, f64) {
     (
         display.appkit.x + (point.0 - display.ax.x),

@@ -287,7 +287,6 @@ pub(super) fn dispatch_main_after(delay_ns: i64, work: DispatchFn) -> bool {
     true
 }
 
-// The C SDK defines dispatch_get_main_queue as this inline address operation.
 fn dispatch_get_main_queue() -> Id {
     (&raw const _dispatch_main_q).cast_mut().cast::<c_void>()
 }
@@ -348,11 +347,6 @@ pub(super) fn status_window_level() -> isize {
     unsafe { CGWindowLevelForKey(STATUS_WINDOW_LEVEL_KEY) as isize }
 }
 
-/// `None` when the window is not on screen. Otherwise whether the frontmost
-/// window under `point`, among the window and those in front of it, belongs to
-/// the window's application, so its own menus and popovers count as showing
-/// the point. Other applications' layers from the Dock upward (menu bar,
-/// status items, this overlay, system shields) never count as cover.
 pub(super) fn window_shows_point(window_id: u32, point: Option<(f64, f64)>) -> Option<bool> {
     use core_foundation::base::{CFGetTypeID, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
@@ -430,7 +424,6 @@ pub(super) fn window_shows_point(window_id: u32, point: Option<(f64, f64)>) -> O
         return Some(false);
     };
     let owner = number(target, owner_key);
-    // The list runs front to back, ending with the window itself.
     let frontmost_under_point = windows.iter().copied().find(|dictionary| {
         let own = number(*dictionary, owner_key) == owner;
         let layer = number(*dictionary, layer_key).unwrap_or(0.0);
@@ -473,8 +466,6 @@ pub(super) fn send_void_rect_bool(receiver: Id, name: &CStr, value: CGRect, disp
     true
 }
 
-// These getters inspect the actual AppKit panel in the opt-in native regression.
-// CGRect's objc_msgSend return ABI here is specific to the arm64 runner.
 #[cfg(all(test, target_arch = "aarch64"))]
 pub(super) fn native_panel_state(window: Id) -> (CGRect, bool, bool, u32) {
     let frame = invoke!(CGRect, window, selector(c"frame").unwrap());

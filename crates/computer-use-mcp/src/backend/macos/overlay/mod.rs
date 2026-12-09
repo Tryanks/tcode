@@ -89,7 +89,6 @@ impl OverlayState {
         };
         self.set_target(Target { point, ..target });
         if !shows_point {
-            // Nothing is drawn there, so the action need not wait for it.
             waypoints
                 .iter_mut()
                 .for_each(|waypoint| waypoint.reached = None);
@@ -111,7 +110,6 @@ impl OverlayState {
         }
     }
 
-    /// `shows_point` is `None` once the target window has left the screen.
     fn refresh_visibility(&mut self, now: Instant, shows_point: Option<bool>) {
         let Some(target) = self.target.as_ref() else {
             return;
@@ -147,9 +145,6 @@ impl OverlayState {
 const TARGET_POLL_INTERVAL_NS: i64 = 200_000_000;
 const FRAME_INTERVAL_NS: i64 = 16_666_667;
 
-// This thread-local is intentionally read only by callbacks submitted to the
-// process main queue. Objective-C window and layer pointers therefore never
-// cross back into background-thread UI code.
 thread_local! {
     static MAIN_STATE: RefCell<OverlayState> = const {
         RefCell::new(OverlayState {
@@ -183,7 +178,6 @@ unsafe extern "C" fn run_command(context: *mut c_void) {
 
 fn run_on_main(command: UiCommand, publication: Publication) {
     let pool = class(c"NSAutoreleasePool").and_then(|pool| send_id(pool, c"new"));
-    // sharedApplication initializes AppKit if needed; it does not activate the app.
     let _ =
         class(c"NSApplication").and_then(|application| send_id(application, c"sharedApplication"));
     let _ = MAIN_STATE.try_with(|state| {
@@ -262,7 +256,7 @@ unsafe extern "C" fn advance_frame(_context: *mut c_void) {
 }
 
 #[cfg(all(test, target_arch = "aarch64"))]
-#[allow(dead_code)] // Entry point for the opt-in main-thread integration runner.
+#[allow(dead_code)]
 pub(crate) fn verify_native() {
     let _ = class(c"NSApplication").and_then(|app| send_id(app, c"sharedApplication"));
     let foreground = super::ax::frontmost_application_pid();
@@ -335,7 +329,6 @@ mod tests {
         run.complete();
         let after = Instant::now();
         drop(run);
-        // rmcp cancels the request's token as it sends the response.
         request.cancel();
         state.refresh_visibility(before + LINGER - Duration::from_millis(1), Some(true));
         assert!(
