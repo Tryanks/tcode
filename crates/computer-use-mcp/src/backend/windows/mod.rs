@@ -6,12 +6,11 @@ mod uia;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::fmt;
 
 use uiautomation::patterns::{
-    UIExpandCollapsePattern, UIInvokePattern, UILegacyIAccessiblePattern, UIRangeValuePattern,
-    UIScrollItemPattern, UIScrollPattern, UISelectionItemPattern, UITogglePattern, UIValuePattern,
-    UIWindowPattern,
+    UIExpandCollapsePattern, UIInvokePattern, UILegacyIAccessiblePattern, UIPattern,
+    UIRangeValuePattern, UIScrollItemPattern, UIScrollPattern, UISelectionItemPattern,
+    UITogglePattern, UIValuePattern, UIWindowPattern,
 };
 use uiautomation::types::{
     ControlType, ExpandCollapseState, Handle, Point, ScrollAmount, ToggleState,
@@ -22,72 +21,70 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::core::PWSTR;
+use windows::core::{IUnknown, PWSTR};
 
+use super::cursor::{self, CursorArrival, OverlayActionKind as K};
 use super::{
     ActionKind, ActionRequest, ActionResult, BackendError, BackendErrorCode, Delivery,
     ObserveRequest, RootFilters, RootInfo, RootKind, RootObservation, matches_root_filters,
 };
 use crate::outline::{Frame, UiNode, canonical_role, is_text_sparse};
 
-use self::uia::{
-    PatternSupport, actions_for_patterns, frame_from_uia_rect, role_for_control_type,
-    root_kind_for_control_type,
-};
+use self::uia::{role_for_control_type, root_kind_for_control_type};
 
 const MAX_NODES: usize = 3_000;
 const MAX_CHILDREN_PER_NODE: usize = 500;
 const PROCESS_PATH_CAPACITY: usize = 32_768;
+const MOUSE_MESSAGES: &str = "mouse messages were posted to the target window";
 
 thread_local! {
     static AUTOMATION: RefCell<Option<UIAutomation>> = const { RefCell::new(None) };
 }
 
+macro_rules! attempt {
+    ($failures:ident, $name:literal, $result:expr) => {
+        match $result {
+            Ok(done) => return Ok(done),
+            Err(error) => $failures.push(format!(concat!($name, " failed: {}"), error)),
+        }
+    };
+}
+
 pub fn observe(root: &RootInfo, request: ObserveRequest) -> Result<RootObservation, BackendError> {
-    let mut live_root = None;
-    let tree = if request.semantic {
+    let (tree, live_root) = if request.semantic {
         let opened = open_root(
             root,
             BackendErrorCode::ObservationFailed,
             "opening the UIAutomation root for observation",
         )?;
-        let tree = observe_tree(&opened, root)?;
-        live_root = Some(opened);
-        tree
+        (observe_tree(&opened, root)?, Some(opened))
     } else {
-        UiNode {
+        let tree = UiNode {
             role: root.kind.to_string(),
             title: root.title.clone(),
             frame: root.frame,
             enabled: true,
             ..UiNode::default()
-        }
+        };
+        (tree, None)
     };
     let text_sparse = is_text_sparse(&tree);
     let screenshot = if request.capture.should_capture(text_sparse) {
-        Some(match capture::capture_window(root) {
-            Ok(png) => png,
-            Err(error) => {
-                log::debug!(
-                    "PrintWindow capture failed for root {}; falling back to UIAutomation: {error}",
-                    root.ref_id
-                );
-                if live_root.is_none() {
-                    live_root = Some(open_root(
-                        root,
-                        BackendErrorCode::CaptureFailed,
-                        "opening the UIAutomation root for capture",
-                    )?);
-                }
-                let opened = live_root.as_ref().ok_or_else(|| {
-                    backend_error(
-                        BackendErrorCode::CaptureFailed,
-                        "the UIAutomation capture root was unexpectedly unavailable",
-                    )
-                })?;
-                capture::capture_element(&opened.element)?
-            }
-        })
+        Some(capture::capture_window(root).or_else(|error| {
+            log::debug!(
+                "PrintWindow capture failed for root {}; falling back to UIAutomation: {error}",
+                root.ref_id
+            );
+            let opened = match live_root {
+                Some(opened) => opened,
+                None => open_root(
+                    root,
+                    BackendErrorCode::CaptureFailed,
+                    "opening the UIAutomation root for capture",
+                )?,
+            };
+            capture::capture_element(&opened.element)
+        })?)
     } else {
         None
     };
@@ -107,7 +104,6 @@ pub fn perform_action(
     perform_action_with_feedback(root, request, None, false)
 }
 
-/// `paced` delivers the input only once the agent cursor has reached its point.
 pub(crate) fn perform_action_with_feedback(
     root: &RootInfo,
     request: &ActionRequest,
@@ -158,9 +154,10 @@ pub(crate) fn perform_action_with_feedback(
             ))
         }
         ActionKind::SetText => {
-            let text = request.text.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "set_text requires text")
-            })?;
+            let text = request
+                .text
+                .as_deref()
+                .ok_or_else(|| invalid("set_text requires text"))?;
             let target = target(root, request)?;
             match target.set_text(text) {
                 Ok(message) => Ok(ActionResult::worked(message, Delivery::Ax)),
@@ -184,14 +181,12 @@ pub(crate) fn perform_action_with_feedback(
             }
         }
         ActionKind::TypeText => {
-            let text = request.text.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "type_text requires text")
-            })?;
-            if request.target_path.is_some() {
-                let target = target(root, request)?;
-                if let Err(failure) = focus_for_keyboard(root, &target) {
-                    return Ok(ActionResult::didnt(failure, Delivery::None));
-                }
+            let text = request
+                .text
+                .as_deref()
+                .ok_or_else(|| invalid("type_text requires text"))?;
+            if let Err(failure) = focus_requested_target(root, request)? {
+                return Ok(ActionResult::didnt(failure, Delivery::None));
             }
             Ok(posted(
                 input::keyboard_window(root).and_then(|window| input::type_text(window, text)),
@@ -199,14 +194,12 @@ pub(crate) fn perform_action_with_feedback(
             ))
         }
         ActionKind::Keypress => {
-            let keys = request.keys.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "keypress requires keys")
-            })?;
-            if request.target_path.is_some() {
-                let target = target(root, request)?;
-                if let Err(failure) = focus_for_keyboard(root, &target) {
-                    return Ok(ActionResult::didnt(failure, Delivery::None));
-                }
+            let keys = request
+                .keys
+                .as_deref()
+                .ok_or_else(|| invalid("keypress requires keys"))?;
+            if let Err(failure) = focus_requested_target(root, request)? {
+                return Ok(ActionResult::didnt(failure, Delivery::None));
             }
             let modified = super::parse_key_chord(keys).is_ok_and(|chord| {
                 chord.modifiers.command
@@ -228,7 +221,9 @@ pub(crate) fn perform_action_with_feedback(
         ActionKind::Scroll => {
             let scroll_x = request.scroll_x.unwrap_or(0.0);
             let scroll_y = request.scroll_y.unwrap_or(0.0);
-            validate_scroll_deltas(scroll_x, scroll_y)?;
+            if !scroll_x.is_finite() || !scroll_y.is_finite() {
+                return Err(invalid("scroll deltas must be finite"));
+            }
             if scroll_x == 0.0 && scroll_y == 0.0 {
                 return Ok(ActionResult::worked(
                     "scroll deltas were zero; no action was needed",
@@ -256,9 +251,10 @@ pub(crate) fn perform_action_with_feedback(
             }
         }
         ActionKind::Drag => {
-            let path = request.path.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "drag requires a path")
-            })?;
+            let path = request
+                .path
+                .as_deref()
+                .ok_or_else(|| invalid("drag requires a path"))?;
             Ok(posted(
                 input::drag(root, path, request.button),
                 "mouse drag messages were posted to the target window; an OLE drag-and-drop follows the real pointer and does not start from them".into(),
@@ -274,10 +270,6 @@ pub(crate) fn perform_action_with_feedback(
     }
 }
 
-const MOUSE_MESSAGES: &str = "mouse messages were posted to the target window";
-
-/// Posted window messages are never confirmed: the result is `unknown` once
-/// they are queued.
 fn posted(delivery: Result<(), BackendError>, message: String) -> ActionResult {
     match delivery {
         Ok(()) => ActionResult::unknown(message, Delivery::WindowMessage),
@@ -288,10 +280,18 @@ fn posted(delivery: Result<(), BackendError>, message: String) -> ActionResult {
     }
 }
 
-/// UI Automation focus first; when the element refuses it, a click posted to
-/// its centre, which most controls take focus from.
-fn focus_for_keyboard(root: &RootInfo, target: &Target) -> Result<(), String> {
-    if target.focus().is_ok() {
+fn focus_requested_target(
+    root: &RootInfo,
+    request: &ActionRequest,
+) -> Result<Result<(), String>, BackendError> {
+    if request.target_path.is_none() {
+        return Ok(Ok(()));
+    }
+    Ok(focus_for_keyboard(root, &target(root, request)?))
+}
+
+fn focus_for_keyboard(root: &RootInfo, target: &AutomationRoot) -> Result<(), String> {
+    if target.element.set_focus().is_ok() {
         return Ok(());
     }
     let frame = target.frame();
@@ -309,70 +309,51 @@ fn reflect_overlay(
     request: &ActionRequest,
     feedback: Option<&crate::feedback::FeedbackRun>,
     paced: bool,
-) -> overlay::CursorArrival {
-    let Some(publication) = overlay::begin_action(feedback.map(|run| run.ticket())) else {
-        return overlay::CursorArrival::none();
+) -> CursorArrival {
+    let Some(publication) = cursor::begin_action(feedback.map(|run| run.ticket())) else {
+        return CursorArrival::none();
     };
-    use overlay::OverlayActionKind as K;
-    match request.kind {
-        ActionKind::Drag => {
-            if let Some(path) = request.path.as_ref()
-                && let (Some(first), Some(last)) = (path.first(), path.last())
-            {
-                overlay::show_drag(
-                    publication,
-                    root.window_id,
-                    (first[0], first[1]),
-                    (last[0], last[1]),
-                    paced,
-                )
-            } else {
-                overlay::CursorArrival::none()
-            }
-        }
+    let window = root.window_id;
+    overlay::publish(match request.kind {
+        ActionKind::Drag => request.path.as_deref().and_then(|path| {
+            let (first, last) = (path.first()?, path.last()?);
+            cursor::drag(
+                publication,
+                window,
+                (first[0], first[1]),
+                (last[0], last[1]),
+                paced,
+            )
+        }),
         ActionKind::TypeText | ActionKind::SetText | ActionKind::Keypress => {
-            // Untargeted typing and key chords keep the cursor where the
-            // previous action on this window left it.
             let point = action_point(root, request).ok();
-            overlay::show_action(publication, root.window_id, K::Point, point, paced)
+            cursor::action(publication, window, K::Point, point, paced)
         }
         other => {
             let kind = match other {
                 ActionKind::Scroll | ActionKind::MoveMouse => K::Point,
                 _ => K::Click,
             };
-            match action_point(root, request) {
-                Ok(point) => {
-                    overlay::show_action(publication, root.window_id, kind, Some(point), paced)
-                }
-                Err(_) => overlay::CursorArrival::none(),
-            }
+            action_point(root, request)
+                .ok()
+                .and_then(|point| cursor::action(publication, window, kind, Some(point), paced))
         }
-    }
+    })
 }
 
 pub fn list_roots(filters: &RootFilters) -> Result<Vec<RootInfo>, BackendError> {
-    let automation = create_automation(
-        BackendErrorCode::ObservationFailed,
-        "initializing uiautomation for root enumeration",
-    )?;
-    let desktop = automation.get_root_element().map_err(|error| {
-        backend_error(
-            BackendErrorCode::ObservationFailed,
-            format!("uiautomation get_root_element failed: {error}"),
-        )
-    })?;
-    let walker = automation.get_control_view_walker().map_err(|error| {
-        backend_error(
-            BackendErrorCode::ObservationFailed,
-            format!("uiautomation get_control_view_walker failed: {error}"),
-        )
-    })?;
-
+    let code = BackendErrorCode::ObservationFailed;
+    let automation = create_automation(code, "initializing uiautomation for root enumeration")?;
+    let desktop = automation
+        .get_root_element()
+        .map_err(uia_failed(code, "uiautomation get_root_element"))?;
+    let walker = automation
+        .get_control_view_walker()
+        .map_err(uia_failed(code, "uiautomation get_control_view_walker"))?;
     let (windows, _, error) = raw_children(&walker, &desktop, usize::MAX);
     if let Some(error) = error {
-        return Err(backend_error(
-            BackendErrorCode::ObservationFailed,
+        return Err(BackendError::new(
+            code,
             format!("uiautomation could not list the desktop's windows: {error}"),
         ));
     }
@@ -417,8 +398,6 @@ pub fn list_roots(filters: &RootFilters) -> Result<Vec<RootInfo>, BackendError> 
             roots.push(root);
         }
     }
-    // The crate does not expose Win32 z-order. Preserve the control-view
-    // sibling order returned by its walker, which is stable for a snapshot.
     Ok(roots)
 }
 
@@ -428,8 +407,7 @@ fn root_kind_for_element(
     localized_control_type: &str,
     class_name: &str,
 ) -> Option<RootKind> {
-    let mut kind =
-        root_kind_for_control_type(control_type as i32, localized_control_type, class_name)?;
+    let mut kind = root_kind_for_control_type(control_type, localized_control_type, class_name)?;
     if let Ok(pattern) = element.get_pattern::<UIWindowPattern>() {
         if pattern.get_window_interaction_state().ok() == Some(WindowInteractionState::Closing) {
             return None;
@@ -456,12 +434,10 @@ fn open_root(
     operation: &str,
 ) -> Result<AutomationRoot, BackendError> {
     let automation = create_automation(code, operation)?;
-    let walker = automation.get_control_view_walker().map_err(|error| {
-        backend_error(
-            code,
-            format!("{operation}: uiautomation get_control_view_walker failed: {error}"),
-        )
-    })?;
+    let walker = automation.get_control_view_walker().map_err(uia_failed(
+        code,
+        format!("{operation}: uiautomation get_control_view_walker"),
+    ))?;
     let element = locate_root_element(&automation, root)?;
     Ok(AutomationRoot {
         automation,
@@ -476,7 +452,7 @@ fn create_automation(
 ) -> Result<UIAutomation, BackendError> {
     AUTOMATION.with(|slot| {
         let mut slot = slot.try_borrow_mut().map_err(|error| {
-            backend_error(
+            BackendError::new(
                 code,
                 format!("{operation}: UIAutomation cache was already borrowed: {error}"),
             )
@@ -484,26 +460,26 @@ fn create_automation(
         if let Some(automation) = slot.as_ref() {
             return Ok(automation.clone());
         }
-        let automation = UIAutomation::new().map_err(|error| {
-            backend_error(
-                code,
-                format!("{operation}: UIAutomation::new failed: {error}"),
-            )
-        })?;
+        let automation = UIAutomation::new()
+            .map_err(uia_failed(code, format!("{operation}: UIAutomation::new")))?;
         *slot = Some(automation.clone());
         Ok(automation)
     })
 }
 
-/// The root's own window, by its HWND. When that window has closed, the
-/// call fails rather than reading another window of the same process under
-/// the closed one's identity.
+fn uia_failed(
+    code: BackendErrorCode,
+    operation: impl std::fmt::Display,
+) -> impl FnOnce(uiautomation::Error) -> BackendError {
+    move |error| BackendError::new(code, format!("{operation} failed: {error}"))
+}
+
 fn locate_root_element(
     automation: &UIAutomation,
     root: &RootInfo,
 ) -> Result<UIElement, BackendError> {
     let gone = |reason: String| {
-        backend_error(
+        BackendError::new(
             BackendErrorCode::RootNotFound,
             format!(
                 "the window of root {} is no longer open ({reason}); call find_roots again",
@@ -550,22 +526,14 @@ impl ElementNode {
     fn element_at_path(&self, path: &[usize]) -> Result<&UIElement, BackendError> {
         let mut current = self;
         for &index in path {
-            current = match current.children.get(index) {
-                Some(child) => child,
-                None => {
-                    return Err(backend_error(
-                        BackendErrorCode::OperationFailed,
-                        match &current.node.children_error {
-                            Some(error) => format!(
-                                "could not read the children along the target's UIAutomation path: {error}"
-                            ),
-                            None => {
-                                "the target's UIAutomation path moved; call observe_ui again".into()
-                            }
-                        },
-                    ));
-                }
-            };
+            current = current.children.get(index).ok_or_else(|| {
+                operation(match &current.node.children_error {
+                    Some(error) => format!(
+                        "could not read the children along the target's UIAutomation path: {error}"
+                    ),
+                    None => "the target's UIAutomation path moved; call observe_ui again".into(),
+                })
+            })?;
         }
         Ok(&current.element)
     }
@@ -579,15 +547,9 @@ struct WalkContext<'a> {
 }
 
 fn observe_tree(opened: &AutomationRoot, root: &RootInfo) -> Result<UiNode, BackendError> {
-    let mut context = WalkContext {
-        count: 0,
-        visited: HashSet::new(),
-        root_frame: root.frame,
-        walker: &opened.walker,
-    };
-    let mut tree = walk_tree(&opened.element, &mut context)
+    let mut tree = walk_tree(opened, root.frame)
         .ok_or_else(|| {
-            backend_error(
+            BackendError::new(
                 BackendErrorCode::ObservationFailed,
                 format!("the uiautomation tree for {} was empty", root.title),
             )
@@ -602,11 +564,14 @@ fn observe_tree(opened: &AutomationRoot, root: &RootInfo) -> Result<UiNode, Back
     Ok(tree)
 }
 
-/// The subtree under `root`, depth first, ending once [`MAX_NODES`] nodes are
-/// read. The walk keeps its own stack: a web area's tree can be deeper than
-/// the thread's stack would allow one frame per level.
-fn walk_tree(root: &UIElement, context: &mut WalkContext<'_>) -> Option<ElementNode> {
-    let mut stack = vec![read_element(root, context)?];
+fn walk_tree(opened: &AutomationRoot, root_frame: Frame) -> Option<ElementNode> {
+    let mut context = WalkContext {
+        count: 0,
+        visited: HashSet::new(),
+        root_frame,
+        walker: &opened.walker,
+    };
+    let mut stack = vec![read_element(&opened.element, &mut context)?];
     loop {
         let (tree, children) = stack.last_mut()?;
         let child = if context.count < MAX_NODES {
@@ -616,7 +581,7 @@ fn walk_tree(root: &UIElement, context: &mut WalkContext<'_>) -> Option<ElementN
             None
         };
         if let Some(child) = child {
-            if let Some(entry) = read_element(&child, context) {
+            if let Some(entry) = read_element(&child, &mut context) {
                 stack.push(entry);
             }
             continue;
@@ -631,7 +596,6 @@ fn walk_tree(root: &UIElement, context: &mut WalkContext<'_>) -> Option<ElementN
     }
 }
 
-/// One element's node, without its children yet, and the children to walk.
 fn read_element(
     element: &UIElement,
     context: &mut WalkContext<'_>,
@@ -646,7 +610,6 @@ fn read_element(
         return None;
     }
     context.count += 1;
-
     let title = element.get_name().unwrap_or_default();
     let value = element_value(element);
     let description = [element.get_help_text(), element.get_item_status()]
@@ -678,19 +641,15 @@ fn read_element(
     Some((tree, children.into_iter()))
 }
 
-/// Up to `maximum` of an element's children, whether it has more, and why
-/// the rest could not be read. UIAutomation answers "no child" and "no next
-/// sibling" with a null element, which reaches here as error code 0; any
-/// other error is a failed read.
 fn raw_children(
     walker: &UITreeWalker,
     element: &UIElement,
     maximum: usize,
 ) -> (Vec<UIElement>, bool, Option<String>) {
+    let end = |error: uiautomation::Error| (error.code() != 0).then(|| uia_error_text(&error));
     let mut child = match walker.get_first_child(element) {
         Ok(child) => child,
-        Err(error) if error.code() == 0 => return (Vec::new(), false, None),
-        Err(error) => return (Vec::new(), false, Some(uia_error_text(&error))),
+        Err(error) => return (Vec::new(), false, end(error)),
     };
     if maximum == 0 {
         return (Vec::new(), true, None);
@@ -700,8 +659,7 @@ fn raw_children(
         children.push(child.clone());
         let sibling = match walker.get_next_sibling(&child) {
             Ok(sibling) => sibling,
-            Err(error) if error.code() == 0 => return (children, false, None),
-            Err(error) => return (children, false, Some(uia_error_text(&error))),
+            Err(error) => return (children, false, end(error)),
         };
         if children.len() >= maximum {
             return (children, true, None);
@@ -728,20 +686,21 @@ fn is_invisible_leaf(tree: &ElementNode, root_frame: Frame) -> bool {
 fn element_role(element: &UIElement) -> String {
     element
         .get_control_type()
-        .map(|control_type| role_for_control_type(control_type as i32).to_string())
-        .unwrap_or_else(|_| "unknown".into())
+        .map_or("unknown", role_for_control_type)
+        .to_string()
 }
 
 fn element_frame(element: &UIElement) -> Frame {
     element
         .get_bounding_rectangle()
         .map(|rect| {
-            frame_from_uia_rect(
-                rect.get_left(),
-                rect.get_top(),
-                rect.get_right(),
-                rect.get_bottom(),
-            )
+            let (left, top) = (rect.get_left(), rect.get_top());
+            Frame {
+                x: f64::from(left),
+                y: f64::from(top),
+                w: (i64::from(rect.get_right()) - i64::from(left)).max(0) as f64,
+                h: (i64::from(rect.get_bottom()) - i64::from(top)).max(0) as f64,
+            }
         })
         .unwrap_or_default()
 }
@@ -756,175 +715,210 @@ fn element_window_id(element: &UIElement) -> Option<u32> {
 }
 
 fn element_value(element: &UIElement) -> String {
-    if let Ok(pattern) = element.get_pattern::<UIValuePattern>()
-        && let Ok(value) = pattern.get_value()
-    {
-        return value;
-    }
-    if let Ok(pattern) = element.get_pattern::<UIRangeValuePattern>()
-        && let Ok(value) = pattern.get_value()
-    {
-        return value.to_string();
-    }
-    if let Ok(pattern) = element.get_pattern::<UITogglePattern>()
-        && let Ok(value) = pattern.get_toggle_state()
-    {
-        return match value {
-            ToggleState::On => "true".into(),
-            ToggleState::Off => "false".into(),
-            ToggleState::Indeterminate => "mixed".into(),
-        };
-    }
-    if let Ok(pattern) = element.get_pattern::<UIExpandCollapsePattern>()
-        && let Ok(value) = pattern.get_state()
-    {
-        return match value {
-            ExpandCollapseState::Expanded => "expanded".into(),
-            ExpandCollapseState::Collapsed => "collapsed".into(),
-            ExpandCollapseState::PartiallyExpanded => "partially_expanded".into(),
-            ExpandCollapseState::LeafNode => String::new(),
-        };
-    }
-    if let Ok(pattern) = element.get_pattern::<UISelectionItemPattern>()
-        && let Ok(value) = pattern.is_selected()
-    {
-        return value.to_string();
-    }
-    if let Ok(pattern) = element.get_pattern::<UILegacyIAccessiblePattern>()
-        && let Ok(value) = pattern.get_value()
-    {
-        return value;
-    }
-    String::new()
+    element
+        .get_pattern::<UIValuePattern>()
+        .and_then(|pattern| pattern.get_value())
+        .or_else(|_| {
+            element
+                .get_pattern::<UIRangeValuePattern>()
+                .and_then(|pattern| pattern.get_value())
+                .map(|value| value.to_string())
+        })
+        .or_else(|_| {
+            element
+                .get_pattern::<UITogglePattern>()
+                .and_then(|pattern| pattern.get_toggle_state())
+                .map(|value| {
+                    match value {
+                        ToggleState::On => "true",
+                        ToggleState::Off => "false",
+                        ToggleState::Indeterminate => "mixed",
+                    }
+                    .into()
+                })
+        })
+        .or_else(|_| {
+            element
+                .get_pattern::<UIExpandCollapsePattern>()
+                .and_then(|pattern| pattern.get_state())
+                .map(|value| {
+                    match value {
+                        ExpandCollapseState::Expanded => "expanded",
+                        ExpandCollapseState::Collapsed => "collapsed",
+                        ExpandCollapseState::PartiallyExpanded => "partially_expanded",
+                        ExpandCollapseState::LeafNode => "",
+                    }
+                    .into()
+                })
+        })
+        .or_else(|_| {
+            element
+                .get_pattern::<UISelectionItemPattern>()
+                .and_then(|pattern| pattern.is_selected())
+                .map(|value| value.to_string())
+        })
+        .or_else(|_| {
+            element
+                .get_pattern::<UILegacyIAccessiblePattern>()
+                .and_then(|pattern| pattern.get_value())
+        })
+        .unwrap_or_default()
+}
+
+fn has<P: UIPattern + TryFrom<IUnknown, Error = uiautomation::Error>>(element: &UIElement) -> bool {
+    element.get_pattern::<P>().is_ok()
 }
 
 fn element_actions(element: &UIElement) -> Vec<String> {
+    let invoke = has::<UIInvokePattern>(element);
     let value_writable = element
         .get_pattern::<UIValuePattern>()
-        .ok()
-        .is_some_and(|pattern| pattern.is_readonly().map(|value| !value).unwrap_or(true));
+        .is_ok_and(|pattern| !pattern.is_readonly().unwrap_or(false));
     let range_value_writable = element
         .get_pattern::<UIRangeValuePattern>()
-        .ok()
-        .is_some_and(|pattern| pattern.is_readonly().map(|value| !value).unwrap_or(true));
-    actions_for_patterns(PatternSupport {
-        invoke: element.get_pattern::<UIInvokePattern>().is_ok(),
-        value_writable,
-        range_value_writable,
-        toggle: element.get_pattern::<UITogglePattern>().is_ok(),
-        expand_collapse: element.get_pattern::<UIExpandCollapsePattern>().is_ok(),
-        scroll: element.get_pattern::<UIScrollPattern>().is_ok(),
-        scroll_item: element.get_pattern::<UIScrollItemPattern>().is_ok(),
-        selection_item: element.get_pattern::<UISelectionItemPattern>().is_ok(),
-        legacy_default: element
-            .get_pattern::<UILegacyIAccessiblePattern>()
-            .ok()
-            .and_then(|pattern| pattern.get_default_action().ok())
-            .is_some_and(|action| !action.trim().is_empty()),
-    })
+        .is_ok_and(|pattern| !pattern.is_readonly().unwrap_or(false));
+    let toggle = has::<UITogglePattern>(element);
+    let expand_collapse = has::<UIExpandCollapsePattern>(element);
+    let scroll = has::<UIScrollPattern>(element);
+    let scroll_item = has::<UIScrollItemPattern>(element);
+    let selection_item = has::<UISelectionItemPattern>(element);
+    let legacy_default = element
+        .get_pattern::<UILegacyIAccessiblePattern>()
+        .and_then(|pattern| pattern.get_default_action())
+        .is_ok_and(|action| !action.trim().is_empty());
+    let pressable = invoke || toggle || expand_collapse || selection_item || legacy_default;
+    let mut actions: Vec<&str> = [
+        (pressable, &["press"][..]),
+        (value_writable, &["set_text"]),
+        (range_value_writable, &["set_text", "set_value"]),
+        (toggle, &["toggle"]),
+        (expand_collapse, &["collapse", "expand"]),
+        (scroll, &["scroll"]),
+        (scroll_item, &["scroll_to_visible"]),
+        (selection_item, &["select"]),
+    ]
+    .into_iter()
+    .filter(|(supported, _)| *supported)
+    .flat_map(|(_, names)| names.iter().copied())
+    .collect();
+    actions.sort_unstable();
+    actions.dedup();
+    actions.into_iter().map(str::to_string).collect()
 }
 
-struct Target {
-    _automation: UIAutomation,
-    walker: UITreeWalker,
-    element: UIElement,
-}
-
-impl Target {
-    fn press(&self) -> Result<&'static str, UiaFailure> {
+impl AutomationRoot {
+    fn press(&self) -> Result<&'static str, String> {
         let mut failures = Vec::new();
         if let Ok(pattern) = self.element.get_pattern::<UIInvokePattern>() {
-            match pattern.invoke() {
-                Ok(()) => return Ok("uiautomation InvokePattern completed"),
-                Err(error) => failures.push(format!("InvokePattern failed: {error}")),
-            }
+            attempt!(
+                failures,
+                "InvokePattern",
+                pattern
+                    .invoke()
+                    .map(|()| "uiautomation InvokePattern completed")
+            );
         }
         if let Ok(pattern) = self.element.get_pattern::<UITogglePattern>() {
-            match pattern.toggle() {
-                Ok(()) => return Ok("uiautomation TogglePattern completed"),
-                Err(error) => failures.push(format!("TogglePattern failed: {error}")),
-            }
+            attempt!(
+                failures,
+                "TogglePattern",
+                pattern
+                    .toggle()
+                    .map(|()| "uiautomation TogglePattern completed")
+            );
         }
         if let Ok(pattern) = self.element.get_pattern::<UIExpandCollapsePattern>() {
-            let result = match pattern.get_state() {
-                Ok(ExpandCollapseState::Expanded | ExpandCollapseState::PartiallyExpanded) => {
-                    pattern
-                        .collapse()
-                        .map(|()| "uiautomation ExpandCollapsePattern collapsed")
+            attempt!(
+                failures,
+                "ExpandCollapsePattern",
+                match pattern.get_state() {
+                    Ok(ExpandCollapseState::Expanded | ExpandCollapseState::PartiallyExpanded) => {
+                        pattern
+                            .collapse()
+                            .map(|()| "uiautomation ExpandCollapsePattern collapsed")
+                    }
+                    _ => pattern
+                        .expand()
+                        .map(|()| "uiautomation ExpandCollapsePattern expanded"),
                 }
-                _ => pattern
-                    .expand()
-                    .map(|()| "uiautomation ExpandCollapsePattern expanded"),
-            };
-            match result {
-                Ok(message) => return Ok(message),
-                Err(error) => failures.push(format!("ExpandCollapsePattern failed: {error}")),
-            }
+            );
         }
         if let Ok(pattern) = self.element.get_pattern::<UISelectionItemPattern>() {
-            match pattern.select() {
-                Ok(()) => return Ok("uiautomation SelectionItemPattern selected the target"),
-                Err(error) => failures.push(format!("SelectionItemPattern failed: {error}")),
-            }
+            attempt!(
+                failures,
+                "SelectionItemPattern",
+                pattern
+                    .select()
+                    .map(|()| "uiautomation SelectionItemPattern selected the target")
+            );
         }
         if let Ok(pattern) = self.element.get_pattern::<UILegacyIAccessiblePattern>()
             && pattern
                 .get_default_action()
                 .is_ok_and(|action| !action.trim().is_empty())
         {
-            match pattern.do_default_action() {
-                Ok(()) => return Ok("uiautomation legacy default action completed"),
-                Err(error) => failures.push(format!("legacy default action failed: {error}")),
-            }
+            attempt!(
+                failures,
+                "legacy default action",
+                pattern
+                    .do_default_action()
+                    .map(|()| "uiautomation legacy default action completed")
+            );
         }
-        Err(UiaFailure::from_attempts("press", failures))
+        Err(uia_failure("press", failures))
     }
 
-    fn set_text(&self, text: &str) -> Result<&'static str, UiaFailure> {
+    fn set_text(&self, text: &str) -> Result<&'static str, String> {
         let mut failures = Vec::new();
         if let Ok(pattern) = self.element.get_pattern::<UIValuePattern>() {
-            match pattern.set_value(text) {
-                Ok(()) => return Ok("uiautomation ValuePattern value was set"),
-                Err(error) => failures.push(format!("ValuePattern failed: {error}")),
-            }
+            attempt!(
+                failures,
+                "ValuePattern",
+                pattern
+                    .set_value(text)
+                    .map(|()| "uiautomation ValuePattern value was set")
+            );
         }
         if let Ok(pattern) = self.element.get_pattern::<UIRangeValuePattern>() {
             match text.parse::<f64>() {
-                Ok(value) => match pattern.set_value(value) {
-                    Ok(()) => return Ok("uiautomation RangeValuePattern value was set"),
-                    Err(error) => failures.push(format!("RangeValuePattern failed: {error}")),
-                },
+                Ok(value) => attempt!(
+                    failures,
+                    "RangeValuePattern",
+                    pattern
+                        .set_value(value)
+                        .map(|()| "uiautomation RangeValuePattern value was set")
+                ),
                 Err(error) => {
                     failures.push(format!("RangeValuePattern requires a number: {error}"));
                 }
             }
         }
         if let Ok(pattern) = self.element.get_pattern::<UILegacyIAccessiblePattern>() {
-            match pattern.set_value(text) {
-                Ok(()) => return Ok("uiautomation legacy value was set"),
-                Err(error) => failures.push(format!("legacy value failed: {error}")),
-            }
+            attempt!(
+                failures,
+                "legacy value",
+                pattern
+                    .set_value(text)
+                    .map(|()| "uiautomation legacy value was set")
+            );
         }
-        Err(UiaFailure::from_attempts("set_text", failures))
+        Err(uia_failure("set_text", failures))
     }
 
-    fn focus(&self) -> Result<(), UiaFailure> {
-        self.element
-            .set_focus()
-            .map_err(|error| UiaFailure(format!("uiautomation set_focus failed: {error}")))
-    }
-
-    fn scroll(&self, x: f64, y: f64) -> Result<&'static str, UiaFailure> {
-        let horizontal = scroll_amount(x, false);
-        let vertical = scroll_amount(y, true);
+    fn scroll(&self, x: f64, y: f64) -> Result<&'static str, String> {
+        let horizontal = scroll_amount(x);
+        let vertical = scroll_amount(-y);
         let mut failures = Vec::new();
         let mut current = self.element.clone();
         loop {
             if let Ok(pattern) = current.get_pattern::<UIScrollPattern>() {
-                match pattern.scroll(horizontal, vertical) {
-                    Ok(()) => return Ok("uiautomation ScrollPattern completed"),
-                    Err(error) => failures.push(format!("ScrollPattern failed: {error}")),
-                }
+                attempt!(
+                    failures,
+                    "ScrollPattern",
+                    pattern
+                        .scroll(horizontal, vertical)
+                        .map(|()| "uiautomation ScrollPattern completed")
+                );
             }
             let Ok(parent) = self.walker.get_parent(&current) else {
                 break;
@@ -932,14 +926,15 @@ impl Target {
             current = parent;
         }
         if let Ok(pattern) = self.element.get_pattern::<UIScrollItemPattern>() {
-            match pattern.scroll_into_view() {
-                Ok(()) => {
-                    return Ok("uiautomation ScrollItemPattern scrolled the target into view");
-                }
-                Err(error) => failures.push(format!("ScrollItemPattern failed: {error}")),
-            }
+            attempt!(
+                failures,
+                "ScrollItemPattern",
+                pattern
+                    .scroll_into_view()
+                    .map(|()| "uiautomation ScrollItemPattern scrolled the target into view")
+            );
         }
-        Err(UiaFailure::from_attempts("scroll", failures))
+        Err(uia_failure("scroll", failures))
     }
 
     fn frame(&self) -> Frame {
@@ -947,133 +942,79 @@ impl Target {
     }
 }
 
-#[derive(Debug)]
-struct UiaFailure(String);
-
-impl UiaFailure {
-    fn from_attempts(operation: &str, failures: Vec<String>) -> Self {
-        if failures.is_empty() {
-            Self(format!(
-                "uiautomation target exposes no pattern for {operation}"
-            ))
-        } else {
-            Self(failures.join("; "))
-        }
+fn uia_failure(operation: &str, failures: Vec<String>) -> String {
+    if failures.is_empty() {
+        format!("uiautomation target exposes no pattern for {operation}")
+    } else {
+        failures.join("; ")
     }
 }
 
-impl fmt::Display for UiaFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-fn target(root: &RootInfo, request: &ActionRequest) -> Result<Target, BackendError> {
-    let path = request.target_path.as_deref().ok_or_else(|| {
-        BackendError::new(
-            BackendErrorCode::InvalidAction,
-            "this action requires an element ref",
-        )
-    })?;
-    locate_target(
-        root,
-        path,
-        request.target_role.as_deref(),
-        request.target_title.as_deref(),
-    )
-}
-
-fn locate_target(
-    root: &RootInfo,
-    path: &[usize],
-    expected_role: Option<&str>,
-    expected_title: Option<&str>,
-) -> Result<Target, BackendError> {
+fn target(root: &RootInfo, request: &ActionRequest) -> Result<AutomationRoot, BackendError> {
+    let path = request
+        .target_path
+        .as_deref()
+        .ok_or_else(|| invalid("this action requires an element ref"))?;
     let opened = open_root(
         root,
         BackendErrorCode::OperationFailed,
         "opening the UIAutomation root for an action",
     )?;
-    let mut context = WalkContext {
-        count: 0,
-        visited: HashSet::new(),
-        root_frame: root.frame,
-        walker: &opened.walker,
-    };
-    let tree = walk_tree(&opened.element, &mut context).ok_or_else(|| {
-        backend_error(
-            BackendErrorCode::OperationFailed,
-            "the target's UIAutomation tree disappeared; call observe_ui again",
-        )
+    let tree = walk_tree(&opened, root.frame).ok_or_else(|| {
+        operation("the target's UIAutomation tree disappeared; call observe_ui again")
     })?;
     let element = tree.element_at_path(path)?.clone();
-
-    if let Some(expected_role) = expected_role {
+    if let Some(expected_role) = request.target_role.as_deref() {
         let actual = element_role(&element);
         if canonical_role(&actual) != canonical_role(expected_role) {
-            return Err(backend_error(
-                BackendErrorCode::OperationFailed,
-                format!(
-                    "target role changed from {} to {}; call observe_ui again",
-                    canonical_role(expected_role),
-                    canonical_role(&actual)
-                ),
-            ));
+            return Err(operation(format!(
+                "target role changed from {} to {}; call observe_ui again",
+                canonical_role(expected_role),
+                canonical_role(&actual)
+            )));
         }
     }
-    if let Some(expected_title) = expected_title.filter(|title| !title.is_empty()) {
-        let actual = element.get_name().unwrap_or_default();
-        if actual != expected_title {
-            return Err(backend_error(
-                BackendErrorCode::OperationFailed,
-                "target title changed; call observe_ui again",
-            ));
-        }
+    if let Some(expected_title) = request
+        .target_title
+        .as_deref()
+        .filter(|title| !title.is_empty())
+        && element.get_name().unwrap_or_default() != expected_title
+    {
+        return Err(operation("target title changed; call observe_ui again"));
     }
-    Ok(Target {
-        _automation: opened.automation,
-        walker: opened.walker,
-        element,
-    })
+    Ok(AutomationRoot { element, ..opened })
 }
 
-fn scroll_target(root: &RootInfo, request: &ActionRequest) -> Result<Target, BackendError> {
+fn scroll_target(root: &RootInfo, request: &ActionRequest) -> Result<AutomationRoot, BackendError> {
     if request.target_path.is_some() {
         return target(root, request);
     }
-    let point = if let (Some(x), Some(y)) = (request.x, request.y) {
-        Some(point_for_uia(x, y)?)
-    } else {
-        request
+    let point = match (request.x, request.y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => request
             .target_frame
             .filter(|frame| frame.has_area())
-            .map(Frame::center)
-            .map(|(x, y)| point_for_uia(x, y))
-            .transpose()?
-    };
+            .map(Frame::center),
+    }
+    .map(|(x, y)| input::screen_point(x, y, "scroll coordinates"))
+    .transpose()?;
     let opened = open_root(
         root,
         BackendErrorCode::OperationFailed,
         "opening the UIAutomation root for scroll",
     )?;
-    let element = if let Some(point) = point {
-        opened
-            .automation
-            .element_from_point(point)
-            .map_err(|error| {
-                backend_error(
-                    BackendErrorCode::OperationFailed,
-                    format!("uiautomation element_from_point failed for scroll: {error}"),
-                )
-            })?
-    } else {
-        opened.element
+    let Some(point) = point else {
+        return Ok(opened);
     };
-    Ok(Target {
-        _automation: opened.automation,
-        walker: opened.walker,
-        element,
-    })
+    let element = opened
+        .automation
+        .element_from_point(Point::new(point.x, point.y))
+        .map_err(|error| {
+            operation(format!(
+                "uiautomation element_from_point failed for scroll: {error}"
+            ))
+        })?;
+    Ok(AutomationRoot { element, ..opened })
 }
 
 fn action_point(root: &RootInfo, request: &ActionRequest) -> Result<(f64, f64), BackendError> {
@@ -1086,50 +1027,16 @@ fn action_point(root: &RootInfo, request: &ActionRequest) -> Result<(f64, f64), 
             return Ok(live_frame.center());
         }
     }
-    if let Some(frame) = request.target_frame.filter(|frame| frame.has_area()) {
-        return Ok(frame.center());
-    }
-    Err(BackendError::new(
-        BackendErrorCode::InvalidAction,
-        "action requires x/y coordinates or an element with a non-empty frame",
-    ))
+    request
+        .target_frame
+        .filter(|frame| frame.has_area())
+        .map(Frame::center)
+        .ok_or_else(|| {
+            invalid("action requires x/y coordinates or an element with a non-empty frame")
+        })
 }
 
-fn point_for_uia(x: f64, y: f64) -> Result<Point, BackendError> {
-    if !x.is_finite() || !y.is_finite() {
-        return Err(backend_error(
-            BackendErrorCode::InvalidAction,
-            "scroll coordinates must be finite",
-        ));
-    }
-    let x = x.round();
-    let y = y.round();
-    if x < f64::from(i32::MIN)
-        || x > f64::from(i32::MAX)
-        || y < f64::from(i32::MIN)
-        || y > f64::from(i32::MAX)
-    {
-        return Err(backend_error(
-            BackendErrorCode::InvalidAction,
-            "scroll coordinates exceed the Windows range",
-        ));
-    }
-    Ok(Point::new(x as i32, y as i32))
-}
-
-fn validate_scroll_deltas(x: f64, y: f64) -> Result<(), BackendError> {
-    if x.is_finite() && y.is_finite() {
-        Ok(())
-    } else {
-        Err(backend_error(
-            BackendErrorCode::InvalidAction,
-            "scroll deltas must be finite",
-        ))
-    }
-}
-
-fn scroll_amount(value: f64, invert: bool) -> ScrollAmount {
-    let value = if invert { -value } else { value };
+fn scroll_amount(value: f64) -> ScrollAmount {
     if value == 0.0 {
         ScrollAmount::NoAmount
     } else if value >= 120.0 {
@@ -1159,12 +1066,8 @@ fn process_executable_name(pid: u32) -> Option<String> {
     .ok()?;
     let length = usize::try_from(length).ok()?.min(buffer.len());
     let path = String::from_utf16_lossy(&buffer[..length]);
-    nonempty(
-        path.rsplit(['\\', '/'])
-            .next()
-            .unwrap_or_default()
-            .to_string(),
-    )
+    let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 struct OwnedProcessHandle(HANDLE);
@@ -1176,24 +1079,22 @@ impl Drop for OwnedProcessHandle {
 }
 
 fn app_display_name(executable_name: &str, class_name: &str) -> String {
-    if !executable_name.is_empty() {
-        if executable_name
-            .get(executable_name.len().saturating_sub(4)..)
-            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe"))
-        {
-            return executable_name[..executable_name.len() - 4].to_string();
-        }
-        return executable_name.to_string();
+    if executable_name.is_empty() {
+        return class_name.to_string();
     }
-    class_name.to_string()
+    let stem = executable_name.len().saturating_sub(4);
+    match executable_name.get(stem..) {
+        Some(suffix) if suffix.eq_ignore_ascii_case(".exe") => executable_name[..stem].to_string(),
+        _ => executable_name.to_string(),
+    }
 }
 
-fn nonempty(value: String) -> Option<String> {
-    (!value.is_empty()).then_some(value)
+fn invalid(message: impl Into<String>) -> BackendError {
+    BackendError::new(BackendErrorCode::InvalidAction, message)
 }
 
-fn backend_error(code: BackendErrorCode, message: impl Into<String>) -> BackendError {
-    BackendError::new(code, message)
+fn operation(message: impl Into<String>) -> BackendError {
+    BackendError::new(BackendErrorCode::OperationFailed, message)
 }
 
 pub(crate) use overlay::{clear as clear_feedback, set_enabled as set_feedback_enabled};

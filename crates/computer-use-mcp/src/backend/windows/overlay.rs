@@ -1,14 +1,3 @@
-//! The agent cursor on Windows: a small click-through, topmost layered window
-//! that never activates, drawn per frame with `UpdateLayeredWindow` on its own
-//! UI thread. It shares the macOS cursor's lifetime and motion and draws the
-//! same disc, glow, ripple and press, from the same numbers.
-//!
-//! What it does not match: a drag ripples once at its press and once at its
-//! release instead of trailing ripples that stay where they were emitted,
-//! because the window is the size of one ripple rather than the display; the
-//! accent is the system highlight colour; the size follows the system DPI,
-//! not the monitor's.
-
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -17,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    COLOR_HIGHLIGHT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-    GetDC, GetDeviceCaps, GetSysColor, HBITMAP, HDC, HGDIOBJ, LOGPIXELSX, ReleaseDC, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, COLOR_HIGHLIGHT, CreateCompatibleDC,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDeviceCaps, GetSysColor,
+    HBITMAP, HDC, HGDIOBJ, LOGPIXELSX, ReleaseDC, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -32,62 +21,26 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-use crate::backend::cursor::motion::{Effect, Fade, Motion, Point};
-pub(crate) use crate::backend::cursor::{CursorArrival, OverlayActionKind, begin_action};
-use crate::backend::cursor::{Publication, QueuedCommand, UiCommand};
+use crate::backend::cursor::motion::{Effect, Fade, Motion, Point, Waypoint};
+use crate::backend::cursor::{self, CursorArrival, Publication, QueuedCommand, UiCommand};
 
 pub(crate) fn set_enabled(on: bool) {
-    crate::backend::cursor::set_enabled(on, enqueue);
+    cursor::set_enabled(on, enqueue);
 }
 
 pub(crate) fn clear(owner: Option<u64>, action: Option<u64>) {
-    crate::backend::cursor::clear(owner, action, enqueue);
+    cursor::clear(owner, action, enqueue);
 }
 
-pub(crate) fn show_action(
-    publication: Publication,
-    window_id: u32,
-    kind: OverlayActionKind,
-    point: Option<Point>,
-    paced: bool,
-) -> CursorArrival {
-    publish(crate::backend::cursor::action(
-        publication,
-        window_id,
-        kind,
-        point,
-        paced,
-    ))
-}
-
-pub(crate) fn show_drag(
-    publication: Publication,
-    window_id: u32,
-    from: Point,
-    to: Point,
-    paced: bool,
-) -> CursorArrival {
-    publish(crate::backend::cursor::drag(
-        publication,
-        window_id,
-        from,
-        to,
-        paced,
-    ))
-}
-
-fn publish(queued: Option<(QueuedCommand, CursorArrival)>) -> CursorArrival {
-    let Some((command, arrival)) = queued else {
-        return CursorArrival::none();
-    };
-    enqueue(command);
-    arrival
+pub(super) fn publish(queued: Option<(QueuedCommand, CursorArrival)>) -> CursorArrival {
+    queued.map_or_else(CursorArrival::none, |(command, arrival)| {
+        enqueue(command);
+        arrival
+    })
 }
 
 static UI_THREAD: Mutex<Option<Sender<QueuedCommand>>> = Mutex::new(None);
 
-/// A command that cannot reach the UI thread is dropped, which releases any
-/// action waiting for its cursor.
 fn enqueue(command: QueuedCommand) {
     let mut sender = UI_THREAD.lock().unwrap();
     if sender.is_none() {
@@ -147,8 +100,6 @@ enum Ripple {
 }
 
 impl Ripple {
-    /// (from scale, to scale, from opacity, duration, line width). Under
-    /// Reduce Motion a ripple keeps its full size and only fades.
     fn animation(self, reduced: bool) -> (f64, f64, f64, Duration, f64) {
         let (from, to, opacity, seconds, line_width) = match self {
             Self::Click => (0.45, 1.7, 0.9, 0.5, 2.0),
@@ -197,7 +148,7 @@ impl Overlay {
 
     fn receive(&mut self, command: QueuedCommand) {
         let now = Instant::now();
-        crate::backend::cursor::run_accepted(command, now, |command, publication| match command {
+        cursor::run_accepted(command, now, |command, publication| match command {
             UiCommand::Show {
                 window_id,
                 point,
@@ -212,7 +163,7 @@ impl Overlay {
         window_id: u32,
         point: Option<Point>,
         publication: Publication,
-        mut waypoints: Vec<crate::backend::cursor::motion::Waypoint>,
+        mut waypoints: Vec<Waypoint>,
         now: Instant,
     ) {
         let point = point.or_else(|| {
@@ -232,7 +183,6 @@ impl Overlay {
             publication,
         });
         if !shows_point {
-            // Nothing is drawn there, so the action need not wait for it.
             waypoints
                 .iter_mut()
                 .for_each(|waypoint| waypoint.reached = None);
@@ -251,7 +201,6 @@ impl Overlay {
         self.shown = shows_point;
     }
 
-    /// The last position is kept, so the next action glides from it.
     fn clear(&mut self, now: Instant) {
         self.motion.halt(now);
         self.shown = false;
@@ -305,8 +254,6 @@ impl Overlay {
         self.last_frame = now;
         let position = self.motion.position(now);
         self.fade.step(step, self.shown && position.is_some());
-        // Every pixel, ripple and glow included, is drawn at the cursor's
-        // opacity, so nothing stays on screen once the cursor has faded.
         let opacity = self.fade.opacity();
         let drawn = position
             .filter(|_| opacity > 0.0)
@@ -325,10 +272,9 @@ impl Overlay {
             return;
         };
         let overlay = self.window.as_ref().map(|window| window.hwnd);
-        let shows_point = (crate::backend::cursor::is_enabled()
-            && target.publication.is_current(now))
-        .then(|| window_shows_point(target.window_id, target.point, overlay))
-        .flatten();
+        let shows_point = (cursor::is_enabled() && target.publication.is_current(now))
+            .then(|| window_shows_point(target.window_id, target.point, overlay))
+            .flatten();
         match shows_point {
             Some(shown) => self.shown = shown,
             None => self.clear(now),
@@ -342,7 +288,6 @@ impl Overlay {
             1.0
         };
         let since_click = self.click.map(|start| now.saturating_duration_since(start));
-        // A click dips the pointer to its pressed size and back.
         let dip = since_click
             .filter(|_| !self.reduced)
             .map(|elapsed| elapsed.as_secs_f64() / 0.09)
@@ -380,23 +325,19 @@ fn ease_out(t: f64) -> f64 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-// The pointer is a translucent disc whose centre is the action point.
 const POINTER_RADIUS: f64 = 10.0;
 const RIPPLE_RADIUS: f64 = 20.0;
 const PRESSED_SCALE: f64 = 0.72;
 const GLOW_REACH: f64 = 12.0;
-// Half the window's side, in points: the largest ripple and its line.
 const EXTENT: f64 = RIPPLE_RADIUS * 1.7 + 4.0;
 
 struct CursorFrame {
     opacity: f64,
     pointer_scale: f64,
     glow: f64,
-    /// (radius, opacity, line width) of the current ripple.
     ripple: Option<(f64, f64, f64)>,
 }
 
-/// Premultiplied RGBA in 0..=1.
 #[derive(Clone, Copy, Default)]
 struct Pixel([f64; 4]);
 
@@ -420,7 +361,6 @@ impl Pixel {
     }
 }
 
-/// Coverage of a ring of `width` centred on `radius` at distance `distance`.
 fn ring(distance: f64, radius: f64, width: f64) -> f64 {
     (width / 2.0 + 0.5 - (distance - radius).abs()).clamp(0.0, 1.0)
 }
@@ -506,18 +446,7 @@ impl CursorWindow {
                 return None;
             };
             let memory = CreateCompatibleDC(Some(screen));
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: side,
-                    biHeight: -side,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..BITMAPINFOHEADER::default()
-                },
-                ..BITMAPINFO::default()
-            };
+            let info = super::capture::bitmap_info(side, side);
             let mut bits = std::ptr::null_mut();
             let bitmap = if memory.is_invalid() {
                 None
@@ -646,9 +575,6 @@ fn pump_messages() {
     }
 }
 
-/// `None` once the window is gone, hidden or minimized. Otherwise whether the
-/// window under `point` belongs to the window's process, so its own menus and
-/// popups count as showing the point.
 fn window_shows_point(window_id: u32, point: Option<Point>, overlay: Option<HWND>) -> Option<bool> {
     let root = HWND(window_id as usize as *mut _);
     // SAFETY: these calls only inspect window handles and write process ids
@@ -685,7 +611,6 @@ fn window_shows_point(window_id: u32, point: Option<Point>, overlay: Option<HWND
     }
 }
 
-/// Windows' "Animation effects" setting off is its Reduce Motion.
 fn reduce_motion() -> bool {
     let mut animations = windows::core::BOOL(1);
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to the given pointer.
