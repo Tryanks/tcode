@@ -1,6 +1,4 @@
-//! GPUI window drawn by Metal into a layer hosted by the Swift host's UIView.
-
-use super::IosDisplay;
+use super::{IosDisplay, Slot, fire};
 use gpui::{
     Bounds, Capslock, DevicePixels, DispatchEventResult, FrameRequestSource, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
@@ -29,19 +27,23 @@ use std::{
     time::Instant,
 };
 
-type RequestFrameCallback = Box<dyn FnMut(RequestFrameOptions)>;
-type InputCallback = Box<dyn FnMut(PlatformInput) -> DispatchEventResult>;
-type BoolCallback = Box<dyn FnMut(bool)>;
-type ResizeCallback = Box<dyn FnMut(Size<Pixels>, f32)>;
-type UnitCallback = Box<dyn FnMut()>;
-type InsetsCallback = Box<dyn FnMut(WindowInsets)>;
-type VisibilityCallback = Box<dyn FnMut(WindowVisibility)>;
+#[derive(Default)]
+struct Callbacks {
+    request_frame: Slot<dyn FnMut(RequestFrameOptions)>,
+    input: Slot<dyn FnMut(PlatformInput) -> DispatchEventResult>,
+    active: Slot<dyn FnMut(bool)>,
+    resize: Slot<dyn FnMut(Size<Pixels>, f32)>,
+    close: Slot<dyn FnOnce()>,
+    appearance: Slot<dyn FnMut()>,
+    insets: Slot<dyn FnMut(WindowInsets)>,
+    visual_viewport: Slot<dyn FnMut()>,
+    visibility: Slot<dyn FnMut(WindowVisibility)>,
+    display: Slot<dyn FnMut()>,
+}
 
 pub(crate) struct IosWindow {
     view: Cell<NonNull<c_void>>,
     surface_attached: Cell<bool>,
-    /// Set between `sceneDidEnterBackground` and `sceneWillEnterForeground`,
-    /// while the host has paused its display link.
     in_background: Cell<bool>,
     reported_visibility: Cell<Option<WindowVisibility>>,
     bounds: Cell<Bounds<Pixels>>,
@@ -55,15 +57,7 @@ pub(crate) struct IosWindow {
     insets: RefCell<WindowInsets>,
     input_handler: RefCell<Option<PlatformInputHandler>>,
     renderer: RefCell<MetalRenderer>,
-    request_frame_callback: RefCell<Option<RequestFrameCallback>>,
-    input_callback: RefCell<Option<InputCallback>>,
-    active_callback: RefCell<Option<BoolCallback>>,
-    resize_callback: RefCell<Option<ResizeCallback>>,
-    close_callback: RefCell<Option<Box<dyn FnOnce()>>>,
-    appearance_callback: RefCell<Option<UnitCallback>>,
-    insets_callback: RefCell<Option<InsetsCallback>>,
-    visual_viewport_callback: RefCell<Option<UnitCallback>>,
-    visibility_callback: RefCell<Option<VisibilityCallback>>,
+    callbacks: Callbacks,
     dispatching_input: Cell<bool>,
     pending_input: RefCell<VecDeque<PlatformInput>>,
     requesting_frame: Cell<bool>,
@@ -71,7 +65,6 @@ pub(crate) struct IosWindow {
     forced_frame: Cell<bool>,
     active_touches: Cell<usize>,
     touch_gestures: RefCell<TwoFingerGestures>,
-    display_callback: RefCell<Option<UnitCallback>>,
     using_input_handler: Cell<bool>,
     text_input_active: Cell<bool>,
 }
@@ -117,30 +110,21 @@ impl IosWindow {
             scale_factor: Cell::new(scale_factor),
             appearance: Cell::new(metrics.appearance),
             active: Cell::new(metrics.active),
-            mouse_position: Cell::new(Point::default()),
-            keyboard: crate::key_input::Keyboard::default(),
+            mouse_position: Cell::default(),
+            keyboard: Default::default(),
             background: Cell::new(WindowBackgroundAppearance::Opaque),
             first_frame_rendered: Cell::new(false),
             insets: RefCell::new(metrics.insets()),
             input_handler: RefCell::new(None),
             renderer: RefCell::new(renderer),
-            request_frame_callback: RefCell::new(None),
-            input_callback: RefCell::new(None),
-            active_callback: RefCell::new(None),
-            resize_callback: RefCell::new(None),
-            close_callback: RefCell::new(None),
-            appearance_callback: RefCell::new(None),
-            insets_callback: RefCell::new(None),
-            visual_viewport_callback: RefCell::new(None),
-            visibility_callback: RefCell::new(None),
+            callbacks: Callbacks::default(),
             dispatching_input: Cell::new(false),
-            pending_input: RefCell::new(VecDeque::new()),
+            pending_input: RefCell::default(),
             requesting_frame: Cell::new(false),
-            pacing: Rc::new(RefCell::new(FramePacer::default())),
+            pacing: Rc::default(),
             forced_frame: Cell::new(true),
             active_touches: Cell::new(0),
             touch_gestures: RefCell::default(),
-            display_callback: RefCell::new(None),
             using_input_handler: Cell::new(false),
             text_input_active: Cell::new(false),
         };
@@ -149,16 +133,6 @@ impl IosWindow {
         Ok(window)
     }
 
-    pub(crate) fn register(&self) {
-        super::ffi::register_window(self);
-    }
-
-    /// Puts the renderer's layer under `view`'s subviews.
-    ///
-    /// The renderer owns its layer instead of drawing into the view's backing
-    /// layer: GPUI keeps a window's sprite atlas for the window's lifetime
-    /// and a `MetalRenderer` cannot be moved to another layer, so the one
-    /// renderer has to outlive each view a reconnected scene brings.
     fn host_layer(&self, view: NonNull<c_void>) {
         let renderer = self.renderer.borrow();
         let Some(layer) = renderer.layer() else {
@@ -170,14 +144,12 @@ impl IosWindow {
         view_layer.insertSublayer_atIndex(layer, 0);
     }
 
-    /// Fits the renderer's layer and its drawable to the window's bounds.
     fn layout_layer(&self) {
         let size = self.bounds.get().size;
         let scale_factor = self.scale_factor.get();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let mut renderer = self.renderer.borrow_mut();
         if let Some(layer) = renderer.layer() {
-            // A layer no view backs animates its geometry implicitly.
             CATransaction::begin();
             CATransaction::setDisableActions(true);
             layer.setContentsScale(scale_factor.into());
@@ -187,10 +159,8 @@ impl IosWindow {
             ));
             CATransaction::commit();
         }
-        renderer.update_drawable_size(gpui::size(
-            DevicePixels((width * scale_factor).round().max(1.0) as i32),
-            DevicePixels((height * scale_factor).round().max(1.0) as i32),
-        ));
+        let device = |length: f32| DevicePixels((length * scale_factor).round().max(1.0) as i32);
+        renderer.update_drawable_size(gpui::size(device(width), device(height)));
     }
 
     pub(crate) fn needs_surface_replacement(&self, view: NonNull<c_void>) -> bool {
@@ -209,21 +179,23 @@ impl IosWindow {
         self.surface_attached.set(true);
         self.layout_layer();
         self.resize_from_host(width, height, scale_factor);
-        // The layer shows nothing in its new view until a frame is drawn,
-        // even when no view changed.
         self.forced_frame.set(true);
         self.schedule_frame();
         self.report_visibility();
         log::info!("GPUI iOS Metal layer moved to a new host view");
     }
 
+    fn suspend(&self) {
+        self.active_touches.set(0);
+        self.touch_gestures.take();
+        self.pacing.borrow_mut().suspend();
+    }
+
     pub(crate) fn detach_surface_from_host(&self, view: NonNull<c_void>) {
         if self.view.get() != view || !self.surface_attached.replace(false) {
             return;
         }
-        self.active_touches.set(0);
-        self.touch_gestures.take();
-        self.pacing.borrow_mut().suspend();
+        self.suspend();
         if let Some(layer) = self.renderer.borrow().layer() {
             layer.removeFromSuperlayer();
         }
@@ -235,9 +207,7 @@ impl IosWindow {
             return;
         }
         if in_background {
-            self.active_touches.set(0);
-            self.touch_gestures.take();
-            self.pacing.borrow_mut().suspend();
+            self.suspend();
         } else {
             self.schedule_frame();
         }
@@ -252,24 +222,17 @@ impl IosWindow {
         }
     }
 
-    /// Reports a visibility transition to GPUI once `on_visibility_change`
-    /// has registered its callback; only changes since the last report fire.
     fn report_visibility(&self) {
-        let Some(reported) = self.reported_visibility.get() else {
-            return;
-        };
         let visibility = self.current_visibility();
-        if reported == visibility {
+        if self
+            .reported_visibility
+            .get()
+            .is_none_or(|reported| reported == visibility)
+        {
             return;
         }
         self.reported_visibility.set(Some(visibility));
-        let mut callback = self.visibility_callback.borrow_mut().take();
-        if let Some(callback) = callback.as_mut() {
-            callback(visibility);
-        }
-        if self.visibility_callback.borrow().is_none() {
-            *self.visibility_callback.borrow_mut() = callback;
-        }
+        fire(&self.callbacks.visibility, |callback| callback(visibility));
     }
 
     pub(crate) fn display_link_tick(&self) -> bool {
@@ -282,31 +245,24 @@ impl IosWindow {
         }
         if self.pacing.borrow_mut().begin_frame(now) {
             let force_render = self.forced_frame.replace(false);
-            let mut callback = self.request_frame_callback.borrow_mut().take();
-            if let Some(callback) = callback.as_mut() {
-                // Grace ticks keep the display link's frame-rate vote without
-                // re-presenting an unchanged scene; GPUI itself keeps presenting
-                // after high-rate input.
+            fire(&self.callbacks.request_frame, |callback| {
                 callback(RequestFrameOptions {
                     force_render,
                     signal_source: FrameRequestSource::NativeCallback,
                     ..Default::default()
-                });
-            }
-            if self.request_frame_callback.borrow().is_none() {
-                *self.request_frame_callback.borrow_mut() = callback;
-            }
+                })
+            });
         }
         self.requesting_frame.set(false);
         self.pacing.borrow_mut().end_frame(Instant::now())
     }
 
     pub(crate) fn display_changed(&self) {
-        let mut callback = self.display_callback.borrow_mut().take();
+        let mut callback = self.callbacks.display.borrow_mut().take();
         if let Some(callback) = callback.as_mut() {
             callback();
         }
-        *self.display_callback.borrow_mut() = callback;
+        *self.callbacks.display.borrow_mut() = callback;
         self.schedule_frame();
     }
 
@@ -343,18 +299,11 @@ impl IosWindow {
             self.pending_input.borrow_mut().push_back(input);
             return DispatchEventResult::default();
         }
-
         let mut first_result = None;
         let mut next = Some(input);
         while let Some(input) = next {
-            let mut callback = self.input_callback.borrow_mut().take();
-            let result = callback
-                .as_mut()
-                .map_or_else(DispatchEventResult::default, |callback| callback(input));
-            if self.input_callback.borrow().is_none() {
-                *self.input_callback.borrow_mut() = callback;
-            }
-            first_result.get_or_insert(result);
+            let result = fire(&self.callbacks.input, |callback| callback(input));
+            first_result.get_or_insert(result.unwrap_or_default());
             next = self.pending_input.borrow_mut().pop_front();
         }
         self.dispatching_input.set(false);
@@ -372,17 +321,12 @@ impl IosWindow {
         {
             return;
         }
-
         self.bounds.set(Bounds::new(Default::default(), size));
         self.scale_factor.set(scale_factor);
         self.layout_layer();
-        let mut callback = self.resize_callback.borrow_mut().take();
-        if let Some(callback) = callback.as_mut() {
-            callback(size, scale_factor);
-        }
-        if self.resize_callback.borrow().is_none() {
-            *self.resize_callback.borrow_mut() = callback;
-        }
+        fire(&self.callbacks.resize, |callback| {
+            callback(size, scale_factor)
+        });
         self.schedule_frame();
     }
 
@@ -392,35 +336,15 @@ impl IosWindow {
             return;
         }
         let keyboard_moved = previous.ime != insets.ime;
-        let mut callback = self.insets_callback.borrow_mut().take();
-        if let Some(callback) = callback.as_mut() {
-            callback(insets);
-        }
-        if self.insets_callback.borrow().is_none() {
-            *self.insets_callback.borrow_mut() = callback;
-        }
-        if !keyboard_moved {
-            return;
-        }
-        let mut callback = self.visual_viewport_callback.borrow_mut().take();
-        if let Some(callback) = callback.as_mut() {
-            callback();
-        }
-        if self.visual_viewport_callback.borrow().is_none() {
-            *self.visual_viewport_callback.borrow_mut() = callback;
+        fire(&self.callbacks.insets, |callback| callback(insets));
+        if keyboard_moved {
+            fire(&self.callbacks.visual_viewport, |callback| callback());
         }
     }
 
     pub(crate) fn update_active(&self, active: bool) {
-        if self.active.replace(active) == active {
-            return;
-        }
-        let mut callback = self.active_callback.borrow_mut().take();
-        if let Some(callback) = callback.as_mut() {
-            callback(active);
-        }
-        if self.active_callback.borrow().is_none() {
-            *self.active_callback.borrow_mut() = callback;
+        if self.active.replace(active) != active {
+            fire(&self.callbacks.active, |callback| callback(active));
         }
     }
 
@@ -428,13 +352,7 @@ impl IosWindow {
         if self.appearance.replace(appearance) == appearance {
             return;
         }
-        let mut callback = self.appearance_callback.borrow_mut().take();
-        if let Some(callback) = callback.as_mut() {
-            callback();
-        }
-        if self.appearance_callback.borrow().is_none() {
-            *self.appearance_callback.borrow_mut() = callback;
-        }
+        fire(&self.callbacks.appearance, |callback| callback());
         self.schedule_frame();
     }
 
@@ -452,16 +370,10 @@ impl IosWindow {
         &self,
         f: impl FnOnce(&mut PlatformInputHandler) -> R,
     ) -> Option<R> {
-        // UIKit may commit after GPUI deactivates text input.
         if self.using_input_handler.replace(true) {
             return None;
         }
-        // Handler calls update GPUI and may re-enter the platform during layout.
-        let mut handler = self.input_handler.borrow_mut().take();
-        let result = handler.as_mut().map(f);
-        if self.input_handler.borrow().is_none() {
-            *self.input_handler.borrow_mut() = handler;
-        }
+        let result = fire(&self.input_handler, f);
         self.using_input_handler.set(false);
         result
     }
@@ -491,7 +403,7 @@ impl IosWindow {
 impl Drop for IosWindow {
     fn drop(&mut self) {
         super::ffi::unregister_window(self);
-        if let Some(callback) = self.close_callback.get_mut().take() {
+        if let Some(callback) = self.callbacks.close.get_mut().take() {
             callback();
         }
     }
@@ -528,9 +440,6 @@ impl PlatformWindow for IosWindow {
         self.bounds.get().size
     }
 
-    /// The keyboard is a UIKit window over this view, so the visible part of
-    /// the layout viewport is everything above its cover. Safe areas stay in
-    /// `insets`; GPUI intersects both for `fully_visible_bounds`.
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
         let mut bounds = Bounds::new(Point::default(), self.content_size());
         bounds.size.height = (bounds.size.height - self.insets.borrow().ime.bottom).max(px(0.));
@@ -538,7 +447,7 @@ impl PlatformWindow for IosWindow {
     }
 
     fn on_visual_viewport_changed(&self, callback: Box<dyn FnMut()>) {
-        *self.visual_viewport_callback.borrow_mut() = Some(callback);
+        *self.callbacks.visual_viewport.borrow_mut() = Some(callback);
     }
 
     fn resize(&mut self, _size: Size<Pixels>) {}
@@ -569,8 +478,6 @@ impl PlatformWindow for IosWindow {
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         *self.input_handler.borrow_mut() = Some(input_handler);
-        // GPUI emits only focus state changes. Reinstalling the focused handler
-        // after rendering also exposes programmatic edits and caret moves.
         if self.text_input_active.get() {
             super::ffi::host_text_input_changed();
         }
@@ -640,31 +547,31 @@ impl PlatformWindow for IosWindow {
     }
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
-        *self.request_frame_callback.borrow_mut() = Some(callback);
+        *self.callbacks.request_frame.borrow_mut() = Some(callback);
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
-        *self.input_callback.borrow_mut() = Some(callback);
+        *self.callbacks.input.borrow_mut() = Some(callback);
     }
 
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
-        *self.active_callback.borrow_mut() = Some(callback);
+        *self.callbacks.active.borrow_mut() = Some(callback);
     }
 
     fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
         self.reported_visibility
             .set(Some(self.current_visibility()));
-        *self.visibility_callback.borrow_mut() = Some(callback);
+        *self.callbacks.visibility.borrow_mut() = Some(callback);
     }
 
     fn on_hover_status_change(&self, _callback: Box<dyn FnMut(bool)>) {}
 
     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {
-        *self.resize_callback.borrow_mut() = Some(callback);
+        *self.callbacks.resize.borrow_mut() = Some(callback);
     }
 
     fn on_display_changed(&self, callback: Box<dyn FnMut()>) {
-        *self.display_callback.borrow_mut() = Some(callback);
+        *self.callbacks.display.borrow_mut() = Some(callback);
     }
 
     fn on_moved(&self, _callback: Box<dyn FnMut()>) {}
@@ -675,11 +582,11 @@ impl PlatformWindow for IosWindow {
     }
 
     fn on_close(&self, callback: Box<dyn FnOnce()>) {
-        *self.close_callback.borrow_mut() = Some(callback);
+        *self.callbacks.close.borrow_mut() = Some(callback);
     }
 
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
-        *self.appearance_callback.borrow_mut() = Some(callback);
+        *self.callbacks.appearance.borrow_mut() = Some(callback);
     }
 
     fn draw(&self, scene: &Scene) {
@@ -716,7 +623,7 @@ impl PlatformWindow for IosWindow {
     }
 
     fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {
-        *self.insets_callback.borrow_mut() = Some(callback);
+        *self.callbacks.insets.borrow_mut() = Some(callback);
     }
 
     fn show_soft_keyboard(&self) {
@@ -732,16 +639,13 @@ impl PlatformWindow for IosWindow {
             TextInputStateChange::FocusGained => {
                 self.text_input_active.set(true);
                 super::ffi::host_show_keyboard();
-                super::ffi::host_text_input_changed();
             }
             TextInputStateChange::FocusLost => {
                 self.text_input_active.set(false);
                 super::ffi::host_hide_keyboard();
-                super::ffi::host_text_input_changed();
             }
-            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {
-                super::ffi::host_text_input_changed();
-            }
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
         }
+        super::ffi::host_text_input_changed();
     }
 }

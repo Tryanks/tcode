@@ -1,13 +1,8 @@
-//! Narrow C ABI shared with the UIKit host.
-//!
-//! UIKit objects remain owned by Swift. Rust stores only a non-owning pointer
-//! to the attached `UIView` and consumes value-type snapshots from callbacks.
-
 use super::IosWindow;
 use crate::text_input::{self, NOT_FOUND, TextRange};
 use anyhow::{Result, anyhow};
 use gpui::{
-    AppLifecyclePhase, Autocapitalize, Corners, Edges, Modifiers, TextInputAction,
+    AppLifecyclePhase, Autocapitalize, Edges, Modifiers, PlatformInputHandler, TextInputAction,
     TextInputConfiguration, TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowInsets, point,
     px,
 };
@@ -18,7 +13,6 @@ use std::{
     slice,
 };
 
-/// One UIKit touch serialized for the Rust input pipeline.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct GpuiIosTouch {
@@ -30,6 +24,14 @@ pub struct GpuiIosTouch {
     pub force: f32,
     pub has_prediction: u8,
     pub has_force: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PasteControl {
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+    pub foreground: gpui::Hsla,
+    pub background: gpui::Hsla,
+    pub corner_radius: gpui::Pixels,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,13 +77,15 @@ impl HostMetrics {
                 left: px(self.safe_left),
             },
             ime: Edges {
-                top: px(0.0),
-                right: px(0.0),
                 bottom: px(self.keyboard_height),
-                left: px(0.0),
+                ..Default::default()
             },
-            corner_radii: Corners::default(),
+            corner_radii: Default::default(),
         }
+    }
+
+    fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        (self.width, self.height, self.scale) = (width, height, scale);
     }
 }
 
@@ -115,7 +119,6 @@ unsafe extern "C" {
     );
     fn gpui_ios_host_open_url(bytes: *const u8, length: usize);
     fn gpui_ios_host_set_paste_input(owner: u64);
-    /// Each colour is sRGB red, green, blue and alpha.
     fn gpui_ios_host_set_paste_control(
         x: f64,
         y: f64,
@@ -137,8 +140,6 @@ unsafe extern "C" {
 }
 
 struct IosLogger;
-
-static IOS_LOGGER: IosLogger = IosLogger;
 
 impl log::Log for IosLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
@@ -162,14 +163,16 @@ impl log::Log for IosLogger {
     fn flush(&self) {}
 }
 
-fn install_logger() {
-    if log::set_logger(&IOS_LOGGER).is_ok() {
-        log::set_max_level(log::LevelFilter::Info);
-    }
-}
-
 pub(crate) fn host_metrics() -> HostMetrics {
     HOST.with(|host| host.borrow().metrics)
+}
+
+fn update_host(f: impl FnOnce(&mut HostState)) -> HostMetrics {
+    HOST.with(|host| {
+        let mut host = host.borrow_mut();
+        f(&mut host);
+        host.metrics
+    })
 }
 
 pub(crate) fn host_view() -> Result<NonNull<c_void>> {
@@ -181,9 +184,7 @@ pub(crate) fn host_view() -> Result<NonNull<c_void>> {
 }
 
 pub(crate) fn register_window(window: &IosWindow) {
-    HOST.with(|host| {
-        host.borrow_mut().window = Some(NonNull::from(window));
-    });
+    HOST.with(|host| host.borrow_mut().window = Some(NonNull::from(window)));
 }
 
 pub(crate) fn unregister_window(window: &IosWindow) {
@@ -195,13 +196,15 @@ pub(crate) fn unregister_window(window: &IosWindow) {
     });
 }
 
-fn with_window(f: impl FnOnce(&IosWindow)) {
-    let window = HOST.with(|host| host.borrow().window);
-    if let Some(window) = window {
-        // SAFETY: `register_window` stores the address of the boxed platform
-        // window, and `Drop` unregisters it before that allocation is freed.
-        f(unsafe { window.as_ref() });
-    }
+fn with_window<R>(f: impl FnOnce(&IosWindow) -> R) -> Option<R> {
+    let window = HOST.with(|host| host.borrow().window)?;
+    // SAFETY: `register_window` stores the address of the boxed platform
+    // window, and `Drop` unregisters it before that allocation is freed.
+    Some(f(unsafe { window.as_ref() }))
+}
+
+fn with_input<R>(f: impl FnOnce(&mut PlatformInputHandler) -> Option<R>) -> Option<R> {
+    with_window(|window| window.with_input_handler(f).flatten()).flatten()
 }
 
 pub(crate) fn host_first_frame_rendered() {
@@ -224,17 +227,17 @@ pub(crate) fn host_hide_keyboard() {
     unsafe { gpui_ios_host_hide_keyboard() }
 }
 
-pub(crate) fn host_haptic_long_press() {
+pub fn haptic_long_press() {
     // SAFETY: UIKit work is performed by Swift on this same main-thread call.
     unsafe { gpui_ios_host_haptic_long_press() }
 }
 
-pub(crate) fn host_haptic_threshold() {
+pub fn haptic_threshold() {
     // SAFETY: UIKit work is performed by Swift on this same main-thread call.
     unsafe { gpui_ios_host_haptic_threshold() }
 }
 
-pub(crate) fn host_haptic_selection() {
+pub fn haptic_selection() {
     // SAFETY: UIKit work is performed by Swift on this same main-thread call.
     unsafe { gpui_ios_host_haptic_selection() }
 }
@@ -277,22 +280,19 @@ pub(crate) fn host_open_url(url: &str) {
     unsafe { gpui_ios_host_open_url(url.as_ptr(), url.len()) }
 }
 
-pub(crate) fn host_set_paste_input(owner: u64) {
+pub fn set_paste_input(owner: u64) {
     // SAFETY: UIKit only records this scalar identity.
     unsafe { gpui_ios_host_set_paste_input(owner) };
 }
 
-pub(crate) fn host_set_paste_control(control: Option<crate::PasteControl>) {
-    let control = control.unwrap_or(crate::PasteControl {
-        bounds: gpui::Bounds::default(),
-        foreground: gpui::Hsla::default(),
-        background: gpui::Hsla::default(),
-        corner_radius: gpui::px(0.),
-    });
-    let bounds = control.bounds;
-    let foreground = control.foreground.to_rgb();
-    let background = control.background.to_rgb();
-    // UIKit only updates a subview's geometry and style; it must not call back into GPUI during paint.
+pub fn set_paste_control(control: Option<PasteControl>) {
+    let PasteControl {
+        bounds,
+        foreground,
+        background,
+        corner_radius,
+    } = control.unwrap_or_default();
+    let (foreground, background) = (foreground.to_rgb(), background.to_rgb());
     unsafe {
         gpui_ios_host_set_paste_control(
             bounds.origin.x.into(),
@@ -307,7 +307,7 @@ pub(crate) fn host_set_paste_control(control: Option<crate::PasteControl>) {
             background.g.into(),
             background.b.into(),
             background.a.into(),
-            control.corner_radius.into(),
+            corner_radius.into(),
         )
     };
 }
@@ -343,6 +343,14 @@ fn utf8(bytes: *const u8, length: usize) -> Option<String> {
     std::str::from_utf8(bytes).ok().map(str::to_owned)
 }
 
+fn appearance(dark: u8) -> WindowAppearance {
+    if dark != 0 {
+        WindowAppearance::Dark
+    } else {
+        WindowAppearance::Light
+    }
+}
+
 fn dispatch_touches(touches: *const GpuiIosTouch, count: usize, phase: TouchPhase) {
     if count == 0 || touches.is_null() {
         return;
@@ -355,43 +363,73 @@ fn dispatch_touches(touches: *const GpuiIosTouch, count: usize, phase: TouchPhas
         window.dispatch_touches(touches.iter().map(|touch| {
             let position = point(px(touch.x as f32), px(touch.y as f32));
             window.set_mouse_position(position);
-            let predicted_position = (touch.has_prediction != 0)
-                .then(|| point(px(touch.predicted_x as f32), px(touch.predicted_y as f32)));
-            let force = (touch.has_force != 0).then(|| touch.force.clamp(0.0, 1.0));
             TouchEvent {
                 id: TouchId(touch.identifier),
                 phase,
                 position,
-                predicted_position,
-                force,
+                predicted_position: (touch.has_prediction != 0)
+                    .then(|| point(px(touch.predicted_x as f32), px(touch.predicted_y as f32))),
+                force: (touch.has_force != 0).then(|| touch.force.clamp(0.0, 1.0)),
             }
         }));
     });
 }
 
-fn modifiers(bits: u32) -> Modifiers {
-    Modifiers {
-        shift: bits & 1 != 0,
-        control: bits & 2 != 0,
-        alt: bits & 4 != 0,
-        platform: bits & 8 != 0,
-        function: bits & 16 != 0,
-    }
+fn resized(metrics: HostMetrics) {
+    with_window(|window| window.resize_from_host(metrics.width, metrics.height, metrics.scale));
+    super::with_platform(super::IosPlatform::notify_displays_changed);
 }
 
-/// Initializes the process-wide platform on the UIKit main thread.
+fn lifecycle(phase: AppLifecyclePhase, active: Option<bool>) {
+    if let Some(active) = active {
+        update_host(|host| host.metrics.active = active);
+        with_window(|window| window.update_active(active));
+    }
+    match phase {
+        AppLifecyclePhase::Background => with_window(|window| window.update_background(true)),
+        AppLifecyclePhase::Foreground => with_window(|window| window.update_background(false)),
+        _ => None,
+    };
+    super::with_platform(|platform| platform.notify_lifecycle(phase));
+}
+
+macro_rules! exports {
+    ($($name:ident($($arg:ident: $ty:ty),*) => $body:expr;)*) => {$(
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name($($arg: $ty),*) {
+            $body;
+        }
+    )*};
+}
+
+exports! {
+    gpui_ios_touches_began(touches: *const GpuiIosTouch, count: usize) =>
+        dispatch_touches(touches, count, TouchPhase::Started);
+    gpui_ios_touches_moved(touches: *const GpuiIosTouch, count: usize) =>
+        dispatch_touches(touches, count, TouchPhase::Moved);
+    gpui_ios_touches_ended(touches: *const GpuiIosTouch, count: usize) =>
+        dispatch_touches(touches, count, TouchPhase::Ended);
+    gpui_ios_touches_cancelled(touches: *const GpuiIosTouch, count: usize) =>
+        dispatch_touches(touches, count, TouchPhase::Cancelled);
+    gpui_ios_lifecycle_active() => lifecycle(AppLifecyclePhase::Active, Some(true));
+    gpui_ios_lifecycle_inactive() => lifecycle(AppLifecyclePhase::Inactive, Some(false));
+    gpui_ios_lifecycle_background() => lifecycle(AppLifecyclePhase::Background, Some(false));
+    gpui_ios_lifecycle_foreground() => lifecycle(AppLifecyclePhase::Foreground, None);
+    gpui_ios_memory_warning() => super::with_platform(super::IosPlatform::notify_memory_warning);
+    gpui_ios_delete_backward() => with_window(IosWindow::delete_backward);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_init() {
     super::assert_main_thread();
-    install_logger();
-    INITIALIZED.with(|initialized| {
-        if !initialized.replace(true) {
-            let _ = super::platform();
-        }
-    });
+    if log::set_logger(&IosLogger).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+    if !INITIALIZED.replace(true) {
+        let _ = super::platform();
+    }
 }
 
-/// Attaches the process-wide platform to the `UIView` that hosts its Metal layer.
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_attach_view(
     view: *mut c_void,
@@ -404,19 +442,11 @@ pub extern "C" fn gpui_ios_attach_view(
     let Some(view) = NonNull::new(view) else {
         return 0;
     };
-    HOST.with(|host| {
-        let mut host = host.borrow_mut();
+    update_host(|host| {
         host.view = Some(view);
-        host.metrics.width = width;
-        host.metrics.height = height;
-        host.metrics.scale = scale;
-        host.metrics.appearance = if dark != 0 {
-            WindowAppearance::Dark
-        } else {
-            WindowAppearance::Light
-        };
+        host.metrics.resize(width, height, scale);
+        host.metrics.appearance = appearance(dark);
     });
-
     with_window(|window| {
         if window.needs_surface_replacement(view) {
             window.replace_surface_from_host(view, width, height, scale);
@@ -428,163 +458,71 @@ pub extern "C" fn gpui_ios_attach_view(
     1
 }
 
-/// Removes the current non-owning UIView reference.
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_detach_view(view: *mut c_void) {
-    let view = NonNull::new(view);
-    let detached = HOST.with(|host| {
-        let mut host = host.borrow_mut();
-        if host.view == view {
-            host.view = None;
-            true
-        } else {
-            false
-        }
-    });
-    if detached && let Some(view) = view {
+    if let Some(view) = NonNull::new(view)
+        && HOST.with(|host| {
+            host.borrow_mut()
+                .view
+                .take_if(|current| *current == view)
+                .is_some()
+        })
+    {
         with_window(|window| window.detach_surface_from_host(view));
     }
 }
 
-/// Drives one GPUI frame from `CADisplayLink`.
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_request_frame() -> u8 {
-    let mut keep_running = false;
-    with_window(|window| keep_running = window.display_link_tick());
-    u8::from(keep_running)
+    u8::from(with_window(IosWindow::display_link_tick).unwrap_or(false))
 }
 
-/// Updates the attached screen's capability, independently of its current system clamp.
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_display_changed(refresh_rate: f64) {
-    let changed = HOST.with(|host| {
-        let mut host = host.borrow_mut();
-        let changed = host.metrics.refresh_rate != refresh_rate;
-        host.metrics.refresh_rate = refresh_rate;
-        changed
-    });
-    if changed {
+    let previous = HOST
+        .with(|host| std::mem::replace(&mut host.borrow_mut().metrics.refresh_rate, refresh_rate));
+    if previous != refresh_rate {
         with_window(IosWindow::display_changed);
         super::with_platform(super::IosPlatform::notify_displays_changed);
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_touches_began(touches: *const GpuiIosTouch, count: usize) {
-    dispatch_touches(touches, count, TouchPhase::Started);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_touches_moved(touches: *const GpuiIosTouch, count: usize) {
-    dispatch_touches(touches, count, TouchPhase::Moved);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_touches_ended(touches: *const GpuiIosTouch, count: usize) {
-    dispatch_touches(touches, count, TouchPhase::Ended);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_touches_cancelled(touches: *const GpuiIosTouch, count: usize) {
-    dispatch_touches(touches, count, TouchPhase::Cancelled);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_resize(width: f32, height: f32, scale: f32) {
-    HOST.with(|host| {
-        let mut host = host.borrow_mut();
-        host.metrics.width = width;
-        host.metrics.height = height;
-        host.metrics.scale = scale;
-    });
-    with_window(|window| window.resize_from_host(width, height, scale));
-    super::with_platform(super::IosPlatform::notify_displays_changed);
+    resized(update_host(|host| {
+        host.metrics.resize(width, height, scale)
+    }));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_scale_factor_changed(scale: f32) {
-    let metrics = HOST.with(|host| {
-        let mut host = host.borrow_mut();
-        host.metrics.scale = scale;
-        host.metrics
-    });
-    with_window(|window| window.resize_from_host(metrics.width, metrics.height, metrics.scale));
-    super::with_platform(super::IosPlatform::notify_displays_changed);
+    resized(update_host(|host| host.metrics.scale = scale));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_safe_area_changed(top: f32, right: f32, bottom: f32, left: f32) {
-    let insets = HOST.with(|host| {
-        let mut host = host.borrow_mut();
-        host.metrics.safe_top = top;
-        host.metrics.safe_right = right;
-        host.metrics.safe_bottom = bottom;
-        host.metrics.safe_left = left;
-        host.metrics.insets()
-    });
+    let insets = update_host(|host| {
+        let metrics = &mut host.metrics;
+        (metrics.safe_top, metrics.safe_right) = (top, right);
+        (metrics.safe_bottom, metrics.safe_left) = (bottom, left);
+    })
+    .insets();
     with_window(|window| window.update_insets(insets));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_keyboard_frame_changed(height: f32) {
-    let insets = HOST.with(|host| {
-        let mut host = host.borrow_mut();
-        host.metrics.keyboard_height = height;
-        host.metrics.insets()
-    });
+    let insets = update_host(|host| host.metrics.keyboard_height = height).insets();
     with_window(|window| window.update_insets(insets));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_appearance_changed(dark: u8) {
-    let appearance = if dark != 0 {
-        WindowAppearance::Dark
-    } else {
-        WindowAppearance::Light
-    };
-    HOST.with(|host| host.borrow_mut().metrics.appearance = appearance);
+    let appearance = appearance(dark);
+    update_host(|host| host.metrics.appearance = appearance);
     with_window(|window| window.update_appearance(appearance));
 }
 
-fn lifecycle(phase: AppLifecyclePhase, active: Option<bool>) {
-    if let Some(active) = active {
-        HOST.with(|host| host.borrow_mut().metrics.active = active);
-        with_window(|window| window.update_active(active));
-    }
-    match phase {
-        AppLifecyclePhase::Background => with_window(|window| window.update_background(true)),
-        AppLifecyclePhase::Foreground => with_window(|window| window.update_background(false)),
-        _ => {}
-    }
-    super::with_platform(|platform| platform.notify_lifecycle(phase));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_lifecycle_active() {
-    lifecycle(AppLifecyclePhase::Active, Some(true));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_lifecycle_inactive() {
-    lifecycle(AppLifecyclePhase::Inactive, Some(false));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_lifecycle_background() {
-    lifecycle(AppLifecyclePhase::Background, Some(false));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_lifecycle_foreground() {
-    lifecycle(AppLifecyclePhase::Foreground, None);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_memory_warning() {
-    super::with_platform(super::IosPlatform::notify_memory_warning);
-}
-
-/// Takes `ProcessInfo.ThermalState`'s raw value.
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_thermal_state_changed(state: u8) {
     let state = match state {
@@ -596,8 +534,6 @@ pub extern "C" fn gpui_ios_thermal_state_changed(state: u8) {
     super::with_platform(|platform| platform.update_thermal_state(state));
 }
 
-/// Takes `ProcessInfo.isLowPowerModeEnabled`. iOS tells Low Power Mode
-/// apart from nothing else, so any other state is unknown, as on macOS.
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_low_power_mode_changed(enabled: u8) {
     let mode = if enabled != 0 {
@@ -610,23 +546,16 @@ pub extern "C" fn gpui_ios_low_power_mode_changed(enabled: u8) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_text_range(kind: u32) -> TextRange {
-    let mut result = None;
-    with_window(|window| {
-        result = window
-            .with_input_handler(|handler| match kind {
-                0 => handler
-                    .selected_text_range(true)
-                    .map(|selection| selection.range),
-                1 => handler.marked_text_range(),
-                _ => handler.text_length_utf16().map(|length| 0..length),
-            })
-            .flatten();
-    });
-    result.into()
+    with_input(|handler| match kind {
+        0 => handler
+            .selected_text_range(true)
+            .map(|selection| selection.range),
+        1 => handler.marked_text_range(),
+        _ => handler.text_length_utf16().map(|length| 0..length),
+    })
+    .into()
 }
 
-/// The UTF-8 length of the text in `range`, copied into `bytes` when it fits.
-///
 /// # Safety
 ///
 /// `bytes` is null or addresses `capacity` writable bytes for the call.
@@ -636,16 +565,10 @@ pub unsafe extern "C" fn gpui_ios_read_text(
     bytes: *mut u8,
     capacity: usize,
 ) -> usize {
-    let Some(range) = range.range() else {
-        return NOT_FOUND;
-    };
-    let mut text = None;
-    with_window(|window| {
-        text = window
-            .with_input_handler(|handler| text_input::read_text(handler, range))
-            .flatten();
-    });
-    let Some(text) = text else {
+    let Some(text) = range
+        .range()
+        .and_then(|range| with_input(|handler| text_input::read_text(handler, range)))
+    else {
         return NOT_FOUND;
     };
     if !bytes.is_null() && capacity >= text.len() {
@@ -665,23 +588,21 @@ pub extern "C" fn gpui_ios_replace_text(
     marked: u8,
     selection: TextRange,
 ) {
-    if let Some(text) = utf8(bytes, length) {
-        with_window(|window| {
-            window.input_activity();
-            let replace = |handler: &mut gpui::PlatformInputHandler| {
-                if marked != 0 {
-                    handler.replace_and_mark_text_in_range(range.range(), &text, selection.range());
-                } else {
-                    handler.replace_text_in_range(range.range(), &text);
-                }
-            };
-            if marked != 0 {
-                window.with_input_handler(replace);
-            } else {
-                window.with_stored_input_handler(replace);
-            }
-        });
-    }
+    let Some(text) = utf8(bytes, length) else {
+        return;
+    };
+    with_window(|window| {
+        window.input_activity();
+        if marked != 0 {
+            window.with_input_handler(|handler| {
+                handler.replace_and_mark_text_in_range(range.range(), &text, selection.range())
+            });
+        } else {
+            window.with_stored_input_handler(|handler| {
+                handler.replace_text_in_range(range.range(), &text)
+            });
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -699,7 +620,7 @@ pub extern "C" fn gpui_ios_select_text(range: TextRange) {
 pub extern "C" fn gpui_ios_unmark_text() {
     with_window(|window| {
         window.input_activity();
-        window.with_stored_input_handler(gpui::PlatformInputHandler::unmark_text);
+        window.with_stored_input_handler(PlatformInputHandler::unmark_text);
     });
 }
 
@@ -714,36 +635,21 @@ pub struct TextRect {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_text_rect(range: TextRange) -> TextRect {
-    let mut rect = TextRect::default();
-    if let Some(range) = range.range() {
-        with_window(|window| {
-            if let Some(bounds) = window
-                .with_input_handler(|handler| handler.bounds_for_range(range))
-                .flatten()
-            {
-                rect = TextRect {
-                    x: f32::from(bounds.origin.x) as f64,
-                    y: f32::from(bounds.origin.y) as f64,
-                    width: f32::from(bounds.size.width) as f64,
-                    height: f32::from(bounds.size.height) as f64,
-                };
-            }
-        });
-    }
-    rect
+    range
+        .range()
+        .and_then(|range| with_input(|handler| handler.bounds_for_range(range)))
+        .map_or_else(TextRect::default, |bounds| TextRect {
+            x: bounds.origin.x.into(),
+            y: bounds.origin.y.into(),
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
+        })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_character_at_point(x: f64, y: f64) -> usize {
-    let mut index = None;
-    with_window(|window| {
-        index = window
-            .with_input_handler(|handler| {
-                handler.character_index_for_point(point(px(x as f32), px(y as f32)))
-            })
-            .flatten();
-    });
-    index.unwrap_or(NOT_FOUND)
+    with_input(|handler| handler.character_index_for_point(point(px(x as f32), px(y as f32))))
+        .unwrap_or(NOT_FOUND)
 }
 
 #[unsafe(no_mangle)]
@@ -751,25 +657,18 @@ pub extern "C" fn gpui_ios_move_caret_toward(x: f64, y: f64) {
     with_window(|window| {
         window.input_activity();
         window.with_input_handler(|handler| {
-            let Some(selection) = handler.selected_text_range(true) else {
-                return;
-            };
+            let selection = handler.selected_text_range(true)?;
             let head = if selection.reversed {
                 selection.range.start
             } else {
                 selection.range.end
             };
-            let target = point(px(x as f32), px(y as f32));
-            if let Some(offset) = text_input::caret_toward(handler, head, target) {
-                handler.set_selected_text_range(offset..offset);
-            }
+            let offset =
+                text_input::caret_toward(handler, head, point(px(x as f32), px(y as f32)))?;
+            handler.set_selected_text_range(offset..offset);
+            Some(())
         });
     });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn gpui_ios_delete_backward() {
-    with_window(IosWindow::delete_backward);
 }
 
 #[unsafe(no_mangle)]
@@ -788,34 +687,33 @@ pub extern "C" fn gpui_ios_key_event(
     let character = (character_length > 0)
         .then(|| utf8(character_bytes, character_length))
         .flatten();
-    let mut handled = false;
-    with_window(|window| {
-        handled = window.key_event(
-            key,
-            character,
-            modifiers(modifier_bits),
-            down != 0,
-            repeat != 0,
-        );
-    });
-    u8::from(handled)
+    let modifiers = Modifiers {
+        shift: modifier_bits & 1 != 0,
+        control: modifier_bits & 2 != 0,
+        alt: modifier_bits & 4 != 0,
+        platform: modifier_bits & 8 != 0,
+        function: modifier_bits & 16 != 0,
+    };
+    u8::from(
+        with_window(|window| window.key_event(key, character, modifiers, down != 0, repeat != 0))
+            .unwrap_or(false),
+    )
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_open_url_received(bytes: *const u8, length: usize) {
-    let Some(url) = utf8(bytes, length) else {
-        return;
-    };
-    super::with_platform(|platform| platform.notify_open_urls(vec![url]));
+    if let Some(url) = utf8(bytes, length) {
+        super::with_platform(|platform| platform.notify_open_urls(vec![url]));
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_paste_text(bytes: *const u8, length: usize) {
-    if let Some(text) = utf8(bytes, length) {
-        with_window(|window| {
-            window.input_activity();
-            window
-                .with_input_handler(|handler| handler.paste(gpui::ClipboardItem::new_string(text)));
-        });
-    }
+    let Some(text) = utf8(bytes, length) else {
+        return;
+    };
+    with_window(|window| {
+        window.input_activity();
+        window.with_input_handler(|handler| handler.paste(gpui::ClipboardItem::new_string(text)));
+    });
 }

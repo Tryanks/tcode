@@ -1,5 +1,3 @@
-//! UIScreen information supplied by the Swift host.
-
 use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, px, size};
 use uuid::Uuid;
 

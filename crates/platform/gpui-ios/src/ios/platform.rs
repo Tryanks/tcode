@@ -1,6 +1,4 @@
-//! `gpui::Platform` implementation for an externally-driven UIKit app.
-
-use super::{IosDispatcher, IosDisplay, IosTextSystem, IosWindow};
+use super::{IosDispatcher, IosDisplay, IosTextSystem, IosWindow, Slot, fire};
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
 use gpui::{
@@ -24,20 +22,32 @@ pub(crate) struct IosPlatform {
     text_system: Arc<dyn PlatformTextSystem>,
     thermal_state: Cell<ThermalState>,
     power_mode: Cell<PowerMode>,
-    state: RefCell<IosPlatformState>,
+    state: IosPlatformState,
 }
 
 #[derive(Default)]
 struct IosPlatformState {
-    active_window: Option<AnyWindowHandle>,
-    native_paste: Option<ClipboardItem>,
-    open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
-    on_quit: Option<Box<dyn FnMut() -> bool>>,
-    on_displays_changed: Option<Box<dyn FnMut()>>,
-    on_lifecycle: Option<Box<dyn FnMut(AppLifecyclePhase)>>,
-    on_memory_warning: Option<Box<dyn FnMut()>>,
-    on_thermal_state_change: Option<Box<dyn FnMut()>>,
-    on_power_mode_change: Option<Box<dyn FnMut()>>,
+    active_window: Cell<Option<AnyWindowHandle>>,
+    native_paste: RefCell<Option<ClipboardItem>>,
+    open_urls: Slot<dyn FnMut(Vec<String>)>,
+    on_quit: Slot<dyn FnMut() -> bool>,
+    on_displays_changed: Slot<dyn FnMut()>,
+    on_lifecycle: Slot<dyn FnMut(AppLifecyclePhase)>,
+    on_memory_warning: Slot<dyn FnMut()>,
+    on_thermal_state_change: Slot<dyn FnMut()>,
+    on_power_mode_change: Slot<dyn FnMut()>,
+}
+
+fn none_picked<T>() -> oneshot::Receiver<Result<Option<T>>> {
+    let (sender, receiver) = oneshot::channel();
+    let _ = sender.send(Ok(None));
+    receiver
+}
+
+fn no_credentials<T>() -> Task<Result<T>> {
+    Task::ready(Err(anyhow!(
+        "credential storage is not implemented by the GPUI iOS shell"
+    )))
 }
 
 impl IosPlatform {
@@ -49,80 +59,42 @@ impl IosPlatform {
             text_system: Arc::new(IosTextSystem::new()),
             thermal_state: Cell::new(ThermalState::Nominal),
             power_mode: Cell::new(PowerMode::Unknown),
-            state: RefCell::new(IosPlatformState::default()),
+            state: IosPlatformState::default(),
         }
     }
 
     pub(crate) fn with_native_paste(&self, item: ClipboardItem, paste: impl FnOnce()) {
-        let previous = self.state.borrow_mut().native_paste.replace(item);
+        let previous = self.state.native_paste.replace(Some(item));
         paste();
-        self.state.borrow_mut().native_paste = previous;
+        *self.state.native_paste.borrow_mut() = previous;
     }
 
     pub(crate) fn notify_lifecycle(&self, phase: AppLifecyclePhase) {
-        let mut callback = self.state.borrow_mut().on_lifecycle.take();
-        if let Some(callback) = callback.as_mut() {
-            callback(phase);
-        }
-        if self.state.borrow().on_lifecycle.is_none() {
-            self.state.borrow_mut().on_lifecycle = callback;
-        }
+        fire(&self.state.on_lifecycle, |callback| callback(phase));
     }
 
     pub(crate) fn notify_displays_changed(&self) {
-        let mut callback = self.state.borrow_mut().on_displays_changed.take();
-        if let Some(callback) = callback.as_mut() {
-            callback();
-        }
-        if self.state.borrow().on_displays_changed.is_none() {
-            self.state.borrow_mut().on_displays_changed = callback;
-        }
+        fire(&self.state.on_displays_changed, |callback| callback());
     }
 
     pub(crate) fn notify_memory_warning(&self) {
-        let mut callback = self.state.borrow_mut().on_memory_warning.take();
-        if let Some(callback) = callback.as_mut() {
-            callback();
-        }
-        if self.state.borrow().on_memory_warning.is_none() {
-            self.state.borrow_mut().on_memory_warning = callback;
-        }
+        fire(&self.state.on_memory_warning, |callback| callback());
     }
 
     pub(crate) fn update_thermal_state(&self, thermal_state: ThermalState) {
-        if self.thermal_state.replace(thermal_state) == thermal_state {
-            return;
-        }
-        let mut callback = self.state.borrow_mut().on_thermal_state_change.take();
-        if let Some(callback) = callback.as_mut() {
-            callback();
-        }
-        if self.state.borrow().on_thermal_state_change.is_none() {
-            self.state.borrow_mut().on_thermal_state_change = callback;
+        if self.thermal_state.replace(thermal_state) != thermal_state {
+            fire(&self.state.on_thermal_state_change, |callback| callback());
         }
     }
 
     pub(crate) fn update_power_mode(&self, power_mode: PowerMode) {
-        if self.power_mode.replace(power_mode) == power_mode {
-            return;
-        }
-        let mut callback = self.state.borrow_mut().on_power_mode_change.take();
-        if let Some(callback) = callback.as_mut() {
-            callback();
-        }
-        if self.state.borrow().on_power_mode_change.is_none() {
-            self.state.borrow_mut().on_power_mode_change = callback;
+        if self.power_mode.replace(power_mode) != power_mode {
+            fire(&self.state.on_power_mode_change, |callback| callback());
         }
     }
 
     pub(crate) fn notify_open_urls(&self, urls: Vec<String>) {
-        let mut callback = self.state.borrow_mut().open_urls.take();
-        if let Some(callback) = callback.as_mut() {
-            callback(urls);
-        }
-        if self.state.borrow().open_urls.is_none() {
-            self.state.borrow_mut().open_urls = callback;
-        }
+        fire(&self.state.open_urls, |callback| callback(urls));
     }
 }
 
@@ -164,13 +136,7 @@ impl Platform for IosPlatform {
     }
 
     fn quit(&self) {
-        let mut callback = self.state.borrow_mut().on_quit.take();
-        if let Some(callback) = callback.as_mut() {
-            let _ = callback();
-        }
-        if self.state.borrow().on_quit.is_none() {
-            self.state.borrow_mut().on_quit = callback;
-        }
+        fire(&self.state.on_quit, |callback| callback());
     }
 
     fn restart(&self, _binary_path: Option<PathBuf>, _arguments: Vec<OsString>) {
@@ -190,7 +156,7 @@ impl Platform for IosPlatform {
     }
 
     fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
-        self.state.borrow_mut().on_displays_changed = Some(callback);
+        *self.state.on_displays_changed.borrow_mut() = Some(callback);
     }
 
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
@@ -198,7 +164,7 @@ impl Platform for IosPlatform {
     }
 
     fn active_window(&self) -> Option<AnyWindowHandle> {
-        self.state.borrow().active_window
+        self.state.active_window.get()
     }
 
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
@@ -212,8 +178,8 @@ impl Platform for IosPlatform {
     ) -> Result<Box<dyn PlatformWindow>> {
         super::assert_main_thread();
         let window = Box::new(IosWindow::new(handle, params)?);
-        window.register();
-        self.state.borrow_mut().active_window = Some(handle);
+        super::ffi::register_window(&window);
+        self.state.active_window.set(Some(handle));
         Ok(window)
     }
 
@@ -226,7 +192,7 @@ impl Platform for IosPlatform {
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
-        self.state.borrow_mut().open_urls = Some(callback);
+        *self.state.open_urls.borrow_mut() = Some(callback);
     }
 
     fn register_url_scheme(&self, _url: &str) -> Task<Result<()>> {
@@ -237,9 +203,7 @@ impl Platform for IosPlatform {
         &self,
         _options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
-        let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Ok(None));
-        receiver
+        none_picked()
     }
 
     fn prompt_for_new_path(
@@ -247,9 +211,7 @@ impl Platform for IosPlatform {
         _directory: &Path,
         _suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
-        let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Ok(None));
-        receiver
+        none_picked()
     }
 
     fn can_select_mixed_files_and_dirs(&self) -> bool {
@@ -261,23 +223,21 @@ impl Platform for IosPlatform {
     fn open_with_system(&self, _path: &Path) {}
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
-        self.state.borrow_mut().on_quit = Some(callback);
+        *self.state.on_quit.borrow_mut() = Some(callback);
     }
 
     fn on_reopen(&self, _callback: Box<dyn FnMut()>) {}
 
-    // UIKit exposes no system sleep notifications; `on_app_lifecycle` is the
-    // closest signal.
     fn on_system_sleep(&self, _callback: Box<dyn FnMut()>) {}
 
     fn on_system_wake(&self, _callback: Box<dyn FnMut()>) {}
 
     fn on_app_lifecycle(&self, callback: Box<dyn FnMut(AppLifecyclePhase)>) {
-        self.state.borrow_mut().on_lifecycle = Some(callback);
+        *self.state.on_lifecycle.borrow_mut() = Some(callback);
     }
 
     fn on_memory_warning(&self, callback: Box<dyn FnMut()>) {
-        self.state.borrow_mut().on_memory_warning = Some(callback);
+        *self.state.on_memory_warning.borrow_mut() = Some(callback);
     }
 
     fn set_menus(&self, _menus: Vec<Menu>, _keymap: &Keymap) {}
@@ -295,7 +255,7 @@ impl Platform for IosPlatform {
     }
 
     fn on_thermal_state_change(&self, callback: Box<dyn FnMut()>) {
-        self.state.borrow_mut().on_thermal_state_change = Some(callback);
+        *self.state.on_thermal_state_change.borrow_mut() = Some(callback);
     }
 
     fn power_mode(&self) -> PowerMode {
@@ -303,7 +263,7 @@ impl Platform for IosPlatform {
     }
 
     fn on_power_mode_change(&self, callback: Box<dyn FnMut()>) {
-        self.state.borrow_mut().on_power_mode_change = Some(callback);
+        *self.state.on_power_mode_change.borrow_mut() = Some(callback);
     }
 
     fn prevent_idle_sleep(&self, _reason: &str) -> Task<Result<ActivityGuard>> {
@@ -335,8 +295,8 @@ impl Platform for IosPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.state
-            .borrow()
             .native_paste
+            .borrow()
             .clone()
             .or_else(|| super::ffi::host_read_clipboard().map(ClipboardItem::new_string))
     }
@@ -348,21 +308,15 @@ impl Platform for IosPlatform {
     }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
-        Task::ready(Err(anyhow!(
-            "credential storage is not implemented by the GPUI iOS shell"
-        )))
+        no_credentials()
     }
 
     fn read_credentials(&self, _url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
-        Task::ready(Err(anyhow!(
-            "credential storage is not implemented by the GPUI iOS shell"
-        )))
+        no_credentials()
     }
 
     fn delete_credentials(&self, _url: &str) -> Task<Result<()>> {
-        Task::ready(Err(anyhow!(
-            "credential storage is not implemented by the GPUI iOS shell"
-        )))
+        no_credentials()
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {

@@ -1,4 +1,3 @@
-//! Translates physical presses and plain UIKit deletion callbacks into GPUI keys.
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, PlatformInput};
 use std::cell::Cell;
 
@@ -14,7 +13,6 @@ impl Keyboard {
 
     pub(crate) fn delete_backward(&self) -> [PlatformInput; 2] {
         let keystroke = Keystroke {
-            // UIKeyInput has no modifiers; modified physical presses use key_event.
             modifiers: Modifiers::default(),
             key: "backspace".to_owned(),
             key_char: None,
@@ -62,8 +60,16 @@ impl Keyboard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{EntityInputHandler as _, TestAppContext};
+    use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext};
     use gpui_base::input::TextareaState;
+
+    fn simulate(cx: &mut VisualTestContext, input: PlatformInput) {
+        match input {
+            PlatformInput::KeyDown(event) => cx.simulate_event(event),
+            PlatformInput::KeyUp(event) => cx.simulate_event(event),
+            _ => unreachable!(),
+        }
+    }
 
     #[gpui::test]
     fn software_delete_after_a_modified_physical_press_removes_one_character(
@@ -91,11 +97,7 @@ mod tests {
             }
             assert_eq!(keyboard.modifiers(), modifiers);
             for event in keyboard.delete_backward() {
-                match event {
-                    PlatformInput::KeyDown(event) => cx.simulate_event(event),
-                    PlatformInput::KeyUp(event) => cx.simulate_event(event),
-                    _ => unreachable!(),
-                }
+                simulate(cx, event);
             }
             assert_eq!(
                 input.read_with(cx, |input, _| input.value()),
@@ -134,17 +136,14 @@ mod tests {
         });
         let keyboard = Keyboard::default();
         for down in [true, false] {
-            match keyboard.key_event(
+            let input = keyboard.key_event(
                 "enter".into(),
                 Some("\n".into()),
                 Modifiers::default(),
                 down,
                 false,
-            ) {
-                PlatformInput::KeyDown(event) => cx.simulate_event(event),
-                PlatformInput::KeyUp(event) => cx.simulate_event(event),
-                _ => unreachable!(),
-            }
+            );
+            simulate(cx, input);
         }
         assert_eq!(&*submissions.borrow(), &["hello"]);
         assert_eq!(input.read_with(cx, |input, _| input.value()), "hello");
