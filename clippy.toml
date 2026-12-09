@@ -5,6 +5,9 @@
 # `process::unblock`. Computer use acts on its target application, never on
 # the user's own pointer or keyboard focus, so global input is refused too.
 # Each approved site carries an explicit allow.
+# The `windows` entries name the release computer-use-mcp binds, the one that
+# compiles these functions; a crate that sees only a newer `windows` cannot
+# reach them, hence `allow-invalid`.
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "use services::process::command or agent's process::command so Windows never flashes a console" },
     { path = "smol::process::Command::new", reason = "use services::process::async_command or agent's process::async_command so Windows never flashes a console" },
@@ -17,10 +20,10 @@ disallowed-methods = [
     { path = "core_graphics::event::CGEvent::post", reason = "a global tap moves the user's pointer and types into whatever has focus; post to the target with CGEvent::post_to_pid" },
     { path = "core_graphics::display::CGDisplay::warp_mouse_cursor_position", reason = "moves the user's pointer; computer use shows its own agent cursor" },
     { path = "core_graphics::display::CGDisplay::move_cursor_to_point", reason = "moves the user's pointer; computer use shows its own agent cursor" },
-    { path = "windows::Win32::UI::WindowsAndMessaging::SetCursorPos", reason = "moves the user's pointer; computer use posts window messages to its target and shows its own agent cursor" },
-    { path = "windows::Win32::UI::Input::KeyboardAndMouse::SendInput", reason = "global input moves the user's pointer and types into whatever has focus; post window messages to the target" },
-    { path = "windows::Win32::UI::Input::KeyboardAndMouse::mouse_event", reason = "global input moves the user's pointer; post window messages to the target" },
-    { path = "windows::Win32::UI::Input::KeyboardAndMouse::keybd_event", reason = "global input types into whatever has focus; post window messages to the target" },
+    { path = "windows::Win32::UI::WindowsAndMessaging::SetCursorPos", reason = "moves the user's pointer; computer use posts window messages to its target and shows its own agent cursor", allow-invalid = true },
+    { path = "windows::Win32::UI::Input::KeyboardAndMouse::SendInput", reason = "global input moves the user's pointer and types into whatever has focus; post window messages to the target", allow-invalid = true },
+    { path = "windows::Win32::UI::Input::KeyboardAndMouse::mouse_event", reason = "global input moves the user's pointer; post window messages to the target", allow-invalid = true },
+    { path = "windows::Win32::UI::Input::KeyboardAndMouse::keybd_event", reason = "global input types into whatever has focus; post window messages to the target", allow-invalid = true },
     { path = "uiautomation::UIElement::click", reason = "moves the user's pointer through SendInput; post window messages to the target" },
     { path = "uiautomation::UIElement::hold_click", reason = "moves the user's pointer through SendInput; post window messages to the target" },
     { path = "uiautomation::UIElement::double_click", reason = "moves the user's pointer through SendInput; post window messages to the target" },
