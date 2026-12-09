@@ -37,11 +37,8 @@ impl Ripple {
             Self::Click => (0.45, 1.7, 0.9, 0.5, 2.0),
             Self::Trail => (0.35, 0.95, 0.55, 0.38, 1.25),
         };
-        if reduced {
-            (to, to, opacity, duration, line_width)
-        } else {
-            (from, to, opacity, duration, line_width)
-        }
+        let from = if reduced { to } else { from };
+        (from, to, opacity, duration, line_width)
     }
 }
 
@@ -104,15 +101,16 @@ impl CursorUi {
             return None;
         }
         let root = send_id(view, c"layer")?;
-        let accent = send_id(class(c"NSColor")?, c"controlAccentColor")?;
-        let white = send_id(class(c"NSColor")?, c"whiteColor")?;
-        let black = send_id(class(c"NSColor")?, c"blackColor")?;
+        let color = |name| send_id(class(c"NSColor")?, name);
+        let accent = color(c"controlAccentColor")?;
+        let white = color(c"whiteColor")?;
+        let black = color(c"blackColor")?;
         let disc = rect(0.0, 0.0, POINTER_RADIUS * 2.0, POINTER_RADIUS * 2.0);
 
-        let feedback = send_id(class(c"CALayer")?, c"layer")?;
-        let pointer = send_id(class(c"CALayer")?, c"layer")?;
-        let glow = send_id(class(c"CAShapeLayer")?, c"layer")?;
-        let body = send_id(class(c"CAShapeLayer")?, c"layer")?;
+        let feedback = layer(c"CALayer")?;
+        let pointer = layer(c"CALayer")?;
+        let glow = layer(c"CAShapeLayer")?;
+        let body = layer(c"CAShapeLayer")?;
         let configured = send_void_f32(feedback, c"setOpacity:", 0.0)
             && send_void_rect(pointer, c"setBounds:", disc)
             && send_void_rect(glow, c"setFrame:", disc)
@@ -236,10 +234,7 @@ impl CursorUi {
         let Some(display) = display_frame_for_ax_point(point) else {
             return;
         };
-        if self
-            .panel
-            .is_none_or(|panel| !same_frame(panel, display.appkit))
-        {
+        if self.panel != Some(display.appkit) {
             let frame = display.appkit;
             let _ = send_void_rect_bool(
                 self.window,
@@ -257,12 +252,7 @@ impl CursorUi {
     }
 
     fn layer_point(&self, point: Point) -> CGPoint {
-        let panel = self.panel.unwrap_or(Frame {
-            x: 0.0,
-            y: 0.0,
-            w: 0.0,
-            h: 0.0,
-        });
+        let panel = self.panel.unwrap_or_default();
         let (x, y) = display_frame_for_ax_point(point)
             .map(|display| ax_screen_to_appkit(point, display))
             .unwrap_or(point);
@@ -334,7 +324,7 @@ impl CursorUi {
 }
 
 fn new_ripple(accent: Id) -> Option<Id> {
-    let layer = send_id(class(c"CAShapeLayer")?, c"layer")?;
+    let layer = layer(c"CAShapeLayer")?;
     let size = RIPPLE_RADIUS * 2.0;
     let configured = send_void_rect(layer, c"setBounds:", rect(0.0, 0.0, size, size))
         && send_void_id(
@@ -346,6 +336,10 @@ fn new_ripple(accent: Id) -> Option<Id> {
         && send_void_id(layer, c"setStrokeColor:", cg(accent, 0.9)?)
         && send_void_f32(layer, c"setOpacity:", 0.0);
     configured.then_some(layer)
+}
+
+fn layer(class_name: &CStr) -> Option<Id> {
+    send_id(class(class_name)?, c"layer")
 }
 
 fn animate(layer: Id, key_path: &CStr, from: f64, to: f64, duration: f64, autoreverses: bool) {
@@ -414,10 +408,6 @@ fn seed() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos() as u64)
-}
-
-fn same_frame(a: Frame, b: Frame) -> bool {
-    a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {

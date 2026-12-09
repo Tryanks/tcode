@@ -19,39 +19,25 @@ mod tests {
 
     #[test]
     fn flips_ax_geometry_on_the_containing_display() {
-        let display = DisplayGeometry {
-            ax: Frame {
-                x: 0.0,
-                y: 0.0,
-                w: 1_440.0,
-                h: 900.0,
-            },
-            appkit: Frame {
-                x: 0.0,
-                y: 0.0,
-                w: 1_440.0,
-                h: 900.0,
-            },
-        };
-
-        assert_eq!(ax_screen_to_appkit((100.0, 250.0), display), (100.0, 650.0));
-        let offset_display = DisplayGeometry {
-            ax: Frame {
-                x: 1_440.0,
-                y: 100.0,
-                w: 1_920.0,
-                h: 1_080.0,
-            },
-            appkit: Frame {
-                x: 1_440.0,
-                y: -280.0,
-                w: 1_920.0,
-                h: 1_080.0,
-            },
-        };
-        assert_eq!(
-            ax_screen_to_appkit((1_500.0, 200.0), offset_display),
-            (1_500.0, 700.0)
-        );
+        let frame = |x, y, w, h| Frame { x, y, w, h };
+        for (ax, appkit, point, expected) in [
+            (
+                frame(0.0, 0.0, 1_440.0, 900.0),
+                frame(0.0, 0.0, 1_440.0, 900.0),
+                (100.0, 250.0),
+                (100.0, 650.0),
+            ),
+            (
+                frame(1_440.0, 100.0, 1_920.0, 1_080.0),
+                frame(1_440.0, -280.0, 1_920.0, 1_080.0),
+                (1_500.0, 200.0),
+                (1_500.0, 700.0),
+            ),
+        ] {
+            assert_eq!(
+                ax_screen_to_appkit(point, DisplayGeometry { ax, appkit }),
+                expected
+            );
+        }
     }
 }

@@ -5,13 +5,16 @@ mod input;
 mod overlay;
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 
-use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex};
-use core_foundation::base::{CFGetTypeID, CFTypeRef, TCFType};
-use core_foundation::dictionary::{CFDictionaryGetTypeID, CFDictionaryGetValue, CFDictionaryRef};
+use core_foundation::ConcreteCFType;
+use core_foundation::array::CFArray;
+use core_foundation::base::{CFGetTypeID, CFType, CFTypeRef, TCFType};
+use core_foundation::dictionary::{
+    CFDictionary, CFDictionaryGetTypeID, CFDictionaryGetValue, CFDictionaryRef,
+};
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
+use core_graphics::geometry::CGRect;
 use core_graphics::window::{
     kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
     kCGWindowListOptionIncludingWindow, kCGWindowListOptionOnScreenOnly, kCGWindowName,
@@ -19,10 +22,10 @@ use core_graphics::window::{
 };
 
 use super::{
-    ActionKind, ActionRequest, ActionResult, BackendError, BackendErrorCode, Delivery,
+    ActionKind, ActionRequest, ActionResult, BackendError, BackendErrorCode, Delivery, MouseButton,
     ObserveRequest, RootFilters, RootInfo, RootObservation, matches_root_filters,
 };
-use crate::outline::{UiNode, is_text_sparse};
+use crate::outline::{Frame, UiNode, is_text_sparse};
 
 use self::background::{BackgroundActivation, BackgroundDispatcher};
 
@@ -35,36 +38,27 @@ pub fn list_roots(filters: &RootFilters) -> Result<Vec<RootInfo>, BackendError> 
                 "CGWindowListCopyWindowInfo returned no window list",
             )
         })?;
-    let array_ref = array.as_concrete_TypeRef();
-    let count = unsafe { CFArrayGetCount(array_ref) }.max(0) as usize;
     let mut roots = Vec::new();
     let mut identifiers = HashMap::<u32, String>::new();
-    for index in 0..count {
-        let dictionary =
-            unsafe { CFArrayGetValueAtIndex(array_ref, index as isize) } as CFDictionaryRef;
-        if dictionary.is_null()
-            || unsafe { CFGetTypeID(dictionary.cast()) } != unsafe { CFDictionaryGetTypeID() }
-        {
+    for dictionary in window_dictionaries(&array) {
+        if dictionary_i64(dictionary, unsafe { kCGWindowLayer }).unwrap_or(-1) != 0 {
             continue;
         }
-        let layer = dictionary_i64(dictionary, unsafe { kCGWindowLayer }).unwrap_or(-1);
-        if layer != 0 {
-            continue;
-        }
-        let pid = dictionary_i64(dictionary, unsafe { kCGWindowOwnerPID })
-            .and_then(|pid| u32::try_from(pid).ok())
-            .unwrap_or_default();
-        let window_id = dictionary_i64(dictionary, unsafe { kCGWindowNumber })
-            .and_then(|id| u32::try_from(id).ok())
-            .unwrap_or_default();
+        let id = |key| {
+            dictionary_i64(dictionary, key)
+                .and_then(|id| u32::try_from(id).ok())
+                .unwrap_or_default()
+        };
+        let pid = id(unsafe { kCGWindowOwnerPID });
+        let window_id = id(unsafe { kCGWindowNumber });
         if pid == 0 || window_id == 0 || pid == std::process::id() {
             continue;
         }
         let app_name =
             dictionary_string(dictionary, unsafe { kCGWindowOwnerName }).unwrap_or_default();
         let title = dictionary_string(dictionary, unsafe { kCGWindowName }).unwrap_or_default();
-        let frame = dictionary_value(dictionary, unsafe { kCGWindowBounds })
-            .and_then(|value| window_bounds(value.cast()))
+        let frame = dictionary_get::<CFDictionary>(dictionary, unsafe { kCGWindowBounds })
+            .and_then(|bounds| window_bounds(&bounds))
             .unwrap_or_default();
         if !frame.has_area() {
             continue;
@@ -146,6 +140,15 @@ pub(crate) fn perform_action_with_feedback(
             })
         }
         ActionKind::Click => {
+            let click = |x: f64, y: f64, worked: &str, failed: &str| {
+                delivered(
+                    background(root, |dispatcher| {
+                        dispatcher.click(x, y, request.button, request.click_count)
+                    }),
+                    worked,
+                    failed,
+                )
+            };
             if request.target_path.is_some() && request.target_actions.iter().any(|a| a == "press")
             {
                 let target = target(root, request)?;
@@ -156,192 +159,121 @@ pub(crate) fn perform_action_with_feedback(
                     ));
                 }
                 let (x, y) = target.frame().center();
-                return Ok(
-                    match background(root, |dispatcher| {
-                        dispatcher.click(x, y, request.button, request.click_count)
-                    }) {
-                        Ok(()) => ActionResult::unknown(
-                            "AXPress was rejected; click events were posted directly to the target pid",
-                            Delivery::BackgroundPid,
-                        ),
-                        Err(error) => ActionResult::didnt(
-                            format!(
-                                "AXPress was rejected; background click delivery failed: {error}"
-                            ),
-                            Delivery::None,
-                        ),
-                    },
-                );
+                return Ok(click(
+                    x,
+                    y,
+                    "AXPress was rejected; click events were posted directly to the target pid",
+                    "AXPress was rejected; background click delivery failed",
+                ));
             }
             let (x, y) = action_point(root, request)?;
-            Ok(
-                match background(root, |dispatcher| {
-                    dispatcher.click(x, y, request.button, request.click_count)
-                }) {
-                    Ok(()) => ActionResult::unknown(
-                        "click events were posted directly to the target pid",
-                        Delivery::BackgroundPid,
-                    ),
-                    Err(error) => ActionResult::didnt(
-                        format!("background click delivery failed: {error}"),
-                        Delivery::None,
-                    ),
-                },
-            )
+            Ok(click(
+                x,
+                y,
+                "click events were posted directly to the target pid",
+                "background click delivery failed",
+            ))
         }
         ActionKind::SetText => {
-            let text = request.text.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "set_text requires text")
-            })?;
+            let text = request
+                .text
+                .as_deref()
+                .ok_or_else(|| invalid("set_text requires text"))?;
             let target = target(root, request)?;
-            match target.set_text(text) {
-                Ok(()) => Ok(ActionResult::worked("AXValue was set", Delivery::Ax)),
-                Err(ax_error) => {
-                    let click_point = if target.focus().is_err() {
-                        let frame = target.frame();
-                        if !frame.has_area() {
-                            return Ok(ActionResult::didnt(
-                                format!(
-                                    "{ax_error}; the target also rejected focus and has no clickable frame"
-                                ),
-                                Delivery::None,
-                            ));
-                        }
-                        Some(frame.center())
-                    } else {
-                        None
-                    };
-                    let attempt = background(root, |dispatcher| {
-                        if let Some((x, y)) = click_point {
-                            dispatcher.click(x, y, super::MouseButton::Left, 1)?;
-                        }
-                        dispatcher.keypress(&["cmd+a".into()])?;
-                        dispatcher.type_text(text)
-                    });
-                    Ok(keyboard_result(
-                        attempt,
-                        &format!("{ax_error}; keyboard replacement events"),
-                    ))
-                }
-            }
+            let Err(ax_error) = target.set_text(text) else {
+                return Ok(ActionResult::worked("AXValue was set", Delivery::Ax));
+            };
+            let Some(click_point) = focus_or_click_point(&target) else {
+                return Ok(ActionResult::didnt(
+                    format!(
+                        "{ax_error}; the target also rejected focus and has no clickable frame"
+                    ),
+                    Delivery::None,
+                ));
+            };
+            Ok(keyboard(
+                root,
+                click_point,
+                &format!("{ax_error}; keyboard replacement events"),
+                |dispatcher| {
+                    dispatcher.keypress(&["cmd+a".into()])?;
+                    dispatcher.type_text(text)
+                },
+            ))
         }
         ActionKind::TypeText => {
-            let text = request.text.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "type_text requires text")
-            })?;
-            let click_point = if request.target_path.is_some() {
-                let target = target(root, request)?;
-                if target.focus().is_err() {
-                    let frame = target.frame();
-                    if !frame.has_area() {
-                        return Ok(ActionResult::didnt(
-                            "target rejected focus and has no clickable frame",
-                            Delivery::None,
-                        ));
-                    }
-                    Some(frame.center())
-                } else {
-                    None
-                }
-            } else {
-                None
+            let text = request
+                .text
+                .as_deref()
+                .ok_or_else(|| invalid("type_text requires text"))?;
+            let Some(click_point) = targeted_click_point(root, request)? else {
+                return Ok(ActionResult::didnt(
+                    "target rejected focus and has no clickable frame",
+                    Delivery::None,
+                ));
             };
-            let attempt = background(root, |dispatcher| {
-                if let Some((x, y)) = click_point {
-                    dispatcher.click(x, y, super::MouseButton::Left, 1)?;
-                }
-                dispatcher.type_text(text)
-            });
-            Ok(keyboard_result(attempt, "Unicode keyboard events"))
+            Ok(keyboard(
+                root,
+                click_point,
+                "Unicode keyboard events",
+                |dispatcher| dispatcher.type_text(text),
+            ))
         }
         ActionKind::Keypress => {
-            let keys = request.keys.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "keypress requires keys")
-            })?;
-            let click_point = if request.target_path.is_some() {
-                let target = target(root, request)?;
-                if target.focus().is_err() {
-                    let frame = target.frame();
-                    if !frame.has_area() {
-                        return Ok(ActionResult::didnt(
-                            "keypress target rejected focus and has no clickable frame",
-                            Delivery::None,
-                        ));
-                    }
-                    Some(frame.center())
-                } else {
-                    None
-                }
-            } else {
-                None
+            let keys = request
+                .keys
+                .as_deref()
+                .ok_or_else(|| invalid("keypress requires keys"))?;
+            let Some(click_point) = targeted_click_point(root, request)? else {
+                return Ok(ActionResult::didnt(
+                    "keypress target rejected focus and has no clickable frame",
+                    Delivery::None,
+                ));
             };
-            let attempt = background(root, |dispatcher| {
-                if let Some((x, y)) = click_point {
-                    dispatcher.click(x, y, super::MouseButton::Left, 1)?;
-                }
-                dispatcher.keypress(keys)
-            });
-            Ok(keyboard_result(attempt, "keyboard events"))
+            Ok(keyboard(
+                root,
+                click_point,
+                "keyboard events",
+                |dispatcher| dispatcher.keypress(keys),
+            ))
         }
         ActionKind::Scroll => {
-            let action_point =
-                if request.target_path.is_some() || (request.x.is_some() && request.y.is_some()) {
-                    Some(action_point(root, request)?)
-                } else {
-                    None
-                };
-            Ok(
-                match background(root, |dispatcher| {
-                    if let Some((x, y)) = action_point {
+            let point = (request.target_path.is_some()
+                || (request.x.is_some() && request.y.is_some()))
+            .then(|| action_point(root, request))
+            .transpose()?;
+            Ok(delivered(
+                background(root, |dispatcher| {
+                    if let Some((x, y)) = point {
                         dispatcher.move_mouse(x, y)?;
                     }
                     dispatcher.scroll(
                         request.scroll_x.unwrap_or(0.0),
                         request.scroll_y.unwrap_or(0.0),
                     )
-                }) {
-                    Ok(()) => ActionResult::unknown(
-                        "scroll-wheel events were posted directly to the target pid",
-                        Delivery::BackgroundPid,
-                    ),
-                    Err(error) => ActionResult::didnt(
-                        format!("background scroll delivery failed: {error}"),
-                        Delivery::None,
-                    ),
-                },
-            )
+                }),
+                "scroll-wheel events were posted directly to the target pid",
+                "background scroll delivery failed",
+            ))
         }
         ActionKind::Drag => {
-            let path = request.path.as_deref().ok_or_else(|| {
-                BackendError::new(BackendErrorCode::InvalidAction, "drag requires a path")
-            })?;
-            Ok(
-                match background(root, |dispatcher| dispatcher.drag(path, request.button)) {
-                    Ok(()) => ActionResult::unknown(
-                        "drag events were posted directly to the target pid",
-                        Delivery::BackgroundPid,
-                    ),
-                    Err(error) => ActionResult::didnt(
-                        format!("background drag delivery failed: {error}"),
-                        Delivery::None,
-                    ),
-                },
-            )
+            let path = request
+                .path
+                .as_deref()
+                .ok_or_else(|| invalid("drag requires a path"))?;
+            Ok(delivered(
+                background(root, |dispatcher| dispatcher.drag(path, request.button)),
+                "drag events were posted directly to the target pid",
+                "background drag delivery failed",
+            ))
         }
         ActionKind::MoveMouse => {
             let (x, y) = action_point(root, request)?;
-            Ok(
-                match background(root, |dispatcher| dispatcher.move_mouse(x, y)) {
-                    Ok(()) => ActionResult::unknown(
-                        "a mouse-move event was posted directly to the target pid; hover that the app tracks with AppKit tracking areas may not respond to it, and the user's own pointer over the window replaces it, so observe to check",
-                        Delivery::BackgroundPid,
-                    ),
-                    Err(error) => ActionResult::didnt(
-                        format!("background mouse-move delivery failed: {error}"),
-                        Delivery::None,
-                    ),
-                },
-            )
+            Ok(delivered(
+                background(root, |dispatcher| dispatcher.move_mouse(x, y)),
+                "a mouse-move event was posted directly to the target pid; hover that the app tracks with AppKit tracking areas may not respond to it, and the user's own pointer over the window replaces it, so observe to check",
+                "background mouse-move delivery failed",
+            ))
         }
     }
 }
@@ -359,22 +291,48 @@ fn background(
     action(&dispatcher)
 }
 
-fn keyboard_result(
-    background_attempt: Result<(), BackendError>,
-    action_name: &str,
-) -> ActionResult {
-    match background_attempt {
-        Ok(()) => ActionResult::unknown(
-            format!("{action_name} were posted directly to the target pid"),
-            Delivery::BackgroundPid,
-        ),
-        Err(error) => ActionResult::didnt(
-            format!(
-                "{action_name} were not sent: background key delivery could not start: {error}"
-            ),
-            Delivery::None,
-        ),
+fn delivered(attempt: Result<(), BackendError>, worked: &str, failed: &str) -> ActionResult {
+    match attempt {
+        Ok(()) => ActionResult::unknown(worked, Delivery::BackgroundPid),
+        Err(error) => ActionResult::didnt(format!("{failed}: {error}"), Delivery::None),
     }
+}
+
+fn keyboard(
+    root: &RootInfo,
+    click_point: Option<(f64, f64)>,
+    action_name: &str,
+    send: impl FnOnce(&BackgroundDispatcher) -> Result<(), BackendError>,
+) -> ActionResult {
+    let attempt = background(root, |dispatcher| {
+        if let Some((x, y)) = click_point {
+            dispatcher.click(x, y, MouseButton::Left, 1)?;
+        }
+        send(dispatcher)
+    });
+    delivered(
+        attempt,
+        &format!("{action_name} were posted directly to the target pid"),
+        &format!("{action_name} were not sent: background key delivery could not start"),
+    )
+}
+
+fn focus_or_click_point(target: &ax::Target) -> Option<Option<(f64, f64)>> {
+    if target.focus().is_ok() {
+        return Some(None);
+    }
+    let frame = target.frame();
+    frame.has_area().then(|| Some(frame.center()))
+}
+
+fn targeted_click_point(
+    root: &RootInfo,
+    request: &ActionRequest,
+) -> Result<Option<Option<(f64, f64)>>, BackendError> {
+    if request.target_path.is_none() {
+        return Ok(Some(None));
+    }
+    Ok(focus_or_click_point(&target(root, request)?))
 }
 
 fn reflect_overlay(
@@ -423,12 +381,10 @@ fn reflect_overlay(
 }
 
 fn target(root: &RootInfo, request: &ActionRequest) -> Result<ax::Target, BackendError> {
-    let path = request.target_path.as_deref().ok_or_else(|| {
-        BackendError::new(
-            BackendErrorCode::InvalidAction,
-            "this action requires an element ref",
-        )
-    })?;
+    let path = request
+        .target_path
+        .as_deref()
+        .ok_or_else(|| invalid("this action requires an element ref"))?;
     ax::locate_target(
         root,
         path,
@@ -450,8 +406,7 @@ fn action_point(root: &RootInfo, request: &ActionRequest) -> Result<(f64, f64), 
     if let Some(frame) = request.target_frame.filter(|frame| frame.has_area()) {
         return Ok(frame.center());
     }
-    Err(BackendError::new(
-        BackendErrorCode::InvalidAction,
+    Err(invalid(
         "action requires x/y coordinates or an element with a non-empty frame",
     ))
 }
@@ -462,60 +417,75 @@ fn window_exists(root: &RootInfo) -> bool {
     else {
         return false;
     };
-    let array_ref = array.as_concrete_TypeRef();
-    let count = unsafe { CFArrayGetCount(array_ref) }.max(0);
-    (0..count).any(|index| {
-        let dictionary = unsafe { CFArrayGetValueAtIndex(array_ref, index) } as CFDictionaryRef;
-        !dictionary.is_null()
-            && unsafe { CFGetTypeID(dictionary.cast()) } == unsafe { CFDictionaryGetTypeID() }
-            && dictionary_i64(dictionary, unsafe { kCGWindowNumber })
-                == Some(i64::from(root.window_id))
+    window_dictionaries(&array).any(|dictionary| {
+        dictionary_i64(dictionary, unsafe { kCGWindowNumber }) == Some(i64::from(root.window_id))
             && dictionary_i64(dictionary, unsafe { kCGWindowOwnerPID }) == Some(i64::from(root.pid))
     })
 }
 
-fn dictionary_value(dictionary: CFDictionaryRef, key: CFStringRef) -> Option<*const c_void> {
-    let value = unsafe { CFDictionaryGetValue(dictionary, key.cast()) };
-    (!value.is_null()).then_some(value)
+fn window_dictionaries(array: &CFArray) -> impl Iterator<Item = CFDictionaryRef> + '_ {
+    array
+        .iter()
+        .map(|value| *value as CFDictionaryRef)
+        .filter(|dictionary| {
+            !dictionary.is_null()
+                && unsafe { CFGetTypeID(dictionary.cast()) } == unsafe { CFDictionaryGetTypeID() }
+        })
+}
+
+unsafe fn cf_cast<T: ConcreteCFType>(value: CFTypeRef) -> Option<T> {
+    if value.is_null() {
+        return None;
+    }
+    // SAFETY: the caller passes a live CF object; the get rule takes its own
+    // reference, and downcast checks the type id before wrapping it as `T`.
+    unsafe { CFType::wrap_under_get_rule(value) }.downcast()
+}
+
+fn dictionary_get<T: ConcreteCFType>(dictionary: CFDictionaryRef, key: CFStringRef) -> Option<T> {
+    // SAFETY: dictionary is live and owns the borrowed value for this scope.
+    unsafe { cf_cast(CFDictionaryGetValue(dictionary, key.cast())) }
 }
 
 fn dictionary_i64(dictionary: CFDictionaryRef, key: CFStringRef) -> Option<i64> {
-    let value = dictionary_value(dictionary, key)? as CFTypeRef;
-    if unsafe { CFGetTypeID(value) } != CFNumber::type_id() {
-        return None;
-    }
-    // SAFETY: type checked; dictionary owns the borrowed value for this scope.
-    unsafe { CFNumber::wrap_under_get_rule(value.cast()) }.to_i64()
+    dictionary_get::<CFNumber>(dictionary, key)?.to_i64()
 }
 
 fn dictionary_string(dictionary: CFDictionaryRef, key: CFStringRef) -> Option<String> {
-    let value = dictionary_value(dictionary, key)? as CFTypeRef;
-    if unsafe { CFGetTypeID(value) } != CFString::type_id() {
-        return None;
-    }
-    // SAFETY: type checked; dictionary owns the borrowed value for this scope.
-    Some(unsafe { CFString::wrap_under_get_rule(value.cast()) }.to_string())
+    dictionary_get::<CFString>(dictionary, key).map(|value| value.to_string())
 }
 
-fn window_bounds(dictionary: CFDictionaryRef) -> Option<crate::outline::Frame> {
-    if unsafe { CFGetTypeID(dictionary.cast()) } != unsafe { CFDictionaryGetTypeID() } {
-        return None;
-    }
+fn window_bounds(bounds: &CFDictionary) -> Option<Frame> {
     let number = |key: &str| {
-        let key = CFString::new(key);
-        let value = dictionary_value(dictionary, key.as_concrete_TypeRef())? as CFTypeRef;
-        if unsafe { CFGetTypeID(value) } != CFNumber::type_id() {
-            return None;
-        }
-        // SAFETY: type checked; dictionary owns the borrowed value for this scope.
-        unsafe { CFNumber::wrap_under_get_rule(value.cast()) }.to_f64()
+        dictionary_get::<CFNumber>(
+            bounds.as_concrete_TypeRef(),
+            CFString::new(key).as_concrete_TypeRef(),
+        )?
+        .to_f64()
     };
-    Some(crate::outline::Frame {
+    Some(Frame {
         x: number("X")?,
         y: number("Y")?,
         w: number("Width")?,
         h: number("Height")?,
     })
+}
+
+fn cg_frame(rect: CGRect) -> Frame {
+    Frame {
+        x: rect.origin.x,
+        y: rect.origin.y,
+        w: rect.size.width,
+        h: rect.size.height,
+    }
+}
+
+fn invalid(message: impl Into<String>) -> BackendError {
+    BackendError::new(BackendErrorCode::InvalidAction, message)
+}
+
+fn operation(message: impl Into<String>) -> BackendError {
+    BackendError::new(BackendErrorCode::OperationFailed, message)
 }
 
 pub(crate) use overlay::{clear as clear_feedback, set_enabled as set_feedback_enabled};

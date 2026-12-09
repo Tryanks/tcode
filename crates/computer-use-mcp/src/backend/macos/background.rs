@@ -19,8 +19,9 @@ use core_graphics::event::CGEvent;
 use core_graphics::geometry::CGPoint;
 use core_graphics::sys::CGEventRef;
 
-use super::super::{BackendError, BackendErrorCode, MouseButton, RootInfo};
-use super::{ax, input};
+use super::super::{BackendError, MouseButton, RootInfo};
+use super::ax::{self, objc_getClass, objc_msgSend, sel_registerName};
+use super::{input, operation};
 use crate::outline::Frame;
 
 const FIELD_MOUSE_CLICK_STATE: u32 = 1;
@@ -54,16 +55,6 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-
-#[link(name = "AppKit", kind = "framework")]
-unsafe extern "C" {}
-
-#[link(name = "objc")]
-unsafe extern "C" {
-    fn objc_getClass(name: *const std::ffi::c_char) -> *mut c_void;
-    fn sel_registerName(name: *const std::ffi::c_char) -> *mut c_void;
-    fn objc_msgSend();
 }
 
 pub(super) struct BackgroundDispatcher {
@@ -100,14 +91,11 @@ impl BackgroundDispatcher {
     ) -> Result<(), BackendError> {
         self.prime()?;
         let point = CGPoint::new(x, y);
-        for (index, (down, up)) in input::click_events(x, y, button, click_count)?
-            .into_iter()
+        for (index, pair) in input::click_events(x, y, button, click_count)?
+            .iter()
             .enumerate()
         {
-            let click_state = index as i64 + 1;
-            self.post_mouse(&down, point, click_state, 1.0);
-            thread::sleep(Duration::from_millis(30));
-            self.post_mouse(&up, point, click_state, 0.0);
+            self.press_release(pair, point, index as i64 + 1);
             if index + 1 < click_count as usize {
                 thread::sleep(Duration::from_millis(45));
             }
@@ -118,17 +106,21 @@ impl BackgroundDispatcher {
 
     fn prime(&self) -> Result<(), BackendError> {
         let point = CGPoint::new(-1.0, -1.0);
-        let Some((down, up)) = input::click_events(point.x, point.y, MouseButton::Left, 1)?
+        let Some(pair) = input::click_events(point.x, point.y, MouseButton::Left, 1)?
             .into_iter()
             .next()
         else {
             return Err(operation("could not build the background click primer"));
         };
-        self.post_mouse(&down, point, 1, 1.0);
-        thread::sleep(Duration::from_millis(30));
-        self.post_mouse(&up, point, 1, 0.0);
+        self.press_release(&pair, point, 1);
         thread::sleep(Duration::from_millis(20));
         Ok(())
+    }
+
+    fn press_release(&self, (down, up): &(CGEvent, CGEvent), point: CGPoint, click_state: i64) {
+        self.post_mouse(down, point, click_state, 1.0);
+        thread::sleep(Duration::from_millis(30));
+        self.post_mouse(up, point, click_state, 0.0);
     }
 
     pub(super) fn move_mouse(&self, x: f64, y: f64) -> Result<(), BackendError> {
@@ -143,11 +135,7 @@ impl BackgroundDispatcher {
         let point = self.last_point.get();
         let event = input::scroll_event(x, y)?;
         event.set_location(point);
-        event.set_integer_value_field(FIELD_WINDOW_UNDER_POINTER, self.window_id);
-        event.set_integer_value_field(FIELD_WINDOW_UNDER_POINTER_CAN_HANDLE, self.window_id);
-        self.stamp_addressing(&event);
-        set_window_location(&event, window_local_point(point, self.window_frame));
-        event.post_to_pid(self.pid);
+        self.post_pointer(&event, point);
         Ok(())
     }
 
@@ -169,19 +157,15 @@ impl BackgroundDispatcher {
     }
 
     pub(super) fn keypress(&self, keys: &[String]) -> Result<(), BackendError> {
-        for event in input::keypress_events(keys)? {
-            self.stamp_addressing(&event);
-            event.post_to_pid(self.pid);
-        }
+        input::keypress_events(keys)?
+            .iter()
+            .for_each(|event| self.post(event));
         Ok(())
     }
 
     pub(super) fn type_text(&self, text: &str) -> Result<(), BackendError> {
-        for [down, up] in input::text_event_pairs(text)? {
-            self.stamp_addressing(&down);
-            down.post_to_pid(self.pid);
-            self.stamp_addressing(&up);
-            up.post_to_pid(self.pid);
+        for pair in input::text_event_pairs(text)? {
+            pair.iter().for_each(|event| self.post(event));
             thread::sleep(Duration::from_millis(5));
         }
         Ok(())
@@ -190,26 +174,28 @@ impl BackgroundDispatcher {
     fn post_mouse(&self, event: &CGEvent, point: CGPoint, click_state: i64, pressure: f64) {
         event.set_integer_value_field(FIELD_MOUSE_CLICK_STATE, click_state);
         event.set_double_value_field(FIELD_MOUSE_PRESSURE, pressure);
+        self.post_pointer(event, point);
+    }
+
+    fn post_pointer(&self, event: &CGEvent, point: CGPoint) {
         event.set_integer_value_field(FIELD_WINDOW_UNDER_POINTER, self.window_id);
         event.set_integer_value_field(FIELD_WINDOW_UNDER_POINTER_CAN_HANDLE, self.window_id);
-        self.stamp_addressing(event);
-        set_window_location(event, window_local_point(point, self.window_frame));
+        self.stamp(event);
+        let frame = self.window_frame;
+        set_window_location(event, CGPoint::new(point.x - frame.x, point.y - frame.y));
         event.post_to_pid(self.pid);
     }
 
-    fn stamp_addressing(&self, event: &CGEvent) {
-        stamp_addressing(event, self.pid, self.window_id);
+    fn post(&self, event: &CGEvent) {
+        self.stamp(event);
+        event.post_to_pid(self.pid);
     }
-}
 
-fn stamp_addressing(event: &CGEvent, pid: Pid, window_id: i64) {
-    event.set_integer_value_field(FIELD_TARGET_PID, i64::from(pid));
-    event.set_integer_value_field(FIELD_TARGET_WINDOW, window_id);
-    event.set_integer_value_field(FIELD_PRIVATE_ROUTING, 1);
-}
-
-fn window_local_point(point: CGPoint, frame: Frame) -> CGPoint {
-    CGPoint::new(point.x - frame.x, point.y - frame.y)
+    fn stamp(&self, event: &CGEvent) {
+        event.set_integer_value_field(FIELD_TARGET_PID, i64::from(self.pid));
+        event.set_integer_value_field(FIELD_TARGET_WINDOW, self.window_id);
+        event.set_integer_value_field(FIELD_PRIVATE_ROUTING, 1);
+    }
 }
 
 fn set_window_location(event: &CGEvent, point: CGPoint) {
@@ -335,17 +321,14 @@ impl BackgroundActivation {
             })
             .map_err(|error| operation(format!("could not spawn focus-tap thread: {error}")))?;
 
-        let ready = match ready_rx.recv() {
-            Ok(Ok(ready)) => ready,
-            Ok(Err(error)) => {
-                let _ = thread.join();
-                return Err(operation(error));
-            }
+        let ready = match ready_rx
+            .recv()
+            .unwrap_or_else(|error| Err(format!("focus-tap thread stopped during setup: {error}")))
+        {
+            Ok(ready) => ready,
             Err(error) => {
                 let _ = thread.join();
-                return Err(operation(format!(
-                    "focus-tap thread stopped during setup: {error}"
-                )));
+                return Err(operation(error));
             }
         };
         let guard = Self::Active {
@@ -417,16 +400,14 @@ fn run_tap_thread(
     target_context: usize,
     ready: mpsc::SyncSender<Result<TapThreadReady, String>>,
 ) {
-    let previous = create_tap(previous_pid, previous_context as *mut c_void);
-    let previous = match previous {
+    let previous = match create_tap(previous_pid, previous_context as *mut c_void) {
         Ok(tap) => tap,
         Err(error) => {
             let _ = ready.send(Err(error));
             return;
         }
     };
-    let target = create_tap(target_pid, target_context as *mut c_void);
-    let target = match target {
+    let target = match create_tap(target_pid, target_context as *mut c_void) {
         Ok(tap) => tap,
         Err(error) => {
             release_tap(previous);
@@ -439,27 +420,21 @@ fn run_tap_thread(
     // SAFETY: the run loop, sources, and tap ports are live; common-modes is a
     // static Core Foundation mode constant and enabling a new tap is valid.
     unsafe {
-        CFRunLoopAddSource(
-            run_loop.as_concrete_TypeRef(),
-            previous.source,
-            kCFRunLoopCommonModes,
-        );
-        CFRunLoopAddSource(
-            run_loop.as_concrete_TypeRef(),
-            target.source,
-            kCFRunLoopCommonModes,
-        );
-        CGEventTapEnable(previous.port, true);
-        CGEventTapEnable(target.port, true);
+        for tap in [&previous, &target] {
+            CFRunLoopAddSource(
+                run_loop.as_concrete_TypeRef(),
+                tap.source,
+                kCFRunLoopCommonModes,
+            );
+        }
+        for tap in [&previous, &target] {
+            CGEventTapEnable(tap.port, true);
+        }
     }
     // SAFETY: both ports are live create-rule objects owned by this thread;
     // the get rule takes a separate reference for the receiving guard.
-    let ports = unsafe {
-        [
-            SendPort(CFMachPort::wrap_under_get_rule(previous.port)),
-            SendPort(CFMachPort::wrap_under_get_rule(target.port)),
-        ]
-    };
+    let ports = [&previous, &target]
+        .map(|tap| SendPort(unsafe { CFMachPort::wrap_under_get_rule(tap.port) }));
     if ready.send(Ok(TapThreadReady { ports, run_loop })).is_err() {
         release_tap(previous);
         release_tap(target);
@@ -545,7 +520,7 @@ fn post_appkit_event(pid: Pid, window_id: i64, subtype: i16) {
     if window_id == 0 {
         return;
     }
-    let Some(pool) = ObjcPool::new() else {
+    let Some(_pool) = ObjcPool::new() else {
         log::debug!("could not create an autorelease pool for appKitDefined primer");
         return;
     };
@@ -554,7 +529,6 @@ fn post_appkit_event(pid: Pid, window_id: i64, subtype: i16) {
     let event_class = unsafe { objc_getClass(c"NSEvent".as_ptr()) };
     if event_class.is_null() {
         log::debug!("NSEvent is unavailable; skipping appKitDefined primer");
-        drop(pool);
         return;
     }
     // SAFETY: this selector is the verified NSEvent class method and all
@@ -673,8 +647,4 @@ impl Drop for ObjcPool {
         // valid for the SendVoid ABI above.
         unsafe { send(self.0, selector) };
     }
-}
-
-fn operation(message: impl Into<String>) -> BackendError {
-    BackendError::new(BackendErrorCode::OperationFailed, message)
 }

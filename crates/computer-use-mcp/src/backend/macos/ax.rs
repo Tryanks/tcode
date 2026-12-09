@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_void};
 use std::fmt;
 use std::ptr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
+use core_foundation::ConcreteCFType;
+use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{
     CFEqual, CFGetTypeID, CFHash, CFRelease, CFRetain, CFTypeID, CFTypeRef, TCFType,
 };
@@ -19,6 +20,7 @@ use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 
 use super::super::{BackendError, BackendErrorCode, RootInfo, RootKind};
+use super::{cf_cast, cg_frame, operation};
 use crate::outline::{Frame, UiNode, canonical_role, is_text_sparse};
 
 type AXUIElementRef = CFTypeRef;
@@ -91,9 +93,9 @@ unsafe extern "C" {}
 
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn objc_getClass(name: *const std::ffi::c_char) -> *mut c_void;
-    fn sel_registerName(name: *const std::ffi::c_char) -> *mut c_void;
-    fn objc_msgSend();
+    pub(super) fn objc_getClass(name: *const c_char) -> *mut c_void;
+    pub(super) fn sel_registerName(name: *const c_char) -> *mut c_void;
+    pub(super) fn objc_msgSend();
 }
 
 struct OwnedCf(CFTypeRef);
@@ -105,6 +107,11 @@ impl OwnedCf {
 
     unsafe fn from_create(value: CFTypeRef) -> Option<Self> {
         (!value.is_null()).then_some(Self(value))
+    }
+
+    fn cast<T: ConcreteCFType>(&self) -> Option<T> {
+        // SAFETY: OwnedCf holds a live reference for this call.
+        unsafe { cf_cast(self.0) }
     }
 
     unsafe fn from_borrowed(value: CFTypeRef) -> Option<Self> {
@@ -158,27 +165,14 @@ impl Target {
     }
 
     pub(super) fn set_text(&self, text: &str) -> Result<(), AxFailure> {
-        let attribute = CFString::new("AXValue");
         let value = CFString::new(text);
-        let code = unsafe {
-            AXUIElementSetAttributeValue(
-                self.element.as_ax(),
-                attribute.as_concrete_TypeRef(),
-                value.as_CFTypeRef(),
-            )
-        };
+        let code = set_attribute(self.element.as_ax(), "AXValue", value.as_CFTypeRef());
         ax_result("setting AXValue", code)
     }
 
     pub(super) fn focus(&self) -> Result<(), AxFailure> {
-        let attribute = CFString::new("AXFocused");
-        let code = unsafe {
-            AXUIElementSetAttributeValue(
-                self.element.as_ax(),
-                attribute.as_concrete_TypeRef(),
-                CFBoolean::true_value().as_CFTypeRef(),
-            )
-        };
+        let value = CFBoolean::true_value();
+        let code = set_attribute(self.element.as_ax(), "AXFocused", value.as_CFTypeRef());
         ax_result("setting AXFocused", code)
     }
 
@@ -197,7 +191,7 @@ pub(super) fn bundle_identifier(pid: u32) -> Option<String> {
         if pool_class.is_null() || application_class.is_null() {
             return None;
         }
-        let pool = send_id(pool_class, c"new");
+        let pool: *mut c_void = send(pool_class, c"new");
         let application = send_id_i32(
             application_class,
             c"runningApplicationWithProcessIdentifier:",
@@ -206,19 +200,15 @@ pub(super) fn bundle_identifier(pid: u32) -> Option<String> {
         let result = if application.is_null() {
             None
         } else {
-            let identifier = send_id(application, c"bundleIdentifier");
+            let identifier: *mut c_void = send(application, c"bundleIdentifier");
             if identifier.is_null() {
                 None
             } else {
-                let utf8 = send_id(identifier, c"UTF8String") as *const std::ffi::c_char;
-                (!utf8.is_null()).then(|| {
-                    std::ffi::CStr::from_ptr(utf8)
-                        .to_string_lossy()
-                        .into_owned()
-                })
+                let utf8: *const c_char = send(identifier, c"UTF8String");
+                (!utf8.is_null()).then(|| CStr::from_ptr(utf8).to_string_lossy().into_owned())
             }
         };
-        send_void(pool, c"drain");
+        send::<()>(pool, c"drain");
         result
     }
 }
@@ -232,38 +222,26 @@ pub(super) fn frontmost_application_pid() -> Option<u32> {
         if pool_class.is_null() || workspace_class.is_null() {
             return None;
         }
-        let pool = send_id(pool_class, c"new");
-        let workspace = send_id(workspace_class, c"sharedWorkspace");
-        let application = send_id(workspace, c"frontmostApplication");
-        let pid = (!application.is_null()).then(|| send_i32(application, c"processIdentifier"));
-        send_void(pool, c"drain");
+        let pool: *mut c_void = send(pool_class, c"new");
+        let workspace: *mut c_void = send(workspace_class, c"sharedWorkspace");
+        let application: *mut c_void = send(workspace, c"frontmostApplication");
+        let pid = (!application.is_null()).then(|| send::<i32>(application, c"processIdentifier"));
+        send::<()>(pool, c"drain");
         pid.filter(|pid| *pid > 0)
             .and_then(|pid| u32::try_from(pid).ok())
     }
 }
 
-unsafe fn send_id(receiver: *mut c_void, selector: &std::ffi::CStr) -> *mut c_void {
-    let send: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+unsafe fn send<R>(receiver: *mut c_void, selector: &CStr) -> R {
+    let send: unsafe extern "C" fn(*mut c_void, *mut c_void) -> R =
         unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
     unsafe { send(receiver, sel_registerName(selector.as_ptr())) }
 }
 
-unsafe fn send_id_i32(receiver: *mut c_void, selector: &std::ffi::CStr, value: i32) -> *mut c_void {
+unsafe fn send_id_i32(receiver: *mut c_void, selector: &CStr, value: i32) -> *mut c_void {
     let send: unsafe extern "C" fn(*mut c_void, *mut c_void, i32) -> *mut c_void =
         unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
     unsafe { send(receiver, sel_registerName(selector.as_ptr()), value) }
-}
-
-unsafe fn send_i32(receiver: *mut c_void, selector: &std::ffi::CStr) -> i32 {
-    let send: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 =
-        unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
-    unsafe { send(receiver, sel_registerName(selector.as_ptr())) }
-}
-
-unsafe fn send_void(receiver: *mut c_void, selector: &std::ffi::CStr) {
-    let send: unsafe extern "C" fn(*mut c_void, *mut c_void) =
-        unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
-    unsafe { send(receiver, sel_registerName(selector.as_ptr())) }
 }
 
 pub(super) fn root_kind(root: &RootInfo) -> RootKind {
@@ -275,7 +253,7 @@ pub(super) fn root_kind(root: &RootInfo) -> RootKind {
     let combined = format!("{role} {subrole}").to_ascii_lowercase();
     if combined.contains("sheet") {
         RootKind::Sheet
-    } else if combined.contains("dialog") || combined.contains("systemdialog") {
+    } else if combined.contains("dialog") {
         RootKind::Dialog
     } else if combined.contains("popover") {
         RootKind::Popover
@@ -287,28 +265,17 @@ pub(super) fn root_kind(root: &RootInfo) -> RootKind {
 }
 
 fn should_activate_chromium(root: &RootInfo) -> bool {
-    is_chromium_bundle(&root.bundle_id) || lock_set(&WEB_SPARSE_PIDS).contains(&root.pid)
-}
-
-fn is_chromium_bundle(bundle_id: &str) -> bool {
-    let bundle_id = bundle_id.to_ascii_lowercase();
+    let bundle_id = root.bundle_id.to_ascii_lowercase();
     ["chrome", "chromium", "electron"]
         .into_iter()
         .any(|marker| bundle_id.contains(marker))
+        || lock(&WEB_SPARSE_PIDS).contains(&root.pid)
 }
 
 fn activate_chromium_accessibility(pid: u32, application: AXUIElementRef) {
     for attribute_name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
-        let attribute = CFString::new(attribute_name);
-        // SAFETY: application is a live AX application element and both the
-        // attribute string and kCFBooleanTrue remain live for this call.
-        let code = unsafe {
-            AXUIElementSetAttributeValue(
-                application,
-                attribute.as_concrete_TypeRef(),
-                CFBoolean::true_value().as_CFTypeRef(),
-            )
-        };
+        let value = CFBoolean::true_value();
+        let code = set_attribute(application, attribute_name, value.as_CFTypeRef());
         if code != AX_SUCCESS {
             log::debug!(
                 "Chromium AX activation attribute {attribute_name} was rejected for pid {pid}: {}",
@@ -317,8 +284,7 @@ fn activate_chromium_accessibility(pid: u32, application: AXUIElementRef) {
         }
     }
 
-    let first_activation = lock_set(&ACTIVATED_PIDS).insert(pid);
-    if !first_activation {
+    if !lock(&ACTIVATED_PIDS).insert(pid) {
         return;
     }
     register_chromium_observer(pid, application);
@@ -346,8 +312,16 @@ fn register_chromium_observer(pid: u32, application: AXUIElementRef) {
 
     for notification_name in CHROMIUM_NOTIFICATIONS {
         let notification = CFString::new(notification_name);
-        let code =
-            add_chromium_notification(observer, application, notification.as_concrete_TypeRef());
+        // SAFETY: observer, application, and notification are live values using
+        // the public AXObserverAddNotification ABI; null refcon is permitted.
+        let code = unsafe {
+            AXObserverAddNotification(
+                observer,
+                application,
+                notification.as_concrete_TypeRef(),
+                ptr::null_mut(),
+            )
+        };
         if code != AX_SUCCESS {
             log::debug!(
                 "Chromium AX notification {notification_name} was rejected for pid {pid}: {}",
@@ -367,10 +341,7 @@ fn register_chromium_observer(pid: u32, application: AXUIElementRef) {
         return;
     }
 
-    observer_registry()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(pid, observer as usize);
+    lock(&AX_OBSERVERS).insert(pid, observer as usize);
 }
 
 const CHROMIUM_NOTIFICATIONS: [&str; 13] = [
@@ -396,16 +367,6 @@ extern "C" fn chromium_observer_callback(
     _info: CFTypeRef,
     _refcon: *mut c_void,
 ) {
-}
-
-fn add_chromium_notification(
-    observer: AXObserverRef,
-    application: AXUIElementRef,
-    notification: CFStringRef,
-) -> AXError {
-    // SAFETY: observer, application, and notification are live values using
-    // the public AXObserverAddNotification ABI; null refcon is permitted.
-    unsafe { AXObserverAddNotification(observer, application, notification, ptr::null_mut()) }
 }
 
 struct ObserverRunLoop {
@@ -473,25 +434,14 @@ fn start_observer_run_loop(source: CFRunLoopSourceRef) -> Option<ObserverRunLoop
     }
 }
 
-fn lock_set(
-    cell: &'static OnceLock<Mutex<HashSet<u32>>>,
-) -> std::sync::MutexGuard<'static, HashSet<u32>> {
-    cell.get_or_init(|| Mutex::new(HashSet::new()))
+fn lock<T: Default>(cell: &'static OnceLock<Mutex<T>>) -> MutexGuard<'static, T> {
+    cell.get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn observer_registry() -> &'static Mutex<HashMap<u32, usize>> {
-    AX_OBSERVERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 pub(super) fn observe_tree(root: &RootInfo) -> Result<UiNode, BackendError> {
-    let application = create_application(root.pid).ok_or_else(|| {
-        BackendError::new(
-            BackendErrorCode::RootNotFound,
-            format!("could not create an AX application for pid {}", root.pid),
-        )
-    })?;
+    let application = create_application(root)?;
     if should_activate_chromium(root) {
         activate_chromium_accessibility(root.pid, application.as_ax());
     }
@@ -514,7 +464,7 @@ pub(super) fn observe_tree(root: &RootInfo) -> Result<UiNode, BackendError> {
         tree.frame = root.frame;
     }
     if is_text_sparse(&tree) {
-        lock_set(&WEB_SPARSE_PIDS).insert(root.pid);
+        lock(&WEB_SPARSE_PIDS).insert(root.pid);
     }
     Ok(tree)
 }
@@ -535,17 +485,13 @@ pub(super) fn locate_target(
     for &index in path {
         let (children, _) =
             copy_children(element.as_ax(), index.saturating_add(1)).map_err(|code| {
-                BackendError::new(
-                    BackendErrorCode::OperationFailed,
-                    format!(
-                        "could not read the children along the target's accessibility path: {}",
-                        ax_error_text(code)
-                    ),
-                )
+                operation(format!(
+                    "could not read the children along the target's accessibility path: {}",
+                    ax_error_text(code)
+                ))
             })?;
         let Some(child) = children.into_iter().nth(index) else {
-            return Err(BackendError::new(
-                BackendErrorCode::OperationFailed,
+            return Err(operation(
                 "the target's accessibility path moved; call observe_ui again",
             ));
         };
@@ -555,23 +501,17 @@ pub(super) fn locate_target(
     if let Some(expected_role) = expected_role {
         let actual = attribute_string(element.as_ax(), "AXRole").unwrap_or_default();
         if canonical_role(&actual) != canonical_role(expected_role) {
-            return Err(BackendError::new(
-                BackendErrorCode::OperationFailed,
-                format!(
-                    "target role changed from {} to {}; call observe_ui again",
-                    canonical_role(expected_role),
-                    canonical_role(&actual)
-                ),
-            ));
+            return Err(operation(format!(
+                "target role changed from {} to {}; call observe_ui again",
+                canonical_role(expected_role),
+                canonical_role(&actual)
+            )));
         }
     }
     if let Some(expected_title) = expected_title.filter(|title| !title.is_empty())
         && element_title(element.as_ax()) != expected_title
     {
-        return Err(BackendError::new(
-            BackendErrorCode::OperationFailed,
-            "target title changed; call observe_ui again",
-        ));
+        return Err(operation("target title changed; call observe_ui again"));
     }
     Ok(Target {
         _application: application,
@@ -579,19 +519,19 @@ pub(super) fn locate_target(
     })
 }
 
-fn create_application(pid: u32) -> Option<OwnedCf> {
-    let application = unsafe { AXUIElementCreateApplication(pid as i32) };
+fn create_application(root: &RootInfo) -> Result<OwnedCf, BackendError> {
+    let application = unsafe { AXUIElementCreateApplication(root.pid as i32) };
     // SAFETY: AXUIElementCreateApplication follows the create rule.
-    unsafe { OwnedCf::from_create(application) }
-}
-
-fn locate_window(root: &RootInfo) -> Result<(OwnedCf, OwnedCf), BackendError> {
-    let application = create_application(root.pid).ok_or_else(|| {
+    unsafe { OwnedCf::from_create(application) }.ok_or_else(|| {
         BackendError::new(
             BackendErrorCode::RootNotFound,
             format!("could not create an AX application for pid {}", root.pid),
         )
-    })?;
+    })
+}
+
+fn locate_window(root: &RootInfo) -> Result<(OwnedCf, OwnedCf), BackendError> {
+    let application = create_application(root)?;
     let window = locate_window_in_application(application.as_ax(), root)?;
     Ok((application, window))
 }
@@ -803,27 +743,21 @@ fn try_copy_attribute_elements(
     if code != AX_SUCCESS {
         return Err(code);
     }
-    if array.is_null() {
-        return Ok((Vec::new(), total));
-    }
-    // SAFETY: CopyAttributeValues returns a create-rule CFArray.
-    let Some(array_owner) = (unsafe { OwnedCf::from_create(array as CFTypeRef) }) else {
-        return Ok((Vec::new(), total));
-    };
-    let actual_count = unsafe { CFArrayGetCount(array) }.max(0) as usize;
-    let mut values = Vec::with_capacity(actual_count);
-    for index in 0..actual_count {
-        let value = unsafe { CFArrayGetValueAtIndex(array, index as isize) } as CFTypeRef;
-        if value.is_null() || unsafe { CFGetTypeID(value) } != unsafe { AXUIElementGetTypeID() } {
-            continue;
-        }
-        // SAFETY: value is borrowed from array_owner, which remains live.
-        if let Some(value) = unsafe { OwnedCf::from_borrowed(value) } {
-            values.push(value);
-        }
-    }
-    drop(array_owner);
+    let values = owned_array(array)
+        .iter()
+        .flat_map(CFArray::iter)
+        .filter(|value| {
+            !value.is_null() && unsafe { CFGetTypeID(**value) } == unsafe { AXUIElementGetTypeID() }
+        })
+        // SAFETY: value is borrowed from the array, which remains live.
+        .filter_map(|value| unsafe { OwnedCf::from_borrowed(*value) })
+        .collect();
     Ok((values, total))
+}
+
+fn owned_array(array: CFArrayRef) -> Option<CFArray> {
+    // SAFETY: the AX copy functions return a create-rule CFArray.
+    (!array.is_null()).then(|| unsafe { CFArray::wrap_under_create_rule(array) })
 }
 
 fn copy_attribute(element: AXUIElementRef, attribute_name: &str) -> Option<OwnedCf> {
@@ -840,134 +774,94 @@ fn copy_attribute(element: AXUIElementRef, attribute_name: &str) -> Option<Owned
     }
 }
 
+fn set_attribute(element: AXUIElementRef, attribute_name: &str, value: CFTypeRef) -> AXError {
+    let attribute = CFString::new(attribute_name);
+    // SAFETY: element is a live AX element, and the attribute string and value
+    // remain live for this call.
+    unsafe { AXUIElementSetAttributeValue(element, attribute.as_concrete_TypeRef(), value) }
+}
+
 fn attribute_string(element: AXUIElementRef, attribute_name: &str) -> Option<String> {
-    let value = copy_attribute(element, attribute_name)?;
-    cf_string(&value)
+    copy_attribute(element, attribute_name)?
+        .cast::<CFString>()
+        .map(|value| value.to_string())
 }
 
 fn attribute_text(element: AXUIElementRef, attribute_name: &str) -> Option<String> {
     let value = copy_attribute(element, attribute_name)?;
-    cf_string(&value).or_else(|| {
-        if unsafe { CFGetTypeID(value.0) } == CFNumber::type_id() {
-            // SAFETY: the type id was checked and wrapping under get retains it.
-            let number = unsafe { CFNumber::wrap_under_get_rule(value.0.cast()) };
+    value
+        .cast::<CFString>()
+        .map(|value| value.to_string())
+        .or_else(|| {
+            let number = value.cast::<CFNumber>()?;
             number
                 .to_i64()
                 .map(|number| number.to_string())
                 .or_else(|| number.to_f64().map(|number| number.to_string()))
-        } else if unsafe { CFGetTypeID(value.0) } == CFBoolean::type_id() {
-            // SAFETY: the type id was checked and wrapping under get retains it.
-            let boolean = unsafe { CFBoolean::wrap_under_get_rule(value.0.cast()) };
-            Some(boolean.into()).map(|value: bool| value.to_string())
-        } else {
-            None
-        }
-    })
-}
-
-fn cf_string(value: &OwnedCf) -> Option<String> {
-    if unsafe { CFGetTypeID(value.0) } != CFString::type_id() {
-        return None;
-    }
-    // SAFETY: the type id was checked and wrapping under get retains it.
-    let value = unsafe { CFString::wrap_under_get_rule(value.0.cast()) };
-    Some(value.to_string())
+        })
+        .or_else(|| {
+            value
+                .cast::<CFBoolean>()
+                .map(|value| bool::from(value).to_string())
+        })
 }
 
 fn attribute_bool(element: AXUIElementRef, attribute_name: &str) -> Option<bool> {
-    let value = copy_attribute(element, attribute_name)?;
-    if unsafe { CFGetTypeID(value.0) } != CFBoolean::type_id() {
-        return None;
-    }
-    // SAFETY: the type id was checked and wrapping under get retains it.
-    let boolean = unsafe { CFBoolean::wrap_under_get_rule(value.0.cast()) };
-    Some(boolean.into())
+    copy_attribute(element, attribute_name)?
+        .cast::<CFBoolean>()
+        .map(bool::from)
 }
 
 fn element_frame(element: AXUIElementRef) -> Frame {
-    if let Some(value) = copy_attribute(element, "AXFrame")
-        && let Some(rect) = ax_rect(&value)
-    {
-        return Frame {
-            x: rect.origin.x,
-            y: rect.origin.y,
-            w: rect.size.width,
-            h: rect.size.height,
-        };
+    let origin = CGPoint::new(0.0, 0.0);
+    let size = CGSize::new(0.0, 0.0);
+    if let Some(rect) = ax_value(
+        element,
+        "AXFrame",
+        AX_VALUE_CGRECT,
+        CGRect::new(&origin, &size),
+    ) {
+        return cg_frame(rect);
     }
-    let point = copy_attribute(element, "AXPosition").and_then(|value| ax_point(&value));
-    let size = copy_attribute(element, "AXSize").and_then(|value| ax_size(&value));
-    match (point, size) {
-        (Some(point), Some(size)) => Frame {
-            x: point.x,
-            y: point.y,
-            w: size.width,
-            h: size.height,
-        },
+    match (
+        ax_value(element, "AXPosition", AX_VALUE_CGPOINT, origin),
+        ax_value(element, "AXSize", AX_VALUE_CGSIZE, size),
+    ) {
+        (Some(origin), Some(size)) => cg_frame(CGRect::new(&origin, &size)),
         _ => Frame::default(),
     }
 }
 
-fn ax_point(value: &OwnedCf) -> Option<CGPoint> {
-    if unsafe { CFGetTypeID(value.0) } != unsafe { AXValueGetTypeID() }
-        || unsafe { AXValueGetType(value.0) } != AX_VALUE_CGPOINT
-    {
-        return None;
-    }
-    let mut point = CGPoint::new(0.0, 0.0);
+fn ax_value<T>(
+    element: AXUIElementRef,
+    attribute_name: &str,
+    kind: AXValueType,
+    mut value: T,
+) -> Option<T> {
+    let attribute = copy_attribute(element, attribute_name)?;
+    // SAFETY: every caller pairs `kind` with its CoreGraphics type `T`, and
+    // AXValueGetValue runs only on an AXValue of that kind.
     unsafe {
-        AXValueGetValue(
-            value.0,
-            AX_VALUE_CGPOINT,
-            (&mut point as *mut CGPoint).cast(),
-        )
+        CFGetTypeID(attribute.0) == AXValueGetTypeID()
+            && AXValueGetType(attribute.0) == kind
+            && AXValueGetValue(attribute.0, kind, (&mut value as *mut T).cast())
     }
-    .then_some(point)
-}
-
-fn ax_size(value: &OwnedCf) -> Option<CGSize> {
-    if unsafe { CFGetTypeID(value.0) } != unsafe { AXValueGetTypeID() }
-        || unsafe { AXValueGetType(value.0) } != AX_VALUE_CGSIZE
-    {
-        return None;
-    }
-    let mut size = CGSize::new(0.0, 0.0);
-    unsafe { AXValueGetValue(value.0, AX_VALUE_CGSIZE, (&mut size as *mut CGSize).cast()) }
-        .then_some(size)
-}
-
-fn ax_rect(value: &OwnedCf) -> Option<CGRect> {
-    if unsafe { CFGetTypeID(value.0) } != unsafe { AXValueGetTypeID() }
-        || unsafe { AXValueGetType(value.0) } != AX_VALUE_CGRECT
-    {
-        return None;
-    }
-    let mut rect = CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(0.0, 0.0));
-    unsafe { AXValueGetValue(value.0, AX_VALUE_CGRECT, (&mut rect as *mut CGRect).cast()) }
-        .then_some(rect)
+    .then_some(value)
 }
 
 fn action_names(element: AXUIElementRef) -> Vec<String> {
     let mut array: CFArrayRef = ptr::null();
     let code = unsafe { AXUIElementCopyActionNames(element, &mut array) };
-    if code != AX_SUCCESS || array.is_null() {
+    if code != AX_SUCCESS {
         return Vec::new();
     }
-    // SAFETY: CopyActionNames returns a create-rule CFArray.
-    let Some(_owner) = (unsafe { OwnedCf::from_create(array as CFTypeRef) }) else {
-        return Vec::new();
-    };
-    let count = unsafe { CFArrayGetCount(array) }.max(0) as usize;
-    let mut actions = Vec::with_capacity(count);
-    for index in 0..count {
-        let value = unsafe { CFArrayGetValueAtIndex(array, index as isize) } as CFTypeRef;
-        if value.is_null() || unsafe { CFGetTypeID(value) } != CFString::type_id() {
-            continue;
-        }
-        // SAFETY: type checked; array owns the borrowed string for this scope.
-        let value = unsafe { CFString::wrap_under_get_rule(value.cast()) };
-        actions.push(canonical_role(&value.to_string()));
-    }
+    let mut actions: Vec<String> = owned_array(array)
+        .iter()
+        .flat_map(CFArray::iter)
+        // SAFETY: the array owns the borrowed value for this scope.
+        .filter_map(|value| unsafe { cf_cast::<CFString>(*value) })
+        .map(|value| canonical_role(&value.to_string()))
+        .collect();
     actions.sort();
     actions.dedup();
     actions
