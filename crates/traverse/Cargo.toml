@@ -49,7 +49,7 @@ iroh = { version = "1.5", default-features = false, features = ["metrics", "port
 log = "0.4"
 mdns-sd = { version = "0.22", default-features = false, features = ["async", "logging"] }
 pbkdf2 = { version = "0.13", optional = true }
-russh = { version = "0.65", default-features = false, features = ["ring"], optional = true }
+russh = { version = "0.66", default-features = false, features = ["ring"], optional = true }
 russh-sftp = { version = "4.0", features = ["raw-string"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
