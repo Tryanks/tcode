@@ -79,7 +79,12 @@ impl Drop for Home {
 #[test]
 fn a_codex_rollout_without_its_session_meta_is_reported() {
     let home = Home::new("codex");
-    let day = home.root.join("sessions/2026/01/02");
+    let day = home
+        .root
+        .join("sessions")
+        .join("2026")
+        .join("01")
+        .join("02");
     std::fs::create_dir_all(&day).unwrap();
     let rollout =
         day.join("rollout-2026-01-02T03-04-05-00000000-0000-4000-8000-000000000041.jsonl");

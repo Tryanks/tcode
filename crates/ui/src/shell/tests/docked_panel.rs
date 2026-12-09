@@ -1,12 +1,19 @@
+//! A pane is `[conversation | panel]`: the right panel docks beside the
+//! conversation it belongs to, and covers the pane only where there is no
+//! room for both or the reader expanded it.
+
 use super::*;
 
+/// A pane wide enough for a panel docked beside its conversation, and one
+/// too narrow for both.
 const ROOMY: f32 = 1345.;
 const CRAMPED: f32 = 500.;
 
 fn panel(cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
-    bounds("right-panel", cx)
+    cx.debug_bounds("right-panel").expect("the panel")
 }
 
+/// The keyboard given to the first pane's composer.
 fn typing(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
     let pane = shell.read_with(cx, |shell, cx| {
         shell.column.as_ref().expect("attached").all_panes(cx)[0].clone()
@@ -14,98 +21,179 @@ fn typing(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
     type_into(&pane, cx);
 }
 
+/// What a line typed with the keyboard out of every composer reaches.
 const NOWHERE: Vec<String> = Vec::new();
 
-fn one_pane(width: f32, cx: &mut VisualTestContext) {
-    resize(cx, SIDEBAR_WIDTH + width);
-    settle(cx);
+fn open(store: &Entity<WorkspaceStore>, thread: &str, tab: RightTab, cx: &mut VisualTestContext) {
+    store.update(cx, |store, cx| store.toggle_tab_panel_for(thread, tab, cx));
+    crate::test_frames::draw_settled(cx);
 }
 
+/// A window that leaves one pane `width` wide, the sidebar beside it.
+fn one_pane(width: f32, cx: &mut VisualTestContext) {
+    resize(cx, SIDEBAR_WIDTH + width);
+    crate::test_frames::draw_settled(cx);
+}
+
+fn press_control(selector: &'static str, cx: &mut VisualTestContext) {
+    let control = bounds(selector, cx);
+    cx.simulate_mouse_move(control.center(), None, gpui::Modifiers::default());
+    draw(cx);
+    tap_settle(control.center(), cx);
+}
+
+/// A panel opens beside its conversation. The composer keeps the keyboard,
+/// and Escape, which means something else in a docked panel, does not close
+/// it.
+#[gpui::test]
+fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (shell, host, cx) = mount_panes(cx);
+    let store = store_of(&shell, cx);
+    one_pane(ROOMY, cx);
+    typing(&shell, cx);
+
+    open(&store, "thread-1", RightTab::Plan, cx);
+
+    let panel_at = panel(cx);
+    assert_eq!(
+        typed_reaches(&host, cx),
+        ["thread-1"],
+        "the composer keeps it"
+    );
+
+    // Escape is the panel's own to use with the keyboard in it.
+    cx.simulate_click(panel_at.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert_eq!(typed_reaches(&host, cx), NOWHERE, "the press takes it");
+    cx.simulate_keystrokes("escape");
+    crate::test_frames::draw_settled(cx);
+    assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Plan));
+}
+
+/// In a pane too narrow for both, the panel covers that pane, as it is what
+/// the reader sees there: it takes the keyboard, Escape closes it, and the
+/// keyboard goes back.
+#[gpui::test]
+fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (shell, host, cx) = mount_panes(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let store = store_of(&shell, cx);
+    side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
+    // Narrow enough for a panel of 320 to leave no room for a conversation.
+    cx.update(|_, cx| crate::device::DevicePreferences::set_right_panel_width(Some(320), cx));
+    resize(cx, 1440.);
+    crate::test_frames::draw_settled(cx);
+    typing(&shell, cx);
+
+    open(&store, "thread-1", RightTab::Plan, cx);
+
+    assert_eq!(
+        typed_reaches(&host, cx),
+        NOWHERE,
+        "the panel has the keyboard"
+    );
+
+    cx.simulate_keystrokes("escape");
+    crate::test_frames::draw_settled(cx);
+    assert_eq!(panel_of(&store, "thread-1", cx), None);
+    assert_eq!(cx.debug_bounds("right-panel"), None);
+    assert_eq!(typed_reaches(&host, cx), ["thread-1"], "it goes back");
+}
+
+/// A panel covering the pane would lie over an agent opened in that pane's
+/// chat, so opening the agent closes it, and the agent shows as the width
+/// says; the same goes for one the reader expanded.
 #[gpui::test]
 fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
-    let _g = locale();
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_lead_with_agent(cx);
-    reduce_motion(cx);
+    // Its agent runs, and what shows that rests only with motion reduced.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
     for (width, expanded) in [(800., false), (2000., true)] {
         resize(cx, width);
-        settle(cx);
-        toggle_panel(&store, "thread-1", RightTab::Agents, cx);
+        crate::test_frames::draw_settled(cx);
+        open(&store, "thread-1", RightTab::Agents, cx);
         if expanded {
-            store.update(cx, |s, cx| s.toggle_diff_expanded_for(Some("thread-1"), cx));
-            settle(cx);
+            store.update(cx, |store, cx| {
+                store.toggle_diff_expanded_for(Some("thread-1"), cx)
+            });
+            crate::test_frames::draw_settled(cx);
         }
         open_agent_from_panel(&shell, &host, cx);
-        settle(cx);
+        crate::test_frames::draw_settled(cx);
         assert_eq!(panel_of(&store, "thread-1", cx), None, "{width}");
-        assert!(!bound("right-panel", cx), "{width}");
-        assert!(bound("chat-side-header", cx), "{width}");
-        store.update(cx, |s, cx| s.set_side_thread("thread-1", None, cx));
-        settle(cx);
+        assert_eq!(cx.debug_bounds("right-panel"), None, "{width}");
+        assert!(cx.debug_bounds("chat-side-header").is_some(), "{width}");
+        store.update(cx, |store, cx| store.set_side_thread("thread-1", None, cx));
+        crate::test_frames::draw_settled(cx);
         if expanded {
-            store.update(cx, |s, cx| s.toggle_diff_expanded_for(Some("thread-1"), cx));
+            store.update(cx, |store, cx| {
+                store.toggle_diff_expanded_for(Some("thread-1"), cx)
+            });
         }
     }
 }
 
+/// An expanded panel covers its pane, so Escape closes it, as it does in a
+/// pane too narrow for both.
+#[gpui::test]
+fn escape_closes_an_expanded_panel(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (shell, _host, cx) = mount_panes(cx);
+    let store = store_of(&shell, cx);
+    one_pane(ROOMY, cx);
+    open(&store, "thread-1", RightTab::Plan, cx);
+    press_control("diff-expand", cx);
+    crate::test_frames::draw_settled(cx);
+
+    cx.simulate_keystrokes("escape");
+    crate::test_frames::draw_settled(cx);
+    assert_eq!(panel_of(&store, "thread-1", cx), None);
+}
+
+/// A pane narrowing into cover hands the panel the keyboard held in what it
+/// now covers, so nothing is typed into what cannot be seen, and widening
+/// back hands it to where it was. A pane without the keyboard takes nothing.
 #[gpui::test]
 fn a_pane_narrowing_into_cover_hands_the_panel_the_keyboard(cx: &mut TestAppContext) {
-    let _g = locale();
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_panes(cx);
-    reduce_motion(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
-    side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
-    cx.update(|_, cx| crate::device::DevicePreferences::set_right_panel_width(Some(320), cx));
     one_pane(ROOMY, cx);
     typing(&shell, cx);
-    toggle_panel(&store, "thread-1", RightTab::Plan, cx);
+    open(&store, "thread-1", RightTab::Plan, cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-1"],
         "docked, the composer keeps it"
     );
-    tap(panel(cx).center(), cx);
-    assert_eq!(typed_reaches(&host, cx), NOWHERE, "the press takes it");
-    keys("escape", cx);
-    settle(cx);
-    assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Plan));
-    click_settle("diff-expand", cx);
-    keys("escape", cx);
-    settle(cx);
-    assert_eq!(panel_of(&store, "thread-1", cx), None);
 
-    typing(&shell, cx);
-    toggle_panel(&store, "thread-1", RightTab::Plan, cx);
     one_pane(CRAMPED, cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "the panel has it");
     assert_eq!(typed_reaches(&host, cx), NOWHERE, "the composer is covered");
+
     one_pane(ROOMY, cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "it goes back");
-    store.update(cx, |s, cx| s.close_right_panel_for(Some("thread-1"), cx));
-    settle(cx);
+
+    store.update(cx, |store, cx| {
+        store.close_right_panel_for(Some("thread-1"), cx)
+    });
+    crate::test_frames::draw_settled(cx);
     resize(cx, 2000.);
-    settle(cx);
+    crate::test_frames::draw_settled(cx);
+    side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
     typing(&shell, cx);
-    toggle_panel(&store, "thread-2", RightTab::Plan, cx);
+    open(&store, "thread-2", RightTab::Plan, cx);
     resize(cx, 1440.);
-    settle(cx);
+    crate::test_frames::draw_settled(cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-1"],
         "the other pane's stays"
     );
-    store.update(cx, |s, cx| s.close_right_panel_for(Some("thread-2"), cx));
-    settle(cx);
-    typing(&shell, cx);
-    toggle_panel(&store, "thread-1", RightTab::Plan, cx);
-    assert_eq!(
-        typed_reaches(&host, cx),
-        NOWHERE,
-        "a covering panel takes the keyboard"
-    );
-    keys("escape", cx);
-    settle(cx);
-    assert_eq!(panel_of(&store, "thread-1", cx), None);
-    assert!(!bound("right-panel", cx));
-    assert_eq!(typed_reaches(&host, cx), ["thread-1"], "it goes back");
 }
