@@ -161,7 +161,7 @@ pub(super) fn attach<T, E: From<jni::errors::Error>>(
     // SAFETY: Android owns this VM for the duration of the process.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     vm.attach_current_thread(|env| {
-        // SAFETY: `activity_as_ptr` is the live NativeActivity instance.
+        // SAFETY: `activity_as_ptr` is the live NativeActivity instance; do not delete its reference.
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
         callback(env, &activity)
     })
