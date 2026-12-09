@@ -131,7 +131,8 @@ Also gone on sight:
   the assertions deliver;
 - a test that passes and fails on one tree (Principle 10): deleted where
   met, named in the pull request with where its contract still stands, or
-  that it does not.
+  that it does not; kept only when its cause is shown to be its driver's
+  race and the driver is fixed, with a stress run as the evidence.
 
 A kept test asserts the decision and nothing on the way to it: it carries
 no frame count, pixel offset or private state, is named for what it proves,
