@@ -1,5 +1,3 @@
-//! Android owns color emoji rasterization: modern system fonts use COLRv1,
-//! which Swash cannot rasterize. Shaping and all other glyphs remain in cosmic-text.
 use anyhow::{Result, ensure};
 use gpui::{
     Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, Hsla, IsZero, LineLayout,
@@ -101,9 +99,10 @@ impl PlatformTextSystem for AndroidTextSystem {
         bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
         let pending = self.pending.lock().remove(params);
-        let image = match pending {
-            Some(image) => Some(image),
-            None => self.emoji_image(params)?,
+        let image = if pending.is_some() {
+            pending
+        } else {
+            self.emoji_image(params)?
         };
         if let Some(image) = image {
             Ok((image.bounds.size, image.pixels))

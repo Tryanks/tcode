@@ -51,8 +51,4 @@ impl PlatformDisplay for AndroidDisplay {
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds.get()
     }
-
-    fn visible_bounds(&self) -> Bounds<Pixels> {
-        self.bounds.get()
-    }
 }

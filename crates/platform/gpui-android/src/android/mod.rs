@@ -1,3 +1,16 @@
+macro_rules! emit {
+    ($callbacks:expr, $slot:ident($($arg:expr),*)) => {{
+        let callback = $callbacks.borrow_mut().$slot.take();
+        if let Some(mut callback) = callback {
+            let result = callback($($arg),*);
+            $callbacks.borrow_mut().$slot = Some(callback);
+            Some(result)
+        } else {
+            None
+        }
+    }};
+}
+
 mod dispatcher;
 mod display;
 mod host;
@@ -26,32 +39,31 @@ pub use host::{
     thermal_status as jni_thermal_status,
 };
 
-/// Installs the observer for the system screenshot tool's scrolling capture.
-/// Without one, every capture search is declined.
-pub fn set_scroll_capture_callback(callback: impl FnMut(ScrollCaptureRequest) + 'static) {
-    PLATFORM.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .expect("gpui-android::init_platform() must be called first")
-            .set_scroll_capture_callback(Box::new(callback));
-    });
-}
-
-/// Runs `callback` on the GPUI thread once the next frame is presented.
-pub fn after_next_frame(callback: impl FnOnce() + 'static) {
-    PLATFORM.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .expect("gpui-android::init_platform() must be called first")
-            .after_next_frame(Box::new(callback));
-    });
-}
-
 thread_local! {
     static PLATFORM: RefCell<Option<Rc<AndroidPlatform>>> = const { RefCell::new(None) };
 }
 
-/// Creates the process-wide platform. Must be called once, from `android_main`.
+fn with_platform(f: impl FnOnce(&AndroidPlatform)) {
+    PLATFORM.with(|slot| {
+        f(slot
+            .borrow()
+            .as_ref()
+            .expect("gpui-android::init_platform() must be called first"))
+    });
+}
+
+pub fn set_scroll_capture_callback(callback: impl FnMut(ScrollCaptureRequest) + 'static) {
+    with_platform(|platform| platform.set_scroll_capture_callback(Box::new(callback)));
+}
+
+pub fn after_next_frame(callback: impl FnOnce() + 'static) {
+    with_platform(|platform| platform.after_next_frame(Box::new(callback)));
+}
+
+pub fn set_back_callback(callback: impl FnMut() + 'static) {
+    with_platform(|platform| platform.set_process_back_callback(Box::new(callback)));
+}
+
 pub fn init_platform(app: &AndroidApp) {
     host::initialize(app);
     PLATFORM.with(|slot| {
@@ -70,17 +82,4 @@ pub fn platform() -> Rc<dyn gpui::Platform> {
             .cloned()
             .expect("gpui-android::init_platform() must be called before platform()")
     })
-}
-
-/// Installs a process-level observer for unhandled Android back actions.
-///
-/// A window-specific handler registered through `PlatformWindow` takes
-/// precedence. This hook makes the back button observable by simple hosts.
-pub fn set_back_callback(callback: impl FnMut() + 'static) {
-    PLATFORM.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .expect("gpui-android::init_platform() must be called first")
-            .set_process_back_callback(Box::new(callback));
-    });
 }

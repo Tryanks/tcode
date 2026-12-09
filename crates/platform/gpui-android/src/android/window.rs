@@ -1,12 +1,15 @@
-use super::{display::AndroidDisplay, host};
+use super::{
+    display::AndroidDisplay,
+    host::{self, HostEvent},
+};
 use android_activity::input::{KeyAction, Keycode, MotionAction};
 use gpui::{
     Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, FrameRequestSource, GpuSpecs,
-    KeyUpEvent, Keystroke, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
-    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    Scene, Size, TextInputConfiguration, TextInputStateChange, TouchEvent, TouchId, TouchPhase,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowInsets, WindowVisibility,
-    point, px, size,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
+    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange, TouchEvent,
+    TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowInsets,
+    WindowVisibility, point, px, size,
 };
 use gpui_mobile_pacing::FramePacer;
 use gpui_mobile_touch::TwoFingerGestures;
@@ -20,6 +23,8 @@ use std::{
     cell::{Cell, RefCell},
     fmt,
     rc::Rc,
+    sync::Arc,
+    time::Instant,
 };
 
 #[derive(Clone)]
@@ -28,10 +33,6 @@ pub(crate) struct NativeSurface {
 }
 
 impl NativeSurface {
-    fn new(window: NativeWindow) -> Self {
-        Self { window }
-    }
-
     fn physical_size(&self) -> Size<DevicePixels> {
         size(
             DevicePixels(self.window.width().max(1)),
@@ -58,9 +59,24 @@ impl HasWindowHandle for NativeSurface {
 
 impl HasDisplayHandle for NativeSurface {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
-        let raw = RawDisplayHandle::Android(AndroidDisplayHandle::new());
-        // SAFETY: Android's display handle contains no borrowed pointers.
-        Ok(unsafe { DisplayHandle::borrow_raw(raw) })
+        Ok(android_display_handle())
+    }
+}
+
+fn android_display_handle() -> DisplayHandle<'static> {
+    let raw = RawDisplayHandle::Android(AndroidDisplayHandle::new());
+    // SAFETY: Android's display handle contains no borrowed pointers.
+    unsafe { DisplayHandle::borrow_raw(raw) }
+}
+
+fn surface_config(
+    size: Size<DevicePixels>,
+    background: WindowBackgroundAppearance,
+) -> WgpuSurfaceConfig {
+    WgpuSurfaceConfig {
+        size,
+        transparent: background != WindowBackgroundAppearance::Opaque,
+        preferred_present_mode: Some(gpui_wgpu::wgpu::PresentMode::Fifo),
     }
 }
 
@@ -69,7 +85,7 @@ struct Callbacks {
     request_frame: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     input: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
     active: Option<Box<dyn FnMut(bool)>>,
-    resize: Option<ResizeCallback>,
+    resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
     display: Option<Box<dyn FnMut()>>,
     should_close: Option<Box<dyn FnMut() -> bool>>,
     close: Option<Box<dyn FnOnce()>>,
@@ -79,8 +95,6 @@ struct Callbacks {
     visibility: Option<Box<dyn FnMut(WindowVisibility)>>,
     back: Option<Box<dyn FnMut()>>,
 }
-
-type ResizeCallback = Box<dyn FnMut(Size<Pixels>, f32)>;
 
 struct WindowState {
     native_surface: Option<NativeSurface>,
@@ -105,7 +119,6 @@ pub(crate) struct AndroidWindowInner {
     pacing: RefCell<FramePacer>,
     forced_frame_requested: Cell<bool>,
     frames_suspended: Cell<bool>,
-    /// Run once the next frame has been presented.
     after_frame: RefCell<Vec<Box<dyn FnOnce()>>>,
     reported_visibility: Cell<Option<WindowVisibility>>,
     keyboard_tap: Cell<Option<Point<Pixels>>>,
@@ -125,20 +138,17 @@ impl AndroidWindow {
         background: WindowBackgroundAppearance,
         native_window: NativeWindow,
     ) -> anyhow::Result<Self> {
-        let surface = NativeSurface::new(native_window);
+        let surface = NativeSurface {
+            window: native_window,
+        };
         let physical_size = surface.physical_size();
-        let logical_size = logical_size(physical_size, scale_factor);
-        let bounds = Bounds::new(point(px(0.0), px(0.0)), logical_size);
+        let bounds = Bounds::new(Point::default(), logical_size(physical_size, scale_factor));
         display.set_bounds(bounds);
         crate::FIRST_FRAME_RENDERED.store(false, std::sync::atomic::Ordering::Release);
         let renderer = WgpuRenderer::new(
             gpu_context.clone(),
             &surface,
-            WgpuSurfaceConfig {
-                size: physical_size,
-                transparent: background != WindowBackgroundAppearance::Opaque,
-                preferred_present_mode: Some(gpui_wgpu::wgpu::PresentMode::Fifo),
-            },
+            surface_config(physical_size, background),
             None,
         )?;
         host::attach_surface(&surface.window);
@@ -154,23 +164,22 @@ impl AndroidWindow {
                 appearance,
                 background,
                 active: true,
-                mouse_position: point(px(0.0), px(0.0)),
+                mouse_position: Point::default(),
                 input_handler: None,
                 input_configuration: TextInputConfiguration::default(),
                 insets: WindowInsets::default(),
                 back_enabled: false,
             }),
-            callbacks: RefCell::new(Callbacks::default()),
-            pacing: RefCell::new(FramePacer::default()),
+            callbacks: RefCell::default(),
+            pacing: RefCell::default(),
             forced_frame_requested: Cell::new(true),
             frames_suspended: Cell::new(false),
-            after_frame: RefCell::new(Vec::new()),
+            after_frame: RefCell::default(),
             reported_visibility: Cell::new(None),
             keyboard_tap: Cell::new(None),
             touch_gestures: RefCell::default(),
-            input_sync: RefCell::new(Default::default()),
+            input_sync: RefCell::default(),
         }));
-        // The forced first frame draws only once a frame runs.
         host::request_frame();
         Ok(window)
     }
@@ -179,13 +188,10 @@ impl AndroidWindow {
         let mut state = self.0.state.borrow_mut();
         match native_window {
             Some(native_window) => {
-                let surface = NativeSurface::new(native_window.clone());
-                let physical_size = surface.physical_size();
-                let config = WgpuSurfaceConfig {
-                    size: physical_size,
-                    transparent: state.background != WindowBackgroundAppearance::Opaque,
-                    preferred_present_mode: Some(gpui_wgpu::wgpu::PresentMode::Fifo),
+                let surface = NativeSurface {
+                    window: native_window.clone(),
                 };
+                let config = surface_config(surface.physical_size(), state.background);
                 let instance = self
                     .0
                     .gpu_context
@@ -217,8 +223,6 @@ impl AndroidWindow {
         self.report_visibility();
     }
 
-    /// The activity's surface exists exactly while it is on screen, so it is
-    /// the window's visibility.
     fn current_visibility(&self) -> WindowVisibility {
         if self.0.state.borrow().native_surface.is_some() {
             WindowVisibility::Visible
@@ -227,8 +231,6 @@ impl AndroidWindow {
         }
     }
 
-    /// Reports a visibility transition to GPUI once `on_visibility_change`
-    /// has registered its callback; only changes since the last report fire.
     fn report_visibility(&self) {
         let Some(reported) = self.0.reported_visibility.get() else {
             return;
@@ -238,11 +240,7 @@ impl AndroidWindow {
             return;
         }
         self.0.reported_visibility.set(Some(visibility));
-        let callback = self.0.callbacks.borrow_mut().visibility.take();
-        if let Some(mut callback) = callback {
-            callback(visibility);
-            self.0.callbacks.borrow_mut().visibility = Some(callback);
-        }
+        emit!(self.0.callbacks, visibility(visibility));
     }
 
     pub(crate) fn resize_from_native_window(&self) {
@@ -254,62 +252,35 @@ impl AndroidWindow {
             let physical = surface.physical_size();
             state.renderer.update_drawable_size(physical);
             let logical = logical_size(physical, state.scale_factor);
-            state.bounds = Bounds::new(point(px(0.0), px(0.0)), logical);
+            state.bounds = Bounds::new(Point::default(), logical);
             self.0.display.set_bounds(state.bounds);
             (logical, state.scale_factor)
         };
-        self.invoke_resize(logical, scale);
+        emit!(self.0.callbacks, resize(logical, scale));
         self.schedule_frame();
     }
 
     pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
-        let changed = {
-            let mut state = self.0.state.borrow_mut();
-            if (state.scale_factor - scale_factor).abs() < f32::EPSILON {
-                false
-            } else {
-                state.scale_factor = scale_factor;
-                true
-            }
-        };
-        if changed {
-            self.resize_from_native_window();
+        let mut state = self.0.state.borrow_mut();
+        if (state.scale_factor - scale_factor).abs() < f32::EPSILON {
+            return;
         }
+        state.scale_factor = scale_factor;
+        drop(state);
+        self.resize_from_native_window();
     }
 
     pub(crate) fn set_appearance(&self, appearance: WindowAppearance) {
-        let changed = {
-            let mut state = self.0.state.borrow_mut();
-            if state.appearance == appearance {
-                false
-            } else {
-                state.appearance = appearance;
-                true
-            }
-        };
-        if changed {
-            let callback = self.0.callbacks.borrow_mut().appearance.take();
-            if let Some(mut callback) = callback {
-                callback();
-                self.0.callbacks.borrow_mut().appearance = Some(callback);
-            }
-            self.schedule_frame();
+        if std::mem::replace(&mut self.0.state.borrow_mut().appearance, appearance) == appearance {
+            return;
         }
+        emit!(self.0.callbacks, appearance());
+        self.schedule_frame();
     }
 
     pub(crate) fn set_active(&self, active: bool) {
-        let changed = {
-            let mut state = self.0.state.borrow_mut();
-            let changed = state.active != active;
-            state.active = active;
-            changed
-        };
-        if changed {
-            let callback = self.0.callbacks.borrow_mut().active.take();
-            if let Some(mut callback) = callback {
-                callback(active);
-                self.0.callbacks.borrow_mut().active = Some(callback);
-            }
+        if std::mem::replace(&mut self.0.state.borrow_mut().active, active) != active {
+            emit!(self.0.callbacks, active(active));
         }
     }
 
@@ -322,18 +293,17 @@ impl AndroidWindow {
         ime_bottom: i32,
     ) {
         let scale = self.scale_factor();
+        let edge = |value: i32| px(value as f32 / scale);
         let insets = WindowInsets {
             safe_area: Edges {
-                top: px(top as f32 / scale),
-                right: px(right as f32 / scale),
-                bottom: px(bottom as f32 / scale),
-                left: px(left as f32 / scale),
+                top: edge(top),
+                right: edge(right),
+                bottom: edge(bottom),
+                left: edge(left),
             },
             ime: Edges {
-                top: px(0.0),
-                right: px(0.0),
-                bottom: px(ime_bottom as f32 / scale),
-                left: px(0.0),
+                bottom: edge(ime_bottom),
+                ..Edges::default()
             },
             corner_radii: gpui::Corners::default(),
         };
@@ -341,20 +311,9 @@ impl AndroidWindow {
         if previous == insets {
             return;
         }
-        // GPUI refreshes the window from these callbacks and wakes the frame
-        // source itself, so no frame is scheduled here.
-        let callback = self.0.callbacks.borrow_mut().insets.take();
-        if let Some(mut callback) = callback {
-            callback(insets.clone());
-            self.0.callbacks.borrow_mut().insets = Some(callback);
-        }
-        if previous.ime == insets.ime {
-            return;
-        }
-        let callback = self.0.callbacks.borrow_mut().visual_viewport.take();
-        if let Some(mut callback) = callback {
-            callback();
-            self.0.callbacks.borrow_mut().visual_viewport = Some(callback);
+        emit!(self.0.callbacks, insets(insets.clone()));
+        if previous.ime != insets.ime {
+            emit!(self.0.callbacks, visual_viewport());
         }
     }
 
@@ -362,31 +321,24 @@ impl AndroidWindow {
         if !self.0.state.borrow().back_enabled {
             return false;
         }
-        let callback = self.0.callbacks.borrow_mut().back.take();
-        if let Some(mut callback) = callback {
-            callback();
-            self.0.callbacks.borrow_mut().back = Some(callback);
-            true
-        } else {
-            false
-        }
+        emit!(self.0.callbacks, back()).is_some()
     }
 
-    pub(crate) fn handle_host_event(&self, event: host::HostEvent) {
+    pub(crate) fn handle_host_event(&self, event: HostEvent) {
         if matches!(
             &event,
-            host::HostEvent::InputState { .. }
-                | host::HostEvent::CommitText(_)
-                | host::HostEvent::SetComposingText(_)
-                | host::HostEvent::FinishComposing
-                | host::HostEvent::DeleteBackward
-                | host::HostEvent::Key { .. }
+            HostEvent::InputState { .. }
+                | HostEvent::CommitText(_)
+                | HostEvent::SetComposingText(_)
+                | HostEvent::FinishComposing
+                | HostEvent::DeleteBackward
+                | HostEvent::Key { .. }
         ) {
-            self.0.pacing.borrow_mut().input(std::time::Instant::now());
+            self.0.pacing.borrow_mut().input(Instant::now());
             host::request_frame();
         }
         match event {
-            host::HostEvent::InputState {
+            HostEvent::InputState {
                 revision,
                 serial,
                 state,
@@ -406,43 +358,36 @@ impl AndroidWindow {
                 }
                 self.sync_input_state(true);
             }
-            host::HostEvent::CommitText(text) => {
-                self.with_input_handler(|handler| {
-                    handler.replace_text_in_range(None, &text);
-                    handler.unmark_text();
-                });
+            HostEvent::CommitText(text) => self.with_input_handler(|handler| {
+                handler.replace_text_in_range(None, &text);
+                handler.unmark_text();
+            }),
+            HostEvent::SetComposingText(text) => self.with_input_handler(|handler| {
+                handler.replace_and_mark_text_in_range(None, &text, None);
+            }),
+            HostEvent::FinishComposing => {
+                self.with_input_handler(PlatformInputHandler::unmark_text)
             }
-            host::HostEvent::SetComposingText(text) => {
-                self.with_input_handler(|handler| {
-                    handler.replace_and_mark_text_in_range(None, &text, None);
-                });
-            }
-            host::HostEvent::FinishComposing => {
-                self.with_input_handler(PlatformInputHandler::unmark_text);
-            }
-            host::HostEvent::DeleteBackward => {
-                self.delete_backward();
-            }
-            host::HostEvent::Key {
+            HostEvent::DeleteBackward => self.delete_backward(),
+            HostEvent::Key {
                 key_code,
                 down,
                 unicode_code_point,
                 meta_state,
             } => self.handle_host_key(key_code, down, unicode_code_point, meta_state),
-            host::HostEvent::Insets {
+            HostEvent::Insets {
                 left,
                 top,
                 right,
                 bottom,
                 ime_bottom,
             } => self.update_insets(left, top, right, bottom, ime_bottom),
-            // The platform answers these itself; a window handler is never asked.
-            host::HostEvent::Back
-            | host::HostEvent::ScrollCapture(_)
-            | host::HostEvent::Frame
-            | host::HostEvent::RefreshRate(_)
-            | host::HostEvent::ThermalStatus(_)
-            | host::HostEvent::PowerSaveMode(_) => {}
+            HostEvent::Back
+            | HostEvent::ScrollCapture(_)
+            | HostEvent::Frame
+            | HostEvent::RefreshRate(_)
+            | HostEvent::ThermalStatus(_)
+            | HostEvent::PowerSaveMode(_) => {}
         }
     }
 
@@ -451,8 +396,6 @@ impl AndroidWindow {
         self.with_input_handler(|handler| {
             handled = crate::text_input::delete_backward(handler);
         });
-        // Terminal handlers accept committed text but expose no editable buffer.
-        // Release the handler borrow before dispatching to the focused view.
         if !handled {
             let keystroke = Keystroke {
                 key: "backspace".into(),
@@ -463,7 +406,7 @@ impl AndroidWindow {
                 keystroke.clone(),
                 false,
             )));
-            self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+            self.key_up(keystroke);
         }
     }
 
@@ -476,7 +419,6 @@ impl AndroidWindow {
         }
     }
 
-    // Query outside GPUI's draw callback, when its window can be borrowed again.
     fn sync_input_state(&self, force: bool) {
         let mut handler = self.0.state.borrow_mut().input_handler.take();
         let state = handler
@@ -505,30 +447,25 @@ impl AndroidWindow {
 
         self.0.pacing.borrow_mut().set_touching(
             !matches!(action, MotionAction::Up | MotionAction::Cancel),
-            std::time::Instant::now(),
+            Instant::now(),
         );
         host::request_frame();
 
         let action_pointer = event.pointer_index();
         let scale = self.scale_factor();
         let down_time = u64::try_from(event.down_time()).unwrap_or_default();
-        // ACTION_DOWN begins every gesture, so no finger of an earlier one is
-        // still down even if its release never arrived.
         if action == MotionAction::Down {
             self.0.touch_gestures.take();
         }
 
         let mut touches = Vec::with_capacity(event.pointer_count());
         for pointer in event.pointers() {
+            let is_action_pointer = pointer.pointer_index() == action_pointer;
             let phase = match action {
-                MotionAction::Down | MotionAction::PointerDown
-                    if pointer.pointer_index() == action_pointer =>
-                {
+                MotionAction::Down | MotionAction::PointerDown if is_action_pointer => {
                     TouchPhase::Started
                 }
-                MotionAction::Up | MotionAction::PointerUp
-                    if pointer.pointer_index() == action_pointer =>
-                {
+                MotionAction::Up | MotionAction::PointerUp if is_action_pointer => {
                     TouchPhase::Ended
                 }
                 MotionAction::Cancel => TouchPhase::Cancelled,
@@ -538,20 +475,14 @@ impl AndroidWindow {
             self.0.state.borrow_mut().mouse_position = position;
 
             if phase == TouchPhase::Started {
-                // Resolve against the handler installed by this tap's frame,
-                // so switching between two inputs works as well as retapping one.
                 self.0.keyboard_tap.set(Some(position));
                 self.schedule_frame();
             }
 
-            // Android pointer ids are stable only within one gesture. Pairing
-            // each id with ACTION_DOWN's monotonic timestamp gives GPUI the
-            // same never-reused touch identity that the UIKit bridge assigns.
             let pointer_id = u64::try_from(pointer.pointer_id()).unwrap_or_default() & 0x3f;
-            let id = TouchId(down_time.wrapping_mul(64).wrapping_add(pointer_id));
             let pressure = pointer.pressure();
             touches.push(TouchEvent {
-                id,
+                id: TouchId(down_time.wrapping_mul(64).wrapping_add(pointer_id)),
                 phase,
                 position,
                 predicted_position: None,
@@ -566,52 +497,27 @@ impl AndroidWindow {
     }
 
     pub(crate) fn handle_key(&self, event: &android_activity::input::KeyEvent<'_>) -> KeyResult {
-        if event.key_code() == Keycode::Back && event.action() == KeyAction::Up {
+        let key_code = event.key_code();
+        if key_code == Keycode::Back && event.action() == KeyAction::Up {
             return KeyResult::Back;
         }
-        let Some(key) = key_name(event.key_code()) else {
+        let Some(key) = key_name(key_code) else {
             return KeyResult::Unhandled;
         };
-        let raw_meta = event.meta_state().0;
-        let modifiers = Modifiers {
-            shift: raw_meta & 0x1 != 0,
-            alt: raw_meta & 0x2 != 0,
-            control: raw_meta & 0x1000 != 0,
-            platform: raw_meta & 0x10000 != 0,
-            function: false,
-        };
-        let key_char = printable_key(event.key_code(), modifiers.shift);
+        let modifiers = meta_modifiers(event.meta_state().0);
         let keystroke = Keystroke {
             modifiers,
             key,
-            key_char,
+            key_char: printable_key(key_code, modifiers.shift),
         };
         match event.action() {
             KeyAction::Down => {
-                let multi_line = self.0.state.borrow().input_configuration.input_action
-                    == gpui::TextInputAction::Enter;
-                let mut input = crate::text_input::ime_key_down(keystroke, multi_line);
-                // Hardware printable keys still visit bindings; only plain
-                // multiline Enter uses the text replacement path.
+                let mut input = self.ime_key_down(keystroke);
                 input.prefer_character_input &= input.keystroke.key == "enter";
                 input.is_held = event.repeat_count() > 0;
-                let text_to_insert = input
-                    .keystroke
-                    .key_char
-                    .clone()
-                    .filter(|_| !modifiers.control && !modifiers.alt && !modifiers.platform);
-                let result = self.dispatch_input(PlatformInput::KeyDown(input));
-                if result.propagate
-                    && let Some(text) = text_to_insert
-                {
-                    self.with_input_handler(|handler| {
-                        handler.replace_text_in_range(None, &text);
-                    });
-                }
+                self.key_down(input);
             }
-            KeyAction::Up => {
-                self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
-            }
+            KeyAction::Up => self.key_up(keystroke),
             _ => return KeyResult::Unhandled,
         }
         KeyResult::Handled
@@ -619,7 +525,8 @@ impl AndroidWindow {
 
     fn handle_host_key(&self, key_code: i32, down: bool, unicode_code_point: i32, meta_state: i32) {
         let key_code = Keycode::from(key_code as u32);
-        if key_code == Keycode::Del && meta_state & (0x2 | 0x1000 | 0x10000) == 0 {
+        let modifiers = meta_modifiers(meta_state as u32);
+        if key_code == Keycode::Del && !modifiers.alt && !modifiers.control && !modifiers.platform {
             if down {
                 self.delete_backward();
             }
@@ -637,34 +544,42 @@ impl AndroidWindow {
         let Some(key) = key_name(key_code).or_else(|| key_char.clone()) else {
             return;
         };
-        let raw_meta = meta_state as u32;
         let keystroke = Keystroke {
-            modifiers: Modifiers {
-                shift: raw_meta & 0x1 != 0,
-                alt: raw_meta & 0x2 != 0,
-                control: raw_meta & 0x1000 != 0,
-                platform: raw_meta & 0x10000 != 0,
-                function: false,
-            },
+            modifiers,
             key,
-            key_char: key_char.clone(),
+            key_char,
         };
         if down {
-            let multi_line = self.0.state.borrow().input_configuration.input_action
-                == gpui::TextInputAction::Enter;
-            let event = crate::text_input::ime_key_down(keystroke, multi_line);
-            let key_char = event.keystroke.key_char.clone();
-            let result = self.dispatch_input(PlatformInput::KeyDown(event));
-            if result.propagate
-                && let Some(text) = key_char.filter(|_| raw_meta & (0x2 | 0x1000 | 0x10000) == 0)
-            {
-                self.with_input_handler(|handler| {
-                    handler.replace_text_in_range(None, &text);
-                });
-            }
+            self.key_down(self.ime_key_down(keystroke));
         } else {
-            self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+            self.key_up(keystroke);
         }
+    }
+
+    fn ime_key_down(&self, keystroke: Keystroke) -> KeyDownEvent {
+        let multi_line =
+            self.0.state.borrow().input_configuration.input_action == gpui::TextInputAction::Enter;
+        crate::text_input::ime_key_down(keystroke, multi_line)
+    }
+
+    fn key_down(&self, input: KeyDownEvent) {
+        let modifiers = input.keystroke.modifiers;
+        let text = input
+            .keystroke
+            .key_char
+            .clone()
+            .filter(|_| !modifiers.control && !modifiers.alt && !modifiers.platform);
+        if self.dispatch_input(PlatformInput::KeyDown(input)).propagate
+            && let Some(text) = text
+        {
+            self.with_input_handler(|handler| {
+                handler.replace_text_in_range(None, &text);
+            });
+        }
+    }
+
+    fn key_up(&self, keystroke: Keystroke) {
+        self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
     }
 
     pub(crate) fn pump_frame(&self, force: bool) {
@@ -672,36 +587,25 @@ impl AndroidWindow {
             host::pause_frames();
             return;
         }
-        let now = std::time::Instant::now();
-        let needed = self.0.pacing.borrow_mut().begin_frame(now);
+        let needed = self.0.pacing.borrow_mut().begin_frame(Instant::now());
         let forced = self.0.forced_frame_requested.replace(false);
         let force = force || forced;
         if !force && !needed {
             host::pause_frames();
             return;
         }
-        let callback = self.0.callbacks.borrow_mut().request_frame.take();
-        if let Some(mut callback) = callback {
-            // Grace ticks keep the Choreographer and frame-rate vote without
-            // re-presenting an unchanged scene; GPUI itself keeps presenting
-            // after high-rate input.
-            callback(RequestFrameOptions {
+        emit!(
+            self.0.callbacks,
+            request_frame(RequestFrameOptions {
                 force_render: force,
                 signal_source: FrameRequestSource::NativeCallback,
                 ..Default::default()
-            });
-            self.0.callbacks.borrow_mut().request_frame = Some(callback);
-        }
-        // `request_frame` presents synchronously, so the frame is on screen.
+            })
+        );
         for callback in std::mem::take(&mut *self.0.after_frame.borrow_mut()) {
             callback();
         }
-        if self
-            .0
-            .pacing
-            .borrow_mut()
-            .end_frame(std::time::Instant::now())
-        {
+        if self.0.pacing.borrow_mut().end_frame(Instant::now()) {
             host::request_frame();
         } else {
             host::pause_frames();
@@ -713,8 +617,6 @@ impl AndroidWindow {
                     .element_bounds()
                     .is_some_and(|bounds| bounds.contains(&position))
                 {
-                    // IME dismissal preserves GPUI focus, so FocusGained alone
-                    // cannot reopen it when the user resumes editing.
                     host::show_keyboard();
                 }
             });
@@ -732,11 +634,7 @@ impl AndroidWindow {
     }
 
     pub(crate) fn display_changed(&self) {
-        let callback = self.0.callbacks.borrow_mut().display.take();
-        if let Some(mut callback) = callback {
-            callback();
-            self.0.callbacks.borrow_mut().display = Some(callback);
-        }
+        emit!(self.0.callbacks, display());
     }
 
     pub(crate) fn schedule_forced_frame(&self) {
@@ -750,39 +648,18 @@ impl AndroidWindow {
     }
 
     fn dispatch_input(&self, input: PlatformInput) -> DispatchEventResult {
-        self.0.pacing.borrow_mut().input(std::time::Instant::now());
+        self.0.pacing.borrow_mut().input(Instant::now());
         host::request_frame();
-        let callback = self.0.callbacks.borrow_mut().input.take();
-        if let Some(mut callback) = callback {
-            let result = callback(input);
-            self.0.callbacks.borrow_mut().input = Some(callback);
-            result
-        } else {
-            DispatchEventResult {
-                propagate: true,
-                default_prevented: false,
-            }
-        }
-    }
-
-    fn invoke_resize(&self, logical: Size<Pixels>, scale: f32) {
-        let callback = self.0.callbacks.borrow_mut().resize.take();
-        if let Some(mut callback) = callback {
-            callback(logical, scale);
-            self.0.callbacks.borrow_mut().resize = Some(callback);
-        }
+        emit!(self.0.callbacks, input(input)).unwrap_or(DispatchEventResult {
+            propagate: true,
+            default_prevented: false,
+        })
     }
 
     pub(crate) fn invoke_close(&self) {
-        let should_close = self.0.callbacks.borrow_mut().should_close.take();
-        let allow = if let Some(mut callback) = should_close {
-            let allow = callback();
-            self.0.callbacks.borrow_mut().should_close = Some(callback);
-            allow
-        } else {
-            true
-        };
-        if allow && let Some(callback) = self.0.callbacks.borrow_mut().close.take() {
+        if emit!(self.0.callbacks, should_close()).unwrap_or(true)
+            && let Some(callback) = self.0.callbacks.borrow_mut().close.take()
+        {
             callback();
         }
     }
@@ -801,44 +678,25 @@ fn logical_size(physical: Size<DevicePixels>, scale: f32) -> Size<Pixels> {
     )
 }
 
+fn meta_modifiers(meta: u32) -> Modifiers {
+    Modifiers {
+        shift: meta & 0x1 != 0,
+        alt: meta & 0x2 != 0,
+        control: meta & 0x1000 != 0,
+        platform: meta & 0x10000 != 0,
+        function: false,
+    }
+}
+
 fn key_name(key: Keycode) -> Option<String> {
+    let code = u32::from(key);
+    for (first, base, count) in [(Keycode::A, b'a', 26), (Keycode::Keycode0, b'0', 10)] {
+        let offset = code.wrapping_sub(first.into());
+        if offset < count {
+            return Some(char::from(base + offset as u8).to_string());
+        }
+    }
     let name = match key {
-        Keycode::A => "a",
-        Keycode::B => "b",
-        Keycode::C => "c",
-        Keycode::D => "d",
-        Keycode::E => "e",
-        Keycode::F => "f",
-        Keycode::G => "g",
-        Keycode::H => "h",
-        Keycode::I => "i",
-        Keycode::J => "j",
-        Keycode::K => "k",
-        Keycode::L => "l",
-        Keycode::M => "m",
-        Keycode::N => "n",
-        Keycode::O => "o",
-        Keycode::P => "p",
-        Keycode::Q => "q",
-        Keycode::R => "r",
-        Keycode::S => "s",
-        Keycode::T => "t",
-        Keycode::U => "u",
-        Keycode::V => "v",
-        Keycode::W => "w",
-        Keycode::X => "x",
-        Keycode::Y => "y",
-        Keycode::Z => "z",
-        Keycode::Keycode0 => "0",
-        Keycode::Keycode1 => "1",
-        Keycode::Keycode2 => "2",
-        Keycode::Keycode3 => "3",
-        Keycode::Keycode4 => "4",
-        Keycode::Keycode5 => "5",
-        Keycode::Keycode6 => "6",
-        Keycode::Keycode7 => "7",
-        Keycode::Keycode8 => "8",
-        Keycode::Keycode9 => "9",
         Keycode::Enter => "enter",
         Keycode::Space => "space",
         Keycode::Tab => "tab",
@@ -877,9 +735,7 @@ impl HasWindowHandle for AndroidWindow {
 
 impl HasDisplayHandle for AndroidWindow {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
-        let raw = RawDisplayHandle::Android(AndroidDisplayHandle::new());
-        // SAFETY: Android's display handle contains no borrowed pointers.
-        Ok(unsafe { DisplayHandle::borrow_raw(raw) })
+        Ok(android_display_handle())
     }
 }
 
@@ -900,10 +756,6 @@ impl PlatformWindow for AndroidWindow {
         self.bounds().size
     }
 
-    /// The IME overlays an edge-to-edge window rather than resizing it, so
-    /// the visible part of the layout viewport is everything above its inset.
-    /// System bars stay in `insets`; GPUI intersects both for
-    /// `fully_visible_bounds`.
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
         let state = self.0.state.borrow();
         let mut bounds = Bounds::new(Point::default(), state.bounds.size);
@@ -1056,10 +908,8 @@ impl PlatformWindow for AndroidWindow {
 
     fn draw(&self, scene: &Scene) {
         let mut state = self.0.state.borrow_mut();
-        if state.native_surface.is_some() {
-            if state.renderer.draw(scene) {
-                crate::FIRST_FRAME_RENDERED.store(true, std::sync::atomic::Ordering::Release);
-            }
+        if state.native_surface.is_some() && state.renderer.draw(scene) {
+            crate::FIRST_FRAME_RENDERED.store(true, std::sync::atomic::Ordering::Release);
         }
     }
 
@@ -1070,7 +920,7 @@ impl PlatformWindow for AndroidWindow {
         }
     }
 
-    fn sprite_atlas(&self) -> RcOrArcAtlas {
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.0.state.borrow().renderer.sprite_atlas().clone()
     }
 
@@ -1119,5 +969,3 @@ impl PlatformWindow for AndroidWindow {
         }
     }
 }
-
-type RcOrArcAtlas = std::sync::Arc<dyn PlatformAtlas>;

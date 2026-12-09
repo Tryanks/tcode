@@ -1,7 +1,6 @@
-//! JNI transport for activity-owned browser children. No GPUI entities cross threads.
 use futures::channel::{mpsc, oneshot};
 use jni::{
-    EnvUnowned, JavaVM,
+    EnvUnowned,
     errors::LogErrorAndDefault,
     jni_sig, jni_str,
     objects::{JByteArray, JObject, JString, JValue},
@@ -39,7 +38,6 @@ pub enum Reply {
     Png(Vec<u8>),
 }
 
-/// A generation id is never reused, including across activity recreation.
 pub struct Browser {
     id: u64,
 }
@@ -56,7 +54,7 @@ impl Browser {
         Ok((browser, receiver))
     }
     pub fn command(&self, operation: &str, value: &str, bounds: [i32; 4]) {
-        dispatch(self.id, 0, operation.to_owned(), value.to_owned(), bounds);
+        dispatch(self.id, 0, operation, value, bounds);
     }
     pub fn request(
         &self,
@@ -72,13 +70,7 @@ impl Browser {
                 sender,
             },
         );
-        dispatch(
-            self.id,
-            request,
-            operation.to_owned(),
-            value.to_owned(),
-            [0; 4],
-        );
+        dispatch(self.id, request, operation, value, [0; 4]);
         let guard = RequestGuard(request);
         async move {
             let _guard = guard;
@@ -120,51 +112,44 @@ fn complete(request: u64, result: Result<Reply, String>) {
         let _ = pending.sender.send(result);
     }
 }
-fn dispatch(id: u64, request: u64, operation: String, value: String, bounds: [i32; 4]) {
+fn dispatch(id: u64, request: u64, operation: &str, value: &str, bounds: [i32; 4]) {
     let Some(app) = super::host::APP.lock().clone() else {
         failed(id, request, "Android activity is unavailable".into());
         return;
     };
+    let (operation, value) = (operation.to_owned(), value.to_owned());
     let callback_app = app.clone();
     app.run_on_java_main_thread(Box::new(move || {
-        // SAFETY: the AndroidApp retains the activity and its VM for this callback.
-        let vm = unsafe { JavaVM::from_raw(callback_app.vm_as_ptr().cast()) };
-        // The UI thread is already attached, so this only pushes a local frame.
-        let result = vm
-            .attach_current_thread(|env| -> jni::errors::Result<()> {
-                // SAFETY: this is the live NativeActivity instance; do not delete its reference.
-                let activity =
-                    unsafe { JObject::from_raw(env, callback_app.activity_as_ptr().cast()) };
-                let host = env
-                    .get_field(
-                        &activity,
-                        jni_str!("previewHost"),
-                        jni_sig!("Lcom/tryanks/tcode/PreviewHost;"),
-                    )?
-                    .l()?;
-                let operation = env.new_string(&operation)?;
-                let value = env.new_string(&value)?;
-                env.call_method(
-                    host,
-                    jni_str!("command"),
-                    jni_sig!("(JJLjava/lang/String;Ljava/lang/String;IIII)V"),
-                    &[
-                        JValue::Long(id as i64),
-                        JValue::Long(request as i64),
-                        JValue::Object(operation.as_ref()),
-                        JValue::Object(value.as_ref()),
-                        JValue::Int(bounds[0]),
-                        JValue::Int(bounds[1]),
-                        JValue::Int(bounds[2]),
-                        JValue::Int(bounds[3]),
-                    ],
-                )
-                .inspect_err(|_| env.exception_clear())?;
-                Ok(())
-            })
-            .map_err(|e| e.to_string());
+        let result = super::host::attach(&callback_app, |env, activity| {
+            let host = env
+                .get_field(
+                    activity,
+                    jni_str!("previewHost"),
+                    jni_sig!("Lcom/tryanks/tcode/PreviewHost;"),
+                )?
+                .l()?;
+            let operation = env.new_string(&operation)?;
+            let value = env.new_string(&value)?;
+            env.call_method(
+                host,
+                jni_str!("command"),
+                jni_sig!("(JJLjava/lang/String;Ljava/lang/String;IIII)V"),
+                &[
+                    JValue::Long(id as i64),
+                    JValue::Long(request as i64),
+                    JValue::Object(operation.as_ref()),
+                    JValue::Object(value.as_ref()),
+                    JValue::Int(bounds[0]),
+                    JValue::Int(bounds[1]),
+                    JValue::Int(bounds[2]),
+                    JValue::Int(bounds[3]),
+                ],
+            )
+            .inspect_err(|_| env.exception_clear())?;
+            Ok::<_, jni::errors::Error>(())
+        });
         if let Err(error) = result {
-            failed(id, request, error);
+            failed(id, request, error.to_string());
         }
     }));
 }

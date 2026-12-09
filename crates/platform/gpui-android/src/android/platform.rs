@@ -90,24 +90,11 @@ impl AndroidPlatform {
         if self.quitting.get() {
             return;
         }
-
-        let callback = self.callbacks.borrow_mut().quit.take();
-        let allow = if let Some(mut callback) = callback {
-            let allow = callback();
-            self.callbacks.borrow_mut().quit = Some(callback);
-            allow
-        } else {
-            true
-        };
-        if allow {
+        if emit!(self.callbacks, quit()).unwrap_or(true) {
             self.quit_pending.set(false);
             self.quitting.set(true);
             host::finish_activity();
         } else {
-            // GPUI returns false when quit is requested from inside an App
-            // update because shutdown cannot borrow the App until that update
-            // ends. Retry at the event-loop boundary instead of swallowing the
-            // request as though it were a cancellation.
             self.quit_pending.set(true);
         }
         self.app.create_waker().wake();
@@ -124,22 +111,10 @@ impl AndroidPlatform {
         self.callbacks.borrow_mut().scroll_capture = Some(callback);
     }
 
-    /// Run `callback` once the next frame has been presented; a frame is
-    /// forced if nothing else requests one.
     pub(crate) fn after_next_frame(&self, callback: Box<dyn FnOnce()>) {
         match self.window() {
             Some(window) => window.after_next_frame(callback),
             None => callback(),
-        }
-    }
-
-    fn emit_scroll_capture(&self, request: ScrollCaptureRequest) {
-        let callback = self.callbacks.borrow_mut().scroll_capture.take();
-        if let Some(mut callback) = callback {
-            callback(request);
-            self.callbacks.borrow_mut().scroll_capture = Some(callback);
-        } else if let ScrollCaptureRequest::Search { request } = request {
-            host::scroll_capture_bounds(request, None);
         }
     }
 
@@ -149,6 +124,12 @@ impl AndroidPlatform {
             .as_ref()
             .and_then(Weak::upgrade)
             .map(AndroidWindow)
+    }
+
+    fn with_window(&self, f: impl FnOnce(AndroidWindow)) {
+        if let Some(window) = self.window() {
+            f(window);
+        }
     }
 
     fn scale_factor(&self) -> f32 {
@@ -172,64 +153,9 @@ impl AndroidPlatform {
         }
     }
 
-    fn emit_lifecycle(&self, phase: AppLifecyclePhase) {
-        let callback = self.callbacks.borrow_mut().lifecycle.take();
-        if let Some(mut callback) = callback {
-            callback(phase);
-            self.callbacks.borrow_mut().lifecycle = Some(callback);
-        }
-    }
-
-    fn emit_memory_warning(&self) {
-        let callback = self.callbacks.borrow_mut().memory_warning.take();
-        if let Some(mut callback) = callback {
-            callback();
-            self.callbacks.borrow_mut().memory_warning = Some(callback);
-        }
-    }
-
-    fn update_thermal_state(&self, status: i32) {
-        // MODERATE is throttling the platform says leaves the UX unimpaired;
-        // SEVERE is the first status at which it is impaired.
-        let thermal_state = match status {
-            0 => ThermalState::Nominal,
-            1 | 2 => ThermalState::Fair,
-            3 => ThermalState::Serious,
-            _ => ThermalState::Critical,
-        };
-        if self.thermal_state.replace(thermal_state) == thermal_state {
-            return;
-        }
-        let callback = self.callbacks.borrow_mut().thermal.take();
-        if let Some(mut callback) = callback {
-            callback();
-            self.callbacks.borrow_mut().thermal = Some(callback);
-        }
-    }
-
-    fn update_power_mode(&self, power_save: bool) {
-        // Android tells Battery Saver apart from nothing else, so any other
-        // state is unknown, as on macOS.
-        let power_mode = if power_save {
-            PowerMode::LowPower
-        } else {
-            PowerMode::Unknown
-        };
-        if self.power_mode.replace(power_mode) == power_mode {
-            return;
-        }
-        let callback = self.callbacks.borrow_mut().power_mode.take();
-        if let Some(mut callback) = callback {
-            callback();
-            self.callbacks.borrow_mut().power_mode = Some(callback);
-        }
-    }
-
-    fn emit_process_back(&self) {
-        let callback = self.callbacks.borrow_mut().process_back.take();
-        if let Some(mut callback) = callback {
-            callback();
-            self.callbacks.borrow_mut().process_back = Some(callback);
+    fn back(&self, window: &AndroidWindow) {
+        if !window.handle_back() {
+            emit!(self.callbacks, process_back());
         }
     }
 
@@ -244,12 +170,8 @@ impl AndroidPlatform {
         loop {
             let mut back = false;
             let read = events.next(|event| match event {
-                InputEvent::MotionEvent(event) => {
-                    if window.handle_motion(event) {
-                        InputStatus::Handled
-                    } else {
-                        InputStatus::Unhandled
-                    }
+                InputEvent::MotionEvent(event) if window.handle_motion(event) => {
+                    InputStatus::Handled
                 }
                 InputEvent::KeyEvent(event) => match window.handle_key(event) {
                     KeyResult::Handled => InputStatus::Handled,
@@ -261,8 +183,8 @@ impl AndroidPlatform {
                 },
                 _ => InputStatus::Unhandled,
             });
-            if back && !window.handle_back() {
-                self.emit_process_back();
+            if back {
+                self.back(&window);
             }
             if !read {
                 break;
@@ -271,43 +193,58 @@ impl AndroidPlatform {
     }
 
     fn process_host_events(&self) {
-        // A frame draws once, after every other event the drain holds.
         let mut frame = false;
         for event in host::drain() {
-            if let HostEvent::RefreshRate(rate) = event {
-                host::set_frame_rate(rate);
-                if self.display.set_refresh_rate(rate) {
-                    if let Some(window) = self.window() {
-                        window.display_changed();
-                    }
-                    self.emit_displays_changed();
-                }
-                continue;
-            }
-            if let HostEvent::ThermalStatus(status) = event {
-                self.update_thermal_state(status);
-                continue;
-            }
-            if let HostEvent::PowerSaveMode(enabled) = event {
-                self.update_power_mode(enabled);
-                continue;
-            }
-            let Some(window) = self.window() else {
-                continue;
-            };
             match event {
-                HostEvent::Frame => frame = true,
-                HostEvent::Back => {
-                    if !window.handle_back() {
-                        self.emit_process_back();
+                HostEvent::RefreshRate(rate) => {
+                    host::set_frame_rate(rate);
+                    if self.display.set_refresh_rate(rate) {
+                        self.with_window(|window| window.display_changed());
+                        self.emit_displays_changed();
                     }
                 }
-                HostEvent::ScrollCapture(request) => self.emit_scroll_capture(request),
-                event => window.handle_host_event(event),
+                HostEvent::ThermalStatus(status) => {
+                    let state = match status {
+                        0 => ThermalState::Nominal,
+                        1 | 2 => ThermalState::Fair,
+                        3 => ThermalState::Serious,
+                        _ => ThermalState::Critical,
+                    };
+                    if self.thermal_state.replace(state) != state {
+                        emit!(self.callbacks, thermal());
+                    }
+                }
+                HostEvent::PowerSaveMode(enabled) => {
+                    let mode = if enabled {
+                        PowerMode::LowPower
+                    } else {
+                        PowerMode::Unknown
+                    };
+                    if self.power_mode.replace(mode) != mode {
+                        emit!(self.callbacks, power_mode());
+                    }
+                }
+                event => {
+                    let Some(window) = self.window() else {
+                        continue;
+                    };
+                    match event {
+                        HostEvent::Frame => frame = true,
+                        HostEvent::Back => self.back(&window),
+                        HostEvent::ScrollCapture(request) => {
+                            if emit!(self.callbacks, scroll_capture(request)).is_none()
+                                && let ScrollCaptureRequest::Search { request } = request
+                            {
+                                host::scroll_capture_bounds(request, None);
+                            }
+                        }
+                        event => window.handle_host_event(event),
+                    }
+                }
             }
         }
-        if frame && let Some(window) = self.window() {
-            window.pump_frame(false);
+        if frame {
+            self.with_window(|window| window.pump_frame(false));
         }
     }
 
@@ -323,66 +260,65 @@ impl AndroidPlatform {
                 }
             }
             MainEvent::TerminateWindow { .. } => {
-                if let Some(window) = self.window() {
-                    // This must happen inside the poll callback while ANativeWindow is valid.
-                    window.set_surface(None);
-                }
+                self.with_window(|window| window.set_surface(None))
             }
-            MainEvent::WindowResized { .. } | MainEvent::ContentRectChanged { .. } => {
-                if let Some(window) = self.window() {
+            MainEvent::WindowResized { .. } | MainEvent::ContentRectChanged { .. } => self
+                .with_window(|window| {
                     window.resize_from_native_window();
                     self.emit_displays_changed();
-                }
+                }),
+            MainEvent::RedrawNeeded { .. } => self.with_window(|window| window.pump_frame(true)),
+            MainEvent::GainedFocus => self.with_window(|window| window.set_active(true)),
+            MainEvent::LostFocus => self.with_window(|window| window.set_active(false)),
+            MainEvent::ConfigChanged { .. } => self.with_window(|window| {
+                window.set_scale_factor(self.scale_factor());
+                window.set_appearance(self.appearance());
+            }),
+            MainEvent::LowMemory => {
+                emit!(self.callbacks, memory_warning());
             }
-            MainEvent::RedrawNeeded { .. } => {
-                if let Some(window) = self.window() {
-                    window.pump_frame(true);
-                }
-            }
-            MainEvent::GainedFocus => {
-                if let Some(window) = self.window() {
-                    window.set_active(true);
-                }
-            }
-            MainEvent::LostFocus => {
-                if let Some(window) = self.window() {
-                    window.set_active(false);
-                }
-            }
-            MainEvent::ConfigChanged { .. } => {
-                if let Some(window) = self.window() {
-                    window.set_scale_factor(self.scale_factor());
-                    window.set_appearance(self.appearance());
-                }
-            }
-            MainEvent::LowMemory => self.emit_memory_warning(),
             MainEvent::Start => self.emit_lifecycle(AppLifecyclePhase::Foreground),
             MainEvent::Resume { .. } => {
                 self.emit_lifecycle(AppLifecyclePhase::Active);
-                if let Some(window) = self.window() {
+                self.with_window(|window| {
                     window.set_active(true);
                     window.set_frames_suspended(false);
-                }
+                });
             }
             MainEvent::Pause => {
                 self.emit_lifecycle(AppLifecyclePhase::Inactive);
-                if let Some(window) = self.window() {
+                self.with_window(|window| {
                     window.set_frames_suspended(true);
                     window.set_active(false);
-                }
+                });
             }
             MainEvent::Stop => self.emit_lifecycle(AppLifecyclePhase::Background),
             MainEvent::Destroy => {
-                if let Some(window) = self.window() {
+                self.with_window(|window| {
                     window.invoke_close();
                     window.set_surface(None);
-                }
+                });
                 self.quitting.set(true);
             }
-            MainEvent::InsetsChanged { .. } | MainEvent::SaveState { .. } => {}
             _ => {}
         }
     }
+
+    fn emit_lifecycle(&self, phase: AppLifecyclePhase) {
+        emit!(self.callbacks, lifecycle(phase));
+    }
+}
+
+fn no_credentials<T>() -> Task<Result<T>> {
+    Task::ready(Err(anyhow!(
+        "credential storage is not implemented on Android"
+    )))
+}
+
+fn no_path<T>() -> oneshot::Receiver<Result<Option<T>>> {
+    let (sender, receiver) = oneshot::channel();
+    let _ = sender.send(Ok(None));
+    receiver
 }
 
 fn load_android_text_system() -> Arc<dyn PlatformTextSystem> {
@@ -421,7 +357,6 @@ struct AndroidKeyboardLayout;
 struct AndroidGestures;
 
 impl PlatformGestures for AndroidGestures {
-    /// Read once, when GPUI opens the window.
     fn tuning(&self) -> GestureTuning {
         let defaults = GestureTuning::default();
         let long_press_duration = host::long_press_timeout().unwrap_or_else(|error| {
@@ -469,10 +404,10 @@ impl Platform for AndroidPlatform {
     fn run(&self, on_finish_launching: Box<dyn FnOnce()>) {
         let mut launch = Some(on_finish_launching);
         while !self.quitting.get() {
-            self.app.poll_events(None, |event| match event {
-                PollEvent::Main(event) => self.handle_main_event(event),
-                PollEvent::Wake | PollEvent::Timeout => {}
-                _ => {}
+            self.app.poll_events(None, |event| {
+                if let PollEvent::Main(event) = event {
+                    self.handle_main_event(event);
+                }
             });
 
             if launch.is_some() && self.app.native_window().is_some() {
@@ -561,9 +496,7 @@ impl Platform for AndroidPlatform {
         &self,
         _options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
-        let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Ok(None));
-        receiver
+        no_path()
     }
 
     fn prompt_for_new_path(
@@ -571,9 +504,7 @@ impl Platform for AndroidPlatform {
         _directory: &Path,
         _suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
-        let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Ok(None));
-        receiver
+        no_path()
     }
 
     fn can_select_mixed_files_and_dirs(&self) -> bool {
@@ -590,8 +521,6 @@ impl Platform for AndroidPlatform {
 
     fn on_reopen(&self, _callback: Box<dyn FnMut()>) {}
 
-    // Android reports device sleep only through the activity lifecycle
-    // (`on_app_lifecycle`).
     fn on_system_sleep(&self, _callback: Box<dyn FnMut()>) {}
 
     fn on_system_wake(&self, _callback: Box<dyn FnMut()>) {}
@@ -681,21 +610,15 @@ impl Platform for AndroidPlatform {
     }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
-        Task::ready(Err(anyhow!(
-            "credential storage is not implemented on Android"
-        )))
+        no_credentials()
     }
 
     fn read_credentials(&self, _url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
-        Task::ready(Err(anyhow!(
-            "credential storage is not implemented on Android"
-        )))
+        no_credentials()
     }
 
     fn delete_credentials(&self, _url: &str) -> Task<Result<()>> {
-        Task::ready(Err(anyhow!(
-            "credential storage is not implemented on Android"
-        )))
+        no_credentials()
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
