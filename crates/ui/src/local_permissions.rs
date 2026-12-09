@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::ui_prelude::*;
 use computer_use_mcp::permissions::{
     self, PermissionGrantAction, PermissionGrantFlow, PermissionKind, PermissionStatus,
@@ -6,7 +5,6 @@ use computer_use_mcp::permissions::{
 };
 use gpui::Subscription;
 
-use crate::overlay::Notification;
 use crate::shell::Quit;
 use crate::store::WorkspaceStore;
 

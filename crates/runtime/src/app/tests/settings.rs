@@ -253,7 +253,6 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
     );
 }
 
-#[cfg(unix)]
 fn inherited_profile(
     store: &TestStore,
     provider: ProviderKind,
@@ -291,6 +290,7 @@ fn inherited_profile(
     (cx, state, home)
 }
 
+#[cfg(unix)]
 #[test]
 fn another_claude_account_inherits_configuration_but_not_the_account() {
     let test_store = TestStore::new("tcode-account-profile-test");

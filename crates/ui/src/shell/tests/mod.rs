@@ -980,7 +980,6 @@ fn only_pane(shell: &Entity<AppShell>, cx: &VisualTestContext) -> gpui::Bounds<P
     })
 }
 
-#[cfg(not(target_os = "windows"))]
 fn serve_spawning(host: &MountedShell, id: &str, spawns: &[&str]) {
     let mut events = vec![
         turn_start(&format!("{id}-turn")),
