@@ -1163,7 +1163,6 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
 #[gpui::test]
 fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut TestAppContext) {
     use gpui::{FollowMode, ListOffset, px};
-    use std::time::Duration;
 
     const TURNS: usize = 40;
     let mut thread = ScriptedThread::new(cx, qa_turns(TURNS, 8), 4 * (TURNS - 8), false);
@@ -1190,8 +1189,6 @@ fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut Test
             px(0.),
             "page {pages} moved the reader off the top"
         );
-        cx.executor().advance_clock(Duration::from_millis(250));
-        draw_settled(cx);
     }
     assert_eq!(pages, (TURNS - 8) / 4, "the pages filled the thread in");
     let whole = list.max_offset_for_scrollbar().y;

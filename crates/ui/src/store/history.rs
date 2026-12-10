@@ -220,7 +220,7 @@ impl WorkspaceStore {
             || Self::history_trim_changes(thread, following_tail)
     }
 
-    fn wants_history_page(&self, session_id: &str, screens: f32) -> bool {
+    pub(crate) fn wants_history_page(&self, session_id: &str, screens: f32) -> bool {
         screens < HISTORY_WINDOW_SCREENS
             && self
                 .threads
@@ -391,14 +391,17 @@ impl WorkspaceStore {
                     }
                 }
                 let failed = thread.history_error.is_some();
+                if !failed {
+                    thread.history_task = None;
+                    store.load_pending_chat_history(cx);
+                }
                 cx.notify();
                 failed
             }).unwrap_or(false);
-            cx.background_executor().timer(if failed {
-                std::time::Duration::from_secs(5)
-            } else {
-                std::time::Duration::from_millis(250)
-            }).await;
+            if !failed {
+                return;
+            }
+            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
             let _ = this.update(cx, |store, cx| {
                 let Some(thread) = store
                     .threads
@@ -408,9 +411,7 @@ impl WorkspaceStore {
                     return;
                 };
                 thread.history_task = None;
-                if failed {
-                    thread.history_error = None;
-                }
+                thread.history_error = None;
                 store.load_pending_chat_history(cx);
                 cx.notify();
             });
