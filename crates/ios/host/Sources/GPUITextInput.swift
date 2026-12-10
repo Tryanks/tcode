@@ -132,6 +132,13 @@ final class GPUITextInput: UIView, UITextInput {
         presentAfterEdits()
     }
 
+    private func externalEdit(_ body: () -> Void) {
+        guard !editing, !servingOldSnapshot else { return }
+        body()
+        synchronize()
+        presentAfterEdits()
+    }
+
     // One keystroke can be several UIKit edits in the same run-loop turn: Backspace
     // selects the previous character, then deletes it. Present only their result,
     // without waiting for the display link's next tick.
@@ -218,7 +225,7 @@ final class GPUITextInput: UIView, UITextInput {
             DispatchQueue.main.async {
                 guard let self, self.isFirstResponder, self.pasteGeneration == generation,
                       self.liveSnapshot() == expected else { return }
-                self.edit { withUTF8(text) { gpui_ios_paste_text($0, $1) } }
+                self.externalEdit { withUTF8(text) { gpui_ios_paste_text($0, $1) } }
             }
         }
     }
