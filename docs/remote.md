@@ -1487,12 +1487,14 @@ start of the turn the earliest of them is in. A session
 snapshot includes the absolute `from` offset and `total` record count; the client
 can request older records with `SessionHistoryPage { session_id, before, limit }`.
 The exclusive `before` cursor pages backwards; replies are always chronological
-and include their absolute `from`. Backwards pages contain at most 200 records.
+and include their absolute `from`. Backwards pages contain at most 2000 records.
 
-Each snapshot or history page is capped at 8 MiB including its serialized wire
+Each snapshot or history page is capped at 512 KiB including its serialized wire
 envelope. The host shrinks the contiguous range and sets `truncated` when the byte
-limit reduces the requested count. A record that cannot fit alone returns
-`history_record_too_large`; records are never split or silently skipped.
+limit reduces the requested count. A record too large for the device's line
+arrives as a `RecordWithheld` placeholder carrying its size and row, and is read
+on its own with `OriginalTarget::Record`; records are never split or silently
+skipped.
 
 `Subscription.after` remains the absolute next event cursor, not a count of loaded
 records. A reconnect replays from that cursor exactly. Byte-limited forward tails

@@ -756,8 +756,6 @@ impl ScriptedThread {
             cx.run_until_parked();
             let before = self.answer_page(8)?;
             cx.run_until_parked();
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(250));
             Some(before)
         })
         .take(100)

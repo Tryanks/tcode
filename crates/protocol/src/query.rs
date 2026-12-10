@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use agent::FileChange;
 pub use tcode_core::control::{AgentAccess, AgentGrant, AgentScope, ModelGrant};
 
-pub const SESSION_HISTORY_RECORDS: usize = 200;
+pub const SESSION_HISTORY_RECORDS: usize = 2000;
 pub const SESSION_WINDOW_BYTES: usize = 512 * 1024;
 pub const OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
 pub const MAX_STORED_OUTPUT_COLS: u16 = 400;

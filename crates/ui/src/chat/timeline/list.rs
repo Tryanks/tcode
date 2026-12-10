@@ -29,6 +29,13 @@ impl TimelineView {
         let item_cwd = cwd.to_path_buf();
         let following = self.list_state.is_following_tail();
         let reservation = self.history_placeholder_height;
+        let history_wanted = self.session_id.as_deref().is_some_and(|session_id| {
+            history_screens_covered(&self.list_state, self.leading_space()).is_some_and(|screens| {
+                self.workspace_store
+                    .read(cx)
+                    .wants_history_page(session_id, screens)
+            })
+        });
         let activity_top = {
             let top = self.list_state.logical_scroll_top();
             let height = self.list_state.viewport_bounds().size.height;
@@ -235,10 +242,11 @@ impl TimelineView {
                 );
                 let history_activity = (index == 0)
                     .then(|| {
-                        let loading = this
-                            .workspace_store
-                            .read(cx)
-                            .history_loading_for(this.session_id.as_deref());
+                        let loading = history_wanted
+                            || this
+                                .workspace_store
+                                .read(cx)
+                                .history_loading_for(this.session_id.as_deref());
                         this.motion
                             .shown("history-activity", loading.then_some(()), window, cx)
                     })
