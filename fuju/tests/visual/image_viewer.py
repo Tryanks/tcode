@@ -1,5 +1,6 @@
 """Open the same offline PNG attachment in the full-window viewer in either native client."""
 
+import hashlib
 import json
 import time
 
@@ -37,7 +38,44 @@ def image_bounds(image):
     return mask.getbbox()
 
 
-def capture_viewer(driver):
+def verify_viewer_png(frame, attachment, expected_sha):
+    source_sha = hashlib.sha256(attachment.read_bytes()).hexdigest()
+    if source_sha != expected_sha:
+        raise ValueError("The supplied attachment differs from the capture fixture")
+    with Image.open(frame) as raw_screen, Image.open(attachment) as raw_source:
+        screen, source = raw_screen.convert("RGB"), raw_source.convert("RGB")
+    width, height = screen.size
+    scale = min(1, (width - 32) / source.width, (height - 136) / source.height)
+    half_w, half_h = source.width * scale / 2, source.height * scale / 2
+    expected = (width / 2 - half_w, height / 2 - half_h, width / 2 + half_w, height / 2 + half_h)
+    bounds = image_bounds(screen)
+    if not bounds or any(abs(a - b) > 1 for a, b in zip(bounds, expected)):
+        raise ValueError(f"Observed attachment {bounds} does not occupy its expected centred rectangle {expected}")
+    crop = screen.crop(bounds)
+    originals = crop.size == source.size
+    samples = []
+    if originals:
+        if ImageChops.difference(crop, source).getbbox():
+            raise ValueError("The full-resolution displayed attachment differs from the fixture")
+    else:
+        # Probe well inside the flat-color regions; rasterizers may filter resampled edges differently.
+        for x, y in ((.02, .02), (.50, .18), (.45, .30), (.50, .455), (.35, .60), (.80, .86), (.98, .98)):
+            sx, sy = int(x * source.width), int(y * source.height)
+            cx, cy = int(x * crop.width), int(y * crop.height)
+            rgb = source.getpixel((sx, sy))
+            if max(abs(a - b) for a, b in zip(rgb, crop.getpixel((cx, cy)))) > 2:
+                raise ValueError(f"Fitted-image sample at {(cx, cy)} differs from fixture pixel {(sx, sy)}")
+            samples.append({"source": [sx, sy], "screen": [bounds[0] + cx, bounds[1] + cy], "RGB": list(rgb)})
+    match = f"all {source.width * source.height} original pixels" if originals else f"{len(samples)} fitted-image color samples"
+    witness = f"{attachment.name} at {bounds} in the {width}x{height} window matches {match} of SHA-256 {source_sha}"
+    details = {"png_sha256": hashlib.sha256(frame.read_bytes()).hexdigest(), "attachment_sha256": source_sha,
+               "attachment_bounds": list(bounds), "original_dimensions": list(source.size), "all_original_pixels_equal": originals}
+    if samples:
+        details["samples"] = samples
+    return {"captured": True, "witness": witness, "visual_evidence": details}
+
+
+def capture_viewer(driver, attachment, expected_sha):
     if driver.width < 500:
         try:
             driver.find_text("Review this notebook", timeout=2)
@@ -61,7 +99,12 @@ def capture_viewer(driver):
         tile = visible(64)
         driver.click((tile[0] + tile[2]) // 2, (tile[1] + tile[3]) // 2)
         original = visible(min(driver.width - 33, 719))
-        driver.capture("image-viewer", "Notebook cover")
+        if abs((original[0] + original[2]) / 2 - driver.width / 2) > 1:
+            raise AssertionError("Original image did not open at the centre of its full-window stage")
+        # The compact toolbar truncates the file name. The independently checked PNG
+        # color, width and centre identify the open viewer on every viewport.
+        driver.capture("image-viewer")
+        driver.results["image-viewer"] = verify_viewer_png(driver.output / "image-viewer.png", attachment, expected_sha)
         driver.key("equal")
         enlarged = visible(min(driver.width - 2, 898))
         if enlarged[2] - enlarged[0] <= original[2] - original[0]:
