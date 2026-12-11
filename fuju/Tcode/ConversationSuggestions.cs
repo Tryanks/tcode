@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Input;
 using static Fuju.UI;
 using static Fuju.Fluent.FluentUI;
@@ -24,7 +25,7 @@ public sealed partial class Workspace
 
     private static string MarkdownLabel(string label) => label.Replace("\\", "\\\\").Replace("[", "\\[").Replace("]", "\\]");
 
-    private sealed record Suggestion(string Label, string Detail, string Insert, bool Model = false);
+    private sealed record Suggestion(string Label, string Detail, string Insert, bool Model = false, string Icon = "box", string Group = "");
     private sealed record ComposerTrigger(char Kind, string Query, int Start, int End);
 
     private sealed class ComposerSuggestions(Workspace owner, string host, string id, MessageDraft draft) : Component
@@ -33,23 +34,50 @@ public sealed partial class Workspace
         private readonly Signal<ComposerTrigger?> trigger = new(null);
         private readonly Signal<int> selection = new(0);
         private readonly Signal<JsonNode[]> paths = new([]);
-        private string? listedCwd;
-        private bool listing;
+        private string? requestedCwd;
+        private Node[] visibleRows = [];
+        private readonly Signal<bool> listing = new(false);
+        private readonly Signal<string> listingError = new(""), listingNote = new("");
 
         protected override Node Build() => Dynamic(() =>
         {
             _ = owner.ConversationControlsRevision;
             if (trigger.Value is not { } range) return Column();
             var list = Choices(range).ToArray();
-            var rows = Column().Gap(2).AlignItems(Align.Stretch);
-            for (int index = 0; index < list.Length; index++)
+            if (list.Length == 0 && range.Kind != '@') return Column();
+            visibleRows = new Node[list.Length];
+            var rows = Column().AlignItems(Align.Stretch).Padding(4);
+            string group = "";
+            foreach (var (choice, index) in list.Select((item, i) => (item, i)))
             {
-                var choice = list[index];
-                int row = index;
-                rows.Add(ToggleButton(choice.Label, () => selection.Value == row,
-                    _ => Accept(range, choice)).AccessibleDescription(choice.Detail));
+                if (choice.Group.Length != 0 && choice.Group != group)
+                {
+                    group = choice.Group;
+                    rows.Add(Text(group).FontSize(12).LineHeight(16).Color(Design.Muted).Padding(8, 4));
+                }
+                var row = Row(Design.Icon(choice.Icon, 16),
+                    Text(choice.Label).FontSize(Design.Compact ? 16 : 14).LineHeight(20).MaxLines(1).Color(Design.Ink))
+                    .AlignItems(Align.Center).Gap(8).Padding(8, 4).CornerRadius(8).MinHeight(Design.Compact ? 44 : 28)
+                    .Role(SemanticRole.ListBoxOption).AccessibleName((choice.Label + " " + choice.Detail).Trim())
+                    .Background(() => selection.Value == index ? owner.window.Theme.Get(Design.Active) : Color.Transparent)
+                    .OnPointerMoved(_ => selection.Value = index).Clickable(() => Accept(range, choice));
+                if (choice.Detail.Length != 0)
+                    row.Add(Text(choice.Detail).FontSize(Design.Compact ? 16 : 14).LineHeight(20).MaxLines(1).Color(Design.Muted).Grow());
+                visibleRows[index] = row;
+                rows.Add(row);
             }
-            return ScrollView(rows).MaxHeight(125).AccessibleName(owner.L("composer.trigger_results"));
+            if (list.Length == 0)
+            {
+                string empty = listingError.Value.Length != 0 ? owner.L("composer.files_failed").Replace("%{reason}", listingError.Value)
+                    : owner.L(listing.Value ? "composer.searching" : "composer.no_files");
+                rows.Add(Text(empty).FontSize(14).LineHeight(20).Color(Design.Muted).Padding(8, 4).Wrap());
+            }
+            var panel = Column(ScrollView(rows).MaxHeight(286)).AlignItems(Align.Stretch)
+                .Border(1, Design.Border).CornerRadius(12).Background(Design.Popover).Elevation(Design.OverlayShadow).Clip()
+                .Role(SemanticRole.ListBox).AccessibleName(owner.L("composer.trigger_results")).TestId("composer-suggestions");
+            if (range.Kind == '@' && listingNote.Value.Length != 0)
+                panel.Add(Text(listingNote.Value).FontSize(12).LineHeight(16).Color(Design.Muted).Padding(12, 0, 12, 6).Wrap());
+            return Column(panel).AlignItems(Align.Stretch).Padding(0, 0, 0, 8);
         });
 
         internal void Edited(string text)
@@ -90,8 +118,11 @@ public sealed partial class Workspace
         private void EnsurePaths()
         {
             string cwd = Field(owner.SessionStatus, "cwd");
-            if (listing || listedCwd == cwd) return;
-            listing = true;
+            if (requestedCwd == cwd) return;
+            requestedCwd = cwd;
+            listing.Value = true;
+            listingError.Value = listingNote.Value = "";
+            paths.Value = [];
             _ = Load(cwd);
         }
 
@@ -100,11 +131,23 @@ public sealed partial class Workspace
             var response = await owner.Query("list_active_workspace", new() { ["session_id"] = id }).ConfigureAwait(false);
             owner.window.Post(() =>
             {
-                if (!IsMounted || owner.HostId != host || owner.SessionId != id) return;
-                listing = false;
-                if (Field(response, "type") != "active_workspace") return;
-                listedCwd = cwd;
-                paths.Value = Elements(response?["content"]?["entries"]).ToArray();
+                if (!IsMounted || owner.HostId != host || owner.SessionId != id || requestedCwd != cwd) return;
+                listing.Value = false;
+                if (Field(response, "type") != "active_workspace")
+                {
+                    listingError.Value = owner.Error;
+                    return;
+                }
+                var content = response?["content"];
+                paths.Value = Elements(content?["entries"]).ToArray();
+                var notes = new List<string>();
+                if (Flag(content, "truncated"))
+                    notes.Add(owner.L("composer.files_truncated").Replace("%{count}", paths.Value.Length.ToString()));
+                var unreadable = Elements(content?["unreadable"]).ToArray();
+                if (unreadable.Length != 0)
+                    notes.Add(owner.L("composer.files_unreadable").Replace("%{count}", unreadable.Length.ToString())
+                        .Replace("%{reason}", unreadable[0].ToString()));
+                listingNote.Value = string.Join("\n", notes);
             });
         }
 
@@ -120,35 +163,47 @@ public sealed partial class Workspace
             }
             if (range.Kind is '*' or '/' or '$')
             {
+                string builtin = owner.L("composer.group_builtin");
                 var rows = new List<Suggestion>();
                 if (range.Kind != '$')
                 {
-                    rows.Add(new("/model", owner.L("composer.cmd_model_desc"), "", true));
-                    rows.Add(new("/later", owner.L("composer.cmd_later_desc"), "/later"));
+                    rows.Add(new("/model", owner.L("composer.cmd_model_desc"), "", true, Group: builtin));
+                    rows.Add(new("/later", owner.L("composer.cmd_later_desc"), "/later", Group: builtin));
                     if (owner.SessionStatus?["goal_control"] is not null)
-                        rows.Add(new("/goal", owner.L("composer.cmd_goal_desc").Replace("%{provider}", ProviderTitle(Field(owner.SessionStatus, "provider"))), "/goal"));
-                    if (Flag(owner.SessionStatus, "manual_compaction")) rows.Add(new("/compact", owner.L("composer.cmd_compact_desc"), "/compact"));
+                        rows.Add(new("/goal", owner.L("composer.cmd_goal_desc").Replace("%{provider}", ProviderTitle(Field(owner.SessionStatus, "provider"))), "/goal", Group: builtin));
+                    if (Flag(owner.SessionStatus, "manual_compaction")) rows.Add(new("/compact", owner.L("composer.cmd_compact_desc"), "/compact", Group: builtin));
                 }
                 foreach (var command in Elements(owner.SessionStatus?["provider_commands"]))
                 {
                     var kind = Field(command, "kind") == "skill" ? '$' : '/';
                     if (range.Kind != '*' && range.Kind != kind) continue;
                     var label = kind + Field(command, "name").TrimStart('/', '$');
-                    rows.Add(new(label, Field(command, "description"), label));
+                    rows.Add(new(label, Field(command, "description"), label, Icon: kind == '$' ? "ruler" : "box",
+                        Group: kind == '$' ? owner.L("composer.group_skills") : ProviderTitle(Field(owner.SessionStatus, "provider"))));
                 }
                 foreach (var match in Matching(rows).DistinctBy(row => row.Label).Take(12)) yield return match;
             }
             if (range.Kind is '*' or '@')
             {
-                if (range.Query.Length > 0 && Flag(owner.SessionStatus?["control"], "tools_offered"))
+                var threadMatches = range.Query.Length != 0 && Flag(owner.SessionStatus?["control"], "tools_offered")
+                    ? Matching(owner.Common.Sessions.Values.Where(s => Field(s, "id") != id && s["draft_text"] == null)
+                        .Select(s => new Suggestion("@" + Field(s, "title"), Field(owner.Common.Projects.GetValueOrDefault(Field(s, "project_id")), "name"),
+                            "[@" + MarkdownLabel(Field(s, "title")) + "](tcode-thread://" + Field(s, "id") + ")", Icon: "message-square")))
+                        .Take(5).ToArray() : [];
+                foreach (var thread in threadMatches) yield return thread;
+                var entries = paths.Value.AsEnumerable();
+                if (range.Query.Length > 0)
                 {
-                    var threads = owner.Common.Sessions.Values.Where(s => Field(s, "id") != id && s["draft_text"] == null)
-                        .Select(s => new Suggestion("@" + Field(s, "title"), owner.L("sidebar.threads"),
-                            "[@" + MarkdownLabel(Field(s, "title")) + "](tcode-thread://" + Field(s, "id") + ")"));
-                    foreach (var match in Matching(threads).Take(5)) yield return match;
+                    var match = StringComparison.OrdinalIgnoreCase;
+                    entries = entries.Where(file => Field(file, "rel_path").Contains(range.Query, match))
+                        .OrderBy(file => Field(file, "basename").StartsWith(range.Query, match) ? 0 :
+                            Field(file, "basename").Contains(range.Query, match) ? 1 : 2)
+                        .ThenBy(file => Encoding.UTF8.GetByteCount(Field(file, "rel_path")))
+                        .ThenBy(file => Field(file, "rel_path"), StringComparer.Ordinal);
                 }
-                var files = paths.Value.Select(file => new Suggestion(Field(file, "rel_path"), "", ""));
-                foreach (var match in Matching(files).Take(12)) yield return match with { Insert = FileMention(match.Label) };
+                foreach (var file in entries.Take(50))
+                    yield return new Suggestion(Field(file, "basename"), Field(file, "parent"), FileMention(Field(file, "rel_path")),
+                        Icon: Flag(file, "is_dir") ? "folder-closed" : "file", Group: threadMatches.Length != 0 ? owner.L("composer.group_files") : "");
             }
         }
 
@@ -178,6 +233,12 @@ public sealed partial class Workspace
                 else if (e.Key == NamedKey.ArrowUp) selection.Value = (index + choices.Length - 1) % choices.Length;
                 else if (e.Key == Key.Enter || e.Key == NamedKey.Tab) Accept(range, choices[index]);
                 else return false;
+                if (e.Key == NamedKey.ArrowDown || e.Key == NamedKey.ArrowUp)
+                {
+                    int selected = selection.Value;
+                    if (selected < visibleRows.Length && visibleRows[selected].IsMounted)
+                        Scroller.BringIntoView(visibleRows[selected]);
+                }
             }
             e.Handled = true;
             return true;

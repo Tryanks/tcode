@@ -386,7 +386,6 @@ public sealed partial class Workspace
                 }
                 return files;
             }),
-            completions,
             editor,
             Row(
                 leading,
@@ -398,8 +397,8 @@ public sealed partial class Workspace
             .Border(1, Fuju.Color.Transparent).AlignItems(Align.Stretch);
         surface.SetForm(form);
         surface.Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
-        if (!Design.Compact) return surface;
-        return Column(surface, Show(() => { _ = ConversationControlsRevision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); },
+        if (!Design.Compact) return Column(completions, surface).AlignItems(Align.Stretch);
+        return Column(completions, surface, Show(() => { _ = ConversationControlsRevision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); },
                 () => Dynamic(() => { _ = ConversationControlsRevision; return CompactComposerDrawer(); })))
             .AlignItems(Align.Stretch);
     }
