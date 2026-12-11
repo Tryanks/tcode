@@ -2020,12 +2020,12 @@
       390,
       844
     ],
-    "different_pixels": 178333,
+    "different_pixels": 75305,
     "total_pixels": 329160,
-    "different_percent": 54.1782,
-    "mean_absolute_channel_error": 16.134,
+    "different_percent": 22.8779,
+    "mean_absolute_channel_error": 7.3216,
     "reference_sha256": "fb4e07f8bc6e0b2db3eb7097985d1df958604024e8863493a77acab7f478dca8",
-    "actual_sha256": "8a1ddc8519a06dcb23d93bde6f2a7287f3662a3f53bcfbeecdedcc96eb9a0c3d"
+    "actual_sha256": "f4db4c4730f36dc6e5b9e6fb900db8acba4412c6eff3dce7e07717f68db23514"
   },
   "linux-compact/dark/machines": {
     "size": [
@@ -2344,12 +2344,12 @@
       390,
       844
     ],
-    "different_pixels": 166757,
+    "different_pixels": 67694,
     "total_pixels": 329160,
-    "different_percent": 50.6614,
-    "mean_absolute_channel_error": 14.6456,
+    "different_percent": 20.5657,
+    "mean_absolute_channel_error": 6.3274,
     "reference_sha256": "2a2dc0cce43f33aabdfee6fee4e0cbc58a2f994ccad5d253254ce3dbf1030f9f",
-    "actual_sha256": "b3140cde44b9c19181c2b6ca0ee471e20a983c675338377710b566273fb5a054"
+    "actual_sha256": "81ec135fdaaa4b651b867e4b0a715cb8682d913b532f7b699abed7f436f45223"
   },
   "mobile-web/light/browser-sign-in": {
     "size": [

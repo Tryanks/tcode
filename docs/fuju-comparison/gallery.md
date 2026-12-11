@@ -23,9 +23,9 @@
 | --- | --- | --- | ---: | ---: |
 | Linux compact window, light, settings-git-platforms | [Original](linux-compact/light/gpui/settings-git-platforms.png) | [Fuju](linux-compact/light/fuju/settings-git-platforms.png) | 46.94% | 16.57 |
 | Linux compact window, light, settings-threads | [Original](linux-compact/light/gpui/settings-threads.png) | [Fuju](linux-compact/light/fuju/settings-threads.png) | 27.41% | 16.16 |
-| Linux compact window, light, settings-plugins-harness | [Original](linux-compact/light/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/light/fuju/settings-plugins-harness.png) | 54.18% | 16.13 |
 | Linux compact window, light, settings-collaboration | [Original](linux-compact/light/gpui/settings-collaboration.png) | [Fuju](linux-compact/light/fuju/settings-collaboration.png) | 36.74% | 14.87 |
 | Linux compact window, light, settings-maintenance | [Original](linux-compact/light/gpui/settings-maintenance.png) | [Fuju](linux-compact/light/fuju/settings-maintenance.png) | 49.88% | 14.79 |
+| Linux compact window, dark, settings-git-platforms | [Original](linux-compact/dark/gpui/settings-git-platforms.png) | [Fuju](linux-compact/dark/fuju/settings-git-platforms.png) | 43.63% | 14.59 |
 
 ## Linux desktop
 
@@ -326,7 +326,7 @@
 | Project thread rules | [Original](linux-compact/light/gpui/settings-thread-rules.png) | [Fuju](linux-compact/light/fuju/settings-thread-rules.png) | 19.98% | 5.31 |
 | Git platform | [Original](linux-compact/light/gpui/settings-source-control-host.png) | [Fuju](linux-compact/light/fuju/settings-source-control-host.png) | 28.17% | 10.79 |
 | Harness account | [Original](linux-compact/light/gpui/settings-harness-detail.png) | [Fuju](linux-compact/light/fuju/settings-harness-detail.png) | 38.21% | 11.26 |
-| Claude Code plugin settings | [Original](linux-compact/light/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/light/fuju/settings-plugins-harness.png) | 54.18% | 16.13 |
+| Claude Code plugin settings | [Original](linux-compact/light/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/light/fuju/settings-plugins-harness.png) | 22.88% | 7.32 |
 
 ### Dark
 
@@ -375,7 +375,7 @@
 | Project thread rules | [Original](linux-compact/dark/gpui/settings-thread-rules.png) | [Fuju](linux-compact/dark/fuju/settings-thread-rules.png) | 18.27% | 5.34 |
 | Git platform | [Original](linux-compact/dark/gpui/settings-source-control-host.png) | [Fuju](linux-compact/dark/fuju/settings-source-control-host.png) | 27.05% | 9.87 |
 | Harness account | [Original](linux-compact/dark/gpui/settings-harness-detail.png) | [Fuju](linux-compact/dark/fuju/settings-harness-detail.png) | 34.73% | 11.00 |
-| Claude Code plugin settings | [Original](linux-compact/dark/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/dark/fuju/settings-plugins-harness.png) | 50.66% | 14.65 |
+| Claude Code plugin settings | [Original](linux-compact/dark/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/dark/fuju/settings-plugins-harness.png) | 20.57% | 6.33 |
 
 ## Mobile web
 
