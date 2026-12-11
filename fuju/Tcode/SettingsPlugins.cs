@@ -18,6 +18,11 @@ public sealed partial class Workspace
     private void LoadPlugins(string kind)
     {
         PluginHarness = kind;
+        RefreshPluginCatalogs(kind);
+    }
+
+    private void RefreshPluginCatalogs(string kind)
+    {
         foreach (var profile in PluginProfiles(kind))
         {
             Command("refresh_provider_plugins", new() { ["profile_id"] = profile, ["cwd"] = null });
@@ -35,11 +40,70 @@ public sealed partial class Workspace
                 yield return id;
     }
 
-    private Node PluginSettings() => Show(() => PluginBrowsing, PluginBrowser, InstalledPluginSettings);
+    private Node PluginSettings() => Design.Compact ? CompactPluginOverview() : PluginDetails();
+
+    private Node PluginDetails() => Show(() => PluginBrowsing, PluginBrowser, InstalledPluginSettings);
+
+    private int InstalledUserPlugins(IEnumerable<string> accounts) => accounts
+        .SelectMany(id => Entries(PluginCatalog(id, null)?["entries"]))
+        .Where(entry => Entries(entry["installations"]).Any(install =>
+            (string?)install["scope"] == "user" && !Flag(install, "other_project")))
+        .Select(entry => (string?)entry["id"]).OfType<string>().Distinct().Count();
+
+    private Node CompactPluginOverview() => DataSettings(() =>
+    {
+        var links = Column().AlignItems(Align.Stretch);
+        foreach (var harness in PluginHarnesses())
+        {
+            string kind = (string)harness["provider"]!;
+            var accounts = PluginProfiles(kind).ToArray();
+            if (accounts.Length == 0) continue;
+            string name = ProviderTitle(kind);
+            string summary = L("providers.plugins.harness_summary")
+                .Replace("%{accounts}", accounts.Length.ToString()).Replace("%{plugins}", InstalledUserPlugins(accounts).ToString());
+            if (!links.Children.IsEmpty) links.Add(SettingsDivider());
+            links.Add(Row(PluginOverviewText(name, summary).Grow(), Design.Icon("chevron-right", 16).Foreground(Design.Muted))
+                .AlignItems(Align.Center).Padding(16, 8).MinHeight(60).Gap(8)
+                .Hover(style => style.Background(Design.Hover)).Focusable().AccessibleName(name).Clickable(() =>
+                {
+                    PluginBrowsing = false;
+                    LoadPlugins(kind);
+                    SettingsNestedTitle = L("settings.plugins");
+                    SettingsNested = PluginDetails;
+                    settingsScroll?.ScrollTo(0, 0, animate: false);
+                }));
+        }
+        if (links.Children.IsEmpty) links.Add(SettingFootnote(L("providers.plugins.no_providers")));
+        var groups = new List<Node> { SettingsCard(links) };
+        var other = new List<Node>();
+        foreach (var harness in Entries(Providers?["harnesses"]))
+        {
+            if (harness["plugins"]?["unmanaged"] == null || (string?)harness["provider"] is not { } kind ||
+                !PluginProfiles(kind).Any()) continue;
+            string name = ProviderTitle(kind);
+            if (other.Count > 0) other.Add(SettingsDivider());
+            other.Add(PluginOverviewText(name, L("providers.plugins.unmanaged.editor_only").Replace("%{name}", name))
+                .Padding(12, 10));
+        }
+        if (other.Count > 0) groups.Add(SettingGroup("providers.plugins.other_harnesses", other.ToArray()));
+        return groups;
+    }, 16);
+
+    private static Node PluginOverviewText(string name, string detail) => Column(
+        Text(name).FontSize(16).LineHeight(22).Color(Design.Ink),
+        Text(detail).FontSize(14).LineHeight(20).Color(Design.Muted).Wrap()).AlignItems(Align.Stretch).Gap(2);
 
     private Node InstalledPluginSettings() => Column(
         DataSettings(() =>
         {
+            if (Design.Compact)
+                return [Row(Design.Icon("chevron-left", 16), Text(L("settings.plugins")).FontSize(16))
+                    .Height(44).AlignItems(Align.Center).AlignSelf(Align.Start).Gap(4).Padding(8, 0)
+                    .Focusable().AccessibleName(L("settings.plugins")).Clickable(() =>
+                    {
+                        SettingsNested = null;
+                        settingsScroll?.ScrollTo(0, 0, animate: false);
+                    })];
             var items = PluginHarnesses().ToArray();
             if (items.Length == 0) return [SettingFootnote(L("providers.plugins.no_providers"))];
             return [Wrap(items.Select(h =>
@@ -140,7 +204,7 @@ public sealed partial class Workspace
             if (rows.Count == 0) rows.Add(Text(L("providers.plugins.no_providers")));
             return rows;
         }),
-        DataSettings(() => Entries(Providers?["harnesses"]).Where(h => h["plugins"]?["unmanaged"] != null)
+        DataSettings(() => Entries(Providers?["harnesses"]).Where(h => !Design.Compact && h["plugins"]?["unmanaged"] != null)
             .Select(h => SettingGroup("providers.plugins.other_harnesses",
                 SettingFootnote(L("providers.plugins.unmanaged.editor_only").Replace("%{name}", ProviderTitle((string)h["provider"]!))).Padding(12))))
         ).AlignItems(Align.Stretch).Gap(12);

@@ -85,7 +85,12 @@ public sealed partial class Workspace
         {
             PluginBrowsing = false;
             PluginProject ??= (string?)Projects.FirstOrDefault(p => (string?)p["id"] == (string?)ThreadMeta(SessionId)?["project_id"])?["root"];
-            LoadPlugins(PluginHarness);
+            if (Design.Compact)
+            {
+                foreach (var harness in PluginHarnesses())
+                    RefreshPluginCatalogs((string)harness["provider"]!);
+            }
+            else LoadPlugins(PluginHarness);
         }
         if (section == "settings.usage") Command("refresh_provider_usage");
         if (section == "settings.source_control") Command("refresh_host_credentials");
