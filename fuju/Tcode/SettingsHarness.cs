@@ -16,7 +16,7 @@ public sealed partial class Workspace
         var accounts = Column(ProfileCard(kind, id, profile, harness, builtin: true, overview: false)).AlignItems(Align.Stretch);
         foreach (var account in profiles)
         {
-            accounts.Add(HarnessDivider());
+            accounts.Add(SettingsDivider());
             accounts.Add(ProfileCard(kind, account.Key, account.Value, harness, builtin: false, overview: false));
         }
         Node Caption(string key) => Design.Compact ? SettingsCaption(L(key)) : Text(L(key)).FontSize(14).FontWeight(500);
@@ -44,7 +44,7 @@ public sealed partial class Workspace
         var run = Column().AlignItems(Align.Stretch);
         void AddSetting(Node row)
         {
-            if (!run.Children.IsEmpty) run.Add(HarnessDivider());
+            if (!run.Children.IsEmpty) run.Add(SettingsDivider());
             run.Add(row);
         }
         if (harness["permission"]?["options"] is JsonArray options)
@@ -94,8 +94,6 @@ public sealed partial class Workspace
         if (!Design.Compact && snapshot["binary"] is {} path) topics.Insert(0, Text(path.ToString()).Font(Design.Mono).FontSize(12).Color(Design.Muted));
         return Column(topics.ToArray()).AlignItems(Align.Stretch).Gap(Design.Compact ? 24 : 16);
     }
-
-    private static Node HarnessDivider() => Row(Spacer().Grow().Height(1).Background(Design.Border)).Padding(12, 0, 0, 0);
 
     private static uint BuiltinHarnessColor(string kind) => kind switch
     {

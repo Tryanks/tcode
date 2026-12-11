@@ -150,8 +150,8 @@ def capture_settings(driver):
         driver.attempt("settings-model-guide", guide)
 
 
-def capture_compact_details(driver):
-    """Follow the phone navigation stack into project rules, a managed Git host and the Codex account list."""
+def capture_compact_details(driver, sections=False):
+    """Follow native phone navigation into a section or its nested settings."""
     def tap(label, *, y_min=48):
         for movement in (0, 5, 5, 5, -18, 4, 4, 4):
             if movement:
@@ -170,10 +170,13 @@ def capture_compact_details(driver):
             lines = driver.lines()
             text = " ".join(word[0] for line in lines for word in line).casefold()
             top = " ".join(word[0] for line in lines for word in line if word[2] < 48).casefold()
-            if "general" in text and ("shared spaces" in text or "machine group" in text):
-                return
             if "open settings" in text and ("actions" in text or "toggle theme" in text):
+                # The original index can still be visible behind a transient command palette.
                 driver.click_text("Open settings")
+            elif "settings" in top and "general" in text and any(
+                section in text for section in ("shared spaces", "machine group", "git platforms")
+            ):
+                return
             elif "no machines added" in text or "your machines" in text:
                 driver.click(22, 26)
             elif "type a message" in text or "extra spaces" in text:
@@ -181,6 +184,9 @@ def capture_compact_details(driver):
             elif (("search threads" in text or "add sample" in text or "draft the release" in text)
                   and "settings" not in top):
                 driver.click(360, 26)
+                # The cross-fade retains the old Threads header briefly. The same
+                # coordinate opens Search on the new settings screen.
+                driver.find_text("General", y_min=52, timeout=6)
             elif "settings" in top and ("this device" in text or "git platforms" in text and "harnesses" in text):
                 driver.scroll(160, 440, -18)
             elif "settings" in top or "field notes account" in text or "use default" in text or "delete confirmation" in text:
@@ -188,6 +194,28 @@ def capture_compact_details(driver):
             else:
                 time.sleep(.4)
         raise LookupError('Unable to return to the Settings section list: ' + text[:150])
+
+    if sections:
+        # The original phone example runs without optional hosting and preview services.
+        # Enter each settings section exposed by both native clients.
+        for slug, label, witness in (
+            ("threads", "Threads", "Delete confirmation"),
+            ("control", "Control", "Available models"),
+            ("collaboration", "Collaboration", "decision model"),
+            ("harnesses", "Harnesses", "Codex"),
+            ("git-platforms", "Git Platforms", "github.com"),
+            ("usage", "Usage", "Claude Code"),
+            ("plugins", "Plugins", "Claude Code"),
+            ("archived", "Archived Threads", "No archived threads"),
+            ("computer-use", "Computer Use", "Enable computer use"),
+            ("maintenance", "Maintenance", "Performance"),
+        ):
+            def inspect(label=label, witness=witness, slug=slug):
+                menu()
+                tap(label)
+                driver.capture("settings-" + slug, witness)
+            driver.attempt("settings-" + slug, inspect)
+        return
 
     def capture(section, row, name, witness):
         menu()
