@@ -96,7 +96,7 @@ def render(args):
     binary = args.client.resolve()
     groups = list(dict.fromkeys(args.routes.split(",")))
     for group in groups:
-        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "compact-arrange", "compact-machine-group"}:
+        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "pr-link", "compact-arrange", "compact-machine-group"}:
             raise ValueError(f"unknown route group: {group}")
         with tempfile.TemporaryDirectory() as temp:
             sandbox = Path(temp)
@@ -157,6 +157,9 @@ def render(args):
                 elif group == "tool-preview":
                     from tool_routes import capture_preview
                     capture_preview(driver)
+                elif group == "pr-link":
+                    from pr_link import capture_pr_link
+                    capture_pr_link(driver)
                 elif group == "overlays":
                     from workspace_overlays import capture_workspace_overlays
                     capture_workspace_overlays(driver)

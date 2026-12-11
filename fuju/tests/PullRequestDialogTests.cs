@@ -34,6 +34,8 @@ public sealed class PullRequestDialogTests
             {
                 WaitFor(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "open-tools-dock"));
                 app.Click(app.FindByTestId("open-tools-dock"));
+                WaitFor(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "tool-pullrequests"));
+                app.Click(app.FindByTestId("tool-pullrequests"));
                 WaitFor(() => Shows("Link pull request…"));
                 app.Click(app.FindByText("Link pull request…"));
                 WaitFor(() => Shows("Paste a pull request URL."));
