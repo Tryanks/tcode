@@ -112,6 +112,13 @@
       "dark"
     ]
   },
+  "desktop-web/settings-harness-account": {
+    "path": "pr-images/desktop-web/settings-harness-account.webp",
+    "sha256": "b2b9dda0e40d275645c64ab092da03c89471879596c79ecde7491abae0ba49e9",
+    "themes": [
+      "light"
+    ]
+  },
   "desktop-web/settings-harness-install": {
     "path": "pr-images/desktop-web/settings-harness-install.webp",
     "sha256": "f9ae8a542772072ecdbe1437c0e8f0e1115204db7dbe10587858a1574413fb58",
@@ -122,6 +129,13 @@
   "desktop-web/settings-harnesses": {
     "path": "pr-images/desktop-web/settings-harnesses.webp",
     "sha256": "04c4f49fe6563244bd03a6b90715192d489122c870d2c14ebdd9541976c21d86",
+    "themes": [
+      "light"
+    ]
+  },
+  "desktop-web/settings-host-managed": {
+    "path": "pr-images/desktop-web/settings-host-managed.webp",
+    "sha256": "b6b9b602749b030c854640ef3f6e85da43a1bd998a642db6595376dfca3fbd1a",
     "themes": [
       "light"
     ]
@@ -182,6 +196,13 @@
       "dark"
     ]
   },
+  "desktop-web/settings-project-thread-rules": {
+    "path": "pr-images/desktop-web/settings-project-thread-rules.webp",
+    "sha256": "a094656defd83c0a6ce3452b65cdabe01283831a3702209755f70117cd5eea68",
+    "themes": [
+      "light"
+    ]
+  },
   "desktop-web/settings-remote": {
     "path": "pr-images/desktop-web/settings-remote.webp",
     "sha256": "11b765966c2c1c713abc0faa034334aaade6f5e76f5cc455d05bfe6c92b370b9",
@@ -227,6 +248,30 @@
       "dark"
     ]
   },
+  "linux-compact/compact-activity-agents": {
+    "path": "pr-images/linux-compact/compact-activity-agents.webp",
+    "sha256": "951f2ec1fedab5b76b32dc22ad11a28b6aa61729d3b75c951cbe443895214780",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
+  "linux-compact/compact-activity-pull-requests": {
+    "path": "pr-images/linux-compact/compact-activity-pull-requests.webp",
+    "sha256": "139a32090cb0efd0fc248c6e4c22658f6bb538ff3e5abec2b59dc7e1e33edee6",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
+  "linux-compact/compact-activity-shortcuts": {
+    "path": "pr-images/linux-compact/compact-activity-shortcuts.webp",
+    "sha256": "e3f28e5e06a2e2476c699d4b02578110ed27e2cc4c4edcbdc9c0fd3186d1a25d",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
   "linux-compact/compact-machine-actions": {
     "path": "pr-images/linux-compact/compact-machine-actions.webp",
     "sha256": "10dce8f09542a1ad88f3a7e73f91266b4d9a74509d0a2cef609821e9b647c716",
@@ -267,6 +312,13 @@
       "dark"
     ]
   },
+  "linux-compact/composer-branches": {
+    "path": "pr-images/linux-compact/composer-branches.webp",
+    "sha256": "e6f3703f76a7f615bf3c228ce66332fc511981260ed554e4bd578136e0e3e650",
+    "themes": [
+      "light"
+    ]
+  },
   "linux-compact/composer-context-edit": {
     "path": "pr-images/linux-compact/composer-context-edit.webp",
     "sha256": "3cf569c59d401e2d7acb0123c66a150dbe7c7f7f79b6263deb776a949c1cec49",
@@ -283,8 +335,9 @@
   },
   "linux-compact/composer-context-observed": {
     "path": "pr-images/linux-compact/composer-context-observed.webp",
-    "sha256": "668fa51faea5d18fd50df6d497d6dff01ca69c4df9d79fcfe50ab18bd7664375",
+    "sha256": "43dda3571ff8e7787a94be9b40ce3166a59dad4e7016ed667dcaef59be780f02",
     "themes": [
+      "light",
       "dark"
     ]
   },
@@ -298,7 +351,7 @@
   },
   "linux-compact/image-viewer": {
     "path": "pr-images/linux-compact/image-viewer.webp",
-    "sha256": "15659fa8a306c53e968fb33ed28f9d38b7ce70cbdf5db9ab720935a8ed3cf5bd",
+    "sha256": "2f9cf5562c6a45944d605e0e00d1dbbacc49c7eac478b9e157b4e89b080d5b57",
     "themes": [
       "light",
       "dark"
@@ -330,7 +383,7 @@
   },
   "linux-compact/pull-request-detail": {
     "path": "pr-images/linux-compact/pull-request-detail.webp",
-    "sha256": "dc615ca2784c1c14531eed1e3b28faf5c7ea36d024cd4dc5fbf8f40e9245d150",
+    "sha256": "b546f6a4cd7359a54e4405f8a336a76fefd749de028b764485f2fed54d2111a3",
     "themes": [
       "light",
       "dark"
@@ -406,6 +459,13 @@
     "themes": [
       "light",
       "dark"
+    ]
+  },
+  "linux-compact/settings-harness-permissions": {
+    "path": "pr-images/linux-compact/settings-harness-permissions.webp",
+    "sha256": "83d85ad84c2573a92e16aa2ec38b344f4178ed95261bfeb6ec0500754e6dcd3d",
+    "themes": [
+      "light"
     ]
   },
   "linux-compact/settings-harness-profile": {
@@ -514,7 +574,7 @@
   },
   "linux-x11/approval": {
     "path": "pr-images/linux-x11/approval.webp",
-    "sha256": "48e4ce365890fcea3b17f4b6c78c7c4b1a6759711c73cc02ca03e5bc12183d34",
+    "sha256": "554e95d887a0daab9dfc903cf5a3ca57c5f7ca0474ae7995a0a416dddc0b54a3",
     "themes": [
       "light",
       "dark"
@@ -546,7 +606,7 @@
   },
   "linux-x11/composer-branches": {
     "path": "pr-images/linux-x11/composer-branches.webp",
-    "sha256": "b57c6559910845c9da6c1c2835cd422134a5a56be4b72d672743f83274525416",
+    "sha256": "668cbc547980a02d7b84ef6d8cc0e5762dc11a9aff9f704f79bfb974058b075f",
     "themes": [
       "light",
       "dark"
@@ -604,6 +664,22 @@
     "sha256": "47052a212d1962dd3a0639626f85f9dea1714e9373e4afdf67d0824a60fab5e4",
     "themes": [
       "light"
+    ]
+  },
+  "linux-x11/composer-workspace-picker": {
+    "path": "pr-images/linux-x11/composer-workspace-picker.webp",
+    "sha256": "7aab554afec326b13f0c517b53c8625568fb3f49ebec4e3223be52fb249b4e05",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
+  "linux-x11/composer-worktree-base": {
+    "path": "pr-images/linux-x11/composer-worktree-base.webp",
+    "sha256": "6a24d993d4f1f17ce2003fea0f9a0968396deec5434eca0849c34ec51746fb17",
+    "themes": [
+      "light",
+      "dark"
     ]
   },
   "linux-x11/diff": {
@@ -1100,9 +1176,17 @@
       "dark"
     ]
   },
+  "linux-x11/settings-harness-permissions": {
+    "path": "pr-images/linux-x11/settings-harness-permissions.webp",
+    "sha256": "3e07efadd114e75847d901ffb502e3fc23105c93091145ec21b772be5098d436",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
   "linux-x11/settings-harness-profile": {
     "path": "pr-images/linux-x11/settings-harness-profile.webp",
-    "sha256": "48f18e5313167f1a9b21f3ed71e6b49703261776e1a9e061c8d2c36ec80d2100",
+    "sha256": "c091f7112eeaf2da61a167a255975b8a81802eb61603be8843d2ccbf37059e56",
     "themes": [
       "light",
       "dark"
