@@ -1,0 +1,66 @@
+"""Visit the linked PR and inspect results received from the deterministic forge fixture."""
+import io
+import time
+import os
+import subprocess
+from PIL import Image, ImageOps
+
+from web_narrow import observe
+from web_settings import Settings
+
+
+def capture_review(page, output, status, fixture):
+    driver = Settings(page, output, status, 1200)
+    toolbar, panel = (600,0,1200,54), (600,45,1200,844)
+    def files():
+        # OCR the exact painted filename. In this panel a full-page sparse text
+        # search groups the filename, counts, branch names and patch as one line.
+        deadline = time.monotonic() + 65
+        while time.monotonic() < deadline:
+            pixels = page.screenshot()
+            with Image.open(io.BytesIO(pixels)) as image:
+                for region in [(650,303,744,333), (921,241,1200,378), panel]:
+                    crop = ImageOps.autocontrast(image.convert('L').crop(region))
+                    if crop.getpixel((0,0)) < 110:
+                        crop = ImageOps.invert(crop)
+                    crop = crop.resize((crop.width * 3, crop.height * 3))
+                    out = io.BytesIO()
+                    crop.save(out, format='PNG')
+                    result = subprocess.run(['tesseract','stdin','stdout','--psm','6'], input=out.getvalue(),
+                                            env=dict(os.environ, OMP_THREAD_LIMIT='1'), capture_output=True, check=True)
+                    text = result.stdout.decode()
+                    if 'search.ts' in text.lower() or 'export const searchable' in text.lower():
+                        (output / 'web-review-files.png').write_bytes(pixels)
+                        (output / 'web-review-files.txt').write_text(text)
+                        status['web-review-files'] = dict(captured=True, witness='search.ts or its loaded diff from the local PR read fixture')
+                        driver.write_results()
+                        return
+            page.wait_for_timeout(350)
+        raise LookupError('The fixture filename and diff were absent from the PR panel.')
+
+    def record(name, words, region=panel):
+        status[name] = observe(page, output, name, words, region=region, timeout=60)
+        driver.write_results()
+        if not status[name]['captured']:
+            raise LookupError(f'{name}: {words} were not visible')
+
+    sidebar = (0,110,252,790)
+    observe(page, output, 'review-workspace-ready', ['Add sample', 'Search notebook'], region=sidebar, timeout=50)
+    try:
+        driver.press('Search', sidebar, 8)
+    except LookupError:
+        driver.press('Settled', sidebar, 40)
+        driver.press('Search', sidebar, 20)
+    driver.press('Search', (0,30,247,125), 12)
+    driver.press('Toggle diff panel', (278,95,921,555), 60)
+    driver.press('Pull requests', toolbar, 20)
+    driver.press('Normalize notebook search', panel, 25)
+    files()
+    driver.press('Review', (679, 196, 926, 243), 18)
+    record('web-review-summary', ['Submit review'], region=(0, 60, 1200, 844))
+    driver.press('Approve', (0, 60, 1200, 844), 15)
+    record('web-review-approve', ['Give your approval'], region=(0, 60, 1200, 844))
+    page.keyboard.press('Escape')
+    driver.press('Conversation', panel, 18)
+    record('web-review-conversation', ['Make notebook titles searchable'])
+    assert {'files','conversation','action_state'} <= set(fixture.reads), fixture.reads

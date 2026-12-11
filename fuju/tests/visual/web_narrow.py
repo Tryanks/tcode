@@ -210,6 +210,7 @@ def main():
         cli.add_argument('--' + arg, required=True, type=Path)
     cli.add_argument('--panels', action='store_true')
     cli.add_argument('--auth-states', action='store_true', help='record login to an already configured disposable host')
+    cli.add_argument('--review-workspace', action='store_true', help='visit a linked pull request using a local read fixture')
     cli.add_argument('--desktop-workspace', action='store_true', help='visit the 1200 × 844 non-touch browser workspace and tools')
     cli.add_argument('--settings-width', type=int, choices=(390, 1200), help='visit connected browser settings at this viewport width')
     cli.add_argument('--settings-routes', help='optional comma-separated browser settings destinations')
@@ -226,7 +227,7 @@ def main():
     args = cli.parse_args()
     if args.verify_site and args.kind != 'fuju':
         cli.error('--verify-site applies to the Fuju WebAssembly client')
-    width = args.settings_width or (1200 if args.desktop_workspace else 390)
+    width = args.settings_width or (1200 if args.desktop_workspace or args.review_workspace else 390)
     touch = width == 390
     output, seed, executable = (value.resolve() for value in (args.output, args.seed, args.client))
     output.mkdir(parents=True, exist_ok=True)
@@ -287,6 +288,9 @@ def main():
                 if args.terminal_only:
                     from web_terminal import TerminalCommands, capture_terminal
                     commands = TerminalCommands(page)
+                if args.review_workspace:
+                    from web_review_fixture import ReviewFixture, fingerprint as review_fingerprint
+                    review = ReviewFixture(page)
                 page.goto(origin, wait_until='domcontentloaded')
                 form = page.locator('#auth')
                 password = form.locator('input[name=password]')
@@ -318,7 +322,9 @@ def main():
                             response.dispose()
 
                 evidence = {**meta, 'kind':args.kind, 'geometry':[width,844], 'client_sha256':digest(args.source_binary or executable),
-                            'fixture_scene':meta.get('scene'), 'scene':('browser-authentication' if args.auth_states else 'browser-settings' if args.settings_width else 'desktop-web' if args.desktop_workspace else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
+                            'fixture_scene':meta.get('scene'), 'scene':('browser-authentication' if args.auth_states else 'browser-settings' if args.settings_width else 'browser-review-fixture' if args.review_workspace else 'desktop-web' if args.desktop_workspace else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
+                if args.review_workspace:
+                    evidence['review_fixture_sha256'] = review_fingerprint()
                 if args.verify_site:
                     evidence['web_modules_sha256'] = module_hashes
                 if args.stable_settings_profile:
@@ -331,6 +337,15 @@ def main():
                 if args.auth_states:
                     from web_auth import capture_auth
                     capture_auth(browser, origin, options, output, status)
+                elif args.review_workspace:
+                    from web_review import capture_review
+                    try:
+                        capture_review(page, output, status, review)
+                    except Exception:
+                        page.screenshot(path=output / 'review-debug.png')
+                        raise
+                    finally:
+                        (output / 'review-reads.json').write_text(json.dumps(review.reads, indent=2) + '\n')
                 elif args.desktop_workspace:
                     from web_desktop import capture_desktop
                     capture_desktop(page, output, status)

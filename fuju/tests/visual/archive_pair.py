@@ -17,7 +17,7 @@ from compare import sha256
 
 
 MATCH = ("source_sha256", "geometry", "fontconfig_sha256", "scale", "dpi", "chromium", "touch", "compositor", "preview_port",
-         "attachment_sha256", "displayed_profile_path")
+         "attachment_sha256", "displayed_profile_path", "review_fixture_sha256")
 DIGEST_MAPS = {"profile_sha256": "profile_sha256", "legacy_fixture_sha256": "legacy_input_sha256"}
 METADATA = (*MATCH, "scene", "fixture_scene", "client_sha256", "executed_image_sha256", "Tcode.dll_sha256",
             "tcode-fuju-host_sha256", "libtcode_wayland_preview.so_sha256", "libtcode_fuju_text.so_sha256", "web_modules_sha256")

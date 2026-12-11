@@ -69,16 +69,16 @@ WEB_ROUTES = {"Browser routes": {
     "web-narrow-plan": "Plan", "web-narrow-pull-requests": "Pull requests",
     "web-narrow-terminal": "Terminal",
 }}
-SURFACES = {"linux-x11": "Linux desktop", "linux-compact": "Linux compact window", "mobile-web": "Mobile web",
+SURFACES = {"linux-x11": "Linux desktop", "linux-compact": "Linux compact window", "mobile-web": "Mobile web", "desktop-web": "Desktop web",
             "linux-wayland": "Linux Wayland desktop"}
-SURFACE_ROUTES = {"linux-x11": ROUTES, "linux-compact": MOBILE_ROUTES, "mobile-web": WEB_ROUTES,
+SURFACE_ROUTES = {"linux-x11": ROUTES, "linux-compact": MOBILE_ROUTES, "mobile-web": WEB_ROUTES, "desktop-web": {"Browser routes": {"browser-sign-in": "Sign in to the host"}},
                   "linux-wayland": {"Tools": {"preview": "Preview"}}}
 
 
 def sheet(root, surface, theme, section, pairs, number):
     target = root / "contact-sheets" / f"{surface}-{theme}-{section.lower().replace(' ', '-')}-{number}.jpg"
     target.parent.mkdir(exist_ok=True)
-    width, height = (348, 208) if surface in ("linux-x11", "linux-wayland") else (252, 545)
+    width, height = (348, 208) if surface in ("linux-x11", "linux-wayland", "desktop-web") else (252, 545)
     gap, margin = 8, 12
     font = ImageFont.load_default(size=15)
     canvas = Image.new("RGB", (2 * width + 3 * margin, len(pairs) * (height + 24 + gap) + 32), "white")
@@ -155,7 +155,7 @@ def main():
                             raise ValueError(f"capture digest disagrees with its provenance: {path}")
                     if before.exists() and after.exists():
                         for field in ("geometry", "profile_sha256", "source_sha256", "fontconfig_sha256",
-                                      "scale", "dpi", "chromium", "touch", "compositor", "preview_port", "legacy_input_sha256"):
+                                      "scale", "dpi", "chromium", "touch", "compositor", "preview_port", "legacy_input_sha256", "review_fixture_sha256"):
                             if records["gpui"].get(field) != records["fuju"].get(field):
                                 raise ValueError(f"unmatched {field} for {state_key}")
                         result = compare(before, after)
