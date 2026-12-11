@@ -22,9 +22,13 @@ def capture_workspace_interactions(driver, project_directory):
             driver.attempt("chat", lambda: driver.capture("chat", "Extra spaces are ignored", x_min=255))
         if requested & PROJECT_FORMS:
             driver.targets = requested & PROJECT_FORMS
+            if "project-add-folder" in driver.targets:
+                driver.targets.add("project-add-filter")
             capture_project_forms(driver, project_directory)
-        if requested & WORKSPACE_ACTIONS:
-            driver.targets = requested & WORKSPACE_ACTIONS
-            capture_actions(driver)
+        for actions in ({"composer-context-window", "composer-slash-commands", "composer-file-mentions"},
+                        {"project-icon", "thread-rename", "thread-export"}):
+            if requested & actions:
+                driver.targets = requested & actions
+                capture_actions(driver)
     finally:
         driver.targets = original_targets
