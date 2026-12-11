@@ -10,6 +10,17 @@ namespace Tcode.Tests;
 public sealed class ImageViewerTests
 {
     [TestMethod]
+    public void OriginalCompletesOnlyAtItsDeclaredLength()
+    {
+        var partial = new ImageTransferProgress(0, 5, null, null).Receive(2);
+        Assert.Throws<EndOfStreamException>(partial.VerifyComplete);
+        Assert.Throws<InvalidDataException>(() => partial.Receive(4));
+        partial.Receive(3).VerifyComplete();
+        // Hosts deployed before the metadata envelope stream directly from block to completion.
+        new ImageTransferProgress(0, null, null, null).Receive(5).VerifyComplete();
+    }
+
+    [TestMethod]
     public void ViewerFitsTheOriginalAndKeepsThePointerAnchorWhileZooming()
     {
         var profile = Directory.CreateTempSubdirectory("tcode-image-viewer-");
@@ -32,6 +43,11 @@ public sealed class ImageViewerTests
                 var initial = stage.Picture.BoundsInWindow;
                 Assert.AreEqual(16, initial.X, .01);
                 Assert.AreEqual(358, initial.Width, .01);
+                app.Window.SetSafeAreaInsets(new Edges(8, 20, 16, 24));
+                app.RunUntil(() => stage.Percent.Value == 47 && app.FindByTestId("image-viewer-toolbar").BoundsInWindow.Y == 20);
+                Assert.AreEqual(8, app.FindByTestId("image-viewer-toolbar").BoundsInWindow.X);
+                app.Window.SetSafeAreaInsets(default);
+                app.RunUntil(() => stage.Percent.Value == 50);
                 app.Press('1');
                 app.RunAnimations();
                 app.RunUntil(() => stage.Percent.Value == 100);

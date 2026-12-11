@@ -8,7 +8,19 @@ using static Fuju.Fluent.FluentUI;
 
 namespace Tcode;
 
-internal readonly record struct ImageTransferProgress(long Received, long? Total, Size? Dimensions, string? Mime);
+internal readonly record struct ImageTransferProgress(long Received, long? Total, Size? Dimensions, string? Mime)
+{
+    internal ImageTransferProgress Receive(int count)
+    {
+        if (Total is { } length && count > length - Received) throw new InvalidDataException("original exceeded its length");
+        return this with { Received = checked(Received + count) };
+    }
+
+    internal void VerifyComplete()
+    {
+        if (Total is { } length && Received != length) throw new EndOfStreamException("original ended short");
+    }
+}
 
 public sealed partial class Workspace
 {
@@ -123,25 +135,30 @@ public sealed partial class Workspace
         modal.Run(() =>
         {
             stage = new ImageViewerStage(window, preview, Close);
-            var safe = window.SafeAreaInsets;
             float target = Design.Compact ? 44 : 24, inset = Design.Compact ? 16 : 8;
             Node Action(string icon, string label, Action activate, Func<bool>? available = null)
             {
-                var button = Design.IconButton(icon, Label(label), activate, 16, target).Focusable()
+                var button = Design.IconButton(icon, Label(label), activate, Design.Compact ? 16 : 14, target).Focusable()
                     .TestId("image-viewer-" + icon);
                 if (available != null) button.Enabled(available).Opacity(() => available() ? 1 : .5f);
                 return button;
             }
-            var titleBar = Row(Text(title).FontWeight(500).FontSize(16).MaxLines(1).MinWidth(0).Grow(),
-                Action("zoom-out", "zoom_out", () => stage.Change(1 / ImageViewerStage.Step), () => stage.Zoomed.Value),
-                Row(Text(() => stage.Percent.Value is { } percent ? percent + "%" : "").FontSize(12).Color(Design.Muted))
-                    .Width(48).Justify(Justify.Center),
-                Action("zoom-in", "zoom_in", () => stage.Change(ImageViewerStage.Step), () => !stage.AtLimit.Value),
-                Dynamic(() => stage.Zoomed.Value ? Action("minimize-2", "fit", stage.Fit)
-                    : Action("maximize-2", "actual_size", stage.Actual, () => stage.CanShowActual.Value)),
-                Action("close", "close", Close)).Gap(4).AlignItems(Align.Center).Height(51).Padding(inset, 0);
-            var toolbar = Column(titleBar, Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch)
-                .Background(Design.Popover).TestId("image-viewer-toolbar");
+            Node Toolbar()
+            {
+                var safe = window.SafeAreaInsets;
+                window.Post(() => { if (!closed) stage.DecodeChanged(); });
+                var titleBar = Row(Text(title).FontWeight(500).FontSize(16).MaxLines(1).MinWidth(0).Grow(),
+                    Action("zoom-out", "zoom_out", () => stage.Change(1 / ImageViewerStage.Step), () => stage.Zoomed.Value),
+                    Row(Text(() => stage.Percent.Value is { } percent ? percent + "%" : "").FontSize(12).Color(Design.Muted))
+                        .Width(48).Justify(Justify.Center),
+                    Action("zoom-in", "zoom_in", () => stage.Change(ImageViewerStage.Step), () => !stage.AtLimit.Value),
+                    Dynamic(() => stage.Zoomed.Value ? Action("minimize-2", "fit", stage.Fit)
+                        : Action("maximize-2", "actual_size", stage.Actual, () => stage.CanShowActual.Value)),
+                    Action("close", "close", Close)).Gap(4).AlignItems(Align.Center).Height(51).Padding(Math.Max(inset, Design.TrafficInset), 0, inset, 0);
+                var toolbar = Column(titleBar, Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch)
+                    .Background(Design.Popover).TestId("image-viewer-toolbar");
+                return Column(toolbar).Padding(safe.Start, safe.Top, safe.End, 0).AlignItems(Align.Stretch);
+            }
             var placeholder = Dynamic(() =>
             {
                 var state = stage.Picture.LoadState;
@@ -178,11 +195,13 @@ public sealed partial class Workspace
                 else if (transfer.Value is ImageTransferState.Cancelled or ImageTransferState.Failed)
                     contents = SubtleButton(Label("retry"), () => _ = ReadOriginal());
                 else return Spacer();
-                return Row(contents).Justify(Justify.Center).AlignItems(Align.Center).Padding(8)
+                var safe = window.SafeAreaInsets;
+                var card = Row(contents).Justify(Justify.Center).AlignItems(Align.Center).Padding(8)
                     .Background(Design.Popover).CornerRadius(14).Border(1, Design.Border);
-            }).AlignSelf(Align.Stretch, Align.End).Padding(safe.Start + 16, 0, safe.End + 16, safe.Bottom + 16);
+                return Column(card).AlignItems(Align.Stretch).Padding(safe.Start + 16, 0, safe.End + 16, safe.Bottom + 16);
+            }).AlignSelf(Align.Stretch, Align.End);
             layer = Stack(stage.AlignSelf(Align.Stretch, Align.Stretch), placeholder,
-                Column(toolbar).Padding(safe.Start, safe.Top, safe.End, 0).AlignItems(Align.Stretch).AlignSelf(Align.Stretch, Align.Start),
+                Dynamic(Toolbar).AlignSelf(Align.Stretch, Align.Start),
                 bottom).Background(Design.Scrim).Font(Design.Sans).Foreground(Design.Ink)
                 .Focusable().FocusScope(contain: true).Role(SemanticRole.Dialog).AccessibleName(title).TestId("image-viewer")
                 .OnKeyDown(e =>

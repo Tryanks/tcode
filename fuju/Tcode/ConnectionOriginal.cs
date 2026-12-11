@@ -49,11 +49,12 @@ internal sealed partial class Connection
                 else
                 {
                     var bytes = Convert.FromBase64String((string)packet["block"]!);
+                    status = status.Receive(bytes.Length);
                     await destination.WriteAsync(bytes, token).ConfigureAwait(false);
-                    status = status with { Received = status.Received + bytes.Length };
                 }
                 progress?.Invoke(status);
             }
+            status.VerifyComplete();
             finished = true;
         }
         finally

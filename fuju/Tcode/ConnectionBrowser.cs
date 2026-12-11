@@ -92,27 +92,27 @@ internal sealed partial class Connection
             new Uri(origin ?? throw new IOException("Connection closed."), "/original?target=" + Uri.EscapeDataString(target.ToJsonString())));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        int code = (int)response.StatusCode;
+        if (code != 200)
+            throw new Rejected(code switch { 401 or 403 => "out_of_scope", 404 => "not_found", 409 => "changed", _ => "io" },
+                $"original request failed ({code})");
+        long length = response.Content.Headers.ContentLength ?? throw new InvalidDataException("original has no length");
         using var reader = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
-        if (progress == null)
-        {
-            await reader.CopyToAsync(destination, cancel).ConfigureAwait(false);
-            return;
-        }
         Fuju.Size? size = null;
         if (response.Headers.TryGetValues("X-Image-Dimensions", out var dimensions) &&
             dimensions.FirstOrDefault()?.Split('x') is [var w, var h] &&
             int.TryParse(w, out int width) && int.TryParse(h, out int height)) size = new(width, height);
-        var status = new ImageTransferProgress(0, response.Content.Headers.ContentLength, size, response.Content.Headers.ContentType?.MediaType);
-        progress(status);
+        var status = new ImageTransferProgress(0, length, size, response.Content.Headers.ContentType?.MediaType);
+        progress?.Invoke(status);
         byte[] buffer = new byte[64 * 1024];
         int count;
         while ((count = await reader.ReadAsync(buffer, cancel).ConfigureAwait(false)) != 0)
         {
+            status = status.Receive(count);
             await destination.WriteAsync(buffer.AsMemory(0, count), cancel).ConfigureAwait(false);
-            status = status with { Received = status.Received + count };
-            progress(status);
+            progress?.Invoke(status);
         }
+        status.VerifyComplete();
     }
 
     private Task CloseAsync()
