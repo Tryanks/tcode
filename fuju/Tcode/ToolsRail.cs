@@ -10,12 +10,20 @@ public sealed partial class Workspace
 {
     private static readonly ElevationToken RailElevation = ElevationToken.Define(Elevation.ForDepth(3, false), Elevation.ForDepth(3, true), default);
 
-    private Node ConversationWithToolRail() => new ChatAndRail(Conversation(), Dynamic(ToolRailCards)).Grow();
+    private Node ConversationWithToolRail()
+    {
+        var inlineTools = new Signal<bool>(false);
+        return new ChatAndRail(Conversation(inlineTools), Dynamic(ToolRailCards),
+            visible => window.Post(() => inlineTools.Value = visible)).Grow();
+    }
 
     private sealed class ChatAndRail : Layout
     {
-        internal ChatAndRail(Node chat, Node rail)
+        private readonly Action<bool> showShortcuts;
+        private bool? lastInline;
+        internal ChatAndRail(Node chat, Node rail, Action<bool> showShortcuts)
         {
+            this.showShortcuts = showShortcuts;
             AddChild(Column(chat.Grow()).AlignItems(Align.Stretch));
             AddChild(Column(rail).AlignItems(Align.Stretch).Gap(8));
         }
@@ -25,6 +33,12 @@ public sealed partial class Workspace
             float width = constraints.MaxWidth, height = constraints.MaxHeight;
             float rail = Math.Clamp((width - 680) / 2 - 32, 220, 300);
             bool room = !Design.Compact && width >= 944;
+            bool inline = !room && !Design.Compact;
+            if (lastInline != inline)
+            {
+                lastInline = inline;
+                showShortcuts(inline);
+            }
             var cards = children[1].Measure(new Constraints(room ? rail : 0, room ? rail : 0, 0, height));
             float reach = room && cards.Height > 0
                 ? Math.Min(Math.Clamp(680 + 2 * (rail + 32) - width, 0, rail + 8), Math.Max(0, width - 717))

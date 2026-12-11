@@ -163,7 +163,7 @@ public sealed partial class Workspace
             !Elements(SessionStatus?["queued_messages"]).Any() && conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength).Count == 0;
     }
 
-    private Node Conversation()
+    private Node Conversation(Signal<bool>? inlineTools = null)
     {
         if (SessionId.Length == 0)
         {
@@ -199,6 +199,7 @@ public sealed partial class Workspace
                 return SessionStatus?["goal"] != null || Elements(SessionStatus?["queued_messages"]).Any() ||
                     Elements(SessionStatus?["terminal_contexts"]).Any();
             }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
+            Dynamic(() => inlineTools?.Value == true ? ToolActivityShortcuts() : null),
             Dynamic(() => SessionId.Length == 0 ? Text(L("composer.no_session")) :
                 MessageComposer(HostId, SessionId, CurrentMessageDraft())),
             Show(() => { _ = ConversationControlsRevision; return !Design.Compact && Field(SessionStatus, "git_branch").Length > 0; },

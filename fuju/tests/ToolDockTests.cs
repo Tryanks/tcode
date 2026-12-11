@@ -86,4 +86,57 @@ public sealed class ToolDockTests
             directory.Delete(recursive: true);
         }
     }
+
+    [TestMethod]
+    public void NarrowConversationKeepsTheOtherToolActivitiesReachable()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-inline-tools-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"),
+                """{"language":"en","sidebar_layout":"grouped","right_panel_width":405,"navigation":{"panel":"diff"}}""");
+            var project = directory.CreateSubdirectory("notes").FullName;
+            File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), System.Text.Json.JsonSerializer.Serialize(new
+            {
+                projects = new[] { new { id = "p", name = "Notes", root = project, created_at = 100 } },
+                sessions = new object[]
+                {
+                    new { id = "lead", title = "Notebook", cwd = project, project_id = "p", provider = "codex", created_at = 100,
+                        updated_at = 101, pull_requests = new[] { new { source = "manual", linked_at = 100,
+                            url = "https://code.example.invalid/notes/project/pull/17",
+                            key = new { host = "code.example.invalid", repository = "notes/project", number = 17 } } } },
+                    new { id = "child", title = "Review notes", parent_session_id = "lead", project_id = "p", cwd = project,
+                        provider = "codex", created_at = 100, updated_at = 101 }
+                }
+            }));
+            var workspace = new Workspace("", () => { });
+            workspace.RequestThread("lead", null);
+            using var app = UITest.Mount(() => workspace, new Size(1360, 800));
+            bool Visible(string id) => app.TryFind(n => n.TestIdentifier == id) is { IsMounted: true, IsVisible: true } n && n.Bounds.Width > 0;
+            try
+            {
+                app.RunUntil(() => workspace.Page == "chat" && Visible("thread-lead") && Visible("open-tools-dock"), TimeSpan.FromSeconds(30));
+                Assert.IsFalse(Visible("tool-activity-shortcuts"));
+                app.Click("open-tools-dock");
+                app.RunUntil(() => Visible("activity-agents") && Visible("activity-pull-requests"));
+                app.Click("activity-agents");
+                app.RunUntil(() => workspace.IsToolOpen("agents") && Visible("activity-pull-requests"));
+                Assert.IsFalse(Visible("activity-agents"));
+                app.Click("activity-pull-requests");
+                app.RunUntil(() => workspace.IsToolOpen("pull_requests") && Visible("activity-agents"));
+                Assert.IsFalse(Visible("activity-pull-requests"));
+                app.Click("close-side-tool");
+                app.RunUntil(() => !Visible("tool-activity-shortcuts"));
+            }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+
 }
