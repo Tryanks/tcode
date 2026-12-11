@@ -151,6 +151,82 @@
       "witness": "The device is disconnected; cancellation preserved Spare tablet and confirmation revoked only the fixture device"
     }
   },
+  "desktop-web/dark/settings-group-device-revoke": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "settings-web-group",
+      "geometry": [
+        1200,
+        844
+      ],
+      "image_sha256": "aa9576e376d5fa6de1716d4cf4bbaa7ccef7590416d0e0ffc34e6abcbcec801a",
+      "profile_sha256": "6c43275f6ee3073e6b26794bdfdf124ba8cfc9f63c9b38c29dcd93e35ff0089f",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": false,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Remove everywhere; cancellation preserved Spare tablet and confirmation revoked only the fixture device"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "fixture_scene": "settings-web-group",
+      "geometry": [
+        1200,
+        844
+      ],
+      "image_sha256": "23b9acc7bc0c85629471ac37b08ca2260d0910eea15225597b6303f3064625b0",
+      "profile_sha256": "6c43275f6ee3073e6b26794bdfdf124ba8cfc9f63c9b38c29dcd93e35ff0089f",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": false,
+      "witness": "Remove everywhere; cancellation preserved Spare tablet and confirmation revoked only the fixture device"
+    }
+  },
+  "desktop-web/dark/settings-plugins-antigravity": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        1200,
+        844
+      ],
+      "image_sha256": "7eeeaff40360d1397b9ce365ca5f20fc991f712e47b2d47fc152a0532b4f6de3",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": false,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "No Antigravity account has plugins installed yet"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "fixture_scene": "default",
+      "geometry": [
+        1200,
+        844
+      ],
+      "image_sha256": "d7551aed81e69a8788b122f73e2cd8436237c8031d8c526431fe1abb063c4703",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": false,
+      "witness": "No Antigravity account has plugins installed yet"
+    }
+  },
   "desktop-web/dark/settings-plugins-codex": {
     "fuju": {
       "chromium": "156.0.8078.79",
@@ -225,6 +301,44 @@
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "touch": false,
       "witness": "No Grok account has plugins installed yet"
+    }
+  },
+  "desktop-web/dark/settings-plugins-opencode": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        1200,
+        844
+      ],
+      "image_sha256": "3fe261c8b0f329a582d7603206499a8f60e4d4af01de145ed7cc60a046359c51",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": false,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "No OpenCode account has plugins installed yet"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "fixture_scene": "default",
+      "geometry": [
+        1200,
+        844
+      ],
+      "image_sha256": "04ef26c2ea00b466857ffe7f16453848ce63e0b62c589980bc622b7dda33fc7e",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": false,
+      "witness": "No OpenCode account has plugins installed yet"
     }
   },
   "desktop-web/dark/settings-plugins-pi": {
@@ -437,6 +551,124 @@
       "witness": "Extra spaces"
     }
   },
+  "linux-compact/dark/compact-machine-actions": {
+    "fuju": {
+      "Tcode.dll_sha256": "21a9c4c042eb8e5ef2b39af9a50858bf61635e244cf14404adcc3894d99e484f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "09404b42ccebcf4c66cb16efa134e7564354c2f6665db42da8ec2799c05f2a7c",
+      "libtcode_fuju_text.so_sha256": "bfff071a9f06946dad79bbf60891d2b2f63eec24e3389ad99932cff2a471145f",
+      "profile_sha256": "3595c4eaf6786efc86e3cbc847ba0a52125ec461ec1a58b90b569bd55051f886",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Remove",
+      "x11_display": {
+        "application_pid": 961153,
+        "display": ":9369",
+        "private_authority": true,
+        "server_pid": 961121,
+        "socket_inode": 690850,
+        "socket_peer_pid": 961121,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 961153
+      }
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "executed_image_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "de92284dc053ed23f48fc7f1b8275a433306675e85a387fdeee995aef6101403",
+      "profile_sha256": "3595c4eaf6786efc86e3cbc847ba0a52125ec461ec1a58b90b569bd55051f886",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Remove",
+      "x11_display": {
+        "application_pid": 890043,
+        "display": ":9897",
+        "private_authority": true,
+        "server_pid": 890022,
+        "socket_inode": 689175,
+        "socket_peer_pid": 890022,
+        "window": "0x200001",
+        "window_identity": "_NET_WM_NAME(UTF8_STRING) = \"Tcode\"",
+        "window_pid": 890043
+      }
+    }
+  },
+  "linux-compact/dark/compact-machine-remove": {
+    "fuju": {
+      "Tcode.dll_sha256": "21a9c4c042eb8e5ef2b39af9a50858bf61635e244cf14404adcc3894d99e484f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "08338122a0aaf198fe4c4ae29f2dcdcf6d995514e5ce64a1a0f12a1151e2852a",
+      "libtcode_fuju_text.so_sha256": "bfff071a9f06946dad79bbf60891d2b2f63eec24e3389ad99932cff2a471145f",
+      "profile_sha256": "3595c4eaf6786efc86e3cbc847ba0a52125ec461ec1a58b90b569bd55051f886",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "This device forgets the machine",
+      "x11_display": {
+        "application_pid": 961153,
+        "display": ":9369",
+        "private_authority": true,
+        "server_pid": 961121,
+        "socket_inode": 690850,
+        "socket_peer_pid": 961121,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 961153
+      }
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "executed_image_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "86d900c96b5850ae834787cab88bb723c5b6bf2885071ba42ab941eed897e5fa",
+      "profile_sha256": "3595c4eaf6786efc86e3cbc847ba0a52125ec461ec1a58b90b569bd55051f886",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "This device forgets the machine",
+      "x11_display": {
+        "application_pid": 890043,
+        "display": ":9897",
+        "private_authority": true,
+        "server_pid": 890022,
+        "socket_inode": 689175,
+        "socket_peer_pid": 890022,
+        "window": "0x200001",
+        "window_identity": "_NET_WM_NAME(UTF8_STRING) = \"Tcode\"",
+        "window_pid": 890043
+      }
+    }
+  },
   "linux-compact/dark/compact-machines-saved-group": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
@@ -483,6 +715,65 @@
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "Notebook lab"
+    }
+  },
+  "linux-compact/dark/compact-pair-invalid": {
+    "fuju": {
+      "Tcode.dll_sha256": "21a9c4c042eb8e5ef2b39af9a50858bf61635e244cf14404adcc3894d99e484f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "f995f10587dbdb1c4f9b7e5916b65dd39473e9ac000b520cdfe44925afaaf3f8",
+      "libtcode_fuju_text.so_sha256": "bfff071a9f06946dad79bbf60891d2b2f63eec24e3389ad99932cff2a471145f",
+      "profile_sha256": "3595c4eaf6786efc86e3cbc847ba0a52125ec461ec1a58b90b569bd55051f886",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "That is not a",
+      "x11_display": {
+        "application_pid": 961153,
+        "display": ":9369",
+        "private_authority": true,
+        "server_pid": 961121,
+        "socket_inode": 690850,
+        "socket_peer_pid": 961121,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 961153
+      }
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "executed_image_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "5c6d811993a6ae1c87405f47f784420d8efc7376eff5c818c3b369d741d424da",
+      "profile_sha256": "3595c4eaf6786efc86e3cbc847ba0a52125ec461ec1a58b90b569bd55051f886",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "That is not a",
+      "x11_display": {
+        "application_pid": 890043,
+        "display": ":9897",
+        "private_authority": true,
+        "server_pid": 890022,
+        "socket_inode": 689175,
+        "socket_peer_pid": 890022,
+        "window": "0x200001",
+        "window_identity": "_NET_WM_NAME(UTF8_STRING) = \"Tcode\"",
+        "window_pid": 890043
+      }
     }
   },
   "linux-compact/dark/compact-sidebar-machine-group": {
@@ -533,9 +824,41 @@
       "witness": "Notebook lab"
     }
   },
+  "linux-compact/dark/composer-context-window": {
+    "fuju": {
+      "Tcode.dll_sha256": "f26c312f4c88d75feda72f9af38551e6e855c5856f20d94b056ae3745bf60f13",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "27d48abaf513783579371797548a817571ccfee671e9b5c170a0c978a5105cd6",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "automatically compacts"
+    },
+    "gpui": {
+      "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "fdce11c6ddfc3dd16cb41ae89ac104667b0b645dbd220879a1d4a03d335868bb",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "automatically compacts"
+    }
+  },
   "linux-compact/dark/image-viewer": {
     "fuju": {
-      "Tcode.dll_sha256": "1417e1827e5b813af8df4013310341f99ad70ea26f73745496f72b69d3225e2d",
+      "Tcode.dll_sha256": "f07ea76f5fff31867d250b06edcfc11605f86084ac06a1e0ffa5fef1a2d745d3",
       "attachment_sha256": "29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
@@ -545,13 +868,13 @@
         390,
         844
       ],
-      "image_sha256": "c1226eb42cc21c03486f32d5dba0092a1334cf89326327ccc6d072360ede32ed",
+      "image_sha256": "e45b0d8142a814885474a8c5b49a651188eb65ce43f537c7b018fbfd05fe0bd4",
       "profile_sha256": "143359a87f1456f14d18b3600668456ddb17b3d8597dd200f93e1cc12a7b58dd",
       "scale": 1,
       "scene": "image-viewer",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
-      "witness": "Notebook cover.png at (16, 333, 374, 512) in the 390x844 window matches 7 fitted-image color samples of SHA-256 29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec"
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Notebook cover.png at (16, 332, 374, 511) in the 390x844 window matches 7 fitted-image color samples of SHA-256 29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec"
     },
     "gpui": {
       "attachment_sha256": "29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec",
@@ -1677,6 +2000,124 @@
       "witness": "Extra spaces"
     }
   },
+  "linux-compact/light/compact-machine-actions": {
+    "fuju": {
+      "Tcode.dll_sha256": "21a9c4c042eb8e5ef2b39af9a50858bf61635e244cf14404adcc3894d99e484f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "42db7528d176f4d44733acc7485230bde7aa728cd62056ed0d16157d8fbed6aa",
+      "libtcode_fuju_text.so_sha256": "bfff071a9f06946dad79bbf60891d2b2f63eec24e3389ad99932cff2a471145f",
+      "profile_sha256": "5b52092d73a71900b24fa3a0140b10791987404c11d46143a8ce4fea65919ba0",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Remove",
+      "x11_display": {
+        "application_pid": 975333,
+        "display": ":13407",
+        "private_authority": true,
+        "server_pid": 975250,
+        "socket_inode": 690456,
+        "socket_peer_pid": 975250,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 975333
+      }
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "executed_image_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "f5db53f3c2550cecb3f5b75d37084afb74993d91fff5e5294a6c046f2bb51694",
+      "profile_sha256": "5b52092d73a71900b24fa3a0140b10791987404c11d46143a8ce4fea65919ba0",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Remove",
+      "x11_display": {
+        "application_pid": 824246,
+        "display": ":7452",
+        "private_authority": true,
+        "server_pid": 824238,
+        "socket_inode": 688490,
+        "socket_peer_pid": 824238,
+        "window": "0x200001",
+        "window_identity": "_NET_WM_NAME(UTF8_STRING) = \"Tcode\"",
+        "window_pid": 824246
+      }
+    }
+  },
+  "linux-compact/light/compact-machine-remove": {
+    "fuju": {
+      "Tcode.dll_sha256": "21a9c4c042eb8e5ef2b39af9a50858bf61635e244cf14404adcc3894d99e484f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "40477408298d4aa48fe44afc956afd724f6017f57c5bbf60c2bd3011663f4c7d",
+      "libtcode_fuju_text.so_sha256": "bfff071a9f06946dad79bbf60891d2b2f63eec24e3389ad99932cff2a471145f",
+      "profile_sha256": "5b52092d73a71900b24fa3a0140b10791987404c11d46143a8ce4fea65919ba0",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "This device forgets the machine",
+      "x11_display": {
+        "application_pid": 975333,
+        "display": ":13407",
+        "private_authority": true,
+        "server_pid": 975250,
+        "socket_inode": 690456,
+        "socket_peer_pid": 975250,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 975333
+      }
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "executed_image_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "8ee55eb2eb8ba790c9eda8260055798bb0fadfaf82c6968ecc20a5eff29674ee",
+      "profile_sha256": "5b52092d73a71900b24fa3a0140b10791987404c11d46143a8ce4fea65919ba0",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "This device forgets the machine",
+      "x11_display": {
+        "application_pid": 824246,
+        "display": ":7452",
+        "private_authority": true,
+        "server_pid": 824238,
+        "socket_inode": 688490,
+        "socket_peer_pid": 824238,
+        "window": "0x200001",
+        "window_identity": "_NET_WM_NAME(UTF8_STRING) = \"Tcode\"",
+        "window_pid": 824246
+      }
+    }
+  },
   "linux-compact/light/compact-machines-saved-group": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
@@ -1723,6 +2164,65 @@
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "Notebook lab"
+    }
+  },
+  "linux-compact/light/compact-pair-invalid": {
+    "fuju": {
+      "Tcode.dll_sha256": "21a9c4c042eb8e5ef2b39af9a50858bf61635e244cf14404adcc3894d99e484f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "be1daa1c3738c90e49747552cac7c3388775786d300d1c080f2276a120f28f7b",
+      "libtcode_fuju_text.so_sha256": "bfff071a9f06946dad79bbf60891d2b2f63eec24e3389ad99932cff2a471145f",
+      "profile_sha256": "5b52092d73a71900b24fa3a0140b10791987404c11d46143a8ce4fea65919ba0",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "That is not a",
+      "x11_display": {
+        "application_pid": 975333,
+        "display": ":13407",
+        "private_authority": true,
+        "server_pid": 975250,
+        "socket_inode": 690456,
+        "socket_peer_pid": 975250,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 975333
+      }
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "executed_image_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "41941ffd932b45c4de8be3f238267a345790b5e007ef4a17d8dea92edaefba9d",
+      "profile_sha256": "5b52092d73a71900b24fa3a0140b10791987404c11d46143a8ce4fea65919ba0",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "That is not a",
+      "x11_display": {
+        "application_pid": 867346,
+        "display": ":1601",
+        "private_authority": true,
+        "server_pid": 867318,
+        "socket_inode": 688640,
+        "socket_peer_pid": 867318,
+        "window": "0x400001",
+        "window_identity": "_NET_WM_NAME(UTF8_STRING) = \"Tcode\"",
+        "window_pid": 867346
+      }
     }
   },
   "linux-compact/light/compact-sidebar-machine-group": {
@@ -1807,7 +2307,7 @@
   },
   "linux-compact/light/image-viewer": {
     "fuju": {
-      "Tcode.dll_sha256": "1417e1827e5b813af8df4013310341f99ad70ea26f73745496f72b69d3225e2d",
+      "Tcode.dll_sha256": "f07ea76f5fff31867d250b06edcfc11605f86084ac06a1e0ffa5fef1a2d745d3",
       "attachment_sha256": "29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
@@ -1817,13 +2317,13 @@
         390,
         844
       ],
-      "image_sha256": "a7532175bdad7dca5fe146f39797f91515a000b9d5d322d2fa0f4e9b1b2aad8f",
+      "image_sha256": "a35cff166b521e74a6ce4dfda38c2f15e09f59dbadee221f908a790b65a19166",
       "profile_sha256": "364e22aa2d90a1ea2db879394c264fd4beaeb31c4436ba18ae65a7b02076a2c6",
       "scale": 1,
       "scene": "image-viewer",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
-      "witness": "Notebook cover.png at (16, 333, 374, 512) in the 390x844 window matches 7 fitted-image color samples of SHA-256 29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec"
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Notebook cover.png at (16, 332, 374, 511) in the 390x844 window matches 7 fitted-image color samples of SHA-256 29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec"
     },
     "gpui": {
       "attachment_sha256": "29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec",
@@ -2326,34 +2826,54 @@
       "witness": "github.com"
     }
   },
-  "linux-compact/light/settings-harness-detail": {
+  "linux-compact/light/settings-harness-add-account": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "091e5e67dd737913ca4f3804a7b3e832a0bffee61ac1fa64b2351669223aa170",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "df6ce6af758ce7e81e01f75b19c9ded6d899c0bc3ecb2ee448922d56b1dd6b0a",
+      "image_sha256": "6e42c748c2d9f605cb67abf01937e2f3a2ea2b893833dcc60994184bf4ea4a2f",
+      "libtcode_fuju_text.so_sha256": "94a4c381b0a68a015cbbe4bc547fbbf64ac6f3fe6da55e1827bdbdb25954443d",
       "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Field Notes account",
-      "x11_display": {
-        "application_pid": 767235,
-        "display": ":9499",
-        "private_authority": true,
-        "server_pid": 767223,
-        "socket_inode": 656698,
-        "socket_peer_pid": 767223,
-        "window": "0x200003",
-        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 767235
-      }
+      "witness": "its own"
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "3ae2e16c3b09027ca14e9e6b00e22f0e6b3bae73e14cb0f441e9b97d323836a2",
+      "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "its own"
+    }
+  },
+  "linux-compact/light/settings-harness-detail": {
+    "fuju": {
+      "Tcode.dll_sha256": "091e5e67dd737913ca4f3804a7b3e832a0bffee61ac1fa64b2351669223aa170",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "821840d7b8b2e1549e660dd07ecf14f7b9fe7ecdeeb23bd4b638255a5efb0e5c",
+      "libtcode_fuju_text.so_sha256": "94a4c381b0a68a015cbbe4bc547fbbf64ac6f3fe6da55e1827bdbdb25954443d",
+      "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Binary"
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -2368,6 +2888,38 @@
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "Field Notes account"
+    }
+  },
+  "linux-compact/light/settings-harness-profile": {
+    "fuju": {
+      "Tcode.dll_sha256": "091e5e67dd737913ca4f3804a7b3e832a0bffee61ac1fa64b2351669223aa170",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "287d4d7e9cdf39434840d5dc02a8883323d11f568e0dea15ab00336cdc682a86",
+      "libtcode_fuju_text.so_sha256": "94a4c381b0a68a015cbbe4bc547fbbf64ac6f3fe6da55e1827bdbdb25954443d",
+      "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Accent color"
+    },
+    "gpui": {
+      "client_sha256": "46cef445878cfcb95fc6cfd36ea617f610b2332591986e3abd21d32e7835e679",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "ed6e09c85bcd85f4e2a072e12fde5a011843c9243e2660d603440b7e1348980e",
+      "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Accent color"
     }
   },
   "linux-compact/light/settings-harnesses": {
@@ -3033,8 +3585,7 @@
   },
   "linux-x11/dark/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
-      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
+      "Tcode.dll_sha256": "3dd1bb1749d96ecd05c188b8087014c2a4352ef8a5ba6e48fcdde50e1ed27335",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3042,27 +3593,14 @@
         1200,
         800
       ],
-      "image_sha256": "1b1e040b7e1d2f6014c03ef08cba4f1d0695d4b25fe37f27d65f5f54b3884ec3",
-      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "image_sha256": "71f24a0b54fdd43d549d6e7ab5ad22b8f2bdb230c6b870306fe17967c8ca6300",
       "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
-      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
-      "witness": "Extra spaces are ignored",
-      "x11_display": {
-        "application_pid": 821704,
-        "display": ":5308",
-        "private_authority": true,
-        "server_pid": 821668,
-        "socket_inode": 688269,
-        "socket_peer_pid": 821668,
-        "window": "0x200003",
-        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 821704
-      }
+      "witness": "An empty query shows all notebooks"
     },
     "gpui": {
       "dpi": 96,
@@ -3690,6 +4228,43 @@
       "witness": "Commit message"
     }
   },
+  "linux-x11/dark/header-agent-tools": {
+    "fuju": {
+      "Tcode.dll_sha256": "874a27ea7f64ef265e2292898ef91171a691e6100b3c3dda0d15fd123598e78e",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "f218cab310cc8b037caaebdab02a014813e4f41e6c48e723935cb8130a24bdef",
+      "libtcode_fuju_text.so_sha256": "94a4c381b0a68a015cbbe4bc547fbbf64ac6f3fe6da55e1827bdbdb25954443d",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Tools"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "e1b44b7fd5d12a9983db023b52e1979c556ef88ad68b7732af824a629eb4c290",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Tools"
+    }
+  },
   "linux-x11/dark/header-git-menu": {
     "fuju": {
       "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
@@ -3762,9 +4337,46 @@
       "witness": "Copy path"
     }
   },
+  "linux-x11/dark/header-title-menu": {
+    "fuju": {
+      "Tcode.dll_sha256": "874a27ea7f64ef265e2292898ef91171a691e6100b3c3dda0d15fd123598e78e",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "c88b9f9e90728743c9fbfa5940c1e1670377bd165c4d29fdf787bc4492f24b6e",
+      "libtcode_fuju_text.so_sha256": "94a4c381b0a68a015cbbe4bc547fbbf64ac6f3fe6da55e1827bdbdb25954443d",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Copy title"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "1236740441a0bd6aa19f9204aad57a3d204ad0fda809aa05d65179074b30e92a",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Copy title"
+    }
+  },
   "linux-x11/dark/image-viewer": {
     "fuju": {
-      "Tcode.dll_sha256": "d73bad1b5c9d4d1fec4afaa0bcc419eb9d82ab400770294886b279a66c808b08",
+      "Tcode.dll_sha256": "9c7408ab1bbc039c9c0b9930459ef2e08c039cce7ec4badca00bdfb6da5ef2f4",
       "attachment_sha256": "29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
@@ -3774,7 +4386,7 @@
         1200,
         800
       ],
-      "image_sha256": "6c58409b84e4e26362ea721a2d53aab2e40034f7224807bec10ab2c1e5ed1293",
+      "image_sha256": "c73300a95f62666288ead60838e466f4cf5bd1b33c3ec879f799206c41c90589",
       "profile_sha256": "3a56b3d215c410a9337308c07e4660674b194c03957c00140fc02c72abe14210",
       "scale": 1,
       "scene": "image-viewer",
@@ -4076,8 +4688,7 @@
   },
   "linux-x11/dark/palette": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "3dd1bb1749d96ecd05c188b8087014c2a4352ef8a5ba6e48fcdde50e1ed27335",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4085,24 +4696,14 @@
         1200,
         800
       ],
-      "image_sha256": "61d1b3e30b259d45bf2c0405c64642d244d7c6375955215ead67bc3fa594b809",
+      "image_sha256": "66157116a33fc1e8760f366a879e041e893e83a0f21e74019be68ef0dde3a13d",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Toggle terminal",
-      "x11_display": {
-        "application_pid": 710600,
-        "display": ":16927",
-        "private_authority": true,
-        "server_pid": 710589,
-        "socket_inode": 663512,
-        "socket_peer_pid": 710589,
-        "window": "0x200003",
-        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 710600
-      }
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Toggle terminal"
     },
     "gpui": {
       "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
@@ -4339,6 +4940,84 @@
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "No steps yet"
+    }
+  },
+  "linux-x11/dark/pr-link-empty": {
+    "fuju": {
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "cf97dfebee4ad20a20c74b0a642aa6284aca98e7e79fd84732954116b387a446",
+      "input": "Click the disabled Link action with an empty editor",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Paste a pull request URL"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "eefc383aa0ff68a7dbde2013f285ae104470e8c371f60c81ecde52970157cec2",
+      "input": "Click the disabled Link action with an empty editor",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Paste a pull request URL"
+    }
+  },
+  "linux-x11/dark/pr-link-invalid": {
+    "fuju": {
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "2aa21da9a6c217e858d39d2498984c4b7f59b8e69ffbcbd95f3d890344460899",
+      "input": "Submit invalid reference through the enabled Link button",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "URL or number"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "7897a6e5f8af11546aeb90eedf453d0dca46f5ce553c27767248675dc61e4169",
+      "input": "Submit invalid reference through the enabled Link button",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "URL or number"
     }
   },
   "linux-x11/dark/preview": {
@@ -6839,8 +7518,7 @@
   },
   "linux-x11/dark/worklog-expanded": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "3dd1bb1749d96ecd05c188b8087014c2a4352ef8a5ba6e48fcdde50e1ed27335",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6848,24 +7526,14 @@
         1200,
         800
       ],
-      "image_sha256": "4c9a27a682777ff4acf5df6d301bd5a9377c739caec0b928d7e4b2107c6c470c",
+      "image_sha256": "ee3f4e7fdfc614454ee59e7efe9466863a58062b3d1d90fe0ba3aeef86ff7e1a",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
       "profile_sha256": "ab052dd635f9824ec0bdcc69f2caf284ad2e79d866d2e06f6c8b98066b7d83df",
       "scale": 1,
       "scene": "worklog",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Read",
-      "x11_display": {
-        "application_pid": 689878,
-        "display": ":1730",
-        "private_authority": true,
-        "server_pid": 689871,
-        "socket_inode": 663512,
-        "socket_peer_pid": 689871,
-        "window": "0x200003",
-        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 689878
-      }
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Read"
     },
     "gpui": {
       "dpi": 96,
@@ -7069,8 +7737,7 @@
   },
   "linux-x11/light/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
-      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
+      "Tcode.dll_sha256": "3dd1bb1749d96ecd05c188b8087014c2a4352ef8a5ba6e48fcdde50e1ed27335",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7078,27 +7745,14 @@
         1200,
         800
       ],
-      "image_sha256": "9c922fae52d0e60091adaf3c95b5171b528fcd103f2e6fa5df69c77f963f2263",
-      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "image_sha256": "c95f5b88bbdf36d0e348bee1fe2b83efad72c8479b896ad1007e66c5344fabdc",
       "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
-      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
-      "witness": "Extra spaces are ignored",
-      "x11_display": {
-        "application_pid": 823237,
-        "display": ":10845",
-        "private_authority": true,
-        "server_pid": 823229,
-        "socket_inode": 688490,
-        "socket_peer_pid": 823229,
-        "window": "0x200003",
-        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 823237
-      }
+      "witness": "An empty query shows all notebooks"
     },
     "gpui": {
       "dpi": 96,
@@ -7196,6 +7850,80 @@
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "main"
+    }
+  },
+  "linux-x11/light/composer-context-window": {
+    "fuju": {
+      "Tcode.dll_sha256": "8136e3f946befe452aa557a6ab34c3775edb81f050e1718d3b29c3fdb027864f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "670a26ae0b5ead9c13f1bdfa20f1e3c8c29461759147f554c8d2b4140c7c5c8b",
+      "libtcode_fuju_text.so_sha256": "6c42e0a7c88c4ec25d0c0456836593f43a7d776fd10c5cd34785299191eacdcb",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "automatically compacts"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "ae67b55ac5ae661af4b7c71623bdaa6cf7f6b1dc5fb6bc38fd2b2b6f874fdaa3",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "automatically compacts"
+    }
+  },
+  "linux-x11/light/composer-file-mentions": {
+    "fuju": {
+      "Tcode.dll_sha256": "8136e3f946befe452aa557a6ab34c3775edb81f050e1718d3b29c3fdb027864f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "6aa2f3e2b7c65a6c4b15a5194ccdb22658dc79d1602c616335a7c6ef225539d4",
+      "libtcode_fuju_text.so_sha256": "6c42e0a7c88c4ec25d0c0456836593f43a7d776fd10c5cd34785299191eacdcb",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "search"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "d6c01522f471477121ab572b551226e7071030155328e991ad30c90e531efb91",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "search"
     }
   },
   "linux-x11/light/composer-models": {
@@ -7298,7 +8026,7 @@
   },
   "linux-x11/light/composer-slash-commands": {
     "fuju": {
-      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "Tcode.dll_sha256": "8136e3f946befe452aa557a6ab34c3775edb81f050e1718d3b29c3fdb027864f",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -7307,12 +8035,13 @@
         1200,
         800
       ],
-      "image_sha256": "d3e5524948b385fdd517fd52121ab031f8602efad025f5d098b4a247f16c38f2",
+      "image_sha256": "8304149f850c19032a857f797245e93a23568e877b1164f68ee5f37ba792f463",
+      "libtcode_fuju_text.so_sha256": "6c42e0a7c88c4ec25d0c0456836593f43a7d776fd10c5cd34785299191eacdcb",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
       "witness": "goal"
     },
     "gpui": {
@@ -7654,6 +8383,43 @@
       "witness": "Commit message"
     }
   },
+  "linux-x11/light/header-agent-tools": {
+    "fuju": {
+      "Tcode.dll_sha256": "874a27ea7f64ef265e2292898ef91171a691e6100b3c3dda0d15fd123598e78e",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "158dd8e7af7b8cf0fb7094d8a5048f3165de18dffdc1bad7151351109463af22",
+      "libtcode_fuju_text.so_sha256": "94a4c381b0a68a015cbbe4bc547fbbf64ac6f3fe6da55e1827bdbdb25954443d",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Tools"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "ceb2513d5127f0ff5a4a04a99c1e98a968fda9518391f3a85cad9518ab480507",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Tools"
+    }
+  },
   "linux-x11/light/header-git-menu": {
     "fuju": {
       "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
@@ -7724,6 +8490,43 @@
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "Copy path"
+    }
+  },
+  "linux-x11/light/header-title-menu": {
+    "fuju": {
+      "Tcode.dll_sha256": "874a27ea7f64ef265e2292898ef91171a691e6100b3c3dda0d15fd123598e78e",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "e1440d63efa24907c1f336791a6e3dd19211a85b13a34c8f6d41a3ee675aa886",
+      "libtcode_fuju_text.so_sha256": "94a4c381b0a68a015cbbe4bc547fbbf64ac6f3fe6da55e1827bdbdb25954443d",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Copy title"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "48169a0d8cd8b9632b50177380b2e411173660d637552e74779cca20682be8da",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Copy title"
     }
   },
   "linux-x11/light/image-viewer": {
@@ -8040,8 +8843,7 @@
   },
   "linux-x11/light/palette": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "3dd1bb1749d96ecd05c188b8087014c2a4352ef8a5ba6e48fcdde50e1ed27335",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8049,24 +8851,14 @@
         1200,
         800
       ],
-      "image_sha256": "c555b145ac1c06cb3ddcebf26e6521e991fb16be24b4952fb2e0058334d7db01",
+      "image_sha256": "b5bc7c5a27afe61a112d4c6f9972aec4916cb5792dfa4b6f03652f266f4b0f82",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Toggle terminal",
-      "x11_display": {
-        "application_pid": 716166,
-        "display": ":14656",
-        "private_authority": true,
-        "server_pid": 716158,
-        "socket_inode": 663534,
-        "socket_peer_pid": 716158,
-        "window": "0x200003",
-        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 716166
-      }
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Toggle terminal"
     },
     "gpui": {
       "dpi": 96,
@@ -8389,7 +9181,7 @@
   },
   "linux-x11/light/project-add": {
     "fuju": {
-      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "Tcode.dll_sha256": "8136e3f946befe452aa557a6ab34c3775edb81f050e1718d3b29c3fdb027864f",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -8398,13 +9190,14 @@
         1200,
         800
       ],
-      "image_sha256": "caa84429a930ad8f59326d6e804a71471ea6a8af2446f35176fe0177dedec5d2",
+      "image_sha256": "3f4e7a44f40e3b4357deac51a957d1e992accd263a38b47c95c458c7254c364a",
+      "libtcode_fuju_text.so_sha256": "6c42e0a7c88c4ec25d0c0456836593f43a7d776fd10c5cd34785299191eacdcb",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Add project"
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Pick, type or create a folder"
     },
     "gpui": {
       "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
@@ -8421,6 +9214,43 @@
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "Add project"
+    }
+  },
+  "linux-x11/light/project-add-create": {
+    "fuju": {
+      "Tcode.dll_sha256": "8136e3f946befe452aa557a6ab34c3775edb81f050e1718d3b29c3fdb027864f",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "a9cc902dd229c1dbf440cd143ab4ee3dd34ae82a096286dc08e08a681ae8ab7a",
+      "libtcode_fuju_text.so_sha256": "6c42e0a7c88c4ec25d0c0456836593f43a7d776fd10c5cd34785299191eacdcb",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
+      "witness": "Creates"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "9f026a2df5c551972348718996a9f149de990f13d7a41af0967560f3c1a7c37a",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Creates"
     }
   },
   "linux-x11/light/project-archive-all": {
@@ -10578,7 +11408,7 @@
   },
   "linux-x11/light/thread-export": {
     "fuju": {
-      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "Tcode.dll_sha256": "8136e3f946befe452aa557a6ab34c3775edb81f050e1718d3b29c3fdb027864f",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -10587,12 +11417,13 @@
         1200,
         800
       ],
-      "image_sha256": "5d5539a81289e5f3be6ed735de18d2cfdb29dee08b552a953c634323849f7684",
+      "image_sha256": "66eba683df59c4e21b3898894e3e8051b4c73b0ff6cbb78b6b69b6fb7eb07f63",
+      "libtcode_fuju_text.so_sha256": "6c42e0a7c88c4ec25d0c0456836593f43a7d776fd10c5cd34785299191eacdcb",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "8e601463017ab7adf494c35332b214dd5370634bde8808200e18c0ba516528b2",
       "witness": "Export thread"
     },
     "gpui": {
@@ -10842,8 +11673,7 @@
   },
   "linux-x11/light/worklog-expanded": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "3dd1bb1749d96ecd05c188b8087014c2a4352ef8a5ba6e48fcdde50e1ed27335",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -10851,24 +11681,14 @@
         1200,
         800
       ],
-      "image_sha256": "73cf026043e6bdd9127420c9ffefcc4e7536c6af2f05c055eae637b24afe0d63",
+      "image_sha256": "8d2ee5fed0e485456a848046c528908b2c3945e51c1a95cf1a68dc89e535245c",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
       "profile_sha256": "de296c8583e7b0b07ed724b19fcc07fce4e50f057dfffc5d581ab40451a97c13",
       "scale": 1,
       "scene": "worklog",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Read",
-      "x11_display": {
-        "application_pid": 681896,
-        "display": ":13431",
-        "private_authority": true,
-        "server_pid": 681874,
-        "socket_inode": 663510,
-        "socket_peer_pid": 681874,
-        "window": "0x200003",
-        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 681896
-      }
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Read"
     },
     "gpui": {
       "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
@@ -10968,6 +11788,413 @@
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "touch": true,
       "witness": "password setup form visible"
+    }
+  },
+  "mobile-web/dark/settings-archived": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "c932ddf32d9a7a65dce8c975a27ea5ad050d3bf4e3ee7ab536b301853422ae35",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "No archived threads (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "08479d0b096f424c719cbb572398cc3726760e54f4b2960801c7968dd7a50eaf",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "No archived threads"
+    }
+  },
+  "mobile-web/dark/settings-collaboration": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "5ef0f3dffa1ea44b7342345307f2dd3a6cea0c0a3c6667802c086ac1b4386a31",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "decision model"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "1fa390278c46584d3f0dffe84192f578750ee7c714a4a7616b83531877367402",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "decision model"
+    }
+  },
+  "mobile-web/dark/settings-computer-use": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "cad2860c775485e2cf5f859ab4a52a773f301de31896f6696de03ec4aaea085a",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Enable computer use (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "6ca98332fc69a5cb77e3917f2b86f1295cb87bae61545a6edac8a7aea563f62f",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Enable computer use (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/dark/settings-control": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "84f366a576bd91b8d191ecce1f0d96172d3eee7d2be3f4ac97378781bf8808c6",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Available models (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "e702c042cea6ce4c9049147b08e66d220746bcd0f8ebb304f8e441c1e2903aaf",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Available models (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/dark/settings-git-platforms": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "0a2e472f986b800cb9e363d13f0ea7ca8b45b2436bff21fbf8f08274eceb2ba7",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "pull requests"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "7073ddeb275e9f5248ebfe94966a0c93492ef194ca038da16465d3c43e18d4d8",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "pull requests"
+    }
+  },
+  "mobile-web/dark/settings-harness-install": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "c54f1c12a50f86b08724933c384aeaf7cd429599e57678c7a8f9e0052c68b310",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "on PATH"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "cad363858678bb8716a5230fc46d1ce598af66e8a7fb3e0f27032a7bae34bfdd",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "on PATH"
+    }
+  },
+  "mobile-web/dark/settings-harnesses": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "796a8ca5155d22dd40f29b3ef84c5b3da91fff9459bd439a44dd882c8daaf171",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Add Harness (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "867b0d8f5a0379ffa2d5cd816180633df05e85a55cd184cf62c8cc7a0a90f1e3",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Add Harness (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/dark/settings-plugins": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "3a22f0311c3434cfb801d61f275ff1321582a88bf10007d00ed3f6adf660c7ab",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Claude Code"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "b7cb047a0b9185f198b7b8bd0c7bada43f2ce5559b266c97804c700a14c3a893",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Claude Code"
+    }
+  },
+  "mobile-web/dark/settings-remote": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "0630d272dc5b248f1b778418dd977b9acf01143a2b288dee6851c9db1b04435e",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Accept new devices (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "ed7a0012d64c155e7ca2c7060dab66eaa97eda63488a0bfb421e8e34efa0cb2d",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Accept new devices (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/dark/settings-threads": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "729217be56dfbcc2b9d4bbc88b0febd46e7e05af906acd140b58096329ab27cf",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Delete confirmation (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "54fa421bcd56cb62e0ef2d6665e53e5a56fd70b3c6120f08e30650df6b0bfbb1",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Delete confirmation (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/dark/settings-usage": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "cd5e88fdb9b4b2c68b1f691c1f647655cfb7f56edf1f5241ccb6e5ca8a16366c",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Codex"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "3fd03b360a6fcefa27cd7b71e9d169a8402f4327ff9db9fe2709b76ca69050dc",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Codex"
     }
   },
   "mobile-web/dark/web-narrow-diff": {
@@ -11344,6 +12571,266 @@
       "witness": "password setup form visible"
     }
   },
+  "mobile-web/light/settings-archived": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "9c6c55ad527a120adba3fdfa130cbe317a6125a9b16371f0fc9a67e51a4ae7e8",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "No archived threads (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "80534f775292ed50ded2c38c7618f820085f5737ca6bb189f94f3e4f96f816d5",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "No archived threads"
+    }
+  },
+  "mobile-web/light/settings-collaboration": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "5e454f67b90be32c32d544d05b4e06317ed71663c4dd364ee6747f9ab07cc538",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "decision model"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "bee3a57ee651df260c7423d3e73827d90c7154f5da9f590850f4c8e386e4040f",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "decision model"
+    }
+  },
+  "mobile-web/light/settings-computer-use": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "35fd0d0dba68d071d26b7771a9cd21ff08c0417baf0e72daf7c465186dbfeb80",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Enable computer use (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "bffa1a65228ddf2b890e9c12fd6d506fed74cc5f401428f2a248101d1a9818d2",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Enable computer use (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/light/settings-control": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "ff6b960f27fba9ef8d45b5da2b15c4c18521633a8fa83c10106af3c102ee2d74",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Available models (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "12be03b3f7b465d712cc4dc61009050f2e0046a1d3fd822be7cb9ac74f4a62ae",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Available models (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/light/settings-git-platforms": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "da20d721faa11e23a9328dc1c3bec7165bd34ae9bcfed3ea785e832f099db066",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "pull requests"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "ee9d3998fbe3587647abb55161ada4741d4a55143fcac3f2790ce589f0b99937",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "pull requests"
+    }
+  },
+  "mobile-web/light/settings-harness-install": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "989dcca2e7047a3c31ebb1d99398f0c0e1ba3cef8d4fbe51e83bec818530eec8",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "on PATH"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "01ba3d3d055f06e8aae0861ee157b3d32554ffea7df2d0e34c7d88fb7b68a132",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "on PATH"
+    }
+  },
+  "mobile-web/light/settings-harnesses": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "2025b0cedc3745254b5cbfb1618afec8d723e44bafa9a2b5c7cb6b1e137b09a4",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Add Harness (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "5f50dba48b31bdf3d429b16812b79b1221bea0233cd547ba2f1985890eba246b",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Add Harness (same selected page widened after capture)"
+    }
+  },
   "mobile-web/light/settings-maintenance": {
     "fuju": {
       "chromium": "156.0.8078.79",
@@ -11382,6 +12869,154 @@
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "touch": true,
       "witness": "Performance (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/light/settings-plugins": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "7ef2c7ef02d8f0637681bd1694c395f6ae9250d3a5b01ad2dac5a290d93f370f",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Claude Code"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "aa661c328e7d2275050e4daf52f3a3dd038fc2e8fc9c66ea025eea9310583780",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Claude Code"
+    }
+  },
+  "mobile-web/light/settings-remote": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "2955cf7dd463154f22adf84f790c78685274cc54e8833dc3bac1485938a84f59",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Accept new devices (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "5ef115d51a58f3f36424270806cac3d79041a4ac89bc50b48f260efc25f1c869",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Accept new devices (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/light/settings-threads": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "4af962a9e51dcfdab467c23f744c5b2b4bd36e24b652c4f7fd236df2711f2002",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Delete confirmation (same selected page widened after capture)"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "f936fcecd5c948bc158e7d7031c707090a963ccf869a81aa9d72b53e03ae5b24",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Delete confirmation (same selected page widened after capture)"
+    }
+  },
+  "mobile-web/light/settings-usage": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "d2a9a276d6cdcceb7f4d4eb84439126468a09266ad0dddd9aaa3efb9f62cc1bb",
+      "fixture_scene": "default",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "fa674a55e47584d8e9228ab440f2ac5bccc13a30dd47e37ca66464a195319126",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "web_modules_sha256": {
+        "Tcode.9r12a5ywrm.wasm": "9bec2d2f192418fbfab09aa3d83f81aa5ad4f37eb7469181043d7b8ed4fa32ee",
+        "dotnet.native.cnakonm42n.wasm": "1859f3e6921424c1fdfe968432c6843d1ec0a9f527b8729758738bc840820e64"
+      },
+      "witness": "Codex"
+    },
+    "gpui": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "b9011438f01ecf306876b780f7e0fce1eedfdc9b6285b659eaf656e1ebb885b6",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "browser-settings",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "Codex"
     }
   },
   "mobile-web/light/web-narrow-diff": {
