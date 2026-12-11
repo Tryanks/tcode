@@ -85,11 +85,13 @@ def main():
         provenance = json.loads(manifest.read_text()) if manifest.exists() else {}
         for side, (frame, record) in images.items():
             target = root / args.surface / args.theme / side / (name + ".png")
+            previous = provenance.get(key, {}).get(side, {})
+            if side == "gpui" and previous.get("image_sha256") not in (None, record["image_sha256"]) and not target.exists():
+                cli.error(f"the frozen original for {key} is missing from the gallery")
             if side == "gpui" and target.exists() and sha256(target) != record["image_sha256"]:
                 if not args.supersede_reference:
                     cli.error(f"the original is already frozen for {key}; use a separate scenario name")
                 old_hash, old_url = args.supersede_reference
-                previous = provenance.get(key, {}).get(side, {})
                 if not re.fullmatch(r"[a-f0-9]{64}", old_hash) or previous.get("image_sha256") != old_hash or sha256(target) != old_hash:
                     cli.error("the specified previous SHA does not match the archived reference and manifest")
                 raw_path = "docs/fuju-comparison/" + target.relative_to(root).as_posix()
@@ -104,6 +106,8 @@ def main():
                 record["previous_references"] = [*previous.get("previous_references", []), {
                     "image_sha256": old_hash, "url": old_url, "reason": args.reference_reason,
                 }]
+            elif side == "gpui" and previous.get("image_sha256") == record["image_sha256"] and previous.get("previous_references"):
+                record["previous_references"] = previous["previous_references"]
             target.parent.mkdir(exist_ok=True, parents=True)
             if not target.exists() or sha256(target) != record["image_sha256"]:
                 with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
