@@ -218,14 +218,13 @@ public sealed partial class Workspace
         bool shared = profiles.Length > 0 || endpoints || (bool?)harness["account_login"] == true;
         if (shared)
         {
-            Node AccountRow(string accountId, JsonNode? account, bool builtin) =>
-                HarnessLive(() => [Providers?["provider_snapshots"]?[accountId]],
-                    () => ProfileCard(kind, accountId, account, harness, builtin, false, () => select(accountId)));
-            var accounts = Column(AccountRow(id, profile, true)).AlignItems(Align.Stretch);
+            Node AccountRow(string accountId, bool builtin) =>
+                ProfileCard(kind, accountId, harness, builtin, false, () => select(accountId));
+            var accounts = Column(AccountRow(id, true)).AlignItems(Align.Stretch);
             foreach (var account in profiles)
             {
                 accounts.Add(SettingsDivider());
-                accounts.Add(AccountRow(account.Key, account.Value, false));
+                accounts.Add(AccountRow(account.Key, false));
             }
             var actions = Row().AlignItems(Align.Center).Gap(4);
             if ((bool?)harness["account_login"] == true && harness["config_dir_env"] != null)

@@ -45,43 +45,80 @@ public sealed partial class Workspace
             Text($"{run["current"]}   {run["completed"]} / {run["total"]}"),
             Button(L("settings.cancel"), () => Command("cancel_provider_update"))
         } : []),
-        SettingsCard(DataSettings(() =>
-        {
-            var rows = new List<Node>();
-            foreach (var harness in Entries(Providers?["harnesses"]))
-            {
-                string kind = harness["provider"]!.ToString();
-                if (kind == "acp") continue;
-                string key = ProviderKey(kind);
-                string id = BuiltinProfile(kind);
-                if (rows.Count > 0) rows.Add(SettingsDivider());
-                rows.Add(ProfileCard(kind, id, Settings?["providers"]?[key], harness, builtin: true));
-            }
-            foreach (var acp in Fields(Settings?["acp_agents"]))
-            {
-                if (acp.Value is not { } item) continue;
-                string id = acp.Key;
-                string name = item["name"]?.ToString() ?? id;
-                if (rows.Count > 0) rows.Add(SettingsDivider());
-                var descriptor = Entries(Providers?["harnesses"]).FirstOrDefault(h => (string?)h["acp_agent_id"] == id);
-                var heading = Row(Text(name).FontSize(16).LineHeight(24).FontWeight(500)).AlignItems(Align.Center).Gap(8);
-                if ((string?)item["version"] is { Length: > 0 } version)
-                    heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
-                bool enabled = (bool?)item["enabled"] ?? true;
-                var labels = Column(heading, SettingsDetailText(enabled ? "ACP" : L("providers.status.disabled"))).Grow().Gap(2).AlignItems(Align.Stretch);
-                var open = Row(Design.Icon("box", 14), labels).Grow().Gap(12).AlignItems(Align.Center);
-                if (descriptor?["registry_update"] != null) open.Add(Design.Icon("download", 14).Foreground(Design.Blue));
-                open.Focusable().Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(L("providers.configure").Replace("%{name}", name))
-                    .Enabled(() => descriptor != null).Clickable(() => { if (descriptor != null) OpenHarness("acp", id, descriptor); });
-                rows.Add(Row(open, SettingToggle(name, () => enabled, value =>
-                    Command("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject { ["kind"] = "set_enabled", ["enabled"] = value } })))
-                    .AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 10));
-            }
-            return rows;
-        })),
+        SettingsCard(ProviderList()),
         SettingGroup("settings.updates_section", SettingSwitch("settings.provider_updates.title",
             "provider_update_checks_disabled", "provider_update_checks_disabled", inverse: true)).Padding(0, 32, 0, 0)
     ).AlignItems(Align.Stretch).Gap(0);
+
+    private JsonNode? HarnessDescriptor(string kind, string id) => Entries(Providers?["harnesses"]).FirstOrDefault(h =>
+        kind == "acp" ? (string?)h["acp_agent_id"] == id : (string?)h["provider"] == kind);
+
+    private Node ProviderList()
+    {
+        IEnumerable<(string Kind, string Id, bool First)> Items()
+        {
+            _ = SettingsRevision;
+            bool first = true;
+            foreach (var harness in Entries(Providers?["harnesses"]))
+            {
+                if ((string?)harness["provider"] is not { } kind || kind == "acp") continue;
+                yield return (kind, BuiltinProfile(kind), first);
+                first = false;
+            }
+            foreach (var (id, value) in Fields(Settings?["acp_agents"]))
+            {
+                if (value == null) continue;
+                yield return ("acp", id, first);
+                first = false;
+            }
+        }
+        return Column(For(Items, item => item, item =>
+        {
+            var row = item.Kind == "acp" ? AcpListRow(item.Id) :
+                ProfileCard(item.Kind, item.Id, HarnessDescriptor(item.Kind, item.Id)!, builtin: true);
+            return item.First ? row : Column(SettingsDivider(), row).AlignItems(Align.Stretch);
+        })).AlignItems(Align.Stretch);
+    }
+
+    private Node AcpListRow(string id)
+    {
+        JsonNode? Agent() => Settings?["acp_agents"]?[id];
+        string Name() => (string?)Agent()?["name"] ?? id;
+        bool Enabled() => (bool?)Agent()?["enabled"] ?? true;
+        JsonNode? Descriptor() => HarnessDescriptor("acp", id);
+        var content = HarnessLive(() => [Agent(), Descriptor()], () =>
+        {
+            var heading = Row(Text(Name()).FontSize(16).LineHeight(24).FontWeight(500)).AlignItems(Align.Center).Gap(8);
+            if ((string?)Agent()?["version"] is { Length: > 0 } version)
+                heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
+            var labels = Column(heading, SettingsDetailText(Enabled() ? "ACP" : L("providers.status.disabled")))
+                .Grow().Gap(2).AlignItems(Align.Stretch);
+            var view = Row(Design.Icon("box", 14), labels).Grow().Gap(12).AlignItems(Align.Center);
+            if (Descriptor()?["registry_update"] != null) view.Add(Design.Icon("download", 14).Foreground(Design.Blue));
+            return view;
+        });
+        return HarnessActionRow(content, Name, Enabled, value => Command("update_acp_agent", new()
+            { ["id"] = id, ["patch"] = new JsonObject { ["kind"] = "set_enabled", ["enabled"] = value } }),
+            () => { if (Descriptor() is { } descriptor) OpenHarness("acp", id, descriptor); }, () => Descriptor() != null);
+    }
+
+    // Keep input/focus targets alive when the Rust host replaces probe data.
+    // A status badge, account name or enabled flag can update independently.
+    private Node HarnessActionRow(Node contents, Func<string> name, Func<bool> isOn, Action<bool> set, Action configure, Func<bool>? available = null)
+    {
+        var open = Row(contents.Grow()).Grow().AlignItems(Align.Center).Focusable()
+            .Role(Fuju.Accessibility.SemanticRole.Button).Clickable(configure);
+        if (available != null) open.Enabled(() => { _ = SettingsRevision; return available(); });
+        var toggle = SettingToggle(name(), () => { _ = SettingsRevision; return isOn(); }, set);
+        Effect.Start(() =>
+        {
+            _ = SettingsRevision;
+            string caption = name();
+            open.AccessibleName(L("providers.configure").Replace("%{name}", caption));
+            toggle.AccessibleName(caption);
+        });
+        return Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 10);
+    }
 
     private void ProfilePatch(string id, string kind, JsonNode? value) =>
         Command("update_profile_settings", new()
@@ -89,7 +126,21 @@ public sealed partial class Workspace
             ["profile_id"] = id, ["patch"] = new JsonObject { ["kind"] = kind, ["value"] = value }
         });
 
-    private Node ProfileCard(string kind, string id, JsonNode? profile, JsonNode harness, bool builtin, bool overview = true, Action? select = null)
+    private Node ProfileCard(string kind, string id, JsonNode harness, bool builtin, bool overview = true, Action? select = null)
+    {
+        JsonNode? Profile() => builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
+        string Name() => (string?)Profile()?["display_name"] ?? (builtin ? ProviderTitle(kind) : id);
+        bool Enabled() => ((bool?)Profile()?["enabled"] ?? true) || overview && Fields(Settings?["profiles"]).Any(p =>
+            (string?)p.Value?["kind"] == kind && ((bool?)p.Value?["enabled"] ?? true));
+        var contents = HarnessLive(() => [Profile(), overview ? Settings?["profiles"] : null,
+            Providers?["provider_snapshots"]?[id], Providers?["provider_versions"]?[kind]], () =>
+                ProfileCardContent(kind, id, Profile(), HarnessDescriptor(kind, id) ?? harness, builtin, overview));
+        return HarnessActionRow(contents, Name, Enabled,
+            value => ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = value }),
+            select ?? (() => OpenHarness(kind, id, HarnessDescriptor(kind, id) ?? harness)));
+    }
+
+    private Node ProfileCardContent(string kind, string id, JsonNode? profile, JsonNode harness, bool builtin, bool overview)
     {
         string name = profile?["display_name"]?.ToString() ?? (builtin ? ProviderTitle(kind) : id);
         JsonNode? snapshot = Providers?["provider_snapshots"]?[id];
@@ -144,14 +195,9 @@ public sealed partial class Workspace
         if (!overview && endpoint == null && (bool?)harness["account_login"] == true && (bool?)snapshot?["installed"] == true
             && string.Equals((string?)snapshot["auth"]?["status"], "unauthenticated", StringComparison.OrdinalIgnoreCase))
             open.Add(Button(L("providers.login.sign_in"), () => _ = HarnessLogin(kind, id, name, true)).Height(24));
-        open.Clickable(select ?? (() => OpenHarness(kind, id, harness)))
-            .AccessibleName(L("providers.configure").Replace("%{name}", name));
         if (overview && ToolBool(versions, "update_available"))
             open.Add(Design.Icon("download", 14).Foreground(Design.Blue).ToolTip(L("providers.update_title")));
-        var toggle = SettingToggle(name, () => enabled, selected =>
-            ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = selected }));
-        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 10);
-        return row;
+        return open;
     }
 
     private Node MissingHarness(string id, JsonNode? profile, JsonNode harness, string binary)

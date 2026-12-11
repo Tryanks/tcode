@@ -42,7 +42,10 @@ public sealed class HarnessPagesTests
                 Wait("Harnesses");
                 app.Click(app.FindByLabel("Harnesses"));
                 Wait("Codex");
-                app.Click(app.FindByLabel("Configure Codex"));
+                var configureCodex = app.FindByLabel("Configure Codex");
+                ProviderNotification();
+                Assert.AreSame(configureCodex, app.FindByLabel("Configure Codex"));
+                app.Click(configureCodex);
                 Wait("Field Notes account");
                 Wait("Default permissions");
                 Wait("Binary");
