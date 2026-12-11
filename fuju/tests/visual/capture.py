@@ -68,6 +68,14 @@ def prepare(args):
         elif args.scene in {"settings-conditional", "settings-guide"}:
             from settings_fixture import write_settings_fixture
             write_settings_fixture(root / "profile", args.scene, args.provider_cli)
+        elif args.scene == "move-target":
+            target = root / "Archive Notebooks"
+            target.mkdir()
+            index = root / "profile" / "sessions.json"
+            fixture = json.loads(index.read_text())
+            fixture["projects"].append({"id": "archive-notebooks", "name": target.name,
+                                        "root": str(target), "created_at": 1704060001})
+            index.write_text(json.dumps(fixture))
         elif args.scene != "default":
             from conversations import write_scene
             write_scene(root / "profile", args.scene, project)
@@ -96,7 +104,7 @@ def render(args):
     binary = args.client.resolve()
     groups = list(dict.fromkeys(args.routes.split(",")))
     for group in groups:
-        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "pr-link", "compact-arrange", "compact-machine-group"}:
+        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "pr-link", "compact-arrange", "compact-machine-group", "workspace-actions"}:
             raise ValueError(f"unknown route group: {group}")
         with tempfile.TemporaryDirectory() as temp:
             sandbox = Path(temp)
@@ -145,6 +153,9 @@ def render(args):
                     else:
                         from sidebar_routes import capture_compact_machine_group
                         capture_compact_machine_group(driver)
+                elif group == "workspace-actions":
+                    from workspace_actions import capture_actions
+                    capture_actions(driver)
                 elif group == "sidebar":
                     from sidebar_routes import capture_sidebar
                     capture_sidebar(driver)

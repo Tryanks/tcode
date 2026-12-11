@@ -1,0 +1,118 @@
+"""Open real workspace actions and record each newly visible dialog or menu without confirming changes."""
+
+
+def capture_actions(window):
+    window.find_text("Extra spaces are ignored", x_min=255, timeout=35)
+
+    def menu_at(label, **bounds):
+        point = window.find_text(label, **bounds)
+        window.input("mousemove", *point, "click", 3)
+        window.input("mousemove", window.width + 15, window.height + 15)
+
+    def project():
+        menu_at("Field Notes", x_max=255, y_min=122)
+
+    def thread():
+        menu_at("Add sample", x_max=255, y_min=150)
+
+    def choose(open_menu, label):
+        open_menu()
+        window.click_text(label, timeout=8)
+
+    def arrow(text, offset):
+        x, y = window.find_text(text, x_min=600, y_max=50)
+        window.click(x + offset, y)
+
+    def visit(name, activate, witness, region=None, verify=None):
+        def record():
+            try:
+                activate()
+                window.capture(name, witness, region=region)
+                if verify is not None:
+                    verify()
+            finally:
+                window.key("Escape")
+                window.click(window.width - 35, 115)
+        window.attempt(name, record)
+
+    visit("header-git-menu", lambda: arrow("Commit", 48), "Commit", region=(690, 41, 1140, 235))
+    def copy_directory():
+        import time
+        from native_x11 import normalize
+        window.click_text("Copy path", x_min=600, y_min=38)
+        window.click_text("Ask anything", x_min=255, y_min=window.height - 170)
+        window.key("ctrl+v")
+        until = time.monotonic() + 8
+        while True:
+            lines = window.lines(raw=True, region=(255, window.height - 170, window.width, window.height - 96))
+            if any("/" in line[0][0] and "field notes" in normalize(" ".join(word[0] for word in line))
+                   for line in lines if line):
+                break
+            if time.monotonic() > until:
+                raise RuntimeError("Copy path did not paste the fixture directory into the composer")
+            time.sleep(.2)
+        window.key("ctrl+a")
+        window.key("BackSpace")
+    visit("header-open-menu", lambda: arrow("Open", 40), "Copy path", verify=copy_directory)
+    visit("pane-menu", lambda: window.click(window.width - 20, 26), "Split", region=(window.width - 410, 44, window.width, 440))
+    visit("thread-menu", thread, "Rename thread")
+    visit("project-add", lambda: window.click(237, 138), "Add project", region=(257, 30, window.width, window.height))
+    visit("project-icon", lambda: choose(project, "Change project icon"), "Change project icon", region=(260, 35, 1060, 700))
+    visit("project-change-path", lambda: choose(project, "Change path"), "Move the folder")
+    visit("project-archive-all", lambda: choose(project, "Archive all threads"), "threads in this project")
+    visit("project-remove", lambda: choose(project, "Remove project"), "Remove project", region=(270, 40, 1090, 520))
+    def rename():
+        choose(thread, "Rename thread")
+        if window.kind == "fuju":
+            window.click_text("Add sample notebooks", x_min=260, timeout=5)
+        window.key("ctrl+a")
+        window.input("type", "--clearmodifiers", "Uncommitted rename")
+    visit("thread-rename", rename, "Uncommitted rename")
+    def click_move():
+        x, y = window.find_text("Cancel", x_min=260, timeout=6)
+        window.click(x + 62, y)
+
+    if window.scene == "move-target":
+        def move_target():
+            choose(thread, "Move to project")
+            window.capture("thread-move-targets", "Archive Notebooks", region=(260, 35, 1120, 710))
+            point = window.find_text("Archive Notebooks", x_min=260, timeout=8)
+            window.click(*point)
+            window.capture("thread-move-selected", "Archive Notebooks", region=(260, 35, 1120, 710))
+            from PIL import Image, ImageChops
+            with Image.open(window.output / "thread-move-targets.png") as before, Image.open(window.output / "thread-move-selected.png") as after:
+                x, y = point
+                row = (x - 12, y - 12, x + 105, y + 17)
+                if ImageChops.difference(before.convert("RGB").crop(row), after.convert("RGB").crop(row)).getbbox() is None:
+                    raise RuntimeError("Selecting the move target did not change its appearance")
+            window.key("Escape")
+        window.attempt("thread-move-targets", move_target)
+    else:
+        def stays_open():
+            click_move()
+            window.find_text("Move to project", x_min=260, timeout=4)
+        visit("thread-move", lambda: choose(thread, "Move to project"), "Move to project",
+              region=(260, 35, 1120, 710), verify=stays_open)
+    visit("thread-export", lambda: choose(thread, "Export as Markdown"), "Export thread", region=(250, 35, 1150, 690))
+    visit("thread-delete", lambda: choose(thread, "Delete"), "permanently", region=(254, 35, 1130, 700))
+    visit("composer-context-window", lambda: window.click(566, window.height - 77), "Context Window",
+          region=(250, 35, 1140, 755))
+    visit("composer-branches", lambda: window.click_text("main", x_min=800, y_min=window.height - 50), "main",
+          region=(260, 60, 1140, window.height - 45))
+
+    def enter_prefix(prefix):
+        window.click_text("Ask anything", x_min=255, y_min=window.height - 165)
+        window.input("type", "--clearmodifiers", prefix)
+
+    def suggestions(name, prefix, witness, top):
+        def record():
+            try:
+                enter_prefix(prefix)
+                window.capture(name, witness, region=(255, top, window.width, window.height - 110))
+            finally:
+                window.key("Escape")
+                window.key("ctrl+a")
+                window.key("BackSpace")
+        window.attempt(name, record)
+    suggestions("composer-slash-commands", "/go", "goal", window.height - 320)
+    suggestions("composer-file-mentions", "@sear", "search", window.height - 265)
