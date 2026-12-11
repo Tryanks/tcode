@@ -36,9 +36,8 @@ def select_provider(driver, title):
             for row in rows:
                 for word in row:
                     label = normalize(word['text']).strip('0')
-                    if len(label) >= 4 and (title.lower().startswith(label) or title.lower().endswith(label)):
-                        if label == 'code' and title == 'OpenCode':
-                            continue
+                    if len(title) >= 7 and len(label) >= 4 and label != 'code' and (
+                            title.lower().startswith(label) or title.lower().endswith(label)):
                         position = (area[0] + (int(word['left']) + int(word['width']) / 2) / 2, 96)
                         break
         if position:
