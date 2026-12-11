@@ -103,7 +103,6 @@ public sealed class ProjectPickerTests
         app.RunUntil(() => Directory.Exists(Path.Combine(f.Parent, "Created folder")) &&
             app.TryFind(n => n.TestIdentifier == "add-project-input") == null);
         app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Created folder" && n.BoundsInWindow.X > 255));
-
     }
 
     [TestMethod]

@@ -9,6 +9,8 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private event Action? ProjectIndexUpdated;
+
     private sealed partial class ProjectChooser(Workspace owner)
     {
         private sealed record Choice(string Kind, string Label, string Path, bool Existing = false, JsonNode? Recent = null);
@@ -16,7 +18,7 @@ public sealed partial class Workspace
         private readonly Signal<JsonNode?> listing = new(null), recents = new(null);
         private readonly Signal<string> listingError = new(""), recentError = new("");
         private readonly Signal<bool> loading = new(true), scanning = new(true), busy = new(false);
-        private readonly Signal<string?> created = new(null);
+        private string? created;
         private string requestedDirectory = "";
         private int generation;
         private bool open;
@@ -49,34 +51,30 @@ public sealed partial class Workspace
             return last < 0 ? (Start, path) : (path[..(last + 1)], path[(last + 1)..]);
         }
 
-        internal async Task Open()
+        internal Task Open() => owner.SettingsDialog(L("add_project"), done =>
         {
             open = true;
-            try
+            close = done;
+            owner.ProjectIndexUpdated += TryOpenCreated;
+            Fuju.Scope.CurrentScope!.CancellationToken.Register(() =>
             {
-                await owner.SettingsDialog(L("add_project"), done =>
-                {
-                    close = done;
-                    Effect.Start(() =>
-                    {
-                        _ = owner.IndexRevision;
-                        if (created.Value is not string id || !owner.Common.Projects.TryGetValue(id, out var project)) return;
-                        created.Value = null;
-                        string root = Field(project, "root");
-                        owner.window.Post(() =>
-                        {
-                            if (!open) return;
-                            done(true);
-                            _ = owner.SelectResult(owner.SendCommand("start_draft", new() { ["project_id"] = id, ["cwd"] = root }));
-                        });
-                    });
-                    var body = Body();
-                    RefreshDirectory();
-                    _ = Scan();
-                    return body;
-                }, wide: true);
-            }
-            finally { open = false; generation++; }
+                open = false;
+                generation++;
+                owner.ProjectIndexUpdated -= TryOpenCreated;
+            });
+            var body = Body();
+            RefreshDirectory();
+            _ = Scan();
+            return body;
+        }, wide: true);
+
+        private void TryOpenCreated()
+        {
+            if (!open || created is not string id || !owner.Common.Projects.TryGetValue(id, out var project)) return;
+            created = null;
+            string root = Field(project, "root");
+            close?.Invoke(true);
+            _ = owner.SelectResult(owner.SendCommand("start_draft", new() { ["project_id"] = id, ["cwd"] = root }));
         }
 
         private void Type(string value)
@@ -191,7 +189,11 @@ public sealed partial class Workspace
                     busy.Value = false;
                 }
                 else if (choice.Recent?["threads"] is JsonArray threads) _ = Import(id, threads);
-                else created.Value = id;
+                else
+                {
+                    created = id;
+                    TryOpenCreated();
+                }
             });
         }
     }

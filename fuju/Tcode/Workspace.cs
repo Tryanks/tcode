@@ -251,6 +251,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             DeliverPaneEvents(envelope, threadEvent: false);
         OnToolsEvent(envelope);
         OnConversationEvent(envelope);
+        if (type is "index_upsert_project" or "index_snapshot") ProjectIndexUpdated?.Invoke();
         OnProjectImportEvent(envelope);
         OnSettingsEvent(envelope);
         Refresh();
