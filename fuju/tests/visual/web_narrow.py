@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import secrets
 import shutil
-import signal
 import socket
 import subprocess
 import time
@@ -20,7 +19,7 @@ from PIL import Image, ImageChops, ImageOps, ImageStat
 from playwright.sync_api import sync_playwright
 
 from capture import digest, fingerprints, isolated_environment
-from session_bus import private_bus
+from session_bus import private_bus, stop_group
 from web_profile import browser_profile
 
 
@@ -263,7 +262,8 @@ def main():
             with sync_playwright() as pw:
                 # Chromium and the host share the private capture bus. Keep the browser's
                 # usual font and OS environment when choosing its renderer.
-                browser_env = {**os.environ, 'DBUS_SESSION_BUS_ADDRESS': env['DBUS_SESSION_BUS_ADDRESS']}
+                browser_env = {**os.environ, 'DBUS_SESSION_BUS_ADDRESS': env['DBUS_SESSION_BUS_ADDRESS'],
+                               'XDG_RUNTIME_DIR': env['XDG_RUNTIME_DIR']}
                 browser = pw.chromium.launch(executable_path=args.chromium, env=browser_env, args=[
                     '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-webgpu', '--ignore-gpu-blocklist'])
                 options = dict(viewport={'width':width, 'height':844}, device_scale_factor=1,
@@ -404,9 +404,7 @@ def main():
                             inspect_panels(page, output, status)
                 browser.close()
         finally:
-            if host.poll() is None:
-                os.killpg(host.pid, signal.SIGTERM)
-            host.wait(timeout=15)
+            stop_group(host)
             (output / 'routes.json').write_text(json.dumps(status, indent=2) + '\n')
 
 

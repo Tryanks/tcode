@@ -7,19 +7,18 @@ import json
 import os
 import re
 import secrets
-import signal
 import shutil
 import socket
 import struct
 import subprocess
 import time
 import tempfile
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 
-from session_bus import private_bus
+from session_bus import private_bus, stop_group
 
 
 def run(args, env=None, **kwargs):
@@ -281,8 +280,9 @@ def open_client(kind, executable, env, output, width, height, arguments=('--open
         finally:
             ticket.unlink(missing_ok=True)
     try:
-        with launch_client(kind, executable, env, output, width, height, arguments, compositor) as driver:
-            yield driver
+        with private_bus(env, output / "bus.log") as session_env:
+            with launch_client(kind, executable, session_env, output, width, height, arguments, compositor) as driver:
+                yield driver
     finally:
         lock.close()
 
@@ -301,10 +301,9 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
     with (output / "display.log").open("w") as log:
         server = subprocess.Popen(["Xvfb", display, "-auth", str(authority), "-displayfd", str(write_fd), "-screen", "0",
                                    f"{width + 64}x{height + 64}x24", "-dpi", "96", "-nolisten", "tcp"],
-                                  stdout=log, stderr=log, pass_fds=(write_fd,))
+                                  env=env, stdout=log, stderr=log, pass_fds=(write_fd,), start_new_session=True)
     os.close(write_fd)
     manager = None
-    resources = ExitStack()
     try:
         with os.fdopen(read_fd) as pipe:
             ready = pipe.readline().strip()
@@ -319,12 +318,10 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
         env = {**env, "DISPLAY": display, "XAUTHORITY": str(authority), "XDG_SESSION_TYPE": "x11", "GDK_BACKEND": "x11",
                "FUJU_DISPLAY_SERVER": "x11", "GDK_SCALE": "1", "QT_SCALE_FACTOR": "1"}
         env.pop("WAYLAND_DISPLAY", None)
-        # GTK and WebKit otherwise autolaunch a detached daemon per temporary profile.
-        # Keep the application as the direct child for the executed-image provenance.
-        env = resources.enter_context(private_bus(env, output / "display.log"))
         run(["xset", "s", "off"], env)
         if compositor:
-            manager = subprocess.Popen(["xcompmgr", "-n"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            manager = subprocess.Popen(["xcompmgr", "-n"], env=env, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, start_new_session=True)
             time.sleep(.3)
             if manager.poll() is not None:
                 raise RuntimeError("The X11 compositor failed to start")
@@ -372,17 +369,8 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
             driver.input("mousemove", width + 15, height + 15)
             yield driver
         finally:
-            if app.poll() is None:
-                os.killpg(app.pid, signal.SIGTERM)
-                try:
-                    app.wait(timeout=4)
-                except subprocess.TimeoutExpired:
-                    os.killpg(app.pid, signal.SIGKILL)
-                    app.wait()
+            stop_group(app)
     finally:
-        resources.close()
-        if manager is not None and manager.poll() is None:
-            manager.terminate()
-            manager.wait(timeout=5)
-        server.terminate()
-        server.wait(timeout=10)
+        if manager is not None:
+            stop_group(manager)
+        stop_group(server)
