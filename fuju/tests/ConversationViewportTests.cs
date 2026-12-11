@@ -46,7 +46,13 @@ public sealed class ConversationViewportTests
                 Assert.AreEqual(1, first.FindAllByRole(Fuju.Accessibility.SemanticRole.Button).Count);
                 var second = app.Within("chat-message/item//two");
                 app.Click(second.FindByLabel("Rewind to here…"));
-                app.Click(app.FindByText("Conversation only"));
+                var mode = app.FindByText("Conversation only");
+                var ack = app.Await(ws.SendCommand("patch_settings", new() { ["patch"] = new JsonObject
+                    { ["type"] = "skip_delete_confirmation", ["content"] = true } }));
+                Assert.AreEqual("unit", ack?["type"]?.ToString());
+                app.RunUntilIdle();
+                Assert.IsTrue(mode.IsMounted, "An unrelated settings update must leave the rewind menu open.");
+                app.Click(mode);
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Rewind to before this message?"), TimeSpan.FromSeconds(10));
                 app.Press(Key.Escape);
                 app.RightClick("chat-message/item//answer");
@@ -119,6 +125,16 @@ public sealed class ConversationViewportTests
                 app.Press(Key.Escape);
                 var history = History()!;
                 Assert.IsTrue(AtEnd(history), "Opening the journal should show its tail.");
+                bool CanJump() => app.TryFind(node => node.TestIdentifier == "scroll-to-end") != null;
+                float viewport = history.ViewportSize.Height;
+                history.ScrollTo(0, history.MaxScrollOffset.Y - viewport / 2);
+                app.RunUntilIdle();
+                Assert.IsFalse(CanJump(), "The original button stays hidden within a viewport of the end.");
+                history.ScrollTo(0, 0);
+                app.RunUntil(CanJump);
+                Assert.AreEqual(viewport, history.ViewportSize.Height, 1, "The floating button must not resize the timeline.");
+                app.Click("scroll-to-end");
+                app.RunUntil(() => AtEnd(history) && !CanJump());
                 app.Size = new Size(1200, 560);
                 Assert.IsTrue(AtEnd(History()!), "Shrinking a pane should preserve its pinned tail.");
                 history.ScrollToIndex(12, ScrollAlignment.Start);

@@ -27,12 +27,37 @@ public sealed partial class Workspace
         return available.Height(Design.Compact ? 44 : 24).FocusVisible(style => style.Opacity(1));
     }
 
-    private Node RenderConversationEntry(ConversationEntry entry) =>
-        entry.Kind is "user_message" or "steer_requested" or "steer_accepted" or "assistant_message" or "turn_time"
-            ? Dynamic(() => { _ = ConversationControlsRevision; return BuildConversationEntry(entry); })
-            : BuildConversationEntry(entry);
+    private Node RenderConversationEntry(ConversationEntry entry)
+    {
+        Node body;
+        if (entry.Kind is "user_message" or "steer_requested" or "steer_accepted" or "assistant_message" or "plan" or "turn_time")
+        {
+            // A checkpoint or relay changes only the actions it offers. An unrelated snapshot
+            // must keep the focused control and any open context menu attached to the message.
+            var targets = new Signal<(RewindChoice? Rewind, ForkChoice? Fork)>(default);
+            Effect.Start(() =>
+            {
+                _ = ConversationControlsRevision;
+                var log = LiveTurn(HostId, SessionId);
+                var user = entry.Kind is "user_message" or "steer_requested" or "steer_accepted";
+                var answer = entry.FooterMessage?.Key ?? (entry.Kind is "assistant_message" or "plan" ? entry.Key : null);
+                targets.Value = (user ? log?.RewindFor(entry.Key, SessionStatus) : null,
+                    answer != null ? log?.ForkFor(answer, SessionStatus) : null);
+            });
+            body = Dynamic(() =>
+            {
+                var (rewind, fork) = targets.Value;
+                return Reactive.Untracked(() => BuildConversationEntry(entry, rewind, fork));
+            });
+        }
+        else body = BuildConversationEntry(entry);
+        // A host update can change the available actions while a reader is on the message.
+        // Keep the row and its accessibility subtree rooted at the same journal entry.
+        return Column(body).AlignItems(Align.Stretch).Padding(0, 0, 0, entry.HasFollowingTurn ? 20 : 0)
+            .TestId("chat-message/" + entry.Key);
+    }
 
-    private Node BuildConversationEntry(ConversationEntry entry)
+    private Node BuildConversationEntry(ConversationEntry entry, RewindChoice? availableRewind = null, ForkChoice? fork = null)
     {
         var value = entry.Data;
         string id = SessionId, host = HostId;
@@ -58,7 +83,7 @@ public sealed partial class Workspace
                 var controls = Wrap().Gap(2);
                 var menu = CopyMenu(entry.Text);
                 if (menu.Count > 0) controls.Add(CopyMessage(entry.Text, entry.Key));
-                if (LiveTurn(host, id)?.RewindFor(entry.Key, SessionStatus) is { } rewindTarget)
+                if (availableRewind is { } rewindTarget)
                 {
                     var modes = rewindTarget.Modes.Select(mode => (MenuEntry)MenuFlyoutItem(L("rewind.mode." + mode),
                         () => _ = RewindMessage(host, id, entry.Key, rewindTarget, mode))).ToArray();
@@ -75,13 +100,12 @@ public sealed partial class Workspace
             case "plan":
                 var assistant = Column(LinkedMarkdown(entry.Text)).Gap(2);
                 var answerMenu = CopyMenu(entry.Text);
-                var fork = LiveTurn(host, id)?.ForkFor(entry.Key, SessionStatus);
                 if (!entry.ActionsInFooter) assistant.Add(MessageActions(entry, AnswerActions(entry, host, id, fork), false));
                 if (fork is {} through)
                     answerMenu.Add(MenuFlyoutItem(L("fork.action"), () => _ = ForkMessage(host, id, entry.Key, through), isEnabled: () => !through.Blocked));
                 item = answerMenu.Count == 0 ? assistant : assistant.ContextMenu(answerMenu.ToArray());
                 break;
-            case "turn_time": item = TurnTime(entry); break;
+            case "turn_time": item = TurnTime(entry, fork); break;
             case "work_log": item = WorkLog(entry); break;
             case "error": case "warning": case "provider_start_failed":
                 var alert = entry.Kind != "warning" ? Design.Negative : Design.Warning;
@@ -194,9 +218,7 @@ public sealed partial class Workspace
             case "rewind_undone": item = Body(L("rewind.undo")); break;
             default: item = Body(Field(value, "message")); break;
         }
-        // Adjacent segments have a 16px gap. The original leaves 36px between turns.
-        return Column(item).AlignItems(Align.Stretch).Padding(0, 0, 0, entry.HasFollowingTurn ? 20 : 0)
-            .TestId("chat-message/" + entry.Key);
+        return item;
     }
 
     private Node CopyMessage(string text, string? key = null)

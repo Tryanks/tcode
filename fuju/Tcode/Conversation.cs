@@ -289,11 +289,11 @@ public sealed partial class Workspace
             entry => entry.Key,
             entry => RenderConversationEntry(entry)).Gap(16).Grow().TestId("conversation-timeline");
         messageList = list;
-        return Column(
-            new BottomAlignedHistory(this, list).Grow(),
-            Show(() => { _ = Revision; return list.Count > 0 && list.LastVisibleIndex >= 0 && !AtTranscriptEnd(list); },
-                () => ChatAction("chevron-down", L("chat.scroll_end"), () => list.ScrollToIndex(list.Count - 1, ScrollAlignment.End), height: 24)
-                    .Padding(12, 0, 12, 0).Background(Design.Secondary).Border(1, Design.Border).CornerRadius(10).AlignSelf(Align.Center).TestId("scroll-to-end")))
+        var jump = Show(() => list.ViewportSize.Height > 0 &&
+                list.MaxScrollOffset.Y - list.ScrollOffset.Y > list.ViewportSize.Height,
+            () => ChatAction("chevron-down", L("chat.scroll_end"), () => list.ScrollToIndex(list.Count - 1, ScrollAlignment.End), height: 24)
+                .Padding(12, 0).Background(Design.Secondary).Border(1, Design.Border).CornerRadius(10).TestId("scroll-to-end"));
+        return Column(new BottomAlignedHistory(this, list, jump).Grow())
             // Allow for the composer's 1px painted border, then the 8px last-item
             // inset and desktop viewport inset. The column already provides 6px.
             .SelectionArea().Padding(0, 0, 0, Design.Compact ? 3 : 11).AlignItems(Align.Stretch).Grow();

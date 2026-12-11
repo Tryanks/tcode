@@ -71,13 +71,21 @@ public sealed partial class Workspace
         private Size? available;
         private float? previousMaximum;
 
-        internal BottomAlignedHistory(Workspace owner, ListNode content)
+        internal BottomAlignedHistory(Workspace owner, ListNode content, Node jump)
         {
             list = content;
             view = owner;
             pane = owner.paneSlot?.Id ?? 0;
             session = owner.SessionId;
             AddChild(content);
+            AddChild(jump);
+            // The virtual list can lay out independently at its previous tight height.
+            // Remeasure the surrounding viewport when rows arrive or change their extent.
+            Effect.Start(() =>
+            {
+                _ = list.ContentSize;
+                InvalidateLayout();
+            });
         }
 
         private Dictionary<int, HistoryAnchor> Anchors => (view.paneOwner ?? view).historyAnchors;
@@ -115,8 +123,14 @@ public sealed partial class Workspace
                 }
             }
             float content = Math.Min(size.Height, list.ContentSize.Height);
+            if (list.Count == 0) content = size.Height;
             if (content < size.Height) children[0].Measure(Constraints.Tight(new Size(size.Width, content)));
             children[0].Place(0, size.Height - content);
+            if (children.Count > 1)
+            {
+                var jump = children[1].Measure(new Constraints(0, size.Width, 0, size.Height));
+                children[1].Place((size.Width - jump.Width) / 2, Math.Max(0, size.Height - jump.Height - 12));
+            }
             previousMaximum = list.MaxScrollOffset.Y;
             return size;
         }

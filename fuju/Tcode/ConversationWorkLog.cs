@@ -236,7 +236,7 @@ public sealed partial class Workspace
             .Replace("%{seconds}", span.Seconds.ToString("00"));
     }
 
-    private Node TurnTime(ConversationEntry entry)
+    private Node TurnTime(ConversationEntry entry, ForkChoice? fork)
     {
         if (!long.TryParse(entry.Text, out long end) || end < 0 || end > 253402300799999L) return Stack();
         // StoredEvent.ts is milliseconds since Unix epoch; use the original local clock and turn duration.
@@ -247,7 +247,7 @@ public sealed partial class Workspace
         var footer = Row().AlignItems(Align.Center);
         if (entry.FooterMessage is { } message)
         {
-            var actions = MessageActions(message, AnswerActions(message, HostId, SessionId, LiveTurn(HostId, SessionId)?.ForkFor(message.Key, SessionStatus)), false);
+            var actions = MessageActions(message, AnswerActions(message, HostId, SessionId, fork), false);
             actions.Opacity(() => Design.Compact || hoveredEntry.Value == message.Key || focusedMessageAction.Value == message.Key || hoveredEntry.Value == entry.Key ? 1 : 0);
             footer.Add(actions);
         }

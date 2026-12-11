@@ -2,7 +2,25 @@ using System.Text.Json.Nodes;
 
 namespace Tcode;
 
-internal sealed record RewindChoice(long Turn, string Checkpoint, string? Steer, string[] Modes, string Preview, bool Blocked, bool Pending);
+internal sealed record RewindChoice(long Turn, string Checkpoint, string? Steer, string[] Modes, string Preview, bool Blocked, bool Pending)
+{
+    public bool Equals(RewindChoice? other) => other != null && Turn == other.Turn && Checkpoint == other.Checkpoint &&
+        Steer == other.Steer && Preview == other.Preview && Blocked == other.Blocked && Pending == other.Pending &&
+        Modes.AsSpan().SequenceEqual(other.Modes);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Turn);
+        hash.Add(Checkpoint);
+        hash.Add(Steer);
+        hash.Add(Preview);
+        hash.Add(Blocked);
+        hash.Add(Pending);
+        foreach (string mode in Modes) hash.Add(mode);
+        return hash.ToHashCode();
+    }
+}
 internal sealed record ForkChoice(long Turn, string? Checkpoint, bool Blocked);
 
 internal sealed partial class ConversationLog
