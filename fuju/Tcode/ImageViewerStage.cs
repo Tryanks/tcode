@@ -35,8 +35,9 @@ internal sealed class ImageViewerStage : Layout, IAnimator
         this.dismiss = dismiss;
         this.preview = Image(preview).TestId("image-viewer-image");
         delivered = Image((ImageSource?)null).TestId("image-viewer-original").Opacity(() => opacity.Value);
-        AddChild(this.preview);
-        AddChild(delivered);
+        // Keep the original rendition and let the compositor sample it for each zoom level.
+        AddChild(Viewbox(this.preview));
+        AddChild(Viewbox(delivered));
         this.Clip().Cursor(() => pannable.Value, CursorShape.Grab, CursorShape.Arrow)
             .TestId("image-viewer-stage").OnPointerPressed(Pressed).OnPointerMoved(Moved)
             .OnPointerReleased(Released).OnScroll(Scrolled);
