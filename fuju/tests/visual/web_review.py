@@ -64,8 +64,16 @@ def capture_review(page, output, status, fixture, width=1200):
     driver.press('Normalize notebook search', (600,45,1200,844), 25)
     if narrow:
         # The chat header's sidebar button removes the 256px navigator.
-        driver.tap(275,20)
-        page.wait_for_timeout(400)
+        navigator_header = (0, 0, 250, 51)
+        for click in (driver.tap, page.mouse.click):
+            click(275, 26)
+            try:
+                driver.find('Field Notes', navigator_header, 5)
+                break
+            except LookupError:
+                continue
+        else:
+            raise LookupError('The thread header did not move to the left edge after collapsing the sidebar.')
         page.set_viewport_size({'width': width, 'height': 844})
         page.wait_for_timeout(650)
     files()
