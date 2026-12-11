@@ -18,7 +18,7 @@ internal sealed partial class Connection
             blocks.Writer.TryComplete();
         else if (content["block"] != null || content["metadata"] != null)
         {
-            try { await blocks.Writer.WriteAsync(content, lifetime.Token); }
+            try { await blocks.Writer.WriteAsync(content, lifetime.Token).ConfigureAwait(false); }
             catch (ChannelClosedException) { }
         }
     }
@@ -35,10 +35,10 @@ internal sealed partial class Connection
         var finished = false;
         try
         {
-            await WriteMessageAsync(new JsonObject { ["id"] = id, ["original"] = target.DeepClone() }, token);
+            await WriteMessageAsync(new JsonObject { ["id"] = id, ["original"] = target.DeepClone() }, token).ConfigureAwait(false);
             requested = true;
             ImageTransferProgress status = default;
-            await foreach (var packet in blocks.Reader.ReadAllAsync(token))
+            await foreach (var packet in blocks.Reader.ReadAllAsync(token).ConfigureAwait(false))
             {
                 if (packet["metadata"] is { } metadata)
                 {
@@ -49,7 +49,7 @@ internal sealed partial class Connection
                 else
                 {
                     var bytes = Convert.FromBase64String((string)packet["block"]!);
-                    await destination.WriteAsync(bytes, token);
+                    await destination.WriteAsync(bytes, token).ConfigureAwait(false);
                     status = status with { Received = status.Received + bytes.Length };
                 }
                 progress?.Invoke(status);
@@ -62,7 +62,7 @@ internal sealed partial class Connection
             blocks.Writer.TryComplete();
             if (requested && !finished && !lifetime.IsCancellationRequested)
             {
-                try { await WriteMessageAsync(new JsonObject { ["id"] = id, ["cancel_original"] = true }, lifetime.Token); }
+                try { await WriteMessageAsync(new JsonObject { ["id"] = id, ["cancel_original"] = true }, lifetime.Token).ConfigureAwait(false); }
                 catch (IOException) { }
             }
         }
