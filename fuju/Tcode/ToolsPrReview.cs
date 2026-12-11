@@ -379,11 +379,21 @@ public sealed partial class Workspace
                         Button(L("pull_requests.review.show"), () => { close(false); PrShowConversation = false; ShowPendingComments(key); })).Gap(8));
                 return panel;
             });
+            status.Visible(() =>
+            {
+                _ = Revision;
+                return IsStale() || ToolBool(ReviewDraft(key), "uncertain") || comments().Length > 0;
+            });
             var caption = Text(() => allowed.Contains("approve") ? L("pull_requests.review.caption_" + verdict.Value)
                 : PrLabel(key, "pull_requests.review.author_only_comment")).FontSize(Design.Compact ? 14 : 12).Color(Design.Muted).Wrap();
-            return Column(status, field, segments, caption, Row(Spacer().Grow(),
-                AccentButton(L("pull_requests.review.submit"), () => _ = Submit()).Enabled(CanSubmit))).Gap(12).AlignItems(Align.Stretch);
-        }, closeButton: false, compactSheet: true, anchor: anchor);
+            string SubmitLabel() => L(busy.Value ? "pull_requests.review.submitting" : "pull_requests.review.submit");
+            var submit = Row(Text(SubmitLabel).FontSize(Design.Compact ? 16 : 14).Color(Color.White))
+                .AlignItems(Align.Center).Justify(Justify.Center).Height(Design.Compact ? 44 : 26).Padding(8, 0)
+                .CornerRadius(8).Background(Design.Blue).Opacity(() => CanSubmit() ? 1f : .5f)
+                .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(SubmitLabel).Focusable()
+                .Clickable(() => _ = Submit()).Enabled(CanSubmit);
+            return Column(status, field, segments, caption, Row(Spacer().Grow(), submit)).Gap(12).AlignItems(Align.Stretch);
+        }, closeButton: false, compactSheet: true, anchor: anchor, popoverWidth: 450, alignPopoverRight: true);
         changes++;
         if (PrIsCurrent(key, generation)) await Save();
     }

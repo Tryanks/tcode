@@ -14,12 +14,12 @@ public sealed partial class Workspace
 {
     // Fuju's modal layer owns focus containment, input blocking and restoration when dismissed.
     private Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
-        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null, float popoverWidth = 440, bool popoverHeading = true) =>
-        ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked, compactSheet, anchor, popoverWidth, popoverHeading);
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null, float popoverWidth = 440, bool popoverHeading = true, bool alignPopoverRight = false) =>
+        ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked, compactSheet, anchor, popoverWidth, popoverHeading, alignPopoverRight);
 
     private static async Task<bool> ShowDialog(Component owner, Fuju.Scope? workspaceScope, CancellationToken lifetime,
         string cancelText, string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
-        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null, float popoverWidth = 440, bool popoverHeading = true)
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null, float popoverWidth = 440, bool popoverHeading = true, bool alignPopoverRight = false)
     {
         var host = owner.WindowHost;
         if (host == null || workspaceScope is not { IsDisposed: false }) return false;
@@ -50,6 +50,8 @@ public sealed partial class Workspace
             if (bottom) contents.Add(ContextSheetHandle(window, Dismiss));
             if (bottom || popoverHeading) contents.Add(heading);
             contents.Add(body(Close));
+            // An anchored popover wraps its contents even when the viewport offers a bounded height.
+            if (anchor.HasValue && !bottom) contents.AlignSelf(Align.Stretch, Align.Start);
             var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(anchor.HasValue ? (popoverHeading ? 12 : 4) : 17)))
                 .AlignItems(Align.Stretch);
             if (closeButton)
@@ -65,7 +67,7 @@ public sealed partial class Workspace
             float top = window.Size.Height / 10 + 16 * host.OverlayRoots.Length;
             if (bottom) card.CornerRadius(new CornerRadii(14, 14, 0, 0));
             if (anchor is { } bounds && !bottom)
-                layer = new ComposerPopoverPlacement(scrim, card, bounds, popoverWidth, below: true);
+                layer = new ComposerPopoverPlacement(scrim, card, bounds, popoverWidth, below: true, rightAligned: alignPopoverRight);
             else
             {
                 var placement = bottom ? Column(Spacer().Grow(), card).AlignItems(Align.Stretch)

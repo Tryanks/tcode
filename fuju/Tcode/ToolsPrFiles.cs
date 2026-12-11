@@ -77,7 +77,8 @@ public sealed partial class Workspace
         {
             var draft = ReviewDraft(key);
             var text = L(draft == null ? "pull_requests.review.entry" : "pull_requests.review.finish");
-            var review = Row(Design.Icon("message-square", 14), Text(text).FontSize(14)).AlignItems(Align.Center).Gap(4);
+            var review = Row(Design.Icon("message-square", 14), Text(text).FontSize(14)).Height(compact ? 44 : 28)
+                .Padding(8, 0).AlignItems(Align.Center).Gap(4).CornerRadius(8).Hover(s => s.Background(Design.Hover));
             bar.Add(review.Clickable(() => _ = OpenPrReview(key, review.BoundsInWindow)).AccessibleName(text));
             if (draft != null)
                 bar.Add(Button(L("pull_requests.review.discard"), async () =>
