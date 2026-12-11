@@ -123,7 +123,7 @@ def render(args):
     binary = args.client.resolve()
     groups = list(dict.fromkeys(args.routes.split(",")))
     for group in groups:
-        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "pr-link", "compact-arrange", "compact-machine-group", "workspace-actions", "image-viewer"}:
+        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "pr-link", "compact-arrange", "compact-machine-group", "workspace-actions", "image-viewer", "project-forms"}:
             raise ValueError(f"unknown route group: {group}")
         with tempfile.TemporaryDirectory() as temp:
             sandbox = Path(temp)
@@ -172,6 +172,9 @@ def render(args):
                     else:
                         from sidebar_routes import capture_compact_machine_group
                         capture_compact_machine_group(driver)
+                elif group == "project-forms":
+                    from project_forms import capture_project_forms
+                    capture_project_forms(driver, root / "Field Notes")
                 elif group == "workspace-actions":
                     from workspace_actions import capture_actions
                     capture_actions(driver)

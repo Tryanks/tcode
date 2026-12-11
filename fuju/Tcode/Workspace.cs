@@ -251,6 +251,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             DeliverPaneEvents(envelope, threadEvent: false);
         OnToolsEvent(envelope);
         OnConversationEvent(envelope);
+        OnProjectImportEvent(envelope);
         OnSettingsEvent(envelope);
         Refresh();
     }

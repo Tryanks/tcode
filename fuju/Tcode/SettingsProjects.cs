@@ -20,85 +20,7 @@ public sealed partial class Workspace
         DataSettings(() => Projects.Where(p => p["quick_chat"]?.GetValue<bool>() != true).Select(ProjectCard))
     ).Gap(12);
 
-    private async Task AddProject()
-    {
-        var current = new Signal<string>("");
-        var listing = new Signal<JsonNode?>(null);
-        var recents = new Signal<JsonNode?>(null);
-        var import = new Signal<JsonNode?>(null);
-        long request = 0;
-        async Task Browse(string dir)
-        {
-            long mine = ++request;
-            var result = await Query("browse_directories", new() { ["path"] = dir });
-            if (mine != request || result?["content"] is not { } folders) return;
-            listing.Value = folders;
-            current.Value = (string?)folders["directory"] ?? dir;
-            import.Value = null;
-        }
-        string start = (string?)ReadSetting("project_start") switch
-        {
-            "custom" => (string?)ReadSetting("project_start_custom") ?? "~",
-            "new_project_dir" => (string?)ReadSetting("new_project_dir") ?? "~/TcodeProjects",
-            _ => "~"
-        };
-        _ = Browse(start);
-        Node FolderList()
-        {
-            var folders = listing.Value;
-            string path = (string?)folders?["directory"] ?? start;
-            char separator = path.Contains('\\') && !path.Contains('/') ? '\\' : '/';
-            var nodes = new List<Node>();
-            if ((string?)folders?["parent"] is { } parent) nodes.Add(Button("..", async ct => await Browse(parent)).AccessibleName(L("project_icon.parent")));
-            foreach (var folder in Entries(folders?["entries"]))
-            {
-                string child = folder.ToString();
-                nodes.Add(SubtleButton(child, async ct => await Browse(path.TrimEnd('/', '\\') + separator + child)));
-            }
-            return Column(nodes.ToArray()).Gap(3);
-        }
-        var pathBox = TextField(() => current.Value, v =>
-        {
-            request++;
-            current.Value = v;
-            import.Value = null;
-        }).Header(L("sidebar.select_project")).Placeholder(L("sidebar.path_placeholder"));
-        var dialog = Column(pathBox, Button(L("sidebar.browse"), async ct => await Browse(current.Value)),
-            ScrollView(Dynamic(FolderList)).Height(150),
-            Button(L("sidebar.recent_activity"), async ct =>
-            {
-                var result = await Query("scan_external_history");
-                recents.Value = result?["content"];
-            }),
-            ScrollView(Dynamic(() => Column(Entries(recents.Value?["dirs"]).Select(entry =>
-                Button(entry["path"]!.ToString(), () =>
-                {
-                    request++;
-                    current.Value = entry["path"]!.ToString();
-                    import.Value = entry["threads"];
-                })).ToArray()).Gap(3))).Height(90),
-            Show(() => import.Value != null, () => Text(() => L("sidebar.recent_import_count")
-                .Replace("%{count}", Entries(import.Value).Count().ToString())))).Gap(6);
-        if (await Form(L("sidebar.add_project"), dialog, "sidebar.action_add"))
-        {
-            if (OptionalValue(current.Value) is not { } root)
-            {
-                Error = L("sidebar.path_required");
-                return;
-            }
-            string? existing = Projects.FirstOrDefault(p => (string?)p["root"] == root)?["id"]?.ToString();
-            string? id = existing;
-            if (id == null)
-            {
-                var reply = await SendCommand("create_project", new() { ["root"] = root });
-                id = (string?)reply?["content"];
-            }
-            if (id != null && import.Value is JsonArray { Count: > 0 } threads)
-                Command("start_external_import", new() { ["project_id"] = id, ["threads"] = threads.DeepClone() });
-        }
-        request++;
-
-    }
+    private Task AddProject() => new ProjectChooser(this).Open();
 
     private async Task CreateProjectFolder()
     {
@@ -121,16 +43,6 @@ public sealed partial class Workspace
                 Button(L("sidebar.remove_project"), async ct => await RemoveProject(project))).Gap(8),
             Show(() => Entries(Hosting?["group"]?["machines"]).Any(m => (bool?)m["this_machine"] != true), () =>
                 Button(L("machines.move.menu_item"), async ct => await MoveProjectToMachine(id, name)))).Gap(4);
-    }
-
-    private async Task ChangeProjectRoot(JsonNode project)
-    {
-        var path = TextField((string)project["root"]!).Header(L("sidebar.select_project"));
-        var move = new Signal<bool>(false);
-        if (await Form(L("sidebar.change_project_root_title").Replace("%{project}", (string)project["name"]!),
-            Column(path, ToggleSwitch(L("sidebar.change_project_root_move"), () => move.Value, v => move.Value = v))
-            .Gap(8), "sidebar.change_project_root_action") && OptionalValue(path.Text) is { } newRoot)
-            Command("set_project_root", new() { ["project_id"] = (string)project["id"]!, ["root"] = newRoot, ["move_files"] = move.Value });
     }
 
     private Task RemoveProject(JsonNode project)
