@@ -9,7 +9,7 @@ namespace Tcode;
 public sealed partial class Workspace
 {
     // Each split pane has its own breakpoints. Measure the pane rather than the window.
-    private sealed class ChatHeader(Workspace chat, Workspace owner, Pane slot, List<MenuEntry> paneMenu) : Component
+    private sealed class ChatHeader(Workspace chat, Workspace owner, Pane slot, Func<List<MenuEntry>> paneMenus) : Component
     {
         private readonly Signal<float> measuredWidth = new(0);
         private float nextWidth;
@@ -120,6 +120,7 @@ public sealed partial class Workspace
                     bar.Add(control);
                 }
             }
+            var paneMenu = paneMenus();
             var entries = overflow && session ? ToolMenu().Concat(paneMenu).ToArray() : paneMenu.ToArray();
             slot.FocusTarget = menu;
             // A single empty pane has no actions in the original strip.

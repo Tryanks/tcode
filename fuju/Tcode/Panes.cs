@@ -65,10 +65,40 @@ public sealed partial class Workspace
             ? branch : branch with { First = left, Second = right };
     }
 
-    private void SplitActivePane(bool vertical, bool createDraft = true)
+    // The GPUI header needs a 300 px overflow strip and a 28 px close button in each split pane.
+    private const float SplitPaneWidth = 300 + 28;
+    private const float SingleColumnWidth = 490;
+    private static readonly Pane WaitingPane = new(-1, new Replica());
+
+    private bool FitsPaneLayout(PaneLayout tree)
     {
-        if (PaneList.Count() >= 6) return;
+        if (Design.CompactFor(window)) return false;
+        float floor = tree is Pane ? SingleColumnWidth : SplitPaneWidth;
+        float Width(PaneLayout node, bool leftEdge)
+        {
+            if (node is Split split)
+            {
+                float first = Width(split.First, leftEdge);
+                float second = Width(split.Second, false);
+                return split.Vertical ? Math.Max(first, second) : first + second;
+            }
+            var id = ((Pane)node).Thread.SessionId;
+            var thread = id.Length == 0 ? null : ThreadMeta(id);
+            bool parentLink = thread?["remote_parent"] != null ||
+                ((string?)thread?["parent_session_id"] is { } parent && ThreadMeta(parent) != null);
+            return floor + (parentLink ? 28 : 0) + (leftEdge && SidebarCollapsed ? Design.TrafficInset : 0);
+        }
+        float sidebar = SidebarCollapsed ? 0 : sidebarWidth.Value;
+        return Math.Max(SingleColumnWidth, Width(tree, true)) <= window.Size.Width - sidebar;
+    }
+
+    private bool CanSplitPane(Pane from, bool vertical) => PaneList.Count() < 6 &&
+        FitsPaneLayout(ChangePane(LayoutTree, from, new Split(from, WaitingPane, vertical))!);
+
+    private bool SplitActivePane(bool vertical, bool createDraft = true)
+    {
         var from = ActivePane;
+        if (!CanSplitPane(from, vertical)) return false;
         var into = new Pane(++nextPaneId, new Replica());
         layout = ChangePane(LayoutTree, from, new Split(from, into, vertical));
         ActivePaneId = into.Id;
@@ -78,6 +108,7 @@ public sealed partial class Workspace
         if (createDraft && !ViewOnly && !(from.Thread.Status?["draft"]?.GetValue<bool>() == true &&
             string.IsNullOrEmpty((string?)ThreadMeta(from.Thread.SessionId)?["draft_text"])))
             _ = CreatePaneDraft(from, into);
+        return true;
     }
 
     private async Task CreatePaneDraft(Pane from, Pane into)
@@ -130,9 +161,7 @@ public sealed partial class Workspace
             SelectPaneSession(id, existing);
             return;
         }
-        if (PaneList.Count() >= 6) return;
-        SplitActivePane(false, createDraft: false);
-        SelectPaneSession(id, ActivePane);
+        if (SplitActivePane(false, createDraft: false)) SelectPaneSession(id, ActivePane);
     }
 
     private void CloseActivePane(bool others)
@@ -238,11 +267,8 @@ public sealed partial class Workspace
     private IEnumerable<(string Key, string Icon, Action Run)> AvailablePaneActions()
     {
         var count = PaneList.Count();
-        if (count < 6)
-        {
-            yield return ("panes.split_right", "columns-2", () => SplitActivePane(false));
-            yield return ("panes.split_down", "rows-2", () => SplitActivePane(true));
-        }
+        if (CanSplitPane(ActivePane, false)) yield return ("panes.split_right", "columns-2", () => SplitActivePane(false));
+        if (CanSplitPane(ActivePane, true)) yield return ("panes.split_down", "rows-2", () => SplitActivePane(true));
         if (count > 1)
         {
             yield return ("panes.close", "close", () => CloseActivePane(false));
@@ -265,8 +291,8 @@ public sealed partial class Workspace
         }
         foreach (var (n, key, icon) in new[] { (1, "single", "square"), (2, "columns", "columns-2"),
             (3, "one_beside_two", "layout-dashboard"), (4, "grid", "layout-dashboard") })
-            yield return ("panes.layout_" + key, icon, () => Preset(n));
-        if (ActivePane.Thread.SessionId.Length > 0)
+            if (CanPreset(n, ActivePane)) yield return ("panes.layout_" + key, icon, () => Preset(n));
+        if (CanSpread(ActivePane))
             yield return ("panes.spread_agents", "users", () => _ = SpreadThreads());
     }
 
@@ -277,29 +303,30 @@ public sealed partial class Workspace
         {
             if (owner.ActivePaneId != slot.Id) owner.ActivePaneId = slot.Id;
         }
-        var menus = new List<MenuEntry>
+        List<MenuEntry> Menus()
         {
-            MenuFlyoutItem(L("preview.back"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, -1)), isEnabled: () => slot.Cursor > 0),
-            MenuFlyoutItem(L("preview.forward"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, 1)), isEnabled: () => slot.Cursor + 1 < slot.History.Count)
-        };
-        void Add(string key, Action action) => menus.Add(MenuFlyoutItem(L(key), WindowMenuAnchor.Action(window, () => { Activate(); action(); })));
-        if (owner.PaneList.Count() < 6)
-        {
-            Add("panes.split_right", () => owner.SplitActivePane(false));
-            Add("panes.split_down", () => owner.SplitActivePane(true));
+            var menus = new List<MenuEntry>
+            {
+                MenuFlyoutItem(L("preview.back"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, -1)), isEnabled: () => slot.Cursor > 0),
+                MenuFlyoutItem(L("preview.forward"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, 1)), isEnabled: () => slot.Cursor + 1 < slot.History.Count)
+            };
+            void Add(string key, Action action) => menus.Add(MenuFlyoutItem(L(key), WindowMenuAnchor.Action(window, () => { Activate(); action(); })));
+            if (owner.CanSplitPane(slot, false)) Add("panes.split_right", () => owner.SplitActivePane(false));
+            if (owner.CanSplitPane(slot, true)) Add("panes.split_down", () => owner.SplitActivePane(true));
+            if (owner.PaneList.Count() > 1)
+            {
+                Add(owner.PaneZoom ? "panes.unzoom" : "panes.zoom", () => owner.PaneZoom = !owner.PaneZoom);
+                Add("panes.focus_next", () => owner.FocusNextPane(1));
+                Add("panes.focus_previous", () => owner.FocusNextPane(-1));
+                Add("panes.close", () => owner.CloseActivePane(false));
+                Add("panes.close_others", () => owner.CloseActivePane(true));
+            }
+            foreach (var (count, key) in new[] { (1, "single"), (2, "columns"), (3, "one_beside_two"), (4, "grid") })
+                if (owner.CanPreset(count, slot)) Add("panes.layout_" + key, () => owner.Preset(count));
+            if (owner.CanSpread(slot)) Add("panes.spread_agents", () => _ = owner.SpreadThreads());
+            return menus;
         }
-        if (owner.PaneList.Count() > 1)
-        {
-            Add(owner.PaneZoom ? "panes.unzoom" : "panes.zoom", () => owner.PaneZoom = !owner.PaneZoom);
-            Add("panes.focus_next", () => owner.FocusNextPane(1));
-            Add("panes.focus_previous", () => owner.FocusNextPane(-1));
-            Add("panes.close", () => owner.CloseActivePane(false));
-            Add("panes.close_others", () => owner.CloseActivePane(true));
-        }
-        foreach (var (count, key) in new[] { (1, "single"), (2, "columns"), (3, "one_beside_two"), (4, "grid") })
-            Add("panes.layout_" + key, () => owner.Preset(count));
-        Add("panes.spread_agents", () => _ = owner.SpreadThreads());
-        Node Header() => new ChatHeader(this, owner, slot, menus);
+        Node Header() => new ChatHeader(this, owner, slot, Menus);
         Node Thread()
         {
             if (MainPage == "tools" && SessionId.Length > 0) return ToolDock(Header);

@@ -369,10 +369,11 @@ public sealed partial class Workspace
     {
         var actions = new List<ThreadAction>
         {
-            new ThreadAction(L("panes.open_beside"), () => OpenBeside(id)),
             new ThreadAction(L("sidebar.ctx_export_markdown"), () => _ = ExportThread(id, "markdown")),
             new ThreadAction(L("sidebar.ctx_export_jsonl"), () => _ = ExportThread(id, "jsonl"))
         };
+        if (!Design.Compact && (PaneList.Any(pane => pane.Thread.SessionId == id) || CanSplitPane(ActivePane, false)))
+            actions.Insert(0, new ThreadAction(L("panes.open_beside"), () => OpenBeside(id)));
         if (!ViewOnly)
         {
             if ((string?)Scope?["type"] == "full")

@@ -1,6 +1,28 @@
 """Observe the production narrow Web command palette and right-hand tools."""
 
+from io import BytesIO
+import time
+
+from PIL import Image
+
 from web_narrow import click_label, observe
+
+
+def wait_for_palette_icons(page, output):
+    # SVG resources that were not used in the thread list decode asynchronously.
+    # At the fixture's 390 × 844 viewport the Theme and Terminal rows put a 16 px
+    # glyph here. Capture only once both have painted against the flat row fill.
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        pixels = page.screenshot()
+        with Image.open(BytesIO(pixels)) as frame:
+            gray = frame.convert("L")
+            boxes = [gray.crop((30, y - 12, 54, y + 12)) for y in (352, 455)]
+            if all((hi - lo) > 24 for lo, hi in (box.getextrema() for box in boxes)):
+                (output / "web-narrow-palette.png").write_bytes(pixels)
+                return
+        page.wait_for_timeout(150)
+    raise RuntimeError("The command palette did not paint its Theme and Terminal icons.")
 
 
 def verify_responsive_menu(page, output):
@@ -50,6 +72,7 @@ def capture_palette_and_tools(page, output, results):
         enter()
         if record("web-narrow-palette", ["Toggle terminal", "Search commands"], timeout=2,
                   region=(14, 90, 375, 550)):
+            wait_for_palette_icons(page, output)
             break
         page.keyboard.press("Escape")
     page.keyboard.press("Escape")

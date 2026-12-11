@@ -18,23 +18,35 @@ public sealed partial class Workspace
         }
     }
 
-    private void Preset(int count)
+    private PaneLayout PresetLayout(int count, Pane active, Func<Pane> waiting)
     {
-        var slots = PaneList.ToList();
-        if (count == 1) { CloseActivePane(true); return; }
-        if (slots.IndexOf(ActivePane) >= count) (slots[0], slots[slots.IndexOf(ActivePane)]) = (ActivePane, slots[0]);
-        while (slots.Count < count) slots.Add(new Pane(++nextPaneId, new Replica()));
-        layout = count switch
+        if (count == 1) return active;
+        var slots = PaneList.Where(p => p != active).Prepend(active).Take(count).ToList();
+        while (slots.Count < count) slots.Add(waiting());
+        return count switch
         {
             2 => new Split(slots[0], slots[1], false),
             3 => new Split(slots[0], new Split(slots[1], slots[2], true), false),
             _ => new Split(new Split(slots[0], slots[2], true), new Split(slots[1], slots[3], true), false)
         };
+    }
+
+    private bool CanPreset(int count, Pane active) => (count > 1 || PaneList.Count() > 1) &&
+        FitsPaneLayout(PresetLayout(count, active, () => WaitingPane));
+
+    private void Preset(int count)
+    {
+        if (!CanPreset(count, ActivePane)) return;
+        if (count == 1) { CloseActivePane(true); return; }
+        layout = PresetLayout(count, ActivePane, () => new Pane(++nextPaneId, new Replica()));
         if (!PaneList.Any(p => p.Id == 0) && SessionId.Length != 0) SelectThisPane("");
         PaneZoom = false;
         Page = "chat";
         PaneRevision++;
     }
+
+    private bool CanSpread(Pane lead) => lead.Thread.SessionId.Length > 0 && CanPreset(2, lead) &&
+        Common.Sessions.Values.Any(meta => (string?)meta["parent_session_id"] == lead.Thread.SessionId && meta["archived_at"] == null);
 
     private async Task SpreadThreads()
     {
@@ -54,7 +66,9 @@ public sealed partial class Workspace
         }
         PaneLayout Stack(IEnumerable<Pane> stack) => stack.Select(p => (PaneLayout)p).Aggregate((a, b) => new Split(a, b, true));
         int left = (participants.Count + 1) / 2;
-        layout = new Split(Stack(participants.Take(left)), Stack(participants.Skip(left)), false);
+        var next = new Split(Stack(participants.Take(left)), Stack(participants.Skip(left)), false);
+        if (!FitsPaneLayout(next)) return;
+        layout = next;
         if (!PaneList.Any(p => p.Id == 0) && SessionId.Length != 0) SelectThisPane("");
         PaneZoom = false;
         Page = "chat";
