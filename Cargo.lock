@@ -11744,6 +11744,7 @@ dependencies = [
  "chrono",
  "computer-use-mcp",
  "control-mcp",
+ "image",
  "libc",
  "log",
  "mcp-host",

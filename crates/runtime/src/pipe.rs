@@ -1187,8 +1187,16 @@ pub(crate) mod tests {
     #[test]
     fn an_original_of_a_subscribed_session_streams_in_full_blocks() {
         use base64::Engine as _;
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
         use tcode_client::original::OriginalBackend as _;
-        let bytes = include_bytes!("../../../docs/images/acp-marketplace.png").to_vec();
+        let pixels = image::GrayImage::from_fn(640, 240, |x, y| image::Luma([(x ^ y) as u8]));
+        let mut bytes = Vec::new();
+        let encoder = PngEncoder::new_with_quality(
+            &mut bytes,
+            CompressionType::Uncompressed,
+            FilterType::NoFilter,
+        );
+        pixels.write_with_encoder(encoder).unwrap();
         let pipe = PipeHost::new(
             "original-pipe",
             |store, root| {
@@ -1229,7 +1237,7 @@ pub(crate) mod tests {
         ))
         .expect("open the original");
         assert_eq!(source.metadata.len, bytes.len() as u64);
-        assert_eq!(source.metadata.dimensions, Some((1968, 1360)));
+        assert_eq!(source.metadata.dimensions, Some(pixels.dimensions()));
         let (mut received, mut block_lens) = (Vec::new(), Vec::new());
         while let Some(block) =
             Some(source.blocks.recv_blocking().unwrap().unwrap()).filter(|b| !b.is_empty())
@@ -1238,11 +1246,10 @@ pub(crate) mod tests {
             received.extend(block);
         }
         assert_eq!(received, bytes);
-        assert!(
-            block_lens[..block_lens.len() - 1]
-                .iter()
-                .all(|&len| len == 64 * 1024),
-            "every block but the last is full: {block_lens:?}"
+        let block_size = 64 * 1024;
+        assert_eq!(
+            block_lens,
+            [block_size, block_size, bytes.len() - 2 * block_size]
         );
 
         drop(source);
