@@ -69,7 +69,7 @@ public sealed partial class Workspace
             var row = Row(titles).AlignItems(Align.Center).Gap(8).Padding(12, 10);
             if (local) row.Add(SettingsDetailText(L("group.machines.this")));
             row.Add(HostingActionButton("machines.label.rename", () => _ = RenameGroupMachine(id, machineName, label)));
-            if (!local) row.Add(BrowserAccessButton(L("group.machines.remove"), async () =>
+            if (!local) row.Add(HostingActionButton("group.machines.remove", async () =>
             {
                 if (await SettingsAlert(L("group.machines.remove_title").Replace("%{name}", title),
                     L("group.machines.remove_description"), "group.machines.remove", danger: true))

@@ -117,7 +117,7 @@ public sealed partial class Workspace
         if (!CanManageHosting || Hosting == null)
             return [SettingGroup("spaces.section", SettingFootnote(L("remote.hosting_off")).Padding(12))];
         var rows = Entries(Hosting["spaces"]).Select(SpaceCard).ToList();
-        rows.Add(Row(HostingActionButton("spaces.new", () => OpenHostingForm(HostingForm.CreateSpace), "plus"))
+        rows.Add(Row(HostingActionButton("spaces.new", () => _ = OpenHostingForm(HostingForm.CreateSpace), "plus"))
             .Padding(12, 10));
         return [SettingGroup("spaces.section", rows.ToArray()), HostingFootnote("spaces.intro", "shared-spaces")];
     });
@@ -266,7 +266,7 @@ public sealed partial class Workspace
             string kind = path == null ? "offline" : (bool?)path["direct"] == true ? ((bool?)path["lan"] == true ? "lan" : "tunnel") : "relay";
             row.Add(SettingsDetailText(L("remote.path." + kind)));
             if (others.Length > 0) row.Add(DropDownButton(L("spaces.members.move"), others));
-            row.Add(BrowserAccessButton(L("spaces.members.remove"), async () =>
+            row.Add(HostingActionButton("spaces.members.remove", async () =>
             {
                 var regenerate = new Signal<bool>(true);
                 string title = L("spaces.members.remove_title").Replace("%{name}", who).Replace("%{space}", name);

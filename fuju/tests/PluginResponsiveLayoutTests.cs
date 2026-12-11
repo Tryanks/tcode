@@ -1,4 +1,5 @@
 using Fuju;
+using Fuju.Platform;
 using Fuju.Testing;
 
 namespace Tcode.Tests;
@@ -23,13 +24,23 @@ public sealed class PluginResponsiveLayoutTests
             Rect Browse() => app.FindAll<TextNode>().Where(n => n.Content == "Browse plugins")
                 .Select(n => n.BoundsInWindow).OrderBy(bounds => bounds.Y).First();
             Rect Description() => app.FindAllContainingText("Each account keeps its plugins").Single().BoundsInWindow;
+            void ClickVisibleControl(string label)
+            {
+                // A host snapshot can replace a sidebar row while pending UI work is being pumped.
+                var bounds = app.FindByLabel(label).BoundsInWindow;
+                Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0);
+                var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+                var press = new PointerEvent(PointerEventKind.Down, center, PointerButton.Primary);
+                app.Window.Pointer(press);
+                app.Window.Pointer(press with { Kind = PointerEventKind.Up });
+            }
 
             try
             {
                 WaitFor(() => workspace.Online);
-                app.Click(app.FindByLabel("Settings"));
+                ClickVisibleControl("Settings");
                 WaitFor(() => app.FindAllContainingText("Plugins").Any());
-                app.Click(app.FindByLabel("Plugins"));
+                ClickVisibleControl("Plugins");
                 WaitFor(() => app.FindAllContainingText("Each account keeps its plugins").Any());
                 Assert.IsTrue(Browse().X >= Description().Right);
                 app.Window.Resize(new Size(390, 844), 1);

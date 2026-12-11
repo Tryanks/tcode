@@ -9,15 +9,25 @@ public sealed partial class Workspace
 {
     private enum HostingForm { CreateSpace, CreateGroup, JoinGroup }
 
-    private Node HostingActionButton(string key, Action action, string? icon = null, bool outline = false)
+    private Node HostingActionButton(string key, Action action, string? icon = null, bool outline = false,
+        bool danger = false, bool primary = false)
     {
-        var label = L(key);
-        var row = Row().Padding(8, 0).Height(30).AlignItems(Align.Center).Gap(6)
-            .CornerRadius(6).Hover(style => style.Background(Design.Hover));
-        if (outline) row.Border(1, Design.Input);
-        if (icon != null) row.Add(Design.Icon(icon, 14));
-        row.Add(SettingsBodyText(label));
-        return row.Role(SemanticRole.Button).AccessibleName(label).Focusable().Clickable(action);
+        string label = L(key);
+        var tone = window.Theme.Get(Design.Danger);
+        var ink = danger ? tone : primary ? Color.White : window.Theme.Get(Design.Ink);
+        var button = Row().AlignItems(Align.Center).Justify(Justify.Center).Gap(8)
+            .Padding(10, 0).Height(32).CornerRadius(10).Role(SemanticRole.Button).AccessibleName(label).Focusable();
+        if (icon != null) button.Add(Design.Icon(icon, 16).Foreground(ink));
+        button.Add(Text(label).FontSize(16).Color(ink));
+        if (danger) button.Background(tone.WithAlpha(.2f)).Hover(style => style.Background(tone.WithAlpha(.3f)));
+        else if (primary) button.Background(Design.Blue);
+        else button.Hover(style => style.Background(Design.Hover));
+        if (outline) button.Border(1, Design.Border);
+        // Host snapshots can replace the launching row while its modal is open.
+        return button.Clickable(() =>
+        {
+            if (conversationScope is { IsDisposed: false } owner) owner.Run(action);
+        });
     }
 
     private Node HostingFootnote(string key, string anchor) =>
@@ -38,8 +48,8 @@ public sealed partial class Workspace
         HostingWarning(Row(Design.Icon("triangle-alert", 16).Foreground(Design.Warning),
             SettingsBodyText(L("group.risk")).Wrap().Grow()).AlignItems(Align.Center).Gap(8)),
         Column(SettingGroup("group.section", Wrap(
-                HostingActionButton("group.create.action", () => OpenHostingForm(HostingForm.CreateGroup), "plus", outline: true),
-                HostingActionButton("group.join.action", () => OpenHostingForm(HostingForm.JoinGroup), outline: true))
+                HostingActionButton("group.create.action", () => _ = OpenHostingForm(HostingForm.CreateGroup), "plus", outline: true),
+                HostingActionButton("group.join.action", () => _ = OpenHostingForm(HostingForm.JoinGroup), outline: true))
             .Gap(8).Padding(12, 10)), HostingFootnote("group.intro", "machine-groups")).AlignItems(Align.Stretch))
         .AlignItems(Align.Stretch).Gap(24);
 
@@ -55,15 +65,7 @@ public sealed partial class Workspace
         return HostingWarning(list);
     }
 
-    private void OpenHostingForm(HostingForm form)
-    {
-        // A host snapshot replaces the settings row that launched the modal.
-        // Keep its submission and the follow-up detail view alive with the workspace.
-        if (conversationScope is { IsDisposed: false } owner)
-            owner.Run(() => _ = EditHostingForm(form));
-    }
-
-    private async Task EditHostingForm(HostingForm form)
+    private async Task OpenHostingForm(HostingForm form)
     {
         bool space = form == HostingForm.CreateSpace, join = form == HostingForm.JoinGroup;
         string prefix = space ? "spaces.create." : join ? "group.join." : "group.create.";

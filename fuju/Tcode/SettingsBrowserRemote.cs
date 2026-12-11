@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using Fuju;
-using Fuju.Accessibility;
 using Fuju.Fluent;
 using static Fuju.UI;
 
@@ -28,10 +27,14 @@ public sealed partial class Workspace
             if (devices.Count != 0) devices.Add(SettingsDivider());
             string id = Field(device, "id"), name = Field(device, "name");
             string platform = Field(device, "platform");
-            var titles = Column(SettingsBodyText(platform.Length == 0 ? name : $"{name} · {platform}")).AlignItems(Align.Stretch).Gap(2);
+            var titles = Row(SettingsBodyText(platform.Length == 0 ? name : $"{name} · {platform}").Wrap().Grow())
+                .AlignItems(Align.Center).Gap(8);
             string? spaceId = (string?)device["access"]?["content"]?["space_id"];
             string? spaceName = Entries(host["spaces"]).FirstOrDefault(s => Field(s, "id") == spaceId)?["name"]?.ToString();
-            if (!string.IsNullOrEmpty(spaceName)) titles.Add(SettingsDetailText(spaceName));
+            if (!string.IsNullOrEmpty(spaceName))
+                titles.Add(Row(Design.Icon("users", 14), Text(spaceName).FontSize(12).LineHeight(16))
+                    .AlignItems(Align.Center).Gap(4).Padding(8, 1).MaxWidth(160)
+                    .Background(Design.MutedSurface).CornerRadius(10).Clip());
             var info = device["path"];
             string path = info == null ? "offline" : (bool?)info["direct"] == true
                 ? ((bool?)info["lan"] == true ? "lan" : "tunnel") : "relay";
@@ -45,25 +48,24 @@ public sealed partial class Workspace
             var group = (string?)host["group"]?["name"];
             bool groupDevice = group != null && (string?)device["access"]?["type"] == "full" &&
                 id.Length == 64 && id.All(char.IsAsciiHexDigit);
-            var revoke = BrowserAccessButton(L("remote.devices.revoke"), async () =>
+            var revoke = HostingActionButton("remote.devices.revoke", async () =>
             {
                 string title = L(groupDevice ? "group.remove_device.title" : "remote.devices.revoke_title").Replace("%{name}", name);
                 string body = L(groupDevice ? "group.remove_device.description" : "remote.devices.revoke_description").Replace("%{group}", group ?? "");
                 if (await SettingsAlert(title, body, groupDevice ? "group.remove_device.action" : "remote.devices.revoke", danger: true))
                     await ChangeHosting("revoke_device", id);
             }, danger: true);
-            devices.Add(Row(titles.Grow(), SettingsDetailText(pathLabel), revoke).AlignItems(Align.Center)
-                .Gap(8).Padding(12, 8).MinHeight(44));
+            var controls = Row(SettingsDetailText(pathLabel).Color(info == null ? Design.Muted : Design.SuccessFill),
+                revoke).AlignItems(Align.Center).Gap(12);
+            Node row = Design.Compact
+                ? Column(titles, controls.AlignSelf(Align.Stretch).Justify(Justify.SpaceBetween)).AlignItems(Align.Stretch).Gap(8)
+                : Row(titles.Grow(), controls).AlignItems(Align.Center).Gap(12);
+            devices.Add(row.Padding(12, 10).MinHeight(44));
         }
         if (devices.Count == 0) devices.Add(SettingsDetailText(L("remote.devices.empty")).Padding(12));
         section.Add(SettingGroup("remote.devices.section", devices.ToArray()));
         return section;
     });
-
-    private static Node BrowserAccessButton(string text, Action action, bool danger = false) =>
-        Row(Text(text).FontSize(12).LineHeight(16).Color(danger ? Design.Danger : Design.Ink)).AlignItems(Align.Center).Justify(Justify.Center)
-            .Height(24).Padding(8, 0).Border(1, Design.Input).CornerRadius(6).Hover(style => style.Background(Design.Hover))
-            .Role(SemanticRole.Button).AccessibleName(text).Focusable().Clickable(action);
 
     private sealed class BrowserInvitationLayout : Layout
     {
@@ -78,6 +80,13 @@ public sealed partial class Workspace
             const float gap = 24;
             var code = children[1].Measure(Constraints.Unbounded);
             float width = float.IsFinite(constraints.MaxWidth) ? constraints.MaxWidth : 200 + gap + code.Width;
+            if (Design.Compact)
+            {
+                var text = children[0].Measure(new Constraints(0, width, 0, float.PositiveInfinity));
+                children[1].Place((width - code.Width) / 2, 0);
+                children[0].Place((width - text.Width) / 2, code.Height + gap);
+                return new Size(width, code.Height + gap + text.Height);
+            }
             bool stacked = width < 200 + gap + code.Width;
             float textWidth = Math.Max(200, stacked ? width : width - code.Width - gap);
             var textSize = children[0].Measure(new Constraints(textWidth, textWidth, 0, float.PositiveInfinity));
@@ -110,7 +119,8 @@ public sealed partial class Workspace
                     }
                 }
             }
-            Node Renew() => BrowserAccessButton(owner.L("remote.invite.new"), () => _ = owner.ChangeHosting("new_invitation"));
+            Node Renew(bool primary = false) => owner.HostingActionButton("remote.invite.new",
+                () => _ = owner.ChangeHosting("new_invitation"), outline: !primary, primary: primary);
             return Show(() => link != null && remaining.Value > 0, () =>
             {
                 var details = Column(SettingsBodyText(owner.L("hosts.invite.description")).Wrap());
@@ -121,14 +131,18 @@ public sealed partial class Workspace
                         string countdown = time.TotalHours >= 1 ? $"{(long)time.TotalHours}:{time.Minutes:D2}:{time.Seconds:D2}" : $"{time.Minutes}:{time.Seconds:D2}";
                         return owner.L("remote.invite.expires").Replace("%{time}", countdown);
                     }).FontSize(12).LineHeight(16).Color(Design.Muted));
-                details.Add(Wrap(BrowserAccessButton(owner.L("remote.invite.copy"), () =>
+                details.Add(Wrap(owner.HostingActionButton("remote.invite.copy", () =>
                     {
-                        if (host.Clipboard != null) _ = host.Clipboard.SetTextAsync(link!);
-                    }), Renew()).Gap(8));
+                        if (host.Clipboard is { } clipboard)
+                        {
+                            _ = clipboard.SetTextAsync(link!);
+                            _ = owner.ShowWorkspaceNotice(owner.L("remote.invite.copied"), success: true);
+                        }
+                    }, outline: true), Renew()).Gap(8));
                 details.AlignItems(Align.Stretch).Gap(12).MinWidth(200).Grow();
                 return new BrowserInvitationLayout(details, new InvitationCode(link!)).Padding(12);
-            }, () => Row(SettingsBodyText(owner.L("remote.invite.expired")).Wrap().Grow(), Renew())
-                .AlignItems(Align.Center).Gap(8).Padding(12));
+            }, () => Row(SettingsBodyText(owner.L("remote.invite.expired")).Wrap().Grow(), Renew(primary: true))
+                .AlignItems(Align.Center).Gap(12).Padding(12, 10).MinHeight(44));
         }
     }
 }
