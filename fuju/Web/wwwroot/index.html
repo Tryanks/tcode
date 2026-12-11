@@ -29,10 +29,12 @@
   </div>
   <script type="module">
     import { authorizeBrowser, protocolVersion } from './auth.mjs';
+    import { devicePreferences } from './preferences.mjs';
     import { editOutbox } from './outbox.mjs';
     try {
       const state = await authorizeBrowser();
       globalThis.tcodeBrowser = {
+        ...devicePreferences,
         context() {
           const id = localStorage.getItem('tcode.last_host');
           const host = JSON.parse(localStorage.getItem('tcode.hosts') ?? '[]')
@@ -43,7 +45,7 @@
             /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Browser';
           const platform = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' :
             /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : null;
-          return JSON.stringify({ ...host, protocol_version: protocolVersion, device: {name, platform} });
+          return JSON.stringify({ ...host, protocol_version: protocolVersion, device: {name: JSON.parse(devicePreferences.preferences()).device_name || name, platform} });
         },
         outbox(request) {
           const host = JSON.parse(globalThis.tcodeBrowser.context());

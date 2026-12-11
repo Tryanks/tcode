@@ -17,6 +17,7 @@ internal sealed class Replica
     internal JsonNode? Plan { get; private set; }
     internal long HistoryFrom { get; private set; }
     internal long HistoryEnd { get; private set; }
+    internal bool HasHistorySnapshot { get; private set; }
     internal JsonNode? Activity { get; private set; }
 
     internal void Select(string id)
@@ -25,6 +26,7 @@ internal sealed class Replica
         Status = Plan = null;
         Records.Clear();
         HistoryFrom = HistoryEnd = 0;
+        HasHistorySnapshot = false;
     }
 
     internal static IEnumerable<JsonNode> Items(JsonNode? nodes) =>
@@ -38,6 +40,11 @@ internal sealed class Replica
     internal bool Accept(JsonNode envelope)
     {
         var topic = envelope["topic"];
+        if ((string?)Scope?["type"] == "space" && (string?)topic?["type"] is
+            "index" or "settings" or "providers" or "hosting" or "runtime_events") return false;
+        if ((string?)topic?["type"] == "space_index" &&
+            ((string?)Scope?["type"] != "space" ||
+             (string?)topic["content"]?["space_id"] != (string?)Scope["content"]?["space_id"])) return false;
         var session = (string?)topic?["content"]?["session_id"];
         if (session != null && session != SessionId) return false;
         var e = envelope["event"];
@@ -95,6 +102,7 @@ internal sealed class Replica
                 break;
             case "session_plan_replaced": Plan = data; break;
             case "session_snapshot":
+                HasHistorySnapshot = true;
                 var from = (long?)data?["from"] ?? 0;
                 if (from != HistoryEnd || from == 0)
                 {

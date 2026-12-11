@@ -19,7 +19,7 @@ cd "$stage/native"
 sh fetch.sh
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 rustup toolchain install "$toolchain" --profile minimal --target aarch64-pc-windows-msvc
-RUSTFLAGS="-Ctarget-feature=+crt-static" cargo "+$toolchain" rustc --locked --release \
+CARGO_TERM_COLOR=never RUSTFLAGS="-Ctarget-feature=+crt-static" cargo "+$toolchain" rustc --locked --release \
     -p fuju-native --lib --no-default-features --features windows \
     --target aarch64-pc-windows-msvc --target-dir "$stage/build" \
     --crate-type staticlib,cdylib -- --print native-static-libs 2>&1 | tee "$stage/cargo.log"

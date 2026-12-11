@@ -41,8 +41,8 @@ public sealed partial class Workspace
             });
             _ = UpdateSurface(surface, window);
             var address = Reactive.Untracked(() => workspace.PreviewAddress);
-            if (address.Length > 0 && workspace.PreviewUri(address) is { } uri)
-                surface.Navigate(uri.AbsoluteUri);
+            if (address.Length > 0)
+                _ = workspace.OpenPreview(address);
             return Stack().Grow();
         }
 
@@ -53,6 +53,8 @@ public sealed partial class Workspace
             Rect lastBounds = default;
             float lastScale = 0;
             string? lastUrl = null;
+            long nextInputCheck = Environment.TickCount64;
+            Task? inputCheck = null;
             try
             {
                 while (await timer.WaitForNextTickAsync(Unmounted))
@@ -67,16 +69,38 @@ public sealed partial class Workspace
                         lastScale = scale;
                     }
                     surface.Pump();
+                    if (surface is IPreviewScript script && Environment.TickCount64 >= nextInputCheck && inputCheck?.IsCompleted != false)
+                    {
+                        nextInputCheck = Environment.TickCount64 + 700;
+                        inputCheck = PollUserInput(script);
+                    }
                     var address = surface.Address;
                     if (!string.IsNullOrWhiteSpace(address) && address != lastUrl && address != "about:blank")
                     {
                         lastUrl = address;
-                        workspace.PreviewAddress = address;
-                        workspace.ReportPreview(address);
+                        workspace.PreviewAddress = workspace.OriginalPreviewAddress(address);
+                        workspace.ReportPreview(workspace.PreviewAddress);
                     }
                 }
             }
             catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                workspace.WithdrawPreview(surface);
+                workspace.SetPreviewReady(false);
+                workspace.Error = ex.Message;
+            }
+        }
+
+        private async Task PollUserInput(IPreviewScript script)
+        {
+            try { await workspace.CheckPreviewInput(script, Unmounted); }
+            catch (OperationCanceledException) { }
+            catch (Exception)
+            {
+                // Navigation can retire a script world between scheduling and dispatch.
+                // The next tick attaches to the replacement document.
+            }
         }
 
         private static IPreviewSurface? TryOpen(nint parent)
@@ -188,7 +212,7 @@ public sealed partial class Workspace
         public void Dispose() => gtk_widget_destroy(gtkWindow);
     }
 
-    private sealed class ApplePreview(nint view, bool flipped, nint framework) : IPreviewSurface
+    private sealed partial class ApplePreview(nint view, bool flipped, nint framework) : IPreviewSurface, IPreviewScript
     {
         private const string ObjC = "/usr/lib/libobjc.A.dylib";
         [StructLayout(LayoutKind.Sequential)]

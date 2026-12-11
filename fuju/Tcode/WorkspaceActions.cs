@@ -10,6 +10,26 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    internal async Task<bool> ConfirmQuit()
+    {
+        if (!IsLocalHost || replica.Activity is not JsonObject activity) return true;
+        var threads = activity.Select(pair => pair.Value).OfType<JsonObject>().ToArray();
+        int working = threads.Count(s => (bool?)s["working"] == true);
+        int background = threads.Count(s => s["background"] is JsonObject jobs &&
+            ((int?)jobs["agents"] > 0 || (int?)jobs["tasks"] > 0));
+        if (working + background == 0) return true;
+        string message = L(working > 0 ? "quit.description" : "quit.description_background")
+            .Replace("%{count}", (working > 0 ? working : background).ToString());
+        return await Dialog.Show(L("quit.title"), message, L("quit.confirm"), close: L("settings.cancel")) == ContentDialogResult.Primary;
+    }
+
+    internal async Task ShutDownForQuit()
+    {
+        var current = ownedConnection;
+        ownedConnection = null;
+        if (current != null) await current.DisposeAsync().ConfigureAwait(false);
+    }
+
     private async Task ExportThread(string id, string format)
     {
         var result = await Query("render_thread_export", new() { ["session_id"] = id, ["format"] = format });
@@ -40,6 +60,7 @@ public sealed partial class Workspace
                 (L("palette.toggle_terminal"), () => Page = "tools"),
             };
             if (!ViewOnly) actions.Add((L("chat.new_thread"), () => _ = NewThread()));
+            if (CanOpenEditor) actions.Add((L("chat.open_zed"), () => _ = OpenEditor()));
             if (SessionId.Length > 0)
             {
                 string id = SessionId;

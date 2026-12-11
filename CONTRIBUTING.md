@@ -182,12 +182,14 @@ From the repository root:
 
 ```sh
 cargo run
-dotnet test --project fuju/tests/Tcode.Tests.csproj
+(cd fuju && dotnet test --project tests/Tcode.Tests.csproj)
 ```
 
 `cargo run` starts `dotnet run --project fuju/Tcode/Tcode.csproj`. The project SDK and package
 versions are pinned in `fuju/global.json`. To publish the desktop application and its Rust host,
-use `dotnet publish fuju/Tcode/Tcode.csproj -c Release -p:FujuPackage=true`.
+run `dotnet publish Tcode/Tcode.csproj -c Release -p:FujuPackage=true` from `fuju`.
+Use Fuju’s built-in controls, accessibility, layout and input behavior for new GUI work.
+The GPUI controls remain available in the comparison target.
 
 - **macOS** needs the Xcode command-line tools. For iOS, install the .NET iOS workload and the version of Xcode required by the release workflow.
 - **Windows** needs the MSVC C++ build tools. Windows ARM64 also uses Git Bash and the ARM64 MSVC toolchain to build Fuju's native library at the revision in its published SDK.

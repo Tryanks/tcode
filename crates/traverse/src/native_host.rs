@@ -141,6 +141,8 @@ impl NativeClientHost {
     }
 
     fn update_prefs(&self, update: impl FnOnce(&mut serde_json::Value)) -> Result<(), FileFailure> {
+        let _lock = crate::hosts::storage_lock(&self.data_dir, "mobile.lock")
+            .map_err(|error| FileFailure::new(PREFS_FILE, error))?;
         let mut prefs = self.prefs()?;
         update(&mut prefs);
         serde_json::to_vec_pretty(&prefs)

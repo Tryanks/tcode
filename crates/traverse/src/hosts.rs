@@ -32,12 +32,12 @@ fn warn_once(host_id: &str, name: &str) {
 }
 
 pub fn save_hosts(data_dir: &Path, hosts: &[PairedHost]) -> io::Result<()> {
-    let _lock = hosts_lock(data_dir)?;
+    let _lock = storage_lock(data_dir, "hosts.lock")?;
     write_hosts(data_dir, hosts)
 }
 
 pub fn update_hosts(data_dir: &Path, update: impl FnOnce(&mut Vec<PairedHost>)) -> io::Result<()> {
-    let _lock = hosts_lock(data_dir)?;
+    let _lock = storage_lock(data_dir, "hosts.lock")?;
     let mut hosts = load_hosts(data_dir)?;
     let before = hosts.clone();
     update(&mut hosts);
@@ -108,7 +108,7 @@ pub fn apply_roster(
     }
 }
 
-fn hosts_lock(data_dir: &Path) -> io::Result<fs::File> {
+pub(crate) fn storage_lock(data_dir: &Path, name: &str) -> io::Result<fs::File> {
     fs::create_dir_all(data_dir)?;
     let mut options = fs::OpenOptions::new();
     options.create(true).truncate(false).read(true).write(true);
@@ -117,7 +117,7 @@ fn hosts_lock(data_dir: &Path) -> io::Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let file = options.open(data_dir.join("hosts.lock"))?;
+    let file = options.open(data_dir.join(name))?;
     lock_exclusive(&file)?;
     Ok(file)
 }

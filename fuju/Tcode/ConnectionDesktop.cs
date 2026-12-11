@@ -34,7 +34,7 @@ internal sealed partial class Connection
     private static Process Launch(params string[] args)
     {
         var name = OperatingSystem.IsWindows() ? "tcode-fuju-host.exe" : "tcode-fuju-host";
-        var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, name))
+        var info = new ProcessStartInfo(System.IO.Path.Combine(AppContext.BaseDirectory, name))
         {
             CreateNoWindow = true,
             UseShellExecute = false,
@@ -113,9 +113,10 @@ internal sealed partial class Connection
         }
     }
 
-    private static async Task<string> OneShotAsync(params string[] args)
+    private static async Task<string> OneShotAsync(string? input, params string[] args)
     {
         using var child = Launch(args);
+        if (input != null) await child.StandardInput.WriteLineAsync(input).ConfigureAwait(false);
         child.StandardInput.Close();
         var output = child.StandardOutput.ReadToEndAsync();
         var errors = child.StandardError.ReadToEndAsync();
@@ -124,12 +125,12 @@ internal sealed partial class Connection
         return await output;
     }
 
-    internal static async Task<string> PairAsync(string invitation)
-        => (string?)(JsonNode.Parse(await OneShotAsync("--pair", invitation))?["host_id"])
+    internal static async Task<string> PairAsync(string invitation, string? address = null)
+        => (string?)(JsonNode.Parse(await OneShotAsync(invitation, address == null ? ["--pair"] : ["--pair", "--address", address]))?["host_id"])
            ?? throw new InvalidDataException("Missing paired machine ID.");
 
-    internal static async Task ForgetAsync(string id) => await OneShotAsync("--forget", id);
+    internal static async Task ForgetAsync(string id) => await OneShotAsync(null, "--forget", id);
 
-    internal static async Task<JsonArray> ListHostsAsync() => JsonNode.Parse(await OneShotAsync("--list-hosts"))?.AsArray() ?? throw new InvalidDataException("Missing machine list.");
+    internal static async Task<JsonArray> ListHostsAsync() => JsonNode.Parse(await OneShotAsync(null, "--list-hosts"))?.AsArray() ?? throw new InvalidDataException("Missing machine list.");
 }
 #endif

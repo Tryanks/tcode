@@ -83,9 +83,16 @@ public sealed class ConversationLogTests
         Assert.IsNotNull(ui.FindByText("Basel"));
         Assert.IsNotNull(ui.FindByText("40"));
         Assert.IsNotNull(ui.FindByText("External diagram"));
-        Assert.IsNull(ui.FindByText("sensitive"));
-        Assert.IsNull(ui.FindByText("script body"));
-        Assert.IsNull(ui.FindByText("external frame"));
+        ui.ExpectText("sensitive").IsAbsent();
+        ui.ExpectText("script body").IsAbsent();
+        ui.ExpectText("external frame").IsAbsent();
+    }
+
+    [TestMethod]
+    public void ComposerPathsUseTheSameMarkdownReferencesAsTheHost()
+    {
+        Assert.AreEqual(@"[a\[b\].rs](src/has%20space/a%5Bb%5D.rs)", Workspace.FileMention("src/has space/a[b].rs"));
+        Assert.AreEqual("[漢字.md](%E6%BC%A2%E5%AD%97.md)", Workspace.FileMention("漢字.md"));
     }
 
     [TestMethod]

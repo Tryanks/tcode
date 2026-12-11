@@ -1787,6 +1787,7 @@ device:
   failure:
     unsupported: "This device can't do that"
     no_camera: "This device has no camera"
+    local_network_denied: "Allow local network access in Settings to pair with a machine on this network."
     camera_denied: "Tcode may not use the camera. Paste the invitation instead."
     busy: "Another scan or picker is still open"
     cannot_open: "The scanner or picker could not be shown"

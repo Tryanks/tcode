@@ -36,4 +36,6 @@
     <Exec Condition="'$(_TcodeIosTarget)' != ''" WorkingDirectory="$(_TcodeRoot)" EnvironmentVariables="IPHONEOS_DEPLOYMENT_TARGET=27.0"
           Command="cargo build --locked -p tcode-fuju-mobile --target $(_TcodeIosTarget) $(_TcodeReleaseFlag) --target-dir &quot;$(_TcodeTargetDir)&quot;" />
   </Target>
+  <Import Project="MobileServices.targets" />
+  <Import Project="../Notices.targets" />
 </Project>

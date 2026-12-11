@@ -28,8 +28,8 @@ public sealed partial class Workspace
         protected override Node Build()
         {
             string path = Field(input, "path");
-            if (Encoding.UTF8.GetByteCount(content.Value) > VisualBytes) return Text(TooLarge()).Wrap();
-            if (string.IsNullOrWhiteSpace(content.Value) && !running && path.Length != 0 && owner.connection is { } machine)
+            if (Encoding.UTF8.GetByteCount(content.Peek()) > VisualBytes) return Text(TooLarge()).Wrap();
+            if (string.IsNullOrWhiteSpace(content.Peek()) && !running && path.Length != 0 && owner.connection is { } machine)
                 _ = ReadVisual(machine, path, Unmounted);
             return Dynamic(() =>
             {
@@ -47,7 +47,7 @@ public sealed partial class Workspace
         {
             try
             {
-                string html = await ReadVisualFile(machine, path, cancel).ConfigureAwait(false);
+                string html = await VisualFiles.Read(machine, path, cancel).ConfigureAwait(false);
                 owner.window.Post(() => { if (!cancel.IsCancellationRequested) content.Value = html; });
             }
             catch (Exception error) when (!cancel.IsCancellationRequested)
@@ -64,11 +64,14 @@ public sealed partial class Workspace
         }
     }
 
-    private static async Task<string> ReadVisualFile(Connection machine, string path, CancellationToken cancel)
+    private static class VisualFiles
     {
-        using var bytes = new VisualBuffer();
-        await machine.CopyOriginalAsync(new JsonObject { ["type"] = "file", ["path"] = path }, bytes, cancel).ConfigureAwait(false);
-        return new UTF8Encoding(false, true).GetString(bytes.GetBuffer(), 0, (int)bytes.Length);
+        internal static async Task<string> Read(Connection machine, string path, CancellationToken cancel)
+        {
+            using var bytes = new VisualBuffer();
+            await machine.CopyOriginalAsync(new JsonObject { ["type"] = "file", ["path"] = path }, bytes, cancel).ConfigureAwait(false);
+            return new UTF8Encoding(false, true).GetString(bytes.GetBuffer(), 0, (int)bytes.Length);
+        }
     }
 
     private sealed class VisualBuffer : MemoryStream

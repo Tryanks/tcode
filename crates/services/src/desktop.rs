@@ -19,6 +19,7 @@ pub fn open_in_zed_with(cli: &Path, target: &str) -> io::Result<()> {
         .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .map(drop)
 }
@@ -30,6 +31,7 @@ fn open_with_candidates(candidates: &[&str], cwd: &Path) -> io::Result<()> {
             .arg(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
         {
             Ok(child) => {

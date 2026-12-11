@@ -11575,6 +11575,7 @@ dependencies = [
  "icu_segmenter",
  "js-sys",
  "log",
+ "mermaid-rs-renderer",
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-foundation 0.3.2",
@@ -11630,6 +11631,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "base64 0.23.1",
+ "computer-use-mcp",
  "env_logger",
  "serde",
  "serde_json",

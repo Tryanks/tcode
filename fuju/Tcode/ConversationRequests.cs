@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Fluent;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -122,6 +123,8 @@ public sealed partial class Workspace
         if (chosen.Length == 0 || machine != connection || draft.Busy.Value) return;
         draft.Busy.Value = true;
         bool local = IsLocalHost;
+        var cancel = Unmounted;
+        var limit = DevicePreferences.RemoteAttachmentLimit * 1024L * 1024;
         var added = new List<MessageFile>();
         var error = "";
         try
@@ -131,7 +134,11 @@ public sealed partial class Workspace
                 if (local && file.LocalPath is { } path)
                     added.Add(new(file.Name, path, new FileInfo(path).Length <= 10 * 1024 * 1024, false));
                 else
-                    added.Add(await AttachmentUpload.Send(machine, session, file, Unmounted).ConfigureAwait(false));
+                {
+                    var uploaded = await AttachmentUpload.Send(machine, session, file,
+                        size => AllowAttachment(machine, host, session, file.Name, size, limit, cancel), cancel).ConfigureAwait(false);
+                    if (uploaded != null) added.Add(uploaded);
+                }
             }
         }
         catch (Exception exception) { error = exception.Message; }
@@ -143,6 +150,34 @@ public sealed partial class Workspace
             draft.Changes.Value++;
             if (error.Length != 0 && machine == connection && !Unmounted.IsCancellationRequested) Error = error;
         });
+    }
+
+    private Task<bool> AllowAttachment(Connection machine, string host, string session, string name, long size,
+        long limit, CancellationToken cancel)
+    {
+        string Size(long bytes) => $"{bytes / 1024d / 1024d:0.##} MiB";
+        if (size > AttachmentUpload.MaximumBytes)
+            throw new IOException(L("attach.file_too_large").Replace("%{name}", name).Replace("%{limit}", Size(AttachmentUpload.MaximumBytes)));
+        if (machine.Path is "local" or "lan" || size <= limit) return Task.FromResult(true);
+        if (machine.Path != "direct")
+            throw new IOException(L("attach.relay_rejected").Replace("%{name}", name).Replace("%{size}", Size(size)).Replace("%{limit}", Size(limit)));
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.Post(async () =>
+        {
+            try
+            {
+                if (cancel.IsCancellationRequested || machine != connection || session != SessionId || host != HostId)
+                {
+                    answer.TrySetResult(false);
+                    return;
+                }
+                var result = await Dialog.Show(L("attach.tunnel_title"), L("attach.tunnel_body")
+                    .Replace("%{name}", name).Replace("%{size}", Size(size)), L("attach.tunnel_confirm"), close: L("settings.cancel"));
+                answer.TrySetResult(result == ContentDialogResult.Primary && session == SessionId && host == HostId);
+            }
+            catch (Exception error) { answer.TrySetException(error); }
+        });
+        return answer.Task.WaitAsync(cancel);
     }
 
     private async Task RemoveFile(string host, string session, MessageDraft draft, MessageFile file)
@@ -163,13 +198,26 @@ internal sealed record MessageFile(string Name, string Path, bool Whole, bool Up
 
 internal static class AttachmentUpload
 {
-    internal static async Task<MessageFile> Send(Connection machine, string session, FileItem item, CancellationToken cancel)
+    internal const long MaximumBytes = 256 * 1024 * 1024;
+    internal static async Task<MessageFile?> Send(Connection machine, string session, FileItem item,
+        Func<long, Task<bool>> allow, CancellationToken cancel)
     {
-        const int limit = 256 * 1024 * 1024;
-        var stream = await item.OpenReadAsync(cancel).ConfigureAwait(false);
-        await using var owned = stream.ConfigureAwait(false);
-        long size = stream.CanSeek ? stream.Length : 0;
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(size, limit);
+        await using var first = await item.OpenReadAsync(cancel).ConfigureAwait(false);
+        long size = 0;
+        if (first.CanSeek) size = first.Length;
+        else
+        {
+            var block = new byte[512 * 1024];
+            int read;
+            while ((read = await first.ReadAsync(block, cancel).ConfigureAwait(false)) != 0)
+            {
+                size += read;
+                if (size > MaximumBytes) break;
+            }
+        }
+        if (!await allow(size).ConfigureAwait(false)) return null;
+        await using var reopened = first.CanSeek ? null : await item.OpenReadAsync(cancel).ConfigureAwait(false);
+        var stream = reopened ?? first;
         var begun = await machine.RequestAsync("query", "begin_upload", new JsonObject
             { ["session_id"] = session, ["name"] = item.Name, ["size"] = size }, cancel).ConfigureAwait(false);
         string path = (string?)begun?["content"] ?? throw new IOException("Missing upload path.");
@@ -180,11 +228,12 @@ internal static class AttachmentUpload
             int read;
             while ((read = await stream.ReadAsync(buffer, cancel).ConfigureAwait(false)) > 0)
             {
-                ArgumentOutOfRangeException.ThrowIfGreaterThan(offset + read, limit);
+                if (offset + read > size) throw new IOException("Attachment changed during the upload.");
                 await machine.RequestAsync("query", "write_upload", new JsonObject { ["session_id"] = session,
                     ["path"] = path, ["offset"] = offset, ["bytes"] = Convert.ToBase64String(buffer, 0, read) }, cancel).ConfigureAwait(false);
                 offset += read;
             }
+            if (offset != size) throw new IOException("Attachment changed during the upload.");
             return new(item.Name, path, offset <= 10 * 1024 * 1024, true);
         }
         catch

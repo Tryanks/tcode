@@ -10,4 +10,5 @@
     <InternalsVisibleTo Include="Tcode.Tests" />
   </ItemGroup>
   <Import Project="ToolsPreviewWindows.props" />
+  <Import Project="PairLinks.targets" />
 </Project>

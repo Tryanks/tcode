@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Fluent;
 using static Fuju.UI;
 using static Fuju.Fluent.FluentUI;
 
@@ -26,6 +27,17 @@ public sealed partial class Workspace
     private void RevealMessageHit()
     {
         if (messageHit is not { } hit || hit.Session != SessionId || messageList is not { IsMounted: true } list) return;
+        if (hit.Entry.StartsWith('#') && long.TryParse(hit.Entry.AsSpan(1), out var target) && target >= HistoryFrom &&
+            replica.HistoryEnd > target && replica.HistoryEnd - HistoryFrom == Records.Count)
+        {
+            var nearest = conversationLog.Read(HostId, SessionId, Records).LastOrDefault(entry => HistoryFrom + entry.Position <= target);
+            if (nearest != null && list.IndexOf(nearest.Key) is >= 0 and var index)
+            {
+                list.ScrollToIndex(index, ScrollAlignment.Center);
+                messageHit = null;
+                return;
+            }
+        }
         foreach (var key in new[] { "item//" + hit.Entry, "steer/" + hit.Entry })
         {
             int index = list.IndexOf(key);
@@ -125,13 +137,21 @@ public sealed partial class Workspace
     }
 
     private Node Conversation() => Column(
-        Text(() => { _ = Revision; return Field(SessionStatus, "title"); })
-            .FontSize(20).FontWeight(600).Wrap(),
         Show(() => { _ = Revision; return HistoryFrom > 0; },
-            () => Button(L("chat.load_record"), async () => await LoadEarlier()).TestId("load-earlier")),
+            () => SubtleButton(L("chat.load_record"), async () => await LoadEarlier()).AlignSelf(Align.Center).TestId("load-earlier")),
         ConversationHistory(),
-        ScrollView(Dynamic(() => { _ = ConversationControlsRevision; _ = SessionId; return PendingDecisions(); })).MaxHeight(220),
-        ScrollView(Dynamic(() => { _ = ConversationControlsRevision; _ = SessionId; return ActionsAboveComposer(); })).MaxHeight(175),
+        Show(() =>
+        {
+            _ = ConversationControlsRevision; _ = SessionId;
+            return Elements(SessionStatus?["pending_approvals"]).Any() || SessionStatus?["pending_user_input"] != null ||
+                Elements(SessionStatus?["child_requests"]).Any();
+        }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return PendingDecisions(); })).MaxHeight(220)),
+        Show(() =>
+        {
+            _ = ConversationControlsRevision; _ = SessionId;
+            return Elements(Plan?["steps"]).Any() || Elements(SessionStatus?["queued_messages"]).Any() ||
+                Elements(SessionStatus?["terminal_contexts"]).Any();
+        }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
         Dynamic(() =>
         {
             string id = SessionId;
@@ -140,7 +160,7 @@ public sealed partial class Workspace
                 return Text(L("composer.no_session"));
             return MessageComposer(host, id, CurrentMessageDraft());
         }))
-        .Gap(8).AlignItems(Align.Stretch).Grow().TestId("conversation");
+        .Gap(4).Padding(8, 0, 8, 8).AlignItems(Align.Stretch).Grow().TestId("conversation");
 
     private Node ConversationHistory()
     {
@@ -154,16 +174,26 @@ public sealed partial class Workspace
         messageList = list;
         return Column(
             list,
-            Button(L("chat.scroll_end"), () => list.ScrollTo(0, float.PositiveInfinity)))
+            Show(() => { _ = Revision; return list.Count > 0 && list.LastVisibleIndex >= 0 && list.LastVisibleIndex < list.Count - 1; },
+                () => Button("⌄  " + L("chat.scroll_end"), () => list.ScrollToIndex(list.Count - 1, ScrollAlignment.End))
+                    .FontSize(12).CornerRadius(14).AlignSelf(Align.Center).TestId("scroll-to-end")))
             .SelectionArea().AlignItems(Align.Stretch).Grow();
     }
 
     private Node MessageComposer(string host, string id, MessageDraft draft)
     {
-        var editor = TextArea(() => draft.Text.Value, value => UpdateMessageText(id, draft, value))
-            .Placeholder(L("mobile.message")).AccessibleName(L("mobile.message")).Height(82)
+        var completions = new ComposerSuggestions(this, host, id, draft);
+        var editor = TextArea(() => draft.Text.Value, value =>
+            {
+                UpdateMessageText(id, draft, value);
+                completions.Edited(value);
+            })
+            .Placeholder(L(window.Size.Width < 600 ? "mobile.message" : "composer.placeholder"))
+            .AccessibleName(L("mobile.message")).MinWidth(0).Height(68)
+            .Background(Fuju.Color.Rgba(0, 0, 0, 0)).Border(0, Fuju.Color.Rgba(0, 0, 0, 0))
             .OnKeyDown(e =>
             {
+                if (completions.Handle(e)) return;
                 if (e.Key != Key.Enter) return;
                 var modifiers = e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock);
                 bool steer = modifiers == ((OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()) ? KeyModifiers.Meta : KeyModifiers.Control);
@@ -172,6 +202,7 @@ public sealed partial class Workspace
                 if (!CanSend(draft)) return;
                 _ = SubmitMessage(host, id, draft, steer);
             }).TestId("message-input");
+        completions.Editor = editor;
 
         return Column(
             Dynamic(() =>
@@ -183,33 +214,94 @@ public sealed partial class Workspace
                         .AccessibleName(L("attach.remove_file") + " " + file.Name));
                 return files;
             }),
+            completions,
             editor,
-            Wrap(
-                VoiceInput(editor, host, id, draft),
-                Button("@ / $", async () => await SuggestComposerContent(host, id, draft)).AccessibleName(L("composer.trigger_results")),
-                Button(L("attach.attach_files"), async () => await ChooseFiles(host, id, draft)).Enabled(() => !draft.Busy.Value),
-                Dynamic(() =>
-                {
-                    _ = ConversationControlsRevision;
-                    var running = SessionStatus?["running_turn"] is not null;
-                    var relay = SessionStatus?["relay_confirmation"] is not null;
-                    var bar = Wrap().Gap(6);
-                    if (relay)
-                        bar.Add(Text(L("composer.relay_description")
-                            .Replace("%{from}", SessionStatus?["relay_confirmation"]?[0]?.ToString())
-                            .Replace("%{to}", SessionStatus?["relay_confirmation"]?[1]?.ToString())).Wrap());
-                    bar.Add(Button(L(relay ? "composer.relay_confirm" : running ? "mobile.queue" : "composer.send"),
-                        async () => await SubmitMessage(host, id, draft, false)).Enabled(() => CanSend(draft)).TestId("send-message"));
-                    if (running && Flag(SessionStatus, "supports_steering"))
-                        bar.Add(Button(L("mobile.steer"), async () => await SubmitMessage(host, id, draft, true))
-                            .Enabled(() => CanSend(draft)));
-                    if (running)
-                        bar.Add(Button(L("composer.stop"), () => Command("interrupt", new() { ["session_id"] = id }))
-                            .Enabled(!Flag(SessionStatus, "stopping")).TestId("stop-turn"));
-                    return bar;
-                })).Gap(6))
-            .Gap(6).AlignItems(Align.Stretch)
+            Row(
+                Wrap(
+                    SubtleButton("+").AccessibleName(L("attach.attach_files")).ToolTip(L("attach.attach_files"))
+                        .MenuFlyout(MenuFlyoutItem(L("attach.attach_files"), () => _ = ChooseFiles(host, id, draft)),
+                            MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll))
+                        .FontSize(17).MinWidth(32).Enabled(() => !draft.Busy.Value),
+                    Dynamic(() => { _ = ConversationControlsRevision; return ComposerModelControls(); }),
+                    VoiceInput(editor, host, id, draft)
+                ).Gap(2).Grow(),
+                Dynamic(() => { _ = ConversationControlsRevision; return SendControls(host, id, draft); })
+            ).Gap(3).AlignItems(Align.End))
+            .Gap(3).Padding(8).Background(FluentColors.CardBackgroundFillColorTertiary)
+            .Border(1, FluentColors.ControlStrokeColorDefault).CornerRadius(14).AlignItems(Align.Stretch)
             .Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
+    }
+
+    private Node ComposerModelControls()
+    {
+        if (SessionStatus == null) return Row();
+        string model = Field(SessionStatus, "requested_model");
+        if (model.Length == 0) model = Field(SessionStatus, "running_model");
+        if (model.Length == 0) model = ProviderTitle(Field(SessionStatus, "provider"));
+        if (model.Length == 0) model = L("mobile.model");
+        var controls = Wrap(SubtleButton(model + "  ⌄", async () => await ChooseConversationModel())
+            .FontSize(12).MaxWidth(180).AccessibleName(L("mobile.model") + " · " + model).ToolTip(model)).Gap(1);
+        var options = Elements(SessionStatus["provider_option_descriptors"]).ToArray();
+        var selected = Elements(SessionStatus["provider_option_selections"]).ToArray();
+        var extras = new List<MenuEntry>();
+        foreach (var descriptor in options)
+        {
+            string label = Field(descriptor, "label"), key = Field(descriptor, "id");
+            var chosen = selected.FirstOrDefault(s => Field(s, "id") == key)?["value"] ?? descriptor["default_value"];
+            var choices = Elements(descriptor["options"]).ToArray();
+            var text = Field(choices.FirstOrDefault(choice => JsonNode.DeepEquals(choice["value"], chosen)), "label");
+            if (window.Size.Width >= 700 && controls.Children.Length < 3 && choices.Length > 0 &&
+                (key.Contains("permission", StringComparison.OrdinalIgnoreCase) || key.Contains("mode", StringComparison.OrdinalIgnoreCase)))
+            {
+                var menu = choices.Where(AllowedProviderChoice).Select(choice =>
+                    MenuFlyoutItem((JsonNode.DeepEquals(choice["value"], chosen) ? "✓ " : "") + Field(choice, "label"),
+                        () => SetProviderOption(key, choice["value"]), isEnabled: () => choice["unavailable"] == null)).ToArray();
+                if (menu.Length > 0) controls.Add(SubtleButton((text.Length == 0 ? label : text) + "  ⌄").MenuFlyout(menu)
+                    .FontSize(12).MaxWidth(140).AccessibleName(label).ToolTip(label));
+            }
+        }
+        if (options.Length != 0) extras.Add(MenuFlyoutItem(L("composer.more_controls"),
+            () => _ = ComposerPanel(L("composer.more_controls"), () => ProviderChoices(options))));
+        extras.Add(MenuFlyoutItem(L("pull_requests.agent_sees"), () => _ = ComposerPanel(L("pull_requests.agent_sees"), SessionActivity)));
+        controls.Add(SubtleButton("⋯").MenuFlyout(extras.ToArray()).MinWidth(30).AccessibleName(L("composer.more_controls"))
+            .ToolTip(L("composer.more_controls")));
+        return controls;
+    }
+
+    private async Task ComposerPanel(string title, Func<Node> build) => await Dialog.Show(this, new ContentDialog
+    {
+        Title = title, CloseButtonText = L("hosts.close"),
+        Content = () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return build(); })).MaxHeight(380)
+    });
+
+    private Node SendControls(string host, string id, MessageDraft draft)
+    {
+        bool running = SessionStatus?["running_turn"] != null, relay = SessionStatus?["relay_confirmation"] != null;
+        var actions = Wrap().Gap(3);
+        if (running && Flag(SessionStatus, "supports_steering"))
+            actions.Add(SubtleButton(L("mobile.steer"), async () => await SubmitMessage(host, id, draft, true))
+                .FontSize(12).Enabled(() => CanSend(draft)));
+        if (running)
+            actions.Add(SubtleButton("■", () => Command("interrupt", new() { ["session_id"] = id }))
+                .AccessibleName(L("composer.stop")).ToolTip(L("composer.stop")).Enabled(!Flag(SessionStatus, "stopping"))
+                .Width(32).Height(32).CornerRadius(16).TestId("stop-turn"));
+        string action = L(relay ? "composer.relay_confirm" : running ? "mobile.queue" : "composer.send");
+        actions.Add(AccentButton(running ? "↥" : "↑", async () => await SubmitMessage(host, id, draft, false))
+            .AccessibleName(action).ToolTip(action).Width(32).Height(32).CornerRadius(16)
+            .Enabled(() => CanSend(draft)).TestId("send-message"));
+        return actions;
+    }
+
+    private void SetProviderOption(string key, JsonNode? value) => Command("set_active_option",
+        new() { ["session_id"] = SessionId, ["id"] = key, ["value"] = value?.DeepClone() });
+
+    private bool AllowedProviderChoice(JsonNode choice)
+    {
+        string approval = Field(choice, "approval");
+        return approval.Length == 0 || Field(Scope?["content"]?["policy"], "approval") switch
+        {
+            "reviewed_only" => approval == "reviewed", "no_unrestricted" => approval != "unrestricted", _ => true
+        };
     }
 
     private async void UpdateMessageText(string id, MessageDraft draft, string text)
@@ -285,22 +377,11 @@ public sealed partial class Workspace
     private Node ActionsAboveComposer()
     {
         var rows = Column().Gap(4).AlignItems(Align.Stretch);
-        if (SessionStatus is not null)
-        {
-            string model = Field(SessionStatus, "requested_model");
-            if (model.Length == 0) model = Field(SessionStatus, "running_model");
-            rows.Add(Button(L("mobile.model") + " · " + ProviderTitle(Field(SessionStatus, "provider")) +
-                (model.Length == 0 ? "" : " · " + model), async () => await ChooseConversationModel()).Enabled(!ViewOnly));
-        }
         if (Plan?["steps"] is JsonArray { Count: > 0 } steps)
             rows.Add(Expander(L("chat.plan_title"), () => Column(
                 Text(Field(Plan, "explanation")).Wrap(),
                 Column(Elements(steps).Select(step => (Node)Text(
                     (Field(step, "status") switch { "completed" => "✓ ", "inProgress" => "● ", _ => "○ " }) + Field(step, "step")).Wrap()).ToArray()))));
-        rows.Add(SessionActivity());
-        var settings = Elements(SessionStatus?["provider_option_descriptors"]).ToArray();
-        if (settings.Length != 0)
-            rows.Add(Expander(L("composer.more_controls"), () => ProviderChoices(settings)));
         string id = SessionId;
         var queue = Elements(SessionStatus?["queued_messages"]).ToArray();
         for (int index = 0; index < queue.Length; index++)
@@ -351,10 +432,7 @@ public sealed partial class Workspace
                 var choices = Wrap().Gap(4);
                 foreach (var choice in Elements(descriptor["options"]))
                 {
-                    string approval = Field(choice, "approval");
-                    string policy = Field(Scope?["content"]?["policy"], "approval");
-                    if (approval.Length != 0 && (policy == "reviewed_only" && approval != "reviewed" ||
-                        policy == "no_unrestricted" && approval == "unrestricted")) continue;
+                    if (!AllowedProviderChoice(choice)) continue;
                     var value = choice["value"];
                     choices.Add(Button((JsonNode.DeepEquals(value, current) ? "✓ " : "") + Field(choice, "label"), () => SetOption(value))
                         .Enabled(choice["unavailable"] is null));

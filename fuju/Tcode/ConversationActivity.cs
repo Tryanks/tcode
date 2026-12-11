@@ -69,39 +69,4 @@ public sealed partial class Workspace
         return panel;
     }
 
-    private async Task SuggestComposerContent(string host, string session, MessageDraft draft)
-    {
-        var filter = new Signal<string>("");
-        var entries = new Signal<JsonNode[]>([]);
-        var selected = new Signal<string>("");
-        var commands = Elements(SessionStatus?["provider_commands"]).Select(command =>
-        {
-            string trigger = Field(command, "kind") == "skill" ? "$" : "/";
-            return (trigger + Field(command, "name").TrimStart('/', '$'), Field(command, "description"));
-        }).ToList();
-        commands.Add(("/later", L("composer.cmd_later_desc")));
-        commands.Add(("/model", L("composer.cmd_model_desc")));
-        if (Flag(SessionStatus, "manual_compaction")) commands.Add(("/compact", L("composer.cmd_compact_desc")));
-        if (SessionStatus?["goal_control"] != null) commands.Add(("/goal", L("composer.cmd_goal_desc")));
-        async Task LoadFiles()
-        {
-            var answer = await Query("list_active_workspace", new() { ["session_id"] = session });
-            if (host == HostId && SessionId == session)
-                entries.Value = Elements(answer?["content"]?["entries"]).ToArray();
-        }
-        _ = LoadFiles();
-        if (!await Form(L("composer.trigger_results"), Column(
-            TextField(() => filter.Value, term => filter.Value = term).Placeholder(L("sidebar.search")),
-            List(() =>
-            {
-                var term = filter.Value.Trim();
-                return commands.Concat(entries.Value.Select(file => ("@" + Field(file, "rel_path"), "")))
-                    .Where(row => row.Item1.Contains(term, StringComparison.OrdinalIgnoreCase))
-                    .Take(250).DistinctBy(row => row.Item1);
-            }, row => row.Item1, row => ToggleButton(row.Item1, () => selected.Value == row.Item1,
-                active => selected.Value = active ? row.Item1 : "").AccessibleDescription(row.Item2)).Height(260)),
-            "composer.context_window_apply")) return;
-        if (selected.Value.Length != 0 && host == HostId && session == SessionId)
-            UpdateMessageText(session, draft, (draft.Text.Value.TrimEnd() + " " + selected.Value + " ").TrimStart());
-    }
 }

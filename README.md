@@ -174,8 +174,8 @@ guide.
 [Releases](https://github.com/Tryanks/tcode/releases) — macOS 27+ (Apple
 silicon), Windows 11+ (x64 / ARM64), Linux (x64 / ARM64) — and run it. Check the
 release notes for runtime requirements and signing status. Linux needs ALSA,
-Fontconfig, the Wayland/X11 client libraries, libgbm and a Vulkan loader with a
-working Vulkan driver:
+Fontconfig, the Wayland/X11 client libraries, libgbm and a working Vulkan or
+OpenGL ES driver. For example, to install the Vulkan backend:
 
 ```sh
 # Debian / Ubuntu
@@ -198,10 +198,7 @@ sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
 
 For an unsigned macOS build, remove quarantine after installing the app with
 `xattr -dr com.apple.quarantine /Applications/Tcode.app`. The embedded preview
-browser is available on macOS, Windows, Android, iOS and Linux. On a Linux
-Wayland session it runs WebKitGTK on a nested compositor of its own
-(experimental; it needs `XDG_RUNTIME_DIR`), and starting Tcode with
-`WAYLAND_DISPLAY` unset embeds it through XWayland instead. The browser client
+browser is available on macOS, Windows, Android, iOS and Linux. On Linux the X11 window embeds WebKitGTK. On Wayland the preview can open in a separate window. The browser client
 opens dev servers in a new tab instead.
 
 Each release uses the native application icon format for its platform: `.icns`
@@ -264,8 +261,7 @@ Tcode's interaction model was inspired by **[T3 Code](https://t3.gg)** by
 T3 Tools, and Tcode keeps borrowing good ideas from it: it reads T3 Code's
 `t3.json` project configuration and its Claude model manifest.
 
-Built with [GPUI](https://gpui.rs) and
-[gpui-kit](https://github.com/longbridge/gpui-kit).
+The GUI uses [Fuju](https://github.com/eimsound/Fuju). The earlier interface used [GPUI](https://gpui.rs) and [gpui-kit](https://github.com/longbridge/gpui-kit).
 
 ## License
 

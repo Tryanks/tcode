@@ -6,12 +6,13 @@ edition = "2024"
 [dependencies]
 async-channel = "2"
 base64 = "0.23"
+computer-use-mcp = { path = "../computer-use-mcp" }
 env_logger = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smol = "2"
 tcode-editor = { path = "../editor" }
-tcode-client = { path = "../client", features = ["voice"] }
+tcode-client = { path = "../client", features = ["voice", "diagrams"] }
 tcode-core = { path = "../core" }
 tcode-protocol = { path = "../protocol" }
 tcode-runtime = { path = "../runtime" }

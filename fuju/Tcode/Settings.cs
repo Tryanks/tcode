@@ -20,14 +20,27 @@ public sealed partial class Workspace
         {
             case "scope_snapshot":
                 ArchivePage = ControlActivity = null;
+                archiveRequest++;
+                if (!HasHostSettings) SettingsSection = "settings.general";
+                projectMoves = null;
                 diskUsage = null;
                 SelectedProfile = null;
                 ExpandedSpace = null;
+                PermissionScopeReady();
                 break;
             case "disk_usage_replaced":
                 diskUsage = envelope["event"]?["content"];
                 break;
+            case "project_moves_replaced":
+                if ((string?)Scope?["type"] != "full" || ViewOnly) return;
+                projectMoves = envelope["event"]?["content"];
+                break;
+            case "index_summary_replaced":
             case "index_snapshot":
+                if (Page == "settings" && SettingsSection == "settings.archived" &&
+                    ArchivePage?["revision"]?.ToString() != envelope["event"]?["content"]?["archived_revision"]?.ToString())
+                    _ = LoadArchive();
+                break;
             case "index_upsert_project":
             case "index_remove_project":
             case "settings_snapshot":
@@ -44,8 +57,12 @@ public sealed partial class Workspace
     private void SetSettingsSection(string section)
     {
         SettingsSection = section;
-        if (section == "settings.archived") _ = LoadArchive();
+        if (section == "settings.archived") { ArchiveOffset = 0; _ = LoadArchive(); }
+        if (section == "settings.projects_section" && !ViewOnly && (string?)Scope?["type"] == "full") Subscribe("project_moves");
+        else Unsubscribe("project_moves");
         if (section == "settings.maintenance") Subscribe("disk_usage");
+        else Unsubscribe("disk_usage");
+        if (section == "settings.computer_use") _ = ReadComputerPermissions();
         if (section == "settings.providers" && Providers?["providers_checked_at"] == null)
             Command("refresh_provider_status");
     }
@@ -60,7 +77,7 @@ public sealed partial class Workspace
     private Node SettingsView() => Column(
         Row(Text(L("settings.title")).FontSize(24).Grow(), Button(L("settings.back"), OpenConversation)),
         ComboBox(() => SettingsSection, SetSettingsSection,
-            () => SettingsSections, key => key, L).AccessibleName(L("settings.title")),
+            () => { _ = SettingsRevision; return HasHostSettings ? SettingsSections : ["settings.general"]; }, key => key, L).AccessibleName(L("settings.title")),
         ScrollView(Dynamic(() => SettingsSection switch
         {
             "control.title" => ControlSettings(),
@@ -81,7 +98,7 @@ public sealed partial class Workspace
         })).Enabled(() =>
         {
             _ = SettingsRevision;
-            return Online && !ViewOnly && (string?)Scope?["type"] == "full";
+            return SettingsSection == "settings.general" || HasHostSettings;
         }).Grow()
     ).Gap(12).Padding(16).Grow();
 
@@ -154,14 +171,11 @@ public sealed partial class Workspace
                 await EditValue(L(labelKey), ReadSetting(path)?.ToString() ?? "",
                     value => PatchSetting(patch, OptionalValue(value))))).Gap(8);
 
-    private Node GeneralSettings() => Column(
-        SettingChoice("settings.language.title", "language", "language", "",
-            ("", "settings.language.system"), ("en", "settings.language.english"),
-            ("zh-CN", "settings.language.chinese"), ("ja", "settings.language.japanese")),
-        SettingChoice("settings.theme.title", "theme_mode", "theme_mode", "system",
-            ("system", "settings.theme.system"), ("light", "settings.theme.light"), ("dark", "settings.theme.dark")),
-        SettingChoice("settings.threads", "sidebar_layout", "sidebar_layout", "flat",
-            ("flat", "sidebar.layout_flat"), ("grouped", "sidebar.layout_grouped")),
+    private bool HasHostSettings => Online && !ViewOnly && (string?)Scope?["type"] == "full";
+
+    private Node GeneralSettings() => Column(DeviceSettings(), Show(() => { _ = SettingsRevision; return HasHostSettings; }, GeneralHostSettings)).Gap(12);
+
+    private Node GeneralHostSettings() => Column(
         SettingSwitch("settings.word_wrap.title", "word_wrap_diffs", "word_wrap_diffs"),
         SettingSwitch("settings.delete_confirmation.title", "skip_delete_confirmation", "skip_delete_confirmation", inverse: true),
         SettingSwitch("settings.scroll_to_latest_on_send.title", "scroll_to_latest_on_send", "scroll_to_latest_on_send", true),
@@ -198,7 +212,8 @@ public sealed partial class Workspace
         SettingChoice("computer_use.image_mode.title", "computer_use.image_mode", "computer_use_image_mode", "auto",
             ("auto", "computer_use.image_mode.auto"), ("always", "computer_use.image_mode.always"), ("never", "computer_use.image_mode.never")),
         SettingSwitch("computer_use.allow_input.title", "computer_use.allow_input", "computer_use_allow_input", true),
-        SettingSwitch("computer_use.show_agent_cursor.title", "computer_use.show_agent_cursor", "computer_use_show_agent_cursor", true)
+        SettingSwitch("computer_use.show_agent_cursor.title", "computer_use.show_agent_cursor", "computer_use_show_agent_cursor", true),
+        ComputerPermissionControls()
     ).Gap(12);
 
     private static IEnumerable<JsonNode> Entries(JsonNode? node) =>
@@ -237,6 +252,11 @@ public sealed partial class Workspace
             return rows;
         }),
         Button(L("settings.restore"), async ct => await ConfirmSetting(L("settings.restore_title"),
-            L("settings.restore_description"), "settings.restore", () => Command("reset_settings")))
+            L("settings.restore_description"), "settings.restore", () =>
+            {
+                foreach (var key in new[] { "appearance", "language", "device_name", "remote_attachment_limit_mib", "system_notifications" })
+                    DevicePreferences.Save(null, key);
+                Command("reset_settings");
+            }))
     ).Gap(12);
 }

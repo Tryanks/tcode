@@ -1,0 +1,5 @@
+<Project>
+  <Target Name="RegisterTcodeLinuxScheme" AfterTargets="FujuLinuxDesktopFiles">
+    <Exec Command="sed -i -e 's/^Exec=.*/&amp; %u/' -e '/^Exec=/a MimeType=x-scheme-handler/tcode;' &quot;$(_FujuLinuxEntry)&quot;" />
+  </Target>
+</Project>

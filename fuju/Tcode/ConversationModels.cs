@@ -61,11 +61,11 @@ public sealed partial class Workspace
                 Field(team["lead"], "model"), Field(team, "name"), L("collaborations.title"), Flag(team, "favorite"));
     }
 
-    private async Task ChooseConversationModel()
+    private async Task ChooseConversationModel(string initialSearch = "")
     {
         if (SessionStatus is null || ViewOnly) return;
         string session = SessionId;
-        var filter = new Signal<string>("");
+        var filter = new Signal<string>(initialSearch);
         var chosen = new Signal<ConversationModel?>(null);
         var result = await Dialog.Show(new ContentDialog
         {

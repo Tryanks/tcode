@@ -3,6 +3,10 @@
     <BuildTcodeHost Condition="'$(BuildTcodeHost)' == ''">true</BuildTcodeHost>
     <_TcodeRid>$(RuntimeIdentifier)</_TcodeRid>
     <_TcodeRid Condition="'$(_TcodeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_TcodeRid>
+    <FujuGenerateEntryPoint>false</FujuGenerateEntryPoint>
+    <DefineConstants>$(DefineConstants);TCODE_DESKTOP</DefineConstants>
+    <DefineConstants Condition="$(_TcodeRid.StartsWith('win-'))">$(DefineConstants);TCODE_WINDOWS</DefineConstants>
+    <DefineConstants Condition="$(_TcodeRid.StartsWith('osx-'))">$(DefineConstants);TCODE_MACOS</DefineConstants>
     <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'osx-arm64'">aarch64-apple-darwin</_TcodeRustTarget>
     <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'win-arm64'">aarch64-pc-windows-msvc</_TcodeRustTarget>
     <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'win-x64'">x86_64-pc-windows-msvc</_TcodeRustTarget>
@@ -57,6 +61,10 @@
     <Exec Command="chmod 755 &quot;$(_FujuLinuxTree)bin/$(_TcodeHostName)&quot;" />
   </Target>
 
+  <Target Name="PackageTcodeLinuxNotices" AfterTargets="FujuLinuxDesktopFiles">
+    <Copy SourceFiles="@(_TcodeNotice)" DestinationFiles="@(_TcodeNotice->'$(_FujuLinuxTree)share/licenses/tcode/%(NoticePath)')" />
+  </Target>
+
   <Target Name="PackageTcodeWindowsHost" AfterTargets="FujuPackageWindowsExe">
     <ItemGroup>
       <_TcodeWindowsFiles Include="$(PublishDir)$(_TcodeHostName)" />
@@ -66,12 +74,13 @@
     <Exec Condition="'$(FujuSignCommand)' != ''"
           Command="$([System.String]::Format('$(FujuSignCommand)', '&quot;$(FujuPackageDir)$(_TcodeHostName)&quot;'))" />
     <Copy Condition="'$(FujuWindowsArchive)' == 'zip'" SourceFiles="@(_TcodeWindowsFiles->'$(FujuPackageDir)%(Filename)%(Extension)')" DestinationFolder="$(_FujuArchiveStage)" />
+    <Copy SourceFiles="@(_TcodeNotice)" DestinationFiles="@(_TcodeNotice->'$(FujuPackageDir)licenses/%(NoticePath)')" />
+    <Copy Condition="'$(FujuWindowsArchive)' == 'zip'" SourceFiles="@(_TcodeNotice)" DestinationFiles="@(_TcodeNotice->'$(_FujuArchiveStage)/licenses/%(NoticePath)')" />
     <ZipDirectory Condition="'$(FujuWindowsArchive)' == 'zip'" SourceDirectory="$(_FujuArchiveStage)" DestinationFile="$(_FujuArchive)" Overwrite="true" />
   </Target>
 
   <Target Name="PackageTcodeMacHost" AfterTargets="FujuPackageMacApp">
-    <Exec WorkingDirectory="$(_TcodeRoot)"
-          Command="/usr/libexec/PlistBuddy -c &quot;Merge crates/app/Info.plist&quot; &quot;$(_FujuAppContents)Info.plist&quot;" />
+    <Copy SourceFiles="@(_TcodeNotice)" DestinationFiles="@(_TcodeNotice->'$(_FujuAppContents)Resources/licenses/%(NoticePath)')" />
     <Copy SourceFiles="$(PublishDir)$(_TcodeHostName)" DestinationFolder="$(_FujuAppContents)MacOS" />
     <Exec Command="codesign $(_FujuCodesignOptions) &quot;$(_FujuAppContents)MacOS/$(_TcodeHostName)&quot;" />
     <Exec Command="codesign $(_FujuCodesignOptions) &quot;$(_FujuApp)&quot;" />
@@ -81,4 +90,5 @@
     <Exec Condition="$(FujuMacArchive.Contains('dmg'))"
           Command="hdiutil create -ov -quiet -fs APFS -format UDZO -volname &quot;$(FujuAppName)&quot; -srcfolder &quot;$(_FujuApp)&quot; &quot;$(_FujuArchiveBase).dmg&quot;" />
   </Target>
+  <Import Project="../Notices.targets" />
 </Project>

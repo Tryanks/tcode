@@ -67,10 +67,37 @@ struct Request {
     id: u64,
     payload: Option<ClientPayload>,
     editor: Option<EditorAction>,
+    permission: Option<PermissionAction>,
     preview_url: Option<String>,
     original: Option<OriginalTarget>,
     #[serde(default)]
     cancel_original: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", content = "kind", rename_all = "snake_case")]
+enum PermissionAction {
+    Request(computer_use_mcp::permissions::PermissionKind),
+    OpenSettings(computer_use_mcp::permissions::PermissionKind),
+}
+
+impl PermissionAction {
+    fn apply(self, local: bool) -> Result<Value, tcode_protocol::ProtocolError> {
+        use computer_use_mcp::permissions;
+        if !local || !cfg!(target_os = "macos") {
+            return Err(tcode_protocol::ProtocolError::new(
+                "local_permissions",
+                "Manage system permissions on the Mac running Tcode.",
+            ));
+        }
+        match self {
+            Self::Request(kind) => {
+                permissions::request(kind);
+            }
+            Self::OpenSettings(kind) => permissions::open_settings_pane(kind),
+        }
+        Ok(json!(permissions::host_status()))
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -216,6 +243,14 @@ fn run(
                     if outstanding.contains(&id) || transfers.contains_key(&id) {
                         return Err(io::Error::other("Duplicate outstanding request id"));
                     }
+                    if let Some(action) = message.permission {
+                        let result = action.apply(hosting.is_some());
+                        write_value(
+                            &mut stdout,
+                            &json!({"type":"ack","content":{"id":id,"result":result}}),
+                        )?;
+                        continue;
+                    }
                     if let Some(url) = message.preview_url {
                         let result = preview
                             .as_mut()
@@ -284,15 +319,41 @@ fn run(
                     writeln!(stdout, "{}", line.trim_end())?;
                     stdout.flush()?;
                 }
-                Input::Reply(None) | Input::Close => return Ok(()),
-                Input::State(Some(
-                    ConnectionState::Syncing { .. } | ConnectionState::Connected { .. },
-                )) => connected = true,
-                Input::State(Some(ConnectionState::Reconnecting { .. })) if !connected => {}
-                Input::State(state) => {
-                    return Err(io::Error::other(format!(
-                        "Native machine disconnected: {state:?}"
-                    )));
+                Input::Close => return Ok(()),
+                Input::Reply(None) => {
+                    if let Some(states) = &state {
+                        write_value(
+                            &mut stdout,
+                            &json!({"type":"connection_path","content":{"path":null}}),
+                        )?;
+                        while let Ok(status) = states.try_recv() {
+                            if let ConnectionState::Offline { reason } = status {
+                                return Err(io::Error::other(format!(
+                                    "Native machine disconnected: {reason:?}"
+                                )));
+                            }
+                        }
+                        return Err(io::Error::other("Native machine disconnected"));
+                    }
+                    return Ok(());
+                }
+                Input::State(status) => {
+                    let path = status.as_ref().and_then(ConnectionState::transfer_path);
+                    write_value(
+                        &mut stdout,
+                        &json!({"type":"connection_path","content":{"path":path}}),
+                    )?;
+                    match status {
+                        Some(
+                            ConnectionState::Syncing { .. } | ConnectionState::Connected { .. },
+                        ) => connected = true,
+                        Some(ConnectionState::Reconnecting { .. }) if !connected => {}
+                        _ => {
+                            return Err(io::Error::other(format!(
+                                "Native machine disconnected: {status:?}"
+                            )));
+                        }
+                    }
                 }
                 Input::Hosting(update) => {
                     if let Some(reply) = hosting.as_mut().and_then(|h| h.update(*update)) {

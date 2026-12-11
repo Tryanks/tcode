@@ -2,3 +2,6 @@
 <string>Tcode uses the microphone for voice input in the message composer.</string>
 <key>NSSpeechRecognitionUsageDescription</key>
 <string>Tcode transcribes your speech on-device to type messages by voice.</string>
+<key>CFBundleURLTypes</key>
+<array><dict><key>CFBundleURLName</key><string>com.tryanks.tcode.pair</string>
+<key>CFBundleURLSchemes</key><array><string>tcode</string></array></dict></array>

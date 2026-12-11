@@ -38,6 +38,7 @@ public sealed partial class Workspace
         paneOwner = owner;
         paneSlot = slot;
         replica = slot.Thread;
+        messageDrafts = owner.messageDrafts;
         locale = owner.locale;
         language = owner.language;
         openLatest = false;
@@ -91,6 +92,7 @@ public sealed partial class Workspace
         ActivePaneId = slot.Id;
         Page = "chat";
         slot.Screen = "chat";
+        SaveDeviceNavigation(session, "chat");
         if (session.Length > 0 && (slot.Cursor < 0 || slot.History[slot.Cursor] != session))
         {
             if (slot.Cursor + 1 < slot.History.Count) slot.History.RemoveRange(slot.Cursor + 1, slot.History.Count - slot.Cursor - 1);
@@ -186,6 +188,7 @@ public sealed partial class Workspace
 
     private Node HostPanes() => Column(
         Wrap(
+            SubtleButton(L("sidebar.expand"), ToggleSidebar).Visible(() => SidebarCollapsed && window.Size.Width >= 900),
             SubtleButton(L("mobile.threads"), () => Page = "threads").Visible(() => window.Size.Width < 900),
             SubtleButton(L("mobile.thread"), () => ShowPanePage("chat")),
             SubtleButton(L("terminal.title") + " / " + L("diff.title"), () => ShowPanePage("tools")),
@@ -193,25 +196,27 @@ public sealed partial class Workspace
         ).Gap(5).Padding(8),
         Show(() => Page == "settings", SettingsView, () =>
             Show(() => Page == "palette", PaletteView, () =>
+                Show(() => Page is "family" or "settled", () => Dynamic(ThreadBrowserView), () =>
                 Dynamic(() =>
                 {
                     _ = PaneRevision;
                     bool single = window.Size.Width < 900 || PaneZoom;
                     return DrawPane(single ? ActivePane : LayoutTree);
-                }).Grow()).Grow()).Grow()
+                }).Grow()).Grow()).Grow()).Grow()
     ).AlignItems(Align.Stretch).Grow();
 
     private void ShowPanePage(string page)
     {
         var slot = ActivePane;
         slot.Screen = page;
+        SaveDeviceNavigation(slot.Thread.SessionId, page);
         if (slot.View is { } view) view.Page = page;
         Page = slot.Id == 0 ? page : "chat";
     }
 
     private Node DrawPane(PaneLayout tree)
     {
-        if (tree is Pane leaf) return leaf.Id == 0 ? PaneBody(leaf) : new Workspace(this, leaf);
+        if (tree is Pane leaf) return leaf.Id == 0 ? PaneBody(leaf) : new Workspace(this, leaf).Grow();
         var split = (Split)tree;
         return SplitPanel(DrawPane(split.First), DrawPane(split.Second),
             split.Vertical ? Orientation.Vertical : Orientation.Horizontal, 100, 100,
@@ -250,7 +255,7 @@ public sealed partial class Workspace
         var label = Text(() =>
         {
             _ = owner.IndexRevision;
-            return (string?)Common.Sessions.GetValueOrDefault(SessionId)?["title"] ??
+            return (string?)ThreadMeta(SessionId)?["title"] ??
                 (owner.PaneList.Count() > 1 ? L("panes.waiting") : "");
         }).Grow().Wrap();
         var current = Spacer().Width(3).Height(18).Background(FluentColors.AccentFillColorDefault)

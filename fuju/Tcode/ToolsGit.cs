@@ -82,6 +82,10 @@ public sealed partial class Workspace
             if (gitDiff is null)
                 return null;
             var rows = Column().Gap(4);
+            var branches = ToolItems(gitDiff["branches"]).Select(b => b.ToString()).ToArray();
+            if (BranchDiff && branches.Length > 0)
+                rows.Add(ComboBox(() => DiffBase.Length > 0 ? DiffBase : ToolString(gitDiff, "base"),
+                    value => { DiffBase = value; _ = LoadDiff(); }, () => branches, v => v, v => v).AccessibleName(L("diff.base_branches")));
             if (ToolString(gitDiff, "error") is string error && error.Length > 0)
                 rows.Add(Text(error).Wrap());
             if (ToolBool(gitDiff, "truncated"))
@@ -91,8 +95,7 @@ public sealed partial class Workspace
                 var path = ToolString(file, "path");
                 rows.Add(Button(path, () => SelectedPath = SelectedPath == path ? "" : path));
                 rows.Add(Show(() => SelectedPath == path, () =>
-                    Text(ToolString(file, "diff") is { Length: > 0 } patch ? patch : L("diff.no_text"))
-                        .Font(CodeFont).Selectable().Wrap()));
+                    ToolString(file, "diff") is { Length: > 0 } patch ? RenderDiff(file, patch, true) : Text(L("diff.no_text"))));
             }
             if (!ToolItems(gitDiff["changes"]).Any())
                 rows.Add(Text(L("diff.empty")));

@@ -22,8 +22,12 @@ public sealed partial class Workspace
             case "steer_requested":
             case "steer_accepted":
             case "steer_rejected":
-                var user = Column(Text(entry.Author.Length != 0 ? entry.Author : L("rewind.you")).FontWeight(600), Body(entry.Text)).Gap(4);
-                foreach (var path in Elements(value["attachments"])) user.Add(AttachmentPreview(path.ToString()));
+                var bubble = Column().Gap(4).Padding(14, 10, 14, 10).CornerRadius(14)
+                    .Background(FluentColors.SystemFillColorNeutralBackground).MaxWidth(680);
+                if (entry.Author.Length > 0) bubble.Add(Text(entry.Author).FontWeight(600).FontSize(12));
+                bubble.Add(LinkedMarkdown(entry.Text));
+                foreach (var path in Elements(value["attachments"])) bubble.Add(AttachmentPreview(path.ToString()));
+                var user = Column(bubble).Gap(2).AlignItems(Align.End).AlignSelf(Align.End);
                 if (entry.Kind is "steer_requested" or "steer_accepted")
                     user.Add(Text(L(entry.Kind == "steer_accepted" ? "chat.steered" : "chat.steering")));
                 if (entry.Kind == "user_message") user.Add(TurnActions(entry, id, host));
@@ -31,10 +35,10 @@ public sealed partial class Workspace
                 break;
             case "assistant_message":
             case "plan":
-                item = MessageMarkdown(entry.Text);
+                item = Column(LinkedMarkdown(entry.Text), CopyMessage(entry.Text).AlignSelf(Align.Start)).Gap(2);
                 break;
             case "reasoning":
-                item = Expander(L("harness_options.reasoning"), () => MessageMarkdown(entry.Text));
+                item = Expander(L("harness_options.reasoning"), () => LinkedMarkdown(entry.Text));
                 break;
             case "image_read":
                 item = value["image"]?["data_base64"]?.ToString() is { Length: > 0 } encoded
@@ -76,7 +80,7 @@ public sealed partial class Workspace
                 });
                 break;
             case "subagent":
-                item = Expander(Field(value, "agent_type") + " · " + Field(value, "description"), () => MessageMarkdown(Field(value, "summary")));
+                item = Expander(Field(value, "agent_type") + " · " + Field(value, "description"), () => LinkedMarkdown(Field(value, "summary")));
                 break;
             case "web_search": item = Body(Field(value, "query")); break;
             case "other": item = Body(Field(value, "summary")); break;
@@ -136,33 +140,41 @@ public sealed partial class Workspace
         return Column(item).Padding(6).AlignItems(Align.Stretch);
     }
 
-    private Node TurnActions(ConversationEntry entry, string id, string host)
+    private Node CopyMessage(string text) => SubtleButton(L("chat.copy"), async () =>
     {
-        return Dynamic(() =>
+        if (window.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
+    }).AccessibleName(L("chat.copy_message")).FontSize(11);
+
+    private Node TurnActions(ConversationEntry entry, string id, string host) => Dynamic(() =>
+    {
+        _ = ConversationControlsRevision;
+        var actions = Wrap(CopyMessage(entry.Text)).Gap(2);
+        if (ViewOnly || SessionStatus is null) return actions;
+        long position = HistoryFrom + entry.Position;
+        var options = new List<MenuEntry>();
+        if (SessionStatus["fork_at"] is { } fork && !Flag(fork, "blocked"))
+            options.Add(MenuFlyoutItem(L("fork.action"), () => _ = ForkMessage()));
+        async Task ForkMessage()
         {
-            _ = Revision;
-            var actions = Wrap().Gap(4);
-            if (ViewOnly || SessionStatus is null) return actions;
-            long position = HistoryFrom + entry.Position;
-            if (SessionStatus["fork_at"] is { } fork && !Flag(fork, "blocked"))
-                actions.Add(Button(L("fork.action"), async () =>
-                {
-                    if (await Dialog.Show(L("fork.confirm_title"), L("fork.confirm_turn"), L("fork.confirm"), close: L("rewind.cancel")) != ContentDialogResult.Primary) return;
-                    if (host != HostId || SessionId != id) return;
-                    var turn = await ResolveEntryTurn(id, position, entry);
-                    if (turn is { } index && host == HostId && SessionId == id)
-                        await SelectResult(SendCommand("fork_thread", new() { ["id"] = id, ["at"] = new JsonObject
-                            { ["turn"] = index, ["checkpoint_id"] = conversationLog.CheckpointFor(entry.Position) } }));
-                }));
-            if (SessionStatus["rewind"] is { } rewind && rewind["blocked"] is null)
+            if (await Dialog.Show(L("fork.confirm_title"), L("fork.confirm_turn"), L("fork.confirm"), close: L("rewind.cancel")) != ContentDialogResult.Primary) return;
+            if (host != HostId || SessionId != id) return;
+            var turn = await ResolveEntryTurn(id, position, entry);
+            if (turn is { } index && host == HostId && SessionId == id)
+                await SelectResult(SendCommand("fork_thread", new() { ["id"] = id, ["at"] = new JsonObject
+                    { ["turn"] = index, ["checkpoint_id"] = conversationLog.CheckpointFor(entry.Position) } }));
+        }
+        if (SessionStatus["rewind"] is { } rewind && rewind["blocked"] is null)
+            foreach (var choice in Elements(rewind["modes"]))
             {
-                var modes = Elements(rewind["modes"]).Select(mode => mode.ToString()).ToArray();
-                actions.Add(Expander(L("rewind.action_menu"), () => Wrap(modes.Select(mode => (Node)Button(L("rewind.mode." + mode), async () =>
-                    await RewindMessage(host, id, position, entry, mode, Field(rewind, "preview")))).ToArray()).Gap(4)));
+                var mode = choice.ToString();
+                options.Add(MenuFlyoutItem(L("rewind.mode." + mode),
+                    () => _ = RewindMessage(host, id, position, entry, mode, Field(rewind, "preview"))));
             }
-            return actions;
-        });
-    }
+        if (options.Count != 0)
+            actions.Add(SubtleButton("⋯").MenuFlyout(options.ToArray()).MinWidth(28)
+                .AccessibleName(L("rewind.action_menu")).ToolTip(L("rewind.action_menu")));
+        return actions;
+    });
 
     private async Task<long?> ResolveEntryTurn(string id, long position, ConversationEntry entry)
     {

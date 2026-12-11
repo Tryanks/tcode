@@ -40,17 +40,19 @@ public sealed class ReplicaTests
     public void DowngradingFromAMachineToASharedSpaceClearsItsPrivateHistory()
     {
         var replica = new Replica();
-        JsonNode Scope(string value) => JsonNode.Parse("""
-            {"topic":{"type":"scope"},"event":{"type":"scope_snapshot","content":{"scope":{},"host_unix_ms":0}}}
-            """)!;
-        var full = Scope("full");
-        full["event"]!["content"]!["scope"]!["type"] = "full";
-        replica.Accept(full);
+        JsonNode Scope(string type) => new JsonObject
+        {
+            ["topic"] = new JsonObject { ["type"] = "scope" },
+            ["event"] = new JsonObject { ["type"] = "scope_snapshot", ["content"] = new JsonObject
+                { ["scope"] = new JsonObject { ["type"] = type } } }
+        };
+        replica.Accept(Scope("full"));
         replica.Select("private");
         replica.Accept(Message("private", "session_event", """{"ts":22}"""));
-        var space = Scope("space");
-        space["event"]!["content"]!["scope"]!["type"] = "space";
-        replica.Accept(space);
+        replica.Accept(Scope("space"));
+        Assert.IsFalse(replica.Accept(JsonNode.Parse("""
+            {"topic":{"type":"providers"},"event":{"type":"providers_replaced","content":{"profiles":["private"]}}}
+            """)!));
         Assert.AreEqual("", replica.SessionId);
         Assert.IsEmpty(replica.Records);
         Assert.IsNull(replica.Providers);

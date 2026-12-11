@@ -8,10 +8,14 @@ namespace Tcode;
 public sealed partial class Workspace
 {
     [State] private partial JsonNode? ArchivePage { get; set; }
+    [State] private partial int ArchiveOffset { get; set; }
+    private int archiveRequest;
+    private JsonNode? projectMoves;
 
     private Node ProjectSettings() => Column(
         Button(L("sidebar.add_project"), async ct => await AddProject()),
         Button(L("sidebar.action_create"), async ct => await CreateProjectFolder()),
+        DataSettings(ProjectMoveRows),
         DataSettings(() => Projects.Where(p => p["quick_chat"]?.GetValue<bool>() != true).Select(ProjectCard))
     ).Gap(12);
 
@@ -111,6 +115,7 @@ public sealed partial class Workspace
         string name = project["name"]!.ToString();
         string root = project["root"]!.ToString();
         return Column(Text(name).FontSize(18), Text(root).Wrap(),
+            Button(L("project_icon.title"), async ct => await ChooseProjectIcon(id, root)),
             Row(Button(L("sidebar.change_project_root"), async ct =>
             {
                 var path = TextField(root).Header(L("sidebar.select_project"));
@@ -125,6 +130,53 @@ public sealed partial class Workspace
             ).Gap(8),
             Show(() => Entries(Hosting?["group"]?["machines"]).Any(m => (bool?)m["this_machine"] != true), () =>
                 Button(L("machines.move.menu_item"), async ct => await MoveProjectToMachine(id, name)))).Gap(4);
+    }
+
+    private async Task ChooseProjectIcon(string project, string root)
+    {
+        var listing = new Signal<JsonNode?>(null);
+        var selected = new Signal<string>("");
+        var directory = new Signal<string>(root);
+        int asked = 0;
+        async Task Browse(string path)
+        {
+            int generation = ++asked;
+            var result = await Query("browse_icon_images", new() { ["directory"] = path });
+            if (generation != asked || result?["content"] is not { } files) return;
+            listing.Value = files;
+            directory.Value = (string?)files["directory"] ?? path;
+            selected.Value = "";
+        }
+        _ = Browse(root);
+        var body = Column(TextField(() => directory.Value, v => { asked++; directory.Value = v; })
+            .Header(L("project_icon.folder")), Button(L("project_icon.go"), async ct => await Browse(directory.Value)),
+            ScrollView(Dynamic(() =>
+            {
+                var rows = new List<Node>();
+                if ((string?)listing.Value?["parent"] is { } parent)
+                    rows.Add(Button("..", async ct => await Browse(parent)).AccessibleName(L("project_icon.parent")));
+                foreach (var item in Entries(listing.Value?["entries"]))
+                {
+                    string path = (string)item["path"]!;
+                    string title = (string?)item["name"] ?? path;
+                    if ((bool?)item["is_dir"] == true) rows.Add(SubtleButton(title, async ct => await Browse(path)));
+                    else rows.Add(ToggleButton(title, () => selected.Value == path, v => selected.Value = v ? path : ""));
+                }
+                return Column(rows.ToArray()).Gap(4);
+            })).Height(220)).Gap(6);
+        var choice = await Dialog.Show(this, new ContentDialog
+        {
+            Title = L("project_icon.title"), Content = () => body,
+            PrimaryButtonText = L("project_icon.choose"), IsPrimaryButtonEnabled = () => selected.Value.Length > 0,
+            SecondaryButtonText = L("project_icon.default"), CloseButtonText = L("settings.cancel")
+        });
+        asked++;
+        if (choice == ContentDialogResult.Secondary) Command("set_project_icon", new() { ["project_id"] = project, ["png"] = null });
+        if (choice != ContentDialogResult.Primary) return;
+        var result = await Query("read_icon_image", new() { ["path"] = selected.Value });
+        if ((string?)result?["type"] != "file_bytes" || (string?)result["content"] is not { } image) return;
+        var png = new JsonArray(Convert.FromBase64String(image).Select(b => (JsonNode?)JsonValue.Create(b)).ToArray());
+        Command("set_project_icon", new() { ["project_id"] = project, ["png"] = png });
     }
 
     private async Task MoveProjectToMachine(string projectId, string name)
@@ -156,34 +208,71 @@ public sealed partial class Workspace
 
     private async Task LoadArchive()
     {
+        int request = ++archiveRequest;
         JsonNode? response = await Query("archived_sessions");
-        if (response?["type"]?.ToString() == "archived_sessions")
+        if (request == archiveRequest && (string?)response?["type"] == "archived_sessions")
             ArchivePage = response["content"];
     }
 
-    private Node ArchivedSettings() => Column(
-        Button(L("settings.archived"), async ct => await LoadArchive()),
-        Dynamic(() =>
+    private async Task DeleteArchived()
+    {
+        int access = threadAccessRevision;
+        await LoadArchive();
+        if (ViewOnly || access != threadAccessRevision || ArchivePage == null) return;
+        var archived = Entries(ArchivePage["sessions"]).ToArray();
+        var ids = archived.Select(m => m["id"]!.ToString()).ToHashSet();
+        if (ids.Count == 0) return;
+        var rows = Common.Sessions.Values.Concat(archived).ToArray();
+        var all = Descendants(rows, ids);
+        int others = all.Count - ids.Count;
+        var title = L(others > 0 ? "settings.archived_delete_all_tree_title" : "settings.archived_delete_all_title")
+            .Replace("%{count}", ids.Count.ToString()).Replace("%{unarchived}", others.ToString());
+        var description = L(others > 0 ? "settings.archived_delete_all_tree_description" : "settings.archived_delete_all_description")
+            .Replace("%{total}", all.Count.ToString());
+        if (!await Form(title, Text(description).Wrap(), "settings.delete_permanently") || access != threadAccessRevision) return;
+        // One deletion clears every descendant, including unarchived children.
+        var covered = new HashSet<string>();
+        var parents = rows.Where(m => m["parent_session_id"] != null).ToLookup(m => m["id"]!.ToString());
+        foreach (string id in ids)
         {
-            var items = Entries(ArchivePage?["sessions"]).ToList();
-            if (items.Count == 0) return Text(ArchivePage == null ? "" : L("settings.archived_empty"));
-            return Column(items.Select(s =>
+            var visited = new HashSet<string> { id };
+            string? ancestor = id;
+            while ((ancestor = parents[ancestor].FirstOrDefault()?["parent_session_id"]?.ToString()) != null && visited.Add(ancestor))
+                if (ids.Contains(ancestor)) { covered.Add(id); break; }
+        }
+        foreach (var id in ids.Except(covered))
+        {
+            if (ViewOnly || access != threadAccessRevision) return;
+            if (await SendCommand("delete_session", new() { ["session_id"] = id, ["remove_worktree"] = false }) == null) break;
+        }
+        await LoadArchive();
+    }
+
+    private Node ArchivedSettings() => Dynamic(() =>
+    {
+        var items = Entries(ArchivePage?["sessions"])
+            .OrderByDescending(s => (long?)s["archived_at"]).ThenBy(s => (string?)s["id"], StringComparer.Ordinal).ToArray();
+        var nodes = new List<Node> { Button(L("control.activity_refresh"), async ct => await LoadArchive()) };
+        if (items.Length == 0) nodes.Add(Text(L(ArchivePage == null ? "settings.archived_loading" : "settings.archived_empty")));
+        else
+        {
+            int start = Math.Min(ArchiveOffset, (items.Length - 1) / ThreadsPerPage * ThreadsPerPage);
+            int end = Math.Min(items.Length, start + ThreadsPerPage);
+            nodes.Add(Text(L("settings.archived_range").Replace("%{from}", (start + 1).ToString()).Replace("%{to}", end.ToString())
+                .Replace("%{count}", items.Length.ToString())));
+            nodes.Add(Row(Button(L("settings.archived_prev"), () => ArchiveOffset = start - ThreadsPerPage).Enabled(() => start > 0),
+                Button(L("settings.archived_next"), () => ArchiveOffset = end).Enabled(() => end < items.Length),
+                Button(L("settings.archived_delete_all"), async ct => await DeleteArchived())).Gap(6));
+            foreach (var meta in items[start..end])
             {
-                string id = s["id"]!.ToString();
-                string title = s["title"]!.ToString();
-                return Row(Text(title).Wrap().Grow(), Button(L("settings.unarchive"), async ct =>
+                string id = meta["id"]!.ToString();
+                nodes.Add(Row(Text(meta["title"]!.ToString()).Wrap().Grow(), Button(L("settings.unarchive"), async ct =>
                 {
-                    await SendCommand("unarchive_session", new() { ["session_id"] = id });
+                    await SendCommand("unarchive_session", SessionFields(id));
                     await LoadArchive();
-                }), Button(L("settings.delete_permanently"), async ct =>
-                {
-                    await ConfirmSetting(L("settings.delete_permanently"), title, "settings.delete_permanently", () =>
-                    {
-                        Command("delete_session", new() { ["session_id"] = id, ["remove_worktree"] = false });
-                        ArchivePage = null;
-                    });
-                })).Gap(8);
-            }).ToArray()).Gap(6);
-        })
-    ).Gap(12);
+                }), Button(L("settings.delete_permanently"), async ct => await DeleteThread(meta))).Gap(8));
+            }
+        }
+        return Column(nodes.ToArray()).Gap(8);
+    });
 }

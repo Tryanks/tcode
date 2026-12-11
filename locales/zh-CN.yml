@@ -1780,6 +1780,7 @@ device:
   failure:
     unsupported: "此设备无法这样做"
     no_camera: "此设备没有可用的相机"
+    local_network_denied: "请在系统设置中允许访问本地网络，以配对此网络上的设备。"
     camera_denied: "相机权限被拒绝，请改用粘贴邀请"
     busy: "另一个扫描或选择仍在进行"
     cannot_open: "无法显示扫描或选择界面"

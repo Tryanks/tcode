@@ -5,7 +5,7 @@ using static Fuju.UI;
 
 namespace Tcode;
 
-public sealed partial class Workspace(string hostId, Action showMachines) : Component
+public sealed partial class Workspace(string hostId, Action showMachines, Func<bool>? hostVisible = null, Func<bool>? groupSidebar = null) : Component
 {
     private readonly Replica replica = new();
     private Locale locale = new();
@@ -23,10 +23,11 @@ public sealed partial class Workspace(string hostId, Action showMachines) : Comp
     [State] public partial int IndexRevision { get; set; }
     [State] public partial int LanguageRevision { get; set; }
     private string HostId => hostId;
+    private bool HostIsVisible => hostVisible?.Invoke() ?? true;
     private bool IsLocalHost => hostId.Length == 0 && !OperatingSystem.IsBrowser() && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
     [State] private partial string SessionId { get; set; } = "";
     private Replica Common => paneOwner?.replica ?? replica;
-    private JsonNode? SessionMeta => Common.Sessions.GetValueOrDefault(SessionId);
+    private JsonNode? SessionMeta => ThreadMeta(SessionId);
     private JsonNode? SessionStatus => replica.Status;
     private JsonNode? Scope => Common.Scope;
     private JsonNode? Hosting => Common.Hosting;
@@ -38,14 +39,32 @@ public sealed partial class Workspace(string hostId, Action showMachines) : Comp
     private IReadOnlyList<JsonNode> Records => replica.Records;
     private long HistoryFrom => replica.HistoryFrom;
     private string L(string key) => locale.Get(key);
+    internal JsonNode? MachineGroup { get { _ = Revision; return Hosting?["group"]; } }
+    internal Node GroupSection(string name, Action activate, bool initiallyExpanded, Action<bool> saveExpanded)
+    {
+        var expanded = new Signal<bool>(initiallyExpanded);
+        return Column(Row(SubtleButton(name, () => { expanded.Value = !expanded.Value; saveExpanded(expanded.Value); }).Grow(),
+            SubtleButton("+", () => { activate(); _ = NewThread(); }).AccessibleName(L("sidebar.create_thread"))
+                .Visible(() => { _ = Revision; return Online && !ViewOnly; })),
+            Show(() => !Online, () => Text(() => Error).Wrap()),
+            Show(() => expanded.Value, () => Column(For(SidebarEntries, row => row.Key, row => SidebarItem(row, activate))))).Gap(4).AlignItems(Align.Stretch);
+    }
     private void Refresh() => Revision++;
-    private void OpenConversation() => Page = SessionId.Length > 0 ? "chat" : "threads";
+    private void OpenConversation()
+    {
+        if (paneOwner == null && ActivePane.Thread.SessionId.Length > 0) ShowPanePage("chat");
+        else Page = SessionId.Length > 0 ? "chat" : "threads";
+    }
 
     protected override Node Build()
     {
         window = AppWindow.Current;
+        focus = WindowHost.Current?.GetOrCreateExtension(FocusSlot, host => new WindowFocus(host.IsFocused));
+        Effect.Start(AcknowledgeVisibleThread);
         if (paneOwner != null) return BuildChildPane();
+        BindSidebarPreferences();
         Unmounted.Register(() => { if (connection != null) _ = connection.DisposeAsync(); });
+        ObserveDevicePreferences();
         _ = Connect();
         return WithShortcuts(Column(
             Show(() => Error.Length > 0, () => Row(Text(() => Error).Wrap().Grow(),
@@ -55,7 +74,7 @@ public sealed partial class Workspace(string hostId, Action showMachines) : Comp
             {
                 _ = LanguageRevision;
                 return Row(
-                    Show(() => window.Size.Width >= 900 || Page == "threads", () =>
+                    Show(() => groupSidebar?.Invoke() != true && (window.Size.Width >= 900 ? !SidebarCollapsed : Page == "threads"), () =>
                         Sidebar().Width(() => window.Size.Width >= 900 ? 265 : window.Size.Width)),
                     Show(() => window.Size.Width >= 900 || Page != "threads", () =>
                         HostPanes().Grow())
@@ -69,11 +88,17 @@ public sealed partial class Workspace(string hostId, Action showMachines) : Comp
         var type = (string?)envelope["event"]?["type"];
         var topic = (string?)envelope["topic"]?["type"];
         var data = envelope["event"]?["content"];
-        if (Scope?["type"]?.ToString() == "space" && topic is "settings" or "providers" or "hosting" or "index") return;
+        if ((string?)Scope?["type"] == "space" && topic is "settings" or "providers" or "hosting" or "index" or "runtime_events") return;
         if (topic == "space_index" && (string?)envelope["topic"]?["content"]?["space_id"] != (string?)Scope?["content"]?["space_id"]) return;
         if (type == "scope_snapshot" && replica.Scope != null &&
             (!JsonNode.DeepEquals(replica.Scope, data?["scope"]) || replica.ViewOnly != ((bool?)data?["view_only"] ?? false)))
+        {
+            readThrough.Clear();
+            localProjectFolds.Clear();
+            MessageHits = null;
+            ProjectFilter = Search = Error = "";
             ResetPaneLayout();
+        }
         if (topic == "terminal" || envelope["topic"]?["content"]?["session_id"] != null)
         {
             DeliverPaneEvents(envelope, threadEvent: true);
@@ -81,6 +106,8 @@ public sealed partial class Workspace(string hostId, Action showMachines) : Comp
         }
         var oldSession = SessionId;
         if (!replica.Accept(envelope)) return;
+        ObserveThreadManagement(type, data);
+        ObserveApprovalNotifications(type);
         SessionId = replica.SessionId;
         if (oldSession != SessionId) ResetTools();
         switch (type)
@@ -97,20 +124,11 @@ public sealed partial class Workspace(string hostId, Action showMachines) : Comp
                 break;
             case "settings_snapshot":
             case "settings_replaced":
-                string? newLanguage = (string?)Settings?["language"];
-                if (newLanguage != language)
-                {
-                    language = newLanguage;
-                    locale = new Locale(language);
-                    LanguageRevision++;
-                }
-                if (IsLocalHost || OperatingSystem.IsBrowser())
-                    AppTheme.Mode = (string?)Settings?["theme_mode"] switch
-                    {
-                        "dark" => ThemeMode.Dark, "light" => ThemeMode.Light, _ => ThemeMode.System
-                    };
+                ProjectSectionsRevision++;
+                AdoptDevicePreferences();
                 break;
             case "index_snapshot":
+                RestoreDeviceNavigation();
                 if (openLatest)
                 {
                     openLatest = false;

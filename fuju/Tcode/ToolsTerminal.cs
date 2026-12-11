@@ -178,7 +178,11 @@ public sealed partial class Workspace
             Button(L("terminal.add_context"), () => CaptureTerminal(id, output, screen)),
             Button(L("terminal.split_horizontal"), () => SplitTerminal(id, "horizontal")),
             Button(L("terminal.split_vertical"), () => SplitTerminal(id, "vertical")),
-            Button(L("terminal.restart"), () => Command("restart_terminal", ToolSession(SessionId))),
+            Button(L("terminal.restart"), () =>
+            {
+                Command("activate_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id });
+                Command("restart_terminal", ToolSession(SessionId));
+            }),
             Button(L("terminal.close_tab"), () => Command("close_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id }))).Gap(4).Enabled(!ViewOnly);
         return Column(
             Dynamic(() => Button(L(SelectingTerminalText ? "terminal.content" : "terminal.select_all"), () =>

@@ -1,3 +1,7 @@
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "ios")]
+mod ios;
 use std::{
     collections::HashMap,
     ffi::{CStr, CString, c_char},
@@ -79,7 +83,17 @@ fn attach(host: NativeClientHost, id: &str) -> Reply {
                 }
                 _ => None,
             };
+            let path = state.transfer_path();
             state_link.set_connection_state(state);
+            if writer
+                .send(Ok(
+                    json!({"type":"connection_path","content":{"path":path}}),
+                ))
+                .await
+                .is_err()
+            {
+                break;
+            }
             if let Some(error) = terminal_error {
                 let _ = writer.send(Err(error)).await;
                 state_link.close();
@@ -91,12 +105,15 @@ fn attach(host: NativeClientHost, id: &str) -> Reply {
     let link = attachment.link.clone();
     let writer = attachment.send.clone();
     runtime().spawn(async move {
-        while let Ok(event) = events.recv().await {
-            if link.subscription_reply_is_current(&event)
-                && writer
-                    .send(Ok(json!(HostMessage::Event(event))))
-                    .await
-                    .is_err()
+        while let Ok(mut event) = events.recv().await {
+            if !link.subscription_reply_is_current(&event) {
+                continue;
+            }
+            event.request_id = None;
+            if writer
+                .send(Ok(json!(HostMessage::Event(event))))
+                .await
+                .is_err()
             {
                 break;
             }
@@ -211,8 +228,17 @@ fn exchange(attachment: &Arc<Attachment>, line: &str) -> Reply {
 
 fn call(op: &str, dir: &str, device: &str, platform: &str, handle: u64, argument: &str) -> Reply {
     match op {
+        "diagram" => {
+            let args: Value = serde_json::from_str(argument).map_err(|e| e.to_string())?;
+            let source = args["source"].as_str().ok_or("Missing diagram source.")?;
+            tcode_client::diagram::render(source, args["dark"].as_bool().unwrap_or(false))
+        }
         "list" | "pair" | "connect" | "forget" => {
             let host = NativeClientHost::new(PathBuf::from(dir), device).with_platform(platform);
+            #[cfg(target_os = "ios")]
+            let host = host.with_system_browser(ios::browser());
+            #[cfg(target_os = "android")]
+            let host = host.with_multicast_lock(android::multicast);
             match op {
                 "forget" => {
                     host.remove_host(argument).map_err(|e| e.to_string())?;
@@ -226,13 +252,28 @@ fn call(op: &str, dir: &str, device: &str, platform: &str, handle: u64, argument
                     Ok(Value::Array(
                         hosts
                             .iter()
-                            .map(|h| json!({"host_id": h.host_id, "name": h.title()}))
+                            .map(|host| {
+                                json!({
+                                    "host_id":host.host_id, "name":host.name, "label":host.label,
+                                    "space_id":host.space_id, "space_name":host.space_name,
+                                    "group_id":host.group_id, "group_name":host.group_name
+                                })
+                            })
                             .collect(),
                     ))
                 }
                 "pair" => {
-                    let invite = parse_pair_url(argument).ok_or("Invalid invitation.")?;
-                    let paired = futures_lite::future::block_on(host.pair(invite, None))
+                    let args: Value = serde_json::from_str(argument).map_err(|e| e.to_string())?;
+                    let invite = args["invite"]
+                        .as_str()
+                        .and_then(parse_pair_url)
+                        .ok_or("Invalid invitation.")?;
+                    let address = args["address"]
+                        .as_str()
+                        .map(str::parse::<std::net::IpAddr>)
+                        .transpose()
+                        .map_err(|e| e.to_string())?;
+                    let paired = futures_lite::future::block_on(host.pair(invite, address))
                         .map_err(|e| e.to_string())?;
                     host.remember_host(paired.clone())
                         .map_err(|e| e.to_string())?;

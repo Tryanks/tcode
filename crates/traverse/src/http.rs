@@ -177,6 +177,7 @@ pub(crate) fn content_type(path: &str) -> &'static str {
         Some("png") => "image/png",
         Some("wasm") => "application/wasm",
         Some("otf") => "font/otf",
+        Some("ttf") => "font/ttf",
         _ => "application/octet-stream",
     }
 }

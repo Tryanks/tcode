@@ -4,9 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+diagrams = ["dep:mermaid-rs-renderer"]
 voice = ["dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-av-foundation", "dep:objc2-speech", "dep:windows", "dep:cpal"]
 
 [dependencies]
+mermaid-rs-renderer = { version = "0.3.1", optional = true, default-features = false }
 tcode-protocol = { path = "../protocol", default-features = false }
 tcode-core = { path = "../core", default-features = false }
 async-channel = "2"

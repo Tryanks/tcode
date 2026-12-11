@@ -68,11 +68,13 @@ jobs:
               tar -xf "$pkg"/*.tar.gz -C "$RUNNER_TEMP/tcode-install"
               bin="$RUNNER_TEMP/tcode-install/bin"
               test -x "$bin/Tcode"
+              test -s "$RUNNER_TEMP/tcode-install/share/licenses/tcode/Fuju/THIRD-PARTY-NOTICES"
               "$bin/tcode-fuju-host" --help
               ;;
             osx-arm64)
               ditto -x -k "$pkg"/*.zip "$RUNNER_TEMP/tcode-install"
               app="$RUNNER_TEMP/tcode-install/Tcode.app"
+              test -s "$app/Contents/Resources/licenses/Fuju/THIRD-PARTY-NOTICES"
               plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
               plutil -extract NSSpeechRecognitionUsageDescription raw "$app/Contents/Info.plist"
               codesign --verify --deep --strict "$app"
@@ -82,6 +84,7 @@ jobs:
               unzip -q "$pkg"/*.zip -d "$RUNNER_TEMP/tcode-install"
               test -f "$RUNNER_TEMP/tcode-install/Tcode.exe"
               test -f "$RUNNER_TEMP/tcode-install/WebView2Loader.dll"
+              test -s "$RUNNER_TEMP/tcode-install/licenses/Fuju/THIRD-PARTY-NOTICES"
               "$RUNNER_TEMP/tcode-install/tcode-fuju-host.exe" --help
               ;;
           esac
@@ -101,7 +104,8 @@ jobs:
       - *dotnet
       - *linux-tools
       - run: dotnet workload install wasm-tools
-      - run: dotnet publish Web/Web.csproj -c Release -o ../target/fuju-web
+      - run: ../crates/web/build.sh
+      - run: test -s ../target/fuju-web/wwwroot/licenses/Fuju/THIRD-PARTY-NOTICES
       - name: Build headless host with the published site
         run: cargo build --locked -p tcode-headless --features web
 
@@ -132,6 +136,7 @@ jobs:
           dotnet publish Mobile/Mobile.csproj -f net11.0-android -r android-arm64 -c Release -p:AndroidPackageFormat=apk
           apk=(Mobile/bin/Release/net11.0-android/android-arm64/publish/*-Signed.apk)
           unzip -Z1 "${apk[0]}" | grep -Fx 'lib/arm64-v8a/libtcode_fuju_mobile.so'
+          unzip -p "${apk[0]}" assets/licenses/Fuju/NOTICE | grep -F Fuju
       - uses: actions/upload-artifact@v7
         with:
           name: tcode-fuju-android-arm64
@@ -153,6 +158,7 @@ jobs:
           dotnet build Mobile/Mobile.csproj -f net11.0-ios -r ios-arm64 -c Release -p:_IsPublishing=true -p:EnableCodeSigning=false
           mkdir "$RUNNER_TEMP/Payload"
           ditto Mobile/bin/Release/net11.0-ios/ios-arm64/Tcode.app "$RUNNER_TEMP/Payload/Tcode.app"
+          test -s "$RUNNER_TEMP/Payload/Tcode.app/licenses/Fuju/THIRD-PARTY-NOTICES"
           cd "$RUNNER_TEMP"
           zip -qry "$GITHUB_WORKSPACE/tcode-fuju-ios-arm64-unsigned.ipa" Payload
       - uses: actions/upload-artifact@v7

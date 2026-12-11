@@ -9,7 +9,7 @@ internal sealed partial class Connection
 #if IOS
     private const string Bridge = "__Internal";
     private const string Platform = "iOS";
-    private static string DataDirectory => Path.Combine(
+    private static string DataDirectory => System.IO.Path.Combine(
         Foundation.NSFileManager.DefaultManager.GetUrls(Foundation.NSSearchPathDirectory.ApplicationSupportDirectory,
             Foundation.NSSearchPathDomain.User)[0].Path!, "tcode");
     private static string DeviceName => UIKit.UIDevice.CurrentDevice.Name;
@@ -19,6 +19,8 @@ internal sealed partial class Connection
     private static string DataDirectory => Android.App.Application.Context.FilesDir!.AbsolutePath;
     private static string DeviceName => Android.OS.Build.Model ?? Platform;
 #endif
+
+    internal static string DeviceDataDirectory => DataDirectory;
 
     private ulong attachment;
 
@@ -31,6 +33,9 @@ internal sealed partial class Connection
 
     private static JsonNode? Call(string operation, ulong handle = 0, string? argument = null)
     {
+        #if ANDROID
+        if (operation is "pair" or "connect") MobileDiscovery.Install();
+#endif
         var setup = operation is "connect" or "list" or "pair" or "forget";
         var value = MobileCall(operation, setup ? DataDirectory : null, setup ? DeviceName : null,
             setup ? Platform : null, handle, argument);
@@ -48,12 +53,30 @@ internal sealed partial class Connection
 
     private async Task OpenAsync(string? hostId, CancellationToken cancel)
     {
-        attachment = await Task.Run(() => (ulong)(Call("connect", argument: hostId)
-            ?? throw new IOException("Missing connection handle.")), cancel);
+#if ANDROID
+        await MobileDiscovery.RequestLocalNetwork().WaitAsync(cancel);
+#endif
+        try
+        {
+            attachment = await Task.Run(() => (ulong)(Call("connect", argument: hostId)
+                ?? throw new IOException("Missing connection handle.")), cancel);
+        }
+        catch (IOException error) when (error.Message == "No paired machine selected.")
+        {
+            CanRetry = false;
+            throw;
+        }
     }
 
     private async Task<string?> ReadAsync(CancellationToken cancel)
-        => await Task.Run(() => Call("read", attachment)?.ToJsonString(), cancel);
+        {
+        try { return await Task.Run(() => Call("read", attachment)?.ToJsonString(), cancel); }
+        catch (IOException error) when (error.Message is "AuthenticationRejected" or "ProtocolMismatch" or "AccessClosed")
+        {
+            CanRetry = false;
+            throw;
+        }
+    }
 
     private async Task WriteAsync(string line, CancellationToken cancel)
         => await Task.Run(() => Call("write", attachment, line), cancel);
@@ -64,8 +87,16 @@ internal sealed partial class Connection
         return Task.CompletedTask;
     }
 
-    internal static Task<string> PairAsync(string invitation)
-        => Task.Run(() => (string?)Call("pair", argument: invitation) ?? throw new IOException("Missing machine ID."));
+    internal static async Task<string> PairAsync(string invitation, string? address = null)
+    {
+#if ANDROID
+        var authorized = await MobileDiscovery.RequestLocalNetwork();
+        if (!authorized && (address != null || invitation.Contains("traverse=off", StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("local_network_denied");
+#endif
+        return await Task.Run(() => (string?)Call("pair", argument: new JsonObject
+            { ["invite"] = invitation, ["address"] = address }.ToJsonString()) ?? throw new IOException("Missing machine ID."));
+    }
 
     internal static Task<JsonArray> ListHostsAsync()
         => Task.Run(() => Call("list")!.AsArray());

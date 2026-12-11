@@ -17,12 +17,17 @@ public sealed partial class Workspace
     private readonly List<JsonNode> prFiles = [];
     private string? prFilesCursor;
     private long prGeneration;
+    private Task<JsonNode?>? prActionPending;
+    private string prBase = "", prHead = "";
+    private readonly HashSet<string> prViewed = new(StringComparer.Ordinal);
 
     private void ClearPullRequests()
     {
         prGeneration++;
         selectedPrKey = prConversation = prActionState = null;
         prFiles.Clear();
+        prViewed.Clear();
+        prBase = prHead = "";
         prFilesCursor = null;
         PullRequestComment = PullRequestReference = PullRequestFile = "";
         PullRequestVersion++;
@@ -41,6 +46,12 @@ public sealed partial class Workspace
                 .Where(link => ToolString(link, "source") != "dismissed").ToList();
             if (links.Count == 0)
                 list.Add(Text(L("pull_requests.empty_title")));
+            if (!ViewOnly && links.Any(link => link["watch"] != null))
+            {
+                bool paused = ToolBool(SessionMeta, "pull_request_watches_paused");
+                list.Add(Button(L(paused ? "pull_requests.resume_monitoring" : "pull_requests.pause_monitoring"),
+                    () => Command("set_pull_request_watches_paused", new() { ["session_id"] = SessionId, ["paused"] = !paused })));
+            }
             foreach (var link in links)
             {
                 if (link["key"] is not JsonNode key)
@@ -88,16 +99,16 @@ public sealed partial class Workspace
                 foreach (var file in prFiles)
                 {
                     var path = ToolString(file, "path");
-                    details.Add(Button($"{path}   +{file["additions"]} −{file["deletions"]}",
-                        () => PullRequestFile = PullRequestFile == path ? "" : path));
-                    details.Add(Show(() => PullRequestFile == path, () =>
-                        Text(ToolString(file["patch"], "type") switch
-                        {
-                            "hunks" => ToolString(file["patch"], "content"),
-                            "binary" => L("diff.binary"),
-                            "oversized" => L("diff.truncated"),
-                            _ => L("diff.no_text"),
-                        }).Font(CodeFont).Selectable().Wrap()));
+                    var row = Wrap(Button($"{path}   +{file["additions"]} −{file["deletions"]}",
+                        () => PullRequestFile = PullRequestFile == path ? "" : path)).Gap(4);
+                    if (!ViewOnly)
+                    {
+                        bool viewed = prViewed.Contains(path);
+                        row.Add(Button(L(viewed ? "pull_requests.files.mark_unviewed" : "pull_requests.files.mark_viewed"),
+                            () => SetPrViewed(key, path, !viewed)));
+                    }
+                    details.Add(row);
+                    details.Add(Show(() => PullRequestFile == path, () => PrFileView(key, file)));
                 }
             }
             if (prFilesCursor is not null)
@@ -136,6 +147,8 @@ public sealed partial class Workspace
             PullRequestComment = "";
         selectedPrKey = key;
         prFiles.Clear();
+        prViewed.Clear();
+        prBase = prHead = "";
         prFilesCursor = null;
         prConversation = prActionState = null;
         PullRequestFile = "";
@@ -146,9 +159,13 @@ public sealed partial class Workspace
             return;
         var conversation = PrRead(key, "conversation");
         var state = PrRead(key, "action_state");
-        await Task.WhenAll(conversation, state, NextPrFiles(key, generation));
+        var viewed = PrRead(key, "viewed_files");
+        await Task.WhenAll(conversation, state, viewed, NextPrFiles(key, generation));
         if (generation != prGeneration)
             return;
+        foreach (var pair in ToolItems((await viewed)?["files"]).OfType<JsonArray>())
+            if (pair.Count == 2 && pair[1]?.ToString() == "viewed")
+                prViewed.Add(pair[0]!.ToString());
         prConversation = await conversation;
         prActionState = await state;
         PullRequestVersion++;
@@ -159,6 +176,8 @@ public sealed partial class Workspace
         var result = await PrRead(key, "files", new() { ["cursor"] = prFilesCursor });
         if (generation != prGeneration || result is null)
             return;
+        prBase = ToolString(result, "base");
+        prHead = ToolString(result, "head");
         prFiles.AddRange(ToolItems(result["files"]));
         prFilesCursor = (string?)result["next_cursor"];
         PullRequestVersion++;
@@ -166,17 +185,20 @@ public sealed partial class Workspace
 
     private async Task ApplyPrAction(JsonNode key, string type, JsonObject? content = null)
     {
+        if (ViewOnly || prActionPending is { IsCompleted: false } || !JsonNode.DeepEquals(key, selectedPrKey))
+            return;
         var generation = prGeneration;
         var data = PrTarget(key);
         var action = new JsonObject { ["type"] = type };
         if (content is not null)
             action["content"] = content;
         data["action"] = action;
-        var response = await SendCommand("run_pull_request_action", data);
+        prActionPending = SendCommand("run_pull_request_action", data);
+        var response = await prActionPending;
         if (response is null || generation != prGeneration)
             return;
         var result = response["content"];
-        if (ToolString(result, "type") is "rejected" or "partial" or "failed" or "uncertain")
+        if (ToolString(result, "type") is "rejected" or "partial" or "failed" or "uncertain" or "merge_unconfirmed" or "rebase_stopped")
         {
             Error = result!.ToJsonString();
             return;
@@ -191,12 +213,26 @@ public sealed partial class Workspace
         var column = Column().Gap(8);
         foreach (var item in new[] { discussion["description"] }.Concat(ToolItems(discussion["comments"])))
             if (item is not null)
-                column.Add(PrComment(item));
+                column.Add(PrComment(key, item, ReferenceEquals(item, discussion["description"])));
         foreach (var thread in ToolItems(discussion["threads"]))
         {
             var replies = Column(Text(ToolString(thread, "path")).Font(CodeFont)).Gap(4);
             foreach (var item in ToolItems(thread["comments"]))
-                replies.Add(PrComment(item));
+                replies.Add(PrComment(key, item));
+            if (thread["replies_after"] is JsonNode cursor)
+                replies.Add(Button(L("pull_requests.conversation.more_replies_unknown"), async () =>
+                {
+                    var generation = prGeneration;
+                    var page = await PrRead(key, "thread_replies", new() { ["thread_id"] = ToolString(thread, "id"), ["after"] = cursor.ToString() });
+                    if (generation != prGeneration || page == null || ToolString(thread,"replies_after") != cursor.ToString()) return;
+                    if (thread["comments"] is JsonArray comments)
+                        foreach (var item in ToolItems(page["comments"])) comments.Add(item.DeepClone());
+                    thread["replies_after"] = page["after"]?.DeepClone();
+                    PullRequestVersion++;
+                }));
+            if (!ViewOnly && ToolBool(thread, "viewer_can_reply"))
+                replies.Add(Button(L("pull_requests.compose.reply"), () => PrEditText(key, "pull_requests.compose.reply", "", text =>
+                    ApplyPrAction(key, "reply_to_thread", new() { ["thread_id"] = ToolString(thread, "id"), ["body"] = text }))));
             if (!ViewOnly && ToolBool(thread, "viewer_can_resolve"))
             {
                 bool resolved = ToolBool(thread, "resolved");
@@ -218,24 +254,16 @@ public sealed partial class Workspace
         return column;
     }
 
-    private static Node PrComment(JsonNode item) =>
-        Column(Text(ToolString(item["author"], "login")).FontWeight(600),
-            Text(ToolString(item, "body")).Wrap().Selectable()).Gap(2);
-
     private Node PrActions(JsonNode key, JsonNode state, JsonNode? permissions)
     {
-        var actions = Wrap().Gap(4);
-        if (ViewOnly)
-            return actions;
-        string head = ToolString(state, "head");
-        if (head.Length == 0)
-            return actions;
-        foreach (var verdict in ToolItems(permissions?["verdicts"]))
-        {
-            var value = verdict.ToString();
-            actions.Add(Button(L($"pull_requests.review.verdict_{value}"), () => ApplyPrAction(key, "submit_review",
-                new() { ["head"] = head, ["verdict"] = value })));
-        }
-        return actions;
+        var link = ToolItems(SessionMeta?["pull_requests"]).FirstOrDefault(x => JsonNode.DeepEquals(x["key"], key));
+        var form = Column().Gap(6);
+        if (link?["snapshot"] is JsonNode snapshot)
+            form.Add(PrLifecycle(key, link, snapshot, state));
+        if (prConversation != null)
+            form.Add(PrMetadata(key, prConversation));
+        if (!ViewOnly && ToolString(state, "head").Length > 0)
+            form.Add(PrReview(key, state, permissions));
+        return form;
     }
 }

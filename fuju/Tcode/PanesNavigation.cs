@@ -11,7 +11,7 @@ public sealed partial class Workspace
         for (int i = slot.Cursor + delta; i >= 0 && i < slot.History.Count; i += delta)
         {
             string id = slot.History[i];
-            if (!Common.Sessions.ContainsKey(id)) continue;
+            if (ThreadMeta(id) == null) continue;
             slot.Cursor = i;
             SelectPaneSession(id, slot);
             return;
@@ -106,7 +106,7 @@ public sealed partial class Workspace
 
     private void PaneShortcut(KeyEventArgs e)
     {
-        if (e.Handled || Page is "settings" or "palette") return;
+        if (e.Handled || Page is "settings" or "palette" or "family" or "settled") return;
         var mod = KeyModifiers.Primary;
         var chords = mod | KeyModifiers.Alt;
         if (e.Matches(new KeyChord('d', mod))) SplitActivePane(false);

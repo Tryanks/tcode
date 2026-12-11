@@ -40,6 +40,20 @@ fn run(args: &[String]) -> io::Result<()> {
     if args.is_empty() {
         return local();
     }
+    if args == ["--cu-smoke"] {
+        let mut output = io::stdout().lock();
+        output.write_all(computer_use_mcp::smoke().as_bytes())?;
+        return output.flush();
+    }
+    if let [flag, theme] = args
+        && flag == "--render-mermaid"
+    {
+        let mut source = String::new();
+        io::stdin().read_to_string(&mut source)?;
+        let diagram =
+            tcode_client::diagram::render(&source, theme == "dark").map_err(io::Error::other)?;
+        return serde_json::to_writer(io::stdout().lock(), &diagram).map_err(io::Error::other);
+    }
     let client = NativeClientHost::new(data_dir()?, default_device_name());
     match args {
         [flag, locale] if flag == "--dictate" => speech::dictate(locale),
@@ -66,31 +80,32 @@ fn run(args: &[String]) -> io::Result<()> {
                 print_json(&response)?;
             }
         }
-        [flag, invite] if flag == "--pair" => {
-            if SessionStore::open_host(None)?
-                .pending_relocation()?
-                .is_some()
-            {
-                return Err(io::Error::other(
-                    "Open Tcode once to migrate the existing profile before pairing.",
-                ));
-            }
-            let invite = parse_pair_url(invite)
-                .ok_or_else(|| io::Error::other("Invalid Tcode invitation"))?;
-            let host = smol::block_on(client.pair(invite, None)).map_err(io::Error::other)?;
-            let result = json!({"host_id":host.host_id, "name":host.name});
-            client
-                .remember_host(host)
-                .map_err(|e| io::Error::other(e.to_string()))?;
-            print_json(&result)
+        [flag] if flag == "--pair" => pair_from_stdin(&client, None),
+        [flag, address_flag, address] if flag == "--pair" && address_flag == "--address" => {
+            pair_from_stdin(&client, Some(address.parse().map_err(io::Error::other)?))
+        }
+        [flag, invite, address @ ..] if flag == "--pair" && address.len() <= 1 => {
+            let address = address
+                .first()
+                .map(|text| text.parse::<std::net::IpAddr>())
+                .transpose()
+                .map_err(io::Error::other)?;
+            pair(&client, invite, address)
         }
         [flag] if flag == "--list-hosts" => {
             let hosts = client
                 .load_hosts()
                 .map_err(|e| io::Error::other(e.to_string()))?;
-            let summaries: Vec<_> = hosts.into_iter().map(|host|
-                json!({"host_id":host.host_id, "name":host.name, "space_id":host.space_id})
-            ).collect();
+            let summaries: Vec<_> = hosts
+                .into_iter()
+                .map(|host| {
+                    json!({
+                        "host_id":host.host_id, "name":host.name, "label":host.label,
+                        "space_id":host.space_id, "space_name":host.space_name,
+                        "group_id":host.group_id, "group_name":host.group_name
+                    })
+                })
+                .collect();
             print_json(&summaries)
         }
         [flag, id] if flag == "--connect" => {
@@ -107,12 +122,47 @@ fn run(args: &[String]) -> io::Result<()> {
             .map_err(|e| io::Error::other(e.to_string())),
         [flag] if flag == "--help" || flag == "-h" => {
             eprintln!(
-                "tcode-fuju-host [--connect HOST_ID | --pair INVITATION | --list-hosts | --forget HOST_ID | --outbox HOST_ID | --dictate LANGUAGE]"
+                "tcode-fuju-host [--connect HOST_ID | --pair [--address IP] | --pair INVITATION [IP] | --list-hosts | --forget HOST_ID | --outbox HOST_ID | --dictate LANGUAGE | --render-mermaid LIGHT_OR_DARK]\nWith --pair [--address IP], supply the invitation on stdin."
             );
             Ok(())
         }
         _ => Err(io::Error::other("Unrecognized arguments. See --help.")),
     }
+}
+
+fn pair_from_stdin(client: &NativeClientHost, address: Option<std::net::IpAddr>) -> io::Result<()> {
+    let mut invite = String::new();
+    io::stdin()
+        .lock()
+        .take(tcode_client::pairing::MAX_LINK_LEN as u64 + 2)
+        .read_line(&mut invite)?;
+    if invite.trim_end_matches(['\r', '\n']).len() > tcode_client::pairing::MAX_LINK_LEN {
+        return Err(io::Error::other("Invalid Tcode invitation"));
+    }
+    pair(client, &invite, address)
+}
+
+fn pair(
+    client: &NativeClientHost,
+    invite: &str,
+    address: Option<std::net::IpAddr>,
+) -> io::Result<()> {
+    if SessionStore::open_host(None)?
+        .pending_relocation()?
+        .is_some()
+    {
+        return Err(io::Error::other(
+            "Open Tcode once to migrate the existing profile before pairing.",
+        ));
+    }
+    let invite = parse_pair_url(invite.trim())
+        .ok_or_else(|| io::Error::other("Invalid Tcode invitation"))?;
+    let host = smol::block_on(client.pair(invite, address)).map_err(io::Error::other)?;
+    let result = json!({"host_id":host.host_id, "name":host.name});
+    client
+        .remember_host(host)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    print_json(&result)
 }
 
 fn print_json(value: &impl serde::Serialize) -> io::Result<()> {

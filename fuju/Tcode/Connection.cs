@@ -14,6 +14,8 @@ internal sealed partial class Connection : IAsyncDisposable
     private long nextRequest;
     private string machine = "local";
     private int disposed;
+    private string? transportPath;
+    internal string? Path => Volatile.Read(ref transportPath);
     internal bool Closed => lifetime.IsCancellationRequested;
     internal bool CanRetry { get; private set; } = true;
 
@@ -33,6 +35,8 @@ internal sealed partial class Connection : IAsyncDisposable
             ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
             if (pump != null) throw new InvalidOperationException("Connection already started.");
             machine = string.IsNullOrEmpty(hostId) ? "local" : hostId;
+            transportPath = OperatingSystem.IsBrowser() ? "browser" :
+                hostId == null && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() ? "local" : null;
             await OpenAsync(hostId, lifetime.Token).ConfigureAwait(false);
             lifetime.Token.ThrowIfCancellationRequested();
             pump = ReadLoopAsync(onEvent, onError);
@@ -145,6 +149,11 @@ internal sealed partial class Connection : IAsyncDisposable
                 if (content == null) throw new InvalidDataException("Missing host message content.");
                 var kind = (string?)message?["type"];
 #if !TCODE_BROWSER
+                if (kind == "connection_path")
+                {
+                    Volatile.Write(ref transportPath, (string?)content["path"]);
+                    continue;
+                }
                 if (kind == "original")
                 {
                     await HandleOriginalAsync(content);
@@ -179,6 +188,7 @@ internal sealed partial class Connection : IAsyncDisposable
         }
         finally
         {
+            Volatile.Write(ref transportPath, null);
             await lifetime.CancelAsync();
         }
     }

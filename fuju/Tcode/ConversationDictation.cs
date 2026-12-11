@@ -31,11 +31,16 @@ public sealed partial class Workspace
         protected override Node Build()
         {
             Unmounted.Register(Cancel);
-            return Dynamic(() => Button(owner.L(status.Value switch
+            return Dynamic(() =>
+            {
+                string label = owner.L(status.Value switch
                 {
                     "preparing" => "composer.voice_preparing", "ready" => "composer.voice_stop",
                     "finishing" => "composer.voice_stop_waiting", _ => "composer.voice_start"
-                }), Toggle).TestId("conversation-dictation"));
+                });
+                return Fuju.Fluent.FluentUI.SubtleButton(status.Value == "" ? "◉" : "■", Toggle)
+                    .AccessibleName(label).ToolTip(label).Width(32).TestId("conversation-dictation");
+            });
         }
 
         private void Toggle()

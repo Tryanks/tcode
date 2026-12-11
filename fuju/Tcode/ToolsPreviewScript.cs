@@ -25,6 +25,10 @@ public sealed partial class Workspace
     private (int W, int H)? previewSize;
     private bool PreviewEnabled => (bool?)Settings?["browser"]?["enabled"] != false;
 
+    private JsonObject PreviewCanvas() => previewSize is { } size
+        ? new() { ["mode"] = "fixed", ["width"] = size.W, ["height"] = size.H }
+        : new() { ["mode"] = "fill" };
+
     private Rect PreviewBounds(Rect rect) =>
         previewSize is { } fixedSize
             ? new(rect.X, rect.Y, Math.Min(fixedSize.W, rect.Width), Math.Min(fixedSize.H, rect.Height))
@@ -145,17 +149,16 @@ public sealed partial class Workspace
                 var address = (string?)args["url"] ?? (string?)Settings?["browser"]?["home_url"];
                 if (address != null)
                 {
-                    if (PreviewUri(address) is not { } uri)
-                        throw new InvalidOperationException(Error);
-                    PreviewAddress = uri.AbsoluteUri;
-                    previewSurface!.Navigate(PreviewAddress);
+                    await NavigatePreview(previewSurface!, address);
                 }
                 return new JsonObject { ["ok"] = true, ["url"] = PreviewAddress, ["loading"] = true };
             case "Resize":
                 previewSize = args["width"] is JsonValue width && args["height"] is JsonValue height
                     ? (Math.Max(1, width.GetValue<int>()), Math.Max(1, height.GetValue<int>())) : null;
                 ReportPreview(PreviewAddress);
-                return new JsonObject { ["ok"] = true, ["mode"] = previewSize == null ? "fill" : "fixed" };
+                var canvas = PreviewCanvas();
+                canvas["ok"] = true;
+                return canvas;
             case "Evaluate":
                 if ((bool?)Settings?["browser"]?["allow_evaluate"] == false)
                     throw new InvalidOperationException(L("browser.evaluate_disabled_error"));
@@ -170,17 +173,27 @@ public sealed partial class Workspace
         foreach (var (wire, agent) in new[] { ("delta_x","deltaX"), ("delta_y","deltaY"), ("url_includes","urlIncludes"), ("timeout_ms","timeoutMs") })
             if (args.Remove(wire, out var v))
                 args[agent] = v;
-        return await InvokePage(script, id, method, args, token);
+        var result = await InvokePage(script, id, method, args, token);
+        if (result is JsonObject response)
+        {
+            if (response["url"] is JsonNode reportedUrl)
+                response["url"] = OriginalPreviewAddress(reportedUrl.ToString());
+            if (name == "Status")
+                response["canvas"] = PreviewCanvas();
+        }
+        if (name is "Snapshot" or "Status")
+            await CheckPreviewInput(script, token);
+        return result;
     }
 
-    private Task<JsonNode?> InvokePage(IPreviewScript script, ulong id, string method, JsonNode args, CancellationToken token)
-    {
-        var body = $$"""
+    private string InstallPreviewAgent() => $$"""
             if (!globalThis.__tcodePage) {
               const pending = new Map();
+              Object.defineProperty(globalThis, '__tcodeFujuInput', { value: { pending:false } });
               Object.defineProperty(globalThis, '__tcodeFujuPending', { value: pending });
               {{PageAgent.Value}}(raw => {
                 const entry = JSON.parse(raw);
+                if (entry.t === 'input') globalThis.__tcodeFujuInput.pending = true;
                 if (entry.t === 'reply') {
                   const call = pending.get(entry.id);
                   if (call) {
@@ -191,6 +204,27 @@ public sealed partial class Workspace
                 }
               }, { nonce: {{JsonValue.Create(previewClientId)!.ToJsonString()}} }, null);
             }
+            """;
+
+    private async Task CheckPreviewInput(IPreviewScript script, CancellationToken token)
+    {
+        if (previewOwner.Length == 0) return;
+        var poll = "const value=globalThis.__tcodeFujuInput;if (!value) return null;" +
+                   "const pending=value.pending;value.pending=false;return pending;";
+        var result = await script.Script(poll, true).WaitAsync(token);
+        if (result == null && previewSurface == script)
+        {
+            // The page has navigated to a new document since its last check.
+            await script.Script(InstallPreviewAgent() + "\nreturn true;", true).WaitAsync(token);
+        }
+        else if (result?.GetValue<bool>() == true && previewSurface == script && previewOwner == SessionId)
+            Command("report_preview_input", new() { ["session_id"] = previewOwner, ["client_id"] = previewClientId });
+    }
+
+    private Task<JsonNode?> InvokePage(IPreviewScript script, ulong id, string method, JsonNode args, CancellationToken token)
+    {
+        var body = InstallPreviewAgent() + $$"""
+
             return await new Promise((resolve, reject) => {
               __tcodeFujuPending.set({{id}}, {resolve, reject});
               __tcodePage.call({{id}}, {{JsonValue.Create(method)!.ToJsonString()}}, {{args.ToJsonString()}});

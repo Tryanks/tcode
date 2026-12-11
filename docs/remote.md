@@ -769,28 +769,22 @@ if this service must run after logout. Reprint the invitation with the same
 
 ### Build with browser support
 
-Release archives include the browser bundle. For a source build, run these
-commands from the repository root:
+Release archives include the browser bundle. For a source build, install the .NET
+SDK version pinned in `fuju/global.json`, then run these commands from the
+repository root:
 
 ```sh
-rustup target add wasm32-unknown-unknown
-# The CLI must match the wasm-bindgen version locked in Cargo.lock.
-cargo install wasm-bindgen-cli --locked --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;q;}' Cargo.lock)"
+(cd fuju && dotnet workload install wasm-tools)
 crates/web/build.sh
-cargo build -p tcode-headless --release --features web
+cargo build --locked -p tcode-headless --release --features web
 ```
 
-The script optionally uses `wasm-opt` if installed. Build the bundle before the
-`tcode-headless` binary: the `web` Cargo feature embeds `index.html`,
-`auth.mjs`, `tcode_web.js` and `tcode_web_bg.wasm` from `crates/web/dist`. It
-is a build option, not a `serve` flag. The resulting executable is
-`target/release/tcode-headless`.
-
-Without `web`, the browser listener answers static requests with 404 while
-native devices still pair and connect over Traverse. The browser runs the same
-shell as the desktop app; it lays itself out as a desktop does: the compact stack belongs to the iOS
-and Android builds, so a browser tab gets the desktop split however narrow it
-is, a phone's browser included.
+The publish step produces the authentication page, Fuju assets and WebAssembly
+runtime in `target/fuju-web/wwwroot`. The Cargo build embeds those files in
+`target/release/tcode-headless`. Run that binary with `serve` to open the
+browser client. A build without the `web` feature still accepts native
+Traverse connections and returns 404 for the browser assets. The browser and
+native clients share their Fuju conversation, workspace and settings screens.
 
 ## Open a machine
 

@@ -293,6 +293,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "$env:RUNNER_TEMP\desktop\Tcode.exe" "$stage\tcode.exe"
           Copy-Item "$env:RUNNER_TEMP\desktop\tcode-fuju-host.exe","$env:RUNNER_TEMP\desktop\WebView2Loader.dll" $stage
+          Copy-Item -Recurse "$env:RUNNER_TEMP\desktop\licenses" $stage
           @"
           Tcode $env:VERSION
 
@@ -315,13 +316,15 @@ jobs:
           install -m 755 "$RUNNER_TEMP/desktop/tcode-fuju-host" "$stage/bin/tcode-fuju-host"
           cp assets/icons/app/tcode.png \
             "$stage/share/icons/hicolor/1024x1024/apps/com.tryanks.tcode.png"
-          chmod +x "$stage/bin/tcode"
+          mkdir -p "$stage/share/licenses"
+          cp -R "$RUNNER_TEMP/desktop/licenses" "$stage/share/licenses/tcode"
           cat > "$stage/share/applications/com.tryanks.tcode.desktop" <<DESKTOP
           [Desktop Entry]
           Type=Application
           Name=Tcode
           Comment=Desktop coding agent client
-          Exec=tcode
+          Exec=tcode %u
+          MimeType=x-scheme-handler/tcode;
           Icon=com.tryanks.tcode
           Terminal=false
           Categories=Development;
@@ -360,7 +363,7 @@ jobs:
             `xattr -dr com.apple.quarantine /Applications/Tcode.app`
 
           - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows.
-          - **Linux**: requires ALSA, Fontconfig, Wayland/X11 client libraries, libgbm, the Vulkan loader and a working Vulkan ICD/graphics driver. The side-panel preview browser is optional and needs WebKitGTK 4.1, which brings GTK 3 (`libwebkit2gtk-4.1-0`; `webkit2gtk-4.1` on Arch); without it everything else works and the preview panel says it is unavailable. On a Wayland session the embedded preview runs WebKitGTK on a nested compositor of its own (experimental); start Tcode with `WAYLAND_DISPLAY` unset to embed it through XWayland instead.
+          - **Linux** uses Fontconfig and Wayland or X11, with Vulkan or OpenGL ES for rendering. To embed the preview on X11, install WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian or Ubuntu, `webkit2gtk-4.1` on Arch). On native Wayland, use the preview panel to open the system browser.
           - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
           - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
 

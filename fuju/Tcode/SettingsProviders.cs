@@ -31,7 +31,13 @@ public sealed partial class Workspace
         node is JsonObject obj ? obj : [];
 
     private Node ProviderSettings() => Column(
-        Button(L("providers.refresh"), () => Command("refresh_provider_status")),
+        Row(Button(L("providers.refresh"), () => Command("refresh_provider_status")),
+            Button(L("settings.updates_section"), () => Command("check_provider_versions"))).Gap(6),
+        DataSettings(() => Providers?["update_run"] is { } run ? new Node[]
+        {
+            Text($"{run["current"]}   {run["completed"]} / {run["total"]}"),
+            Button(L("settings.cancel"), () => Command("cancel_provider_update"))
+        } : []),
         DataSettings(() =>
         {
             var rows = new List<Node>();
@@ -111,12 +117,21 @@ public sealed partial class Workspace
         return Column(row, Show(() => SelectedProfile == id, () =>
         {
             var details = new List<Node>();
+            if (builtin && Providers?["provider_versions"]?[kind] is { } versionState)
+            {
+                if ((bool?)versionState["update_available"] == true && (bool?)versionState["update_requires_terminal"] != true)
+                    details.Add(Button(L("providers.update_now") + " " + versionState["latest"], () =>
+                        Command("update_providers", new() { ["providers"] = ToStringArray([kind]) })));
+                else if ((string?)versionState["update_command"] is { } manual && (bool?)versionState["update_available"] == true)
+                    details.Add(TextField(manual).ReadOnly(true).Header(L("providers.update_now")));
+            }
             if (snapshot?["version"] is { } version) details.Add(Text(version.ToString()));
             if (snapshot?["message"] is { } message) details.Add(Text(message.ToString()).Wrap());
             void Input(string label, string key, string patch) => details.Add(Button(L(label), async ct =>
                 await EditValue(L(label), profile?[key]?.ToString() ?? "", v => ProfilePatch(id, patch, OptionalValue(v)))));
+            Input("providers.harness.name", "display_name", "set_display_name");
             Input("providers.harness.binary_path", "binary_path", "set_binary_path");
-            if (harness["home_path"]?.GetValue<bool>() == true)
+            if (builtin && harness["home_path"]?.GetValue<bool>() == true)
                 Input("providers.harness.config_dir", "home_path", "set_home_path");
             if (harness["launch_args"]?.GetValue<bool>() == true)
                 Input("providers.launch_args", "launch_args", "set_launch_args");
@@ -131,7 +146,7 @@ public sealed partial class Workspace
                 if (await Form(L("providers.models.title"), models))
                     ProfilePatch(id, "set_custom_models", Lines(models.Text));
             }));
-            if (harness["permission"]?["options"] is JsonArray modes)
+            if (builtin && harness["permission"]?["options"] is JsonArray modes)
                 details.Add(ComboBox(() => profile?["default_permission"]?.ToString() ?? harness["permission"]?["recommended"]?.ToString(),
                     value => ProfilePatch(id, "set_default_permission", value),
                     () => Entries(modes).Select(m => m["value"]?.ToString() ?? ""), v => v,
@@ -147,6 +162,8 @@ public sealed partial class Workspace
                             () => Command("logout_provider", args.DeepClone().AsObject())))).Gap(8));
                 if (snapshot?["login"] is { } login)
                 {
+                    if (Uri.TryCreate((string?)login["content"]?["url"], UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
+                        details.Add(Button(L("providers.login.open_browser"), async ct => { await UriLauncher.Open(link); }));
                     foreach (var field in new[] { "url", "code", "message" })
                         if (login["content"]?[field] is { } value) details.Add(TextField(value.ToString()).ReadOnly(true));
                     if (login["type"]?.ToString() == "awaiting_code")
@@ -155,6 +172,17 @@ public sealed partial class Workspace
                     details.Add(Button(L("settings.cancel"), () => Command("cancel_provider_login", args.DeepClone().AsObject())));
                 }
             }
+            if (builtin && harness["mcp_servers"]?.GetValue<bool>() == true)
+                details.Add(Button(L("providers.harness.native_mcp"), async ct =>
+                {
+                    var response = await Query("native_mcp_servers", new() { ["profile_id"] = id });
+                    if (response == null) return;
+                    var entries = Entries(response["content"]).Select(e => Text(
+                        (string?)e["name"] ?? e.ToString()).Wrap()).ToArray();
+                    await Dialog.Show(this, new ContentDialog { Title = L("providers.harness.native_mcp"),
+                        Content = () => entries.Length == 0 ? Text(L("providers.harness.native_mcp_empty")) :
+                            ScrollView(Column(entries).Gap(6)).Height(220), CloseButtonText = L("spaces.done") });
+                }));
             if (builtin && harness["account_login"]?.GetValue<bool>() == true)
                 details.Add(Button(L("providers.harness.add_account"), async ct => await NewProfile(kind, endpoint: false)));
             if (builtin && harness["endpoint"]?["profiles"]?.GetValue<bool>() == true)

@@ -25,6 +25,7 @@ func withUTF8(
 func topPresenter() -> UIViewController? {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
     let scene = scenes.first { $0.activationState == .foregroundActive }
+        ?? scenes.first { $0.activationState == .foregroundInactive }
     var presenter = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController
     while let presented = presenter?.presentedViewController { presenter = presented }
     return presenter
