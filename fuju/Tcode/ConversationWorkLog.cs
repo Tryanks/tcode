@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -55,6 +56,47 @@ public sealed partial class Workspace
         _ => false
     };
 
+    private static string WorkLogFamily(ConversationEntry entry)
+    {
+        if (entry.Kind is "web_search" or "other") return "tool";
+        if (entry.Kind != "tool_call") return entry.Kind;
+        var data = entry.Data;
+        string family = Field(data["family"], "type");
+        if (family is "read" or "search") return family;
+        string name = Field(data, "name");
+        bool qualified = name.StartsWith("mcp__", StringComparison.Ordinal);
+        string[] parts = qualified ? name[5..].Split("__", 2) : name.Split('/', 2);
+        if (parts.Length != 2) return "tool";
+        var input = data["input"] as JsonObject;
+        bool drivesComputer = parts[0] switch
+        {
+            "node_repl" or "cua_repl" => parts[1] == "js_reset" || parts[1] == "js" && input?["code"] != null,
+            "tcode_computer_use" => parts[1] switch
+            {
+                "find_roots" => true,
+                "observe_ui" or "search_ui" or "read_text" => input != null,
+                "inspect_ui" or "expand_ui" => input?["ref"] != null,
+                "act_ui" => input?["actions"] is JsonArray,
+                "wait_for" => input?["state_id"] != null,
+                _ => false
+            },
+            "tcode_preview" => parts[1] switch
+            {
+                "preview_status" or "preview_snapshot" or "preview_screenshot" => true,
+                "preview_open" or "preview_scroll" or "preview_wait_for" => input != null,
+                "preview_navigate" => input?["url"] != null,
+                "preview_click" => (input?["ref"] ?? input?["selector"]) != null,
+                "preview_type" => (input?["ref"] ?? input?["selector"]) != null && input?["text"] != null,
+                "preview_press" => input?["key"] != null,
+                "preview_resize" => input?["mode"] != null,
+                "preview_evaluate" => input?["js"] != null,
+                _ => false
+            },
+            _ => false
+        };
+        return drivesComputer ? "computer" : "tool";
+    }
+
     private Node WorkLog(ConversationEntry group)
     {
         var items = group.Activities!;
@@ -63,19 +105,35 @@ public sealed partial class Workspace
         {
             if (count != 0) parts.Add(L("chat.work_log_" + (count == 1 ? one : many)).Replace("%{count}", count.ToString()));
         }
-        Count(items.Count(e => e.Kind == "tool_call"), "tool_one", "tools");
-        Count(items.Where(e => e.Kind == "file_change").SelectMany(e => Elements(e.Data["changes"]))
+        var families = items.ToLookup(WorkLogFamily);
+        Count(families["tool"].Count(), "tool_one", "tools");
+        Count(families["computer"].Count(), "computer_one", "computer");
+        Count(families["file_change"].Where(e => Field(e.Data, "status") is not ("failed" or "declined"))
+            .SelectMany(e => Elements(e.Data["changes"]))
             .Select(e => Field(e, "path")).Distinct().Count(), "edit_one", "edits");
-        Count(items.Count(e => e.Kind == "command_execution"), "command_one", "commands");
-        Count(items.Count(e => e.Kind == "image_read"), "read_one", "reads");
-        Count(items.Count(e => e.Kind == "web_search"), "search_one", "searches");
+        Count(families["command_execution"].Count(), "command_one", "commands");
+        Count(families["read"].Count() + families["image_read"].Count(), "read_one", "reads");
+        Count(families["search"].Count(), "search_one", "searches");
         if (parts.Count == 0) Count(items.Count, "activity_one", "activities");
         string key = HostId + "/" + SessionId + "/" + group.Key;
         var open = new Signal<bool>(openActivity.Contains(key));
-        return Column(Dynamic(() => ChatAction(open.Value ? "chevron-down" : "chevron-right", string.Join(" · ", parts),
-                () => { if (open.Value) openActivity.Remove(key); else openActivity.Add(key); open.Value = !open.Value; },
-                secondary: true).AlignSelf(Align.Start)),
-            Show(() => open.Value, () => Column(items.Select(RenderConversationEntry).ToArray()).Gap(4).Padding(12, 0, 0, 0)))
+        string label = string.Join(" · ", parts);
+        long? Started(ConversationEntry entry) =>
+            entry.Position >= 0 && entry.Position < Records.Count ? (long?)Records[entry.Position]["ts"] : null;
+        long? start = items.Min(Started), end = items.Max(entry => entry.FinishedAt ?? Started(entry));
+        string? duration = start is long first && end is long last && last > first ? TurnDuration(last - first) : null;
+        var header = Row(Dynamic(() => Design.Icon(open.Value ? "chevron-down" : "chevron-right", 12)),
+            Text(label).FontSize(14)).Padding(6, 0).Gap(6).AlignItems(Align.Center)
+            .MinHeight(Design.Compact ? 44 : 28).CornerRadius(6).AlignSelf(Align.Start).Foreground(Design.Muted);
+        if (duration != null) header.Add(Text(duration).Font(Design.Mono).FontSize(12));
+        header.Hover(style => style.Background(Design.Hover)).Pressed(style => style.Background(Design.Active))
+            .Role(SemanticRole.Button).AccessibleName(label).Clickable(() =>
+            {
+                if (open.Value) openActivity.Remove(key); else openActivity.Add(key);
+                open.Value = !open.Value;
+            });
+        return Column(header,
+            Show(() => open.Value, () => Column(items.Select(RenderConversationEntry).ToArray()).Gap(4).Padding(22, 0, 0, 0)))
             .AlignItems(Align.Stretch).Gap(4);
     }
 

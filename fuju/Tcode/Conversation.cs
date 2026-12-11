@@ -206,8 +206,9 @@ public sealed partial class Workspace
             Show(EmptyDesktopDraft, RecentDraftThreads),
             Show(EmptyDesktopDraft, () => Stack().Grow().MinHeight(48))
         ).Gap(6).Padding(0, 0, 0, 8).AlignItems(Align.Stretch);
-        return new ReadingColumn(content, resize: narrow => window.Post(() => narrowComposer.Value = narrow)).Grow().TestId("conversation")
-            .OnPointerMoved(e =>
+        var column = new ReadingColumn(content, resize: narrow => window.Post(() => narrowComposer.Value = narrow));
+        if (OperatingSystem.IsBrowser()) column.Clip();
+        return column.Grow().TestId("conversation").OnPointerMoved(e =>
             {
                 string? key = null;
                 for (Node? n = e.Target; n != null; n = n.Parent)

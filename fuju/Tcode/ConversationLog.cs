@@ -5,6 +5,7 @@ namespace Tcode;
 internal sealed record ConversationEntry(string Key, string Kind, JsonNode Data, string Text, string Author, int Position, long Elided, string ItemId = "")
 {
     internal IReadOnlyList<ConversationEntry>? Activities { get; init; }
+    internal long? FinishedAt { get; init; }
     internal bool ActionsInFooter { get; init; }
     internal ConversationEntry? FooterMessage { get; init; }
 }
@@ -179,14 +180,16 @@ internal sealed partial class ConversationLog
                     turns[turnStart] = turns[turnStart] with { LastAnswer = key };
                 }
                 text = Get(content, kind switch { "command_execution" => "output", "plan" => "markdown", _ => "text" });
+                long? finishedAt = type == "item_completed" ? (long?)record["ts"] : null;
                 if (positions.TryGetValue(key, out int oldIndex))
                 {
                     var old = entries[oldIndex];
                     if (old.Text.StartsWith(text, StringComparison.Ordinal)) text = old.Text;
                     position = old.Position;
+                    finishedAt ??= old.FinishedAt;
                     if (author.Length == 0) author = old.Author;
                 }
-                Put(new(key, kind, content, text, author, position, elided, Get(entry, "id")));
+                Put(new(key, kind, content, text, author, position, elided, Get(entry, "id")) { FinishedAt = finishedAt });
                 return;
             case "delta":
                 key = "item//" + Get(entry, "item_id");

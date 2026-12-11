@@ -1,8 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Graphics;
-using Fuju.Theming;
-using Fuju.Typography;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -63,33 +61,17 @@ public sealed partial class Workspace
             }
         }
 
-        private readonly Size cell = MeasureCell();
-        internal float CellWidth => cell.Width;
-        internal float CellHeight => cell.Height;
-
-        private static Size MeasureCell()
-        {
-            var system = App.Current.TextSystem;
-            var face = system.ResolveFont(new FontDescriptor(CodeFont.Names[0]));
-            const string sample = "MMMMMMMMMM";
-            var run = new ShapingRun(0, sample.Length, face, 13, 0);
-            var glyphs = new GlyphBuffer(sample.Length);
-            system.ShapeRun(sample, run, glyphs);
-            var metrics = system.GetFontMetrics(face, 13);
-            return new Size(Math.Max(1, glyphs.RunWidths[0] / sample.Length),
-                Math.Max(15, MathF.Ceiling(metrics.Ascent + metrics.Descent)));
-        }
-        public void Paint(CanvasContext ctx)
+        public void Paint(CanvasContext ctx, Size cellSize)
         {
             Color fg = ctx.Foreground, bg = ctx.Resolve(Design.Popover);
             ctx.FillRect(new Rect(0, 0, ctx.Size.Width, ctx.Size.Height), bg);
             int cursorRow = (int?)cursor?["row"] ?? -1, cursorCol = (int?)cursor?["col"] ?? -1;
             string shape = ToolString(cursor, "shape");
-            for (int y = 0; y < grid.Count && y * CellHeight < ctx.Size.Height; y++)
+            for (int y = 0; y < grid.Count && y * cellSize.Height < ctx.Size.Height; y++)
             {
                 if (grid[y] is not { } row || row.Row["cells"] is not JsonArray cells)
                     continue;
-                for (int x = 0; x < cells.Count && x * CellWidth < ctx.Size.Width; x++)
+                for (int x = 0; x < cells.Count && x * cellSize.Width < ctx.Size.Width; x++)
                 {
                     var cell = cells[x];
                     if (cell is null || ToolString(cell, "width") == "spacer")
@@ -102,7 +84,7 @@ public sealed partial class Workspace
                     bool block = cursorRow == y && cursorCol == x && ((Modes & 1) != 0) && shape is "" or "block";
                     if ((flags & 1) != 0) (ink, paper) = (paper, ink);
                     var cursorInk = ink.WithAlpha(.72f);
-                    var rect = new Rect(x * CellWidth, y * CellHeight, ToolString(cell, "width") == "wide" ? 2 * CellWidth : CellWidth, CellHeight);
+                    var rect = new Rect(x * cellSize.Width, y * cellSize.Height, ToolString(cell, "width") == "wide" ? 2 * cellSize.Width : cellSize.Width, cellSize.Height);
                     if (paper != bg)
                         ctx.FillRect(rect, paper);
                     if (block)
@@ -115,18 +97,18 @@ public sealed partial class Workspace
                         ctx.DrawText(text, new Point(rect.X, rect.Y), (flags & 8) != 0 ? ink.WithAlpha(.65f) : ink,
                             fontSize: 13, weight: (flags & 2) != 0 ? 700 : 400);
                     if ((flags & 32) != 0)
-                        ctx.FillRect(new Rect(rect.X, rect.Y + MathF.Round(CellHeight * .55f), rect.Width, 1), ink);
+                        ctx.FillRect(new Rect(rect.X, rect.Y + MathF.Round(cellSize.Height * .55f), rect.Width, 1), ink);
                     if ((flags & 0x7c0) != 0)
-                        ctx.FillRect(new Rect(rect.X, rect.Y + CellHeight - 2, rect.Width, 1), ink);
+                        ctx.FillRect(new Rect(rect.X, rect.Y + cellSize.Height - 2, rect.Width, 1), ink);
                 }
             }
             if ((Modes & 1) == 0 || cursorRow < 0 || cursorCol < 0 || shape == "hidden")
                 return;
-            var cursorRect = new Rect(cursorCol * CellWidth, cursorRow * CellHeight, CellWidth, CellHeight);
+            var cursorRect = new Rect(cursorCol * cellSize.Width, cursorRow * cellSize.Height, cellSize.Width, cellSize.Height);
             if (shape == "beam")
-                ctx.FillRect(new Rect(cursorRect.X, cursorRect.Y, 2, CellHeight), fg.WithAlpha(.72f));
+                ctx.FillRect(new Rect(cursorRect.X, cursorRect.Y, 2, cellSize.Height), fg.WithAlpha(.72f));
             else if (shape == "underline")
-                ctx.FillRect(new Rect(cursorRect.X, cursorRect.Y + CellHeight - 2, CellWidth, 2), fg.WithAlpha(.72f));
+                ctx.FillRect(new Rect(cursorRect.X, cursorRect.Y + cellSize.Height - 2, cellSize.Width, 2), fg.WithAlpha(.72f));
             else if (cursorRow >= grid.Count || grid[cursorRow]?.Row["cells"] is not JsonArray cells || cursorCol >= cells.Count)
                 ctx.FillRect(cursorRect, fg.WithAlpha(.72f));
         }
@@ -136,19 +118,24 @@ public sealed partial class Workspace
     {
         private (int Cols, int Rows, int Width, int Height) sent;
         protected override Node Build() =>
-            Canvas(context => { _ = owner.ToolRevision; screen.Paint(context); })
+            Canvas(Paint)
                 .Font(CodeFont).AccessibleName(owner.L("terminal.content"))
                 .Clickable(() => input.Focus()).Grow();
 
-        protected override Size MeasureContent(LayoutPass pass, in Constraints constraints, in Edges padding)
+        private void Paint(CanvasContext context)
         {
-            var size = base.MeasureContent(pass, constraints, padding);
-            if (size.Width < screen.CellWidth || size.Height < screen.CellHeight || WindowHost is not { } host)
-                return size;
-            var dims = (Cols: Math.Clamp((int)(size.Width / screen.CellWidth), 1, 1000),
-                Rows: Math.Clamp((int)(size.Height / screen.CellHeight), 1, 1000),
-                Width: Math.Max(1, (int)MathF.Round(screen.CellWidth * host.Scale)),
-                Height: Math.Max(1, (int)MathF.Round(screen.CellHeight * host.Scale)));
+            _ = owner.ToolRevision;
+            // Measure with the same window, face, and shaper that draw the terminal glyphs.
+            const string sample = "MMMMMMMMMM";
+            Size text = context.MeasureText(sample, fontSize: 13, weight: 400);
+            var cell = new Size(Math.Max(1, text.Width / sample.Length), Math.Max(15, MathF.Ceiling(text.Height)));
+            screen.Paint(context, cell);
+            Size size = context.Size;
+            if (size.Width < cell.Width || size.Height < cell.Height || WindowHost is not { } host) return;
+            var dims = (Cols: Math.Clamp((int)(size.Width / cell.Width), 1, 1000),
+                Rows: Math.Clamp((int)(size.Height / cell.Height), 1, 1000),
+                Width: Math.Max(1, (int)MathF.Round(cell.Width * host.Scale)),
+                Height: Math.Max(1, (int)MathF.Round(cell.Height * host.Scale)));
             if (sent != dims && !owner.ViewOnly)
             {
                 sent = dims;
@@ -162,7 +149,6 @@ public sealed partial class Workspace
                         });
                 });
             }
-            return size;
         }
     }
 }
