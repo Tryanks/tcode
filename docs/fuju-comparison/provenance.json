@@ -1893,7 +1893,7 @@
   },
   "linux-x11/dark/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "03dbb763097b05889bba8407f272c8fe233a3ae4fcae88a6d262fd156f16a3bb",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -1901,12 +1901,12 @@
         1200,
         800
       ],
-      "image_sha256": "d6d5d012714bbcfeb48ab97dd401763aace7b56287977d412b5f8eed5da78e30",
+      "image_sha256": "52ae47440cd1a838fd457bb4a711538f6ec2f55825cb647b6869561ce51d0921",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Extra spaces are ignored"
     },
     "gpui": {
@@ -4323,7 +4323,7 @@
   },
   "linux-x11/light/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "03dbb763097b05889bba8407f272c8fe233a3ae4fcae88a6d262fd156f16a3bb",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4331,12 +4331,12 @@
         1200,
         800
       ],
-      "image_sha256": "ee16fcfffa882752f921458d0793f028eb936014a645e23d1b8c120d4920bfed",
+      "image_sha256": "828eef096769082aa41e97ed3bc83f6bc9cb5bbc95a70d34d06edfb7f3a61bb9",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Extra spaces are ignored"
     },
     "gpui": {

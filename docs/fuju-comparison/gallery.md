@@ -43,7 +43,7 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Populated conversation | [Original](linux-x11/light/gpui/chat.png) | [Fuju](linux-x11/light/fuju/chat.png) | 18.45% | 3.60 |
+| Populated conversation | [Original](linux-x11/light/gpui/chat.png) | [Fuju](linux-x11/light/fuju/chat.png) | 18.45% | 3.59 |
 | Conversation with linked work | [Original](linux-x11/light/gpui/chat-linked.png) | [Fuju](linux-x11/light/fuju/chat-linked.png) | 19.43% | 4.32 |
 | Eight activity cards (1500 × 1000) | [Original](linux-x11/light/gpui/workspace-activity.png) | [Fuju](linux-x11/light/fuju/workspace-activity.png) | 27.17% | 6.76 |
 | Existing empty thread | [Original](linux-x11/light/gpui/empty.png) | [Fuju](linux-x11/light/fuju/empty.png) | 16.41% | 2.10 |
@@ -167,7 +167,7 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Populated conversation | [Original](linux-x11/dark/gpui/chat.png) | [Fuju](linux-x11/dark/fuju/chat.png) | 15.30% | 3.29 |
+| Populated conversation | [Original](linux-x11/dark/gpui/chat.png) | [Fuju](linux-x11/dark/fuju/chat.png) | 15.30% | 3.28 |
 | Conversation with linked work | [Original](linux-x11/dark/gpui/chat-linked.png) | [Fuju](linux-x11/dark/fuju/chat-linked.png) | 16.33% | 3.97 |
 | Eight activity cards (1500 × 1000) | [Original](linux-x11/dark/gpui/workspace-activity.png) | [Fuju](linux-x11/dark/fuju/workspace-activity.png) | 25.57% | 6.73 |
 | Existing empty thread | [Original](linux-x11/dark/gpui/empty.png) | [Fuju](linux-x11/dark/fuju/empty.png) | 13.22% | 1.62 |
