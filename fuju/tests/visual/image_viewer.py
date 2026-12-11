@@ -104,10 +104,14 @@ def capture_viewer(driver, attachment, expected_sha):
         # The compact toolbar truncates the file name. The independently checked PNG
         # color, width and centre identify the open viewer on every viewport.
         driver.capture("image-viewer")
-        driver.results["image-viewer"] = verify_viewer_png(driver.output / "image-viewer.png", attachment, expected_sha)
+        record = verify_viewer_png(driver.output / "image-viewer.png", attachment, expected_sha)
+        driver.results["image-viewer"] = record
+        # The first rendition can still be the provisional upscaled thumbnail. Compare
+        # the post-keypress image with the full original certified in the saved frame.
+        fitted = record["visual_evidence"]["attachment_bounds"]
         driver.key("equal")
         enlarged = visible(min(driver.width - 2, 898))
-        if enlarged[2] - enlarged[0] <= original[2] - original[0]:
+        if enlarged[2] - enlarged[0] <= fitted[2] - fitted[0]:
             raise AssertionError("Zoom in failed to enlarge the actual attachment")
         driver.key("0")
         driver.key("Escape")
