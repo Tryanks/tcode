@@ -306,7 +306,7 @@ public sealed partial class Workspace
                 completions.Edited(value);
             })
             .Placeholder(L(Design.Compact ? "mobile.message" : "composer.placeholder"))
-            .AccessibleName(L("mobile.message")).MinWidth(0).MinHeight(36).MaxHeight(118).FontSize(15).LineHeight(22).Padding(Design.Compact ? 8 : 10, 4)
+            .AccessibleName(L("mobile.message")).MinWidth(0).MinHeight(Design.Compact ? 60 : 36).MaxHeight(118).FontSize(15).LineHeight(22).Padding(10, Design.Compact ? 8 : 4)
             .Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent)
             .Hover(s => s.Background(Fuju.Color.Transparent))
             .Focused(s => s.Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent))
@@ -348,6 +348,19 @@ public sealed partial class Workspace
             });
         }
 
+        var leading = Row().Gap(4).AlignItems(Align.Center).Grow().MinWidth(0);
+        if (!Design.Compact || FilePicker.IsSupported)
+        {
+            var attach = Design.IconButton("plus", L("attach.attach_files"), () => { }, 16, Design.Compact ? 44 : 32)
+                .MenuFlyout(MenuFlyoutItem(L("attach.attach_files"), () => _ = ChooseFiles(host, id, draft)),
+                    MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll))
+                .Enabled(() => !draft.Busy.Value);
+            leading.Add(attach);
+        }
+        leading.Add(Dynamic(() => { _ = ConversationControlsRevision; return ComposerModelControls(); }));
+        if (Design.Compact) leading.Add(Spacer().Grow());
+        leading.Add(VoiceInput(editor, host, id, draft));
+
         var form = Column(
             Dynamic(() =>
             {
@@ -361,20 +374,17 @@ public sealed partial class Workspace
             completions,
             editor,
             Row(
-                Row(
-                    Design.IconButton("plus", L("attach.attach_files"), () => {}, 16, Design.Compact ? 26 : 32).AccessibleName(L("attach.attach_files")).ToolTip(L("attach.attach_files"))
-                        .MenuFlyout(MenuFlyoutItem(L("attach.attach_files"), () => _ = ChooseFiles(host, id, draft)),
-                            MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll))
-                        .MinWidth(26).Enabled(() => !draft.Busy.Value),
-                    Dynamic(() => { _ = ConversationControlsRevision; return ComposerModelControls(); }),
-                    VoiceInput(editor, host, id, draft)
-                ).Gap(4).AlignItems(Align.Center).Grow().MinWidth(0),
+                leading,
                 Dynamic(() => { _ = ConversationControlsRevision; return SendControls(host, id, draft); })
-            ).Gap(4).AlignItems(Align.Center))
-            .Gap(4).Padding(Design.Compact ? 12 : 15, Design.Compact ? 10 : 11)
+            ).Gap(4).AlignItems(Align.Center).Padding(0, Design.Compact ? 6 : 0, 0, 0))
+            .Gap(Design.Compact ? 0 : 4).Padding(Design.Compact ? 13 : 15, 11)
             .Border(1, Fuju.Color.Transparent).AlignItems(Align.Stretch);
         surface.SetForm(form);
-        return surface.Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
+        surface.Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
+        if (!Design.Compact) return surface;
+        return Column(surface, Show(() => { _ = ConversationControlsRevision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); },
+                () => Dynamic(() => { _ = ConversationControlsRevision; return CompactComposerDrawer(); })))
+            .AlignItems(Align.Stretch);
     }
 
     private Node ComposerModelControls()
@@ -393,13 +403,27 @@ public sealed partial class Workspace
         }
         bool narrow = narrowComposer.Value || Design.Compact;
         var (providerIcon, brandColor) = ModelBrand(Field(SessionStatus, "provider"));
-        var modelControl = ChatAction(providerIcon, model, () => _ = ChooseConversationModel(), chevron: true, chip: true);
+        var modelControl = ChatAction(providerIcon, model, () => _ = ChooseConversationModel(), chevron: true, height: Design.Compact ? 44 : 26, chip: true);
         modelPickerAnchor = modelControl;
         if (modelControl.Children.Length > 0 && modelControl.Children[0] is ImageNode mark) mark.Foreground(Fuju.Color.Hex(brandColor));
         var controls = Row(modelControl
             .MaxWidth(narrow ? 116 : 180).TestId("composer-model").AccessibleName(L("mobile.model") + " · " + model).ToolTip(model))
             .Gap(4).AlignItems(Align.Center).MinWidth(0);
         var options = Elements(SessionStatus["provider_option_descriptors"]).ToArray();
+        if (Design.Compact)
+        {
+            var traits = options.Where(option => Field(option, "role") is not ("permission" or "context_window")).ToArray();
+            if (CompactTraitsLabel(traits) is { Length: > 0 } label)
+                controls.Add(ChatAction("", label, () => _ = ComposerPanel(L("composer.more_controls"), () => ProviderChoices(traits)),
+                    chevron: true, height: 44, chip: true));
+            if (Flag(SessionStatus, "conversation_read_only") || ViewOnly)
+            {
+                controls.Add(ContextMeter());
+                if (options.FirstOrDefault(option => Field(option, "role") == "permission") is { } permission)
+                    controls.Add(PermissionChip(permission));
+            }
+            return controls;
+        }
         if (!narrow) controls.Add(Stack().Width(1).Height(16).Background(Design.Border));
         controls.Add(ContextMeter());
         foreach (var descriptor in options.Where(option => Field(option, "role") == "permission"))
@@ -416,6 +440,45 @@ public sealed partial class Workspace
             controls.Add(Design.IconButton("ellipsis", L("composer.more_controls"), () => {}, 15, 24).MenuFlyout(extras.ToArray()));
         else controls.ContextMenu(extras.ToArray());
         return controls;
+    }
+
+    private string? CompactTraitsLabel(JsonNode[] traits)
+    {
+        var selected = Elements(SessionStatus?["provider_option_requested_selections"])
+            .Concat(Elements(SessionStatus?["provider_option_selections"]));
+        var effort = traits.FirstOrDefault(option => Field(option, "role") == "effort");
+        var labels = new List<string>();
+        foreach (var descriptor in effort == null ? traits : [effort])
+        {
+            string key = Field(descriptor, "id"), label = Field(descriptor, "label");
+            var value = selected.FirstOrDefault(option => Field(option, "id") == key)?["value"];
+            if (Field(descriptor, "kind") == "boolean" && value is JsonValue boolean && boolean.TryGetValue<bool>(out bool on))
+                label = Field(descriptor, "role") == "speed" ? L(on ? "composer.trait_fast" : "composer.trait_normal") :
+                    label + " " + L(on ? "composer.on" : "composer.off");
+            else if (value != null)
+            {
+                var choice = Elements(descriptor["options"]).FirstOrDefault(option => JsonNode.DeepEquals(option["value"], value));
+                label = Field(choice, "label") is { Length: > 0 } name ? name : value.ToString();
+            }
+            if (label.Length > 0) labels.Add(label);
+        }
+        return labels.Count == 0 ? null : string.Join(" · ", labels);
+    }
+
+    private Node CompactComposerDrawer()
+    {
+        var drawer = Row().AlignItems(Align.Center).Gap(4).Padding(5, 0, 5, 1)
+            .CornerRadius(new CornerRadii(0, 0, 12, 12)).Border(new Insets(1, 0, 1, 1), Design.Border)
+            .Background(Design.Secondary).TestId("composer-settings-drawer");
+        var permission = Elements(SessionStatus?["provider_option_descriptors"]).FirstOrDefault(option => Field(option, "role") == "permission");
+        if (permission != null && Elements(permission["options"]).Any())
+            drawer.Add(PermissionChip(permission).Height(44).MaxWidth(210));
+        else if (Field(SessionStatus, "provider") == "pi")
+            drawer.Add(Row(Design.Icon("lock", 14), Text(PermissionTranslation("permission.notice", "No permission control")).FontSize(14))
+                .AlignItems(Align.Center).Gap(6).Padding(8, 4).Foreground(Design.Muted));
+        drawer.Add(Spacer().Grow());
+        drawer.Add(ContextMeter().Padding(14));
+        return Column(drawer).AlignItems(Align.Stretch).Padding(8, 0);
     }
 
     private Node ContextMeter()
@@ -457,12 +520,12 @@ public sealed partial class Workspace
             actions.Add(SubtleButton(L("mobile.steer"), async () => await SubmitMessage(host, id, draft, true))
                 .FontSize(12).Enabled(() => CanSend(draft)));
         if (running)
-            actions.Add(Design.IconButton("square", L("composer.stop"), () => Command("interrupt", new() { ["session_id"] = id }), 12, 32).Foreground(Design.Negative)
+            actions.Add(Design.IconButton("square", L("composer.stop"), () => Command("interrupt", new() { ["session_id"] = id }), 12, 44).Foreground(Design.Negative)
                 .AccessibleName(L("composer.stop")).ToolTip(L("composer.stop")).Enabled(!Flag(SessionStatus, "stopping"))
-                .Width(32).Height(32).CornerRadius(16).TestId("stop-turn"));
+                .Width(44).Height(44).CornerRadius(22).TestId("stop-turn"));
         string action = L(relay ? "composer.relay_confirm" : running ? "mobile.queue" : "composer.send");
-        actions.Add(Design.IconButton("arrow-up", action, () => _ = SubmitMessage(host, id, draft, false), 16, 32)
-            .Background(Design.Blue).Foreground(Fuju.Color.Rgb(255, 255, 255)).CornerRadius(16)
+        actions.Add(Design.IconButton("arrow-up", action, () => _ = SubmitMessage(host, id, draft, false), 16, 44)
+            .Background(Design.Blue).Foreground(Fuju.Color.Rgb(255, 255, 255)).CornerRadius(22)
             .Disabled(s => s.Background(Design.Blue).Foreground(Fuju.Color.Rgb(255, 255, 255)).Opacity(.5f))
             .Enabled(() => CanSend(draft)).TestId("send-message"));
         return actions;
