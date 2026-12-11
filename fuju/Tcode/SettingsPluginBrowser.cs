@@ -53,10 +53,12 @@ public sealed partial class Workspace
     private Node PluginBrowser()
     {
         string harness = ProviderTitle(PluginHarness);
+        Node Back(bool stacked) => Row(Design.Icon("chevron-left", stacked ? 16 : 14),
+                Text(harness).FontSize(stacked ? 16 : 14)).Height(stacked ? 32 : 28).Gap(stacked ? 8 : 4)
+            .Padding(stacked ? 12 : 8, 0).AlignItems(Align.Center).AlignSelf(Align.Start).CornerRadius(6)
+            .Hover(style => style.Background(Design.Hover)).Focusable().AccessibleName(harness).Clickable(() => PluginBrowsing = false);
         return Column(
-            Row(Design.Icon("chevron-left", 14), Text(harness).FontSize(14)).Height(28).Gap(4).Padding(8, 0)
-                .AlignItems(Align.Center).AlignSelf(Align.Start).CornerRadius(6).Hover(style => style.Background(Design.Hover))
-                .Focusable().AccessibleName(harness).Clickable(() => PluginBrowsing = false),
+            Show(() => StackedPlugins, () => Back(true), () => Back(false)),
             Text(L("providers.plugins.browse_title").Replace("%{name}", harness)).FontSize(16).FontWeight(500).Color(Design.Ink),
             CollaborationField(TextField(() => PluginSearch, value => PluginSearch = value), 1, 1)
                 .Placeholder(L("providers.plugins.search")).AccessibleName(L("providers.plugins.search")).AlignSelf(Align.Stretch),

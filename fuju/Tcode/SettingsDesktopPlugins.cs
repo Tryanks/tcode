@@ -6,8 +6,9 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node DesktopPluginTabs()
+    private Node DesktopPluginTabs() => ScrollView(Dynamic(() =>
     {
+        _ = SettingsRevision;
         var tabs = Row().AlignItems(Align.Center).Gap(4).Padding(4, 0).Border(new Insets(0, 0, 0, 1), Design.Border);
         foreach (var harness in PluginHarnesses())
         {
@@ -26,7 +27,7 @@ public sealed partial class Workspace
         }
         if (tabs.Children.IsEmpty) return SettingFootnote(PluginLabel("no_providers"));
         return tabs;
-    }
+    }), ScrollAxes.Horizontal).Height(40).AlignSelf(Align.Stretch).Clip();
 
     private static Node DesktopPluginHeading(string caption, PluginAccount[] accounts, Node? lead = null)
     {

@@ -24,7 +24,21 @@ public sealed partial class Workspace
     private static bool CanChangeMarketplace(PluginAccount account) =>
         Entries(account.User?["marketplace_actions"]).Any(action => (string?)action["type"] == "add");
 
-    private Node InstalledPluginSettings() => DataSettings(() =>
+    // GPUI stacks the plugin content in narrow desktop windows while retaining
+    // the desktop harness tabs and text sizes.
+    private bool StackedPlugins => Design.Compact || window.Size.Width < 1000;
+
+    private Node InstalledPluginSettings() => Show(() => StackedPlugins,
+        () => InstalledPluginSettings(true), () => InstalledPluginSettings(false));
+
+    private Node InstalledPluginSettings(bool stacked)
+    {
+        float gap = stacked ? 16 : 24;
+        var body = InstalledPluginRows(stacked, gap);
+        return Design.Compact ? body : Column(DesktopPluginTabs(), body).Gap(gap).AlignItems(Align.Stretch);
+    }
+
+    private Node InstalledPluginRows(bool stacked, float gap) => DataSettings(() =>
     {
         string kind = PluginHarness, name = ProviderTitle(kind);
         var harness = PluginHarnesses().FirstOrDefault(h => (string?)h["provider"] == kind);
@@ -41,8 +55,6 @@ public sealed partial class Workspace
             .AlignSelf(Align.Start).AlignItems(Align.Center).Height(32).Padding(12, 0).Gap(8)
             .Focusable().AccessibleName(L("settings.plugins")).Clickable(() => { SettingsNested = null; settingsScroll?.ScrollTo(0, 0, animate: false); }));
 
-        else output.Add(DesktopPluginTabs());
-
         Node Browse(bool wide)
         {
             string label = PluginLabel(source ? "add_package" : "browse");
@@ -58,7 +70,7 @@ public sealed partial class Workspace
         }
 
         var controls = Row().AlignItems(Align.Center).Gap(8);
-        if (compact && install) controls.Add(Browse(true)); else if (compact) controls.Add(Spacer().Grow());
+        if (stacked && install) controls.Add(Browse(true)); else if (stacked) controls.Add(Spacer().Grow());
         var listing = accounts.Where(a => a.Loading).ToArray();
         controls.Add(Design.IconButton(listing.Length > 0 ? "square" : "rotate-ccw", PluginLabel(listing.Length > 0 ? "stop_listing" : "refresh", name), () =>
         {
@@ -78,8 +90,8 @@ public sealed partial class Workspace
         }
         var descriptionText = Text(PluginLabel((bool?)harness?["home_path"] == true ? "where_kept" : "where_kept_shared", name))
             .Color(Design.Muted).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Wrap();
-        if (compact)
-            output.Add(Column(controls, descriptionText.Padding(0, 0, 6, 0), chips).Gap(8).AlignItems(Align.Stretch));
+        if (stacked)
+            output.Add(Column(controls, compact ? descriptionText.Padding(0, 0, 6, 0) : descriptionText, chips).Gap(8).AlignItems(Align.Stretch));
         else
         {
             if (install) controls.Add(Browse(false));
@@ -87,7 +99,7 @@ public sealed partial class Workspace
                 .Gap(12).AlignItems(Align.Start));
         }
         var columns = accounts;
-        if (!compact && accounts.Length > 4)
+        if (!stacked && accounts.Length > 4)
         {
             var selected = accounts.FirstOrDefault(account => account.Id == PluginColumn) ?? accounts[0];
             columns = [selected];
@@ -141,7 +153,7 @@ public sealed partial class Workspace
                 else rows.Add(PluginNote(empty));
             }
             var result = Column().AlignItems(Align.Stretch);
-            if (!compact) result.Add(DesktopPluginHeading(PluginLabel(heading), project ? [] : columns, lead));
+            if (!stacked) result.Add(DesktopPluginHeading(PluginLabel(heading), project ? [] : columns, lead));
             else
             {
                 result.Add(SettingsCaption(PluginLabel(heading)));
@@ -173,7 +185,7 @@ public sealed partial class Workspace
         output.AddRange(accounts.SelectMany(a => a.Catalogs).SelectMany(c => Entries(c["challenges"]))
             .DistinctBy(c => (string?)c["op_id"]).Select(PluginChallenge));
         return output;
-    }, Design.Compact ? 16 : 24);
+    }, gap);
 
     private static Node PluginNote(string text) => Column(Text(text).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap())
         .AlignItems(Align.Stretch).MinHeight(44).Justify(Justify.Center).Padding(12, 10);
