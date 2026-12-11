@@ -58,7 +58,21 @@ def capture_group(driver, group):
         capture_compact_details(driver, sections=group == "settings-sections", plugins=group == "plugins")
         return
     threads(driver)
-    if group == 'tools':
+    if group in ('context', 'context-edit'):
+        conversation(driver)
+        driver.find_text('Search notebook titles', y_max=60, timeout=12)
+        from context_routes import capture_editable, meter
+        if group == 'context-edit':
+            capture_editable(driver)
+            return
+        def open_context():
+            meter(driver)
+            driver.find_text('Waiting for context observation', y_min=370, timeout=12)
+            driver.capture('composer-context-window', 'automatically compacts', region=(0, 360, 390, 844))
+            driver.key('Escape')
+            driver.find_text('Search notebook titles', y_max=60, timeout=10)
+        driver.attempt('composer-context-window', open_context)
+    elif group == 'tools':
         conversation(driver)
         driver.find_text('Search notebook titles', y_max=60, timeout=12)
         record(driver, 'panel', 'Uncommitted changes', lambda: open_panels(driver))

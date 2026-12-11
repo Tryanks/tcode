@@ -68,6 +68,19 @@ def prepare(args):
         elif args.scene in {"settings-conditional", "settings-guide"}:
             from settings_fixture import write_settings_fixture
             write_settings_fixture(root / "profile", args.scene, args.provider_cli)
+        elif args.scene == "context-edit":
+            # Claude Code's bundled catalog advertises Auto, 1M, and a custom minimum of 100k.
+            profile = root / "profile"
+            index = profile / "sessions.json"
+            data = json.loads(index.read_text())
+            session = next(row for row in data["sessions"] if row["id"] == "filter-notes")
+            session.update(provider="claude_code", model="claude-opus-5-5")
+            index.write_text(json.dumps(data))
+            journal = profile / "filter-notes.jsonl"
+            events = [json.loads(line) for line in journal.read_text().splitlines()]
+            events[-1]["event"]["usage"] = {"freshness":"current", "used_tokens":46000, "context_window":200000,
+                                           "total_processed_tokens":56000}
+            journal.write_text("".join(json.dumps(event) + "\n" for event in events))
         elif args.scene == "move-target":
             target = root / "Archive Notebooks"
             target.mkdir()

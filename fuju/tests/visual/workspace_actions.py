@@ -2,7 +2,15 @@
 
 
 def capture_actions(window):
-    window.find_text("Extra spaces are ignored", x_min=255, timeout=35)
+    if window.scene == "move-target":
+        window.find_text("Add sample", x_max=255, timeout=35)
+    else:
+        window.find_text("Extra spaces are ignored", x_min=255, timeout=35)
+
+    if window.scene == "context-edit":
+        from context_routes import capture_editable
+        capture_editable(window)
+        return
 
     def menu_at(label, **bounds):
         point = window.find_text(label, **bounds)
@@ -95,7 +103,8 @@ def capture_actions(window):
               region=(260, 35, 1120, 710), verify=stays_open)
     visit("thread-export", lambda: choose(thread, "Export as Markdown"), "Export thread", region=(250, 35, 1150, 690))
     visit("thread-delete", lambda: choose(thread, "Delete"), "permanently", region=(254, 35, 1130, 700))
-    visit("composer-context-window", lambda: window.click(566, window.height - 77), "Context Window",
+    from context_routes import meter
+    visit("composer-context-window", lambda: meter(window), "automatically compacts",
           region=(250, 35, 1140, 755))
     visit("composer-branches", lambda: window.click_text("main", x_min=800, y_min=window.height - 50), "main",
           region=(260, 60, 1140, window.height - 45))
