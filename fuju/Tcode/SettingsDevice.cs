@@ -131,13 +131,14 @@ public sealed partial class Workspace
             return L(labels[Math.Max(0, index)]);
         }
         var choices = options.Select((option, i) => MenuFlyoutItem(L(labels[i]), () => DevicePreferences.Save(option, path))).ToArray();
-        var selector = Row(Text(Selected).FontSize(14).Grow(), Design.Icon("chevron-down", 12).Foreground(Design.Muted))
+        var selector = Row(Text(Selected).FontSize(Design.Compact ? 16 : 14).Grow(),
+                Design.Icon("chevron-down", Design.Compact ? 16 : 12).Foreground(Design.Muted))
             .Width(182).Height(32).AlignItems(Align.Center).Padding(10, 0).CornerRadius(8).Border(1, Design.Border)
             .Hover(v => v.Background(Design.Hover)).Clickable(() => {}).Focusable().MenuFlyout(choices).AccessibleName(L(label));
         return SettingRow(label, selector);
     }
 
-    private Node DeviceField(string key, string current, string placeholder, Action<string> apply, float width)
+    private Node DeviceField(string key, string current, string placeholder, Action<string> apply, float width, bool fillCompactRow = false)
     {
         var field = TextField(current).Placeholder(placeholder).AccessibleName(L(key)).ClearButton(false)
             .Border(0, Color.Transparent).Background(Color.Transparent).Padding(10, 0).FontSize(14).Grow();
@@ -150,7 +151,11 @@ public sealed partial class Workspace
         }
         field.OnFocusChanged(focused => { if (!focused) Commit(); });
         field.OnKeyDown(e => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } });
-        var control = Row(field).Width(width).Height(32).AlignItems(Align.Stretch).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(8).Clip();
+        bool compact = fillCompactRow && Design.Compact;
+        var control = Row(field).Height(compact ? 44 : 32).AlignItems(Align.Stretch)
+            .Background(Design.Canvas).Border(1, Design.Input).CornerRadius(8).Clip();
+        if (compact) control.AlignSelf(Align.Stretch).Background(() => window.Theme.Get(Design.Canvas).WithAlpha(1));
+        else control.Width(width);
         Node? reset = key != "settings.device_name.title" ? null : Show(() => { _ = SettingsRevision; return DevicePreferences.Read("device_name") != null; }, () =>
             Design.IconButton("undo", L("settings.reset_item"), () =>
             {
@@ -191,8 +196,8 @@ public sealed partial class Workspace
         field.OnFocusChanged(focused => { if (!focused) Commit(); });
         var buttons = Column(Design.IconButton("chevron-up", L(key) + " +", () => Step(1), 11, 14),
             Design.IconButton("chevron-down", L(key) + " −", () => Step(-1), 11, 14)).Justify(Justify.Center).Width(16);
-        var control = Row(field, buttons).Width(96).Height(32).AlignItems(Align.Stretch).Border(1, Design.Input)
-            .Background(Design.Canvas).CornerRadius(8).Clip();
+        var control = Row(field, buttons).Width(96).Height(Design.Compact ? 44 : 32).AlignItems(Align.Stretch).Border(1, Design.Input)
+            .Background(() => Design.Compact ? window.Theme.Get(Design.Canvas).WithAlpha(1) : window.Theme.Get(Design.Canvas)).CornerRadius(8).Clip();
         var reset = Show(() => { _ = SettingsRevision; return DevicePreferences.Read("remote_attachment_limit_mib") != null; }, () =>
             Design.IconButton("undo", L("settings.reset_item"), () => { DevicePreferences.Save(null, "remote_attachment_limit_mib");
                 field.Text = saved = DevicePreferences.RemoteAttachmentLimit.ToString(); }, 12, 16));
@@ -207,13 +212,13 @@ public sealed partial class Workspace
                 ["settings.theme.system", "settings.theme.light", "settings.theme.dark"])),
         SettingGroup("settings.device_section",
             DeviceField("settings.device_name.title", (string?)DevicePreferences.Read("device_name") ?? (OperatingSystem.IsBrowser() ? L("settings.device_name.placeholder") : Environment.MachineName),
-                L("settings.device_name.placeholder"), v => DevicePreferences.Save(OptionalValue(v), "device_name"), 240),
+                L("settings.device_name.placeholder"), v => DevicePreferences.Save(OptionalValue(v), "device_name"), 240, fillCompactRow: true),
             AttachmentLimitField(),
             Show(() => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() && !OperatingSystem.IsBrowser(), () => SettingRow("settings.system_notifications.title",
                 SettingToggle("settings.system_notifications.title", () =>
                 {
                     _ = SettingsRevision;
                     return (bool?)DevicePreferences.Read("system_notifications") == true;
-                }, v => DevicePreferences.Save(v, "system_notifications"))))))
+                }, v => DevicePreferences.Save(v, "system_notifications")), inlineControl: true))))
         .AlignItems(Align.Stretch).Gap(24);
 }

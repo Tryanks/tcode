@@ -178,16 +178,17 @@ public sealed partial class Workspace
         return Column(SettingsCaption(L(key)), SettingsCard(body)).AlignItems(Align.Stretch);
     }
 
-    private Node SettingRow(string key, Node control, Node? reset = null)
+    private Node SettingRow(string key, Node control, Node? reset = null, bool inlineControl = false)
     {
         var caption = Text(L(key)).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 22 : 20).FontWeight(400).Color(Design.Ink).Wrap();
         Node title = reset == null ? caption : Row(caption, reset).AlignItems(Align.Center).Gap(4);
         var labels = Column(title).AlignItems(Align.Stretch).Gap(2);
         var descKey = key == "settings.reset_all" ? "settings.restore_description" : key.EndsWith(".title", StringComparison.Ordinal) ? key[..^5] + "description" : key + "_description";
         if (L(descKey) != descKey) labels.Add(Text(L(descKey)).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Wrap());
-        if (Design.Compact)
+        if (Design.Compact && !inlineControl)
             return Column(labels, control).AlignItems(Align.Start).Gap(8).Padding(12, 10, 12, 10).MinHeight(44);
-        return Row(labels.Grow(), control).Gap(12).Padding(12, 9, 14, 9).AlignItems(Align.Center).MinHeight(44);
+        return Row(labels.Grow(), control).Gap(12).Padding(12, Design.Compact ? 10 : 9, Design.Compact ? 12 : 14, Design.Compact ? 10 : 9)
+            .AlignItems(Align.Center).MinHeight(44);
     }
 
     private Node SettingToggle(string key, Func<bool> value, Action<bool> set)
