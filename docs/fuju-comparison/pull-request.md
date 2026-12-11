@@ -1,361 +1,522 @@
 ## GUI migration
 
-Desktop, mobile and web now start Fuju. The Rust host owns sessions, agents, storage, authorization, Git and terminals. The GPUI reference remains available with `gpui-comparison`.
+Desktop, mobile and Web use Fuju. The Rust host continues to provide sessions, storage, Git and terminals.
 
-## Before and after
+## Screenshot comparison
 
-The gallery contains **216 matched state and theme pairs**. Original at left, Fuju at right. Both use the same saved session, worktree and viewport. Measurements include every RGB difference.
+240 matched state and theme pairs. GPUI is on the left and Fuju on the right. Where both themes have been captured, light appears above dark. Each image contains the original full-resolution pixels.
 
-[Open the full-size gallery](https://github.com/jiayuqi7813/tcode/blob/7edc1962c688/docs/fuju-comparison/gallery.md) · [Source and reproduction](https://github.com/jiayuqi7813/tcode/blob/7edc1962c688/docs/fuju-comparison/README.md) · [Pixel differences](https://github.com/jiayuqi7813/tcode/blob/7edc1962c688/docs/fuju-comparison/metrics.json) · [Image and fixture hashes](https://github.com/jiayuqi7813/tcode/blob/7edc1962c688/docs/fuju-comparison/provenance.json)
+2 pairs have identical RGB pixels. The largest changed-pixel fraction is 100.00%.
+
+[Full-size PNGs and measurements](https://github.com/jiayuqi7813/tcode/blob/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/gallery.md) · [Capture records](https://github.com/jiayuqi7813/tcode/blob/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/provenance.json) · [Interaction inventory](https://github.com/jiayuqi7813/tcode/blob/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/interaction-coverage.md)
 
 ## Verification
 
-- All 31 managed desktop tests passed against the Rust host. Pane split actions were also checked on both sides of the 745px and 911px thresholds. The compact client also handled a long press, keyboard dismissal, moving threads into and out of Pinned, and navigation between saved machine groups.
-- The production WebAssembly client passed asset verification (153 files and four integrity mappings). Real Chromium mouse and touch sessions opened and closed Bash in both themes and received both acknowledgments from Rust. Twelve open Git menus survived 72 viewport changes. Fresh project and scratch drafts both persisted text.
-- The default Linux desktop build shipped the app, Rust host and native preview companion together. All three were checked. Sway displayed WebKit in the original and Fuju windows. A real HTML form received pointer and keyboard edits, including accented and Chinese text, and exchanged clipboard content with Fuju in both directions. X11 also loaded the local page. Native Wayland embedding requires libwayland-client 1.23 or later.
-- Rust formatting and all-target workspace Clippy passed. Nextest ran 1,387 tests across 47 binaries and reported 1,383 passes, two failures and two timeouts. Seven additional tests were skipped. All four passed when rerun using the same binaries in fresh GUI sessions or a temporary directory with adequate disk space. A new test confirmed that the Fuju turn controls match the capabilities of every provider. The final full run included this test and passed all 1,388 runnable tests across 48 binaries on their first attempt, with seven skipped. The multi-block attachment test now uses its own PNG. Browser password and screenshot-comparator tests also passed.
-- The compact reference runs the upstream phone example on Linux. Chromium uses a 390 × 844 viewport. Android ARM64 and macOS ARM64 managed builds completed. Native Windows, macOS, Android and iOS screenshot comparisons remain open. Existing Zed SSH entries refresh when the user opens that machine in Zed from Fuju.
+- The managed integration suite passed all 34 tests at the machine-dialog and PR-link revision. Those tests exercised the Rust host, remote validation, keyboard navigation and local file operations. Each screenshot identifies the client build it exercised.
+- The Linux desktop, the upstream phone example at 390 × 844, the actual 390 × 844 Chromium client and native Wayland Preview are represented here. The platform names on the images identify the runtime actually used.
+- The X11 driver checks the private display server, window owner and application process. The browser driver records the WASM responses used in the capture. Two corrected Web reference frames include the previous immutable reference and the reason in the capture records.
+- Uncaptured secondary pages and conditions are listed in the interaction inventory. Native Windows, macOS, iOS and Android screenshot pairs are still outstanding.
 
-Only the two browser sign-in pairs match pixel for pixel. The other 214 pairs differ, with up to 50.23% of pixels changed. For example, at 390 pixels wide the first line of the Threads setting for long commands fits one more word in Fuju. The General device-name field is two pixels wider in Fuju and sits one pixel higher.
+<details><summary>Linux desktop (85 views)</summary>
 
-<details><summary>Linux desktop · Light · Workspace</summary>
+**Subagents** · light then dark
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Populated conversation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/chat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/chat.png)|
-| Conversation with linked work |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/chat-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/chat-linked.png)|
-| Eight activity cards (1500 × 1000) |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/workspace-activity.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/workspace-activity.png)|
-| Existing empty thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/empty.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/empty.png)|
-| Welcome |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/empty-no-project.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/empty-no-project.png)|
-| New thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/draft.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/draft.png)|
-| Question |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/question.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/question.png)|
-| Expanded work log |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/worklog-expanded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/worklog-expanded.png)|
-| Queued messages |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/queue.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/queue.png)|
-| Work log |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/worklog.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/worklog.png)|
-| Approval |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/approval.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/approval.png)|
-| Markdown |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/markdown.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/markdown.png)|
-| Command palette |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/palette.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/palette.png)|
-| Grouped sidebar |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/sidebar-grouped.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/sidebar-grouped.png)|
-| Flat sidebar |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/sidebar-flat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/sidebar-flat.png)|
-| Collapsed sidebar |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/sidebar-collapsed.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/sidebar-collapsed.png)|
-| Settled threads folded |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/sidebar-settled-folded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/sidebar-settled-folded.png)|
-| Project folded |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/sidebar-project-folded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/sidebar-project-folded.png)|
-| Split right |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/panes-columns.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/panes-columns.png)|
-| Split down |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/panes-rows.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/panes-rows.png)|
-| Model menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/composer-models.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/composer-models.png)|
-| Permission menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/composer-permissions.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/composer-permissions.png)|
-| Project menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/project-menu.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/project-menu.png)|
+![Subagents](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/agents.webp)
+
+**Approval** · light then dark
+
+![Approval](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/approval.webp)
+
+**Archive confirmation** · light then dark
+
+![Archive confirmation](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/archive-confirmation.webp)
+
+**Populated conversation** · light then dark
+
+![Populated conversation](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/chat.webp)
+
+**Conversation with linked work** · light then dark
+
+![Conversation with linked work](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/chat-linked.webp)
+
+**Composer branches** · dark
+
+![Composer branches](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/composer-branches.webp)
+
+**Composer context window** · dark
+
+![Composer context window](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/composer-context-window.webp)
+
+**Model menu** · light then dark
+
+![Model menu](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/composer-models.webp)
+
+**Permission menu** · light then dark
+
+![Permission menu](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/composer-permissions.webp)
+
+**Changes** · light then dark
+
+![Changes](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/diff.webp)
+
+**Expanded changes** · light then dark
+
+![Expanded changes](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/diff-expanded.webp)
+
+**Changes with linked work** · light then dark
+
+![Changes with linked work](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/diff-linked.webp)
+
+**New thread** · light then dark
+
+![New thread](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/draft.webp)
+
+**Existing empty thread** · light then dark
+
+![Existing empty thread](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/empty.webp)
+
+**Welcome** · light then dark
+
+![Welcome](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/empty-no-project.webp)
+
+**Commit dialog** · light then dark
+
+![Commit dialog](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/git-commit.webp)
+
+**Header git menu** · light then dark
+
+![Header git menu](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/header-git-menu.webp)
+
+**Machines** · light then dark
+
+![Machines](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/machines.webp)
+
+**Saved two-machine group** · light then dark
+
+![Saved two-machine group](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/machines-saved-group.webp)
+
+**Markdown** · light then dark
+
+![Markdown](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/markdown.webp)
+
+**Legacy migration failure** · light then dark
+
+![Legacy migration failure](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/migration-failure.webp)
+
+**Legacy migration in progress** · light then dark
+
+![Legacy migration in progress](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/migration-progress.webp)
+
+**Pairing form** · light then dark
+
+![Pairing form](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/pair.webp)
+
+**Command palette** · light then dark
+
+![Command palette](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/palette.webp)
+
+**Pane menu** · light then dark
+
+![Pane menu](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/pane-menu.webp)
+
+**Split right** · light then dark
+
+![Split right](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/panes-columns.webp)
+
+**Split down** · light then dark
+
+![Split down](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/panes-rows.webp)
+
+**Plan** · light then dark
+
+![Plan](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/plan.webp)
+
+**Plan with linked work** · light then dark
+
+![Plan with linked work](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/plan-linked.webp)
+
+**Preview** · light then dark
+
+![Preview](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/preview.webp)
+
+**Project add** · light then dark
+
+![Project add](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/project-add.webp)
+
+**Project archive all** · light then dark
+
+![Project archive all](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/project-archive-all.webp)
+
+**Project change path** · light then dark
+
+![Project change path](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/project-change-path.webp)
+
+**Project icon** · light then dark
+
+![Project icon](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/project-icon.webp)
+
+**Project menu** · light then dark
+
+![Project menu](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/project-menu.webp)
+
+**Project remove** · light
+
+![Project remove](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/project-remove.webp)
+
+**Pull request detail** · light then dark
+
+![Pull request detail](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/pull-request-detail.webp)
+
+**Pull requests** · light then dark
+
+![Pull requests](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/pull-requests.webp)
+
+**Linked pull requests** · light then dark
+
+![Linked pull requests](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/pull-requests-linked.webp)
+
+**Question** · light then dark
+
+![Question](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/question.webp)
+
+**Queued messages** · light then dark
+
+![Queued messages](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/queue.webp)
+
+**Custom ACP harness** · light then dark
+
+![Custom ACP harness](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-acp-custom.webp)
+
+**ACP marketplace** · light then dark
+
+![ACP marketplace](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-acp-marketplace.webp)
+
+**Add Git platform** · light then dark
+
+![Add Git platform](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-add-git-platform.webp)
+
+**Archived threads** · light then dark
+
+![Archived threads](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-archived.webp)
+
+**Plugin catalog** · light then dark
+
+![Plugin catalog](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-browse-plugins.webp)
+
+**Collaboration** · light then dark
+
+![Collaboration](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-collaboration.webp)
+
+**Computer use** · light then dark
+
+![Computer use](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-computer-use.webp)
+
+**Control** · light then dark
+
+![Control](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-control.webp)
+
+**Edit a collaboration** · light then dark
+
+![Edit a collaboration](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-edit-collaboration.webp)
+
+**General** · light then dark
+
+![General](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-general.webp)
+
+**Connect a Git host** · light then dark
+
+![Connect a Git host](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-git-host.webp)
+
+**Git platforms** · light then dark
+
+![Git platforms](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-git-platforms.webp)
+
+**Machine group** · light then dark
+
+![Machine group](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-group.webp)
+
+**Harness account** · light then dark
+
+![Harness account](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-harness-account.webp)
+
+**Harness installation** · light then dark
+
+![Harness installation](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-harness-install.webp)
+
+**Harnesses** · light then dark
+
+![Harnesses](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-harnesses.webp)
+
+**Paused Forgejo host** · light then dark
+
+![Paused Forgejo host](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-host-managed.webp)
+
+**Maintenance** · light then dark
+
+![Maintenance](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-maintenance.webp)
+
+**Collaboration model guide** · light then dark
+
+![Collaboration model guide](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-model-guide.webp)
+
+**New collaboration** · light then dark
+
+![New collaboration](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-new-collaboration.webp)
+
+**Plugins** · light then dark
+
+![Plugins](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-plugins.webp)
+
+**Preview** · light then dark
+
+![Preview](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-preview.webp)
+
+**Project thread rules** · light then dark
+
+![Project thread rules](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-project-thread-rules.webp)
+
+**Remote** · light then dark
+
+![Remote](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-remote.webp)
+
+**Restore defaults confirmation** · light then dark
+
+![Restore defaults confirmation](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-restore-confirmation.webp)
+
+**Shared spaces** · light then dark
+
+![Shared spaces](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-spaces.webp)
+
+**Threads** · light then dark
+
+![Threads](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-threads.webp)
+
+**Traverse** · light then dark
+
+![Traverse](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-traverse.webp)
+
+**Usage** · light then dark
+
+![Usage](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/settings-usage.webp)
+
+**Collapsed sidebar** · light then dark
+
+![Collapsed sidebar](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/sidebar-collapsed.webp)
+
+**Flat sidebar** · light then dark
+
+![Flat sidebar](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/sidebar-flat.webp)
+
+**Grouped sidebar** · light then dark
+
+![Grouped sidebar](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/sidebar-grouped.webp)
+
+**Group workspace** · light then dark
+
+![Group workspace](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/sidebar-machine-group.webp)
+
+**Project folded** · light then dark
+
+![Project folded](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/sidebar-project-folded.webp)
+
+**Settled threads folded** · light then dark
+
+![Settled threads folded](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/sidebar-settled-folded.webp)
+
+**Terminal** · light then dark
+
+![Terminal](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/terminal.webp)
+
+**Thread delete** · dark
+
+![Thread delete](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/thread-delete.webp)
+
+**Thread export** · light then dark
+
+![Thread export](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/thread-export.webp)
+
+**Thread menu** · light then dark
+
+![Thread menu](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/thread-menu.webp)
+
+**Thread move** · light then dark
+
+![Thread move](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/thread-move.webp)
+
+**Thread rename** · light then dark
+
+![Thread rename](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/thread-rename.webp)
+
+**Work log** · light then dark
+
+![Work log](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/worklog.webp)
+
+**Expanded work log** · light then dark
+
+![Expanded work log](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/worklog-expanded.webp)
+
+**Eight activity cards (1500 × 1000)** · light then dark
+
+![Eight activity cards (1500 × 1000)](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-x11/workspace-activity.webp)
 
 </details>
 
-<details><summary>Linux desktop · Light · Machines</summary>
+<details><summary>Linux compact window (27 views)</summary>
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Machines |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/machines.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/machines.png)|
-| Pairing form |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/pair.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/pair.png)|
-| Saved two-machine group |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/machines-saved-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/machines-saved-group.png)|
-| Group workspace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/sidebar-machine-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/sidebar-machine-group.png)|
+**Arrange threads** · light then dark
 
-</details>
+![Arrange threads](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/arrange.webp)
 
-<details><summary>Linux desktop · Light · Tools</summary>
+**Thread context menu** · light then dark
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Changes |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/diff.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/diff.png)|
-| Expanded changes |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/diff-expanded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/diff-expanded.png)|
-| Commit dialog |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/git-commit.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/git-commit.png)|
-| Plan |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/plan.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/plan.png)|
-| Plan with linked work |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/plan-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/plan-linked.png)|
-| Changes with linked work |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/diff-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/diff-linked.png)|
-| Terminal |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/terminal.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/terminal.png)|
-| Subagents |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/agents.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/agents.png)|
-| Pull requests |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/pull-requests.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/pull-requests.png)|
-| Linked pull requests |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/pull-requests-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/pull-requests-linked.png)|
-| Pull request detail |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/pull-request-detail.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/pull-request-detail.png)|
-| Preview |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/preview.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/preview.png)|
+![Thread context menu](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/arrange-menu.webp)
 
-</details>
+**Thread** · light then dark
 
-<details><summary>Linux desktop · Light · Settings</summary>
+![Thread](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/chat.webp)
 
-| State | GPUI | Fuju |
-|---|---|---|
-| General |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-general.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-general.png)|
-| Remote |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-remote.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-remote.png)|
-| Shared spaces |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-spaces.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-spaces.png)|
-| Machine group |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-group.png)|
-| Traverse |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-traverse.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-traverse.png)|
-| Threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-threads.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-threads.png)|
-| Project thread rules |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-project-thread-rules.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-project-thread-rules.png)|
-| Control |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-control.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-control.png)|
-| Collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-collaboration.png)|
-| Harnesses |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-harnesses.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-harnesses.png)|
-| Harness installation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-harness-install.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-harness-install.png)|
-| Harness account |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-harness-account.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-harness-account.png)|
-| ACP marketplace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-acp-marketplace.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-acp-marketplace.png)|
-| Git platforms |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-git-platforms.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-git-platforms.png)|
-| Connect a Git host |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-git-host.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-git-host.png)|
-| Paused Forgejo host |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-host-managed.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-host-managed.png)|
-| Add Git platform |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-add-git-platform.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-add-git-platform.png)|
-| Usage |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-usage.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-usage.png)|
-| Plugins |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-plugins.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-plugins.png)|
-| Archived threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-archived.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-archived.png)|
-| New collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-new-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-new-collaboration.png)|
-| Edit a collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-edit-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-edit-collaboration.png)|
-| Collaboration model guide |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-model-guide.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-model-guide.png)|
-| Plugin catalog |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-browse-plugins.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-browse-plugins.png)|
-| Custom ACP harness |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-acp-custom.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-acp-custom.png)|
-| Computer use |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-computer-use.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-computer-use.png)|
-| Preview |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-preview.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-preview.png)|
-| Maintenance |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-maintenance.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-maintenance.png)|
+**Saved machine group** · light then dark
 
-</details>
+![Saved machine group](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/compact-machines-saved-group.webp)
 
-<details><summary>Linux desktop · Light · Dialogs</summary>
+**Machine group workspace** · light then dark
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Legacy migration in progress |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/migration-progress.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/migration-progress.png)|
-| Legacy migration failure |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/migration-failure.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/migration-failure.png)|
-| Archive confirmation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/archive-confirmation.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/archive-confirmation.png)|
-| Restore defaults confirmation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/gpui/settings-restore-confirmation.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/light/fuju/settings-restore-confirmation.png)|
+![Machine group workspace](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/compact-sidebar-machine-group.webp)
 
-</details>
+**Machines** · light then dark
 
-<details><summary>Linux desktop · Dark · Workspace</summary>
+![Machines](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/machines.webp)
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Populated conversation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/chat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/chat.png)|
-| Conversation with linked work |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/chat-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/chat-linked.png)|
-| Eight activity cards (1500 × 1000) |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/workspace-activity.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/workspace-activity.png)|
-| Existing empty thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/empty.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/empty.png)|
-| Welcome |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/empty-no-project.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/empty-no-project.png)|
-| New thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/draft.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/draft.png)|
-| Question |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/question.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/question.png)|
-| Expanded work log |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/worklog-expanded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/worklog-expanded.png)|
-| Queued messages |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/queue.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/queue.png)|
-| Work log |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/worklog.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/worklog.png)|
-| Approval |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/approval.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/approval.png)|
-| Markdown |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/markdown.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/markdown.png)|
-| Command palette |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/palette.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/palette.png)|
-| Grouped sidebar |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/sidebar-grouped.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/sidebar-grouped.png)|
-| Flat sidebar |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/sidebar-flat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/sidebar-flat.png)|
-| Collapsed sidebar |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/sidebar-collapsed.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/sidebar-collapsed.png)|
-| Settled threads folded |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/sidebar-settled-folded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/sidebar-settled-folded.png)|
-| Project folded |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/sidebar-project-folded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/sidebar-project-folded.png)|
-| Split right |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/panes-columns.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/panes-columns.png)|
-| Split down |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/panes-rows.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/panes-rows.png)|
-| Model menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/composer-models.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/composer-models.png)|
-| Permission menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/composer-permissions.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/composer-permissions.png)|
-| Project menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/project-menu.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/project-menu.png)|
+**Pair** · light then dark
 
-</details>
+![Pair](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/pair.webp)
 
-<details><summary>Linux desktop · Dark · Machines</summary>
+**Panel** · light then dark
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Machines |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/machines.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/machines.png)|
-| Pairing form |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/pair.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/pair.png)|
-| Saved two-machine group |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/machines-saved-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/machines-saved-group.png)|
-| Group workspace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/sidebar-machine-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/sidebar-machine-group.png)|
+![Panel](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/panel.webp)
+
+**Pull request detail** · light then dark
+
+![Pull request detail](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/pull-request-detail.webp)
+
+**Settings** · light then dark
+
+![Settings](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings.webp)
+
+**Archived threads** · light then dark
+
+![Archived threads](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-archived.webp)
+
+**Collaboration** · light then dark
+
+![Collaboration](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-collaboration.webp)
+
+**Computer use** · light then dark
+
+![Computer use](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-computer-use.webp)
+
+**Control** · light then dark
+
+![Control](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-control.webp)
+
+**General** · light then dark
+
+![General](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-general.webp)
+
+**Git platforms** · light then dark
+
+![Git platforms](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-git-platforms.webp)
+
+**Harness account** · light then dark
+
+![Harness account](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-harness-detail.webp)
+
+**Harnesses** · light then dark
+
+![Harnesses](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-harnesses.webp)
+
+**Maintenance** · light then dark
+
+![Maintenance](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-maintenance.webp)
+
+**Plugins** · light then dark
+
+![Plugins](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-plugins.webp)
+
+**Claude Code plugin settings** · light then dark
+
+![Claude Code plugin settings](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-plugins-harness.webp)
+
+**Git platform** · light then dark
+
+![Git platform](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-source-control-host.webp)
+
+**Project thread rules** · light then dark
+
+![Project thread rules](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-thread-rules.webp)
+
+**Threads** · light then dark
+
+![Threads](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-threads.webp)
+
+**Usage** · light then dark
+
+![Usage](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/settings-usage.webp)
+
+**Grouped threads** · light then dark
+
+![Grouped threads](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/threads.webp)
+
+**Flat threads** · light then dark
+
+![Flat threads](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-compact/threads-flat.webp)
 
 </details>
 
-<details><summary>Linux desktop · Dark · Tools</summary>
+<details><summary>Mobile web (9 views)</summary>
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Changes |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/diff.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/diff.png)|
-| Expanded changes |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/diff-expanded.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/diff-expanded.png)|
-| Commit dialog |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/git-commit.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/git-commit.png)|
-| Plan |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/plan.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/plan.png)|
-| Plan with linked work |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/plan-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/plan-linked.png)|
-| Changes with linked work |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/diff-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/diff-linked.png)|
-| Terminal |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/terminal.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/terminal.png)|
-| Subagents |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/agents.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/agents.png)|
-| Pull requests |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/pull-requests.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/pull-requests.png)|
-| Linked pull requests |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/pull-requests-linked.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/pull-requests-linked.png)|
-| Pull request detail |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/pull-request-detail.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/pull-request-detail.png)|
-| Preview |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/preview.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/preview.png)|
+**Sign in to the host** · light then dark
 
-</details>
+![Sign in to the host](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/browser-sign-in.webp)
 
-<details><summary>Linux desktop · Dark · Settings</summary>
+**Changes** · light then dark
 
-| State | GPUI | Fuju |
-|---|---|---|
-| General |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-general.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-general.png)|
-| Remote |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-remote.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-remote.png)|
-| Shared spaces |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-spaces.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-spaces.png)|
-| Machine group |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-group.png)|
-| Traverse |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-traverse.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-traverse.png)|
-| Threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-threads.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-threads.png)|
-| Project thread rules |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-project-thread-rules.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-project-thread-rules.png)|
-| Control |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-control.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-control.png)|
-| Collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-collaboration.png)|
-| Harnesses |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-harnesses.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-harnesses.png)|
-| Harness installation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-harness-install.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-harness-install.png)|
-| Harness account |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-harness-account.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-harness-account.png)|
-| ACP marketplace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-acp-marketplace.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-acp-marketplace.png)|
-| Git platforms |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-git-platforms.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-git-platforms.png)|
-| Connect a Git host |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-git-host.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-git-host.png)|
-| Paused Forgejo host |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-host-managed.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-host-managed.png)|
-| Add Git platform |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-add-git-platform.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-add-git-platform.png)|
-| Usage |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-usage.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-usage.png)|
-| Plugins |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-plugins.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-plugins.png)|
-| Archived threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-archived.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-archived.png)|
-| New collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-new-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-new-collaboration.png)|
-| Edit a collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-edit-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-edit-collaboration.png)|
-| Collaboration model guide |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-model-guide.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-model-guide.png)|
-| Plugin catalog |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-browse-plugins.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-browse-plugins.png)|
-| Custom ACP harness |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-acp-custom.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-acp-custom.png)|
-| Computer use |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-computer-use.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-computer-use.png)|
-| Preview |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-preview.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-preview.png)|
-| Maintenance |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-maintenance.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-maintenance.png)|
+![Changes](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-diff.webp)
+
+**Command palette** · light then dark
+
+![Command palette](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-palette.webp)
+
+**Plan** · light then dark
+
+![Plan](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-plan.webp)
+
+**Pull requests** · light then dark
+
+![Pull requests](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-pull-requests.webp)
+
+**Settings** · light then dark
+
+![Settings](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-settings.webp)
+
+**Terminal** · light then dark
+
+![Terminal](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-terminal.webp)
+
+**Thread** · light then dark
+
+![Thread](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-thread.webp)
+
+**Workspace** · light then dark
+
+![Workspace](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/mobile-web/web-narrow-workspace.webp)
 
 </details>
 
-<details><summary>Linux desktop · Dark · Dialogs</summary>
+<details><summary>Linux Wayland desktop (1 views)</summary>
 
-| State | GPUI | Fuju |
-|---|---|---|
-| Legacy migration in progress |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/migration-progress.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/migration-progress.png)|
-| Legacy migration failure |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/migration-failure.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/migration-failure.png)|
-| Archive confirmation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/archive-confirmation.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/archive-confirmation.png)|
-| Restore defaults confirmation |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/gpui/settings-restore-confirmation.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-x11/dark/fuju/settings-restore-confirmation.png)|
+**Preview** · light then dark
 
-</details>
-
-<details><summary>Linux compact window · Light · Mobile navigation</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| Machines |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/machines.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/machines.png)|
-| Pair |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/pair.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/pair.png)|
-| Saved machine group |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/compact-machines-saved-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/compact-machines-saved-group.png)|
-| Machine group workspace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/compact-sidebar-machine-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/compact-sidebar-machine-group.png)|
-| Grouped threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/threads.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/threads.png)|
-| Flat threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/threads-flat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/threads-flat.png)|
-| Thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/chat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/chat.png)|
-| Panel |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/panel.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/panel.png)|
-| Pull request detail |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/pull-request-detail.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/pull-request-detail.png)|
-| Settings |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings.png)|
-| Thread context menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/arrange-menu.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/arrange-menu.png)|
-| Arrange threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/arrange.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/arrange.png)|
-
-</details>
-
-<details><summary>Linux compact window · Light · Settings</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| General |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-general.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-general.png)|
-| Threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-threads.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-threads.png)|
-| Control |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-control.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-control.png)|
-| Collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-collaboration.png)|
-| Harnesses |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-harnesses.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-harnesses.png)|
-| Git platforms |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-git-platforms.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-git-platforms.png)|
-| Usage |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-usage.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-usage.png)|
-| Plugins |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-plugins.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-plugins.png)|
-| Archived threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-archived.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-archived.png)|
-| Computer use |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-computer-use.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-computer-use.png)|
-| Maintenance |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-maintenance.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-maintenance.png)|
-| Project thread rules |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-thread-rules.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-thread-rules.png)|
-| Git platform |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-source-control-host.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-source-control-host.png)|
-| Harness account |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-harness-detail.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-harness-detail.png)|
-| Claude Code plugin settings |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/gpui/settings-plugins-harness.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/light/fuju/settings-plugins-harness.png)|
-
-</details>
-
-<details><summary>Linux compact window · Dark · Mobile navigation</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| Machines |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/machines.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/machines.png)|
-| Pair |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/pair.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/pair.png)|
-| Saved machine group |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/compact-machines-saved-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/compact-machines-saved-group.png)|
-| Machine group workspace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/compact-sidebar-machine-group.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/compact-sidebar-machine-group.png)|
-| Grouped threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/threads.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/threads.png)|
-| Flat threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/threads-flat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/threads-flat.png)|
-| Thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/chat.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/chat.png)|
-| Panel |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/panel.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/panel.png)|
-| Pull request detail |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/pull-request-detail.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/pull-request-detail.png)|
-| Settings |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings.png)|
-| Thread context menu |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/arrange-menu.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/arrange-menu.png)|
-| Arrange threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/arrange.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/arrange.png)|
-
-</details>
-
-<details><summary>Linux compact window · Dark · Settings</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| General |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-general.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-general.png)|
-| Threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-threads.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-threads.png)|
-| Control |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-control.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-control.png)|
-| Collaboration |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-collaboration.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-collaboration.png)|
-| Harnesses |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-harnesses.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-harnesses.png)|
-| Git platforms |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-git-platforms.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-git-platforms.png)|
-| Usage |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-usage.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-usage.png)|
-| Plugins |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-plugins.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-plugins.png)|
-| Archived threads |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-archived.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-archived.png)|
-| Computer use |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-computer-use.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-computer-use.png)|
-| Maintenance |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-maintenance.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-maintenance.png)|
-| Project thread rules |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-thread-rules.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-thread-rules.png)|
-| Git platform |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-source-control-host.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-source-control-host.png)|
-| Harness account |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-harness-detail.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-harness-detail.png)|
-| Claude Code plugin settings |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/gpui/settings-plugins-harness.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-compact/dark/fuju/settings-plugins-harness.png)|
-
-</details>
-
-<details><summary>Mobile web · Light · Browser routes</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| Sign in to the host |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/browser-sign-in.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/browser-sign-in.png)|
-| Workspace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-workspace.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-workspace.png)|
-| Thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-thread.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-thread.png)|
-| Settings |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-settings.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-settings.png)|
-| Command palette |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-palette.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-palette.png)|
-| Changes |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-diff.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-diff.png)|
-| Plan |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-plan.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-plan.png)|
-| Pull requests |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-pull-requests.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-pull-requests.png)|
-| Terminal |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/gpui/web-narrow-terminal.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/light/fuju/web-narrow-terminal.png)|
-
-</details>
-
-<details><summary>Mobile web · Dark · Browser routes</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| Sign in to the host |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/browser-sign-in.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/browser-sign-in.png)|
-| Workspace |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-workspace.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-workspace.png)|
-| Thread |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-thread.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-thread.png)|
-| Settings |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-settings.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-settings.png)|
-| Command palette |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-palette.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-palette.png)|
-| Changes |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-diff.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-diff.png)|
-| Plan |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-plan.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-plan.png)|
-| Pull requests |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-pull-requests.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-pull-requests.png)|
-| Terminal |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/gpui/web-narrow-terminal.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/mobile-web/dark/fuju/web-narrow-terminal.png)|
-
-</details>
-
-<details><summary>Linux Wayland desktop · Light · Tools</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| Preview |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-wayland/light/gpui/preview.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-wayland/light/fuju/preview.png)|
-
-</details>
-
-<details><summary>Linux Wayland desktop · Dark · Tools</summary>
-
-| State | GPUI | Fuju |
-|---|---|---|
-| Preview |![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-wayland/dark/gpui/preview.png)|![](https://raw.githubusercontent.com/jiayuqi7813/tcode/7edc196/docs/fuju-comparison/linux-wayland/dark/fuju/preview.png)|
+![Preview](https://raw.githubusercontent.com/jiayuqi7813/tcode/b665f3ccc06f1266212af8ee1344115f2450b87a/docs/fuju-comparison/pr-images/linux-wayland/preview.webp)
 
 </details>
