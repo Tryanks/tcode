@@ -1,0 +1,201 @@
+"""Capture settings destinations by their visible labels, on either desktop client."""
+
+
+def capture_settings(driver):
+    driver.attempt("settings-general", lambda: driver.capture("settings-general", expected="Appearance", x_min=255))
+
+    def navigate(label):
+        try:
+            driver.click_text(label, x_max=255)
+        except LookupError:
+            driver.scroll(125, driver.height // 2, 6)
+            try:
+                driver.click_text(label, x_max=255)
+            except LookupError:
+                driver.scroll(125, driver.height // 2, -12)
+                driver.click_text(label, x_max=255)
+
+    # A witness belongs to the body of the destination, never just its navigation label.
+    for slug, label, witness in (
+        ("remote", "Remote", "Let other devices connect"),
+        ("spaces", "Shared spaces", "Remote access is off"),
+        ("group", "Machine group", "Remote access is off"),
+        ("traverse", "Traverse", "Official"),
+        ("threads", "Threads", "Delete confirmation"),
+        ("control", "Control", "Available models"),
+        ("collaboration", "Collaboration", "decision model"),
+        ("harnesses", "Harnesses", "Add Harness"),
+        ("git-platforms", "Git Platforms", "pull requests"),
+        ("usage", "Usage", "Claude Code"),
+        ("plugins", "Plugins", "Claude Code"),
+        ("archived", "Archived Threads", "No archived threads"),
+        ("computer-use", "Computer Use", "Enable computer use"),
+        ("preview", "Preview", "Enable Preview"),
+        ("maintenance", "Maintenance", "Performance"),
+    ):
+        def take(slug=slug, label=label, witness=witness):
+            navigate(label)
+            driver.capture("settings-" + slug, expected=witness, x_min=255)
+
+        driver.attempt("settings-" + slug, take)
+
+    def market(custom=False):
+        navigate("Harnesses")
+        driver.click_text("Add Harness", x_min=255, timeout=12)
+        try:
+            if custom:
+                driver.click_text("Custom", x_min=255, timeout=8)
+                driver.capture("settings-acp-custom", expected="standard input",
+                               region=(driver.width // 2 - 332, 65, driver.width // 2 + 340, 535))
+            else:
+                driver.capture("settings-acp-marketplace", expected="Custom")
+        finally:
+            driver.key("Escape")
+
+    driver.attempt("settings-acp-marketplace", market)
+    driver.attempt("settings-acp-custom", lambda: market(True))
+
+    def detail(section, choices, name, witness, dismiss=True):
+        navigate(section)
+        for choice in choices:
+            try:
+                driver.click_text(choice, x_min=255, timeout=1.5)
+                break
+            except LookupError:
+                continue
+        else:
+            raise LookupError(f"No action {choices!r} on {section}")
+        try:
+            driver.capture(name, expected=witness)
+        finally:
+            if dismiss:
+                driver.key("Escape")
+
+    for section, choices, slug, witness in (
+        ("Harnesses", ("Claude Code",), "settings-harness-install", "on PATH"),
+        ("Git Platforms", ("Add Git platform", "Add Git platform…", "Add"), "settings-add-git-platform", "GitHub"),
+        ("Git Platforms", ("github.com", "GitHub", "Connect", "Manage"), "settings-git-host", "token"),
+        ("Collaboration", ("New collaboration", "New"), "settings-new-collaboration", "Decision model"),
+    ):
+        driver.attempt(slug, lambda section=section, choices=choices, slug=slug, witness=witness:
+                       detail(section, choices, slug, witness))
+    driver.attempt("settings-browse-plugins", lambda: detail("Plugins", ("Browse plugins",),
+                   "settings-browse-plugins", "Search", dismiss=False))
+
+    def project_rules():
+        navigate("Threads")
+        for _ in range(12):
+            try:
+                driver.click_text("Add project", x_min=255, timeout=.5)
+                break
+            except LookupError:
+                driver.scroll(750, driver.height - 130, 3)
+        else:
+            raise LookupError("Project override selector is missing")
+        for label in ("Quick Chat", "Field Notes", "Visual fixture", "Quick chat"):
+            try:
+                driver.click_text(label, x_min=255, timeout=1)
+                break
+            except LookupError:
+                continue
+        else:
+            # Fuju's native popup is a separate top-level surface. Use the focused menu item's
+            # keyboard path when neither contrast pass recognizes the seeded project's label.
+            driver.key("Down")
+            driver.key("Return")
+        try:
+            driver.capture("settings-project-thread-rules", expected="Use default")
+        finally:
+            driver.key("Escape")
+
+    driver.attempt("settings-project-thread-rules", project_rules)
+
+    def restore_confirmation():
+        navigate("Maintenance")
+        try:
+            driver.click_text("Restore defaults", x_min=255)
+        except LookupError:
+            # The original uses red on white for this action, which monochrome OCR can miss.
+            # Its trailing button is centered vertically against the four-line reset description.
+            _, y = driver.find_text("Restore all defaults", x_min=255)
+            right = (driver.width + 255) / 2 + min(768, driver.width - 255 - 48) / 2
+            driver.click(round(right - 80), y + 24)
+        try:
+            driver.capture("settings-restore-confirmation", expected="Restore default settings")
+        finally:
+            driver.key("Escape")
+
+    driver.attempt("settings-restore-confirmation", restore_confirmation)
+
+    # These pages require the installed-provider / paused-platform fixture, supplied separately.
+    if driver.targets and "settings-harness-account" in driver.targets:
+        driver.attempt("settings-harness-account", lambda: detail("Harnesses", ("Codex",),
+                       "settings-harness-account", "Field Notes account"))
+    if driver.targets and "settings-host-managed" in driver.targets:
+        driver.attempt("settings-host-managed", lambda: detail("Git Platforms", ("forgejo.example.invalid", "Manage"),
+                       "settings-host-managed", "Use this Git platform"))
+
+    if driver.targets and "settings-edit-collaboration" in driver.targets:
+        driver.attempt("settings-edit-collaboration", lambda: detail("Collaboration", ("Notebook release review",),
+                       "settings-edit-collaboration", "Coordinate the notebook release"))
+    if driver.targets and "settings-model-guide" in driver.targets:
+        def guide():
+            navigate("Collaboration")
+            _, y = driver.find_text("Model guides", x_min=255)
+            driver.click_text("Notebook reviewer", x_min=255, y_min=y + 5)
+            try:
+                driver.capture("settings-model-guide", expected="Start from the expected behavior")
+            finally:
+                driver.key("Escape")
+        driver.attempt("settings-model-guide", guide)
+
+
+def capture_compact_details(driver):
+    """Follow the phone navigation stack into project rules, a managed Git host and the Codex account list."""
+    def tap(label, *, y_min=48):
+        for movement in (0, 5, 5, 5, -18, 4, 4, 4):
+            if movement:
+                driver.scroll(driver.width // 2, driver.height * 2 // 3, movement)
+            try:
+                driver.click_text(label, y_min=y_min, timeout=1.3)
+                return
+            except LookupError:
+                continue
+        raise LookupError(f"Missing compact row {label!r}")
+
+    def menu():
+        import time
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            lines = driver.lines()
+            text = " ".join(word[0] for line in lines for word in line).casefold()
+            top = " ".join(word[0] for line in lines for word in line if word[2] < 48).casefold()
+            if "general" in text and ("shared spaces" in text or "machine group" in text):
+                return
+            if "open settings" in text and ("actions" in text or "toggle theme" in text):
+                driver.click_text("Open settings")
+            elif "no machines added" in text or "your machines" in text:
+                driver.click(22, 26)
+            elif "type a message" in text or "extra spaces" in text:
+                driver.click(22, 26)
+            elif (("search threads" in text or "add sample" in text or "draft the release" in text)
+                  and "settings" not in top):
+                driver.click(360, 26)
+            elif "settings" in top and ("this device" in text or "git platforms" in text and "harnesses" in text):
+                driver.scroll(160, 440, -18)
+            elif "settings" in top or "field notes account" in text or "use default" in text or "delete confirmation" in text:
+                driver.click(22, 26)
+            else:
+                time.sleep(.4)
+        raise LookupError('Unable to return to the Settings section list: ' + text[:150])
+
+    def capture(section, row, name, witness):
+        menu()
+        tap(section)
+        tap(row)
+        driver.capture(name, expected=witness)
+
+    driver.attempt('settings-thread-rules', lambda: capture('Threads', 'Field Notes', 'settings-thread-rules', 'Use default'))
+    driver.attempt('settings-source-control-host', lambda: capture('Git Platforms', 'forgejo.example.invalid',
+                   'settings-source-control-host', 'Use this Git platform'))
+    driver.attempt('settings-harness-detail', lambda: capture('Harnesses', 'Codex', 'settings-harness-detail', 'Field Notes account'))

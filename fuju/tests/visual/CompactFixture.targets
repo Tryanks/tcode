@@ -1,0 +1,5 @@
+<Project>
+  <Target Name="UseCompactTestLayout" BeforeTargets="CoreCompile">
+    <PropertyGroup><DefineConstants>$(DefineConstants);TCODE_VISUAL_PHONE</DefineConstants></PropertyGroup>
+  </Target>
+</Project>

@@ -1,0 +1,107 @@
+"""Capture the GPUI phone example and Fuju compact-layout build in a 390×844 Linux client window."""
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import time
+
+from capture import digest, fingerprints, isolated_environment
+from native_x11 import open_client
+
+
+def threads(driver):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        text = ' '.join(' '.join(word[0] for word in line) for line in driver.lines()).lower()
+        if 'draft the release' in text or 'add sample' in text:
+            return
+        if 'filter now' in text or 'extra spaces' in text or 'type a message' in text:
+            driver.click(22, 26)
+        elif 'no machines added' in text or 'invitation a machine' in text or 'general' in text and 'collaboration' in text:
+            driver.click(22, 26)
+        time.sleep(.35)
+    raise LookupError('The synthetic compact threads did not finish loading.')
+
+
+def record(driver, name, label, action):
+    def run():
+        action()
+        driver.capture(name, label)
+    driver.attempt(name, run)
+
+
+def conversation(driver):
+    try:
+        point = driver.find_text('Search notebook titles', timeout=1)
+    except LookupError:
+        driver.click_text('Settled', timeout=6)
+        point = driver.find_text('Search notebook titles', timeout=6)
+    driver.click(*point)
+
+
+def capture_group(driver, group):
+    if group == 'settings-details':
+        from settings_routes import capture_compact_details
+        capture_compact_details(driver)
+        return
+    threads(driver)
+    if group == 'tools':
+        conversation(driver)
+        driver.find_text('Search notebook titles', y_max=60, timeout=12)
+        record(driver, 'panel', 'Uncommitted changes', lambda: driver.click(359, 26))
+        try:
+            driver.click_text('Pull requests', timeout=2)
+        except LookupError:
+            # At 390px the original segmented tab strip scrolls horizontally; PR is partially exposed.
+            driver.click(364,84)
+        record(driver, 'pull-request-detail', 'Files', lambda: driver.click_text('Normalize notebook search', timeout=8))
+    elif group == 'threads':
+        record(driver, 'threads', 'Draft the release', lambda: None)
+        record(driver, 'threads-flat', 'Draft the release', lambda: driver.click(352, 132))
+        driver.click(352, 132)
+        # The settled synthetic thread has a real archived turn pair and markdown transcript.
+        record(driver, 'chat', 'Extra spaces', lambda: conversation(driver))
+    elif group == 'machines':
+        record(driver, 'machines', 'No machines added yet', lambda: driver.click(28, 26))
+        record(driver, 'pair', 'Paste the invitation', lambda: driver.click_text('Paste an invitation link'))
+    elif group == 'settings':
+        record(driver, 'settings', 'Collaboration', lambda: driver.click(360, 26))
+        record(driver, 'settings-general', 'Language', lambda: driver.click_text('General'))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    for key in ('client', 'seed', 'output'):
+        cli.add_argument('--' + key, type=Path, required=True)
+    cli.add_argument('--source-binary', type=Path)
+    cli.add_argument('--kind', choices=('gpui', 'fuju'), required=True)
+    cli.add_argument('--groups', default='threads,machines,settings')
+    args = cli.parse_args()
+    client, seed, output = args.client.resolve(), args.seed.resolve(), args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    meta = json.loads((seed / 'seed.json').read_text())
+    evidence = {**meta, 'scene':'compact-layout', 'geometry':[390,844], 'kind':args.kind, 'client':client.name,
+                'client_sha256':digest(args.source_binary or client), 'scale':1, 'dpi':96}
+    assembly = client.with_name('Tcode.dll')
+    if args.kind == 'fuju' and assembly.is_file():
+        evidence['Tcode.dll_sha256'] = digest(assembly)
+    (output / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
+    with tempfile.TemporaryDirectory() as tmp:
+        sandbox = Path(tmp)
+        profile = sandbox / 'profile'
+        # SQLite's -shm is a transient WAL index. The database and WAL are fingerprinted.
+        ignore = None if any(key.endswith('-shm') for key in meta['profile_sha256']) else shutil.ignore_patterns('*-shm')
+        shutil.copytree(seed / 'profile', profile, ignore=ignore)
+        if fingerprints(profile) != meta['profile_sha256']:
+            raise RuntimeError('seed changed')
+        with open_client(args.kind, client, isolated_environment(sandbox, profile), output, 390, 844, arguments=()) as driver:
+            for group in args.groups.split(','):
+                time.sleep(.6)
+                capture_group(driver, group)
+
+
+
+if __name__ == '__main__':
+    main()

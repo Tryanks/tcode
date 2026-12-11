@@ -1,0 +1,238 @@
+"""Capture the production web client at a 390×844 touch viewport against a synthetic loopback host."""
+
+import argparse
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.request import urlopen
+
+from PIL import Image, ImageOps, ImageStat
+from playwright.sync_api import sync_playwright
+
+from capture import digest, fingerprints, isolated_environment
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+def observe(page, output, name, alternatives, timeout=60, region=None, forbidden=()):
+    deadline = time.monotonic() + timeout
+    while True:
+        pixels = page.screenshot()
+        with Image.open(io.BytesIO(pixels)) as frame:
+            im = frame.convert('L')
+            if region:
+                im = im.crop(region)
+            if ImageStat.Stat(im).mean[0] < 100:
+                im = ImageOps.invert(im)
+            enlarged = ImageOps.autocontrast(im).resize((im.width * 2, im.height * 2))
+            stream = io.BytesIO()
+            enlarged.save(stream, format='PNG')
+        text = subprocess.run(['tesseract', 'stdin', 'stdout', '--psm', '11'], input=stream.getvalue(),
+                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), capture_output=True, check=True).stdout.decode()
+        witness = next((item for item in alternatives if item.casefold() in ' '.join(text.casefold().split())), None)
+        if witness and not any(term.casefold() in text.casefold() for term in forbidden):
+            (output / (name + '.png')).write_bytes(pixels)
+            (output / (name + '.txt')).write_text(text)
+            return {'captured': True, 'witness': witness}
+        if time.monotonic() > deadline:
+            failures = output / 'failures'
+            failures.mkdir(exist_ok=True)
+            (failures / (name + '.png')).write_bytes(pixels)
+            (failures / (name + '.txt')).write_text(text)
+            return {'captured': False, 'witness': ' / '.join(alternatives)}
+        page.wait_for_timeout(600)
+
+
+def click_label(page, label, timeout=7):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        image = Image.open(io.BytesIO(page.screenshot())).convert('L')
+        if ImageStat.Stat(image).mean[0] < 100:
+            image = ImageOps.invert(image)
+        data = io.BytesIO()
+        ImageOps.autocontrast(image).resize((image.width * 2, image.height * 2)).save(data, 'PNG')
+        tsv = subprocess.run(['tesseract','stdin','stdout','--psm','11','tsv'], input=data.getvalue(),
+                             env=dict(os.environ, OMP_THREAD_LIMIT='1'), capture_output=True, check=True).stdout.decode()
+        lines = {}
+        for item in csv.DictReader(io.StringIO(tsv), delimiter='\t', quoting=csv.QUOTE_NONE):
+            if item['level'] == '5':
+                lines.setdefault((item['block_num'],item['par_num'],item['line_num']), []).append(item)
+        for words in lines.values():
+            for pos in range(len(words)):
+                end = pos + len(label.split())
+                subset = words[pos:end]
+                if ' '.join(w['text'] for w in subset).casefold().strip('.,;') == label.casefold():
+                    x0 = int(subset[0]['left'])
+                    x1 = int(subset[-1]['left']) + int(subset[-1]['width'])
+                    y = int(subset[0]['top']) + int(subset[0]['height']) / 2
+                    page.touchscreen.tap((x0 + x1) / 4, y / 2)
+                    return True
+        page.wait_for_timeout(350)
+    return False
+
+
+def inspect_panels(page, output, results):
+    def palette(command):
+        # Each tool is activated through the visible Actions list on both clients.
+        page.touchscreen.tap(20, 26)
+        page.wait_for_timeout(400)
+        page.touchscreen.tap(72, 67)
+        page.wait_for_timeout(400)
+        if not click_label(page, command):
+            page.keyboard.press('Escape')
+            return False
+        page.wait_for_timeout(400)
+        page.touchscreen.tap(275, 26)
+        page.wait_for_timeout(400)
+        return True
+
+    def snapshot(name, witnesses):
+        page.set_viewport_size({'width':390, 'height':844})
+        page.wait_for_timeout(800)
+        results[name] = observe(page, output, name, witnesses, timeout=5)
+        page.set_viewport_size({'width':1200, 'height':844})
+        page.wait_for_timeout(500)
+
+    # Full desktop toolbars help select routes even when a mobile web viewport clips a label.
+    # All evidence is then observed from the same 390×844 viewport used on entry.
+    page.set_viewport_size({'width':1200, 'height':844})
+    page.wait_for_timeout(600)
+    palette('Toggle terminal')
+    snapshot('web-narrow-terminal', ['terminal','bash','tcode-visual-terminal'])
+    if not results['web-narrow-terminal']['captured']:
+        # A new remote terminal may initially have no PTY. Create it through the real toolbar.
+        page.set_viewport_size({'width':390,'height':844})
+        page.wait_for_timeout(500)
+        page.touchscreen.tap(338, 18)
+        page.wait_for_timeout(1500)
+        page.set_viewport_size({'width':1200, 'height':844})
+        snapshot('web-narrow-terminal', ['terminal','bash','tcode-visual-terminal'])
+    palette('Toggle terminal')
+    palette('Toggle diff panel')
+    snapshot('web-narrow-diff', ['Uncommitted changes', 'search.ts', 'export const'])
+    if click_label(page, 'Plan'):
+        snapshot('web-narrow-plan', ['No plan', 'Plan steps', 'No steps'])
+    if click_label(page, 'Pull requests'):
+        snapshot('web-narrow-pull-requests', ['No linked pull requests', 'Link pull request'])
+    page.set_viewport_size({'width':390, 'height':844})
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--kind', choices=('gpui', 'fuju'), required=True)
+    for arg in ('client', 'seed', 'output'):
+        cli.add_argument('--' + arg, required=True, type=Path)
+    cli.add_argument('--panels', action='store_true')
+    cli.add_argument('--chromium', default=shutil.which('chromium'))
+    cli.add_argument('--source-binary', type=Path, help='Underlying executable when --client is a loader wrapper')
+    args = cli.parse_args()
+    output, seed, executable = (value.resolve() for value in (args.output, args.seed, args.client))
+    output.mkdir(parents=True, exist_ok=True)
+    meta = json.loads((seed / 'seed.json').read_text())
+    status = {}
+    with tempfile.TemporaryDirectory(prefix='tcode-web-visual-') as tmp:
+        base = Path(tmp)
+        profile = base / 'profile'
+        # SQLite's -shm is a transient WAL index. The database and WAL are fingerprinted.
+        ignore = None if any(key.endswith('-shm') for key in meta['profile_sha256']) else shutil.ignore_patterns('*-shm')
+        shutil.copytree(seed / 'profile', profile, ignore=ignore)
+        if fingerprints(profile) != meta['profile_sha256']:
+            raise RuntimeError('seed has changed')
+        env = isolated_environment(base, profile)
+        tcp = free_port()
+        origin = f'http://127.0.0.1:{tcp}'
+        command = [str(executable), 'serve', '--name', 'Field Notes', '--data-dir', str(profile),
+                   '--traverse', 'off', '--port', str(free_port()), '--browser-listen', f'127.0.0.1:{tcp}']
+        host = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        try:
+            for _ in range(100):
+                try:
+                    with urlopen(origin + '/auth/state', timeout=1) as reply:
+                        assert not json.load(reply)['configured']
+                    break
+                except OSError:
+                    time.sleep(.2)
+            else:
+                raise RuntimeError('headless did not start')
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=args.chromium, args=[
+                    '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-webgpu', '--ignore-gpu-blocklist'])
+                context = browser.new_context(viewport={'width':390, 'height':844}, device_scale_factor=1,
+                                              is_mobile=True, has_touch=True, color_scheme=meta['theme'], locale='en-US')
+                # GPUI supports both WebGPU and WebGL2. Select its software-supported renderer in CI.
+                context.add_init_script("Object.defineProperty(navigator,'gpu',{get:()=>undefined})")
+                preferences = json.dumps({'appearance':meta['theme'], 'language':'en', 'sidebar_layout':'grouped'})
+                context.add_init_script('localStorage.setItem("tcode.preferences",' + json.dumps(preferences) + ')')
+                page = context.new_page()
+                page.goto(origin, wait_until='domcontentloaded')
+                form = page.locator('#auth')
+                password = form.locator('input[name=password]')
+                password.wait_for()
+                page.screenshot(path=output / 'browser-sign-in.png')
+                status['browser-sign-in'] = {'captured':True, 'witness':'password setup form visible'}
+                value = secrets.token_urlsafe(24)
+                password.fill(value)
+                form.locator('input[name=confirm]').fill(value)
+                form.locator('button').click()
+                form.wait_for(state='detached', timeout=60000)
+                page.locator('canvas').first.wait_for(timeout=60000)
+
+                def capture(name, words, **options):
+                    status[name] = observe(page, output, name, words, **options)
+
+                capture('web-narrow-workspace', ['Add sample','Draft the release'], timeout=150)
+                # Rows can arrive before hydration and role negotiation have finished.
+                page.wait_for_timeout(3500)
+                capture('web-narrow-workspace', ['continue','build','ask','checkout'], timeout=45,
+                        region=(255,130,390,800), forbidden=('view only','no active','devices view'))
+                page.touchscreen.tap(45, 823)
+                capture('web-narrow-settings', ['Archived Threads','Collaboration'], timeout=15)
+                page.touchscreen.tap(45, 823)
+                page.wait_for_timeout(450)
+                if not click_label(page,'Add sample',timeout=4):
+                    page.touchscreen.tap(95, 198)
+                page.wait_for_timeout(800)
+                page.touchscreen.tap(275, 26)
+                page.wait_for_timeout(650)
+                if args.kind == 'fuju':
+                    # On a fresh machine a draft may temporarily own the title while the index loads.
+                    # The recent-thread item opens the very same seeded thread from that screen.
+                    click_label(page, 'Add sample notebooks', timeout=2)
+                capture('web-narrow-thread', ['sample note','sample','search notebook'], timeout=9,region=(0,0,390,125))
+                page.touchscreen.tap(20, 26)
+                page.wait_for_timeout(450)
+                page.touchscreen.tap(72, 67)
+                capture('web-narrow-palette', ['Toggle terminal', 'Search threads','command'], timeout=8)
+                page.keyboard.press('Escape')
+                page.wait_for_timeout(400)
+                page.touchscreen.tap(275, 26)
+                if args.panels:
+                    inspect_panels(page, output, status)
+                browser_version = browser.version
+                browser.close()
+        finally:
+            if host.poll() is None:
+                os.killpg(host.pid, signal.SIGTERM)
+            host.wait(timeout=15)
+            (output / 'routes.json').write_text(json.dumps(status, indent=2) + '\n')
+        evidence = {**meta, 'kind':args.kind, 'geometry':[390,844], 'client_sha256':digest(args.source_binary or executable),
+                    'scene':'narrow-web', 'touch':True, 'scale':1, 'chromium':browser_version}
+        (output / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

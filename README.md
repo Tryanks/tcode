@@ -18,6 +18,8 @@ on your desktop, your phone, or in a browser.
 
 <img src="docs/images/chat-light.png" width="840" alt="Tcode’s Fuju desktop client showing a notebook search conversation in light mode">
 
+[View the original and Fuju interfaces side by side](docs/fuju-comparison/gallery.md)
+
 </div>
 
 ## What it is
@@ -69,8 +71,8 @@ send it as context), an embedded preview browser the agent can drive over MCP,
 and a live plan/task panel.
 
 <div align="center">
-<img src="docs/images/diff.png" width="840" alt="A notebook search conversation next to the working-tree diff for search.ts in Tcode’s Fuju desktop client">
-<img src="docs/images/queue.png" width="840" alt="A queued follow-up about search tests above the Fuju message composer">
+<img src="docs/images/diff.png" width="49%" alt="A notebook search conversation next to the working-tree diff for search.ts in Tcode’s Fuju desktop client">
+<img src="docs/images/queue.png" width="49%" alt="A queued follow-up about search tests above the Fuju message composer">
 </div>
 
 ## Supported agents

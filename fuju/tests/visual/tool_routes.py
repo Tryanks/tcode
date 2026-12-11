@@ -1,0 +1,206 @@
+"""Capture native workspace panels using the active thread and its real working tree."""
+
+from contextlib import contextmanager
+import fcntl
+import subprocess
+
+from PIL import Image, ImageOps
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import tempfile
+from threading import Thread
+import time
+
+
+@contextmanager
+def preview_page():
+    # Serialize this short route so before/after captures show the same loopback URL.
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"""<!doctype html><meta charset="utf-8"><title>Field Notes</title>
+            <style>:root{color-scheme:light dark}body{margin:40px;font:16px/1.6 sans-serif}
+            h1{font-size:30px}p{max-width:25em}</style>
+            <h1>Notebook preview</h1><p>Open the notebook to review your search results.</p>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    lock_file = Path(tempfile.gettempdir()) / "tcode-visual-preview.lock"
+    with lock_file.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with ThreadingHTTPServer(("127.0.0.1", 43819), Page) as server:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                yield "http://127.0.0.1:43819"
+            finally:
+                server.shutdown()
+                worker.join()
+
+
+def capture_tools(driver):
+    def palette_action(label):
+        driver.click(94, 67)
+        try:
+            driver.click_text(label, timeout=5)
+        except LookupError:
+            driver.key("Escape")
+            driver.key("ctrl+k")
+            driver.click_text(label, timeout=8)
+
+    linked = driver.scene == "tools-linked"
+    if not linked and driver.targets == {"terminal"}:
+        def focused_terminal():
+            driver.find_text("Commit", x_min=500, y_max=60, timeout=30)
+            driver.click(driver.width - 48, 26)
+            driver.find_text("Plan", x_min=600, y_max=45)
+            driver.click(driver.width - 350, 20)
+            driver.find_text("No linked pull requests", x_min=600, timeout=10)
+            palette_action("Toggle terminal")
+            driver.capture("terminal", "tcode visual terminal", x_min=260)
+        driver.attempt("terminal", focused_terminal)
+        return
+
+    if not linked:
+        def commit():
+            driver.click_text("Commit", x_min=500, y_max=64, timeout=6)
+            driver.capture("git-commit", "Commit message", x_min=255)
+        driver.attempt("git-commit", commit)
+        if driver.results["git-commit"]["captured"]:
+            driver.click_text("Cancel", x_min=255, y_min=120)
+        else:
+            driver.key("Escape")
+        time.sleep(.9)
+
+    def diff():
+        # The linked state adds the PR affordance in Fuju and shifts the Diff button one slot.
+        driver.click(driver.width - (76 if linked and driver.kind == "fuju" else 48), 26)
+        try:
+            driver.find_text("Uncommitted changes", x_min=600, y_max=95, timeout=3)
+        except LookupError:
+            palette_action("Toggle diff panel")
+        # The first native syntax worker loads its grammar lazily. Wait for a blue
+        # TypeScript token in the patch, not just the initial plain-text paint.
+        deadline = time.monotonic() + 60
+        while True:
+            driver.frame()
+            with Image.open(driver.image) as frame:
+                code = frame.convert("RGB").crop((780, 149, 1178, 315))
+                if sum(1 for r, g, b in code.getdata() if b > r + 45 and b > g + 20) >= 12:
+                    break
+            if time.monotonic() >= deadline:
+                raise LookupError("The working-tree patch did not finish syntax highlighting")
+            time.sleep(.35)
+        driver.capture("diff", "export const", x_min=600)
+    driver.attempt("diff", diff)
+    if not driver.results["diff"]["captured"]:
+        return
+
+    if not linked:
+        def expanded():
+            driver.click(driver.width - 48, 20)
+            driver.find_text("Uncommitted changes", x_min=255, x_max=550, y_max=90)
+            driver.capture("diff-expanded", "export const", x_min=260)
+        driver.attempt("diff-expanded", expanded)
+        if driver.results["diff-expanded"]["captured"]:
+            driver.click(driver.width - 48, 20)
+
+    def plan():
+        driver.click_text("Plan", x_min=350, y_max=95)
+        driver.capture("plan", "No steps yet", x_min=260)
+    driver.attempt("plan", plan)
+
+    if linked:
+        def agents():
+            driver.click_text("Subagents", x_min=600, y_max=48)
+            driver.capture("agents", "Review notebook matching", x_min=600)
+        driver.attempt("agents", agents)
+
+    def pull_requests():
+        driver.click(driver.width - (230 if linked else 350), 20)
+        if linked:
+            driver.capture("pull-requests-linked", "Normalize notebook search", x_min=600)
+        else:
+            driver.capture("pull-requests", "No linked pull requests", x_min=600)
+    driver.attempt("pull-requests-linked" if linked else "pull-requests", pull_requests)
+
+    if linked:
+        def details():
+            driver.click_text("Normalize notebook search", x_min=600)
+            driver.capture("pull-request-detail", "load the files", x_min=600)
+        driver.attempt("pull-request-detail", details)
+        return
+
+    def terminal():
+        palette_action("Toggle terminal")
+        driver.capture("terminal", "tcode visual terminal", x_min=260)
+    driver.attempt("terminal", terminal)
+
+
+
+def capture_preview(driver):
+    """Use a fresh chat window to verify an actual page inside the native browser."""
+    def preview():
+        driver.find_text("Commit", x_min=500, y_max=60, timeout=40)
+        driver.click(driver.width - 76, 26)
+        with preview_page() as address:
+            # The browser fills its own X11 child. OCR its native address bar separately
+            # so the first blank page cannot hide the toolbar from full-window OCR.
+            def address_text():
+                driver.frame()
+                with Image.open(driver.image) as source:
+                    region = source.crop((718, 2, 1052, 38)).convert("L").resize((1002, 108))
+                    if region.getpixel((6, 5)) < 100:
+                        region = ImageOps.invert(region)
+                    path = driver.output / ".address.png"
+                    region.save(path)
+                scan = subprocess.run(["tesseract", str(path), "stdout", "--psm", "7"],
+                                      env=driver.env, capture_output=True, text=True, check=True)
+                path.unlink(missing_ok=True)
+                return scan.stdout.casefold()
+
+            deadline = time.monotonic() + 20
+            while "localhost" not in address_text():
+                if time.monotonic() >= deadline:
+                    raise LookupError("The preview address bar was not visible")
+            # On first use WebKit may transfer focus while mapping its child window.
+            # Retry a complete URL and verify its port in place before navigating.
+            address = address.replace("127.0.0.1", "localhost")
+            port = address.rsplit(":", 1)[1]
+            for _ in range(3):
+                driver.click(855, 20)
+                driver.key("ctrl+a")
+                driver.input("type", "--clearmodifiers", "--delay", "48", address)
+                time.sleep(.5)
+                if port in address_text().replace(" ", ""):
+                    break
+            else:
+                raise LookupError("The preview address bar did not receive its URL")
+            driver.key("Return")
+            driver.capture("preview", "Notebook preview", x_min=600)
+    driver.attempt("preview", preview)
+
+
+def capture_overview(driver):
+    def overview():
+        rail = 1000
+        # Check both ends of the rail and the fetched thumbnail, not just card headings.
+        driver.find_text("filtered", x_min=rail, timeout=25)
+        driver.find_text("Forked", x_min=rail, timeout=15)
+        deadline = time.monotonic() + 25
+        while True:
+            driver.frame()
+            with Image.open(driver.image) as frame:
+                pixels = frame.convert("RGB").crop((rail, 45, driver.width, driver.height))
+                if sum(c == (48, 89, 113) for c in pixels.getdata()) > 240:
+                    break
+            if time.monotonic() >= deadline:
+                raise LookupError("Observed-screen thumbnail did not load in the workspace overview")
+            time.sleep(.3)
+        driver.capture("workspace-activity", "Read the search helper", x_min=rail)
+    driver.attempt("workspace-activity", overview)
