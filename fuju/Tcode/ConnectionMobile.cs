@@ -84,8 +84,8 @@ internal sealed partial class Connection
         }
     }
 
-    private async Task WriteAsync(string line, CancellationToken cancel)
-        => await Task.Run(() => Call("write", attachment, line), cancel);
+    private Task WriteAsync(string line, CancellationToken cancel) =>
+        Task.Run(() => Call("write", attachment, line), cancel);
 
     private Task CloseAsync()
     {
