@@ -40,7 +40,7 @@ public sealed partial class Workspace
 
     private void ToggleSidebar() => DevicePreferences.Save(JsonValue.Create(!SidebarCollapsed), "sidebar_collapsed");
 
-    private sealed record SidebarEntry(string Key, JsonNode? Thread, string Title);
+    private sealed record SidebarEntry(string Key, string? ThreadId, string Title);
     private IEnumerable<SidebarEntry> SidebarEntries() => SidebarEntries(false);
 
     private IEnumerable<SidebarEntry> SidebarEntries(bool sectioned)
@@ -52,7 +52,7 @@ public sealed partial class Workspace
         void AppendRows(string? project, IEnumerable<JsonNode> rows)
         {
             var known = rows.ToArray();
-            entries.AddRange(known.Where(t => !IsRowSettled(t)).Select(t => new SidebarEntry("thread/" + t["id"], t, "")));
+            entries.AddRange(known.Where(t => !IsRowSettled(t)).Select(t => new SidebarEntry("thread/" + t["id"], (string?)t["id"], "")));
             var settled = known.Where(t => IsRowSettled(t)).Concat(SidebarSettled(project))
                 .DistinctBy(t => (string?)t["id"]).Where(t => ((string?)t["title"] ?? "").Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase))
                 .OrderByDescending(t => (long?)t["settled_at"] ?? 0).ToList();
@@ -64,10 +64,10 @@ public sealed partial class Workspace
             if (!open && Search.Trim().Length == 0)
             {
                 if (settled.FirstOrDefault(t => (string?)t["id"] == selectedId) is { } selected)
-                    entries.Add(new("thread/" + selected["id"], selected, ""));
+                    entries.Add(new("thread/" + selected["id"], (string?)selected["id"], ""));
                 return;
             }
-            entries.AddRange(settled.Select(t => new SidebarEntry("thread/" + t["id"], t, "")));
+            entries.AddRange(settled.Select(t => new SidebarEntry("thread/" + t["id"], (string?)t["id"], "")));
             if (count > settled.Count) entries.Add(new("more/" + (project ?? "*"), null, (count - settled.Count).ToString()));
         }
         if (!GroupedSidebar)
@@ -130,7 +130,7 @@ public sealed partial class Workspace
 
     private Node SidebarItem(SidebarEntry entry, Action? activate = null)
     {
-        if (entry.Thread is { } meta) return ThreadRow(meta, activate);
+        if (entry.ThreadId is { } id) return ThreadRow(id, activate);
         return Dynamic(() =>
         {
             _ = IndexRevision;
@@ -391,15 +391,14 @@ public sealed partial class Workspace
         return actions;
     }
 
-    private Node ThreadRow(JsonNode initial, Action? activate, string? sourceHost = null)
+    private Node ThreadRow(string id, Action? activate, string? sourceHost = null)
     {
-        string id = initial["id"]!.ToString();
+        if (ThreadMeta(id) is not { } initial) return Spacer();
         JsonNode CurrentMeta() => ThreadMeta(id) ?? initial;
         string Title(JsonNode meta) => (string?)meta["title"] ?? L("chat.new_thread");
-        return Dynamic(() =>
+        bool IsEditing() => RenamingThread?.Id == id;
+        var display = Dynamic(() =>
         {
-            if (RenamingThread is { } editing && editing.Id == id)
-                return Reactive.Untracked(() => ThreadSurface(id, editing.Value, CurrentMeta(), sourceHost, SidebarRenameInput(editing)));
             _ = IndexRevision;
             var meta = CurrentMeta();
             string title = Title(meta);
@@ -423,7 +422,13 @@ public sealed partial class Workspace
             }
             else row.ContextMenu(ThreadActions(id, meta, title).Select(action => action.MenuEntry()).ToArray());
             return GroupedSidebar && sourceHost == null || Design.Compact ? row : Column(row).Padding(0, 0, 0, 6);
+        }).Visible(() => !IsEditing());
+        var editor = Show(IsEditing, () =>
+        {
+            var editing = RenamingThread!;
+            return Reactive.Untracked(() => ThreadSurface(id, editing.Value, CurrentMeta(), sourceHost, SidebarRenameInput(editing)));
         });
+        return Column(display, editor).AlignItems(Align.Stretch);
     }
 
     private Task NewThread() => StartProjectThread(ProjectFilter);

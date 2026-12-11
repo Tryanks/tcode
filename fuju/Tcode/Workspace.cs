@@ -69,7 +69,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         return replica.Sessions.Values.Where(s => InThreadRoster(s) &&
             ((string?)s["title"] ?? "").Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase));
     }
-    internal Node GroupThreadRow(JsonNode thread, string name, Action activate) => ThreadRow(thread, activate, name);
+    internal Node GroupThreadRow(string id, string name, Action activate) => ThreadRow(id, activate, name);
     internal void AddGroupProject() => _ = AddProject();
 
     internal Node GroupSection(string name, Action activate, bool initiallyExpanded, Action<bool> saveExpanded)

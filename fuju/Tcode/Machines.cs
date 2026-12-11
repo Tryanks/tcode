@@ -309,13 +309,13 @@ public sealed partial class Machines : Component
         SaveWorkspace();
     }
 
-    private sealed record MachineThread(string Host, JsonNode Thread);
-    private IEnumerable<MachineThread> GroupThreads() => members
-        .SelectMany(id => WorkspaceFor(id).GroupThreads(GroupSearch).Select(thread => new MachineThread(id, thread)))
+    private IEnumerable<(string Host, string Id)> GroupThreads() => members
+        .SelectMany(id => WorkspaceFor(id).GroupThreads(GroupSearch).Select(thread => (Host: id, Thread: thread)))
         .OrderByDescending(row => row.Thread["pinned_at"] != null)
         .ThenByDescending(row => (long?)row.Thread["updated_at"] ?? 0)
         .ThenBy(row => row.Host, StringComparer.Ordinal)
-        .ThenBy(row => (string?)row.Thread["id"], StringComparer.Ordinal).ToArray();
+        .ThenBy(row => (string?)row.Thread["id"], StringComparer.Ordinal)
+        .Select(row => (row.Host, row.Thread["id"]!.ToString())).ToArray();
 
     private Node GroupSidebar()
     {
@@ -347,8 +347,8 @@ public sealed partial class Machines : Component
                     if (expand) collapsed.Remove(id); else collapsed.Add(id);
                     SaveWorkspace();
                 })))).Grow(),
-            () => List(GroupThreads, row => row.Host + "/" + row.Thread["id"], row =>
-                WorkspaceFor(row.Host).GroupThreadRow(row.Thread, HostName(row.Host), () => SelectGroupHost(row.Host))).Grow());
+            () => List(GroupThreads, row => row.Host + "/" + row.Id, row =>
+                WorkspaceFor(row.Host).GroupThreadRow(row.Id, HostName(row.Host), () => SelectGroupHost(row.Host))).Grow());
         void Settings() => WorkspaceFor(Selected).Page = "settings";
         var content = Column().AlignItems(Align.Stretch);
         if (compact)
