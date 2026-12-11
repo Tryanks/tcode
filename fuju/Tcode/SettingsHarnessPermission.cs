@@ -15,13 +15,29 @@ public sealed partial class Workspace
         var choices = Entries(options).ToArray();
         var selectedChoice = choices.FirstOrDefault(option => Field(option, "value") == selected);
         string label = selectedChoice == null ? "" : PermissionText(descriptor, selectedChoice).Label;
-        var open = new Signal<bool>(false);
+        var ownerScope = Fuju.Scope.CurrentScope;
+        Node? layer = null;
+        Fuju.Scope? lifetime = null;
+        CancellationTokenRegistration onClose = default;
+        Node? first = null, active = null;
         bool compact = Design.Compact;
         var trigger = Row(Text(label).FontSize(16).LineHeight(24).MaxLines(1).Grow(),
             Design.Icon("chevron-down", 14).Foreground(Design.Muted)).Gap(8).AlignItems(Align.Center)
             .Width(182).Height(32).Padding(10, 0).CornerRadius(8).Border(1, Design.Border)
             .Hover(style => style.Background(Design.Hover)).Role(SemanticRole.Button).Focusable().AccessibleName(title)
-            .Semantics(s => s.HasPopup(PopupKind.Menu)).Clickable(() => open.Value = !open.Value);
+            .Semantics(s => s.HasPopup(PopupKind.Menu));
+        trigger.Clickable(Open);
+        void Close()
+        {
+            if (layer == null) return;
+            layer.WindowHost?.RemoveOverlay(layer);
+            layer = null;
+            onClose.Dispose();
+            lifetime?.Dispose();
+            lifetime = null;
+            trigger.Border(1, Design.Border);
+            trigger.Focus();
+        }
 
         Node Menu()
         {
@@ -38,25 +54,62 @@ public sealed partial class Workspace
                     .Padding(8, 4).MinHeight(compact ? 44 : 0).CornerRadius(8).Role(SemanticRole.MenuItem).AccessibleName(name)
                     .Semantics(s => s.Selected(value == selected)).Focusable().Hover(style => style.Background(Design.Hover));
                 if (value == selected) action.Add(Design.Icon("check", 16));
-                rows.Add(action.Clickable(() => { open.Value = false; ProfilePatch(provider, "set_default_permission", value); }));
+                first ??= action;
+                if (value == selected) active = action;
+                rows.Add(action.Clickable(() => { Close(); ProfilePatch(provider, "set_default_permission", value); }));
             }
             return Column(ScrollView(rows).MaxHeight(Math.Min(360, window.Size.Height - 16))).AlignItems(Align.Stretch)
-                .MinWidth(320).CornerRadius(12).Background(Design.Popover)
+                .MinWidth(320).Padding(4).CornerRadius(12).Background(Design.Popover)
                 .Border(1, Design.Border).Elevation(Design.OverlayShadow).Clip().Font(Design.Sans)
-                .Role(SemanticRole.Menu).AccessibleName(title).OnKeyDown(e =>
-                {
-                    if (e.Key == Key.ArrowUp || e.Key == Key.ArrowDown)
-                    {
-                        e.Handled = true;
-                        rows.WindowHost?.MoveFocus(e.Key == Key.ArrowUp);
-                    }
-                });
+                .Role(SemanticRole.Menu).AccessibleName(title);
         }
-        var popup = ShowPopup(() => open.Value, Menu, new PopupOptions
+
+        void Open()
         {
-            AnchorNode = () => trigger, Gap = 4, Margin = 8, Adjustments = Fuju.Platform.PopupAdjustments.Slide,
-            Dismissed = () => open.Value = false
-        });
-        return Column(trigger, popup).AlignSelf(Align.Start);
+            if (layer != null || ownerScope is not { IsDisposed: false } || trigger.WindowHost is not { } host) return;
+            first = active = null;
+            lifetime = new Fuju.Scope(ownerScope, this);
+            lifetime.Run(() =>
+            {
+                var outside = Stack().Background(Color.Transparent).OnPointerPressed(e => { e.Handled = true; Close(); });
+                layer = new HarnessMenuPlacement(outside, Menu(), trigger).FocusScope(contain: true).Font(Design.Sans)
+                    .OnKeyDown(e =>
+                    {
+                        if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+                        if (e.Key == Key.ArrowDown || e.Key == Key.ArrowUp) { e.Handled = true; host.MoveFocus(e.Key == Key.ArrowUp); }
+                    });
+                host.ShowOverlay(layer, modal: true);
+                onClose = ownerScope.CancellationToken.Register(() => host.AppWindow.Post(Close));
+                trigger.Border(1, Design.Blue);
+                (active ?? first ?? layer).Focus();
+            });
+        }
+        return trigger;
+    }
+
+    // GPUI keeps a select menu's natural line widths and snaps its origin inside
+    // the owning window. On a phone the portion past the trailing edge is clipped.
+    private sealed class HarnessMenuPlacement : Layout
+    {
+        private readonly Node anchor;
+
+        internal HarnessMenuPlacement(Node outside, Node menu, Node trigger)
+        {
+            anchor = trigger;
+            AddChild(outside);
+            AddChild(menu);
+        }
+
+        protected override Size Arrange(LayoutChildren children, Constraints constraints)
+        {
+            float width = constraints.MaxWidth, height = constraints.MaxHeight;
+            children[0].Measure(Constraints.Tight(new Size(width, height)));
+            children[0].Place(0, 0);
+            var size = children[1].Measure(new Constraints(320, float.PositiveInfinity, 0, Math.Max(1, height - 16)));
+            var trigger = anchor.BoundsInWindow;
+            children[1].Place(Math.Clamp(trigger.X, 8, Math.Max(8, width - size.Width - 8)),
+                Math.Clamp(trigger.Bottom + 4, 8, Math.Max(8, height - size.Height - 8)));
+            return new Size(width, height);
+        }
     }
 }

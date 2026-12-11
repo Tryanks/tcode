@@ -53,8 +53,14 @@ public sealed class HarnessPagesTests
                 Wait("Read Only");
                 ProviderNotification();
                 Assert.IsTrue(app.FindAll<TextNode>().Any(n => n.Content?.Contains("read-only sandbox") == true));
-                Assert.IsTrue(app.FindByRole(SemanticRole.Menu, "Default permissions").BoundsInWindow.Width > 500,
-                    "The menu should size to its localized descriptions.");
+                var bounds = app.FindByRole(SemanticRole.Menu, "Default permissions").BoundsInWindow;
+                Assert.AreEqual(2, app.Host.OverlayRoots.Length);
+                Assert.IsTrue(bounds.Width > 500 && bounds.X >= 8 && bounds.Right <= 1192,
+                    "The localized menu must fit the application's viewport when there is room.");
+                app.Press(Key.Escape);
+                app.RunUntil(() => app.Host.OverlayRoots.Length == 1);
+                app.Click(scope.FindByLabel("Default permissions"));
+                Wait("Read Only");
                 app.Click(app.FindByRole(SemanticRole.MenuItem, "Read Only"));
                 app.RunUntil(() => File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("read_only"));
                 Wait("Read Only");
