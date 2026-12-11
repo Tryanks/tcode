@@ -25,12 +25,14 @@ internal sealed partial class Connection
     private static partial Task<string> BrowserOutbox(string request);
 
     private static async Task<JsonNode?> StoreWhileOffline(string host, JsonObject request)
-        => JsonNode.Parse(await BrowserOutbox(request.ToJsonString()));
+        => JsonNode.Parse(await BrowserOutbox(request.ToJsonString()).ConfigureAwait(false));
 
     private async Task<JsonNode?> OutboxAsync(JsonObject request, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        return JsonNode.Parse(await BrowserOutbox(request.ToJsonString()));
+        // Dismissing a menu disposes its Fuju synchronization context. The IndexedDB
+        // transaction and the delivery gate must finish after that control unmounts.
+        return JsonNode.Parse(await BrowserOutbox(request.ToJsonString()).ConfigureAwait(false));
     }
 
     [JSImport("globalThis.tcodeBrowser.signIn")]
@@ -45,14 +47,14 @@ internal sealed partial class Connection
         var ws = new UriBuilder(origin) { Path = "/ws", Scheme = origin.Scheme == "https" ? "wss" : "ws" }.Uri;
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         handshake.CancelAfter(TimeSpan.FromSeconds(15));
-        await socket.ConnectAsync(ws, handshake.Token);
+        await socket.ConnectAsync(ws, handshake.Token).ConfigureAwait(false);
         var hello = new JsonObject
         {
             ["type"] = "hello", ["protocol_version"] = context["protocol_version"]?.DeepClone(),
             ["token"] = token, ["device"] = context["device"]?.DeepClone()
         };
-        await WriteAsync(hello.ToJsonString(), handshake.Token);
-        var response = JsonNode.Parse(await ReadAsync(handshake.Token) ?? throw new EndOfStreamException());
+        await WriteAsync(hello.ToJsonString(), handshake.Token).ConfigureAwait(false);
+        var response = JsonNode.Parse(await ReadAsync(handshake.Token).ConfigureAwait(false) ?? throw new EndOfStreamException());
         if ((string?)response?["reason"] == "token") SignIn();
         if ((string?)response?["type"] != "hello_ok" ||
             (int?)response?["protocol_version"] != (int?)context["protocol_version"])
@@ -63,7 +65,7 @@ internal sealed partial class Connection
     }
 
     private async Task WriteAsync(string line, CancellationToken cancel) =>
-        await socket.SendAsync(Encoding.UTF8.GetBytes(line).AsMemory(), WebSocketMessageType.Text, true, cancel);
+        await socket.SendAsync(Encoding.UTF8.GetBytes(line).AsMemory(), WebSocketMessageType.Text, true, cancel).ConfigureAwait(false);
 
     private async Task<string?> ReadAsync(CancellationToken cancel)
     {
@@ -71,7 +73,7 @@ internal sealed partial class Connection
         ValueWebSocketReceiveResult frame;
         do
         {
-            frame = await socket.ReceiveAsync(buffer.AsMemory(), cancel);
+            frame = await socket.ReceiveAsync(buffer.AsMemory(), cancel).ConfigureAwait(false);
             if (frame.MessageType == WebSocketMessageType.Close) return null;
             if (frame.MessageType != WebSocketMessageType.Text || message.Length + frame.Count > 16 * 1024 * 1024)
                 throw new InvalidDataException("Invalid host message.");
@@ -85,10 +87,10 @@ internal sealed partial class Connection
         using var request = new HttpRequestMessage(HttpMethod.Get,
             new Uri(origin ?? throw new IOException("Connection closed."), "/original?target=" + Uri.EscapeDataString(target.ToJsonString())));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        using var reader = await response.Content.ReadAsStreamAsync(cancel);
-        await reader.CopyToAsync(destination, cancel);
+        using var reader = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        await reader.CopyToAsync(destination, cancel).ConfigureAwait(false);
     }
 
     private Task CloseAsync()

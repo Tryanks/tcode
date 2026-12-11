@@ -220,23 +220,22 @@ public sealed partial class Workspace
     private JsonObject PrTarget(JsonNode key) =>
         new() { ["session_id"] = SessionId, ["key"] = key.DeepClone() };
 
-    private async Task PromptPullRequest()
+    private async Task PromptPullRequest(string? target = null)
     {
-        string session = SessionId;
-        var reference = TextField(PullRequestReference).Placeholder(L("pull_requests.dialog_placeholder"));
-        if (await Form(L("pull_requests.link_menu"), reference, "pull_requests.dialog_link") && session == SessionId &&
+        string session = target ?? SessionId;
+        var reference = TextField(target == null ? PullRequestReference : "").Placeholder(L("pull_requests.dialog_placeholder"));
+        if (await Form(L("pull_requests.link_menu"), reference, "pull_requests.dialog_link") && (target == null ? session == SessionId : ThreadMeta(session) != null) &&
             !ViewOnly && !string.IsNullOrWhiteSpace(reference.Text))
         {
-            PullRequestReference = reference.Text;
-            await LinkPullRequest();
+            if (target == null) PullRequestReference = reference.Text;
+            await LinkPullRequest(session, reference.Text.Trim(), target == null);
         }
     }
 
-    private async Task LinkPullRequest()
+    private async Task LinkPullRequest(string session, string reference, bool openLinked)
     {
-        string session = SessionId, reference = PullRequestReference.Trim();
         var result = await SendCommand("link_pull_request", new() { ["session_id"] = session, ["reference"] = reference });
-        if (SessionId != session || result?["content"]?["key"] is not JsonNode key)
+        if (!openLinked || SessionId != session || result?["content"]?["key"] is not JsonNode key)
             return;
         PullRequestReference = "";
         await ReadPullRequest(key);

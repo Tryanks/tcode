@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Testing;
 using Fuju.Platform;
+using Fuju.Accessibility;
 
 namespace Tcode.Tests;
 
@@ -128,7 +129,32 @@ public sealed class SidebarIntegrationTests
                     workspace.IndexRevision++;
                     app.RunUntilIdle();
                     Assert.IsTrue(MenuOpen());
-                    Assert.IsNotNull(app.FindByText("Rename thread"));
+                    var actions = app.FindAccessible(SemanticRole.Menu, "Review notes").DescendantsAndSelf()
+                        .Where(e => e.Role is SemanticRole.MenuItem or SemanticRole.MenuItemCheckBox).ToArray();
+                    CollectionAssert.AreEqual(new[] { "Rename thread", "Regenerate title", "Fork", "Move to project…",
+                        "Link pull request…", "Mark unread", "Pin thread", "Settle thread", "Arrange threads…",
+                        "Add to Follow-up", "Park", "Enabled", "Disabled", "Copy workspace path", "Copy thread ID",
+                        "Export as Tcode JSONL", "Export as Markdown", "Archive thread", "Delete" },
+                        actions.Take(19).Select(e => e.Name).ToArray());
+                    Assert.AreEqual(true, app.FindAccessible(SemanticRole.MenuItemCheckBox, "Enabled").Toggled);
+                    Assert.AreEqual(false, app.FindAccessible(SemanticRole.MenuItemCheckBox, "Disabled").Toggled);
+                    var menuBounds = app.FindByTestId("thread-actions").BoundsInWindow;
+                    Assert.IsTrue(menuBounds.Width < 360 && menuBounds.Y >= 8 && menuBounds.Bottom <= 836);
+                    app.Click(app.FindByText("Add to Follow-up"));
+                    app.RunUntil(() => !MenuOpen());
+                    void OpenMenu()
+                    {
+                        Thread().Focus();
+                        app.Press(NamedKey.F10, KeyModifiers.Shift);
+                        app.RunUntil(MenuOpen);
+                    }
+                    app.RunUntil(() =>
+                    {
+                        if (!MenuOpen()) OpenMenu();
+                        if (app.FindAll<TextNode>().Any(n => n.Content == "Remove from Follow-up")) return true;
+                        app.Press(Key.Escape);
+                        return false;
+                    }, TimeSpan.FromSeconds(10));
                     app.Click(app.FindByText("Arrange threads…"));
                     app.RunUntil(() => workspace.Page == "arrange");
                     Node Handle() => app.FindByTestId("arrange-handle-hold");

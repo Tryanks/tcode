@@ -360,12 +360,12 @@ public sealed partial class Workspace
         }
     }
 
-    private sealed record ThreadAction(string Label, Action Execute)
+    private sealed record ThreadAction(string Label, Action? Execute = null, bool Enabled = true, bool? Checked = null, bool Danger = false, string? Key = null)
     {
-        internal MenuEntry MenuEntry() => MenuFlyoutItem(Label, Execute);
+        internal MenuEntry MenuEntry() => MenuFlyoutItem(Label, Execute!);
     }
 
-    private List<ThreadAction> ThreadActions(string id, JsonNode meta, string title, bool compact)
+    private List<ThreadAction> ThreadActions(string id, JsonNode meta, string title)
     {
         var actions = new List<ThreadAction>
         {
@@ -375,8 +375,6 @@ public sealed partial class Workspace
         };
         if (!ViewOnly)
         {
-            if (compact && meta["draft_text"] == null)
-                actions.Add(new ThreadAction(L("sidebar.ctx_arrange"), () => (paneOwner ?? this).OpenArrangeThreads(id)));
             if ((string?)Scope?["type"] == "full")
                 actions.Add(new ThreadAction(L("sidebar.ctx_mark_unread"), () => Command("mark_session_unread", SessionFields(id))));
             actions.Add(new ThreadAction(L("sidebar.ctx_rename"), () => _ = EditValue(L("sidebar.ctx_rename"), title, value =>
@@ -414,14 +412,14 @@ public sealed partial class Workspace
                     List<ThreadAction> Choices()
                     {
                         var current = CurrentMeta();
-                        return ThreadActions(id, current, Title(current), true);
+                        return CompactThreadActions(id, current, Title(current));
                     }
                     return OpenThreadMenu(row, position ?? new Point(bounds.X, bounds.Y + bounds.Height), Title(CurrentMeta()), Choices);
                 }
                 row.OnContextRequested(e => e.Handled = Open(e.Position))
                     .Semantics(new ThreadMenuSemantics(() => Open(null)));
             }
-            else row.ContextMenu(ThreadActions(id, meta, title, false).Select(action => action.MenuEntry()).ToArray());
+            else row.ContextMenu(ThreadActions(id, meta, title).Select(action => action.MenuEntry()).ToArray());
             return GroupedSidebar && sourceHost == null || Design.Compact ? row : Column(row).Padding(0, 0, 0, 6);
         });
     }

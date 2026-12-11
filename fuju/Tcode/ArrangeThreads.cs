@@ -87,7 +87,7 @@ public sealed partial class Workspace
                 {
                     if (ViewOnly || Page != "arrange" || e.Data.GetLocal(ArrangeFormat) is not ThreadDrag drag ||
                         drag.Host != HostId || drag.Session == at) return;
-                    PlaceArrangedThread(drag.Session, section, at, e.LocalPosition.Y >= node.Bounds.Height / 2);
+                    PlaceArrangedThread(drag.Session, section, at, e.LocalPosition.Y >= node.Bounds.Height / 2, arrangeProject);
                 });
         Group(pinned, ArrangeSection.Pinned, "pinned_count");
         Group(active, ArrangeSection.Active, "active_count");
@@ -100,9 +100,9 @@ public sealed partial class Workspace
         .ThenBy(row => (string?)row["pin_order"], StringComparer.Ordinal)
         .ThenByDescending(row => (long?)row["created_at"]).ThenBy(row => (string?)row["id"], StringComparer.Ordinal);
 
-    private void PlaceArrangedThread(string id, ArrangeSection to, string? at, bool after)
+    private void PlaceArrangedThread(string id, ArrangeSection to, string? at, bool after, string? project)
     {
-        if (ThreadMeta(id) is not { } moved || arrangeProject != null && (string?)moved["project_id"] != arrangeProject) return;
+        if (ThreadMeta(id) is not { } moved || project != null && (string?)moved["project_id"] != project) return;
         bool wasPinned = moved["pinned_at"] != null;
         if (to == ArrangeSection.Settled)
         {
@@ -117,7 +117,7 @@ public sealed partial class Workspace
             return;
         }
         var all = OrderedPinned(Common.Sessions.Values).Where(row => (string?)row["id"] != id).ToList();
-        var visible = all.Where(row => arrangeProject == null || (string?)row["project_id"] == arrangeProject).ToList();
+        var visible = all.Where(row => project == null || (string?)row["project_id"] == project).ToList();
         int index = at == null ? 0 : visible.FindIndex(row => (string?)row["id"] == at);
         if (index < 0) return;
         if (at != null && after) index++;

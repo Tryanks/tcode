@@ -34,19 +34,21 @@ public sealed partial class Workspace
             foreach (var space in Entries(Hosting?["spaces"]))
             {
                 string spaceId = (string)space["id"]!, spaceName = (string)space["name"]!;
-                entries.Add(MenuFlyoutItem(L("spaces.share.to").Replace("%{name}", spaceName), () =>
-                {
-                    var current = Entries(Hosting?["spaces"]).FirstOrDefault(p => (string?)p["id"] == spaceId);
-                    if (current == null) return;
-                    var ids = Entries(current["project_ids"]).Select(v => v.ToString()).ToHashSet();
-                    if (!ids.Remove(id)) ids.Add(id);
-                    _ = ChangeHosting("set_projects", new JsonObject { ["id"] = spaceId,
-                        ["project_ids"] = new JsonArray(ids.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray()) }, "spaces");
-                }));
+                entries.Add(MenuFlyoutItem(L("spaces.share.to").Replace("%{name}", spaceName), () => ToggleProjectShare(spaceId, id)));
             }
             entries.Add(MenuFlyoutItem(L("spaces.share.new"), () => _ = ShareInNewSpace(id)));
         }
         return entries.ToArray();
+    }
+
+    private void ToggleProjectShare(string spaceId, string projectId)
+    {
+        var current = Entries(Hosting?["spaces"]).FirstOrDefault(p => (string?)p["id"] == spaceId);
+        if (current == null || ViewOnly || (string?)Scope?["type"] != "full" || !CanManageHosting) return;
+        var ids = Entries(current["project_ids"]).Select(v => v.ToString()).ToHashSet();
+        if (!ids.Remove(projectId)) ids.Add(projectId);
+        _ = ChangeHosting("set_projects", new JsonObject { ["id"] = spaceId,
+            ["project_ids"] = new JsonArray(ids.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray()) }, "spaces");
     }
 
     private async Task ArchiveProjectThreads(IReadOnlyList<string> ids)

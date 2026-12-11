@@ -28,7 +28,7 @@ internal static class DesignWindow
     private static readonly ColorToken SolidPage = ColorToken.Define(Color.Hex(0xFAFAF8), Color.Hex(0x1A1D23));
     internal static readonly ColorToken CompactPageSurface = ColorToken.Define(Color.Hex(0xFDFDFB), Color.Hex(0x1B1E24));
     internal static ColorToken PageSurface => OperatingSystem.IsLinux() && !Wayland ? SolidPage : Design.Paper;
-    internal static ColorToken ChatCanvas => Design.Compact ? Design.Paper : Clear;
+    internal static ColorToken ChatCanvas => Design.Compact ? CompactPageSurface : Clear;
 
     internal static Backdrop Material => OperatingSystem.IsWindows() ? new() { Windows = WindowsBackdrop.Acrylic } :
         Glass ? new() { MacOS = MacBackdrop.Glass(MacGlassStyle.Regular) } :
