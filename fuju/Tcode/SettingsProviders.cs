@@ -154,11 +154,16 @@ public sealed partial class Workspace
     {
         string name = profile?["display_name"]?.ToString() ?? (builtin ? ProviderTitle(kind) : id);
         JsonNode? snapshot = Providers?["provider_snapshots"]?[id];
-        var heading = Row(Text(name).FontSize(16).FontWeight(500).Color(Design.Ink)).Gap(6).AlignItems(Align.Center);
-        if (!overview && builtin) heading.Add(Text(L("providers.harness.default")).FontSize(11).Color(Design.Muted).Padding(4, 2).Background(Design.Secondary).CornerRadius(4));
+        var heading = Row(Text(name).FontSize(overview ? 16 : 14).FontWeight(overview ? 500 : 400).Color(Design.Ink)).Gap(8).AlignItems(Align.Center);
+        if (!overview && builtin) heading.Add(Text(L("providers.harness.default")).FontSize(12).Color(Design.Ink).Padding(8, 0).Background(Design.Secondary).CornerRadius(4));
+        var endpoint = overview || builtin ? null : EndpointSummary(harness["endpoint"], profile);
+        if (endpoint != null)
+            heading.Add(Text(L("providers.harness.endpoint_profile")).FontSize(12).Foreground(Design.Blue)
+                .Background(() => window.Theme.Get(Design.Blue).WithAlpha(.12f)).Padding(8, 0).CornerRadius(4));
         if (overview && (string?)snapshot?["version"] is { Length: > 0 } version) heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
         var title = Column(heading).AlignItems(Align.Stretch);
-        if ((string?)snapshot?["auth"]?["label"] is { Length: > 0 } who)
+        string? detail = overview ? (string?)snapshot?["auth"]?["label"] : endpoint ?? AccountSummary(snapshot);
+        if (detail is { Length: > 0 } who)
             title.Add(Text(who).FontSize(12).Color(Design.Muted));
         bool ready = (bool?)snapshot?["checking"] != true && snapshot?["status"] != null;
         string? badge = !ready ? null : (bool?)snapshot?["installed"] != true ? "providers.harness.not_installed" :
@@ -171,18 +176,27 @@ public sealed partial class Workspace
                 _ when snapshot?["supported_from"] != null => "providers.harness.outdated",
                 _ => null
             };
-        var open = Row(Design.Icon(HarnessMark(kind), 16), title.Grow()).AlignItems(Align.Center).Gap(8).Grow();
-        if (badge != null)
+        var glyph = Design.Icon(HarnessMark(kind), 16);
+        if (!overview)
+        {
+            uint color = AccountColor(kind, id, profile, builtin);
+            if (color != 0) glyph.Foreground(Color.Hex(color));
+        }
+        var open = Row(glyph, title.Grow()).AlignItems(Align.Center).Gap(overview ? 8 : 12).Grow();
+        if (overview && badge != null)
         {
             var tone = badge is "providers.harness.not_installed" or "providers.harness.failed" ? Design.Negative : Design.Warning;
             open.Add(Text(L(badge)).FontSize(12).Color(tone).Padding(6, 2).CornerRadius(6)
                 .Background(() => window.Theme.Get(tone).WithAlpha(.12f)));
         }
+        if (!overview && endpoint == null && (bool?)harness["account_login"] == true && (bool?)snapshot?["installed"] == true
+            && string.Equals((string?)snapshot["auth"]?["status"], "unauthenticated", StringComparison.OrdinalIgnoreCase))
+            open.Add(Button(L("providers.login.sign_in"), () => Command("start_provider_login", new() { ["profile_id"] = id })).Height(24));
         Action close = () => SettingsNested = null;
         open.Clickable(() => OpenProfile()).AccessibleName(L("providers.configure").Replace("%{name}", name));
         var toggle = SettingToggle(name, () => profile?["enabled"]?.GetValue<bool>() ?? true, enabled =>
             ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = enabled }));
-        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 8, 14, 8);
+        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, overview ? 8 : 10, overview ? 14 : 12, overview ? 8 : 10);
         void OpenProfile()
         {
             SelectedProfile = id;
@@ -381,10 +395,12 @@ public sealed partial class Workspace
             if (previous != null && (previous != key || !isSecret.Value) && (bool?)original?["sensitive"] == true)
                 await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = previous, ["value"] = null });
         }
-        var nodes = new List<Node> { Text(label).FontSize(14) };
-        if (shared) nodes.Add(Text(L("providers.harness.all_accounts")).Color(Design.Muted).FontSize(12));
+        var nodes = new List<Node> { Text(label).FontSize(Design.Compact ? 16 : 14) };
+        if (shared) nodes.Add(Text(L("providers.harness.all_accounts")).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12));
         if (!Entries(Current()?[field]).Any()) nodes.Add(Text(L("providers.env.empty")).Color(Design.Muted).FontSize(12));
-        nodes.Add(SubtleButton("+ " + L("providers.env.add"), async () => await Edit(null)).AlignSelf(Align.Start));
+        var add = SubtleButton("+ " + L("providers.env.add"), async () => await Edit(null));
+        if (Design.Compact) add.Border(1, Design.Border).CornerRadius(10).FontSize(16).Height(22);
+        nodes.Add(add.AlignSelf(Design.Compact ? Align.End : Align.Start));
         foreach (var item in Entries(Current()?[field]))
         {
             string key = item["name"]!.ToString();
@@ -401,7 +417,7 @@ public sealed partial class Workspace
                         await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = key, ["value"] = null });
                 })).Gap(6));
         }
-        return Column(nodes.ToArray()).Gap(4);
+        return Column(nodes.ToArray()).AlignItems(Align.Stretch).Gap(4);
     }
 
     private async Task NewProfile(string kind, bool endpoint)

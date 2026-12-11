@@ -91,11 +91,7 @@ public sealed partial class Workspace
         var harness = Design.Icon(icon, compact ? 14 : 12).Foreground(Design.Muted);
         if (compact)
         {
-            uint providerColor = provider switch
-            {
-                "codex" => 0x8B5CF6, "claude" or "claude_code" => 0xD97757, "pi" => 0x4D9ABF,
-                "opencode" => 0x22A06B, "cursor" => 0x9CA3AF, "grok" => 0x71717A, "antigravity" => 0x4285F4, _ => 0
-            };
+            uint providerColor = BuiltinHarnessColor(provider);
             if (providerColor != 0) harness.Foreground(Color.Hex(providerColor));
         }
         details.Add(harness);
