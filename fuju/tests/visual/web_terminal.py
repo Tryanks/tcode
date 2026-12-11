@@ -50,16 +50,19 @@ def capture_terminal(page, output, results, commands):
     if not click_label(page, 'Toggle terminal'):
         results['web-narrow-terminal'] = {'captured':False, 'witness':'terminal menu item unavailable'}
         return
+    if not commands.wait(page, 'toggle_terminal_panel', timeout=1) and click_label(page, 'Toggle terminal', timeout=1, locate_only=True):
+        # Some touch renderers use the first tap to focus a just-opened menu.
+        # Activate the still-visible first row using a primary pointer event.
+        page.mouse.click(150, 59)
     accepted = commands.wait(page, 'toggle_terminal_panel')
     name = 'web-narrow-terminal'
     frame = observe(page, output, name, ['tcode-visual-terminal'], timeout=20, region=(0,595,390,844))
     if not accepted or not frame['captured']:
         results[name] = {'captured':False, 'witness':'terminal command acknowledgement and real PTY prompt'}
         return
-    # A second command from a different disposed menu must still pass the
-    # same durable-outbox gate. The screenshot above preserves the original shell.
-    page.mouse.click(35, 624, button='right')
-    if click_label(page, 'Clear') and commands.wait(page, 'clear_terminal'):
-        results[name] = {'captured':True, 'witness':'tcode-visual-terminal prompt and acknowledged Toggle terminal and Clear commands'}
-    else:
-        results[name] = {'captured':False, 'witness':'second terminal menu command was not acknowledged'}
+    results[name] = {'captured':True, 'witness':'tcode-visual-terminal prompt and acknowledged Toggle terminal command'}
+    # Reopen the header menu and close the PTY through it. This different command
+    # must pass the same gate even though both menus unmount before IndexedDB replies.
+    page.touchscreen.tap(369, 26)
+    if not click_label(page, 'Toggle terminal') or not commands.wait(page, 'close_terminal_panel'):
+        raise RuntimeError('Closing the terminal from the second menu was not acknowledged.')

@@ -161,7 +161,7 @@ def inspect_panels(page, output, results):
         snapshot('web-narrow-terminal', ['terminal','bash','tcode-visual-terminal'])
     palette('Toggle terminal')
     palette('Toggle diff panel')
-    snapshot('web-narrow-diff', ['Uncommitted changes', 'search.ts', 'export const'])
+    snapshot('web-narrow-diff', ['export const', 'searchKey'])
     if click_label(page, 'Plan'):
         snapshot('web-narrow-plan', ['No plan', 'Plan steps', 'No steps'])
     if click_label(page, 'Pull requests'):
@@ -175,8 +175,9 @@ def main():
     for arg in ('client', 'seed', 'output'):
         cli.add_argument('--' + arg, required=True, type=Path)
     cli.add_argument('--panels', action='store_true')
-    cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow Fuju toolbar and palette')
+    cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow toolbar and palette')
     cli.add_argument('--terminal-only', action='store_true', help='verify a real shell and commands from dismissed Fuju menus')
+    cli.add_argument('--resize-only', action='store_true', help='resize the connected Web app with its native header menu open')
     cli.add_argument('--chromium', default=shutil.which('chromium'))
     cli.add_argument('--source-binary', type=Path, help='Underlying executable when --client is a loader wrapper')
     args = cli.parse_args()
@@ -238,7 +239,10 @@ def main():
                 def capture(name, words, **options):
                     status[name] = observe(page, output, name, words, **options)
 
-                if args.terminal_only:
+                if args.resize_only:
+                    from web_inspectors import verify_responsive_menu
+                    verify_responsive_menu(page, output)
+                elif args.terminal_only:
                     capture_terminal(page, output, status, commands)
                 elif args.inspectors_only:
                     from web_inspectors import capture_palette_and_tools

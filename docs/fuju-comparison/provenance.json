@@ -5913,13 +5913,13 @@
         390,
         844
       ],
-      "image_sha256": "e957c1daf79fa43fd9d67b203fc3a640177e0d6fb2bc8754414000a892f16081",
+      "image_sha256": "5a7c643604d89c0abb781474153be8b6d630a319f74421ee5b3de0a8b15fba6d",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "narrow-web",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "touch": true,
-      "witness": "Uncommitted changes"
+      "witness": "export const"
     }
   },
   "mobile-web/dark/web-narrow-palette": {
@@ -6051,6 +6051,21 @@
     }
   },
   "mobile-web/dark/web-narrow-terminal": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "83582e39525e8f3b5901cd0be5506e2b6dbb63406303ea07a80473e5ac2a605c",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "4b79a7afacf473f17229b27c2e7b0eec2eff7f91903065ee03bf1e829216373f",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "narrow-web",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "tcode-visual-terminal prompt and acknowledged Toggle terminal command"
+    },
     "gpui": {
       "chromium": "156.0.8078.79",
       "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",
@@ -6324,6 +6339,21 @@
     }
   },
   "mobile-web/light/web-narrow-terminal": {
+    "fuju": {
+      "chromium": "156.0.8078.79",
+      "client_sha256": "83582e39525e8f3b5901cd0be5506e2b6dbb63406303ea07a80473e5ac2a605c",
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "6eef22f51eb01677806d70fa7adc034633cb79b71f481800ad67bb0635d9731c",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "narrow-web",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "touch": true,
+      "witness": "tcode-visual-terminal prompt and acknowledged Toggle terminal command"
+    },
     "gpui": {
       "chromium": "156.0.8078.79",
       "client_sha256": "43cbd4482048381961568e3671d72ac2100d9a9419ca9d0b90cd08452a3515aa",

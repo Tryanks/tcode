@@ -2183,6 +2183,18 @@
     "reference_sha256": "18b326b95d2d987b9010fcf2009d1d1ff6b05781c190c67deb386d63bd96382c",
     "actual_sha256": "73b19bc5f0c0719ee486cd961a7834cbc58af7d57dbf22325dcd53e2a6cdbf8b"
   },
+  "mobile-web/light/web-narrow-terminal": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 75633,
+    "total_pixels": 329160,
+    "different_percent": 22.9776,
+    "mean_absolute_channel_error": 3.493,
+    "reference_sha256": "6134c4ae40b10d62c97f1a0e70e18be98c426116db6ab65aceeacbd69bbac64a",
+    "actual_sha256": "6eef22f51eb01677806d70fa7adc034633cb79b71f481800ad67bb0635d9731c"
+  },
   "mobile-web/dark/browser-sign-in": {
     "size": [
       390,
@@ -2248,11 +2260,11 @@
       390,
       844
     ],
-    "different_pixels": 329144,
+    "different_pixels": 329114,
     "total_pixels": 329160,
-    "different_percent": 99.9951,
-    "mean_absolute_channel_error": 9.7262,
-    "reference_sha256": "e957c1daf79fa43fd9d67b203fc3a640177e0d6fb2bc8754414000a892f16081",
+    "different_percent": 99.986,
+    "mean_absolute_channel_error": 10.3767,
+    "reference_sha256": "5a7c643604d89c0abb781474153be8b6d630a319f74421ee5b3de0a8b15fba6d",
     "actual_sha256": "8da4806159240cec3d141c8aec1aa7454e8c396fb924e2cd4790c25d2f8d1e66"
   },
   "mobile-web/dark/web-narrow-plan": {
@@ -2278,5 +2290,17 @@
     "mean_absolute_channel_error": 11.1831,
     "reference_sha256": "4b477e752a9538f030c42eb1c34142fd0fd34bc08a48ee9091b1d27489616540",
     "actual_sha256": "de3fdcb06bba3fb8c063f5674093c7e2f8028d77e097f2bcd8b292213c343ffb"
+  },
+  "mobile-web/dark/web-narrow-terminal": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 70570,
+    "total_pixels": 329160,
+    "different_percent": 21.4394,
+    "mean_absolute_channel_error": 3.8884,
+    "reference_sha256": "8e09443f00cc368e3c0b5673ae095e74562764c0672d8cc75ed4d90ddc17033c",
+    "actual_sha256": "4b79a7afacf473f17229b27c2e7b0eec2eff7f91903065ee03bf1e829216373f"
   }
 }

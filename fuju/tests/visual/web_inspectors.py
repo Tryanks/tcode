@@ -3,6 +3,30 @@
 from web_narrow import click_label, observe
 
 
+def verify_responsive_menu(page, output):
+    if not observe(page, output, 'web-narrow-workspace', ['Add sample'], timeout=90)['captured']:
+        raise RuntimeError('The connected fixture did not hydrate its thread list.')
+    page.wait_for_timeout(1500)
+    page.touchscreen.tap(90, 199)
+    page.wait_for_timeout(750)
+    page.touchscreen.tap(275, 26)
+    page.wait_for_timeout(400)
+    if not observe(page, output, 'selected-thread', ['Add sample'], timeout=8, region=(48,0,305,53))['captured']:
+        raise RuntimeError('The selected thread did not open.')
+    for delay in (130, 30) * 3:
+        page.mouse.click(339, 26)
+        popup = page.locator('[data-fuju-popup-id]')
+        popup.last.wait_for(state='visible', timeout=4000)
+        for width in (1200, 390, 800, 390, 1200, 390):
+            page.set_viewport_size({'width':width, 'height':844})
+            page.wait_for_timeout(delay)
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(250)
+        failed = page.locator('[data-fuju-failed]')
+        if failed.count():
+            raise RuntimeError(failed.inner_text())
+
+
 def capture_palette_and_tools(page, output, results):
     def record(name, words, timeout=5, region=None):
         results[name] = observe(page, output, name, words, timeout=timeout, region=region)
@@ -34,7 +58,7 @@ def capture_palette_and_tools(page, output, results):
         page.touchscreen.tap(369, 26)
         page.wait_for_timeout(250)
         select()
-        if record("web-narrow-diff", ["Uncommitted changes", "search.ts"], timeout=4):
+        if record("web-narrow-diff", ["export const", "searchKey"], timeout=14):
             break
         page.keyboard.press("Escape")
     # The three labeled tabs share one full-width surface when shown at 390 px.
