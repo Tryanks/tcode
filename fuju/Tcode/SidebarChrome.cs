@@ -99,7 +99,7 @@ internal static class SidebarChrome
         var line = Row().Height(32).Padding(12, 0, 12, 0).Gap(8).AlignItems(Align.Center).Grow();
         if (online.HasValue) line.Add(Spacer().Width(8).Height(8).CornerRadius(4)
             .Background(online.Value ? Online : Design.Muted));
-        line.Add(Text(name).FontSize(14).MaxLines(1).Grow().Foreground(Design.SidebarInk));
+        line.Add(Text(name).FontSize(14).MaxLines(1).Grow().Foreground(Design.Ink));
         line.Add(Design.Icon("chevron-right", 14).Foreground(Design.Muted));
         return Column(line
             .CornerRadius(7).Hover(s => s.Background(Design.Hover)).Clickable(choose)

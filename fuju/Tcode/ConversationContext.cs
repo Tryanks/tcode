@@ -37,7 +37,7 @@ public sealed partial class Workspace
     private JsonNode? WindowDescriptor => Elements(SessionStatus?["provider_option_descriptors"])
         .FirstOrDefault(option => Field(option, "kind") == "select" && Field(option, "role") == "context_window");
 
-    private Node ContextSheetHandle(Action close)
+    private static Node ContextSheetHandle(AppWindow window, Action close)
     {
         return Row(Stack().Width(36).Height(5).CornerRadius(3).Background(() => window.Theme.Get(Design.Muted).WithAlpha(.3f)))
             .Height(16).AlignItems(Align.Center).Justify(Justify.Center)
@@ -78,7 +78,7 @@ public sealed partial class Workspace
                 var cancel = SubtleButton(L("mobile.cancel"), Close).Height(44);
                 var header = Row(Text(title).FontSize(16).LineHeight(24).FontWeight(500).Grow(), cancel)
                     .Padding(16, 0).Height(48).AlignItems(Align.Center);
-                surface = Column(ContextSheetHandle(Close), header, SettingsDivider(),
+                surface = Column(ContextSheetHandle(window, Close), header, SettingsDivider(),
                     ScrollView(body.Padding(16)).MaxHeight(Math.Max(32, window.Size.Height - 96)))
                     .AlignItems(Align.Stretch).CornerRadius(new CornerRadii(14, 14, 0, 0))
                     .Border(1, Design.Border).Background(Design.Popover).Elevation(Design.OverlayShadow).Clip();

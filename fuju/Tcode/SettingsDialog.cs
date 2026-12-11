@@ -47,7 +47,7 @@ public sealed partial class Workspace
             float inset = Design.Compact ? 12 : 24;
             bool bottom = compactSheet && Design.Compact;
             var contents = Column().AlignItems(Align.Stretch).Gap(alert ? 8 : 16);
-            if (bottom) contents.Add(ContextSheetHandle(Dismiss));
+            if (bottom) contents.Add(ContextSheetHandle(window, Dismiss));
             contents.Add(heading);
             contents.Add(body(Close));
             var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(17)))
