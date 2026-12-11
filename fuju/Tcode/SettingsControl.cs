@@ -13,21 +13,7 @@ public sealed partial class Workspace
         SettingsCard(Column(SettingSwitch("control.settings.enabled", "control.enabled", "control_enabled", true),
             SettingSwitch("control.settings.machines", "control.machines", "control_machines", true),
             SettingSwitch("control.settings.visualize_enabled", "visualize.enabled", "visualize_enabled", true)).AlignItems(Align.Stretch)),
-        Column(SettingsCaption(L("control.agents.section")), SettingsCard(DataSettings(() =>
-        {
-            var grant = ReadSetting("control.agents");
-            return Entries(Providers?["harnesses"]).Where(h => (string?)h["provider"] != "acp").Select(h =>
-            {
-                string kind = (string)h["provider"]!;
-                var item = Entries(grant?["content"]).FirstOrDefault(g => (string?)g["provider"] == kind);
-                string allowed = (string?)grant?["type"] is null or "every" || (bool?)item?["all"] == true
-                    ? L("control.agents.every_model") : string.Join(", ", Entries(item?["models"]).Select(m => m.ToString()));
-                return Row(Design.Icon(HarnessMark(kind)), Column(Text(ProviderTitle(kind)).FontSize(16),
-                    Text(allowed).FontSize(12).Color(Design.Muted).Wrap()).Grow(), Design.Icon("chevron-right", 14))
-                    .Padding(12, 10).AlignItems(Align.Center).Gap(8).MinHeight(44).Clickable(async () =>
-                        await EditAgentGrants(ReadSetting("control.agents"), value => PatchSetting("control_agents", value)));
-            });
-        })), SettingFootnote(L("control.agents.footnote"))).AlignItems(Align.Stretch),
+        ControlAgentModels(),
         SettingGroup("control.subagents.section",
             SettingChoice("control.subagents.child_approval.title", "orchestrate.child_approval", "orchestrate_child_approval", "auto",
                 ("auto", "control.subagents.child_approval.auto"), ("orchestrator", "control.subagents.child_approval.orchestrator"),
@@ -127,13 +113,18 @@ public sealed partial class Workspace
         });
     }
 
-    private Node CollaborationSettings() => Column(
-        Row(SettingsCaption(L("collaborations.section")).Grow(),
-            Button(L("collaborations.new"), async ct => await EditCollaboration(null)).FontSize(12)).AlignItems(Align.Center),
-        SettingsCard(DataSettings(() =>
+    private static Node SettingsEmptyRow(string label) =>
+        Design.WrappedLabel(label).Color(Design.Muted).FontSize(12).LineHeight(16).Padding(12, 16);
+
+    private static Node SectionFootnote(string label) => Design.WrappedLabel(label).Color(Design.Muted)
+        .FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Padding(12, 8, 0, 0);
+
+    private Node CollaborationSettings()
+    {
+        var plans = DataSettings(() =>
         {
             var collabs = Entries(Settings?["collaborations"]).ToList();
-            if (collabs.Count == 0) return [SettingFootnote(L("collaborations.empty")).Padding(12)];
+            if (collabs.Count == 0) return [SettingsEmptyRow(L("collaborations.empty"))];
             return collabs.Select(collab =>
             {
                 string title = (string?)collab["name"] ?? L("collaborations.unnamed");
@@ -155,16 +146,38 @@ public sealed partial class Workspace
                     .Hover(style => style.Background(Design.Hover)).Clickable(() => _ = EditCollaboration(collab)).AccessibleName(title);
 
             });
-        })), SettingFootnote(L("collaborations.footnote")),
-        SettingGroup("collaborations.guide.section", DataSettings(CollaborationGuideRows)),
-        SettingFootnote(L("collaborations.guide.footnote")),
-        SettingGroup("collaborations.templates.section", Row(Column(Text(() => RoleTemplates == null ? L("collaborations.templates.loading") :
-                    L("collaborations.templates.count").Replace("%{count}", Entries(RoleTemplates["roles"]).Count().ToString()))
-                    .FontSize(14), Text(() => RoleTemplates?["updatedAt"] is {} date
-                    ? L("collaborations.templates.updated").Replace("%{date}", date.ToString()) : "").FontSize(12).Color(Design.Muted))
-                .Grow(), Button(L("collaborations.templates.refresh"), async () => await LoadRoleTemplates(true)).FontSize(12))
-            .Padding(12).AlignItems(Align.Center)),
-        SettingFootnote(L("collaborations.templates.footnote"))
-    ).AlignItems(Align.Stretch).Gap(8);
+        });
+        var add = Row(Design.Icon("plus", 12), Text(L("collaborations.new")).FontSize(16).LineHeight(24))
+            .Height(24).Padding(10, 0).AlignItems(Align.Center).Gap(4).Border(1, Design.Border).CornerRadius(10)
+            .Hover(style => style.Background(Design.Hover)).Clickable(() => _ = EditCollaboration(null))
+            .Focusable().AccessibleName(L("collaborations.new"));
+        var plansSection = Column(Row(SettingsCaption(L("collaborations.section")).Grow(), Column(add).Padding(0, 0, 0, 4))
+                .AlignItems(Align.End), SettingsCard(plans), SectionFootnote(L("collaborations.footnote"))).AlignItems(Align.Stretch);
+        var guideSection = Column(SettingGroup("collaborations.guide.section", DataSettings(CollaborationGuideRows)),
+            SectionFootnote(L("collaborations.guide.footnote"))).AlignItems(Align.Stretch);
+        var labels = Column(Text(() => RoleTemplates == null ? L("collaborations.templates.loading")
+                : L("collaborations.templates.count").Replace("%{count}", Entries(RoleTemplates["roles"]).Count().ToString()))
+                .FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20).Wrap(),
+            Show(() => RoleTemplates?["updatedAt"] != null, () => Text(() => L("collaborations.templates.updated")
+                .Replace("%{date}", RoleTemplates?["updatedAt"]?.ToString() ?? ""))
+                .FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted)))
+            .AlignItems(Align.Stretch).Gap(2);
+        var refresh = Row(Text(L("collaborations.templates.refresh")).FontSize(16).LineHeight(24))
+            .Padding(11, 0).Height(32).AlignItems(Align.Center).Border(1, Design.Border).CornerRadius(8)
+            .Hover(style => style.Background(Design.Hover)).Clickable(() => _ = LoadRoleTemplates(true))
+            .Focusable().AccessibleName(L("collaborations.templates.refresh"));
+        Node templates = Design.Compact
+            ? Column(labels, refresh).AlignItems(Align.Start).Gap(8)
+            : Row(labels.Grow(), refresh).AlignItems(Align.Center).Gap(12);
+        var templateSection = Column(SettingGroup("collaborations.templates.section", templates.Padding(12, 10)),
+            SectionFootnote(L("collaborations.templates.footnote"))).AlignItems(Align.Stretch);
+        var sections = Column().AlignItems(Align.Stretch).Gap(24);
+        if (ReadSetting("control.enabled")?.GetValue<bool>() == false)
+            sections.Add(Text(L("collaborations.needs_control")).Color(Design.Warning).Wrap().Padding(12));
+        sections.Add(plansSection);
+        sections.Add(guideSection);
+        sections.Add(templateSection);
+        return sections;
+    }
 
 }

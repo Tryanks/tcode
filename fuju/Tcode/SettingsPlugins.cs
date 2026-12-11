@@ -9,6 +9,7 @@ public sealed partial class Workspace
     [State] private partial string? PluginProject { get; set; }
 
     [State] private partial string PluginHarness { get; set; } = "claude_code";
+    [State] private partial string? PluginColumn { get; set; }
     [State] private partial string PluginSearch { get; set; } = "";
     [State] private partial bool PluginBrowsing { get; set; }
 
@@ -17,6 +18,7 @@ public sealed partial class Workspace
 
     private void LoadPlugins(string kind)
     {
+        if (PluginHarness != kind) PluginColumn = null;
         PluginHarness = kind;
         RefreshPluginCatalogs(kind);
     }
@@ -92,116 +94,6 @@ public sealed partial class Workspace
     private static Node PluginOverviewText(string name, string detail) => Column(
         Text(name).FontSize(16).LineHeight(22).Color(Design.Ink),
         Text(detail).FontSize(14).LineHeight(20).Color(Design.Muted).Wrap()).AlignItems(Align.Stretch).Gap(2);
-
-    private Node InstalledPluginSettings() => Design.Compact ? CompactInstalledPluginSettings() : DetailedPluginAccounts();
-
-    private Node DetailedPluginAccounts() => Column(
-        DataSettings(() =>
-        {
-            var items = PluginHarnesses().ToArray();
-            if (items.Length == 0) return [SettingFootnote(L("providers.plugins.no_providers"))];
-            return [Wrap(items.Select(h =>
-            {
-                string kind = (string)h["provider"]!;
-                var ids = PluginProfiles(kind).ToHashSet();
-                int count = Entries(Providers?["plugins"]).Where(c => ids.Contains((string?)c["profile_id"] ?? "") && (string?)c["context_cwd"] == PluginProject)
-                    .Sum(c => Entries(c["entries"]).Count(item => Entries(item["installations"]).Any()));
-                return Row(Text(ProviderTitle(kind)).FontSize(14), Text(count.ToString()).FontSize(12).Color(Design.Muted))
-                    .Padding(8, 6).Gap(5).CornerRadius(8).Background(() => window.Theme.Get(kind == PluginHarness ? Design.Active : Design.Secondary))
-                    .Clickable(() => { PluginBrowsing = false; LoadPlugins(kind); }).AccessibleName(ProviderTitle(kind));
-            }).ToArray()).Gap(4)];
-        }),
-        Row(SettingFootnote(L("providers.plugins.where_kept")).Grow(),
-            Button(L("providers.plugins.browse"), () => { PluginSearch = ""; PluginMarketplace = null; PluginBrowsing = true; LoadPlugins(PluginHarness); }).FontSize(12))
-            .AlignItems(Align.Center).Gap(8),
-        ComboBox(() => PluginProject ?? "", p => { PluginProject = OptionalValue(p); LoadPlugins(PluginHarness); },
-            () => new[] { "" }.Concat(Projects.Select(p => p["root"]!.ToString())),
-            p => p, path => path.Length == 0 ? L("providers.plugins.scope.user") : path)
-            .AccessibleName(L("providers.plugins.pick_project")).AlignSelf(Align.Start),
-        DataSettings(() =>
-        {
-            var rows = new List<Node>();
-            foreach (var h in PluginHarnesses())
-            {
-                if ((string?)h["provider"] != PluginHarness) continue;
-                string kind = h["provider"]!.ToString();
-                foreach (string id in PluginProfiles(kind))
-                {
-                    JsonNode? catalog = Entries(Providers?["plugins"]).FirstOrDefault(c => (string?)c["profile_id"] == id
-                        && (string?)c["context_cwd"] == PluginProject);
-                    string title = (string?)Settings?["profiles"]?[id]?["display_name"] ?? (id == BuiltinProfile(kind) ? ProviderTitle(kind) : id);
-                    JsonObject Context() => new() { ["profile_id"] = id, ["cwd"] = PluginProject };
-                    rows.Add(Row(Design.Icon(HarnessMark(kind)), Text(title).FontSize(16).FontWeight(500).Grow(),
-                        Design.IconButton("rotate-ccw", L("providers.plugins.refresh").Replace("%{name}", title),
-                            () => Command("refresh_provider_plugins", Context()))).Gap(8).AlignItems(Align.Center).Padding(12));
-                    rows.Add(SettingsCaption(L("providers.plugins.user_scope")));
-                    if (!Entries(catalog?["entries"]).Any(e => Entries(e["installations"]).Any()))
-                        rows.Add(SettingsCard(SettingFootnote(L("providers.plugins.no_installed").Replace("%{name}", title)).Padding(12)));
-                    if (catalog?["state"]?["type"]?.ToString() == "error")
-                        rows.Add(SettingFootnote(L("providers.plugins.list_failed").Replace("%{name}", title)));
-
-                    if (catalog == null) continue;
-                    if ((bool?)catalog["loading"] == true)
-                        rows.Add(Button(L("providers.plugins.stop_listing").Replace("%{name}", title),
-                            () => Command("stop_plugin_listing", new() { ["profile_id"] = id })));
-                    foreach (var error in Entries(catalog["errors"])) rows.Add(Text(error.ToString()).Wrap());
-                    rows.AddRange(Entries(catalog["challenges"]).Select(PluginChallenge));
-                    foreach (var a in Entries(catalog["marketplace_actions"]))
-                    {
-                        if ((string?)a["type"] == "add")
-                            rows.Add(Button(L("providers.plugins.add_marketplace"), async ct =>
-                                await EditValue(L("providers.plugins.marketplace_source"), "", source =>
-                                {
-                                    var payload = Context();
-                                    payload["source"] = source.Trim();
-                                    Command("add_provider_marketplace", payload);
-                                })));
-                        if ((string?)a["type"] == "remove" && a["marketplace"]?.ToString() is { } sourceName)
-                            rows.Add(Button(L("providers.plugins.challenge.destructive_title").Replace("%{name}", sourceName),
-                                async ct => await ConfirmSetting(sourceName, string.Join("\n", Entries(a["uninstalls"]).Select(n => n.ToString())),
-                                    "providers.plugins.challenge.remove", () =>
-                                    {
-                                        var payload = Context();
-                                        payload["name"] = sourceName;
-                                        Command("remove_provider_marketplace", payload);
-                                    })));
-                    }
-                    foreach (var entry in Entries(catalog["entries"]))
-                    {
-                        string entryId = entry["id"]!.ToString();
-                        if (!Entries(entry["installations"]).Any()) continue;
-                        var actions = new List<Node>();
-                        foreach (var action in Entries(entry["actions"]))
-                        {
-                            string? op = (string?)action["type"];
-                            string? scope = (string?)action["scope"];
-                            if (scope == null || op is not ("install" or "uninstall" or "enable" or "disable" or "update")) continue;
-                            var label = op switch
-                            {
-                                "enable" => "providers.harness.enable", "disable" => "providers.status.disabled",
-                                "uninstall" => "providers.acp.remove", _ => "providers.plugins.action." + op
-                            };
-                            actions.Add(Button(L(label) + " · " + L("providers.plugins.scope." + scope), () =>
-                            {
-                                var payload = Context();
-                                payload["entry_id"] = entryId;
-                                payload["scope"] = scope;
-                                if (op is "enable" or "disable") payload["enabled"] = op == "enable";
-                                Command(op is "enable" or "disable" ? "set_provider_plugin_enabled" : op + "_provider_plugin", payload);
-                            }));
-                        }
-                        rows.Add(Column(Text((string?)entry["name"] ?? entryId).Wrap(),
-                            Text((string?)entry["description"] ?? "").Wrap(), Wrap(actions.ToArray()).Gap(4)).Gap(4));
-                    }
-                }
-            }
-            if (rows.Count == 0) rows.Add(Text(L("providers.plugins.no_providers")));
-            return rows;
-        }),
-        DataSettings(() => Entries(Providers?["harnesses"]).Where(h => h["plugins"]?["unmanaged"] != null)
-            .Select(h => SettingGroup("providers.plugins.other_harnesses",
-                SettingFootnote(L("providers.plugins.unmanaged.editor_only").Replace("%{name}", ProviderTitle((string)h["provider"]!))).Padding(12))))
-        ).AlignItems(Align.Stretch).Gap(12);
 
     private Node PluginChallenge(JsonNode challenge)
     {

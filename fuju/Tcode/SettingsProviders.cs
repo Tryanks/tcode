@@ -209,8 +209,22 @@ public sealed partial class Workspace
         }
         async Task OpenDialog()
         {
-            string title = overview && (string?)snapshot?["version"] is { Length: > 0 } version ? name + "  v" + version.TrimStart('v') : name;
-            await SettingsDialog(title, done =>
+            Node Header() => Dynamic(() =>
+            {
+                _ = SettingsRevision;
+                var current = Providers?["provider_snapshots"]?[id];
+                var label = Row(Text(name).FontSize(16).LineHeight(24).FontWeight(500)).AlignItems(Align.Center).Gap(8);
+                if (overview && (string?)current?["version"] is { Length: > 0 } version)
+                    label.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted));
+                var labels = Column(label).AlignItems(Align.Stretch).Gap(2).Grow();
+                if (overview && (string?)(harness["launch_summary"] ?? current?["binary"]) is { Length: > 0 } path)
+                    labels.Add(Text(path).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1));
+                var header = Row(Design.Icon(HarnessMark(kind), 16), labels).AlignItems(Align.Center).Gap(12);
+                if (overview) header.Add(Design.IconButton("rotate-ccw", L("providers.harness.recheck"),
+                    () => { Command("refresh_provider_status"); Command("check_provider_versions"); }, 14, 26));
+                return header;
+            });
+            await SettingsDialog(name, done =>
             {
                 close = () => done(false);
                 return Dynamic(() =>
@@ -218,9 +232,9 @@ public sealed partial class Workspace
                     _ = SettingsRevision;
                     var details = FreshDetails();
                     return (bool?)Providers?["provider_snapshots"]?[id]?["installed"] == false && window.Size.Height >= 430
-                        ? details : ScrollView(details).MaxHeight(Math.Max(120, window.Size.Height * .88f - 64));
+                        ? details : ScrollView(details).MaxHeight(Math.Max(120, window.Size.Height * .88f - (overview ? 86 : 64)));
                 });
-            }, wide: true);
+            }, wide: true, titleContent: Header);
             SelectedProfile = null;
         }
         Node FreshDetails() => DataSettings(() =>
@@ -399,8 +413,8 @@ public sealed partial class Workspace
         if (shared) nodes.Add(Text(L("providers.harness.all_accounts")).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12));
         if (!Entries(Current()?[field]).Any()) nodes.Add(Text(L("providers.env.empty")).Color(Design.Muted).FontSize(12));
         var add = SubtleButton("+ " + L("providers.env.add"), async () => await Edit(null));
-        if (Design.Compact) add.Border(1, Design.Border).CornerRadius(10).FontSize(16).Height(22);
-        nodes.Add(add.AlignSelf(Design.Compact ? Align.End : Align.Start));
+        add.Border(1, Design.Border).CornerRadius(10).FontSize(16).Height(22);
+        nodes.Add(add.AlignSelf(Align.End));
         foreach (var item in Entries(Current()?[field]))
         {
             string key = item["name"]!.ToString();
@@ -462,47 +476,84 @@ public sealed partial class Workspace
         return true;
     }
 
-    private Node UsageSettings() => Column(
-        Row(SettingsCaption(L("usage.section")).Grow(), Design.IconButton("rotate-ccw", L("usage.refresh"),
-                () => Command("refresh_provider_usage"), 14)).AlignItems(Align.Center),
-        DataSettings(() =>
+    private Node UsageSettings() => DataSettings(() =>
+    {
+        var profiles = new Dictionary<string, string>();
+        foreach (var harness in Entries(Providers?["harnesses"]))
         {
-            var cards = new List<Node>();
-            var profiles = new Dictionary<string, string>();
-            foreach (var harness in Entries(Providers?["harnesses"]))
+            string kind = (string)harness["provider"]!;
+            var builtin = Settings?["providers"]?[ProviderKey(kind)];
+            if ((bool?)builtin?["enabled"] == false) continue;
+            if (SupportsUsage(kind, harness["endpoint"], builtin, builtin)) profiles[BuiltinProfile(kind)] = kind;
+            foreach (var profile in Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind && (bool?)p.Value?["enabled"] != false))
+                if (SupportsUsage(kind, harness["endpoint"], builtin, profile.Value)) profiles[profile.Key] = kind;
+        }
+        var heading = Row(SettingsCaption(L("usage.section")).Padding(12, 0, 0, 0).Grow()).Height(20)
+            .AlignItems(Align.Center).Gap(8);
+        long updated = profiles.Keys.Select(id => (long?)Providers?["provider_usage"]?[id]?["fetched_at"] ?? 0).DefaultIfEmpty().Max();
+        if (updated != 0) heading.Add(SettingsDetailText(L("usage.updated").Replace("%{when}", TimeLabel(updated))));
+        var checking = Entries(Providers?["usage_checking"]).Select(it => it.ToString()).ToHashSet();
+        heading.Add(Design.IconButton("rotate-ccw", L("usage.refresh"), () => Command("refresh_provider_usage"), 12, 20)
+            .Enabled(() => checking.Count == 0));
+        var cards = new List<Node> { heading };
+        if (profiles.Count == 0)
+            cards.Add(SettingsCard(SettingsDetailText(L("usage.no_profiles")).Padding(12, 10)));
+        foreach (var (id, kind) in profiles)
+        {
+            var usage = Providers?["provider_usage"]?[id];
+            var profile = Settings?["profiles"]?[id];
+            bool builtin = id == BuiltinProfile(kind);
+            string product = ProviderTitle(kind);
+            string? qualifier = OptionalValue((string?)(builtin ? Settings?["providers"]?[ProviderKey(kind)] : profile)?["display_name"] ?? "")
+                ?? (builtin ? null : id);
+            var glyph = Design.Icon(HarnessMark(kind), 16);
+            uint color = AccountColor(kind, id, profile, builtin);
+            if (color != 0) glyph.Foreground(Color.Hex(color));
+            var header = Row(glyph, SettingsBodyText(qualifier == null ? product : $"{product} ({qualifier})").Grow())
+                .AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 10);
+            if (OptionalValue((string?)usage?["plan"] ?? "") is { } plan)
+                header.Add(Text(char.ToUpperInvariant(plan[0]) + plan[1..]).FontSize(12).LineHeight(16).Color(Design.Muted)
+                    .FontWeight(500).Padding(8, 1).CornerRadius(6).Background(Design.Secondary));
+            var rows = Column(header, SettingsDivider()).AlignItems(Align.Stretch);
+            var windows = Entries(usage?["windows"]).ToArray();
+            if (usage?["error"] is {} error)
+                rows.Add(Column(SettingsDetailText(L("usage.unavailable")), SettingsDetailText(error.ToString()))
+                    .AlignItems(Align.Stretch).Padding(12, 10).Gap(8).MinHeight(44));
+            else if (windows.Length == 0)
+                rows.Add(SettingsDetailText(L(checking.Contains(id) ? "usage.checking" : "usage.no_data")).Padding(12, 10).MinHeight(44));
+            for (int i = 0; i < windows.Length; i++)
             {
-                string kind = (string)harness["provider"]!;
-                var builtin = Settings?["providers"]?[ProviderKey(kind)];
-                if ((bool?)builtin?["enabled"] == false) continue;
-                if (SupportsUsage(kind, harness["endpoint"], builtin, builtin)) profiles[BuiltinProfile(kind)] = kind;
-                foreach (var profile in Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind && (bool?)p.Value?["enabled"] != false))
-                    if (SupportsUsage(kind, harness["endpoint"], builtin, profile.Value)) profiles[profile.Key] = kind;
+                if (i > 0 || usage?["error"] != null) rows.Add(SettingsDivider());
+                rows.Add(UsageWindowRow(windows[i]));
             }
-            foreach (var (id, kind) in profiles)
-            {
-                var usage = Providers?["provider_usage"]?[id];
-                string name = (string?)Settings?["profiles"]?[id]?["display_name"] ?? ProviderTitle(kind);
-                var rows = Column(Row(Design.Icon(HarnessMark(kind)), Text(name).FontSize(16).FontWeight(500).Grow(),
-                        Text((string?)usage?["plan"] ?? "").FontSize(12).Color(Design.Muted)).AlignItems(Align.Center).Gap(8))
-                    .Padding(12).AlignItems(Align.Stretch).Gap(8);
-                if (usage?["error"] is {} error)
-                {
-                    rows.Add(Text(L("usage.unavailable")).FontSize(14));
-                    rows.Add(Text(error.ToString()).FontSize(12).Color(Design.Muted).Wrap());
-                }
-                else if (!Entries(usage?["windows"]).Any()) rows.Add(Text(L(Entries(Providers?["usage_checking"]).Any(p => p.ToString() == id)
-                    ? "usage.checking" : "usage.no_data")).FontSize(12).Color(Design.Muted));
-                foreach (var item in Entries(usage?["windows"]))
-                {
-                    double value = (double?)item["used_percent"] ?? 0;
-                    string category = item["kind"] is JsonObject other ? L("usage.window.minutes").Replace("%{count}", other["other"]?["minutes"]?.ToString() ?? "")
-                        : L("usage.window." + (string?)item["kind"]);
-                    if ((string?)item["scope"] is { Length: > 0 } scope) category = L("usage.window.scoped").Replace("%{window}", category).Replace("%{scope}", scope);
-                    rows.Add(Row(Text(category).FontSize(14).Grow(), Text($"{value:0}%").Font(Design.Mono).FontSize(12)));
-                    rows.Add(ProgressBar(() => value));
-                }
-                cards.Add(SettingsCard(rows));
-            }
-            return cards.Count == 0 ? [SettingsCard(SettingFootnote(L("usage.no_profiles")).Padding(12))] : cards;
-        })).AlignItems(Align.Stretch).Gap(12);
+            cards.Add(SettingsCard(rows));
+        }
+        return cards;
+    }, 12);
+
+    private Node UsageWindowRow(JsonNode item)
+    {
+        double value = Math.Clamp((double?)item["used_percent"] ?? 0, 0, 100);
+        string category = item["kind"] is JsonObject other ? L("usage.window.minutes").Replace("%{count}", other["other"]?["minutes"]?.ToString() ?? "")
+            : L("usage.window." + (string?)item["kind"]);
+        if ((string?)item["scope"] is { Length: > 0 } scope) category = L("usage.window.scoped").Replace("%{window}", category).Replace("%{scope}", scope);
+        var labels = Column(Text(category).FontSize(12).LineHeight(16).FontWeight(500).Color(Design.Muted)).Gap(2).Grow();
+        if ((long?)item["resets_at"] is { } reset)
+        {
+            long seconds = Math.Max(0, reset - DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            long minutes = (seconds + 59) / 60, hours = (seconds + 3599) / 3600;
+            string span = minutes >= 1440 ? L("time.span_days").Replace("%{days}", (hours / 24).ToString()).Replace("%{hours}", (hours % 24).ToString())
+                : minutes >= 60 ? L("time.span_hours").Replace("%{hours}", (minutes / 60).ToString()).Replace("%{minutes}", (minutes % 60).ToString())
+                : L("time.span_minutes").Replace("%{minutes}", minutes.ToString());
+            labels.Add(SettingsDetailText(seconds == 0 ? L("usage.resets_now") : L("usage.resets_in").Replace("%{duration}", span)));
+        }
+        var fill = value >= 90 ? Design.DangerFill : value >= 75 ? Design.WarningFill : Design.Blue;
+        var bar = Row().Height(6).AlignItems(Align.Stretch).Clip().CornerRadius(3)
+            .Background(() => window.Theme.Get(fill).WithAlpha(.2f)).AccessibleName(category)
+            .Role(Fuju.Accessibility.SemanticRole.ProgressIndicator).Semantics(s => s.Range(value, 0, 100));
+        if (value > 0) bar.Add(Spacer().Grow((float)(value / 100)).Background(fill));
+        if (value < 100) bar.Add(Spacer().Grow((float)(1 - value / 100)).Background(Color.Transparent));
+        return Column(Row(labels, SettingsDetailText($"{Math.Round(value, MidpointRounding.AwayFromZero)}%").Font(Design.Mono))
+                .AlignItems(Align.Start).Gap(12), bar).AlignItems(Align.Stretch).Padding(12, 10).Gap(8);
+    }
 }

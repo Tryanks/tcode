@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Fluent;
@@ -136,10 +135,9 @@ public sealed partial class Workspace
     private Node SettingChoice(string labelKey, string path, string patch, string fallback,
         params (string Value, string Label)[] choices)
     {
-        return SettingRow(labelKey,
-            ComboBox(() => ReadSetting(path)?.ToString() ?? fallback, v => PatchSetting(patch, OptionalValue(v)),
-                () => choices.Select(pair => pair.Value), key => key,
-                key => L(choices.First(pair => pair.Value == key).Label)).AccessibleName(L(labelKey)));
+        var picker = ComboBox(() => ReadSetting(path)?.ToString() ?? fallback, v => PatchSetting(patch, OptionalValue(v)),
+            () => choices.Select(pair => pair.Value), key => key, key => L(choices.First(pair => pair.Value == key).Label));
+        return SettingRow(labelKey, picker.Width(182).FontSize(Design.Compact ? 16 : 14).AccessibleName(L(labelKey)));
     }
 
     private async Task<bool> Form(string title, Node content, string action = "settings.auto_settle.save", bool confirmation = false)
@@ -182,8 +180,8 @@ public sealed partial class Workspace
                 m.Profile == ((string?)selected["profile_id"] ?? BuiltinProfile(m.Provider)));
         }, model => PatchSetting("title_generation", model?.ModelRef()),
             () => new SettingsModel?[] { null }.Concat(AvailableModels().Where(m => m.Acp == null)),
-            m => (m?.Profile ?? "", m?.Id ?? ""), m => m == null ? L("model_picker.automatic") : m.Name);
-        return SettingRow("settings.title_generation.title", picker.Width(182).AccessibleName(L("settings.title_generation.title")));
+            m => (m?.Profile ?? "", m?.Id ?? ""), m => m == null ? L("model_picker.automatic") : m.Name, L("model_picker.automatic"));
+        return SettingRow("settings.title_generation.title", picker.Width(252).AccessibleName(L("settings.title_generation.title")));
     }
 
     private Node ThreadSettings() => Column(
@@ -198,15 +196,12 @@ public sealed partial class Workspace
             SettingChoice("control.settings.automation", "settlement_automation", "settlement_automation", "explicit_signals",
                 ("off", "control.settings.automation_off"), ("suggest", "control.settings.automation_suggest"),
                 ("explicit_signals", "control.settings.automation_explicit")),
-            SettingSwitch("settings.auto_settle.on_merge", "auto_settle_on_merge", "auto_settle_on_merge"),
-            SettingRow("settings.auto_settle.days", Button(L("settings.auto_settle.edit"),
-                async () => await EditValue(L("settings.auto_settle.days"), ReadSetting("auto_settle_after_days")?.ToString() ?? "", value =>
-                {
-                    if (string.IsNullOrWhiteSpace(value)) PatchSetting("auto_settle_after_days", null);
-                    else if (double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out double days) && days is >= 1 and <= 90)
-                        PatchSetting("auto_settle_after_days", days);
-                    else Error = L("settings.auto_settle.days_description");
-                }))), ProjectThreadRules()),
+            SettingToggle("settings.auto_settle.title", () => ReadSetting("auto_settle_after_days") != null,
+                on => PatchSetting("auto_settle_after_days", on ? 3 : null), includeLabel: true,
+                reset: Show(() => (double?)ReadSetting("auto_settle_after_days") != 3, () =>
+                    Design.IconButton("undo", L("settings.reset_item"), () => PatchSetting("auto_settle_after_days", 3), 12, 16))),
+            Show(() => ReadSetting("auto_settle_after_days") != null, AutoSettleDaysRow),
+            SettingSwitch("settings.auto_settle.on_merge", "auto_settle_on_merge", "auto_settle_on_merge"), ProjectThreadRules()),
         SettingGroup("settings.panels_section",
             SettingSwitch("settings.word_wrap.title", "word_wrap_diffs", "word_wrap_diffs"),
             SettingSwitch("settings.live_command_panel.title", "live_command_panel_disabled", "live_command_panel_disabled", inverse: true),
@@ -226,15 +221,16 @@ public sealed partial class Workspace
         SettingSwitch("browser.allow_evaluate.title", "browser.allow_evaluate", "browser_allow_evaluate", true)
     );
 
-    private Node ComputerSettings() => Column(SettingGroup("computer_use.section",
+    private Node ComputerSettings() => Column(Column(SettingGroup("computer_use.section",
         SettingSwitch("computer_use.enable.title", "computer_use.enabled", "computer_use_enabled"),
         SettingChoice("computer_use.image_mode.title", "computer_use.image_mode", "computer_use_image_mode", "auto",
             ("auto", "computer_use.image_mode.auto"), ("always", "computer_use.image_mode.always"), ("never", "computer_use.image_mode.never")),
         SettingSwitch("computer_use.allow_input.title", "computer_use.allow_input", "computer_use_allow_input", true),
         SettingSwitch("computer_use.show_agent_cursor.title", "computer_use.show_agent_cursor", "computer_use_show_agent_cursor", true)),
         DataSettings(() => Entries(Providers?["harnesses"]).Where(h => (bool?)h["native_computer_use"] == true)
-            .Select(h => SettingFootnote(L("providers.native_computer_use").Replace("%{name}", ProviderTitle((string)h["provider"]!))))),
-        SettingGroup("computer_use.permissions_section", ComputerPermissionControls().Padding(12))
+            .Select(h => SectionFootnote(L("providers.native_computer_use").Replace("%{name}", ProviderTitle((string)h["provider"]!)))))).AlignItems(Align.Stretch),
+        SettingGroup("computer_use.permissions_section",
+            Column(ComputerPermissionControls()).AlignItems(Align.Stretch).Padding(12, 10))
     ).AlignItems(Align.Stretch).Gap(24);
 
     private static IEnumerable<JsonNode> Entries(JsonNode? node) =>
@@ -256,54 +252,7 @@ public sealed partial class Workspace
         return $"{value:0.##} {units[unit]}";
     }
 
-    private Node MaintenanceSettings() => Column(
-        DataSettings(() =>
-        {
-            if (storageMigration == null) return [];
-            double moved = (double?)storageMigration["moved"] ?? 0, total = (double?)storageMigration["total"] ?? 0;
-            double percent = total > 0 ? Math.Clamp(100 * moved / total, 0, 100) : 0;
-            var progress = Column(Row(Text(L("settings.storage_migration.title")).FontSize(14).Grow(),
-                Text($"{Math.Floor(percent)}%").Font(Design.Mono).FontSize(12)), ProgressBar(() => percent)).AlignItems(Align.Stretch).Gap(8).Padding(12);
-            if ((bool?)storageMigration["waiting_for_space"] == true)
-                progress.Add(Text(L("settings.storage_migration.waiting_for_space")).Color(Design.Muted).FontSize(12).Wrap());
-            return [SettingGroup("settings.storage_migration.section", progress)];
-        }),
-        Row(SettingsCaption(L("settings.disk_usage.section")).Grow(),
-            DataSettings(() => diskUsage?["last"]?["measured_at"] is {} at ?
-                [Text(L("settings.disk_usage.measured").Replace("%{ago}", TimeLabel((long)at))).FontSize(12).Color(Design.Muted)] : []),
-            Button(L("settings.disk_usage.measure_again"), () => Command("measure_disk_usage")).FontSize(12))
-            .AlignItems(Align.Center).Gap(8),
-        DataSettings(() =>
-        {
-            var rows = new List<Node>();
-            if ((bool?)diskUsage?["measuring"] == true) rows.Add(Text(L("settings.disk_usage.measuring")).Color(Design.Muted));
-            if (diskUsage?["last"]?["tcode"] is { } tcode)
-            {
-                var fields = new[] { "conversations", "images", "worktrees", "other" };
-                var colors = new[] { Design.Blue, Design.Warning, Design.Positive, Design.Muted };
-                double total = fields.Sum(f => (double?)tcode[f] ?? 0);
-                var bar = Row().AlignItems(Align.Stretch).Height(6).Clip().CornerRadius(3).Background(Design.Secondary);
-                var legend = Wrap().Gap(12);
-                for (int i = 0; i < fields.Length; i++)
-                {
-                    string field = fields[i];
-                    double bytes = (double?)tcode[field] ?? 0;
-                    if (bytes > 0) bar.Add(Spacer().MinWidth(0).Grow((float)(bytes / Math.Max(1, total))).Background(colors[i]));
-                    legend.Add(Row(Spacer().Width(8).Height(8).CornerRadius(4).Background(colors[i]),
-                        Text(L("settings.disk_usage." + field) + " " + DiskSize(tcode[field])).FontSize(12).Color(Design.Muted))
-                        .AlignItems(Align.Center).Gap(4));
-                }
-                rows.Add(SettingsCard(Column(Row(Text(L("settings.disk_usage.tcode")).FontSize(14).Grow(),
-                    Text(DiskSize(JsonValue.Create(total))).Font(Design.Mono).FontSize(12)), bar, legend)
-                    .AlignItems(Align.Stretch).Padding(12).Gap(8)));
-                rows.Add(SettingFootnote(L("settings.disk_usage.caption").Replace("%{dir}", (string?)tcode["dir"] ?? "")));
-            }
-            var providers = Entries(diskUsage?["last"]?["providers"]).ToList();
-            if (providers.Count > 0) rows.Add(SettingGroup("settings.disk_usage.providers_section", providers.Select(p =>
-                Row(Text(ProviderTitle((string?)p["provider"] ?? "")).FontSize(16).Grow(),
-                    Text(DiskSize(p["bytes"])).Font(Design.Mono).FontSize(12)).Padding(12)).ToArray()));
-            return rows;
-        }),
+    private Node MaintenanceSettings() => Column(DataSettings(MaintenanceUsageSections, 24),
         SettingGroup("settings.performance_section", SettingSwitch("settings.inactive_frame_throttle.title", "inactive_frame_throttle_disabled", "inactive_frame_throttle_disabled", inverse: true)),
         SettingGroup("settings.reset_section", SettingRow("settings.reset_all",
         AlertButton(L("settings.restore"), () => _ = ConfirmSetting(L("settings.restore_title"),
@@ -313,5 +262,5 @@ public sealed partial class Workspace
                     DevicePreferences.Save(null, key);
                 Command("reset_settings");
             }, danger: true), danger: true, outline: true)))
-    ).AlignItems(Align.Stretch).Gap(20);
+    ).AlignItems(Align.Stretch).Gap(24);
 }

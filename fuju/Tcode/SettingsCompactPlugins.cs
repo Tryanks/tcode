@@ -24,7 +24,7 @@ public sealed partial class Workspace
     private static bool CanChangeMarketplace(PluginAccount account) =>
         Entries(account.User?["marketplace_actions"]).Any(action => (string?)action["type"] == "add");
 
-    private Node CompactInstalledPluginSettings() => DataSettings(() =>
+    private Node InstalledPluginSettings() => DataSettings(() =>
     {
         string kind = PluginHarness, name = ProviderTitle(kind);
         var harness = PluginHarnesses().FirstOrDefault(h => (string?)h["provider"] == kind);
@@ -35,15 +35,18 @@ public sealed partial class Workspace
         bool install = HasPluginOption(capabilities, "actions", "install");
         bool source = (bool?)capabilities?["source_install"] == true;
         bool projects = HasPluginOption(capabilities, "scopes", "project");
+        bool compact = Design.Compact;
         var output = new List<Node>();
-        output.Add(Row(Design.Icon("chevron-left", 16), Text(L("settings.plugins")).FontSize(16))
+        if (compact) output.Add(Row(Design.Icon("chevron-left", 16), Text(L("settings.plugins")).FontSize(16))
             .AlignSelf(Align.Start).AlignItems(Align.Center).Height(32).Padding(12, 0).Gap(8)
             .Focusable().AccessibleName(L("settings.plugins")).Clickable(() => { SettingsNested = null; settingsScroll?.ScrollTo(0, 0, animate: false); }));
+
+        else output.Add(DesktopPluginTabs());
 
         Node Browse(bool wide)
         {
             string label = PluginLabel(source ? "add_package" : "browse");
-            var action = Row(Design.Icon(source ? "plus" : "search", wide ? 16 : 14), Text(label).FontSize(16))
+            var action = Row(Design.Icon(source ? "plus" : "search", wide ? 16 : 14), Text(label).FontSize(16).Color(Color.White))
                 .Foreground(Color.White).Background(Design.Blue).CornerRadius(10).AlignItems(Align.Center)
                 .Justify(Justify.Center).Height(wide ? 32 : 24).Padding(10, 0).Gap(wide ? 8 : 4)
                 .Focusable().AccessibleName(label).Clickable(() =>
@@ -55,7 +58,7 @@ public sealed partial class Workspace
         }
 
         var controls = Row().AlignItems(Align.Center).Gap(8);
-        if (install) controls.Add(Browse(true)); else controls.Add(Spacer().Grow());
+        if (compact && install) controls.Add(Browse(true)); else if (compact) controls.Add(Spacer().Grow());
         var listing = accounts.Where(a => a.Loading).ToArray();
         controls.Add(Design.IconButton(listing.Length > 0 ? "square" : "rotate-ccw", PluginLabel(listing.Length > 0 ? "stop_listing" : "refresh", name), () =>
         {
@@ -73,8 +76,31 @@ public sealed partial class Workspace
             else if (account.Failure != null) chip.Add(Design.Icon("triangle-alert", 12).Foreground(Design.Danger));
             chips.Add(chip);
         }
-        output.Add(Column(controls, Text(PluginLabel((bool?)harness?["home_path"] == true ? "where_kept" : "where_kept_shared", name))
-            .Color(Design.Muted).FontSize(14).LineHeight(20).Wrap().Padding(0, 0, 6, 0), chips).Gap(8).AlignItems(Align.Stretch));
+        var descriptionText = Text(PluginLabel((bool?)harness?["home_path"] == true ? "where_kept" : "where_kept_shared", name))
+            .Color(Design.Muted).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Wrap();
+        if (compact)
+            output.Add(Column(controls, descriptionText.Padding(0, 0, 6, 0), chips).Gap(8).AlignItems(Align.Stretch));
+        else
+        {
+            if (install) controls.Add(Browse(false));
+            output.Add(Row(Column(descriptionText, chips).AlignItems(Align.Stretch).Gap(8).Grow(), controls)
+                .Gap(12).AlignItems(Align.Start));
+        }
+        var columns = accounts;
+        if (!compact && accounts.Length > 4)
+        {
+            var selected = accounts.FirstOrDefault(account => account.Id == PluginColumn) ?? accounts[0];
+            columns = [selected];
+            var switcher = Row().AlignItems(Align.Center).Gap(2).Padding(2).CornerRadius(10).Background(Design.Secondary);
+            foreach (var account in accounts)
+            {
+                var tab = Row(Text(account.Name).FontSize(14)).AlignItems(Align.Center).Padding(12, 0).Height(28)
+                    .CornerRadius(8).Focusable().AccessibleName(account.Name).Clickable(() => PluginColumn = account.Id);
+                if (account == selected) tab.Background(Design.Popover);
+                switcher.Add(tab);
+            }
+            output.Add(switcher.AlignSelf(Align.Start));
+        }
         foreach (var account in accounts)
         {
             var errors = account.Catalogs.SelectMany(c => Entries(c["errors"])).Select(error => error.ToString()).ToList();
@@ -88,7 +114,7 @@ public sealed partial class Workspace
             foreach (var error in errors) description.Add(Text(error).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap());
             var notice = Row(description).Padding(13, 11).AlignItems(Align.Start).Gap(20).CornerRadius(10)
                 .Border(1, tone.WithAlpha(.22f)).Background(tone.WithAlpha(.12f));
-            if (failure != null || stopped) notice.Add(CompactPluginButton(PluginLabel("retry"), () => RefreshPluginCatalogs(kind)));
+            if (failure != null || stopped) notice.Add(PluginSmallButton(PluginLabel("retry"), () => RefreshPluginCatalogs(kind)));
             output.Add(notice);
         }
         Node ScopeGroup(string scope, string heading, string empty, Node? lead = null, string? footnote = null)
@@ -97,27 +123,32 @@ public sealed partial class Workspace
             JsonNode? Catalog(PluginAccount a) => project ? a.Project : a.User;
             bool Installed(JsonNode entry) => Entries(entry["installations"]).Any(i =>
                 !Flag(i, "other_project") && ((string?)i["scope"] == scope || project && (string?)i["scope"] == "local"));
-            var entries = accounts.SelectMany(a => Entries(Catalog(a)?["entries"])).Where(Installed).DistinctBy(e => (string?)e["id"]).ToArray();
+            var entries = columns.SelectMany(a => Entries(Catalog(a)?["entries"])).Where(Installed).DistinctBy(e => (string?)e["id"]).ToArray();
             var rows = Column().AlignItems(Align.Stretch);
             foreach (var entry in entries)
             {
                 if (!rows.Children.IsEmpty) rows.Add(SettingsDivider());
-                rows.Add(CompactPluginEntry(entry, accounts, scope));
+                rows.Add(PluginEntry(entry, columns, scope));
             }
             if (entries.Length == 0)
             {
-                bool loading = accounts.All(a => Catalog(a) is not {} c || Flag(c, "loading") && !Entries(c["entries"]).Any());
-                bool stopped = accounts.Any(a => PluginStopped(Catalog(a)));
-                if (project && PluginProject == null) rows.Add(CompactPluginNote(PluginLabel("project_needed")));
-                else if (loading || stopped) rows.Add(CompactPluginNote(PluginLabel(loading ? "listing" : "stopped")));
-                else if (scope == "user" && install) rows.Add(Column(Text(empty).FontSize(14).LineHeight(20).Color(Design.Muted).Wrap(),
+                bool loading = columns.All(a => Catalog(a) is not {} c || Flag(c, "loading") && !Entries(c["entries"]).Any());
+                bool stopped = columns.Any(a => PluginStopped(Catalog(a)));
+                if (project && PluginProject == null) rows.Add(PluginNote(PluginLabel("project_needed")));
+                else if (loading || stopped) rows.Add(PluginNote(PluginLabel(loading ? "listing" : "stopped")));
+                else if (scope == "user" && install) rows.Add(Column(Text(empty).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted).Wrap(),
                     Browse(false)).AlignItems(Align.Center).Gap(8).Padding(12, 10));
-                else rows.Add(CompactPluginNote(empty));
+                else rows.Add(PluginNote(empty));
             }
-            var result = Column(SettingsCaption(PluginLabel(heading))).AlignItems(Align.Stretch);
-            if (lead != null) result.Add(lead);
+            var result = Column().AlignItems(Align.Stretch);
+            if (!compact) result.Add(DesktopPluginHeading(PluginLabel(heading), project ? [] : columns, lead));
+            else
+            {
+                result.Add(SettingsCaption(PluginLabel(heading)));
+                if (lead != null) result.Add(lead);
+            }
             result.Add(SettingsCard(rows));
-            if (footnote != null) result.Add(SettingFootnote(footnote).Padding(12, 8, 0, 0));
+            if (footnote != null) result.Add(Text(footnote).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted).Wrap().Padding(12, 8, 0, 0));
             return result;
         }
 
@@ -131,22 +162,23 @@ public sealed partial class Workspace
                 .MenuFlyout(Projects.Select(p => RadioMenuFlyoutItem((string)p["name"]!, () => (string?)p["root"] == PluginProject,
                     () => { PluginProject = (string?)p["root"]; RefreshPluginCatalogs(kind); })).ToArray());
             var lead = Row(picker, Text(PluginLabel("project_shared")).FontSize(12).Color(Design.Muted))
-                .AlignItems(Align.Center).Gap(8).Padding(12, 0, 12, 8).Clip();
+                .AlignItems(Align.Center).Gap(8).Padding(compact ? 12 : 0, 0, compact ? 12 : 0, compact ? 8 : 0).Clip();
             output.Add(ScopeGroup("project", "project_scope", PluginLabel("no_project_plugins"), lead,
                 PluginProject != null && HasPluginOption(capabilities, "scopes", "local") ? PluginLabel("local_note") : null));
         }
-        if (accounts.SelectMany(a => Entries(a.User?["entries"])).Any(e => Entries(e["installations"]).Any(i => (string?)i["scope"] == "managed" && !Flag(i, "other_project"))))
+        if (columns.SelectMany(a => Entries(a.User?["entries"])).Any(e => Entries(e["installations"]).Any(i => (string?)i["scope"] == "managed" && !Flag(i, "other_project"))))
             output.Add(ScopeGroup("managed", "managed_scope", ""));
-        if ((bool?)capabilities?["marketplaces"] == true) output.Add(CompactPluginMarkets(accounts));
+        if ((bool?)capabilities?["marketplaces"] == true) output.Add(PluginMarkets(columns, accounts));
+        if (!compact && DesktopUnmanagedPlugins() is { } unmanaged) output.Add(unmanaged);
         output.AddRange(accounts.SelectMany(a => a.Catalogs).SelectMany(c => Entries(c["challenges"]))
             .DistinctBy(c => (string?)c["op_id"]).Select(PluginChallenge));
         return output;
-    }, 16);
+    }, Design.Compact ? 16 : 24);
 
-    private static Node CompactPluginNote(string text) => Column(Text(text).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap())
+    private static Node PluginNote(string text) => Column(Text(text).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap())
         .AlignItems(Align.Stretch).MinHeight(44).Justify(Justify.Center).Padding(12, 10);
 
-    private static Node CompactPluginButton(string label, Action click) => Row(Text(label).FontSize(16))
+    private static Node PluginSmallButton(string label, Action click) => Row(Text(label).FontSize(Design.Compact ? 16 : 14))
         .AlignItems(Align.Center).Justify(Justify.Center).Height(24).Padding(10, 0).Border(1, Design.Input).CornerRadius(10)
         .Hover(style => style.Background(Design.Hover)).Focusable().AccessibleName(label).Clickable(click);
 
@@ -185,7 +217,7 @@ public sealed partial class Workspace
         }, wide: true);
     }
 
-    private Node CompactPluginMarkets(PluginAccount[] accounts)
+    private Node PluginMarkets(PluginAccount[] accounts, PluginAccount[] allAccounts)
     {
         var names = accounts.SelectMany(a => Entries(a.User?["marketplaces"])).DistinctBy(m => (string?)m["name"]).ToArray();
         var rows = Column().AlignItems(Align.Stretch);
@@ -199,7 +231,7 @@ public sealed partial class Workspace
                 bool added = Entries(account.User?["marketplaces"]).Any(m => (string?)m["name"] == name);
                 var line = Row(Text(account.Name).Grow()).AlignItems(Align.Center).Gap(8);
                 if (added) line.Add(Text(PluginLabel("added")).FontSize(12).Color(Design.Positive));
-                else if (CanChangeMarketplace(account)) line.Add(CompactPluginButton(PluginLabel("add"), () => Command("add_provider_marketplace",
+                else if (CanChangeMarketplace(account)) line.Add(PluginSmallButton(PluginLabel("add"), () => Command("add_provider_marketplace",
                     new() { ["profile_id"] = account.Id, ["source"] = (string?)market["source"], ["cwd"] = null })).Enabled(!account.Busy));
                 var remove = Entries(account.User?["marketplace_actions"]).FirstOrDefault(a =>
                     (string?)a["type"] == "remove" && (string?)a["marketplace"] == name);
@@ -215,17 +247,17 @@ public sealed partial class Workspace
             if (!rows.Children.IsEmpty) rows.Add(SettingsDivider());
             rows.Add(card);
         }
-        var addable = accounts.Where(a => CanChangeMarketplace(a) && !a.Busy).ToArray();
+        var addable = allAccounts.Where(a => CanChangeMarketplace(a) && !a.Busy).ToArray();
         if (names.Length == 0 && addable.Length == 0)
         {
             bool loading = accounts.All(a => a.User == null || Flag(a.User, "loading"));
-            rows.Add(CompactPluginNote(PluginLabel(loading ? "listing" : accounts.Any(a => PluginStopped(a.User)) ? "stopped" : "no_marketplaces")));
+            rows.Add(PluginNote(PluginLabel(loading ? "listing" : accounts.Any(a => PluginStopped(a.User)) ? "stopped" : "no_marketplaces")));
         }
-        if (addable.Length != 0) rows.Add(CompactPluginButton(PluginLabel("add_marketplace"), () => _ = PluginSourceDialog(addable, false, false)).AlignSelf(Align.Start));
-        return Column(SettingsCaption(PluginLabel("marketplaces")), SettingsCard(rows)).AlignItems(Align.Stretch);
+        if (addable.Length != 0) rows.Add(PluginSmallButton(PluginLabel("add_marketplace"), () => _ = PluginSourceDialog(addable, false, false)).AlignSelf(Align.Start));
+        return Column(Design.Compact ? SettingsCaption(PluginLabel("marketplaces")) : DesktopPluginHeading(PluginLabel("marketplaces"), accounts), SettingsCard(rows)).AlignItems(Align.Stretch);
     }
 
-    private void RunCompactPluginAction(string account, string entryId, string op, string scope)
+    private void RunPluginAction(string account, string entryId, string op, string scope)
     {
         var context = new JsonObject { ["profile_id"] = account, ["entry_id"] = entryId, ["scope"] = scope,
             ["cwd"] = scope is "project" or "local" ? PluginProject : null };
@@ -233,13 +265,26 @@ public sealed partial class Workspace
         Command(op is "enable" or "disable" ? "set_provider_plugin_enabled" : op + "_provider_plugin", context);
     }
 
-    private Node CompactPluginEntry(JsonNode entry, PluginAccount[] accounts, string scope)
+    private Node PluginEntry(JsonNode entry, PluginAccount[] accounts, string scope)
     {
         string id = (string)entry["id"]!, name = (string?)entry["name"] ?? id;
         bool project = scope == "project";
-        var card = Column(Text(name).FontSize(16).Color(Design.Ink)).AlignItems(Align.Stretch).Padding(12, 10).Gap(6);
+        bool compact = Design.Compact;
+        var expanded = new Signal<bool>(false);
+        var title = Row(Text(name).FontSize(compact ? 16 : 14).FontWeight(500).Color(Design.Ink),
+                Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)))
+            .AlignItems(Align.Center).Gap(8).Focusable().AccessibleName(PluginLabel("more", name))
+            .Clickable(() => expanded.Value = !expanded.Value);
+        var summary = Column(title).AlignItems(Align.Stretch).Gap(2).Grow();
         if ((string?)entry["description"] is { Length: > 0 } desc)
-            card.Add(Text(desc).FontSize(14).Color(Design.Muted).Wrap());
+            summary.Add(Text(desc).FontSize(compact ? 14 : 12).Color(Design.Muted).Wrap());
+        var cells = Row().AlignItems(Align.Start);
+        var actions = new List<MenuEntry>();
+        var header = Row().AlignItems(Align.Start).Gap(12);
+        if (!compact) header.Add(Design.Icon("puzzle", 16).Foreground(Design.Muted));
+        header.Add(summary);
+        header.Add(cells);
+        var card = Column(header).AlignItems(Align.Stretch).Padding(12, 10).Gap(8);
         var details = new List<string>();
         if ((string?)entry["source"]?["marketplace"] is {} market) details.Add(market);
         if ((string?)entry["source"]?["kind"] is {} kind) details.Add(PluginLabel("source." + kind));
@@ -249,9 +294,6 @@ public sealed partial class Workspace
         foreach (var diagnostic in Entries(entry["diagnostics"]).OfType<JsonArray>().Where(d => d.Count == 2))
             details.Add((diagnostic[0]?.ToString() ?? "") + " · " + (diagnostic[1]?.ToString() ?? ""));
         details.AddRange(Entries(entry["errors"]).Select(e => e.ToString()));
-        if (details.Count > 0)
-            card.Add(Button(PluginLabel("more", name), () => _ = SettingsDialog(name, _ => Text(string.Join("\n", details)).Wrap()))
-                .FontSize(12).Height(24).AlignSelf(Align.Start));
         JsonNode? AccountEntry(PluginAccount account) => Entries((project ? account.Project : account.User)?["entries"])
             .FirstOrDefault(e => (string?)e["id"] == id);
         JsonNode? Installation(JsonNode? cell, string target) => Entries(cell?["installations"])
@@ -268,7 +310,7 @@ public sealed partial class Workspace
                     (string?)action["type"] == (on ? "disable" : "enable") && (string?)action["scope"] == target));
                 string label = PluginLabel(target == "project" ? "this_project" : "local_only");
                 shared.Add(Row(Text(label).Grow(), ToggleSwitch(() => on, value =>
-                    { if (via != null) RunCompactPluginAction(via.Id, id, value ? "enable" : "disable", target); })
+                    { if (via != null) RunPluginAction(via.Id, id, value ? "enable" : "disable", target); })
                     .AccessibleName(label).Enabled(via != null && !accounts.Any(a => a.Busy))).AlignItems(Align.Center));
             }
             card.Add(shared);
@@ -279,14 +321,14 @@ public sealed partial class Workspace
             var cell = AccountEntry(account);
             var installs = Entries(cell?["installations"]).Where(i => !Flag(i, "other_project") &&
                 ((string?)i["scope"] == scope || project && (string?)i["scope"] == "local")).ToArray();
-            var line = Wrap(Text(account.Name).FontSize(14)).AlignItems(Align.Center).Gap(8);
+            var controls = new List<Node>();
             if (Entries(catalog?["pending"]).Any(e => e.ToString() == id))
-                line.Add(CompactPluginButton(PluginLabel("toast.cancel"), () => Command("cancel_plugin_operation", new() { ["profile_id"] = account.Id })));
+                controls.Add(PluginSmallButton(PluginLabel("toast.cancel"), () => Command("cancel_plugin_operation", new() { ["profile_id"] = account.Id })));
             foreach (var installation in installs)
             {
-                if ((string?)installation["version"] is { } version) line.Add(Text(version).Font(Design.Mono).FontSize(12).Color(Design.Muted));
+                if ((string?)installation["version"] is { } version) controls.Add(Text(version).Font(Design.Mono).FontSize(12).Color(Design.Muted));
             }
-            if ((string?)cell?["latest_version"] is { } latest) line.Add(Text(PluginLabel("latest").Replace("%{version}", latest)).FontSize(12).Color(Design.Blue));
+            if ((string?)cell?["latest_version"] is { } latest) controls.Add(Text(PluginLabel("latest").Replace("%{version}", latest)).FontSize(12).Color(Design.Blue));
             if (scope != "managed")
             {
                 foreach (var action in Entries(cell?["actions"]))
@@ -300,7 +342,7 @@ public sealed partial class Workspace
                         if (project || installed == null) continue;
                         bool on = (bool?)installed["scope_enabled"] ?? (string?)cell?["enabled"] == "yes";
                         if (op != (on ? "disable" : "enable")) continue;
-                        line.Add(ToggleSwitch(() => on, value => RunCompactPluginAction(account.Id, id, value ? "enable" : "disable", actionScope))
+                        controls.Add(ToggleSwitch(() => on, value => RunPluginAction(account.Id, id, value ? "enable" : "disable", actionScope))
                             .AccessibleName(name + " · " + account.Name)
                             .Enabled(!account.Busy));
                     }
@@ -309,15 +351,29 @@ public sealed partial class Workspace
                         if (op == "install" && Installation(cell, actionScope) != null) continue;
                         string label = op switch { "install" => PluginLabel("action.install"), "update" => PluginLabel("action.update"),
                             _ => PluginLabel("menu.uninstall", account.Name) };
-                        line.Add(CompactPluginButton(label, () => RunCompactPluginAction(account.Id, id, op, actionScope)).Enabled(!account.Busy));
+                        if (!compact && op == "uninstall")
+                            actions.Add(MenuFlyoutItem(label, () => RunPluginAction(account.Id, id, op, actionScope), isEnabled: () => !account.Busy));
+                        else controls.Add(PluginSmallButton(label, () => RunPluginAction(account.Id, id, op, actionScope)).Enabled(!account.Busy));
                     }
                 }
             }
-            if (installs.Length == 0) line.Add(Text(PluginLabel("not_installed")).FontSize(12).Color(Design.Muted));
+            if (installs.Length == 0) controls.Add(Text(PluginLabel("not_installed")).FontSize(12).Color(Design.Muted));
             else if (project || scope == "managed" || !Entries(cell?["actions"]).Any(a => (string?)a["type"] is "enable" or "disable"))
-                line.Add(Text(PluginLabel(project ? "ready" : "installed_state")).FontSize(12).Color(Design.Positive));
-            card.Add(line);
+                controls.Add(Text(PluginLabel(project ? "ready" : "installed_state")).FontSize(12).Color(Design.Positive));
+            if (compact || project)
+            {
+                controls.Insert(0, Text(account.Name).FontSize(14));
+                card.Add(Row(controls.ToArray()).AlignItems(Align.Center).Gap(8));
+            }
+            else cells.Add(Column(controls.ToArray()).AlignItems(Align.Center).Width(120).Gap(2));
         }
+        if (!compact)
+        {
+            if (actions.Count == 0) header.Add(Spacer().Width(28));
+            else header.Add(Design.IconButton("ellipsis", PluginLabel("more", name), () => { }, 14, 28).MenuFlyout(actions.ToArray()));
+        }
+        if (details.Count > 0) card.Add(Show(() => expanded.Value,
+            () => Text(string.Join("\n", details)).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted).Wrap()));
         return card;
     }
 }

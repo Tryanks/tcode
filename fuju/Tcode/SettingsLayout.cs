@@ -39,10 +39,10 @@ public sealed partial class Workspace
     private Node SettingsView() => Show(() => Design.Compact,
         () => Column(SettingsHeader(true), Show(() => SettingsDetail, SettingsContent, () => SettingsNavigation(true)).Grow())
             .AlignItems(Align.Stretch).Background(DesignWindow.CompactPageSurface).Grow(),
-        () => Row(Column(Row(Text(L("app.name")).FontSize(14).FontWeight(500).Color(Design.SidebarInk))
+        () => Row(Column(Row(Text(L("app.name")).FontSize(14).FontWeight(400).Color(Design.SidebarInk))
                     .Padding(Math.Max(8, Design.TrafficInset), 0, 8, 0).Height(52).AlignItems(Align.Center),
                 SettingsNavigation(false),
-                Row(Design.Icon("arrow-left", 15), Text(L("settings.back")).FontSize(14)).Gap(8).Padding(12)
+                Row(Design.Icon("arrow-left", 14).Foreground(Design.Muted), Text(L("settings.back")).FontSize(14)).Gap(8).Height(40).Padding(20, 0).AlignItems(Align.Center)
                     .Hover(style => style.Background(Design.Hover)).Clickable(() => SettingsBack()).AccessibleName(L("settings.back")))
                 .Width(255).AlignItems(Align.Stretch).Background(Design.Sidebar),
             Column(SettingsHeader(false), SettingsContent()).AlignItems(Align.Stretch).Grow().Background(DesignWindow.PageSurface))
@@ -56,17 +56,17 @@ public sealed partial class Workspace
                 () => Design.IconButton("search", L("sidebar.search"), OpenPalette, 16, 44));
         var bar = Row(Text(L("settings.title")).FontSize(16).FontWeight(500).Color(Design.Ink).Grow());
         return Row(Column(bar.AlignItems(Align.Center)).MaxWidth(768).Grow(), Design.Caption())
-            .Justify(Justify.Center).AlignItems(Align.Center).Height(50).Padding(24, 0);
+            .Justify(Justify.Center).AlignItems(Align.Center).Height(52).Padding(24, 0);
     }
 
     internal static Node CompactNavigationBar(Func<string> title, Func<string> parent, Action back, Func<bool> canGoBack, Func<Node> right)
     {
-        var leading = Show(canGoBack, () => Row(Design.Icon("chevron-left", 14), Text(parent).FontSize(16))
-            .Height(44).Padding(8, 0).AlignItems(Align.Center).Gap(4).Clickable(back).AccessibleName(parent()));
+        var leading = Show(canGoBack, () => Row(Design.Icon("chevron-left", 16), Text(parent).FontSize(16))
+            .Height(44).Padding(12, 0).AlignItems(Align.Center).Gap(8).Clickable(back).AccessibleName(parent()));
         var heading = Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).MaxLines(1)
             .MaxWidth(Math.Max(92, AppWindow.Current.Size.Width - 174)).AlignSelf(Align.Center, Align.Center);
-        return Column(Stack(heading, Row(leading, Spacer().Grow(), right(), Design.Caption()).Padding(4, 0)
-                .AlignItems(Align.Center)).Height(52), Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch);
+        return Column(Stack(heading, Row(leading, Spacer().Grow(), right(), Design.Caption()).Height(52).Padding(8, 0)
+                .AlignItems(Align.Center)).Height(52), FadedHairline()).AlignItems(Align.Stretch);
     }
 
     private Node SettingsNavigation(bool compact) => ScrollView(Dynamic(() =>
@@ -95,7 +95,7 @@ public sealed partial class Workspace
             {
                 bool expanded = SettingsAdvanced ?? IsLocalHost;
                 group.Add(Row(Design.Icon(expanded ? "chevron-down" : "chevron-right", 14),
-                        Text(L("settings.advanced")).FontSize(12).Color(Design.Muted)).Gap(5).Padding(12, 10, 12, 10)
+                        Text(L("settings.advanced")).FontSize(12).Color(Design.Muted)).Gap(compact ? 5 : 3).Padding(12, compact ? 10 : 8, 12, compact ? 10 : 8)
                     .AccessibleName(L("settings.advanced")).Clickable(() => SettingsAdvanced = !expanded));
                 if (expanded)
                 {
@@ -113,18 +113,17 @@ public sealed partial class Workspace
         string caption = hostName is { Length: > 0 } name
             ? L("settings.machine_settings").Replace("%{name}", name) : L("settings.machine_settings_fallback");
         AddGroup(caption, OperatingSystem.IsBrowser() ? DeviceLinks.Skip(1).Take(3).Concat(MachineLinks) : MachineLinks);
-        return groups.Padding(compact ? 16 : 8, compact ? 16 : 1, compact ? 16 : 8, 12);
+        return groups.Padding(compact ? 16 : 8, compact ? 16 : 2, compact ? 16 : 8, 12);
     })).AlignSelf(Align.Stretch).Grow();
 
     private Node SettingsNavRow(SettingLink link, bool compact) => Dynamic(() =>
     {
         var active = !compact && SettingsSection == link.Key;
-        var icon = Design.Icon(link.Icon, 16);
-        if (compact) icon.Foreground(Design.Muted);
-        var row = Row(icon, Text(L(link.Key)).Color(compact || active ? Design.Ink : Design.SidebarInk)
-            .FontWeight(active ? 500 : 400).FontSize(compact ? 16 : 14).Grow()).Gap(compact ? 12 : 8)
-            .AlignItems(Align.Center).Height(compact ? 56 : 32).Padding(compact ? 16 : 8, 0, compact ? 16 : 8, 0)
-            .CornerRadius(compact ? 0 : 6).Hover(style => style.Background(Design.Hover))
+        var icon = Design.Icon(link.Icon, compact ? 16 : 14).Foreground(active ? Design.Ink : Design.Muted);
+        var row = Row(icon, Text(L(link.Key)).Color(Design.Ink)
+            .FontWeight(active ? 500 : 400).FontSize(compact ? 16 : 14).Grow()).Gap(compact ? 12 : 6)
+            .AlignItems(Align.Center).Height(compact ? 56 : 32).Padding(compact ? 16 : 10, 0, compact ? 16 : 10, 0)
+            .CornerRadius(compact ? 0 : 10).Hover(style => style.Background(Design.Hover))
             .AccessibleName(L(link.Key)).Clickable(() => SetSettingsSection(link.Key))
             .TestId("settings-nav-" + link.Key.Split('.')[^1]);
         if (active) row.Background(Design.Active);
@@ -160,15 +159,20 @@ public sealed partial class Workspace
             .Justify(Justify.Center).Padding(Design.Compact ? 16 : 24, 24, Design.Compact ? 16 : 24, 24);
     })).AlignSelf(Align.Stretch).Grow().TestId("settings-content");
 
+    private static TextNode SettingsBodyText(string text) =>
+        Text(text).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20);
+    private static TextNode SettingsDetailText(string text) => Design.WrappedLabel(text).Color(Design.Muted)
+        .FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16);
+
     private static Node SettingsDivider() => Row(Spacer().Grow().Height(1).Background(Design.Border)).Padding(12, 0, 0, 0);
 
-    private static Node SettingsCaption(string caption) => Text(caption).FontSize(12).FontWeight(500)
+    private static Node SettingsCaption(string caption) => Text(caption).FontSize(12).LineHeight(16).FontWeight(500)
         .Color(Design.Muted).Padding(12, 0, 0, 8);
 
-    private static Node SettingsCard(Node content) => Column(content).AlignItems(Align.Stretch)
-        .Background(Design.Popover).Border(1, Design.Border).CornerRadius(10).Elevation(ComposerElevation);
+    private static Node SettingsCard(Node content) => new SettingsCardFrame(Column(content).AlignItems(Align.Stretch)
+        .Padding(1).Background(Design.Popover).Border(1, Design.Border).CornerRadius(10).Clip());
 
-    private static Node SettingFootnote(string text) => Text(text).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).Wrap().Padding(12, 4, 12, 0);
+    private static Node SettingFootnote(string text) => Design.WrappedLabel(text).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Padding(12, 4, 12, 0);
 
     private static Node SettingPanel(Node content) => SettingsCard(content.AlignSelf(Align.Stretch).Padding(12));
 
@@ -180,24 +184,25 @@ public sealed partial class Workspace
 
     private Node SettingRow(string key, Node control, Node? reset = null, bool inlineControl = false)
     {
-        var caption = Text(L(key)).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 22 : 20).FontWeight(400).Color(Design.Ink).Wrap();
+        var caption = Design.WrappedLabel(L(key)).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20).FontWeight(400).Color(Design.Ink);
         Node title = reset == null ? caption : Row(caption, reset).AlignItems(Align.Center).Gap(4);
         var labels = Column(title).AlignItems(Align.Stretch).Gap(2);
         var descKey = key == "settings.reset_all" ? "settings.restore_description" : key.EndsWith(".title", StringComparison.Ordinal) ? key[..^5] + "description" : key + "_description";
-        if (L(descKey) != descKey) labels.Add(Text(L(descKey)).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Wrap());
+        if (L(descKey) != descKey) labels.Add(SettingsDetailText(L(descKey)));
         if (Design.Compact && !inlineControl)
             return Column(labels, control).AlignItems(Align.Start).Gap(8).Padding(12, 10, 12, 10).MinHeight(44);
-        return Row(labels.Grow(), control).Gap(12).Padding(12, Design.Compact ? 10 : 9, Design.Compact ? 12 : 14, Design.Compact ? 10 : 9)
+        return Row(labels.Grow(), control).Gap(12).Padding(12, 10, 12, 10)
             .AlignItems(Align.Center).MinHeight(44);
     }
 
-    private Node SettingToggle(string key, Func<bool> value, Action<bool> set, bool includeLabel = false)
+    private Node SettingToggle(string key, Func<bool> value, Action<bool> set, bool includeLabel = false, Node? reset = null)
     {
-        var track = Row(Dynamic(() => Row(Spacer().Width(16).Height(16).CornerRadius(8).Background(Design.Canvas))
+        var track = Row(Dynamic(() => Row(Spacer().Width(16).Height(16).CornerRadius(8)
+                    .Background(() => Design.Compact ? window.Theme.Get(Design.Canvas).WithAlpha(1) : window.Theme.Get(Design.Canvas)))
                     .Justify(value() ? Justify.End : Justify.Start).AlignItems(Align.Center).Grow().Padding(2)))
             .Width(36).Height(20).AlignItems(Align.Stretch).CornerRadius(10)
             .Background(() => window.Theme.Get(value() ? Design.Blue : Design.Secondary));
-        Node target = includeLabel ? SettingRow(key, track, inlineControl: true) : track;
+        Node target = includeLabel ? SettingRow(key, track, reset, inlineControl: true) : track;
         return target.Clickable(() => set(!value())).Focusable().Role(SemanticRole.Switch).Semantics(s => s.Toggled(value()))
             .AccessibleName(L(key));
     }

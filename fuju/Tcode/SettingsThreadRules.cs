@@ -7,6 +7,42 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private Node AutoSettleDaysRow()
+    {
+        const string key = "settings.auto_settle.days";
+        double saved = (double?)ReadSetting("auto_settle_after_days") ?? 3;
+        var field = TextField(saved.ToString("G", System.Globalization.CultureInfo.CurrentCulture)).AccessibleName(L(key))
+            .ClearButton(false).Background(Color.Transparent).Border(0, Color.Transparent).Padding(10, 0).FontSize(14).Grow();
+        void Update(double value)
+        {
+            field.Text = value.ToString("G", System.Globalization.CultureInfo.CurrentCulture);
+            if (value == saved) return;
+            saved = value;
+            PatchSetting("auto_settle_after_days", value);
+        }
+        double Parsed() => double.TryParse(field.Text, out double value) && double.IsFinite(value) ? value : saved;
+        void Commit()
+        {
+            double value = Parsed();
+            Update(value is >= 1 and <= 90 ? value : saved);
+        }
+        void Step(int increment) => Update(Math.Clamp(Parsed() + increment, 1, 90));
+        field.OnKeyDown(e =>
+        {
+            if (e.Key == Key.Enter) Commit();
+            else if (e.Key.Named == NamedKey.ArrowUp) Step(1);
+            else if (e.Key.Named == NamedKey.ArrowDown) Step(-1);
+            else return;
+            e.Handled = true;
+        });
+        field.OnFocusChanged(focused => { if (!focused) Commit(); });
+        var arrows = Column(Design.IconButton("chevron-up", L(key) + " +", () => Step(1), 11, 14),
+            Design.IconButton("chevron-down", L(key) + " −", () => Step(-1), 11, 14)).Justify(Justify.Center).Width(16);
+        var box = Row(field, arrows).Width(96).Height(Design.Compact ? 44 : 32).AlignItems(Align.Stretch)
+            .Border(1, Design.Input).Background(Design.Canvas).CornerRadius(8).Clip();
+        return SettingRow(key, box);
+    }
+
     private Node ProjectThreadRules() => DataSettings(() =>
     {
         var projects = Projects.OrderBy(p => (string?)p["name"], StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -61,10 +97,18 @@ public sealed partial class Workspace
         Node Choice(Signal<int> value, params string[] labels)
         {
             if (Design.Compact)
-                return SettingsCard(Column(labels.Select((label, index) => (Node)Row(Text(label).FontSize(16).Grow(),
-                        Show(() => value.Value == index, () => Design.Icon("check", 16).Foreground(Design.Blue)))
-                    .Gap(8).AlignItems(Align.Center).Padding(12, 0).Height(44).AccessibleName(label)
-                    .Clickable(() => value.Value = index)).ToArray()).AlignItems(Align.Stretch));
+            {
+                var rows = Column().AlignItems(Align.Stretch);
+                foreach (var (label, index) in labels.Select((label, index) => (label, index)))
+                {
+                    if (index > 0) rows.Add(SettingsDivider());
+                    rows.Add(Row(Text(label).FontSize(16).LineHeight(24).Grow(),
+                            Show(() => value.Value == index, () => Design.Icon("check", 16).Foreground(Design.Blue)))
+                        .Gap(12).AlignItems(Align.Center).Padding(12, 0).Height(44).AccessibleName(label)
+                        .Focusable().Clickable(() => value.Value = index));
+                }
+                return SettingsCard(rows);
+            }
             var choices = labels.Select((label, index) => RadioMenuFlyoutItem(label,
                 () => value.Value == index, () => value.Value = index)).ToArray();
             return Row(Text(() => labels[value.Value]).FontSize(16).Grow(),
@@ -73,12 +117,12 @@ public sealed partial class Workspace
                 .CornerRadius(9).Border(1, Design.Border).Hover(s => s.Background(Design.Hover))
                 .Focusable().Clickable(() => { }).MenuFlyout(choices);
         }
-        Node Body() => Column(Text(L("settings.auto_settle.title")).FontSize(14),
+        Node Body() => Column(Text(L("settings.auto_settle.title")).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20),
             Choice(daysMode, Default(DaysLabel((double?)ReadSetting("auto_settle_after_days"))),
                 L("settings.auto_settle.never"), L("settings.auto_settle.after_days")),
             Show(() => daysMode.Value == 2, () => Column(Text(L("settings.auto_settle.days")).FontSize(12),
                 NumberBox(() => days.Value, value => { if (double.IsFinite(value)) days.Value = value; }, minimum: 1, maximum: 90))),
-            Text(L("settings.auto_settle.on_merge")).FontSize(14).Padding(0, Design.Compact ? 0 : 12, 0, 0),
+            Text(L("settings.auto_settle.on_merge")).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20).Padding(0, 12, 0, 0),
             Choice(mergeMode, Default(OnOff((bool?)ReadSetting("auto_settle_on_merge") == true)), OnOff(true), OnOff(false)))
             .AlignItems(Align.Stretch).Gap(12);
         void Save()
@@ -97,7 +141,7 @@ public sealed partial class Workspace
             SetSettingsSection("settings.threads");
             SettingsNestedTitle = (string)project["name"]!;
             SettingsNested = () => Column(Body(), Button(L("settings.auto_settle.save"), () => { Save(); SettingsNested = null; })
-                .Height(32).AlignSelf(Align.Stretch)).AlignItems(Align.Stretch).Gap(12);
+                .FontSize(16).Height(32).Background(Design.Secondary).AlignSelf(Align.Stretch)).AlignItems(Align.Stretch).Gap(12);
         }
         else await SettingsDialog(title, done => Column(Body().Padding(0, 11, 0, 8),
             Row(Button(L("settings.cancel"), () => done(false)).FontSize(16).Background(Design.Secondary), AccentButton(L("settings.auto_settle.save"), () => { Save(); done(true); }).FontSize(16))

@@ -14,7 +14,9 @@ public sealed partial class Workspace
         left != null && right != null && CollaborationProfile(left) == CollaborationProfile(right)
         && (string?)left["model"] == (string?)right["model"];
 
-    private static Node CollaborationMenu(Func<string> label, MenuEntry[] items) =>
+    private static Node CollaborationMenu(Func<string> label, MenuEntry[] items) => CollaborationMenu(label, () => items);
+
+    private static Node CollaborationMenu(Func<string> label, Func<MenuEntry[]> items) =>
         Row(Text(label).FontSize(14), Design.Icon("chevron-down", 12).Foreground(Design.Muted)).Gap(8)
             .Padding(10, 0).Height(32).AlignItems(Align.Center).AlignSelf(Align.Start)
             .Border(1, Design.Border).CornerRadius(8).Hover(s => s.Background(Design.Hover))
@@ -40,16 +42,24 @@ public sealed partial class Workspace
             });
             return;
         }
-        var models = AvailableModels().Where(m => m.Acp == null).ToArray();
+        await SettingsDialog(L(existing == null ? "collaborations.dialog.new" : "collaborations.dialog.edit"),
+            close => CollaborationEditor(existing, templates, close), wide: true);
+    }
+
+    // Build the popup menus in the dialog's scope. Hosts can publish settings and replace
+    // the initiating row while this editor and its draft are still open.
+    private Node CollaborationEditor(JsonNode? existing, JsonObject templates, Action<bool> close)
+    {
+        IEnumerable<SettingsModel> Models() => AvailableModels().Where(m => m.Acp == null);
         MenuEntry[] ModelChoices(Action<SettingsModel> choose, Func<SettingsModel, bool>? enabled = null) =>
-            models.GroupBy(model => model.Profile).Select(group =>
+            Models().GroupBy(model => model.Profile).Select(group =>
             {
                 var provider = group.First().Provider;
                 string title = (string?)Settings?["profiles"]?[group.Key]?["display_name"] ?? ProviderTitle(provider);
                 return MenuFlyoutSubItem(title, group.Select(model => MenuFlyoutItem(model.Name,
                     () => choose(model), isEnabled: () => enabled?.Invoke(model) ?? true)).ToArray());
             }).ToArray();
-        string ModelName(JsonNode? model) => models.FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), model))?.Name
+        string ModelName(JsonNode? model) => Models().FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), model))?.Name
             ?? (string?)model?["model"] ?? L("collaborations.lead.pick");
         JsonNode? EffortOption(JsonNode member)
         {
@@ -67,7 +77,7 @@ public sealed partial class Workspace
             .AccessibleName(L("collaborations.lead.title")).Placeholder(L("collaborations.lead.mandate_placeholder")), 3, 8);
         var members = Entries(existing?["members"]).Select(m => m.DeepClone()).ToList();
         var memberRevision = new Signal<int>(0);
-        var memberMenu = ModelChoices(model =>
+        MenuEntry[] MemberMenu() => ModelChoices(model =>
         {
             var member = model.ModelRef();
             if (members.Any(old => SameCollaborationModel(old, member))) return;
@@ -131,31 +141,27 @@ public sealed partial class Workspace
         var body = Column(
             Column(Text(L("collaborations.dialog.name")).FontSize(14).FontWeight(500), name).AlignItems(Align.Stretch).Gap(6),
             Column(Caption("collaborations.lead.title", "collaborations.lead.description"),
-                CollaborationMenu(() => ModelName(lead.Value), ModelChoices(model => lead.Value = model.ModelRef())), mandate,
+                CollaborationMenu(() => ModelName(lead.Value), () => ModelChoices(model => lead.Value = model.ModelRef())), mandate,
                 Row(Text(L("collaborations.lead.template_hint")).FontSize(12).Color(Design.Muted).Wrap().Grow(),
                     SubtleButton(L("collaborations.lead.template_restore"), () => mandate.Text = template)).AlignItems(Align.Center))
                 .AlignItems(Align.Stretch).Gap(8),
             Column(Row(Caption("collaborations.members.title", "collaborations.members.description").Grow(),
-                    Design.IconButton("plus", L("collaborations.members.add"), () => {}, 12, 22).MenuFlyout(memberMenu))
+                    Design.IconButton("plus", L("collaborations.members.add"), () => {}, 12, 22).MenuFlyout(MemberMenu))
                 .AlignItems(Align.End).Gap(8), memberList).AlignItems(Align.Stretch).Gap(8)).AlignItems(Align.Stretch).Gap(16);
 
-        bool save = await SettingsDialog(L(existing == null ? "collaborations.dialog.new" : "collaborations.dialog.edit"), close =>
+        leavePlan = () => { SavePlan(); close(false); };
+        var footer = Row().Gap(8).AlignItems(Align.Center);
+        if (existing != null) footer.Add(SubtleButton(L("collaborations.remove"), () =>
         {
-            leavePlan = () => { SavePlan(); close(false); };
-            var footer = Row().Gap(8).AlignItems(Align.Center);
-            if (existing != null) footer.Add(SubtleButton(L("collaborations.remove"), () =>
-            {
-                PatchSetting("remove_collaboration", new JsonObject { ["id"] = existing["id"]?.DeepClone() });
-                close(false);
-            }).Foreground(Design.Negative));
-            footer.Add(Spacer().Grow());
-            footer.Add(SubtleButton(L("settings.cancel"), () => close(false)));
-            footer.Add(AccentButton(L(existing == null ? "collaborations.dialog.create" : "collaborations.dialog.save"), () => close(true))
-                    .Enabled(() => lead.Value != null));
-            return Column(ScrollView(body).MaxHeight(Math.Max(140, window.Size.Height * .9f - 122)), footer)
-                .AlignItems(Align.Stretch).Gap(12);
-        }, wide: true);
-        if (save) SavePlan();
+            PatchSetting("remove_collaboration", new JsonObject { ["id"] = existing["id"]?.DeepClone() });
+            close(false);
+        }).Foreground(Design.Negative));
+        footer.Add(Spacer().Grow());
+        footer.Add(SubtleButton(L("settings.cancel"), () => close(false)));
+        footer.Add(AccentButton(L(existing == null ? "collaborations.dialog.create" : "collaborations.dialog.save"),
+            () => { SavePlan(); close(true); }).Enabled(() => lead.Value != null));
+        return Column(ScrollView(body).MaxHeight(Math.Max(140, window.Size.Height * .9f - 122)), footer)
+            .AlignItems(Align.Stretch).Gap(12);
 
         void SavePlan()
         {
@@ -192,7 +198,7 @@ public sealed partial class Workspace
             yield return row.Hover(style => style.Background(Design.Hover)).Clickable(() => _ = EditCollaborationGuide(model, name, lead))
                 .AccessibleName(L("collaborations.guide.dialog").Replace("%{model}", name));
         }
-        if (seen.Count == 0) yield return SettingFootnote(L("collaborations.guide.empty")).Padding(12);
+        if (seen.Count == 0) yield return SettingsEmptyRow(L("collaborations.guide.empty"));
     }
 
     private string GuideState(JsonNode? guide) => guide?["researched_at"] is JsonValue date

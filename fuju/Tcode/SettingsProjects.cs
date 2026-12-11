@@ -273,10 +273,15 @@ public sealed partial class Workspace
         var items = Entries(ArchivePage?["sessions"])
             .OrderByDescending(s => (long?)s["archived_at"]).ThenBy(s => (string?)s["id"], StringComparer.Ordinal).ToArray();
         var nodes = new List<Node>();
-        if (items.Length == 0) return Column(SettingsCaption(L("settings.archived_section")),
-            Column(Design.Icon("inbox", 32), Text(ArchiveFailure ?? L(ArchivePage == null ? "settings.archived_loading" : "settings.archived_empty"))
-                .FontSize(14).Color(Design.Muted)).AlignItems(Align.Center).Justify(Justify.Center).Height(140))
-            .AlignItems(Align.Stretch);
+        if (items.Length == 0)
+        {
+            Node status = ArchiveFailure != null ? SettingsEmptyRow(L("settings.archived_failed").Replace("%{error}", ArchiveFailure)) :
+                ArchivePage == null ? SettingsEmptyRow(L("settings.archived_loading")) :
+                Column(Design.Icon("inbox", 24).Foreground(Design.Muted), Text(L("settings.archived_empty"))
+                        .FontSize(18).LineHeight(28).FontWeight(600).MaxWidth(280).Color(Design.Ink))
+                    .AlignItems(Align.Center).Justify(Justify.Center).Padding(24).Gap(8);
+            return Column(SettingsCaption(L("settings.archived_section")), status).AlignItems(Align.Stretch).Gap(24);
+        }
         else
         {
             int start = Math.Min(ArchiveOffset, (items.Length - 1) / ThreadsPerPage * ThreadsPerPage);

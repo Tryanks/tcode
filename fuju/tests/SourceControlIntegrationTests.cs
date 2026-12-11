@@ -54,6 +54,21 @@ public sealed class SourceControlIntegrationTests
                 ClickLabel("Remove");
                 Wait("host removed", () => app.FindAllContainingText(address).Count == 0);
                 Assert.IsNotNull(app.FindByText("github.com"));
+
+                ClickLabel("Add Git platform…");
+                Wait("new host editor", () => app.FindAllContainingText("Continue").Count != 0);
+                ClickLabel("Continue");
+                Wait("duplicate host validation", () => app.FindAllContainingText("github.com is already in the list.").Count != 0);
+                var addressField = (TextEditorNode)app.FindByLabel("Address");
+                app.Fill(addressField, "https://Example.Invalid:8123/group/");
+                ClickLabel("Continue");
+                Wait("GitHub path refusal", () => app.FindAllContainingText("without a port or path").Count != 0);
+                ClickLabel("Forgejo");
+                Assert.AreEqual("https://Example.Invalid:8123/group/", ((TextEditorNode)app.FindByLabel("Address")).Text);
+                ClickLabel("Continue");
+                Wait("newly added host token editor", () => app.FindAllContainingText("Connect example.invalid:8123/group").Count != 0);
+                Assert.IsFalse(app.FindByLabel("Verify and connect").IsEnabled);
+                Assert.IsNotNull(app.FindByLabel("Token for example.invalid:8123/group"));
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

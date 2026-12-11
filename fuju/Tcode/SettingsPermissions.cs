@@ -86,13 +86,17 @@ public sealed partial class Workspace
                     rows.Add(Button(L("permissions.relaunch"), RestartForComputerPermissions));
                 }
                 break;
-            case "not_required": rows.Add(Text(L("permissions.not_required")).Wrap()); break;
-            case "unsupported": rows.Add(Text(L("permissions.host_unsupported")).Wrap()); break;
+            case "not_required": rows.Add(SettingsBodyText(L("permissions.not_required")).Wrap()); break;
+            case "unsupported": rows.Add(SettingsBodyText(L("permissions.host_unsupported")).Wrap()); break;
             default: rows.Add(Text(() => L(!Online ? "permissions.disconnected" : permissionCheckFailed ? "permissions.check_failed" : "permissions.checking")).Wrap()); break;
         }
-        rows.Add(Button(L("permissions.recheck"), async ct => await ReadComputerPermissions(recheck: true)).Enabled(() => Online));
+        var recheck = Row(Text(L("permissions.recheck")).FontSize(16).LineHeight(24)).Height(24)
+            .Padding(10, 0).AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(10).Border(1, Design.Border)
+            .AccessibleName(L("permissions.recheck")).Focusable().Enabled(() => Online)
+            .Clickable(() => _ = ReadComputerPermissions(recheck: true));
+        rows.Add(Design.Compact ? recheck.AlignSelf(Align.Stretch) : recheck.AlignSelf(Align.Start));
         return rows;
-    });
+    }, 8);
 
     private async Task<bool> WritePermissionMarker() => await SendCommand("write_relaunch_marker", new()
         { ["session_id"] = SessionId.Length == 0 ? null : SessionId, ["reopen_settings"] = "computer_use" }) != null;
