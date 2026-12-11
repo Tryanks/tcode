@@ -204,10 +204,7 @@ public sealed partial class Workspace
         string? sharedHint = shared ? L("providers.harness.all_accounts") : null;
         if (harness["permission"]?["options"] is JsonArray options && options.Count > 0)
         {
-            var picker = ComboBox(() => (string?)(profile?["default_permission"] ?? harness["permission"]?["recommended"]),
-                value => ProfilePatch(id, "set_default_permission", value), () => Entries(options).Select(o => (string?)o["value"] ?? ""), v => v,
-                v => (string?)Entries(options).FirstOrDefault(o => (string?)o["value"] == v)?["label"] ?? v)
-                .FontSize(Design.Compact ? 16 : 14).Width(Design.Compact ? 182 : 174).AlignSelf(Align.Start).AccessibleName(L("providers.harness.default_permission"));
+            var picker = HarnessPermissionPicker(id, profile, harness["permission"]!, options);
             var controls = Row(picker).AlignItems(Align.Center).Gap(6);
             if (profile?["default_permission"] != null)
                 controls.Add(Design.IconButton("rotate-ccw", L("settings.reset"), () => ProfilePatch(id, "set_default_permission", null), 12, 20));

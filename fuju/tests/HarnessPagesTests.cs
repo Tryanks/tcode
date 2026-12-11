@@ -45,6 +45,13 @@ public sealed class HarnessPagesTests
                 Wait("MCP servers");
                 var scope = app.Within(app.Host.OverlayRoots[^1]);
                 Assert.IsNotNull(scope.FindByLabel("Configure Codex"));
+                app.Click(scope.FindByLabel("Default permissions"));
+                Wait("Read Only");
+                Assert.IsTrue(app.FindAll<TextNode>().Any(n => n.Content?.Contains("read-only sandbox") == true));
+                app.Click(app.FindByRole(SemanticRole.MenuItem, "Read Only"));
+                app.RunUntil(() => File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("read_only"));
+                scope = app.Within(app.Host.OverlayRoots[^1]);
+                Assert.IsNotNull(scope.FindByText("Read Only"));
                 app.Click(scope.FindByLabel("Configure Field Notes account"));
                 Wait("Accent color");
                 Wait("Advanced");
