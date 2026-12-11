@@ -79,8 +79,18 @@ def capture_settings(driver):
     ):
         driver.attempt(slug, lambda section=section, choices=choices, slug=slug, witness=witness:
                        detail(section, choices, slug, witness))
-    driver.attempt("settings-browse-plugins", lambda: detail("Plugins", ("Browse plugins",),
-                   "settings-browse-plugins", "Search", dismiss=False))
+    def browse_plugins():
+        navigate("Plugins")
+        driver.click_text("Browse plugins", x_min=255)
+        driver.find_text("Browse Claude Code plugins", x_min=255, timeout=8)
+        driver.capture("settings-browse-plugins", expected="No plugins available", x_min=255)
+        driver.click_text("Search plugins", x_min=255)
+        driver.input("type", "--clearmodifiers", "Notebook")
+        driver.find_text("Notebook", x_min=255)
+        driver.click_text("Claude Code", x_min=255, y_min=54, y_max=107)
+        driver.find_text("Browse plugins", x_min=255)
+
+    driver.attempt("settings-browse-plugins", browse_plugins)
 
     def project_rules():
         navigate("Threads")

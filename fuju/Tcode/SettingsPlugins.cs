@@ -18,12 +18,26 @@ public sealed partial class Workspace
     private void LoadPlugins(string kind)
     {
         PluginHarness = kind;
-        foreach (var id in new[]{BuiltinProfile(kind)}.Concat(Fields(Settings?["profiles"])
-            .Where(p => (string?)p.Value?["kind"] == kind).Select(p => p.Key)))
-            Command("refresh_provider_plugins", new() { ["profile_id"] = id, ["cwd"] = PluginProject });
+        foreach (var profile in PluginProfiles(kind))
+        {
+            Command("refresh_provider_plugins", new() { ["profile_id"] = profile, ["cwd"] = null });
+            if (PluginProject != null)
+                Command("refresh_provider_plugins", new() { ["profile_id"] = profile, ["cwd"] = PluginProject });
+        }
     }
 
-    private Node PluginSettings() => Column(
+    private IEnumerable<string> PluginProfiles(string kind)
+    {
+        if ((bool?)Settings?["providers"]?[ProviderKey(kind)]?["enabled"] != false)
+            yield return BuiltinProfile(kind);
+        foreach (var (id, profile) in Fields(Settings?["profiles"]))
+            if ((string?)profile?["kind"] == kind && (bool?)profile?["enabled"] != false)
+                yield return id;
+    }
+
+    private Node PluginSettings() => Show(() => PluginBrowsing, PluginBrowser, InstalledPluginSettings);
+
+    private Node InstalledPluginSettings() => Column(
         DataSettings(() =>
         {
             var items = PluginHarnesses().ToArray();
@@ -31,8 +45,7 @@ public sealed partial class Workspace
             return [Wrap(items.Select(h =>
             {
                 string kind = (string)h["provider"]!;
-                var ids = new[] { BuiltinProfile(kind) }.Concat(Fields(Settings?["profiles"])
-                    .Where(p => (string?)p.Value?["kind"] == kind).Select(p => p.Key)).ToHashSet();
+                var ids = PluginProfiles(kind).ToHashSet();
                 int count = Entries(Providers?["plugins"]).Where(c => ids.Contains((string?)c["profile_id"] ?? "") && (string?)c["context_cwd"] == PluginProject)
                     .Sum(c => Entries(c["entries"]).Count(item => Entries(item["installations"]).Any()));
                 return Row(Text(ProviderTitle(kind)).FontSize(14), Text(count.ToString()).FontSize(12).Color(Design.Muted))
@@ -41,11 +54,8 @@ public sealed partial class Workspace
             }).ToArray()).Gap(4)];
         }),
         Row(SettingFootnote(L("providers.plugins.where_kept")).Grow(),
-            Button(L("providers.plugins.browse"), () => { PluginBrowsing = !PluginBrowsing; PluginSearch = ""; LoadPlugins(PluginHarness); }).FontSize(12))
+            Button(L("providers.plugins.browse"), () => { PluginSearch = ""; PluginMarketplace = null; PluginBrowsing = true; LoadPlugins(PluginHarness); }).FontSize(12))
             .AlignItems(Align.Center).Gap(8),
-        Show(() => PluginBrowsing, () => Row(Design.IconButton("arrow-left", L("settings.back"), () => PluginBrowsing = false),
-            TextField(() => PluginSearch, s => PluginSearch = s).Placeholder(L("providers.plugins.search")).Grow()).AlignItems(Align.Center)),
-
         ComboBox(() => PluginProject ?? "", p => { PluginProject = OptionalValue(p); LoadPlugins(PluginHarness); },
             () => new[] { "" }.Concat(Projects.Select(p => p["root"]!.ToString())),
             p => p, path => path.Length == 0 ? L("providers.plugins.scope.user") : path)
@@ -57,9 +67,7 @@ public sealed partial class Workspace
             {
                 if ((string?)h["provider"] != PluginHarness) continue;
                 string kind = h["provider"]!.ToString();
-                IEnumerable<string> profiles = new[] { BuiltinProfile(kind) }.Concat(
-                    Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind).Select(p => p.Key));
-                foreach (string id in profiles)
+                foreach (string id in PluginProfiles(kind))
                 {
                     JsonNode? catalog = Entries(Providers?["plugins"]).FirstOrDefault(c => (string?)c["profile_id"] == id
                         && (string?)c["context_cwd"] == PluginProject);
@@ -68,12 +76,9 @@ public sealed partial class Workspace
                     rows.Add(Row(Design.Icon(HarnessMark(kind)), Text(title).FontSize(16).FontWeight(500).Grow(),
                         Design.IconButton("rotate-ccw", L("providers.plugins.refresh").Replace("%{name}", title),
                             () => Command("refresh_provider_plugins", Context()))).Gap(8).AlignItems(Align.Center).Padding(12));
-                    if (!PluginBrowsing)
-                    {
-                        rows.Add(SettingsCaption(L("providers.plugins.user_scope")));
-                        if (!Entries(catalog?["entries"]).Any(e => Entries(e["installations"]).Any()))
-                            rows.Add(SettingsCard(SettingFootnote(L("providers.plugins.no_installed").Replace("%{name}", title)).Padding(12)));
-                    }
+                    rows.Add(SettingsCaption(L("providers.plugins.user_scope")));
+                    if (!Entries(catalog?["entries"]).Any(e => Entries(e["installations"]).Any()))
+                        rows.Add(SettingsCard(SettingFootnote(L("providers.plugins.no_installed").Replace("%{name}", title)).Padding(12)));
                     if (catalog?["state"]?["type"]?.ToString() == "error")
                         rows.Add(SettingFootnote(L("providers.plugins.list_failed").Replace("%{name}", title)));
 
@@ -82,24 +87,7 @@ public sealed partial class Workspace
                         rows.Add(Button(L("providers.plugins.stop_listing").Replace("%{name}", title),
                             () => Command("stop_plugin_listing", new() { ["profile_id"] = id })));
                     foreach (var error in Entries(catalog["errors"])) rows.Add(Text(error.ToString()).Wrap());
-                    foreach (var challenge in Entries(catalog["challenges"]))
-                    {
-                        var detail = challenge["kind"]?["content"];
-                        string? command = (string?)detail?["command"];
-                        var lines = new List<Node> { Text((string?)challenge["native_text"] ?? (string?)challenge["entry_id"] ?? "").Wrap() };
-                        if (command != null)
-                        {
-                            lines.Add(TextField(command).ReadOnly(true).Header(L("providers.plugins.challenge.command")));
-                            if (detail?["sha256"] is { } hash) lines.Add(Text(hash.ToString()).Wrap());
-                            if (detail?["mode"] is { } mode) lines.Add(Text(mode.ToString()).Wrap());
-                        }
-                        foreach (var plugin in Entries(detail?["uninstalls"])) lines.Add(Text(plugin.ToString()));
-                        void Answer(bool accept) => Command("resolve_plugin_challenge",
-                            new() { ["op_id"] = challenge["op_id"]?.DeepClone(), ["accept"] = accept });
-                        lines.Add(Row(Button(L("providers.plugins.challenge.accept"), () => Answer(true)),
-                            Button(L("providers.plugins.challenge.decline"), () => Answer(false))).Gap(8));
-                        rows.Add(Column(lines.ToArray()).Gap(6));
-                    }
+                    rows.AddRange(Entries(catalog["challenges"]).Select(PluginChallenge));
                     foreach (var a in Entries(catalog["marketplace_actions"]))
                     {
                         if ((string?)a["type"] == "add")
@@ -123,10 +111,7 @@ public sealed partial class Workspace
                     foreach (var entry in Entries(catalog["entries"]))
                     {
                         string entryId = entry["id"]!.ToString();
-                        if (!PluginBrowsing && !Entries(entry["installations"]).Any()) continue;
-                        string search = PluginSearch.Trim();
-                        if (PluginBrowsing && search.Length > 0 && !new[]{"id","name","description"}.Any(k =>
-                            (string?)entry[k] is {} text && text.Contains(search, StringComparison.CurrentCultureIgnoreCase))) continue;
+                        if (!Entries(entry["installations"]).Any()) continue;
                         var actions = new List<Node>();
                         foreach (var action in Entries(entry["actions"]))
                         {
@@ -159,4 +144,23 @@ public sealed partial class Workspace
             .Select(h => SettingGroup("providers.plugins.other_harnesses",
                 SettingFootnote(L("providers.plugins.unmanaged.editor_only").Replace("%{name}", ProviderTitle((string)h["provider"]!))).Padding(12))))
         ).AlignItems(Align.Stretch).Gap(12);
+
+    private Node PluginChallenge(JsonNode challenge)
+    {
+        var detail = challenge["kind"]?["content"];
+        string? command = (string?)detail?["command"];
+        var lines = new List<Node> { Text((string?)challenge["native_text"] ?? (string?)challenge["entry_id"] ?? "").Wrap() };
+        if (command != null)
+        {
+            lines.Add(TextField(command).ReadOnly(true).Header(L("providers.plugins.challenge.command")));
+            if (detail?["sha256"] is { } hash) lines.Add(Text(hash.ToString()).Wrap());
+            if (detail?["mode"] is { } mode) lines.Add(Text(mode.ToString()).Wrap());
+        }
+        foreach (var plugin in Entries(detail?["uninstalls"])) lines.Add(Text(plugin.ToString()));
+        void Answer(bool accept) => Command("resolve_plugin_challenge",
+            new() { ["op_id"] = challenge["op_id"]?.DeepClone(), ["accept"] = accept });
+        lines.Add(Row(Button(L("providers.plugins.challenge.accept"), () => Answer(true)),
+            Button(L("providers.plugins.challenge.decline"), () => Answer(false))).Gap(8));
+        return Column(lines.ToArray()).Gap(6);
+    }
 }
