@@ -1,6 +1,38 @@
 # Workspace interaction coverage
 
-The original gallery has 216 paired states. All twelve values of the original navigation destination and all six tool-panel types have a representative in it. A destination can open additional dialogs or menus. The rows below identify interactions absent from that initial gallery using their original entry points and conditions. Platform file choosers, authenticated service results, and live transfers require the named environment or data.
+## Navigation destinations
+
+The original navigation enum has 12 destinations. Each link opens a full-resolution comparison with GPUI on the left and Fuju on the right. The captured surface is recorded in the [full gallery](gallery.md). [Original navigation definitions](../../crates/ui/src/window_state.rs)
+
+| Original Destination | Original and Fuju |
+| --- | --- |
+| `Hosts` | [Machines](pr-images/linux-compact/machines.webp) |
+| `Pair` | [Pair a machine](pr-images/linux-compact/pair.webp) |
+| `Threads` | [Thread list](pr-images/linux-compact/threads.webp) |
+| `Thread` | [Open conversation](pr-images/linux-x11/chat.webp) |
+| `Panel` | [Panels page](pr-images/linux-compact/panel.webp) |
+| `PullRequest` | [Linked pull request detail](pr-images/linux-compact/pull-request-detail.webp) |
+| `Settings` | [Settings list](pr-images/linux-compact/settings.webp) |
+| `SettingsSection` | [Settings section, General](pr-images/linux-compact/settings-general.webp) |
+| `SettingsThreadRules` | [Thread rules](pr-images/linux-compact/settings-thread-rules.webp) |
+| `SettingsSourceControlHost` | [Git host settings](pr-images/linux-compact/settings-source-control-host.webp) |
+| `SettingsHarness` | [Harness account and settings](pr-images/linux-compact/settings-harness-detail.webp) |
+| `ArrangeThreads` | [Arrange threads](pr-images/linux-compact/arrange.webp) |
+
+## Tool panels
+
+| Original NavigationPanel | Original and Fuju |
+| --- | --- |
+| `Terminal` | [Running terminal](pr-images/linux-x11/terminal.webp) |
+| `Diff` | [Repository changes](pr-images/linux-x11/diff-linked.webp) |
+| `Plan` | [Current plan](pr-images/linux-x11/plan-linked.webp) |
+| `Agents` | [Child agents](pr-images/linux-x11/agents.webp) |
+| `PullRequests` | [Linked pull requests](pr-images/linux-x11/pull-requests-linked.webp) |
+| `Preview` | [Local HTTP document in embedded WebKit](pr-images/linux-wayland/preview.webp) |
+
+## Conditional interfaces
+
+The initial 216 pairs covered these navigation destinations. The table identifies additional interactions by their original entry points. Platform file choosers, authenticated service results and live transfers depend on their named environments. The [full gallery](gallery.md) lists the current matched captures and their measured differences.
 
 | Area | Screen or control | How to open it | Original implementation |
 | --- | --- | --- | --- |
