@@ -2,6 +2,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Testing;
+using Fuju.Platform;
 
 namespace Tcode.Tests;
 
@@ -38,6 +39,15 @@ public sealed class CompactComposerLayoutTests
                 Assert.AreEqual(44, ring.Width, 1);
                 app.Click("composer-context-meter");
                 app.ExpectText("Waiting for context observation").IsVisible();
+                var sheet = app.FindByTestId("context-usage").BoundsInWindow;
+                var caption = app.FindByText("Waiting for context observation").BoundsInWindow;
+                Assert.AreEqual(844, sheet.Bottom, 1);
+                Assert.AreEqual(16, caption.X - sheet.X, 1);
+                Assert.IsTrue(caption.Y >= sheet.Y + 64 + 16);
+                app.Window.Down(new Point(12, 20), PointerButton.Primary);
+                app.Window.Up(new Point(12, 20), PointerButton.Primary);
+                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "context-usage") == null);
+                app.Click("composer-context-meter");
                 app.Press(Key.Escape);
                 app.Click("composer-permissions");
                 app.Expect("permission-options").IsVisible();

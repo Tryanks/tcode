@@ -70,8 +70,10 @@ public sealed partial class Workspace
             }
 
             var body = Dynamic(() => { _ = Revision; return ContextUsageBody(Edit); });
-            var dismiss = Stack().Background(Design.Compact ? window.Theme.Get(Design.Scrim) : Color.Transparent)
-                .OnPointerPressed(e => { e.Handled = true; Close(); });
+            var dismiss = Stack().AlignSelf(Align.Stretch, Align.Stretch)
+                .Background(Design.Compact ? window.Theme.Get(Design.Scrim) : Color.Transparent)
+                .OnPointerPressed(e => e.Handled = true)
+                .OnPointerReleased(e => { e.Handled = true; window.Post(Close); });
             Node surface;
             if (Design.Compact)
             {
@@ -79,10 +81,10 @@ public sealed partial class Workspace
                 var header = Row(Text(title).FontSize(16).LineHeight(24).FontWeight(500).Grow(), cancel)
                     .Padding(16, 0).Height(48).AlignItems(Align.Center);
                 surface = Column(ContextSheetHandle(window, Close), header, SettingsDivider(),
-                    ScrollView(body.Padding(16)).MaxHeight(Math.Max(32, window.Size.Height - 96)))
+                    ScrollView(Column(body).AlignItems(Align.Stretch).Padding(16)).MaxHeight(Math.Max(32, window.Size.Height - 96)))
                     .AlignItems(Align.Stretch).CornerRadius(new CornerRadii(14, 14, 0, 0))
                     .Border(1, Design.Border).Background(Design.Popover).Elevation(Design.OverlayShadow).Clip();
-                layer = Stack(dismiss, Column(Spacer().Grow(), surface).AlignItems(Align.Stretch));
+                layer = Stack(dismiss, surface.AlignSelf(Align.Stretch, Align.End)).AlignItems(Align.Stretch);
             }
             else
             {
