@@ -9,6 +9,61 @@ namespace Tcode.Tests;
 public sealed class ConversationViewportTests
 {
     [TestMethod]
+    public void ConversationOffersRewindOnItsCheckpointAndForkOnTheAnswer()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-chat-actions-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            var project = directory.CreateSubdirectory("notes");
+            File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), new JsonObject
+            {
+                ["projects"] = new JsonArray(new JsonObject { ["id"] = "notes", ["name"] = "Notes", ["root"] = project.FullName, ["created_at"] = 100 }),
+                ["sessions"] = new JsonArray(new JsonObject { ["id"] = "original", ["title"] = "Turn actions", ["provider"] = "codex",
+                    ["handoff_due"] = true, ["cwd"] = project.FullName, ["project_id"] = "notes", ["created_at"] = 100, ["updated_at"] = 101 })
+            }.ToJsonString());
+            string[] events = [
+                """{"type":"item_completed","id":"one","content":{"kind":"user_message","text":"First question"}}""",
+                """{"type":"turn_started","turn_id":"one"}""",
+                """{"type":"turn_completed","turn_id":"one","status":"completed"}""",
+                """{"type":"item_completed","id":"two","content":{"kind":"user_message","text":"Second question"}}""",
+                """{"type":"turn_started","turn_id":"two"}""",
+                """{"type":"turn_checkpoint","turn_id":"two","checkpoint_id":"checkpoint-two"}""",
+                """{"type":"item_completed","id":"answer","content":{"kind":"assistant_message","text":"Second answer"}}""",
+                """{"type":"turn_completed","turn_id":"two","status":"completed"}"""
+            ];
+            File.WriteAllLines(Path.Combine(directory.FullName,"original.jsonl"), events.Select((e,i) =>
+                new JsonObject { ["ts"] = 101000 + i * 1000, ["event"] = JsonNode.Parse(e) }.ToJsonString()));
+            using var app = UITest.Mount(() => new Workspace("", () => {}), new Size(1200, 800));
+            var ws = app.Find<Workspace>();
+            try
+            {
+                ws.RequestThread("original", null);
+                app.RunUntil(() => app.FindAll<ListNode>().Any(n => n.TestIdentifier == "conversation-timeline" && n.Count >= 4), TimeSpan.FromSeconds(30));
+                var first = app.Within("chat-message/item//one");
+                Assert.IsNotNull(first.FindByLabel("Copy message"));
+                Assert.AreEqual(1, first.FindAllByRole(Fuju.Accessibility.SemanticRole.Button).Count);
+                var second = app.Within("chat-message/item//two");
+                app.Click(second.FindByLabel("Rewind to here…"));
+                app.Click(app.FindByText("Conversation only"));
+                app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Rewind to before this message?"), TimeSpan.FromSeconds(10));
+                app.Press(Key.Escape);
+                app.RightClick("chat-message/item//answer");
+                app.Click(app.FindByText("Fork from here"));
+                app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Fork from here?"), TimeSpan.FromSeconds(10));
+                app.Press(Key.Escape);
+            }
+            finally { app.Await(ws.ShutDownForQuit()); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void ResizingAndSplittingKeepsTheTailOrTheReadersPlace()
     {
         var directory = Directory.CreateTempSubdirectory("tcode-chat-viewport-");

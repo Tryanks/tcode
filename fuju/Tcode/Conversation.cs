@@ -45,7 +45,7 @@ public sealed partial class Workspace
         if (hit.Entry.StartsWith('#') && long.TryParse(hit.Entry.AsSpan(1), out var target) && target >= HistoryFrom &&
             replica.HistoryEnd > target && replica.HistoryEnd - HistoryFrom == Records.Count)
         {
-            var nearest = conversationLog.Read(HostId, SessionId, Records).LastOrDefault(entry => HistoryFrom + entry.Position <= target);
+            var nearest = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength).LastOrDefault(entry => HistoryFrom + entry.Position <= target);
             if (nearest != null && list.IndexOf(visibleEntryKeys.GetValueOrDefault(nearest.Key, nearest.Key)) is >= 0 and var index)
             {
                 list.ScrollToIndex(index, ScrollAlignment.Center);
@@ -103,6 +103,10 @@ public sealed partial class Workspace
                 draft.Changes.Value++;
                 break;
             case "session_snapshot": case "session_event":
+                if (Field(message, "type") == "session_snapshot" || Field(content?["event"], "type") is
+                    "turn_checkpoint" or "steer_checkpoint" or "turn_started" or "turn_completed" or "provider_relay" or "checkpoints_cleared" or
+                    "relay_undone" or "rewind_completed" or "rewind_undone" or "steer_accepted" or "steer_requested")
+                    ConversationControlsRevision++;
                 if (messageHit is { } hit && hit.Session == SessionId) { window.Post(RevealMessageHit); break; }
                 if (messageList is { IsMounted: true } list && (SessionId != timelineThread || list.Count == 0 ||
                     AtTranscriptEnd(list)))
@@ -156,7 +160,7 @@ public sealed partial class Workspace
     {
         _ = Revision;
         return !Design.Compact && !Flag(SessionStatus, "conversation_read_only") && Flag(SessionStatus, "draft") &&
-            !Elements(SessionStatus?["queued_messages"]).Any() && conversationLog.Read(HostId, SessionId, Records).Count == 0;
+            !Elements(SessionStatus?["queued_messages"]).Any() && conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength).Count == 0;
     }
 
     private Node Conversation()

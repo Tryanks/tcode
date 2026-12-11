@@ -127,7 +127,7 @@ public sealed partial class Workspace
         Card("bot", "agents.title", "agents", agents, awaiting > 0
             ? L(awaiting == 1 ? "agents.summary_unsettled_one" : "agents.summary_unsettled").Replace("%{count}", awaiting.ToString()) : null);
 
-        var entries = conversationLog.Read(HostId, SessionId, Records);
+        var entries = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength);
         var commands = RailCommands(entries, out var commandSummary);
         Card("square-terminal", "chat.rail_commands", null, commands, commandSummary);
         Card("monitor", "chat.rail_screen", null, RailScreens(entries));

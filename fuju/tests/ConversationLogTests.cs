@@ -60,6 +60,49 @@ public sealed class ConversationLogTests
     }
 
     [TestMethod]
+    public void TurnActionsRequireTheRightRecordAndRemainIndependent()
+    {
+        var log = new ConversationLog();
+        var status = JsonNode.Parse("""{"rewind":{"modes":["conversation","files"],"steer_targets":true},"fork_at":{}}""")!;
+        var records = new List<JsonNode>
+        {
+            Stored("""{"type":"item_completed","id":"question","content":{"kind":"user_message","text":"Find it"}}"""),
+            Stored("""{"type":"turn_started","turn_id":"take"}"""),
+            Stored("""{"type":"item_completed","id":"answer","content":{"kind":"assistant_message","text":"Found it"}}"""),
+            Stored("""{"type":"turn_completed","turn_id":"take","status":"completed"}""")
+        };
+        log.Read("", "id", records);
+        Assert.IsNull(log.RewindFor("item//question", status));
+        Assert.IsNull(log.ForkFor("item//question", status));
+        Assert.IsNotNull(log.ForkFor("item//answer", status));
+        records.Add(Stored("""{"type":"turn_checkpoint","turn_id":"take","checkpoint_id":"stored"}"""));
+        log.Read("", "id", records);
+        var rewind = log.RewindFor("item//question", status)!;
+        Assert.AreEqual("stored", rewind.Checkpoint);
+        CollectionAssert.AreEqual(new[] { "files" }, rewind.Modes);
+        Assert.IsNull(log.RewindFor("item//answer", status));
+        records.Add(Stored("""{"type":"item_completed","id":"question2","content":{"kind":"user_message","text":"Again"}}"""));
+        records.Add(Stored("""{"type":"steer_requested","request_id":"redirect","text":"Look here"}"""));
+        records.Add(Stored("""{"type":"steer_checkpoint","request_id":"redirect","checkpoint_id":"steered"}"""));
+        log.Read("", "id", records);
+        Assert.IsNull(log.ForkFor("item//answer", status));
+        Assert.IsNull(log.RewindFor("steer/redirect", status));
+        records.Add(Stored("""{"type":"steer_accepted","request_id":"redirect"}"""));
+        log.Read("", "id", records);
+        var steer = log.RewindFor("steer/redirect", status)!;
+        Assert.AreEqual(1L, steer.Turn);
+        Assert.AreEqual("steered", steer.Checkpoint);
+        Assert.AreEqual("redirect", steer.Steer);
+        CollectionAssert.AreEqual(new[] { "conversation" }, steer.Modes);
+        status["rewind"]!["blocked"] = "in_progress";
+        Assert.IsTrue(log.RewindFor("steer/redirect", status)!.Blocked);
+        records.Add(Stored("""{"type":"checkpoints_cleared"}"""));
+        log.Read("", "id", records);
+        Assert.IsNull(log.RewindFor("steer/redirect", status));
+        Assert.IsNull(log.RewindFor("item//question", status));
+    }
+
+    [TestMethod]
     public void MarkdownRendersCodeLiterallyAndLinksAndEmphasisAsSelectableText()
     {
         using var ui = Fuju.Testing.UITest.Mount(() =>

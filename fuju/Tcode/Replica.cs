@@ -15,6 +15,8 @@ internal sealed class Replica
     internal string SessionId { get; private set; } = "";
     internal JsonNode? Status { get; private set; }
     internal JsonNode? Plan { get; private set; }
+    internal long SnapshotTurns { get; private set; }
+    internal int SnapshotLength { get; private set; }
     internal long HistoryFrom { get; private set; }
     internal long HistoryEnd { get; private set; }
     internal bool HasHistorySnapshot { get; private set; }
@@ -32,7 +34,8 @@ internal sealed class Replica
         SessionId = id;
         Status = Plan = null;
         Records.Clear();
-        HistoryFrom = HistoryEnd = 0;
+        HistoryFrom = HistoryEnd = SnapshotTurns = 0;
+        SnapshotLength = 0;
         HasHistorySnapshot = false;
     }
 
@@ -118,6 +121,8 @@ internal sealed class Replica
                 }
                 Records.AddRange(Items(data?["records"]));
                 HistoryEnd = (long?)data?["end"] ?? from;
+                SnapshotTurns = (long?)data?["total_turns"] ?? 0;
+                SnapshotLength = Records.Count;
                 break;
             case "session_event" when data != null:
                 Records.Add(data);
@@ -131,7 +136,9 @@ internal sealed class Replica
     {
         if (sessionId != SessionId || before != HistoryFrom || (long?)page?["end"] != before ||
             (long?)page["from"] is not { } from || from >= before) return;
-        Records.InsertRange(0, Items(page["records"]));
+        var earlier = Items(page["records"]).ToArray();
+        Records.InsertRange(0, earlier);
+        SnapshotLength += earlier.Length;
         HistoryFrom = from;
     }
 }

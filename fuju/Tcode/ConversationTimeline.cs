@@ -12,15 +12,27 @@ public sealed partial class Workspace
 {
     private static readonly ColorToken BubbleFill = ColorToken.Define(Fuju.Color.Argb(0x0f1f2328), Fuju.Color.Argb(0x0feceef1));
 
+    private readonly Signal<string?> focusedMessageAction = new(null);
+    private void TrackMessageFocus(string key, bool focused)
+    {
+        if (focused) focusedMessageAction.Value = key;
+        else if (focusedMessageAction.Value == key) focusedMessageAction.Value = null;
+    }
+
     private Node MessageActions(ConversationEntry entry, Node actions, bool end)
     {
         var available = Stack(actions).AlignItems(end ? Align.End : Align.Start);
         // Keep keyboard navigation and the action row in place while its controls are visually at rest.
-        available.Opacity(() => Design.Compact || hoveredEntry.Value == entry.Key || entry.Key == latestUserKey ? 1 : 0);
+        available.Opacity(() => Design.Compact || hoveredEntry.Value == entry.Key || focusedMessageAction.Value == entry.Key || entry.Key == latestUserKey ? 1 : 0);
         return available.Height(Design.Compact ? 44 : 24).FocusVisible(style => style.Opacity(1));
     }
 
-    private Node RenderConversationEntry(ConversationEntry entry)
+    private Node RenderConversationEntry(ConversationEntry entry) =>
+        entry.Kind is "user_message" or "steer_requested" or "steer_accepted" or "assistant_message" or "turn_time"
+            ? Dynamic(() => { _ = ConversationControlsRevision; return BuildConversationEntry(entry); })
+            : BuildConversationEntry(entry);
+
+    private Node BuildConversationEntry(ConversationEntry entry)
     {
         var value = entry.Data;
         string id = SessionId, host = HostId;
@@ -43,14 +55,31 @@ public sealed partial class Workspace
                 if (!string.IsNullOrWhiteSpace(entry.Text)) user.Add(new ReadingColumn(bubble, bubble: true));
                 if (entry.Kind is "steer_requested" or "steer_accepted")
                     user.Add(Text(L(entry.Kind == "steer_accepted" ? "chat.steered" : "chat.steering")));
-                if (entry.Kind == "user_message") user.Add(MessageActions(entry, TurnActions(entry, id, host), true));
-                item = user;
+                var controls = Wrap().Gap(2);
+                var menu = CopyMenu(entry.Text);
+                if (menu.Count > 0) controls.Add(CopyMessage(entry.Text, entry.Key));
+                if (LiveTurn(host, id)?.RewindFor(entry.Key, SessionStatus) is { } rewindTarget)
+                {
+                    var modes = rewindTarget.Modes.Select(mode => (MenuEntry)MenuFlyoutItem(L("rewind.mode." + mode),
+                        () => _ = RewindMessage(host, id, entry.Key, rewindTarget, mode))).ToArray();
+                    bool enabled = !rewindTarget.Blocked && !rewindTarget.Pending;
+                    string label = L(rewindTarget.Pending ? "rewind.in_progress" : "rewind.action_menu");
+                    controls.Add(Design.IconButton("undo", label, () => {}, 14, Design.Compact ? 30 : 24)
+                        .MenuFlyout(modes).Enabled(enabled).AccessibleName(label).ToolTip(label).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
+                    menu.Add(MenuFlyoutSubItem(L("rewind.action_menu"), null, () => enabled, modes));
+                }
+                if (menu.Count > 0) user.Add(MessageActions(entry, controls, true));
+                item = menu.Count == 0 ? user : user.ContextMenu(menu.ToArray());
                 break;
             case "assistant_message":
             case "plan":
                 var assistant = Column(LinkedMarkdown(entry.Text)).Gap(2);
-                if (!entry.ActionsInFooter) assistant.Add(MessageActions(entry, CopyMessage(entry.Text), false));
-                item = assistant.ContextMenu(MenuFlyoutItem(L("chat.copy_message"), () => { if (window.Clipboard is { } cb) _ = cb.SetTextAsync(entry.Text); }));
+                var answerMenu = CopyMenu(entry.Text);
+                var fork = LiveTurn(host, id)?.ForkFor(entry.Key, SessionStatus);
+                if (!entry.ActionsInFooter) assistant.Add(MessageActions(entry, AnswerActions(entry, host, id, fork), false));
+                if (fork is {} through)
+                    answerMenu.Add(MenuFlyoutItem(L("fork.action"), () => _ = ForkMessage(host, id, entry.Key, through), isEnabled: () => !through.Blocked));
+                item = answerMenu.Count == 0 ? assistant : assistant.ContextMenu(answerMenu.ToArray());
                 break;
             case "turn_time": item = TurnTime(entry); break;
             case "work_log": item = WorkLog(entry); break;
@@ -162,7 +191,7 @@ public sealed partial class Workspace
         return Column(item).AlignItems(Align.Stretch).TestId("chat-message/" + entry.Key);
     }
 
-    private Node CopyMessage(string text)
+    private Node CopyMessage(string text, string? key = null)
     {
         var copied = new Signal<bool>(false);
         async void Copy()
@@ -175,74 +204,70 @@ public sealed partial class Workspace
             catch (OperationCanceledException) { }
         }
         return Dynamic(() => Design.IconButton(copied.Value ? "check" : "copy", L("chat.copy_message"), Copy, 14, Design.Compact ? 30 : 24)
-            .Foreground(copied.Value ? Design.Positive : Design.Muted));
+            .Foreground(copied.Value ? Design.Positive : Design.Muted).OnFocusChanged(focused => { if (key != null) TrackMessageFocus(key, focused); }));
     }
 
-    private Node TurnActions(ConversationEntry entry, string id, string host) => Dynamic(() =>
+    private ConversationLog? LiveTurn(string host, string id)
     {
-        _ = ConversationControlsRevision;
-        var actions = Wrap(CopyMessage(entry.Text)).Gap(2);
-        if (ViewOnly || SessionStatus is null) return actions;
-        long position = HistoryFrom + entry.Position;
-        var options = new List<MenuEntry>();
-        if (SessionStatus["fork_at"] is { } fork && !Flag(fork, "blocked"))
-            options.Add(MenuFlyoutItem(L("fork.action"), () => _ = ForkMessage()));
-        async Task ForkMessage()
-        {
-            if (await Dialog.Show(L("fork.confirm_title"), L("fork.confirm_turn"), L("fork.confirm"), close: L("rewind.cancel")) != ContentDialogResult.Primary) return;
-            if (host != HostId || SessionId != id) return;
-            var turn = await ResolveEntryTurn(id, position, entry);
-            if (turn is { } index && host == HostId && SessionId == id)
-                await SelectResult(SendCommand("fork_thread", new() { ["id"] = id, ["at"] = new JsonObject
-                    { ["turn"] = index, ["checkpoint_id"] = conversationLog.CheckpointFor(entry.Position) } }));
-        }
-        if (SessionStatus["rewind"] is { } rewind && rewind["blocked"] is null)
-            foreach (var choice in Elements(rewind["modes"]))
-            {
-                var mode = choice.ToString();
-                options.Add(MenuFlyoutItem(L("rewind.mode." + mode),
-                    () => _ = RewindMessage(host, id, position, entry, mode, Field(rewind, "preview"))));
-            }
-        if (options.Count != 0)
-            actions.Add(Design.IconButton("undo", L("rewind.action_menu"), () => {}, 14, 24).MenuFlyout(options.ToArray())
-                .AccessibleName(L("rewind.action_menu")).ToolTip(L("rewind.action_menu")));
-        return actions;
-    });
-
-    private async Task<long?> ResolveEntryTurn(string id, long position, ConversationEntry entry)
-    {
-        if (id != SessionId) return null;
-        if (replica.HistoryEnd - HistoryFrom == Records.Count)
-        {
-            var result = await Query("thread_anchor_turn", new() { ["session_id"] = id, ["position"] = position });
-            return id == SessionId ? (long?)result?["content"] : null;
-        }
-        var marks = await Query("thread_turn_marks", new() { ["session_id"] = id });
-        if (marks?["content"] is not JsonArray turns || SessionId != id) return null;
-        var selected = new Signal<long?>(null);
-        var choices = Elements(turns).Select(mark =>
-        {
-            long turn = (long)mark["turn"]!;
-            string message = Field(mark, "message");
-            return (Node)ToggleButton((turn + 1).ToString() + " · " + message, () => selected.Value == turn,
-                active => selected.Value = active ? turn : null);
-        }).ToArray();
-        if (!await Form(entry.Text, ScrollView(Column(choices)).Height(280), "composer.context_window_apply")) return null;
-        return selected.Value;
+        if (ViewOnly || host != HostId || id != SessionId || SessionStatus == null) return null;
+        conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength);
+        return conversationLog;
     }
 
-    private async Task RewindMessage(string host, string id, long position, ConversationEntry entry, string mode, string previewKind)
+    private List<MenuEntry> CopyMenu(string text) => string.IsNullOrWhiteSpace(text) ? [] :
+        [MenuFlyoutItem(L("chat.copy_message"), () => { if (window.Clipboard is { } cb) _ = cb.SetTextAsync(text); })];
+
+    private Node AnswerActions(ConversationEntry entry, string host, string id, ForkChoice? choice)
     {
-        if (host != HostId || SessionId != id) return;
-        var turn = await ResolveEntryTurn(id, position, entry);
-        if (turn is not { } index || host != HostId || SessionId != id) return;
-        var args = new JsonObject { ["session_id"] = id, ["turn"] = index, ["mode"] = mode,
-            ["checkpoint_id"] = conversationLog.CheckpointFor(entry.Position) };
+        var row = Wrap(CopyMessage(entry.Text, entry.Key)).Gap(2);
+        if (choice is {} fork)
+        {
+            string label = L(fork.Blocked ? "fork.blocked" : "fork.action");
+            row.Add(Design.IconButton("git-branch", label, () => _ = ForkMessage(host, id, entry.Key, fork),
+                14, Design.Compact ? 30 : 24).Enabled(!fork.Blocked).Foreground(Design.Muted).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
+        }
+        return row;
+    }
+
+    private async Task<long?> AbsoluteActionTurn(string host, string id, string key, long projected)
+    {
+        if (host != HostId || id != SessionId) return null;
+        if (replica.HistoryEnd - HistoryFrom != Records.Count) return projected;
+        var row = conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength).FirstOrDefault(row => row.Key == key);
+        if (row == null) return null;
+        var reply = await Query("thread_anchor_turn", new() { ["session_id"] = id, ["position"] = HistoryFrom + row.Position });
+        return host == HostId && id == SessionId ? (long?)reply?["content"] : null;
+    }
+
+    private async Task ForkMessage(string host, string id, string key, ForkChoice choice)
+    {
+        bool Available() => !choice.Blocked && LiveTurn(host, id)?.ForkFor(key, SessionStatus) == choice;
+        if (!Available() || await Dialog.Show(L("fork.confirm_title"), L("fork.confirm_turn"), L("fork.confirm"),
+            close: L("rewind.cancel")) != ContentDialogResult.Primary || !Available()) return;
+        var absolute = await AbsoluteActionTurn(host, id, key, choice.Turn);
+        if (absolute == null || !Available()) return;
+        await SelectResult(SendCommand("fork_thread", new() { ["id"] = id, ["at"] = new JsonObject
+            { ["turn"] = absolute.Value, ["checkpoint_id"] = choice.Checkpoint } }));
+    }
+
+    private async Task RewindMessage(string host, string id, string key, RewindChoice choice, string mode)
+    {
+        bool Available() => LiveTurn(host, id)?.RewindFor(key, SessionStatus) is { Blocked: false, Pending: false } current &&
+            current.Checkpoint == choice.Checkpoint && current.Turn == choice.Turn && current.Steer == choice.Steer && current.Modes.Contains(mode);
+        if (!Available()) return;
+        var absolute = await AbsoluteActionTurn(host, id, key, choice.Turn);
+        if (absolute == null || !Available()) return;
+        if (absolute == 0 && choice.Turn != 0 && choice.Steer == null && mode != "files" &&
+            !Flag(SessionStatus?["rewind"], "first_turn_conversation")) return;
+        var args = new JsonObject { ["session_id"] = id, ["turn"] = absolute.Value, ["mode"] = mode,
+            ["checkpoint_id"] = choice.Checkpoint };
+        if (choice.Steer != null) args["steer"] = choice.Steer;
+        string previewKind = choice.Preview;
         string detail = L("rewind.mode." + mode);
         if (mode != "conversation" && previewKind != "none")
         {
             var preview = (await SendCommand("preview_rewind", args))?["content"];
-            if (preview is null) return;
+            if (preview is null || !Available()) return;
             if (Field(preview, "type") == "refused")
             {
                 Error = Field(preview["content"], "detail");
@@ -257,7 +282,7 @@ public sealed partial class Workspace
                     "\n" + string.Join("\n", conflicts.Select(file => Field(file, "path")));
         }
         if (await Dialog.Show(L("rewind.title"), detail, L("rewind.confirm"), close: L("rewind.cancel")) == ContentDialogResult.Primary &&
-            host == HostId && SessionId == id)
+            Available())
         {
             args["client_id"] = rewindClient;
             Command("rewind_turn", args);

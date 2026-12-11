@@ -12,7 +12,7 @@ public sealed partial class Workspace
 
     private IReadOnlyList<ConversationEntry> ConversationRows()
     {
-        var source = conversationLog.Read(HostId, SessionId, Records);
+        var source = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength);
         var rows = new List<ConversationEntry>(source.Count);
         var groups = new Dictionary<string, ConversationEntry>();
         visibleEntryKeys.Clear();
@@ -141,8 +141,8 @@ public sealed partial class Workspace
         var footer = Row().AlignItems(Align.Center);
         if (entry.FooterMessage is { } message)
         {
-            var actions = MessageActions(message, CopyMessage(message.Text), false);
-            actions.Opacity(() => Design.Compact || hoveredEntry.Value == message.Key || hoveredEntry.Value == entry.Key ? 1 : 0);
+            var actions = MessageActions(message, AnswerActions(message, HostId, SessionId, LiveTurn(HostId, SessionId)?.ForkFor(message.Key, SessionStatus)), false);
+            actions.Opacity(() => Design.Compact || hoveredEntry.Value == message.Key || focusedMessageAction.Value == message.Key || hoveredEntry.Value == entry.Key ? 1 : 0);
             footer.Add(actions);
         }
         footer.Add(Spacer().Grow());

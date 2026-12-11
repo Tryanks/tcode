@@ -16,6 +16,7 @@
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/DMSans[wght].ttf" LogicalName="Tcode.Fonts.DMSans" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/lilex/*.ttf" LogicalName="Tcode.Fonts.%(Filename)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../themes/tcode.json" LogicalName="Tcode.Theme" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Tcode/Assets/relay-turns.json" LogicalName="Tcode.RelayTurns" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/collaborations/research.md" LogicalName="Tcode.CollaborationResearch" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/icons/*.svg" LogicalName="Tcode.Icons.%(Filename)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/icons/bundled/*.svg" LogicalName="Tcode.Icons.Bundled.%(Filename)" />
