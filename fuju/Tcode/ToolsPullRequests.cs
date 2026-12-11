@@ -28,9 +28,12 @@ public sealed partial class Workspace
     {
         prGeneration++;
         prReadErrors.Clear();
+        focusPrComment = null;
+        ResetPrFileList();
         PrShowConversation = PrShowsTools = false;
         selectedPrKey = prConversation = prActionState = null;
         prFiles.Clear();
+        prFilesLoaded = false;
         prViewed.Clear();
         prBase = prHead = "";
         prFilesCursor = null;
@@ -43,7 +46,7 @@ public sealed partial class Workspace
         _ = Revision;
         _ = PullRequestVersion;
         var links = ToolItems(SessionMeta?["pull_requests"]).Where(link => ToolString(link, "source") != "dismissed").ToList();
-        if (selectedPrKey is JsonNode detail) return ScrollView(PrDetails(detail).AlignSelf(Align.Stretch)).Grow();
+        if (selectedPrKey is JsonNode detail) return PrDetails(detail);
         var linkButton = ViewOnly ? null : Row(Design.Icon("plus", 14), Text(L("pull_requests.link_menu")).FontSize(14))
             .Gap(5).Padding(10, 2).Border(1, Design.Border).CornerRadius(7).AlignItems(Align.Center)
             .Clickable(() => _ = PromptPullRequest()).AccessibleName(L("pull_requests.link_menu"));
@@ -194,7 +197,13 @@ public sealed partial class Workspace
             return node.Clickable(() => PrShowConversation = conversation).AccessibleName(label);
         }
         string fileLabel = snapshot?["changed_files"] is { } n ? L("pull_requests.detail.files_count").Replace("%{count}", n.ToString()) : L("pull_requests.detail.files");
-        var tabs = Row(Row(Segment(fileLabel, false), Segment(L("pull_requests.detail.conversation"), true)).Padding(2).CornerRadius(8)
+        string conversationLabel = L("pull_requests.detail.conversation");
+        if (prConversation != null)
+        {
+            int count = ToolItems(prConversation["comments"]).Count(c => c["review_state"] == null || !string.IsNullOrWhiteSpace((string?)c["body"]));
+            conversationLabel = L("pull_requests.detail.conversation_count").Replace("%{count}", count.ToString());
+        }
+        var tabs = Row(Row(Segment(fileLabel, false), Segment(conversationLabel, true)).Padding(2).CornerRadius(8)
             .Background(Design.Secondary).Grow()).AlignItems(Align.Center).Gap(compact ? 8 : 4)
             .Padding(compact ? 16 : 8, compact ? 8 : 4);
         if (snapshot?["additions"] != null && snapshot["deletions"] != null)
@@ -221,24 +230,10 @@ public sealed partial class Workspace
         }
         if (PrShowConversation && prConversation != null) details.Add(PrDiscussion(key, prConversation));
         if (PrShowConversation && prActionState != null) details.Add(PrActions(key, prActionState, prConversation?["permissions"]));
-        if (!PrShowConversation && prFiles.Count > 0)
-        {
-            details.Add(Text(L("pull_requests.detail.files")));
-            foreach (var file in prFiles)
-            {
-                var path = ToolString(file, "path");
-                var row = Wrap(Button($"{path}   +{file["additions"]} −{file["deletions"]}",
-                    () => PullRequestFile = PullRequestFile == path ? "" : path)).Gap(4);
-                if (!ViewOnly)
-                {
-                    bool viewed = prViewed.Contains(path);
-                    row.Add(Button(L(viewed ? "pull_requests.files.mark_unviewed" : "pull_requests.files.mark_viewed"),
-                        () => SetPrViewed(key, path, !viewed)));
-                }
-                details.Add(row);
-                details.Add(Show(() => PullRequestFile == path, () => PrFileView(key, file)));
-            }
-        }
+        bool fileList = !PrShowConversation && prFiles.Count > 0;
+        if (fileList) details.Add(PrFileList(key));
+        else if (!PrShowConversation && prFilesLoaded && !prReadErrors.ContainsKey("files"))
+            details.Add(ToolEmpty("file", "pull_requests.files.empty_title"));
         if (!PrShowConversation && prFilesCursor is not null)
             details.Add(Button(L("pull_requests.detail.files"), () => NextPrFiles(key, prGeneration)));
         if (Design.Compact)
@@ -250,9 +245,10 @@ public sealed partial class Workspace
                 actions.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()),
                     () => { }, 16).MenuFlyout(PrLinkMenu(link, key)));
             return Column(CompactToolHeader("#" + key["number"], L("chat.panels"), ClearPullRequests, actions.ToArray()),
-                ScrollView(details).Grow()).AlignItems(Align.Stretch).Grow();
+                fileList ? details.Grow() : ScrollView(details).Grow()).AlignItems(Align.Stretch).Grow();
         }
-        return Column(bar.AlignItems(Align.Center).Height(39).Padding(8, 0), Spacer().Height(1).Background(Design.Border), details).AlignItems(Align.Stretch);
+        return Column(bar.AlignItems(Align.Center).Height(39).Padding(8, 0), Spacer().Height(1).Background(Design.Border),
+            fileList ? details.Grow() : ScrollView(details).Grow()).AlignItems(Align.Stretch).Grow();
     }
 
     private Node PrUnavailable(JsonNode key, JsonNode? link, string code)
@@ -395,10 +391,11 @@ public sealed partial class Workspace
     private async Task ReadPullRequest(JsonNode key, bool refresh = false)
     {
         var generation = ++prGeneration;
-        if (!JsonNode.DeepEquals(key, selectedPrKey)) { PullRequestComment = ""; PrShowConversation = false; }
+        if (!JsonNode.DeepEquals(key, selectedPrKey)) { PullRequestComment = ""; PrShowConversation = false; ResetPrFileList(); }
         prReadErrors.Clear();
         selectedPrKey = key;
         prFiles.Clear();
+        prFilesLoaded = false;
         prViewed.Clear();
         prBase = prHead = "";
         prFilesCursor = null;
@@ -437,6 +434,7 @@ public sealed partial class Workspace
             prBase = ToolString(result, "base");
             prHead = ToolString(result, "head");
             prFiles.AddRange(ToolItems(result["files"]));
+            prFilesLoaded = true;
             prFilesCursor = (string?)result["next_cursor"];
             PullRequestVersion++;
         });
@@ -477,7 +475,7 @@ public sealed partial class Workspace
         {
             var replies = Column(Text(ToolString(thread, "path")).Font(CodeFont)).Gap(4);
             foreach (var item in ToolItems(thread["comments"]))
-                replies.Add(PrComment(key, item));
+                replies.Add(PrComment(key, item, thread: thread));
             if (thread["replies_after"] is JsonNode cursor)
                 replies.Add(Button(L("pull_requests.conversation.more_replies_unknown"), async () =>
                 {
@@ -505,11 +503,7 @@ public sealed partial class Workspace
         }
         if (!ToolBool(discussion, "complete"))
             column.Add(Text(L("pull_requests.conversation.capped_unknown")));
-        if (!ViewOnly)
-            column.Add(Row(TextField(() => PullRequestComment, v => PullRequestComment = v)
-                    .Placeholder(L("pull_requests.compose.comment_placeholder")).Grow(),
-                Button(L("pull_requests.compose.comment"), () => ApplyPrAction(key, "comment",
-                    new() { ["body"] = PullRequestComment.Trim() })).Enabled(() => PullRequestComment.Trim().Length > 0)).Gap(4));
+        column.Add(PrCommentComposer(key));
         return column;
     }
 

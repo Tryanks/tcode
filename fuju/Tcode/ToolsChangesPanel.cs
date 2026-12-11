@@ -113,7 +113,7 @@ public sealed partial class Workspace
             content.Add(Text(error).Color(Design.Muted).Wrap().Padding(12));
         if (turn == null && ToolBool(gitDiff, "truncated"))
             content.Add(Text(L("diff.truncated")).Color(Design.Muted).Wrap().Padding(12));
-        var rows = MakeDiffRows(files, turn == null ? gitDiff?["texts"] : null);
+        var rows = MakeDiffRows(ToolItems(files), turn == null ? gitDiff?["texts"] : null);
         if (rows.Count > 0)
             content.Add(List(() => rows, row => row.Key, row => PaintDiffRow(row, turn)).Gap(0).Grow().TestId("diff-file-list"));
         else content.Add(ToolEmpty("file", turn == null && gitDiff == null ? "diff.loading" : "diff.empty"));
@@ -124,22 +124,22 @@ public sealed partial class Workspace
         UnifiedDiff.Line? Left = null, UnifiedDiff.Line? Right = null, int Added = 0, int Removed = 0,
         int Count = 0, bool Expandable = false);
 
-    private List<PatchRow> MakeDiffRows(JsonNode? files, JsonNode? texts)
+    private List<PatchRow> MakeDiffRows(IEnumerable<JsonNode> files, JsonNode? texts, ISet<string>? collapsed = null)
     {
         var result = new List<PatchRow>();
         int fileIndex = 0;
-        foreach (var file in ToolItems(files))
+        foreach (var file in files)
         {
             string path = ToolString(file, "path");
             string cwd = ((string?)SessionMeta?["cwd"] ?? "").Replace('\\', '/').TrimEnd('/');
             string name = path.Replace('\\', '/');
             if (cwd.Length > 0 && name.StartsWith(cwd + "/", StringComparison.Ordinal)) name = name[(cwd.Length + 1)..];
-            var diff = new UnifiedDiff(ToolString(file, "diff"));
+            var diff = new UnifiedDiff(FilePatch(file));
             var code = diff.Lines.Where(l => l.Old.HasValue || l.New.HasValue).ToList();
             result.Add(new(path, "file", file, name, Added: code.Count(l => l.Old == null), Removed: code.Count(l => l.New == null)));
             var fileText = texts is JsonArray array && fileIndex < array.Count ? array[fileIndex] : null;
             fileIndex++;
-            if (foldedFiles.Contains(path)) continue;
+            if ((collapsed ?? foldedFiles).Contains(path)) continue;
             int oldLine = 0, newLine = 0, hunk = -1, ordinal = 0;
             string[]? oldText = (fileText?["old"]?.ToString())?.Split('\n');
             string[]? newText = (fileText?["new"]?.ToString())?.Split('\n');
@@ -214,7 +214,10 @@ public sealed partial class Workspace
         return result;
     }
 
-    private Node PaintDiffRow(PatchRow row, TurnPatch? turn)
+    private static string FilePatch(JsonNode file) => (string?)file["diff"]
+        ?? (ToolString(file["patch"], "type") == "hunks" ? ToolString(file["patch"], "content") : "");
+
+    private Node PaintDiffRow(PatchRow row, TurnPatch? turn, JsonNode? pullRequest = null)
     {
         if (row.Type == "file")
         {
@@ -261,7 +264,14 @@ public sealed partial class Workspace
             if (old != true) Number(line.New);
             var syntax = diffColors.GetValue(row.File, key => new FileColors(key));
             cell.Add(syntax.Line(row.FileName, line, old == true || line.New == null, WrapDiff, ShowInvisibles, Unmounted));
-            if (!ViewOnly) cell.ContextMenu(MenuFlyoutItem(L("diff.add_comment"), () =>
+            if (!ViewOnly && pullRequest != null)
+            {
+                bool baseLine = line.Old != null && (line.New == null || old == true);
+                int? number = baseLine ? line.Old : line.New;
+                cell.ContextMenu(MenuFlyoutItem(L("pull_requests.review.add_review_comment"), WindowMenuAnchor.Action(window,
+                    () => _ = PrLineComment(pullRequest, row.File, FilePatch(row.File), baseLine, number))));
+            }
+            else if (!ViewOnly) cell.ContextMenu(MenuFlyoutItem(L("diff.add_comment"), () =>
                 _ = CommentOnDiff(ToolString(row.File, "path"), new UnifiedDiff(ToolString(row.File, "diff")),
                     line.Old != null && (line.New == null || old == true), old == true ? line.Old : line.New ?? line.Old,
                     turn == null ? null : $"turn:{turn.Number}", turn == null ? null : $"Turn {turn.Number}")));

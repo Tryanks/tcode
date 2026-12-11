@@ -9,6 +9,57 @@ public sealed partial class Workspace
     private bool PrIsCurrent(JsonNode key, long generation) =>
         !ViewOnly && generation == prGeneration && JsonNode.DeepEquals(key, selectedPrKey);
 
+    private Action? focusPrComment;
+
+    private Node PrCommentComposer(JsonNode key)
+    {
+        string title = PrLabel(key, "pull_requests.compose.comment_label");
+        bool compact = Design.Compact;
+        Node Editor(Action? posted)
+        {
+            bool CanPost() => !ViewOnly && JsonNode.DeepEquals(key, selectedPrKey)
+                && !string.IsNullOrWhiteSpace(PullRequestComment) && prActionPending is not { IsCompleted: false };
+            async Task Post()
+            {
+                if (!CanPost()) return;
+                await ApplyPrAction(key, "comment", new() { ["body"] = PullRequestComment.Trim() });
+                if (JsonNode.DeepEquals(key, selectedPrKey) && PullRequestComment.Length == 0)
+                    posted?.Invoke();
+            }
+
+            var field = CollaborationField(TextArea(() => PullRequestComment, value => PullRequestComment = value)
+                .Placeholder(L("pull_requests.compose.comment_placeholder")).AccessibleName(title), 3, 12);
+            if (!compact) focusPrComment = () => field.Focus();
+            field.OnKeyDown(e =>
+            {
+                if (e.Key != Key.Enter) return;
+                var modifiers = e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock);
+                var submit = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+                if (modifiers != submit) return;
+                e.Handled = true;
+                _ = Post();
+            });
+            var send = AccentButton(L("pull_requests.compose.comment"), () => _ = Post()).Enabled(CanPost);
+            return Column(field, Row(send).Justify(Justify.End)).Gap(8).AlignItems(Align.Stretch);
+        }
+
+        Node control;
+        if (compact)
+        {
+            var label = L(ViewOnly ? "pull_requests.compose.read_only" : "pull_requests.compose.add_comment_row");
+            void Open()
+            {
+                if (!ViewOnly && JsonNode.DeepEquals(key, selectedPrKey))
+                    _ = SettingsDialog(title, close => Editor(() => close(true)), compactSheet: true);
+            }
+            focusPrComment = Open;
+            control = Button(label, Open).Height(44).Enabled(() => !ViewOnly);
+        }
+        else control = ViewOnly ? Text(L("pull_requests.compose.read_only")).FontSize(12).Color(Design.Muted) : Editor(null);
+        return Column(Spacer().Height(1).Background(Design.Border), control).Gap(12)
+            .AlignItems(Align.Stretch).Padding(0, 0, 0, 12);
+    }
+
     private async Task PrEditText(JsonNode key, string label, string initial, Func<string, Task> save, bool allowEmpty = false)
     {
         var generation = prGeneration;
@@ -18,43 +69,114 @@ public sealed partial class Workspace
             await save(field.Text);
     }
 
-    private Node PrComment(JsonNode key, JsonNode item, bool description = false)
+    private static readonly (string Kind, string Emoji)[] PrReactions =
+    [
+        ("thumbs_up", "👍"), ("thumbs_down", "👎"), ("laugh", "😄"), ("hooray", "🎉"),
+        ("confused", "😕"), ("heart", "❤️"), ("rocket", "🚀"), ("eyes", "👀")
+    ];
+
+    private Node PrComment(JsonNode key, JsonNode item, bool description = false, JsonNode? thread = null)
     {
         var body = ToolString(item, "body");
-        var row = Wrap().Gap(4);
-        var id = ToolString(item, "id");
-        if (!ViewOnly && ToolBool(item, "viewer_can_update"))
+        string id = ToolString(item, "id");
+        bool compact = Design.Compact;
+        int font = compact ? 14 : 12, avatarSize = compact ? 24 : 20;
+        string login = (string?)item["author"]?["login"] ?? L("pull_requests.conversation.ghost");
+        string verdict = ToolString(item, "review_state") switch
         {
-            var label = description ? "pull_requests.compose.edit_description" : "pull_requests.compose.edit";
-            row.Add(Button(L(label), () => PrEditText(key, label, body, text => description
-                ? ApplyPrAction(key, "edit", new() { ["body"] = text })
-                : ApplyPrAction(key, "edit_comment", new() { ["comment_id"] = id, ["body"] = text }), description)));
-        }
-        var reactions = ToolItems(item["reactions"]).ToList();
-        bool canReact = !ViewOnly && ToolBool(item, "viewer_can_react");
-        foreach (var reaction in reactions)
-        {
-            string kind = ToolString(reaction, "content");
-            string caption = $"{L("pull_requests.reactions." + kind)} {reaction["count"]}";
-            row.Add(canReact ? Button(caption, () => React(kind, !ToolBool(reaction, "viewer_reacted"))) : Text(caption));
-        }
-        if (canReact)
-        {
-            string[] kinds = ["thumbs_up", "thumbs_down", "laugh", "hooray", "confused", "heart", "rocket", "eyes"];
-            var kind = new Signal<string>(kinds[0]);
-            row.Add(Button(L("pull_requests.reactions.add"), async () =>
-            {
-                var generation = prGeneration;
-                var picker = ComboBox(() => kind.Value, v => kind.Value = v, () => kinds, v => v,
-                    v => L("pull_requests.reactions." + v));
-                if (await Form(L("pull_requests.reactions.add"), picker, "pull_requests.reactions.add") && PrIsCurrent(key, generation))
-                    await React(kind.Value, true);
-            }));
-        }
-        return Column(Text(ToolString(item["author"], "login")).FontWeight(600), Text(body).Selectable().Wrap(), row).Gap(2);
+            "approved" => "approved", "changes_requested" => "changes_requested", "dismissed" => "dismissed",
+            _ => description ? "opened" : "commented"
+        };
+        var avatar = Row(Text(System.Globalization.StringInfo.GetNextTextElement(login).ToUpperInvariant())
+            .FontSize(avatarSize / 2).FontWeight(500).Color(Design.Muted)).Width(avatarSize).Height(avatarSize)
+            .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(avatarSize / 2).Background(Design.MutedSurface);
+        var header = Row(avatar, Text(login).FontWeight(500).FontSize(font).MaxLines(1),
+            Text(PrLabel(key, "pull_requests.conversation." + verdict)).FontSize(font).Color(Design.Muted))
+            .Gap(8).AlignItems(Align.Center);
+        if (DateTimeOffset.TryParse(ToolString(item, "created_at"), out var created))
+            header.Add(Text(ThreadAge(created.ToUnixTimeSeconds())).FontSize(font).Color(Design.Muted)
+                .ToolTip(created.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
+        if (item["edited_at"] != null)
+            header.Add(Text(L("pull_requests.conversation.edited")).FontSize(font).Color(Design.Muted));
+        header.Add(Spacer().Grow());
 
+        var menu = new List<MenuEntry>();
+        void Add(string label, Action action) => menu.Add(MenuFlyoutItem(L(label), WindowMenuAnchor.Action(window, action)));
+        var reactions = ToolItems(item["reactions"]).Where(r => (long?)r["count"] > 0).ToArray();
+        bool canReact = !ViewOnly && ToolBool(prConversation?["capabilities"], "reactions") && ToolBool(item, "viewer_can_react");
         Task React(string kind, bool reacted) => ApplyPrAction(key, "react", new()
             { ["subject_id"] = id, ["content"] = kind, ["reacted"] = reacted });
+
+        void ReactionPicker()
+        {
+            _ = SettingsDialog(L("pull_requests.reactions.add"), close =>
+            {
+                var choices = Wrap().AlignItems(Align.Center).Gap(4);
+                foreach (var (kind, emoji) in PrReactions)
+                {
+                    var name = L("pull_requests.reactions." + kind);
+                    bool active = reactions.Any(r => ToolString(r, "content") == kind && ToolBool(r, "viewer_reacted"));
+                    choices.Add(Button(emoji, () => { close(true); _ = React(kind, !active); })
+                        .AccessibleName(name).ToolTip(name));
+                }
+                return choices;
+            }, compactSheet: true);
+        }
+        if (!ViewOnly)
+        {
+            bool canEdit = description ? ToolBool(prConversation?["permissions"], "update")
+                : ToolBool(item, "viewer_can_update") && item["review_state"] == null;
+            if (canEdit)
+            {
+                var label = description ? "pull_requests.compose.edit_description" : "pull_requests.compose.edit";
+                Add(label, () => _ = PrEditText(key, label, body, text => description
+                    ? ApplyPrAction(key, "edit", new() { ["body"] = text })
+                    : ApplyPrAction(key, "edit_comment", new() { ["comment_id"] = id, ["body"] = text }), description));
+            }
+            Add("pull_requests.compose.quote_reply", () =>
+            {
+                var quote = string.Join("\n", body.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').Select(line => "> " + line)) + "\n\n";
+                if (thread != null)
+                    _ = PrEditText(key, "pull_requests.compose.reply", quote, text => ApplyPrAction(key, "reply_to_thread",
+                        new() { ["thread_id"] = ToolString(thread, "id"), ["body"] = text }));
+                else
+                {
+                    PullRequestComment = string.IsNullOrWhiteSpace(PullRequestComment) ? quote : PullRequestComment + "\n\n" + quote;
+                    window.Post(() => focusPrComment?.Invoke());
+                }
+            });
+            if (canReact) Add("pull_requests.reactions.add_menu", ReactionPicker);
+            menu.Add(MenuFlyoutSeparator());
+        }
+        if ((string?)item["url"] is { Length: > 0 } url)
+        {
+            Add("pull_requests.conversation.copy_comment_link", () => { if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(url); });
+            menu.Add(MenuFlyoutItem(PrLabel(key, "pull_requests.open_on_host"), WindowMenuAnchor.Action(window, () => _ = OpenExternal(url))));
+        }
+        Add("pull_requests.conversation.copy_text", () => { if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(body); });
+        if (canReact && reactions.Length == 0)
+            header.Add(Design.IconButton("sticker", L("pull_requests.reactions.add"), ReactionPicker, 14));
+        header.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", ToolString(key, "number")),
+            () => { }, 14).MenuFlyout(menu.ToArray()));
+
+        var content = Column(header).Gap(4).AlignItems(Align.Stretch).Padding(0, 8);
+        if (body.Length > 0) content.Add(LinkedMarkdown(body));
+        else if (description) content.Add(Text(L("pull_requests.conversation.no_description")).Color(Design.Muted));
+        if (reactions.Length > 0)
+        {
+            var chips = Wrap().AlignItems(Align.Center).Gap(4);
+            foreach (var reaction in reactions)
+            {
+                string kind = ToolString(reaction, "content");
+                string emoji = PrReactions.FirstOrDefault(r => r.Kind == kind).Emoji ?? kind;
+                var chip = Button($"{emoji} {reaction["count"]}", () => _ = React(kind, !ToolBool(reaction, "viewer_reacted")))
+                    .AccessibleName(L("pull_requests.reactions." + kind)).Enabled(() => canReact);
+                chips.Add(chip);
+            }
+            if (canReact) chips.Add(Design.IconButton("sticker", L("pull_requests.reactions.add"), ReactionPicker, 14));
+            content.Add(chips);
+        }
+        return Column(content, Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch);
     }
 
     private async Task SetPrViewed(JsonNode key, string path, bool viewed)
@@ -70,27 +192,11 @@ public sealed partial class Workspace
         }
     }
 
-    private Node PrFileView(JsonNode key, JsonNode file)
-    {
-        var patch = file["patch"];
-        var text = ToolString(patch, "type") switch
-        {
-            "hunks" => ToolString(patch, "content"),
-            "binary" => L("diff.binary"),
-            "oversized" => L("diff.truncated"),
-            _ => L("diff.no_text"),
-        };
-        var column = Column(ToolString(patch, "type") == "hunks" ? RenderDiff(file, text, false) : Text(text).Wrap());
-        if (!ViewOnly && prHead.Length > 0 && ToolString(patch, "type") == "hunks")
-            column.Add(Button(L("pull_requests.review.add_review_comment"), () => PrLineComment(key, file, text)));
-        return column;
-    }
-
-    private async Task PrLineComment(JsonNode key, JsonNode file, string patch)
+    private async Task PrLineComment(JsonNode key, JsonNode file, string patch, bool oldSide, int? line)
     {
         var generation = prGeneration;
-        var old = new Signal<bool>(false);
-        var range = TextField().Placeholder("12–14").AccessibleName(L("pull_requests.review.line_context")
+        var old = new Signal<bool>(oldSide);
+        var range = TextField(line?.ToString() ?? "").Placeholder("12–14").AccessibleName(L("pull_requests.review.line_context")
             .Replace("%{start}", "…").Replace("%{end}", "…").Replace("%{path}", ToolString(file, "path")));
         var body = TextArea().Header(L("pull_requests.review.line_placeholder")).Height(110);
         var form = Column(CheckBox(L("pull_requests.conversation.base_side"), () => old.Value, v => old.Value = v), range, body).Gap(6);

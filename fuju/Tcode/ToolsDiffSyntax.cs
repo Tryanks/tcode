@@ -92,7 +92,7 @@ public sealed partial class Workspace
         private async Task Highlight(Side side, string language, bool old, bool dark, AppWindow window, CancellationToken cancel)
         {
             var source = new StringBuilder();
-            var patch = (string?)file["diff"] ?? "";
+            var patch = FilePatch(file);
             if (patch.Length > 512 * 1024) return;
             foreach (var line in new UnifiedDiff(patch).Lines)
             {
