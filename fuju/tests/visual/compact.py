@@ -58,6 +58,12 @@ def capture_group(driver, group):
         capture_compact_details(driver, sections=group == "settings-sections", plugins=group == "plugins")
         return
     threads(driver)
+    if group == 'activity':
+        from compact_activity import capture_activity
+        conversation(driver)
+        driver.find_text('Search notebook titles', y_max=60, timeout=25)
+        capture_activity(driver)
+        return
     if group in ('context', 'context-edit'):
         conversation(driver)
         driver.find_text('Search notebook titles', y_max=60, timeout=12)
