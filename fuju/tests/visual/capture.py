@@ -62,7 +62,10 @@ def prepare(args):
              "user.name=Fixture", "commit", "--quiet", "-m", "Initial search helper"], commit_env)
         source.write_text("export const searchKey = (value: string) => value.trim().toLowerCase();\n")
         write_fixture(root / "profile", args.theme, args.width, args.height, project)
-        if args.scene in {"tools-linked", "tools-rail"}:
+        if args.scene == "image-viewer":
+            from image_viewer import write_image_fixture
+            write_image_fixture(root / "profile", project)
+        elif args.scene in {"tools-linked", "tools-rail"}:
             from tool_fixture import write_tools_fixture
             write_tools_fixture(root / "profile", project, overview=args.scene == "tools-rail")
         elif args.scene in {"settings-web-device", "settings-web-group"}:
@@ -120,7 +123,7 @@ def render(args):
     binary = args.client.resolve()
     groups = list(dict.fromkeys(args.routes.split(",")))
     for group in groups:
-        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "pr-link", "compact-arrange", "compact-machine-group", "workspace-actions"}:
+        if group not in {"chat", "queue", "empty", "palette", "settings", "machines", "tools", "sidebar", "scene", "panes", "machine-group", "overlays", "tool-preview", "pr-link", "compact-arrange", "compact-machine-group", "workspace-actions", "image-viewer"}:
             raise ValueError(f"unknown route group: {group}")
         with tempfile.TemporaryDirectory() as temp:
             sandbox = Path(temp)
@@ -153,7 +156,7 @@ def render(args):
                     metadata[sidecar + "_sha256"] = digest(binary.parent / sidecar)
             build_fingerprints = fingerprints_for_files()
             (output / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
-            arguments = () if group == "compact-arrange" else ("--open-latest",)
+            arguments = () if group == "compact-arrange" or (group == "image-viewer" and width < 500) else ("--open-latest",)
             with open_client(args.kind, binary, env, output, width, height, arguments=arguments, compositor=args.compositor) as driver:
                 if fingerprints_for_files() != build_fingerprints:
                     raise RuntimeError("client build changed while waiting for a display, retry with a frozen installation")
@@ -184,6 +187,12 @@ def render(args):
                 elif group == "tool-preview":
                     from tool_routes import capture_preview
                     capture_preview(driver)
+                elif group == "image-viewer":
+                    from image_viewer import capture_viewer
+                    metadata["executed_image_sha256"] = digest(Path(f"/proc/{driver.process.pid}/exe"))
+                    metadata["attachment_sha256"] = digest(root / "Field Notes" / "Notebook cover.png")
+                    (output / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
+                    capture_viewer(driver)
                 elif group == "pr-link":
                     from pr_link import capture_pr_link
                     capture_pr_link(driver)
