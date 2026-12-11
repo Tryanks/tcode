@@ -149,7 +149,7 @@ public sealed partial class Workspace
     }
 
     private Task<JsonNode?> Query(string type, JsonObject? content = null) => Request("query", type, content);
-    private Task<JsonNode?> SendCommand(string type, JsonObject? content = null) => Request("command", type, content);
+    internal Task<JsonNode?> SendCommand(string type, JsonObject? content = null) => Request("command", type, content);
     private void Command(string type, JsonObject? content = null) => _ = SendCommand(type, content);
     private void Subscribe(string type, JsonObject? content = null)
     {
