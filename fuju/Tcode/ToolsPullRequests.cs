@@ -72,10 +72,16 @@ public sealed partial class Workspace
             empty.Add(Inspector());
             return empty;
         }
-        var list = Column().Gap(4).Padding(8).AlignItems(Align.Stretch);
+        bool compact = Design.Compact;
+        var list = Column().Gap(4).Padding(compact ? 0 : 8).AlignItems(Align.Stretch);
         foreach (var link in links)
         {
             if (link["key"] is not JsonNode key) continue;
+            if (compact)
+            {
+                list.Add(CompactPullRequestRow(link, key));
+                continue;
+            }
             var snapshot = link["snapshot"];
             string title = ToolString(snapshot, "title");
             var label = Row(Design.Icon("git-pull-request", 14).Foreground(Design.Positive), Text("#" + key["number"]).Font(Design.Mono).FontSize(12),
@@ -97,14 +103,29 @@ public sealed partial class Workspace
             L("pull_requests.summary_linked").Replace("%{count}", links.Count.ToString());
         long synced = links.Select(link => (long?)link["snapshot"]?["synced_at"] ?? 0).Max();
         if (synced > 0) summary += " · " + L("pull_requests.summary_synced").Replace("%{ago}", ThreadAge(synced));
-        var footer = Row(Text(summary).FontSize(12).Color(Design.Muted).MaxLines(1).Grow())
-            .Height(39).Padding(8, 0).Gap(6).AlignItems(Align.Center);
+        Node? monitoring = null;
         if (!ViewOnly && links.Any(link => link["watch"] != null))
         {
             bool paused = ToolBool(SessionMeta, "pull_request_watches_paused");
-            footer.Add(Design.IconButton(paused ? "play" : "pause", L(paused ? "pull_requests.resume_monitoring" : "pull_requests.pause_monitoring"),
-                () => Command("set_pull_request_watches_paused", new() { ["session_id"] = SessionId, ["paused"] = !paused })));
+            string glyph = paused ? "play" : "pause";
+            string label = L(paused ? "pull_requests.resume_monitoring" : "pull_requests.pause_monitoring");
+            void Toggle() => Command("set_pull_request_watches_paused", new() { ["session_id"] = SessionId, ["paused"] = !paused });
+            monitoring = compact
+                ? Row(Design.Icon(glyph, 14), Text(label).FontSize(14)).Gap(6).Height(28).AlignItems(Align.Center)
+                    .Justify(Justify.Center).Border(1, Design.Border).CornerRadius(8).Clickable(Toggle).AccessibleName(label)
+                : Design.IconButton(glyph, label, Toggle);
         }
+        if (compact)
+        {
+            var content = Column(list, Text(summary).FontSize(14).LineHeight(20).Color(Design.Muted).MaxLines(1), Inspector())
+                .Gap(12).AlignItems(Align.Stretch);
+            if (monitoring != null) content.Add(monitoring);
+            if (linkButton != null) content.Add(linkButton.Height(24).Justify(Justify.Center));
+            return content;
+        }
+        var footer = Row(Text(summary).FontSize(12).Color(Design.Muted).MaxLines(1).Grow())
+            .Height(39).Padding(8, 0).Gap(6).AlignItems(Align.Center);
+        if (monitoring != null) footer.Add(monitoring);
         if (!ViewOnly) footer.Add(Row(Design.Icon("plus", 13), Text(L("pull_requests.link_short")).FontSize(14))
             .AlignItems(Align.Center).Gap(2).Padding(5, 0).CornerRadius(8).Border(1, Design.Border).Clickable(() => _ = PromptPullRequest()));
         return Column(ScrollView(list).Grow(), Inspector(), Spacer().Height(1).Background(Design.Border), footer).AlignItems(Align.Stretch).Grow();

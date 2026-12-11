@@ -140,6 +140,8 @@ public sealed class ToolDockTests
                         app.Click(shortcut);
                         app.RunUntil(() => Visible(shortcut + "-sheet"));
                         Assert.AreEqual("chat", workspace.Page);
+                        if (shortcut == "activity-pull-requests")
+                            Assert.IsTrue(app.FindByLabel("Link pull request…").BoundsInWindow.Width > 340);
                         app.Press(Key.Escape);
                         app.RunUntil(() => !Visible(shortcut + "-sheet") && Visible(shortcut));
                     }
