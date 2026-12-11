@@ -229,6 +229,7 @@ public sealed partial class Workspace
                 Dynamic(Toolbar).AlignSelf(Align.Stretch, Align.Start),
                 bottom).Background(Design.Scrim).Font(Design.Sans).Foreground(Design.Ink)
                 .Focusable().FocusScope(contain: true).Role(SemanticRole.Dialog).AccessibleName(title).TestId("image-viewer")
+                .OnPointerReleased(e => stage.EndPointer(e.Event.PointerId))
                 .OnKeyDown(e =>
                 {
                     if (e.Key == Key.Escape) Close();

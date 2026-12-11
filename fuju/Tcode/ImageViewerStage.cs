@@ -23,7 +23,7 @@ internal sealed class ImageViewerStage : Layout, IAnimator
     private Size viewport;
     private Size? original;
     private bool loading, moved, pinch;
-    private Point offset, start, dragOffset;
+    private Point offset, start, panLimit;
     private float fit = 1, zoom = 1, fromZoom = 1, progress = 1;
     private Point fromOffset;
     private TimeSpan transitionStart;
@@ -94,8 +94,8 @@ internal sealed class ImageViewerStage : Layout, IAnimator
             fit = loading && original == null ? ratio : Math.Min(1, ratio);
             zoom = Math.Clamp(zoom, 1, MaxZoom);
             var shown = new Size(natural.Width * fit * zoom, natural.Height * fit * zoom);
-            float x = Math.Max(0, (shown.Width - viewport.Width) / 2), y = Math.Max(0, (shown.Height - viewport.Height) / 2);
-            offset = new(Math.Clamp(offset.X, -x, x), Math.Clamp(offset.Y, -y, y));
+            panLimit = new(Math.Max(0, (shown.Width - viewport.Width) / 2), Math.Max(0, (shown.Height - viewport.Height) / 2));
+            offset = Clamped(offset);
             float drawnZoom = Interpolate(fromZoom, zoom);
             var drawn = new Size(natural.Width * fit * drawnZoom, natural.Height * fit * drawnZoom);
             bounds = new((viewport.Width - drawn.Width) / 2 + Interpolate(fromOffset.X, offset.X),
@@ -105,6 +105,7 @@ internal sealed class ImageViewerStage : Layout, IAnimator
         else
         {
             fit = 1;
+            panLimit = default;
             // A header-only image has no rendition yet. A nonzero box lets Fuju request its
             // first decode; the loaded image then receives its exact fitted size.
             bounds = new(viewport.Width / 2, viewport.Height / 2, 1, 1);
@@ -173,6 +174,17 @@ internal sealed class ImageViewerStage : Layout, IAnimator
         InvalidateLayout();
     }
 
+    private Point Clamped(Point point) => new(Math.Clamp(point.X, -panLimit.X, panLimit.X),
+        Math.Clamp(point.Y, -panLimit.Y, panLimit.Y));
+
+    private void PanBy(float dx, float dy)
+    {
+        WindowHost?.Clock.Remove(this);
+        progress = 1;
+        offset = Clamped(new(offset.X + dx, offset.Y + dy));
+        InvalidateLayout();
+    }
+
     private static float Distance(Point a, Point b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 
     private static bool CrossedSlop(Point start, Point current) =>
@@ -181,7 +193,7 @@ internal sealed class ImageViewerStage : Layout, IAnimator
     private void Pressed(PointerEventArgs e)
     {
         if (e.Button != PointerButton.Primary && e.PointerType != PointerType.Touch) return;
-        if (fingers.Count == 0 || fingers.ContainsKey(e.Event.PointerId)) { start = e.Position; dragOffset = offset; moved = false; pinch = false; }
+        if (fingers.Count == 0 || fingers.ContainsKey(e.Event.PointerId)) { start = e.Position; moved = false; pinch = false; }
         fingers[e.Event.PointerId] = e.Position;
         if (fingers.Count > 1) pinch = true;
         e.Handled = true;
@@ -201,11 +213,13 @@ internal sealed class ImageViewerStage : Layout, IAnimator
         else if (!pinch && (moved || CrossedSlop(start, e.Position)))
         {
             moved = true;
-            offset = new(dragOffset.X + e.Position.X - start.X, dragOffset.Y + e.Position.Y - start.Y);
-            InvalidateLayout();
+            PanBy(e.Position.X - previous.X, e.Position.Y - previous.Y);
         }
         e.Handled = true;
     }
+
+    // Releases over chrome bubble to the enclosing dialog instead of the image stage.
+    internal void EndPointer(uint id) => fingers.Remove(id);
 
     private void Released(PointerEventArgs e)
     {
@@ -221,8 +235,7 @@ internal sealed class ImageViewerStage : Layout, IAnimator
         bool modified = (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
         if (e.IsPrecise && !modified)
         {
-            offset = new(offset.X - e.DeltaX, offset.Y - e.DeltaY);
-            InvalidateLayout();
+            PanBy(-e.DeltaX, -e.DeltaY);
         }
         else
         {

@@ -68,6 +68,25 @@ public sealed class ImageViewerTests
                 app.Window.Move(new Point(260, 422));
                 app.Window.Up(new Point(260, 422));
                 app.RunUntil(() => stage.Picture.BoundsInWindow.X > enlarged.X + 64);
+                app.Window.Down(new Point(170, 422));
+                app.Window.Move(new Point(175, 422));
+                app.Window.Move(new Point(175, 25));
+                app.Window.Up(new Point(175, 25));
+                app.RunUntilIdle();
+                float afterRelease = stage.Picture.BoundsInWindow.X;
+                app.Window.Move(new Point(240, 422));
+                app.RunUntilIdle();
+                Assert.AreEqual(afterRelease, stage.Picture.BoundsInWindow.X,
+                    "Releasing a drag over the toolbar must end the pan.");
+                app.Window.Down(new Point(55, 422));
+                app.Window.Move(new Point(385, 422));
+                app.RunUntilIdle();
+                float edge = stage.Picture.BoundsInWindow.X;
+                app.Window.Move(new Point(375, 422));
+                app.RunUntilIdle();
+                Assert.AreEqual(edge - 10, stage.Picture.BoundsInWindow.X, .01,
+                    "Reversing a drag at the edge must move immediately.");
+                app.Window.Up(new Point(375, 422));
                 app.Press('0');
                 app.RunAnimations();
                 app.RunUntil(() => stage.Percent.Value == 50);
