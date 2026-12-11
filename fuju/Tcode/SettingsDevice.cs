@@ -122,30 +122,50 @@ public sealed partial class Workspace
             : new JsonArray("threads", "thread"), "navigation", "history");
     }
 
-    private Node DeviceChoice(string label, string path, string[] options, string[] labels) => Column(
-        Text(L(label)), ComboBox(() => { _ = SettingsRevision; return DevicePreferences.Read(path)?.ToString() ?? options[0]; },
+    private Node DeviceChoice(string label, string path, string[] options, string[] labels) => SettingRow(label,
+        ComboBox(() => { _ = SettingsRevision; return DevicePreferences.Read(path)?.ToString() ?? options[0]; },
             value => DevicePreferences.Save(value, path), () => options, key => key,
-            key => Array.IndexOf(options, key) is int i && i >= 0 ? L(labels[i]) : key).AccessibleName(L(label))).Gap(4);
+            key => Array.IndexOf(options, key) is int i && i >= 0 ? L(labels[i]) : key).AccessibleName(L(label)).Width(182).Height(32));
+
+    private Node DeviceField(string key, string current, string placeholder, Action<string> apply, float width)
+    {
+        var field = TextField(current).Placeholder(placeholder).AccessibleName(L(key)).Height(32).Width(width);
+        string saved = current;
+        void Commit()
+        {
+            if (field.Text == saved) return;
+            saved = field.Text;
+            apply(saved);
+        }
+        field.OnFocusChanged(focused => { if (!focused) Commit(); });
+        field.OnKeyDown(e => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } });
+        return SettingRow(key, field);
+    }
 
     private Node DeviceSettings() => Column(
-        DeviceChoice("settings.language.title", "language", ["system", "en", "zh-CN", "ja"],
-            ["settings.language.system", "settings.language.english", "settings.language.chinese", "settings.language.japanese"]),
-        DeviceChoice("settings.theme.title", "appearance", ["system", "light", "dark"],
-            ["settings.theme.system", "settings.theme.light", "settings.theme.dark"]),
-        DeviceChoice("settings.threads", "sidebar_layout", ["flat", "grouped"], ["sidebar.layout_flat", "sidebar.layout_grouped"]),
-        Button(L("settings.device_name.title"), async ct => await EditValue(L("settings.device_name.title"),
-            (string?)DevicePreferences.Read("device_name") ?? "", v => DevicePreferences.Save(OptionalValue(v), "device_name"))),
-        Button(L("settings.remote_attachment_limit.title"), async ct => await EditValue(L("settings.remote_attachment_limit.title"),
-            DevicePreferences.RemoteAttachmentLimit.ToString(), v =>
+        SettingGroup("settings.appearance_section",
+            DeviceChoice("settings.language.title", "language", ["system", "en", "zh-CN", "ja"],
+                ["settings.language.system", "settings.language.english", "settings.language.chinese", "settings.language.japanese"]),
+            DeviceChoice("settings.theme.title", "appearance", ["system", "light", "dark"],
+                ["settings.theme.system", "settings.theme.light", "settings.theme.dark"])),
+        SettingGroup("settings.device_section",
+            DeviceField("settings.device_name.title", (string?)DevicePreferences.Read("device_name") ?? (OperatingSystem.IsBrowser() ? L("settings.device_name.placeholder") : Environment.MachineName),
+                L("settings.device_name.placeholder"), v => DevicePreferences.Save(OptionalValue(v), "device_name"), 240),
+            SettingRow("settings.remote_attachment_limit.title", NumberBox(() =>
             {
-                if (v.Trim().Length == 0) DevicePreferences.Save(null, "remote_attachment_limit_mib");
-                else if (int.TryParse(v, out var size) && size > 0) DevicePreferences.Save(size, "remote_attachment_limit_mib");
-                else Error = L("settings.remote_attachment_limit.description");
-            })),
-        ToggleSwitch(L("settings.system_notifications.title"), () =>
-        {
-            _ = SettingsRevision;
-            return (bool?)DevicePreferences.Read("system_notifications") == true;
-        }, v => DevicePreferences.Save(v, "system_notifications")).Visible(() => SystemNotification.IsSupported)
-    ).Gap(12);
+                _ = SettingsRevision;
+                return DevicePreferences.RemoteAttachmentLimit;
+            }, n =>
+            {
+                if (double.IsNaN(n)) DevicePreferences.Save(null, "remote_attachment_limit_mib");
+                else DevicePreferences.Save((int)n, "remote_attachment_limit_mib");
+            }, minimum: 1, maximum: int.MaxValue, numberFormat: "0").Width(96).Height(32)
+                .AccessibleName(L("settings.remote_attachment_limit.title"))),
+            Show(() => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() && !OperatingSystem.IsBrowser(), () => SettingRow("settings.system_notifications.title",
+                SettingToggle("settings.system_notifications.title", () =>
+                {
+                    _ = SettingsRevision;
+                    return (bool?)DevicePreferences.Read("system_notifications") == true;
+                }, v => DevicePreferences.Save(v, "system_notifications"))))))
+        .AlignItems(Align.Stretch).Gap(24);
 }

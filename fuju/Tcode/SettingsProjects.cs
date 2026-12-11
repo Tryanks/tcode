@@ -9,6 +9,7 @@ public sealed partial class Workspace
 {
     [State] private partial JsonNode? ArchivePage { get; set; }
     [State] private partial int ArchiveOffset { get; set; }
+    [State] private partial string? ArchiveFailure { get; set; }
     private int archiveRequest;
     private JsonNode? projectMoves;
 
@@ -116,20 +117,29 @@ public sealed partial class Workspace
         string root = project["root"]!.ToString();
         return Column(Text(name).FontSize(18), Text(root).Wrap(),
             Button(L("project_icon.title"), async ct => await ChooseProjectIcon(id, root)),
-            Row(Button(L("sidebar.change_project_root"), async ct =>
-            {
-                var path = TextField(root).Header(L("sidebar.select_project"));
-                var move = new Signal<bool>(false);
-                if (await Form(L("sidebar.change_project_root_title").Replace("%{project}", name),
-                    Column(path, ToggleSwitch(L("sidebar.change_project_root_move"), () => move.Value, v => move.Value = v))
-                    .Gap(8), "sidebar.change_project_root_action") && OptionalValue(path.Text) is { } newRoot)
-                    Command("set_project_root", new() { ["project_id"] = id, ["root"] = newRoot, ["move_files"] = move.Value });
-            }), Button(L("sidebar.remove_project"), async ct =>
-                await ConfirmSetting(L("sidebar.remove_project_title").Replace("%{project}", name), root,
-                    "sidebar.remove_project_action", () => Command("delete_project", new() { ["project_id"] = id })))
-            ).Gap(8),
+            Row(Button(L("sidebar.change_project_root"), async ct => await ChangeProjectRoot(project)),
+                Button(L("sidebar.remove_project"), async ct => await RemoveProject(project))).Gap(8),
             Show(() => Entries(Hosting?["group"]?["machines"]).Any(m => (bool?)m["this_machine"] != true), () =>
                 Button(L("machines.move.menu_item"), async ct => await MoveProjectToMachine(id, name)))).Gap(4);
+    }
+
+    private async Task ChangeProjectRoot(JsonNode project)
+    {
+        var path = TextField((string)project["root"]!).Header(L("sidebar.select_project"));
+        var move = new Signal<bool>(false);
+        if (await Form(L("sidebar.change_project_root_title").Replace("%{project}", (string)project["name"]!),
+            Column(path, ToggleSwitch(L("sidebar.change_project_root_move"), () => move.Value, v => move.Value = v))
+            .Gap(8), "sidebar.change_project_root_action") && OptionalValue(path.Text) is { } newRoot)
+            Command("set_project_root", new() { ["project_id"] = (string)project["id"]!, ["root"] = newRoot, ["move_files"] = move.Value });
+    }
+
+    private Task RemoveProject(JsonNode project)
+    {
+        string id = (string)project["id"]!;
+        var count = Common.Sessions.Values.Count(row => (string?)row["project_id"] == id);
+        return ConfirmSetting(L("sidebar.remove_project_title").Replace("%{project}", (string)project["name"]!),
+            L("sidebar.remove_project_description").Replace("%{count}", count.ToString()),
+            "sidebar.remove_project_action", () => Command("delete_project", new() { ["project_id"] = id }));
     }
 
     private async Task ChooseProjectIcon(string project, string root)
@@ -206,20 +216,30 @@ public sealed partial class Workspace
                 ["root"] = newRoot, ["include_ignored"] = include.Value });
     }
 
-    private async Task LoadArchive()
+    private async Task<JsonNode?> LoadArchive()
     {
         int request = ++archiveRequest;
-        JsonNode? response = await Query("archived_sessions");
-        if (request == archiveRequest && (string?)response?["type"] == "archived_sessions")
-            ArchivePage = response["content"];
+        ArchiveFailure = null;
+        // The navigation row may unmount as soon as selection changes. The replica belongs to the workspace.
+        JsonNode? response = await Query("archived_sessions").ConfigureAwait(false);
+        var archive = (string?)response?["type"] == "archived_sessions" ? response["content"] : null;
+        if (Unmounted.IsCancellationRequested) return null;
+        window.Post(() =>
+        {
+            if (request != archiveRequest || Unmounted.IsCancellationRequested) return;
+            if (archive != null) ArchivePage = archive;
+            else if (Page == "settings" && SettingsSection == "settings.archived")
+                ArchiveFailure = L("settings.archived_failed").Replace("%{error}", Error.Length > 0 ? Error : L("remote.state.reconnecting"));
+        });
+        return archive;
     }
 
     private async Task DeleteArchived()
     {
         int access = threadAccessRevision;
-        await LoadArchive();
-        if (ViewOnly || access != threadAccessRevision || ArchivePage == null) return;
-        var archived = Entries(ArchivePage["sessions"]).ToArray();
+        var archive = await LoadArchive();
+        if (ViewOnly || access != threadAccessRevision || archive == null) return;
+        var archived = Entries(archive["sessions"]).ToArray();
         var ids = archived.Select(m => m["id"]!.ToString()).ToHashSet();
         if (ids.Count == 0) return;
         var rows = Common.Sessions.Values.Concat(archived).ToArray();
@@ -252,8 +272,11 @@ public sealed partial class Workspace
     {
         var items = Entries(ArchivePage?["sessions"])
             .OrderByDescending(s => (long?)s["archived_at"]).ThenBy(s => (string?)s["id"], StringComparer.Ordinal).ToArray();
-        var nodes = new List<Node> { Button(L("control.settings.activity_refresh"), async ct => await LoadArchive()) };
-        if (items.Length == 0) nodes.Add(Text(L(ArchivePage == null ? "settings.archived_loading" : "settings.archived_empty")));
+        var nodes = new List<Node>();
+        if (items.Length == 0) return Column(SettingsCaption(L("settings.archived_section")),
+            Column(Design.Icon("inbox", 32), Text(ArchiveFailure ?? L(ArchivePage == null ? "settings.archived_loading" : "settings.archived_empty"))
+                .FontSize(14).Color(Design.Muted)).AlignItems(Align.Center).Justify(Justify.Center).Height(140))
+            .AlignItems(Align.Stretch);
         else
         {
             int start = Math.Min(ArchiveOffset, (items.Length - 1) / ThreadsPerPage * ThreadsPerPage);
@@ -273,6 +296,6 @@ public sealed partial class Workspace
                 }), Button(L("settings.delete_permanently"), async ct => await DeleteThread(meta))).Gap(8));
             }
         }
-        return Column(nodes.ToArray()).Gap(8);
+        return SettingGroup("settings.archived_section", Column(nodes.ToArray()).AlignItems(Align.Stretch).Gap(8).Padding(12));
     });
 }

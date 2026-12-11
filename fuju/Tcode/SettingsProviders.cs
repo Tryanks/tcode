@@ -31,14 +31,21 @@ public sealed partial class Workspace
         node is JsonObject obj ? obj : [];
 
     private Node ProviderSettings() => Column(
-        Row(Button(L("providers.refresh"), () => Command("refresh_provider_status")),
-            Button(L("settings.updates_section"), () => Command("check_provider_versions"))).Gap(6),
+        Row(SettingsCaption(L("settings.providers_section")).Grow(),
+            DataSettings(() => (long?)Providers?["providers_checked_at"] is {} seconds
+                ? [Text(L("providers.checked").Replace("%{when}", TimeLabel(seconds))).FontSize(12).Color(Design.Muted)] : []),
+            Row(Design.Icon("plus", 13), Text(L("providers.acp.add_agent")).FontSize(13)).AlignItems(Align.Center)
+                .Gap(4).Height(24).Padding(7, 0).Border(1, Design.Border).CornerRadius(9)
+                .Clickable(async () => await OpenMarketplace()).AccessibleName(L("providers.acp.add_agent")),
+            Design.IconButton("rotate-ccw", L("providers.refresh"), () =>
+                { Command("refresh_provider_status"); Command("check_provider_versions"); }, 14, 26))
+            .AlignItems(Align.Center).Gap(8),
         DataSettings(() => Providers?["update_run"] is { } run ? new Node[]
         {
             Text($"{run["current"]}   {run["completed"]} / {run["total"]}"),
             Button(L("settings.cancel"), () => Command("cancel_provider_update"))
         } : []),
-        DataSettings(() =>
+        SettingsCard(DataSettings(() =>
         {
             var rows = new List<Node>();
             foreach (var harness in Entries(Providers?["harnesses"]))
@@ -48,8 +55,6 @@ public sealed partial class Workspace
                 string key = ProviderKey(kind);
                 string id = BuiltinProfile(kind);
                 rows.Add(ProfileCard(kind, id, Settings?["providers"]?[key], harness, builtin: true));
-                foreach (var profile in Fields(Settings?["profiles"]).Where(p => p.Value?["kind"]?.ToString() == kind))
-                    rows.Add(ProfileCard(kind, profile.Key, profile.Value, harness, builtin: false));
             }
             foreach (var acp in Fields(Settings?["acp_agents"]))
             {
@@ -63,32 +68,58 @@ public sealed partial class Workspace
                         name, "providers.acp.remove", () => Command("remove_acp_agent", new() { ["id"] = id })))).Gap(8));
             }
             return rows;
-        }),
-        Button(L("providers.acp.add_agent"), () =>
-        {
-            ShowRegistry = !ShowRegistry;
-            if (ShowRegistry) Command("refresh_acp_registry");
-        }),
-        Show(() => ShowRegistry, () => Column(
-            TextField(() => RegistrySearch, v => RegistrySearch = v).Placeholder(L("providers.acp.search")).AccessibleName(L("providers.acp.search")).AlignSelf(Align.Stretch),
-            Button(L("providers.acp.custom"), async ct =>
+        })),
+        SettingGroup("settings.updates_section", SettingSwitch("settings.provider_updates.title",
+            "provider_update_checks_disabled", "provider_update_checks_disabled", inverse: true)).Padding(0, 24, 0, 0)
+    ).AlignItems(Align.Stretch).Gap(0);
+
+    private async Task OpenMarketplace()
+    {
+        if (ShowRegistry) return;
+        ShowRegistry = true;
+        RegistrySearch = "";
+        Command("refresh_acp_registry");
+        await SettingsDialog(L("providers.acp.add_agent"), done =>
             {
-                var name = TextField().Header(L("providers.harness.unnamed"));
-                var command = TextField().Header(L("providers.harness.binary"));
-                var args = TextArea().Header(L("providers.launch_args"));
-                if (await Form(L("providers.acp.custom"), Column(name, command, args).Gap(8), "providers.acp.add")
-                    && OptionalValue(name.Text) is { } title && OptionalValue(command.Text) is { } binary)
-                    Command("add_custom_acp_agent", new() { ["name"] = title, ["command"] = binary,
-                        ["args"] = Lines(args.Text) });
-            }),
-            DataSettings(() =>
-            {
-                return Entries(Providers?["acp_marketplace_items"]).Where(item =>
-                    new[] { "name", "id", "description" }.Any(field => item[field]?.ToString()
-                        .Contains(RegistrySearch, StringComparison.CurrentCultureIgnoreCase) == true))
-                    .Select(item => AcpMarketplaceRow(item, L, (type, id) => Command(type, new() { ["id"] = id })));
-            })).Gap(8))
-    ).Gap(10);
+                var custom = new Signal<bool>(false);
+                Node Home() => Column(
+                    TextField(() => RegistrySearch, v => RegistrySearch = v).Placeholder(L("providers.acp.search"))
+                        .AccessibleName(L("providers.acp.search")).AlignSelf(Align.Stretch).Height(32),
+                    ScrollView(DataSettings(() =>
+                    {
+                        var items = Entries(Providers?["acp_marketplace_items"]).Where(item =>
+                            new[] { "name", "id", "description" }.Any(field => item[field]?.ToString()
+                                .Contains(RegistrySearch.Trim(), StringComparison.CurrentCultureIgnoreCase) == true)).ToList();
+                        if (items.Count == 0)
+                        {
+                            string key = RegistrySearch.Length > 0 ? "providers.acp.no_matches" :
+                                (bool?)Providers?["acp_registry_loaded"] == true ? "providers.acp.empty" : "providers.acp.loading";
+                            return [Text(L(key)).FontSize(12).Color(Design.Muted).Padding(12)];
+                        }
+                        return items.Select(item => AcpMarketplaceRow(item, L, (type, id) => Command(type, new() { ["id"] = id })));
+                    })).AlignSelf(Align.Stretch).Background(Design.Secondary).CornerRadius(10).Clip().Height(Math.Max(54, Math.Min(456, window.Size.Height - 118) - 92)),
+                    Row(Design.Icon("plus", 14), Text(L("providers.acp.custom")).FontSize(14)).Gap(8).Height(36)
+                        .AlignItems(Align.Center).AccessibleName(L("providers.acp.custom")).Clickable(() => custom.Value = true))
+                    .AlignItems(Align.Stretch).Gap(12);
+                Node Custom()
+                {
+                    var name = TextField().Placeholder(L("providers.acp.name_placeholder"));
+                    var binary = TextField().Placeholder("node");
+                    var args = TextArea().Placeholder("/path/to/agent.js --acp");
+                    return Column(SubtleButton(L("settings.back"), () => custom.Value = false).AlignSelf(Align.Start),
+                        Text(L("providers.acp.custom")).FontSize(16).FontWeight(500), Text(L("providers.acp.custom_help")).Wrap().Color(Design.Muted),
+                        name, binary, args,
+                        Row(SubtleButton(L("settings.cancel"), () => done(false)), AccentButton(L("providers.acp.add"), () =>
+                        {
+                            if (OptionalValue(name.Text) is not { } title || OptionalValue(binary.Text) is not { } command) return;
+                            Command("add_custom_acp_agent", new() { ["name"] = title, ["command"] = command, ["args"] = Lines(args.Text) });
+                            done(true);
+                        })).Justify(Justify.End).Gap(6)).AlignItems(Align.Stretch).Gap(10);
+                }
+                return Column(Dynamic(() => custom.Value ? Custom() : Home()).Grow()).AlignItems(Align.Stretch).Height(Math.Min(456, Math.Max(120, window.Size.Height - 118)));
+            }, wide: true);
+        ShowRegistry = false;
+    }
 
     internal static Node AcpMarketplaceRow(JsonNode item, Func<string, string> label, Action<string, string> send)
     {
@@ -96,10 +127,18 @@ public sealed partial class Workspace
         bool installing = (bool?)item["installing"] == true;
         bool installed = (bool?)item["installed"] == true;
         string action = label(installing ? "providers.acp.cancel_install" : installed ? "providers.acp.installed" : "providers.acp.install");
-        return Row(Column(Text((string?)item["name"] ?? id).FontWeight(600),
-                Text((string?)item["description"] ?? "").Wrap()).Gap(3).Grow(),
-            Text((string?)item["version"] ?? ""), Button(action, () => send(installing ? "cancel_acp_install" : "install_acp_agent", id))
-                .Enabled(installing || (!installed && (bool?)item["supported"] == true))).AlignItems(Align.Center).Gap(8);
+        string version = (string?)item["version"] ?? "";
+        Node status = installing || (!installed && (bool?)item["supported"] == true)
+            ? Button(action, () => send(installing ? "cancel_acp_install" : "install_acp_agent", id))
+                .FontSize(12).MinHeight(22).Height(24).CornerRadius(10)
+            : Text(label(installed ? "providers.acp.installed" : "providers.acp.unsupported")).Color(Design.Muted).FontSize(12);
+        var heading = Wrap(Text((string?)item["name"] ?? id).FontSize(16).FontWeight(500).Color(Design.Ink)).Gap(8);
+        if (version.Length > 0) heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
+        return Row(Design.Icon("box", 16),
+            Column(heading, Text((string?)item["description"] ?? "").Color(Design.Muted).FontSize(12).Wrap())
+                .AlignItems(Align.Stretch).Gap(2).Grow(), status)
+            .AlignItems(Align.Start).Gap(12).Padding(12, 10, 12, 10).MinHeight(44)
+            .Hover(style => style.Background(Design.Hover));
     }
 
     private static JsonArray Lines(string text) => new(text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -111,16 +150,99 @@ public sealed partial class Workspace
             ["profile_id"] = id, ["patch"] = new JsonObject { ["kind"] = kind, ["value"] = value }
         });
 
-    private Node ProfileCard(string kind, string id, JsonNode? profile, JsonNode harness, bool builtin)
+    private Node ProfileCard(string kind, string id, JsonNode? profile, JsonNode harness, bool builtin, bool overview = true)
     {
         string name = profile?["display_name"]?.ToString() ?? (builtin ? ProviderTitle(kind) : id);
         JsonNode? snapshot = Providers?["provider_snapshots"]?[id];
-        var row = Row(ToggleSwitch(name, () => profile?["enabled"]?.GetValue<bool>() ?? true, enabled =>
-            ProfilePatch(id, builtin ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = enabled })).Grow(),
-            Button(L("settings.auto_settle.edit"), () => SelectedProfile = SelectedProfile == id ? null : id)).Gap(8);
-        return Column(row, Show(() => SelectedProfile == id, () =>
+        var heading = Row(Text(name).FontSize(16).FontWeight(500).Color(Design.Ink)).Gap(6).AlignItems(Align.Center);
+        if (!overview && builtin) heading.Add(Text(L("providers.harness.default")).FontSize(11).Color(Design.Muted).Padding(4, 2).Background(Design.Secondary).CornerRadius(4));
+        if (overview && (string?)snapshot?["version"] is { Length: > 0 } version) heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
+        var title = Column(heading).AlignItems(Align.Stretch);
+        if ((string?)snapshot?["auth"]?["label"] is { Length: > 0 } who)
+            title.Add(Text(who).FontSize(12).Color(Design.Muted));
+        bool ready = (bool?)snapshot?["checking"] != true && snapshot?["status"] != null;
+        string? badge = !ready ? null : (bool?)snapshot?["installed"] != true ? "providers.harness.not_installed" :
+            (string?)snapshot?["diagnostic"] switch
+            {
+                "FailedCli" or "failed_cli" => "providers.harness.failed",
+                "Unauthenticated" or "unauthenticated" => "providers.harness.signed_out",
+                "MissingApiKey" or "missing_api_key" or "IndeterminateAuth" or "indeterminate_auth" or
+                    "SharedCredentials" or "shared_credentials" => "providers.status.needs_attention",
+                _ when snapshot?["supported_from"] != null => "providers.harness.outdated",
+                _ => null
+            };
+        var open = Row(Design.Icon(HarnessMark(kind), 16), title.Grow()).AlignItems(Align.Center).Gap(8).Grow();
+        if (badge != null)
         {
+            var tone = badge is "providers.harness.not_installed" or "providers.harness.failed" ? Design.Negative : Design.Warning;
+            open.Add(Text(L(badge)).FontSize(12).Color(tone).Padding(6, 2).CornerRadius(6)
+                .Background(() => window.Theme.Get(tone).WithAlpha(.12f)));
+        }
+        Action close = () => SettingsNested = null;
+        open.Clickable(() => OpenProfile()).AccessibleName(L("providers.configure").Replace("%{name}", name));
+        var toggle = SettingToggle(name, () => profile?["enabled"]?.GetValue<bool>() ?? true, enabled =>
+            ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = enabled }));
+        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 8, 12, 8);
+        void OpenProfile()
+        {
+            SelectedProfile = id;
+            if (Design.Compact)
+            {
+                SettingsNestedTitle = name;
+                SettingsNested = FreshDetails;
+            }
+            else _ = OpenDialog();
+        }
+        async Task OpenDialog()
+        {
+            string title = overview && (string?)snapshot?["version"] is { Length: > 0 } version ? name + "  v" + version.TrimStart('v') : name;
+            await SettingsDialog(title, done =>
+            {
+                close = () => done(false);
+                return ScrollView(FreshDetails()).MaxHeight(Math.Max(120, window.Size.Height * .88f - 64));
+            }, wide: true);
+            SelectedProfile = null;
+        }
+        Node FreshDetails() => DataSettings(() =>
+        {
+            profile = builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
+            snapshot = Providers?["provider_snapshots"]?[id];
+            return [Details()];
+        });
+        Node Details()
+        {
+            if ((bool?)snapshot?["installed"] == false && (bool?)snapshot?["checking"] != true &&
+                snapshot?["status"] != null && builtin && (string?)harness["binary_name"] is {} binary)
+            {
+                var path = TextField((string?)profile?["binary_path"] ?? "").Placeholder(L("providers.harness.binary_path"));
+                var missing = Column(Text(L("providers.harness.not_found").Replace("%{binary}", binary)).Wrap().FontSize(14))
+                    .AlignItems(Align.Stretch).Gap(12);
+                if ((string?)harness["install_command"] is {} install)
+                {
+                    missing.Add(SettingsCaption(L("providers.harness.install")));
+                    missing.Add(Row(Text(install).Font(Design.Mono).FontSize(13).Wrap().Grow(),
+                        Design.IconButton("copy", L("chat.copy"), () =>
+                        { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(install); })).Gap(8).Padding(8)
+                        .Background(Design.Secondary).CornerRadius(8));
+                    missing.Add(SettingFootnote(L("providers.harness.install_help")));
+                }
+                missing.Add(SettingsCard(Column(Text(L("providers.harness.elsewhere")).FontSize(14),
+                    Row(path.Grow(), Button(L("providers.harness.recheck"), () =>
+                    {
+                        if (path.Text != ((string?)profile?["binary_path"] ?? "")) ProfilePatch(id, "set_binary_path", OptionalValue(path.Text));
+                        Command("refresh_provider_status");
+                    })).Gap(8)).AlignItems(Align.Stretch).Gap(6).Padding(12)));
+                return missing;
+            }
+            if (builtin && overview && (bool?)harness["account_login"] == true && snapshot != null)
+                return HarnessOverview(kind, id, profile, harness, snapshot, close);
             var details = new List<Node>();
+            if (builtin && overview)
+            {
+                var accounts = Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind)
+                    .Select(p => ProfileCard(kind, p.Key, p.Value, harness, false)).ToArray();
+                if (accounts.Length > 0) details.Add(SettingGroup("providers.harness.accounts", accounts));
+            }
             if (builtin && Providers?["provider_versions"]?[kind] is { } versionState)
             {
                 if ((bool?)versionState["update_available"] == true && (bool?)versionState["update_requires_terminal"] != true)
@@ -195,15 +317,30 @@ public sealed partial class Workspace
                 details.Add(Button(L("providers.harness.delete"), async ct => await ConfirmSetting(
                     L("providers.delete_confirm_title").Replace("%{name}", name), L("providers.harness.delete_account_body"),
                     "providers.harness.delete", () => Command("delete_profile", new() { ["profile_id"] = id }))));
-            return Column(details.ToArray()).Gap(6);
-        })).Gap(6);
+            return Column(details.ToArray()).AlignItems(Align.Stretch).Gap(8).Padding(8);
+        }
+        return row;
+
+    }
+
+    private static string HarnessMark(string kind) => kind switch
+    {
+        "claude_code" => "claude", "codex" => "openai", "open_code" => "opencode",
+        "cursor" or "grok" or "antigravity" or "pi" => kind, _ => "box"
+    };
+
+    private string TimeLabel(long seconds)
+    {
+        long elapsed = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds);
+        return elapsed < 60 ? L("time.just_now") : L(elapsed < 3600 ? "time.minutes_ago" : "time.hours_ago")
+            .Replace("%{count}", (elapsed < 3600 ? elapsed / 60 : elapsed / 3600).ToString());
     }
 
     private Node EnvironmentEditor(string id, string kind, bool builtin, bool shared)
     {
         string secretId = shared ? "harness:" + ProviderKey(kind) : id;
         string field = shared ? "shared_env" : "env";
-        string label = L(shared ? "providers.harness.all_accounts" : "providers.env.title");
+        string label = L("providers.env.title");
         JsonNode? Current() => builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
         async Task Edit(string? previous)
         {
@@ -233,7 +370,10 @@ public sealed partial class Workspace
             if (previous != null && (previous != key || !isSecret.Value) && (bool?)original?["sensitive"] == true)
                 await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = previous, ["value"] = null });
         }
-        var nodes = new List<Node> { Text(label), Button(L("providers.env.add"), async ct => await Edit(null)) };
+        var nodes = new List<Node> { Text(label).FontSize(14) };
+        if (shared) nodes.Add(Text(L("providers.harness.all_accounts")).Color(Design.Muted).FontSize(12));
+        if (!Entries(Current()?[field]).Any()) nodes.Add(Text(L("providers.env.empty")).Color(Design.Muted).FontSize(12));
+        nodes.Add(SubtleButton("+ " + L("providers.env.add"), async () => await Edit(null)).AlignSelf(Align.Start));
         foreach (var item in Entries(Current()?[field]))
         {
             string key = item["name"]!.ToString();
@@ -275,14 +415,67 @@ public sealed partial class Workspace
         Command(endpoint ? "create_third_party_profile" : "create_account_profile", payload);
     }
 
-    private Node UsageSettings() => Column(Button(L("usage.refresh"), () => Command("refresh_provider_usage")),
-        DataSettings(() => Fields(Providers?["provider_usage"]).Select(entry =>
+    private static bool SupportsUsage(string kind, JsonNode? endpoint, JsonNode? harnessSettings, JsonNode? profile)
+    {
+        if (endpoint == null) return false;
+        var keys = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+        foreach (var field in Entries(harnessSettings?["shared_env"]).Concat(Entries(profile?["env"])))
+            if ((string?)field["name"] is {} name) keys[name] = field;
+        string nativeUrl = kind switch { "claude_code" => "https://api.anthropic.com", "codex" => "https://api.openai.com/v1", _ => "" };
+        foreach (var (name, field) in keys)
         {
-            var info = entry.Value;
-            var rows = new List<Node> { Text(entry.Key + "  " + info?["plan"]).FontSize(18) };
-            if (info?["error"] is { } error) rows.Add(Text(error.ToString()).Wrap());
-            foreach (var window in Entries(info?["windows"]))
-                rows.Add(Text($"{window["scope"] ?? window["kind"]}   {window["used_percent"]}%"));
-            return Column(rows.ToArray()).Gap(4);
-        }))).Gap(10);
+            bool secret = (bool?)field["sensitive"] == true;
+            string text = ((string?)field["value"] ?? "").Trim();
+            if (!secret && text.Length == 0) continue;
+            if (name == (string?)endpoint["key_env"] || kind == "claude_code" && name == "ANTHROPIC_AUTH_TOKEN" || kind == "codex" && name == "CODEX_API_KEY") return false;
+            if (name == (string?)endpoint["base_url_env"] && (secret || !text.TrimEnd('/').Equals(nativeUrl, StringComparison.OrdinalIgnoreCase))) return false;
+            bool alternateBackend = kind == "claude_code" && name is ("CLAUDE_CODE_USE_BEDROCK" or "CLAUDE_CODE_USE_VERTEX" or "CLAUDE_CODE_USE_FOUNDRY") || kind == "antigravity" && name == "AGY_ADC_AUTH";
+            if (alternateBackend && text is not ("0" or "false")) return false;
+        }
+        return true;
+    }
+
+    private Node UsageSettings() => Column(
+        Row(SettingsCaption(L("usage.section")).Grow(), Design.IconButton("rotate-ccw", L("usage.refresh"),
+                () => Command("refresh_provider_usage"), 14)).AlignItems(Align.Center),
+        DataSettings(() =>
+        {
+            var cards = new List<Node>();
+            var profiles = new Dictionary<string, string>();
+            foreach (var harness in Entries(Providers?["harnesses"]))
+            {
+                string kind = (string)harness["provider"]!;
+                var builtin = Settings?["providers"]?[ProviderKey(kind)];
+                if ((bool?)builtin?["enabled"] == false) continue;
+                if (SupportsUsage(kind, harness["endpoint"], builtin, builtin)) profiles[BuiltinProfile(kind)] = kind;
+                foreach (var profile in Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind && (bool?)p.Value?["enabled"] != false))
+                    if (SupportsUsage(kind, harness["endpoint"], builtin, profile.Value)) profiles[profile.Key] = kind;
+            }
+            foreach (var (id, kind) in profiles)
+            {
+                var usage = Providers?["provider_usage"]?[id];
+                string name = (string?)Settings?["profiles"]?[id]?["display_name"] ?? ProviderTitle(kind);
+                var rows = Column(Row(Design.Icon(HarnessMark(kind)), Text(name).FontSize(16).FontWeight(500).Grow(),
+                        Text((string?)usage?["plan"] ?? "").FontSize(12).Color(Design.Muted)).AlignItems(Align.Center).Gap(8))
+                    .Padding(12).AlignItems(Align.Stretch).Gap(8);
+                if (usage?["error"] is {} error)
+                {
+                    rows.Add(Text(L("usage.unavailable")).FontSize(14));
+                    rows.Add(Text(error.ToString()).FontSize(12).Color(Design.Muted).Wrap());
+                }
+                else if (!Entries(usage?["windows"]).Any()) rows.Add(Text(L(Entries(Providers?["usage_checking"]).Any(p => p.ToString() == id)
+                    ? "usage.checking" : "usage.no_data")).FontSize(12).Color(Design.Muted));
+                foreach (var item in Entries(usage?["windows"]))
+                {
+                    double value = (double?)item["used_percent"] ?? 0;
+                    string category = item["kind"] is JsonObject other ? L("usage.window.minutes").Replace("%{count}", other["other"]?["minutes"]?.ToString() ?? "")
+                        : L("usage.window." + (string?)item["kind"]);
+                    if ((string?)item["scope"] is { Length: > 0 } scope) category = L("usage.window.scoped").Replace("%{window}", category).Replace("%{scope}", scope);
+                    rows.Add(Row(Text(category).FontSize(14).Grow(), Text($"{value:0}%").Font(Design.Mono).FontSize(12)));
+                    rows.Add(ProgressBar(() => value));
+                }
+                cards.Add(SettingsCard(rows));
+            }
+            return cards.Count == 0 ? [SettingsCard(SettingFootnote(L("usage.no_profiles")).Padding(12))] : cards;
+        })).AlignItems(Align.Stretch).Gap(12);
 }

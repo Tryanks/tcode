@@ -9,7 +9,7 @@ public sealed partial class Workspace
 {
     [State] private partial long ThreadBrowserRevision { get; set; }
     [State] private partial string SettledSearch { get; set; } = "";
-    [State] private partial int FamilyPage { get; set; }
+    [State] private partial bool RevealSettledAgents { get; set; }
     private readonly List<JsonNode> threadBrowserRows = [];
     private readonly Dictionary<string, JsonNode?> threadBrowserActivity = new();
     private JsonObject? settledCursor;
@@ -26,25 +26,65 @@ public sealed partial class Workspace
         settledCursor = null;
         familyId = null;
         canLoadSettled = false;
-        FamilyPage = 0;
+        RevealSettledAgents = false;
         ThreadBrowserRevision++;
     }
 
-    private Node SettledThreadsButton() => SubtleButton(L("sidebar.settled"), async ct =>
+    private readonly Dictionary<string, List<string>> sidebarSettledPages = new(StringComparer.Ordinal);
+
+    private static bool VisibleSettled(JsonNode row) => row["archived_at"] == null && row["parent_session_id"] == null &&
+        row["native_subagent"] == null && (string?)row["draft_text"] != "" &&
+        ((string?)row["settled_override"] == "settled" || row["settled_override"] == null && row["settled_at"] != null);
+
+    private IEnumerable<JsonNode> SidebarSettled(string? project)
+    {
+        if ((string?)Scope?["type"] != "full") return [];
+        IEnumerable<string> page = sidebarSettledPages.GetValueOrDefault(project ?? "") ?? [];
+        return Common.Sessions.Values.Concat(page.Append(SessionId).Distinct().Select(ThreadMeta).OfType<JsonNode>())
+            .DistinctBy(row => (string?)row["id"]).Where(row => VisibleSettled(row) && (project == null || (string?)row["project_id"] == project))
+            .OrderByDescending(row => (long?)(row["settled_at"] ?? row["updated_at"]) ?? 0).ThenBy(row => (string?)row["id"], StringComparer.Ordinal);
+    }
+
+    private int SidebarSettledCount(string? project)
+    {
+        if ((string?)Scope?["type"] != "full") return 0;
+        var counts = Common.SettledCounts;
+        var reported = project != null ? (int?)counts?[project] : counts?.Sum(pair => (int?)pair.Value ?? 0);
+        return Math.Max(reported ?? 0, SidebarSettled(project).Count());
+    }
+
+    private async Task FetchSidebarSettled(string? project)
+    {
+        var current = connection;
+        if (current == null || (string?)Scope?["type"] != "full") return;
+        int access = threadAccessRevision;
+        var response = await Query("settled_sessions", new() { ["scope"] = new JsonObject { ["project_id"] = project }, ["limit"] = ThreadsPerPage });
+        if (!Current(current) || access != threadAccessRevision || response?["content"] is not { } result) return;
+        var ids = new List<string>();
+        foreach (var row in Entries(result["sessions"]))
+        {
+            if ((string?)row["id"] is not { } id) continue;
+            ids.Add(id);
+            browsedThreads[id] = row;
+        }
+        sidebarSettledPages[project ?? ""] = ids;
+        IndexRevision++;
+    }
+
+    private async Task OpenSettledBrowser(string? project)
     {
         ResetThreadBrowser();
-        settledProject = OptionalValue(ProjectFilter);
+        settledProject = project;
         SettledSearch = "";
         Page = "settled";
         await LoadSettledRows(false);
-    });
+    }
 
-    private async Task OpenThreadFamily(string id)
+    private void OpenThreadFamily(string id)
     {
-        ResetThreadBrowser();
-        familyId = id;
-        Page = "family";
-        await LoadFamilyRows();
+        SelectSession(id);
+        var pane = paneOwner == null ? ActivePane.View ?? this : this;
+        if (!pane.IsToolOpen("agents")) pane.OpenTool("agents");
     }
 
     private void AcceptThreadPage(JsonNode page, bool append)
@@ -84,7 +124,7 @@ public sealed partial class Workspace
         if (familyId is not { } id) return;
         int request = ++threadBrowserRequest;
         var result = await Query("thread_family", SessionFields(id));
-        if (request == threadBrowserRequest && Page == "family" && result?["content"] is { } page)
+        if (request == threadBrowserRequest && familyId == id && IsToolOpen("agents") && result?["content"] is { } page)
             AcceptThreadPage(page, false);
     }
 
@@ -114,8 +154,9 @@ public sealed partial class Workspace
         string id = (string)meta["id"]!;
         var activity = Common.Activity?[id] ?? threadBrowserActivity.GetValueOrDefault(id);
         var status = ChildStatus(activity);
-        var actions = new List<Node> { Button((string?)meta["title"] ?? id, () => SelectSession(id))
-            .ContextMenu(ThreadManagementActions(id).ToArray()).Grow() };
+        string title = (string?)meta["title"] ?? id;
+        var heading = Text(title).FontSize(14).FontWeight(500).Color(Design.Ink).Wrap().Grow();
+        var actions = new List<Node>();
         if (!ViewOnly && !family)
             actions.Add(SubtleButton(L("sidebar.unsettle"), async ct =>
             {
@@ -141,7 +182,11 @@ public sealed partial class Workspace
                     }
                 }));
         }
-        return Column(Row(actions.ToArray()).Gap(5), Text(status).Wrap().Visible(() => status.Length != 0)).Gap(4);
+        var row = Column(Row(heading, Row(actions.ToArray()).Gap(4)).AlignItems(Align.Center).Gap(4),
+            Text(status).FontSize(12).Color(Design.Muted).Wrap().Visible(() => status.Length != 0))
+            .AlignItems(Align.Stretch).Gap(2).Padding(8, 6).CornerRadius(6)
+            .Hover(style => style.Background(Design.Hover)).Clickable(() => SelectSession(id)).AccessibleName(title);
+        return row.ContextMenu(ThreadManagementActions(id).ToArray());
     }
 
     internal Action<string, string, long?>? ActivateRemoteThread { get; set; }
@@ -185,42 +230,68 @@ public sealed partial class Workspace
         }
     }
 
+    private Node OriginalAgentsPanel()
+    {
+        Effect.Start(() =>
+        {
+            var id = SessionId;
+            Reactive.Untracked(() =>
+            {
+                ResetThreadBrowser();
+                familyId = id;
+                if (id.Length > 0) _ = LoadFamilyRows();
+                return true;
+            });
+        });
+        return Dynamic(RenderFamilyPanel);
+    }
+
+    private Node RenderFamilyPanel()
+    {
+        _ = Revision;
+        _ = IndexRevision;
+        _ = ThreadBrowserRevision;
+        string lead = familyId ?? SessionId;
+        var family = threadBrowserRows.Where(row => (string?)row["parent_session_id"] == lead);
+        var childRows = Common.Sessions.Values.Where(row => (string?)row["parent_session_id"] == lead)
+            .Concat(family).DistinctBy(row => (string?)row["id"]).ToList();
+        var native = lead == SessionId ? Entries(SessionStatus?["native_subagents"]).ToList() : [];
+        var remotes = ThreadMeta(lead) is { } parent ? RemoteChildRows(parent).ToList() : [];
+        if (childRows.Count + native.Count + remotes.Count == 0) return ToolEmpty("users", "agents.empty_title");
+        var content = Column().AlignItems(Align.Stretch).Padding(12).Gap(6);
+        if (!ViewOnly) content.Add(Button(L("agents.settle_all"), async ct => await SettleFamily(lead))
+            .Enabled(() => childRows.Any(row => (string?)(Common.Activity?[(string)row["id"]!] ?? threadBrowserActivity.GetValueOrDefault((string)row["id"]!))?["agent"]?["delivery"] == "awaiting_settle")));
+        var settled = childRows.Where(row => (string?)(Common.Activity?[(string)row["id"]!] ?? threadBrowserActivity.GetValueOrDefault((string)row["id"]!))?["agent"]?["delivery"] == "settled").ToHashSet();
+        foreach (var row in childRows.Where(row => !settled.Contains(row))) content.Add(ThreadBrowserRow(row, true));
+        foreach (var remote in remotes) content.Add(remote);
+        foreach (var agent in native)
+            content.Add(Column(Text((string?)agent["description"] ?? (string?)agent["agent_type"] ?? "").FontWeight(500).Wrap(),
+                Text((string?)agent["status"] ?? "").FontSize(12).Color(Design.Muted)).AlignItems(Align.Stretch).Gap(2).Padding(8));
+        if (settled.Count > 0)
+        {
+            content.Add(Row(Design.Icon(RevealSettledAgents ? "chevron-down" : "chevron-right", 12),
+                Text(L("agents.settled_count").Replace("%{count}", settled.Count.ToString())).FontSize(12))
+                .AlignItems(Align.Center).Gap(6).Foreground(Design.Muted).Clickable(() => RevealSettledAgents = !RevealSettledAgents));
+            if (RevealSettledAgents) foreach (var row in settled) content.Add(ThreadBrowserRow(row, true));
+        }
+        return ScrollView(content).Grow();
+    }
+
     private Node ThreadBrowserView()
     {
-        bool family = Page == "family";
-        var nodes = new List<Node>
-        {
-            Row(Text(L(family ? "agents.title" : "sidebar.settled")).FontSize(23).Grow(),
-                Button(L("settings.back"), OpenConversation)),
-        };
-        if (family)
-            nodes.Add(Row(Button(L("control.settings.activity_refresh"), async ct => await LoadFamilyRows()),
-                Button(L("agents.settle_all"), async ct => { if (familyId is { } id) await SettleFamily(id); })
-                    .Visible(() => !ViewOnly)).Gap(8));
-        else nodes.Add(Row(TextField(() => SettledSearch, v => SettledSearch = v).Header(L("sidebar.search")).Grow(),
-            Button(L("sidebar.search"), async ct => await LoadSettledRows(false))).Gap(8));
-        nodes.Add(ScrollView(Dynamic(() =>
-        {
-            _ = ThreadBrowserRevision;
-            _ = IndexRevision;
-            IEnumerable<JsonNode> rows = threadBrowserRows;
-            if (family) rows = rows.Skip(FamilyPage * ThreadsPerPage).Take(ThreadsPerPage);
-            var contents = new List<Node>();
-            foreach (var meta in rows)
+        var search = TextField(() => SettledSearch, v => SettledSearch = v).Placeholder(L("sidebar.search")).Grow();
+        return Column(
+            Row(Design.IconButton("arrow-left", L("settings.back"), OpenConversation),
+                Text(L("sidebar.settled")).FontSize(16).FontWeight(500).Color(Design.Ink)).AlignItems(Align.Center).Gap(8).Height(52),
+            Row(search, Button(L("sidebar.search"), async ct => await LoadSettledRows(false))).AlignItems(Align.Center).Gap(8),
+            ScrollView(Dynamic(() =>
             {
-                contents.Add(ThreadBrowserRow(meta, family));
-                if (family) contents.AddRange(RemoteChildRows(Common.Sessions.GetValueOrDefault(meta["id"]!.ToString()) ?? meta));
-            }
-            return Column(contents.ToArray()).Gap(7);
-        })).Grow());
-        nodes.Add(Dynamic(() =>
-        {
-            _ = ThreadBrowserRevision;
-            if (family) return Row(
-                Button(L("settings.archived_prev"), () => FamilyPage--).Enabled(() => FamilyPage > 0),
-                Button(L("settings.archived_next"), () => FamilyPage++).Enabled(() => (FamilyPage + 1) * ThreadsPerPage < threadBrowserRows.Count)).Gap(6);
-            return Button(L("sidebar.show_more"), async ct => await LoadSettledRows(true)).Visible(() => canLoadSettled);
-        }));
-        return Column(nodes.ToArray()).AlignItems(Align.Stretch).Gap(8).Padding(12).Grow();
+                _ = ThreadBrowserRevision;
+                _ = IndexRevision;
+                var list = Column().AlignItems(Align.Stretch).Gap(2);
+                foreach (var row in threadBrowserRows) list.Add(ThreadBrowserRow(row, false));
+                if (canLoadSettled) list.Add(SubtleButton(L("sidebar.show_more"), async ct => await LoadSettledRows(true)));
+                return list;
+            })).Grow()).AlignItems(Align.Stretch).Gap(8).Padding(12).Grow();
     }
 }

@@ -1,0 +1,172 @@
+using Fuju;
+using Fuju.Accessibility;
+using Fuju.Fluent;
+using static Fuju.UI;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+    [State] private partial bool SettingsDetail { get; set; }
+    [State] private partial Func<Node>? SettingsNested { get; set; }
+    [State] private partial string SettingsNestedTitle { get; set; } = "";
+    [State] private partial bool? SettingsAdvanced { get; set; }
+
+    private sealed record SettingLink(string Key, string Icon, bool Advanced = false);
+
+    private static readonly SettingLink[] DeviceLinks = [
+        new("settings.general", "settings"), new("settings.remote", "network"),
+        new("settings.spaces", "users"), new("settings.group", "hard-drive"), new("settings.traverse", "link")
+    ];
+
+    private static readonly SettingLink[] MachineLinks = [
+        new("settings.threads", "message-square"), new("control.title", "layers"),
+        new("collaborations.title", "git-merge"), new("settings.providers", "bot"),
+        new("settings.source_control", "github"), new("settings.usage", "chart-pie"), new("settings.plugins", "puzzle"),
+        new("settings.archived", "inbox"), new("settings.computer_use", "layout-dashboard", true),
+        new("settings.browser", "globe", true), new("settings.maintenance", "settings-2", true)
+    ];
+
+    private bool SettingsBack()
+    {
+        if (Design.Compact && SettingsNested != null) { SettingsNested = null; SelectedProfile = null; return true; }
+        if (Design.Compact && SettingsDetail) { SettingsDetail = false; return true; }
+        SettingsDetail = false;
+        OpenConversation();
+        return true;
+    }
+
+    private Node SettingsView() => Show(() => Design.Compact,
+        () => Column(SettingsHeader(true), Show(() => SettingsDetail, SettingsContent, () => SettingsNavigation(true)).Grow())
+            .AlignItems(Align.Stretch).Background(DesignWindow.PageSurface).Grow(),
+        () => Row(Column(Row(Text(L("app.name")).FontSize(14).FontWeight(500).Color(Design.SidebarInk))
+                    .Padding(Math.Max(8, Design.TrafficInset), 0, 8, 0).Height(52).AlignItems(Align.Center),
+                SettingsNavigation(false),
+                Row(Design.Icon("arrow-left", 15), Text(L("settings.back")).FontSize(14)).Gap(8).Padding(12)
+                    .Hover(style => style.Background(Design.Hover)).Clickable(() => SettingsBack()).AccessibleName(L("settings.back")))
+                .Width(255).AlignItems(Align.Stretch).Background(Design.Sidebar),
+            Column(SettingsHeader(false), SettingsContent()).AlignItems(Align.Stretch).Grow().Background(DesignWindow.PageSurface))
+            .AlignItems(Align.Stretch).Grow()).Grow();
+
+    private Node SettingsHeader(bool compact)
+    {
+        var bar = Row();
+        if (compact) bar.Add(Design.IconButton("arrow-left", L("settings.back"), () => SettingsBack(), 18, 44));
+        bar.Add(Text(() => compact && SettingsNested != null ? SettingsNestedTitle : L(compact && SettingsDetail ? SettingsSection : "settings.title"))
+            .FontSize(16).FontWeight(500).Color(Design.Ink).Grow());
+        return Row(Column(bar.AlignItems(Align.Center)).MaxWidth(768).Grow(), Design.Caption())
+            .Justify(Justify.Center).AlignItems(Align.Center).Height(compact ? 48 : 50).Padding(compact ? 12 : 24, 0, compact ? 12 : 24, 0);
+    }
+
+    private Node SettingsNavigation(bool compact) => ScrollView(Dynamic(() =>
+    {
+        _ = SettingsRevision;
+        var groups = Column().AlignItems(Align.Stretch).Gap(compact ? 24 : 16);
+        void AddGroup(string caption, IEnumerable<SettingLink> links)
+        {
+            var available = links.Where(link => link.Key == "settings.general" || HasHostSettings).ToArray();
+            if (available.Length == 0) return;
+            var rows = Column().AlignItems(Align.Stretch).Gap(compact ? 0 : 2);
+            var advanced = available.Where(it => it.Advanced).ToArray();
+            foreach (var link in available.Where(it => !it.Advanced)) rows.Add(SettingsNavRow(link, compact));
+            var group = Column(SettingsCaption(caption), compact ? SettingsCard(rows) : rows).AlignItems(Align.Stretch);
+            if (advanced.Length > 0)
+            {
+                bool expanded = SettingsAdvanced ?? IsLocalHost;
+                group.Add(Row(Design.Icon(expanded ? "chevron-down" : "chevron-right", 14),
+                        Text(L("settings.advanced")).FontSize(12).Color(Design.Muted)).Gap(5).Padding(12, 10, 12, 10)
+                    .AccessibleName(L("settings.advanced")).Clickable(() => SettingsAdvanced = !expanded));
+                if (expanded)
+                {
+                    var extra = Column(advanced.Select(link => SettingsNavRow(link, compact)).ToArray()).AlignItems(Align.Stretch).Gap(compact ? 0 : 2);
+                    group.Add(compact ? SettingsCard(extra) : extra);
+                }
+            }
+            groups.Add(group);
+        }
+        AddGroup(L("settings.this_device"), OperatingSystem.IsBrowser() ? DeviceLinks.Take(1) : DeviceLinks);
+        string caption = (string?)Hosting?["host_name"] is { Length: > 0 } name
+            ? L("settings.machine_settings").Replace("%{name}", name) : L("settings.machine_settings_fallback");
+        AddGroup(caption, OperatingSystem.IsBrowser() ? DeviceLinks.Skip(1).Take(3).Concat(MachineLinks) : MachineLinks);
+        return groups.Padding(compact ? 16 : 8, compact ? 16 : 1, compact ? 16 : 8, 12);
+    })).AlignSelf(Align.Stretch).Grow();
+
+    private Node SettingsNavRow(SettingLink link, bool compact) => Dynamic(() =>
+    {
+        var active = !compact && SettingsSection == link.Key;
+        var row = Row(Design.Icon(link.Icon, 16), Text(L(link.Key)).Color(active ? Design.Ink : Design.SidebarInk)
+            .FontWeight(active ? 500 : 400).FontSize(compact ? 16 : 14).Grow()).Gap(8)
+            .AlignItems(Align.Center).Height(compact ? 56 : 32).Padding(compact ? 12 : 8, 0, 8, 0)
+            .CornerRadius(compact ? 0 : 6).Hover(style => style.Background(Design.Hover))
+            .AccessibleName(L(link.Key)).Clickable(() => SetSettingsSection(link.Key))
+            .TestId("settings-nav-" + link.Key.Split('.')[^1]);
+        if (active) row.Background(Design.Active);
+        if (compact) row.Add(Design.Icon("chevron-right", 16));
+        return row;
+    });
+
+    private ScrollViewNode? settingsScroll;
+
+    private Node SettingsContent() => settingsScroll = ScrollView(Dynamic(() =>
+    {
+        var section = Design.Compact && SettingsNested != null ? SettingsNested() : SettingsSection switch
+        {
+            "settings.general" => DeviceSettings(),
+            "settings.threads" => ThreadSettings(),
+            "settings.projects_section" => ProjectSettings(),
+            "settings.providers" => ProviderSettings(),
+            "control.title" => ControlSettings(),
+            "settings.plugins" => PluginSettings(),
+            "collaboration.title" or "collaborations.title" => CollaborationSettings(),
+            "settings.usage" => UsageSettings(),
+            "settings.browser" => BrowserSettings(),
+            "settings.computer_use" => ComputerSettings(),
+            "settings.source_control" => SourceControlSettings(),
+            "settings.remote" => RemoteSettings(),
+            "settings.traverse" => TraverseSettings(),
+            "settings.spaces" => SpaceSettings(),
+            "settings.group" => GroupSettings(),
+            "settings.archived" => ArchivedSettings(),
+            _ => MaintenanceSettings()
+        };
+        return Row(Column(section).AlignItems(Align.Stretch).MaxWidth(768).Grow())
+            .Justify(Justify.Center).Padding(Design.Compact ? 16 : 24, 24, Design.Compact ? 16 : 24, 24);
+    })).AlignSelf(Align.Stretch).Grow().TestId("settings-content");
+
+    private static Node SettingsCaption(string caption) => Text(caption).FontSize(12).FontWeight(500)
+        .Color(Design.Muted).Padding(12, 0, 0, 8);
+
+    private static Node SettingsCard(Node content) => Column(content).AlignItems(Align.Stretch)
+        .Background(Design.Popover).Border(1, Design.Border).CornerRadius(10).Elevation(ComposerElevation);
+
+    private static Node SettingFootnote(string text) => Text(text).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).Wrap().Padding(12, 4, 12, 0);
+
+    private static Node SettingPanel(Node content) => SettingsCard(content.AlignSelf(Align.Stretch).Padding(12));
+
+    private Node SettingGroup(string key, params Node[] rows)
+    {
+        var body = Column(rows).AlignItems(Align.Stretch);
+        return Column(SettingsCaption(L(key)), SettingsCard(body)).AlignItems(Align.Stretch);
+    }
+
+    private Node SettingRow(string key, Node control)
+    {
+        var caption = Text(L(key)).FontSize(Design.Compact ? 16 : 14).FontWeight(400).Color(Design.Ink).Wrap();
+        var labels = Column(caption).AlignItems(Align.Stretch).Gap(2);
+        var descKey = key == "settings.reset_all" ? "settings.restore_description" : key.EndsWith(".title", StringComparison.Ordinal) ? key[..^5] + "description" : key + "_description";
+        if (L(descKey) != descKey) labels.Add(Text(L(descKey)).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).Wrap());
+        if (Design.Compact)
+            return Column(labels, control).AlignItems(Align.Start).Gap(8).Padding(12, 10, 12, 10).MinHeight(44);
+        return Row(labels.Grow(), control).Gap(12).Padding(12, 10, 12, 10).AlignItems(Align.Center).MinHeight(44);
+    }
+
+    private Node SettingToggle(string key, Func<bool> value, Action<bool> set)
+    {
+        return Row(Dynamic(() => Row(Spacer().Width(16).Height(16).CornerRadius(8).Background(Design.Canvas))
+                    .Justify(value() ? Justify.End : Justify.Start).AlignItems(Align.Center).Grow().Padding(2)))
+            .Width(36).Height(20).AlignItems(Align.Stretch).CornerRadius(10)
+            .Background(() => window.Theme.Get(value() ? Design.Blue : Design.Secondary))
+            .Clickable(() => set(!value())).Focusable().Role(SemanticRole.Switch).Semantics(s => s.Toggled(value()))
+            .AccessibleName(L(key));
+    }
+}

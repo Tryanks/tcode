@@ -6,14 +6,16 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private string? EditorDirectory => (string?)SessionStatus?["cwd"] ?? (string?)SessionMeta?["cwd"];
+
     private bool CanOpenEditor => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS()
         && !OperatingSystem.IsBrowser() && Online && Scope != null && !ViewOnly
-        && ToolAllowed("editor") && SessionMeta?["cwd"] is JsonValue;
+        && ToolAllowed("editor") && EditorDirectory != null;
 
     private async Task OpenEditor()
     {
 #if !TCODE_BROWSER && !IOS && !ANDROID
-        if (!CanOpenEditor || connection is not { } client || (string?)SessionMeta?["cwd"] is not { } path) return;
+        if (!CanOpenEditor || connection is not { } client || EditorDirectory is not { } path) return;
         try
         {
             string thread = SessionId;

@@ -3,6 +3,8 @@ using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Fluent;
 using Fuju.Input;
+using Fuju.Theming;
+using Fuju.Accessibility;
 using static Fuju.UI;
 using static Fuju.Fluent.FluentUI;
 
@@ -51,46 +53,202 @@ public sealed partial class Workspace
             await window.Clipboard.SetTextAsync(Encoding.UTF8.GetString(bytes));
     }
 
+    private string paletteOrigin = "chat";
+    private string MainPage => Page == "palette" ? paletteOrigin : Page;
+
+    private void OpenPalette()
+    {
+        if (Page == "palette") return;
+        paletteOrigin = Page;
+        Page = "palette";
+    }
+
+    private void DismissPalette() => Page = paletteOrigin;
+
+    private sealed record PaletteItem(string Title, string Icon, string Group, Action Select, string? Detail = null,
+        JsonNode? ProjectIcon = null);
+
+    // Match the scoring in crates/core/src/fuzzy.rs, including the bonus for consecutive letters.
+    private static int? PaletteScore(string query, string title)
+    {
+        if (query.Length == 0) return 0;
+        var letters = query.ToLowerInvariant().EnumerateRunes().ToArray();
+        int matched = 0, position = 0, last = -1, score = 0;
+        foreach (var letter in title.ToLowerInvariant().EnumerateRunes())
+        {
+            if (letter == letters[matched])
+            {
+                score += last < 0 ? 5 - Math.Min(5, position) : last + 1 == position ? 10 : 1;
+                last = position;
+                if (++matched == letters.Length) return score;
+            }
+            position++;
+        }
+        return null;
+    }
+
     private Node PaletteView()
     {
         var search = new Signal<string>("");
-        IEnumerable<(string Name, Action Go)> Matches()
+        var selected = new Signal<int>(0);
+        var messageResults = new Signal<JsonNode?>(null);
+        int request = 0;
+        void SearchFor(string value)
+        {
+            search.Value = value;
+            selected.Value = 0;
+            messageResults.Value = null;
+            int generation = ++request;
+            if (value.Trim().Length > 0 && !value.TrimStart().StartsWith('>')) _ = SearchContent(value.Trim(), generation, threadAccessRevision);
+        }
+        async Task SearchContent(string query, int generation, int access)
+        {
+            try { await Task.Delay(160, Unmounted); }
+            catch (OperationCanceledException) { return; }
+            bool CurrentSearch() => request == generation && threadAccessRevision == access && Page == "palette";
+            if (!CurrentSearch()) return;
+            var response = await Query("search_session_content", new() { ["query"] = query, ["limit"] = 50 });
+            if (CurrentSearch()) messageResults.Value = response?["content"];
+        }
+        var active = ActivePane.View ?? this;
+        List<PaletteItem> Matches()
         {
             _ = IndexRevision;
-            var pane = ActivePane;
-            var active = pane.View ?? this;
-            var actions = new List<(string Name, Action Go)>
+            var entries = new List<PaletteItem>();
+            void Command(string key, string icon, Action action) =>
+                entries.Add(new(L(key), icon, L("palette.actions"), action));
+            if (!ViewOnly)
             {
-                (L("palette.open_settings"), () => Page = "settings"),
-                (L("hosts.title"), showMachines),
-                (L("palette.toggle_terminal"), () => ShowPanePage("tools")),
-            };
-            if (!ViewOnly) actions.Add((L("chat.new_thread"), () => _ = NewThread()));
-            if (active.CanOpenEditor) actions.Add((L("chat.open_zed"), () => _ = active.OpenEditor()));
-            if (pane.Thread.SessionId.Length > 0)
-            {
-                string id = pane.Thread.SessionId;
-                actions.Add((L("palette.export_jsonl"), () => _ = ExportThread(id, "jsonl")));
-                actions.Add((L("palette.export_markdown"), () => _ = ExportThread(id, "markdown")));
+                if ((string?)Scope?["type"] == "full")
+                    Command("sidebar.quick_chat", "plus", () => _ = SelectResult(SendCommand("start_scratch_draft")));
+                foreach (var project in Projects)
+                {
+                    var id = (string?)project["id"];
+                    var label = (string?)project["name"] ?? "";
+                    entries.Add(new(L("palette.new_thread").Replace("%{project}", label), "folder", L("palette.actions"),
+                        () => { ProjectFilter = id ?? ""; _ = NewThread(); }, ProjectIcon: project));
+                }
             }
-            actions.AddRange(replica.Projects.Values.Select(project =>
-                ((string?)project["name"] ?? "", (Action)(() => { ProjectFilter = project["id"]!.ToString(); Page = "threads"; }))));
-            actions.AddRange(replica.Sessions.Values.Select(session =>
-                ((string?)session["title"] ?? "", (Action)(() => SelectSession(session["id"]!.ToString())))));
-            return actions.Where(a => a.Name.Contains(search.Value, StringComparison.CurrentCultureIgnoreCase)).Take(50);
+            Command("palette.open_settings", "settings", () => Page = "settings");
+            Command("palette.toggle_theme", "moon", () => DevicePreferences.Save(
+                JsonValue.Create(WindowHost.Current?.Theme.IsDark == true ? "light" : "dark"), "appearance"));
+            if (ActivePane.Thread.SessionId.Length > 0)
+            {
+                Command("palette.toggle_diff", "panel-right", () => active.OpenTool("diff"));
+                if (active.ToolAllowed("terminals")) Command("palette.toggle_terminal", "square-terminal", () => active.OpenTool("terminal"));
+                if (active.PreviewEnabled && active.ToolAllowed("preview")) Command("palette.open_preview", "globe", () => active.OpenTool("preview"));
+            }
+            if (!Design.Compact)
+            {
+                foreach (var (key, icon, action) in AvailablePaneActions())
+                    Command(key, icon, action);
+            }
+            if (!ViewOnly && (string?)Scope?["type"] == "full")
+                Command("palette.check_updates", "inbox", () => active.Command("check_provider_versions"));
+            if (ActivePane.Thread.SessionId is { Length: > 0 } threadId)
+            {
+                var id = threadId;
+                if (!ViewOnly && ThreadMeta(id)?["worktree"] != null)
+                    Command("palette.merge_worktree", "inbox", () => active.Command("merge_worktree", SessionFields(id)));
+                if (active.CanOpenEditor) Command("chat.open_zed", "external-link", () => _ = active.OpenEditor());
+                Command("palette.export_jsonl", "file-text", () => _ = ExportThread(id, "jsonl"));
+                Command("palette.export_markdown", "file-text", () => _ = ExportThread(id, "markdown"));
+            }
+            Command("hosts.title", "monitor", showMachines);
+            string query = search.Value.Trim();
+            bool actionsOnly = query.StartsWith('>');
+            if (actionsOnly) query = query.TrimStart('>').TrimStart();
+            List<PaletteItem> Ranked(IEnumerable<PaletteItem> items) => items
+                .Select(item => (Item: item, Score: PaletteScore(query, item.Title)))
+                .Where(match => match.Score.HasValue).OrderByDescending(match => match.Score)
+                .Select(match => match.Item).ToList();
+            var matching = Ranked(entries);
+            if (actionsOnly) return matching;
+            matching.AddRange(Ranked(replica.Sessions.Values.Select(row =>
+            {
+                var project = replica.Projects.GetValueOrDefault((string?)row["project_id"] ?? "");
+                return new PaletteItem((string?)row["title"] ?? "", "square-terminal", L("palette.threads"),
+                    () => SelectSession(row["id"]!.ToString()), (string?)project?["name"]);
+            })));
+            foreach (var hit in Replica.Items(messageResults.Value?["hits"]))
+            {
+                if ((string?)hit["session_id"] is not { } id) continue;
+                matching.Add(new((string?)hit["session_title"] ?? id, "message-square", L("palette.messages"),
+                    () => OpenAtEntry(id, (string?)hit["entry_id"]), (string?)hit["snippet"]));
+            }
+            return matching;
         }
-        return Column(TextField(() => search.Value, v => search.Value = v).Placeholder(L("palette.placeholder")),
-            ScrollView(Dynamic(() => Column(Matches().Select(entry =>
-                (Node)SubtleButton(entry.Name, () => { OpenConversation(); entry.Go(); })).ToArray()))).Grow()
-        ).Padding(16).Gap(6).AlignItems(Align.Stretch);
+        void Choose(PaletteItem item) { DismissPalette(); item.Select(); }
+        var input = TextField(() => search.Value, SearchFor)
+            .Placeholder(L("palette.placeholder")).AccessibleName(L("palette.placeholder")).Height(38).Grow()
+            .Foreground(Design.Ink).Font(Design.Sans).FontSize(14).Background(Color.Transparent).Border(0, Color.Transparent)
+            .Hover(s => s.Background(Color.Transparent).BorderWidth(0))
+            .Focused(s => s.Background(Color.Transparent).BorderWidth(0));
+        var results = ScrollView(Dynamic(() =>
+        {
+            var items = Matches();
+            var rows = Column().AlignItems(Align.Stretch).Padding(Design.Compact ? 16 : 8, 8);
+            if (items.Count == 0) rows.Add(Text(L("palette.no_matches")).Padding(8).Foreground(Design.Muted));
+            string? group = null;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (group != item.Group)
+                {
+                    rows.Add(Text(item.Group).FontSize(12).FontWeight(500).Foreground(Design.Muted).Padding(8, 4));
+                    group = item.Group;
+                }
+                int index = i;
+                var text = Column(Text(item.Title).MaxLines(1)).MinWidth(0).Grow();
+                if (item.Detail is { Length: > 0 })
+                    text.Add(Text(item.Detail).MaxLines(1).FontSize(12).Foreground(Design.Muted));
+                Node icon = item.ProjectIcon != null ? ProjectArtwork(item.ProjectIcon, 16) : Design.Icon(item.Icon, 16).Foreground(Design.Muted);
+                rows.Add(Column(Row(icon, text)
+                    .AlignItems(Align.Center).Height(Design.Compact ? 56 : 48).Padding(Design.Compact ? 12 : 10, 0).Gap(Design.Compact ? 8 : 6).CornerRadius(10)
+                    .Background(() => selected.Value == index ? Design.Active : Design.Sidebar)
+                    .Hover(s => s.Background(Design.Hover)).Role(SemanticRole.Button).AccessibleName(item.Title)
+                    .Clickable(() => Choose(item))).AlignItems(Align.Stretch).Padding(0, 0, 0, 4));
+            }
+            return rows;
+        })).Grow();
+        var card = Column(Row(Design.Icon("search", 16).Foreground(Design.Muted), input)
+                .Height(Design.Compact ? 44 : 40).Padding(8, 0).Gap(4).AlignItems(Align.Center),
+            results).AlignItems(Align.Stretch).CornerRadius(14).Background(Design.Popover).Border(1, Design.Border)
+            .Elevation(Design.OverlayShadow).Clip().FocusScope(contain: true).TestId("command-palette");
+        if (!Design.Compact)
+            card.Add(Row(Text(L("palette.navigate")), Text(L("palette.select")), Text(L("palette.close")))
+                .FontSize(12).Foreground(Design.Muted).Gap(12).Padding(8, 0).Height(28).AlignItems(Align.Center));
+        card.Width(() => Design.Compact ? window.Size.Width : Math.Min(640, Math.Max(120, window.Size.Width - 32)))
+            .Height(() => Math.Min(456, Math.Max(100, window.Size.Height - (Design.Compact ? 52 : 112))))
+            .OnKeyDown(e =>
+            {
+                var matches = Matches();
+                if (matches.Count == 0) return;
+                if (e.Key == Key.ArrowDown) selected.Value = (selected.Value + 1) % matches.Count;
+                else if (e.Key == Key.ArrowUp) selected.Value = (selected.Value - 1 + matches.Count) % matches.Count;
+                else if (e.Key == Key.Enter) Choose(matches[Math.Min(selected.Value, matches.Count - 1)]);
+                else return;
+                e.Handled = true;
+            });
+        window.Post(() => { if (input.IsMounted) input.Focus(); });
+        return Stack(Stack().Background(Design.Scrim).Clickable(DismissPalette),
+            Column(card).AlignItems(Align.Center).Justify(Design.Compact ? Justify.End : Justify.Start)
+                .Padding(top: Design.Compact ? 0 : 96)).AlignItems(Align.Stretch).Grow();
     }
 
     private Node WithShortcuts(Node node) => node.OnKeyDown(e =>
     {
         if (MigrationState.Length > 0) return;
-        if (e.Matches(new KeyChord('k', KeyModifiers.Primary))) Page = Page == "palette" ? "chat" : "palette";
+        if (e.Matches(new KeyChord('k', KeyModifiers.Primary)))
+        {
+            if (Page == "palette") DismissPalette(); else OpenPalette();
+        }
         else if (e.Matches(new KeyChord(',', KeyModifiers.Primary))) Page = "settings";
-        else if (e.Key == Key.Escape && Page is "tools" or "settings" or "palette") OpenConversation();
+        else if (e.Key == Key.Escape && Page == "arrange") Page = arrangeOrigin;
+        else if (e.Key == Key.Escape && Page == "settings") SettingsBack();
+        else if (e.Key == Key.Escape && Page == "hosts") CloseMachinePicker?.Invoke();
+        else if (e.Key == Key.Escape && Page == "palette") DismissPalette();
+        else if (e.Key == Key.Escape && Page == "tools") OpenConversation();
         else
         {
             for (int i = 1; i <= 9; i++)

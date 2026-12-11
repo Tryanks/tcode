@@ -152,7 +152,7 @@ internal sealed partial class Connection : IAsyncDisposable
                 }
                 if (kind == "original")
                 {
-                    await HandleOriginalAsync(content);
+                    await HandleOriginalAsync(content).ConfigureAwait(false);
                     continue;
                 }
 #endif
@@ -189,7 +189,7 @@ internal sealed partial class Connection : IAsyncDisposable
         {
             Volatile.Write(ref available, false);
             Volatile.Write(ref transportPath, null);
-            await lifetime.CancelAsync();
+            await lifetime.CancelAsync().ConfigureAwait(false);
         }
     }
 
@@ -202,7 +202,7 @@ internal sealed partial class Connection : IAsyncDisposable
         }
         try
         {
-            await lifetime.CancelAsync();
+            await lifetime.CancelAsync().ConfigureAwait(false);
             await startup.WaitAsync().ConfigureAwait(false);
             try { await CloseAsync().ConfigureAwait(false); }
             finally { startup.Release(); }

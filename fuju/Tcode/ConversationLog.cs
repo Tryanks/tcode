@@ -2,7 +2,12 @@ using System.Text.Json.Nodes;
 
 namespace Tcode;
 
-internal sealed record ConversationEntry(string Key, string Kind, JsonNode Data, string Text, string Author, int Position, long Elided, string ItemId = "");
+internal sealed record ConversationEntry(string Key, string Kind, JsonNode Data, string Text, string Author, int Position, long Elided, string ItemId = "")
+{
+    internal IReadOnlyList<ConversationEntry>? Activities { get; init; }
+    internal bool ActionsInFooter { get; init; }
+    internal ConversationEntry? FooterMessage { get; init; }
+}
 
 internal sealed class ConversationLog
 {
@@ -169,7 +174,15 @@ internal sealed class ConversationLog
                     Put(new("notice/" + position, "user_message", entry, body.ToString(), author, position, 0));
                 return;
             case "turn_completed":
-                if (Get(entry, "status") != "failed" && Get(entry, "status") != "interrupted") return;
+                if (Get(entry, "status") != "failed" && Get(entry, "status") != "interrupted")
+                {
+                    if (record["ts"] is JsonValue time && time.TryGetValue<long>(out long end))
+                    {
+                        int start = turnStarts.GetValueOrDefault(Get(entry, "turn_id"), turnStart);
+                        Put(new("turn-end/" + position, "turn_time", entry, end.ToString(), "", position, 0, start.ToString()));
+                    }
+                    return;
+                }
                 break;
             case "warning":
             case "error":

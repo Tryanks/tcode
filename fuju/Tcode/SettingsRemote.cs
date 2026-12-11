@@ -20,21 +20,40 @@ public sealed partial class Workspace
 
     private bool CanManageHosting => Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
 
-    private Node RemoteSettings() => Column(
+    internal Func<Node>? MachinePicker { get; set; }
+    internal Action? CloseMachinePicker { get; set; }
+
+    internal void OpenRemoteSettings()
+    {
+        Page = "settings";
+        SetSettingsSection("settings.remote");
+    }
+
+    internal Node HostInvitation(Action openSettings) => Dynamic(() =>
+    {
+        _ = SettingsRevision;
+        string? invite = CanManageHosting && (bool?)Hosting?["enabled"] == true ? (string?)Hosting?["invite"] : null;
+        if (!string.IsNullOrEmpty(invite))
+            return InvitationRow(invite, L("hosts.invite.description"));
+        return Row(Text(L(CanManageHosting ? "hosts.invite.pairing_off" : "hosts.invite.disabled")).FontSize(14).Wrap().Grow(),
+            Button(L("hosts.invite.open_settings"), openSettings).FontSize(12)).AlignItems(Align.Center).Gap(8).Padding(12);
+    });
+
+    private Node RemoteSettings() => SettingGroup("remote.host.section",
         Show(() => IsLocalHost, () => SettingSwitch("remote.host.title", "remote_hosting_enabled", "remote_hosting_enabled")),
-        StringSetting("remote.host_name.title", "remote_host_name", "remote_host_name"),
+        DeviceField("remote.host_name.title", (string?)Settings?["remote_host_name"] ?? (string?)Hosting?["host_name"] ?? "",
+                "", v => PatchSetting("remote_host_name", OptionalValue(v)), 240),
         DataSettings(() =>
         {
             var rows = new List<Node>();
             if (!CanManageHosting || Hosting == null) return rows;
-            rows.Add(Text(Hosting["host_name"]?.ToString() ?? "").FontSize(18));
-            rows.Add(ToggleSwitch(L("remote.pairing.title"), () => (bool?)Hosting?["enabled"] ?? false,
-                value => _ = ChangeHosting("set_enabled", value)));
+            rows.Add(SettingRow("remote.pairing.title", SettingToggle("remote.pairing.title", () => (bool?)Hosting?["enabled"] ?? false,
+                value => _ = ChangeHosting("set_enabled", value))));
             if ((bool?)Hosting["enabled"] == true)
             {
                 rows.Add(Button(L("remote.invite.new"), async ct => await ChangeHosting("new_invitation")));
                 if (Hosting["invite"] is { } link)
-                    rows.Add(TextField(link.ToString()).ReadOnly(true).Header(L("remote.invite.title")));
+                    rows.Add(InvitationRow(link.ToString(), L("hosts.invite.description")));
             }
             rows.Add(Text(L("remote.devices.section")));
             foreach (var device in Entries(Hosting["devices"]))
@@ -49,62 +68,53 @@ public sealed partial class Workspace
                 })).Gap(8));
             }
             return rows;
-        }), TraverseSettings()
-    ).Gap(12);
+        })
+    );
 
     private JsonArray TraverseSources() => ReadSetting("traverse.sources")?.DeepClone() as JsonArray ??
         new JsonArray(new JsonObject { ["kind"] = "official", ["enabled"] = true });
 
-    private Node TraverseSettings() => Column(Text(L("settings.traverse")).FontSize(18), DataSettings(() =>
+    private Node TraverseSettings()
     {
-        var rows = new List<Node>();
-        foreach (var source in Entries(TraverseSources()))
+        var add = TextField().Placeholder(L("remote.traverse.url_placeholder")).AccessibleName(L("remote.traverse.add_title"));
+        void Insert()
         {
-            string? url = (string?)source["url"];
-            string title = url ?? L("remote.traverse.official");
-            var toggle = ToggleSwitch(title, () => (bool?)source["enabled"] ?? false, value =>
-            {
-                JsonArray sources = TraverseSources();
-                if (Entries(sources).FirstOrDefault(s => (string?)s["url"] == url) is { } entry)
-                {
-                    entry["enabled"] = value;
-                    PatchSetting("traverse", new JsonObject { ["sources"] = sources });
-                }
-            });
-            if (url == null) rows.Add(toggle);
-            else rows.Add(Row(toggle.Grow(), Button(L("remote.traverse.remove"), () =>
-            {
-                JsonArray sources = TraverseSources();
-                if (Entries(sources).FirstOrDefault(s => (string?)s["url"] == url) is { } entry)
-                {
-                    sources.Remove(entry);
-                    PatchSetting("traverse", new JsonObject { ["sources"] = sources });
-                }
-            })).Gap(8));
-        }
-        return rows;
-    }), Button(L("remote.traverse.add_title"), async ct =>
-        await EditValue(L("remote.traverse.url_description"), "", v =>
-        {
-            if (!Uri.TryCreate(v.Trim(), UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("https" or "http"))
-            {
-                Error = L("remote.traverse.invalid_url");
-                return;
-            }
+            if (!Uri.TryCreate(add.Text.Trim(), UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("https" or "http"))
+            { Error = L("remote.traverse.invalid_url"); return; }
             var sources = TraverseSources();
             if (Entries(sources).Any(s => Uri.TryCreate((string?)s["url"], UriKind.Absolute, out var saved) && saved == uri))
-            {
-                Error = L("remote.traverse.duplicate");
-                return;
-            }
+            { Error = L("remote.traverse.duplicate"); return; }
             sources.Add((JsonNode)new JsonObject { ["kind"] = "custom", ["url"] = uri.AbsoluteUri, ["enabled"] = true });
             PatchSetting("traverse", new JsonObject { ["sources"] = sources });
-        }))).Gap(8);
+        }
+        return Column(SettingGroup("remote.traverse.section", DataSettings(() =>
+            Entries(TraverseSources()).Select(source =>
+            {
+                string? url = (string?)source["url"];
+                string title = url ?? L("remote.traverse.official");
+                void Change(bool? enabled)
+                {
+                    var sources = TraverseSources();
+                    if (Entries(sources).FirstOrDefault(s => (string?)s["url"] == url) is not { } entry) return;
+                    if (enabled is bool on) entry["enabled"] = on; else sources.Remove(entry);
+                    PatchSetting("traverse", new JsonObject { ["sources"] = sources });
+                }
+                var row = Row(Text(title).FontSize(14).Grow(), SettingToggle(title,
+                    () => (bool?)source["enabled"] == true, on => Change(on))).AlignItems(Align.Center).Gap(8).Padding(12, 10);
+                if (url != null) row.Add(Design.IconButton("trash", L("remote.traverse.remove"), () => Change(null)));
+                return row;
+            })),
+            Row(Column(Text(L("remote.traverse.add_title")).FontSize(14),
+                    Text(L("remote.traverse.url_description")).FontSize(12).Wrap().Color(Design.Muted)).Grow(),
+                add.Width(210), Button(L("remote.traverse.add"), Insert).FontSize(12)).Padding(12).Gap(8).AlignItems(Align.Center)),
+            SettingFootnote(L("remote.traverse.description"))).AlignItems(Align.Stretch).Gap(8);
+    }
 
     private Node GroupSettings() => DataSettings(() =>
     {
-        var rows = new List<Node> { Text(L("group.intro")).Wrap() };
-        if (!CanManageHosting || Hosting == null) { rows.Add(Text(L("remote.hosting_off"))); return rows; }
+        var rows = new List<Node>();
+        if (!CanManageHosting || Hosting == null) return [SettingGroup("group.section", SettingFootnote(L("remote.hosting_off")).Padding(12))];
+        rows.Add(SettingFootnote(L("group.intro")));
         if (Hosting["group"] is not { } group)
         {
             rows.Add(Button(L("group.create.action"), async ct =>
@@ -156,7 +166,7 @@ public sealed partial class Workspace
 
     [State] private partial string? ExpandedSpace { get; set; }
 
-    private Node SpaceSettings() => Column(Text(L("spaces.intro")).Wrap(),
+    private Node SpaceSettings() => Show(() => { _ = SettingsRevision; return CanManageHosting; }, () => Column(SettingFootnote(L("spaces.intro")),
         Button(L("spaces.new"), async ct =>
         {
             var name = TextField().Header(L("spaces.create.placeholder"));
@@ -166,7 +176,7 @@ public sealed partial class Workspace
                 await ChangeHosting("create", new JsonObject { ["name"] = title }, "spaces");
         }),
         DataSettings(() => Entries(Hosting?["spaces"]).Select(SpaceCard))
-    ).Gap(12).Enabled(() => { _ = SettingsRevision; return CanManageHosting; });
+    ).AlignItems(Align.Stretch).Gap(12), () => SettingGroup("spaces.section", SettingFootnote(L("remote.hosting_off")).Padding(12)));
 
     private Node SpaceCard(JsonNode space)
     {
@@ -182,7 +192,7 @@ public sealed partial class Workspace
             }
             items.Add(Button(L("spaces.rename"), async ct => await EditValue(L("spaces.rename_title"), name,
                 v => { if (OptionalValue(v) is { } title) Act("rename", new() { ["name"] = title }); })));
-            if (space["link"] is { } link) items.Add(TextField(link.ToString()).ReadOnly(true).Header(L("hosts.pair.invitation")));
+            if (space["link"] is { } link) items.Add(InvitationRow(link.ToString(), L("hosts.pair.invitation")));
             items.Add(ToggleSwitch(L("spaces.link.enabled"), () => (bool?)space["link_enabled"] ?? false,
                 value => Act("set_link_enabled", new() { ["enabled"] = value })));
             items.Add(Button(L("spaces.link.regenerate"), () => Act("regenerate_link", new())));

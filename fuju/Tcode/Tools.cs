@@ -6,7 +6,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private enum ToolPage { Terminal, Changes, PullRequests, Preview }
+    private enum ToolPage { Terminal, Changes, PullRequests, Preview, Tasks, Agents }
 
     [State] public partial int SelectedTool { get; set; }
     [State] public partial long ToolRevision { get; set; }
@@ -28,23 +28,9 @@ public sealed partial class Workspace
         {
             workspace.toolsMounted = true;
             workspace.ConnectTools(workspace.SessionId);
-            return Column(
-                Wrap(
-                    Switch("terminal.title", ToolPage.Terminal),
-                    Switch("chat.rail_changes", ToolPage.Changes),
-                    Switch("pull_requests.title", ToolPage.PullRequests),
-                    Switch("preview.title", ToolPage.Preview)).Gap(4),
-                Dynamic(() => (ToolPage)workspace.SelectedTool switch
-                {
-                    ToolPage.Changes => ScrollView(workspace.GitView().AlignSelf(Align.Stretch)).AlignSelf(Align.Stretch).Grow(),
-                    ToolPage.PullRequests => ScrollView(workspace.PullRequestsView().AlignSelf(Align.Stretch)).AlignSelf(Align.Stretch).Grow(),
-                    ToolPage.Preview => workspace.PreviewView(),
-                    _ => workspace.TerminalView(),
-                }).Grow()).AlignItems(Align.Stretch).Gap(8);
+            return Show(() => workspace.SelectedTool == (int)ToolPage.Terminal,
+                workspace.TerminalView, workspace.SideToolPanel).Grow();
         }
-
-        private Node Switch(string key, ToolPage page) =>
-            Button(workspace.L(key), () => workspace.SelectTool(page)).TestId("tool-" + page.ToString().ToLowerInvariant());
 
         protected override void OnUnmount()
         {
@@ -66,7 +52,6 @@ public sealed partial class Workspace
             return;
         DisconnectTools();
         subscribedThread = thread;
-        subscribedToolTopics.Add("git_status");
         if (ToolAllowed("preview"))
         {
             subscribedToolTopics.Add("preview_session");
@@ -82,6 +67,8 @@ public sealed partial class Workspace
         foreach (var id in terminalFrames.Keys)
             Unsubscribe("terminal", new() { ["terminal_id"] = id });
         terminalFrames.Clear();
+        SelectedTextTerminal = null;
+        terminalSelection = null;
         terminalLayout = "";
         if (subscribedThread.Length > 0)
             foreach (var topic in subscribedToolTopics)
@@ -104,8 +91,15 @@ public sealed partial class Workspace
 
     private void OnToolsEvent(JsonNode envelope)
     {
-        if (!toolsMounted || SessionId.Length == 0)
+        if (SessionId.Length == 0) return;
+        if (ToolString(envelope["event"], "type") == "git_status_replaced" &&
+            ToolString(envelope["topic"]?["content"], "session_id") == SessionId)
+        {
+            gitStatus = envelope["event"]?["content"];
+            ToolRevision++;
             return;
+        }
+        if (!toolsMounted) return;
         ConnectTools(SessionId);
         var topic = envelope["topic"];
         if (ToolString(topic, "type") == "preview" &&
@@ -126,9 +120,6 @@ public sealed partial class Workspace
                 break;
             case "session_status_replaced":
                 UpdateTerminalSubscriptions(item);
-                break;
-            case "git_status_replaced":
-                gitStatus = item;
                 break;
             case "preview_request":
                 _ = HandlePreviewRequest(item);
@@ -162,45 +153,62 @@ public sealed partial class Workspace
         return PreviewEnabled && ToolAllowed("preview");
     }, BuildPreview, () => Text(L("browser.disabled_panel")).Wrap());
 
-    private Node BuildPreview() =>
-        Column(
-            TextField(() => PreviewAddress, value => PreviewAddress = value)
-                .Header(L("preview.title")).Placeholder(L("preview.url_placeholder")),
-            Wrap(
-                Button(L("preview.back"), () => previewSurface?.Back()).Enabled(() => PreviewReady),
-                Button(L("preview.forward"), () => previewSurface?.Forward()).Enabled(() => PreviewReady),
-                Button(L("preview.stop"), () => previewSurface?.Stop()).Enabled(() => PreviewReady),
-                Button(L("preview.reload"), () => previewSurface?.Reload()).Enabled(() => PreviewReady),
-                Button(L("preview.title"), () => OpenPreview(PreviewAddress)).Enabled(() => PreviewReady && PreviewAddress.Length > 0),
-                Button(L("preview.open_external"), () => OpenExternal(PreviewAddress)).Enabled(() => PreviewAddress.Trim().Length > 0)
-            ).Gap(4),
-            Dynamic(() =>
+    [State] private partial bool ShowPreviewServers { get; set; }
+
+    private Node BuildPreview()
+    {
+        var field = TextField(() => PreviewAddress, value => PreviewAddress = value).Placeholder(L("preview.url_placeholder"))
+            .AccessibleName(L("preview.title")).Grow();
+        field.OnKeyDown(e =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; _ = OpenPreview(PreviewAddress); }
+        });
+        Node Action(string icon, string key, Action run) => Design.IconButton(icon, L(key), run, 15);
+        var bar = Row(Action("arrow-left", "preview.back", () => previewSurface?.Back()).Enabled(() => PreviewReady),
+            Action("arrow-right", "preview.forward", () => previewSurface?.Forward()).Enabled(() => PreviewReady),
+            Action("refresh-cw", "preview.reload", () => previewSurface?.Reload()).Enabled(() => PreviewReady),
+            field,
+            Action("globe", "preview.dev_servers", () => ShowPreviewServers = !ShowPreviewServers),
+            Action("copy", "preview.copy_url", () =>
             {
-                _ = ToolRevision;
-                var rows = Column().Gap(6);
-                if (previewSession?["renderer"] is JsonNode renderer && ToolString(renderer, "id") != previewClientId)
+                if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(PreviewAddress);
+            }),
+            Action("external-link", "preview.open_external", () => _ = OpenExternal(PreviewAddress)),
+            Action(DockExpanded ? "minimize-2" : "maximize-2", DockExpanded ? "diff.restore_width" : "diff.expand_width",
+                () => DockExpanded = !DockExpanded), Action("close", "preview.close", () => CloseTool()), Design.Caption())
+            .ContextMenu(MenuFlyoutItem(L("preview.stop"), () => previewSurface?.Stop()))
+            .AlignItems(Align.Center).Padding(4, 0).Height(42).Gap(1);
+        return Column(bar, Show(() => ShowPreviewServers, () => Dynamic(() =>
+        {
+            _ = ToolRevision;
+            var rows = Column(Text(L("preview.dev_servers")).FontSize(12).Color(Design.Muted)).Padding(10).Gap(5);
+            if (devServers is not { Count: > 0 }) rows.Add(Text(L("preview.no_dev_servers")).FontSize(13).Color(Design.Muted));
+            foreach (var server in ToolItems(devServers))
+            {
+                string port = ToolString(server, "port");
+                rows.Add(SubtleButton($"{ToolString(server, "process")} · {port}", () =>
                 {
-                    rows.Add(Text(L("preview.elsewhere").Replace("%{device}", ToolString(renderer, "name"))));
-                    if (previewSurface is IPreviewScript && !ViewOnly)
-                        rows.Add(Button(L("preview.show_here"), () => ClaimPreview(true)));
-                }
-                foreach (var tab in ToolItems(previewSession?["tabs"]))
-                {
-                    string url = ToolString(tab, "url");
-                    if (url.Length > 0)
-                        rows.Add(Button(url, () => OpenPreview(url)));
-                }
-                rows.Add(Text(L("preview.dev_servers")));
-                if (devServers is { Count: 0 })
-                    rows.Add(Text(L("preview.no_dev_servers")));
-                foreach (var server in ToolItems(devServers))
-                {
-                    string port = ToolString(server, "port");
-                    rows.Add(Button($"{ToolString(server, "process")} · {port}",
-                        () => OpenPreview($"http://localhost:{port}/")).Enabled(!OperatingSystem.IsBrowser()));
-                }
-                return rows;
-            }), Show(() => IsLocalHost || Online, () => new PreviewViewport(this).AlignSelf(Align.Stretch).Grow()).AlignSelf(Align.Stretch).Grow()).AlignItems(Align.Stretch).Gap(8).Grow();
+                    ShowPreviewServers = false;
+                    _ = OpenPreview($"http://localhost:{port}/");
+                }).Enabled(!OperatingSystem.IsBrowser()));
+            }
+            return rows;
+        })),
+        Dynamic(() =>
+        {
+            _ = ToolRevision;
+            if (previewSession?["renderer"] is not JsonNode renderer || ToolString(renderer, "id") == previewClientId) return null;
+            var rows = Column(Text(L("preview.elsewhere").Replace("%{device}", ToolString(renderer, "name"))).Wrap()).Padding(8).Gap(4);
+            foreach (var tab in ToolItems(previewSession?["tabs"]))
+            {
+                string url = ToolString(tab, "url");
+                if (url.Length > 0) rows.Add(SubtleButton(url, () => _ = OpenPreview(url)));
+            }
+            if (previewSurface is IPreviewScript && !ViewOnly) rows.Add(SubtleButton(L("preview.show_here"), () => ClaimPreview(true)));
+            return rows;
+        }), Show(() => IsLocalHost || Online, () => new PreviewViewport(this).AlignSelf(Align.Stretch).Grow())
+            .AlignSelf(Align.Stretch).Grow()).AlignItems(Align.Stretch).Background(Design.Paper).Grow();
+    }
 
     private async Task OpenPreview(string value)
     {

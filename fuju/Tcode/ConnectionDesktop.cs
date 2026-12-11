@@ -105,9 +105,9 @@ internal sealed partial class Connection
     private async Task<string?> ReadAsync(CancellationToken cancel)
     {
         var child = process ?? throw new InvalidOperationException("Connection is closed.");
-        var line = await child.StandardOutput.ReadLineAsync(cancel);
+        var line = await child.StandardOutput.ReadLineAsync(cancel).ConfigureAwait(false);
         if (line != null) return line;
-        await child.WaitForExitAsync(cancel);
+        await child.WaitForExitAsync(cancel).ConfigureAwait(false);
         if (child.ExitCode != 0)
         {
             var error = lastDiagnostic ?? $"Host exited with code {child.ExitCode}.";
@@ -122,8 +122,8 @@ internal sealed partial class Connection
     private async Task WriteAsync(string line, CancellationToken cancel)
     {
         var input = process?.StandardInput ?? throw new InvalidOperationException("Connection is closed.");
-        await input.WriteLineAsync(line.AsMemory(), cancel);
-        await input.FlushAsync(cancel);
+        await input.WriteLineAsync(line.AsMemory(), cancel).ConfigureAwait(false);
+        await input.FlushAsync(cancel).ConfigureAwait(false);
     }
 
     private async Task CloseAsync()
@@ -142,10 +142,20 @@ internal sealed partial class Connection
         finally { outboxAccess.Release(); }
         var child = process;
         if (child == null) return;
-        child.StandardInput.Close();
+        // A host can have more subscription output queued than fits in the pipe. Keep draining it
+        // after the protocol reader stops so the host can finish writing and flush its project store.
+        async Task Drain()
+        {
+            if (pump != null) await pump.ConfigureAwait(false);
+            await child.StandardOutput.BaseStream.CopyToAsync(Stream.Null).ConfigureAwait(false);
+        }
+        var drain = Drain();
         try
         {
-            await child.WaitForExitAsync();
+            await writer.WaitAsync().ConfigureAwait(false);
+            try { child.StandardInput.Close(); }
+            finally { writer.Release(); }
+            await Task.WhenAll(drain, child.WaitForExitAsync()).ConfigureAwait(false);
         }
         finally
         {
@@ -161,9 +171,9 @@ internal sealed partial class Connection
         child.StandardInput.Close();
         var output = child.StandardOutput.ReadToEndAsync();
         var errors = child.StandardError.ReadToEndAsync();
-        await Task.WhenAll(output, errors, child.WaitForExitAsync());
+        await Task.WhenAll(output, errors, child.WaitForExitAsync()).ConfigureAwait(false);
         if (child.ExitCode != 0) throw new IOException((await errors).Trim());
-        return await output;
+        return await output.ConfigureAwait(false);
     }
 
     private static async Task<JsonNode?> StoreWhileOffline(string host, JsonObject request)

@@ -50,7 +50,7 @@ public sealed partial class Machines : Component
         Selected = Argument("--connect") ?? "";
         initialInvitation = Argument("--pair");
         Invitation = initialInvitation ?? args.Skip(1).FirstOrDefault(PairLinks.IsInvitation) ?? "";
-        Choosing = Invitation.Length > 0;
+        Choosing = PairPage = Invitation.Length > 0;
         if (!Mobile && !Choosing) open.Add("");
         if (Selected.Length > 0) open.Add(Selected);
     }
@@ -81,6 +81,7 @@ public sealed partial class Machines : Component
                 if (Unmounted.IsCancellationRequested) return;
                 Invitation = link;
                 Address = Failure = "";
+                PairPage = true;
                 ShowMachines();
             }), Unmounted);
         }
@@ -88,16 +89,17 @@ public sealed partial class Machines : Component
         else if (!OperatingSystem.IsBrowser() && Reactive.Untracked(() => !Choosing && Selected.Length == 0) &&
             (Mobile || DevicePreferences.Read("workspace") != null || DevicePreferences.LastHost != null))
             _ = RestoreWorkspace();
-        var surface = AppWindow.Current;
+        bool GroupRail() => !Choosing && Group.Length > 0 &&
+            (!workspaces.TryGetValue(Selected, out var active) || active.ShowsGroupSidebar);
         var clients = For(() => open, id => id, id => WorkspaceFor(id)
             .Visible(() => !Choosing && Selected == id).Grow());
         return Column(
-            Show(() => Choosing, () => Dynamic(() => { _ = MachineLanguageRevision; return Picker(); })),
-            Show(() => !Choosing && Group.Length > 0 && surface.Size.Width < 900, () =>
+            Show(() => Choosing, () => Column(Dynamic(() => { _ = MachineLanguageRevision; return Picker(); }).Grow()).AlignItems(Align.Stretch).Grow()).Grow(),
+            Show(() => GroupRail() && Design.Compact, () =>
                 Wrap(For(() => members, id => id, id => SubtleButton(HostName(id), () => SelectGroupHost(id)))).Gap(4)),
-            Row(Show(() => !Choosing && Group.Length > 0 && surface.Size.Width >= 900, GroupSidebar),
-                Column(clients).AlignItems(Align.Stretch).Grow()).AlignItems(Align.Stretch).Grow()
-        ).Font(FontFamily.FromResource(typeof(Machines).Assembly, "Tcode.Fonts.DMSans")).AlignItems(Align.Stretch).Grow();
+            Row(Show(() => GroupRail() && !Design.Compact, GroupSidebar),
+                Column(clients).AlignItems(Align.Stretch).Grow()).Visible(() => !Choosing).AlignItems(Align.Stretch).Grow()
+        ).Font(Design.Sans).FontSize(14).Foreground(Design.Ink).Background(DesignWindow.Canvas).AlignItems(Align.Stretch).Grow();
     }
 
     internal async Task<bool> ConfirmQuit()
@@ -152,10 +154,27 @@ public sealed partial class Machines : Component
         SaveWorkspace();
     }
 
+    private string? previousMachinePage;
+
     private void ShowMachines()
     {
-        Choosing = true;
+        if (workspaces.TryGetValue(Selected, out var active))
+        {
+            if (active.Page != "hosts") previousMachinePage = active.Page;
+            active.Page = "hosts";
+            Choosing = false;
+        }
+        else Choosing = true;
         if (!OperatingSystem.IsBrowser()) _ = ReadMachines();
+    }
+
+    private void ClosePicker()
+    {
+        PairPage = false;
+        if (workspaces.TryGetValue(Selected, out var active) && active.Page == "hosts")
+            active.Page = previousMachinePage ?? "chat";
+        previousMachinePage = null;
+        Choosing = false;
     }
 
     private async Task ReadMachines()
@@ -171,6 +190,7 @@ public sealed partial class Machines : Component
 
     private void ShowHost(string id)
     {
+        ClosePicker();
         userSwitched = true;
         Group = "";
         if (!order.Contains(id)) order.Add(id);
@@ -185,8 +205,11 @@ public sealed partial class Machines : Component
     {
         if (workspaces.TryGetValue(id, out var existing)) return existing;
         var workspace = new Workspace(id, ShowMachines, () => !Choosing && Selected == id,
-            () => Group.Length > 0 && window.Size.Width >= 900)
+            () => Group.Length > 0 && !Design.Compact)
         {
+            HostLabel = () => HostName(id),
+            MachinePicker = Picker,
+            CloseMachinePicker = () => { if (PairPage) PairPage = false; else ClosePicker(); },
             ActivateRemoteThread = (machine, thread, position) => _ = OpenRemoteThread(machine, thread, position),
             ActivateForNotification = () =>
             {
@@ -265,28 +288,42 @@ public sealed partial class Machines : Component
 
     private Node GroupSidebar()
     {
-        var newThread = Dynamic(() => SubtleButton("+").AccessibleName(locale.Get("sidebar.create_thread")).MenuFlyout(members.Where(id => WorkspaceFor(id).CanCreateGroupThread)
-            .Select(id => MenuFlyoutItem(HostName(id), () => { SelectGroupHost(id); WorkspaceFor(id).StartGroupThread(); })).ToArray()));
-        return Column(
-            Row(Text(locale.Get("palette.threads")).FontSize(22).Grow(), newThread,
-                SubtleButton(locale.Get("hosts.title"), ShowMachines)),
-            TextField(() => GroupSearch, value => GroupSearch = value).Placeholder(locale.Get("sidebar.search")),
-            Dynamic(() => SubtleButton(locale.Get(GroupByProject ? "sidebar.layout_flat" : "sidebar.layout_grouped"),
-                () => DevicePreferences.Save(JsonValue.Create(GroupByProject ? "flat" : "grouped"), "sidebar_layout"))),
-            Show(() => GroupByProject && GroupSearch.Trim().Length == 0, () =>
-                ScrollView(Column(For(() => members, id => id, id =>
-                    WorkspaceFor(id).GroupSection(HostName(id), () => SelectGroupHost(id), !collapsed.Contains(id), expand =>
-                    {
-                        if (expand) collapsed.Remove(id); else collapsed.Add(id);
-                        SaveWorkspace();
-                    })))).Grow(), () => List(GroupThreads, row => row.Host + "/" + row.Thread["id"], row =>
-                        WorkspaceFor(row.Host).GroupThreadRow(row.Thread, () => SelectGroupHost(row.Host))).Grow()).Grow()
-        ).Width(265).Padding(10).Gap(8).AlignItems(Align.Stretch);
+        var toolbar = Dynamic(() =>
+        {
+            var available = members.Where(id => WorkspaceFor(id).CanCreateGroupThread).ToArray();
+            Node Choose(string icon, string label, Action<Workspace> run) => Design.IconButton(icon, locale.Get(label), () => { }, 14, 24)
+                .MenuFlyout(available.Select(id => MenuFlyoutItem(HostName(id), () =>
+                {
+                    SelectGroupHost(id);
+                    run(WorkspaceFor(id));
+                })).ToArray()).Visible(() => available.Length > 0);
+            return SidebarChrome.Section(locale.Get(GroupByProject ? "sidebar.by_project" : "sidebar.recent"),
+                Design.IconButton("layout-dashboard", locale.Get(GroupByProject ? "sidebar.layout_flat" : "sidebar.layout_grouped"),
+                    () => DevicePreferences.Save(JsonValue.Create(GroupByProject ? "flat" : "grouped"), "sidebar_layout"), 14, 24),
+                Choose("plus", "sidebar.create_thread", workspace => workspace.StartGroupThread()),
+                Choose("folder-plus", "sidebar.add_project", workspace => workspace.AddGroupProject()));
+        });
+        Node Threads() => Show(() => GroupByProject && GroupSearch.Trim().Length == 0, () =>
+            ScrollView(Column(For(() => members, id => id, id =>
+                WorkspaceFor(id).GroupSection(HostName(id), () => SelectGroupHost(id), !collapsed.Contains(id), expand =>
+                {
+                    if (expand) collapsed.Remove(id); else collapsed.Add(id);
+                    SaveWorkspace();
+                })))).Grow(),
+            () => List(GroupThreads, row => row.Host + "/" + row.Thread["id"], row =>
+                WorkspaceFor(row.Host).GroupThreadRow(row.Thread, HostName(row.Host), () => SelectGroupHost(row.Host))).Grow());
+        return Column(SidebarChrome.TitleBar(locale.Get("app.name")),
+            SidebarChrome.Search(locale.Get("sidebar.search"), () => GroupSearch, value => GroupSearch = value, null, locale.Get("palette.threads")),
+            SidebarChrome.Machine(locale.Get("hosts.title"), locale.Get("hosts.title"), ShowMachines, null),
+            toolbar, Show(() => members.Any(id => WorkspaceFor(id).WaitingForGroupIndex), SidebarChrome.Loading,
+                () => Column(Threads().Grow()).Padding(8, 0).AlignItems(Align.Stretch).Grow()).Grow(),
+            SidebarChrome.Footer(locale.Get("settings.title"), () => WorkspaceFor(Selected).Page = "settings"))
+            .Width(Design.SidebarWidth).AlignItems(Align.Stretch);
     }
 
     private Node MachineRows()
     {
-        var rows = Column().Gap(6).AlignItems(Align.Stretch);
+        var rows = Column().AlignItems(Align.Stretch).Gap(24);
         var groups = new Dictionary<string, string>();
         if (LocalGroup is { } local && (string?)local["id"] is { } localId)
             groups[localId] = (string?)local["name"] ?? localId;
@@ -295,17 +332,21 @@ public sealed partial class Machines : Component
                 groups[group] = (string?)h["group_name"] ?? group;
         foreach (var (group, name) in groups)
         {
-            rows.Add(Button(name, () => ShowGroup(group)));
-            foreach (var id in GroupMembers(group)) rows.Add(MachineRow(id, group));
+            var members = Column(MachineButton("users", name, () => ShowGroup(group))).AlignItems(Align.Stretch);
+            foreach (var id in GroupMembers(group)) members.Add(MachineRow(id, group));
+            rows.Add(MachineSection("hosts.group_section", members));
         }
-        foreach (var h in paired.Where(h => h["space_id"] != null || h["group_id"] == null))
-            rows.Add(MachineRow(h["host_id"]!.ToString(), null));
+        var saved = paired.Where(h => h["space_id"] != null || h["group_id"] == null).ToArray();
+        if (saved.Length > 0 || groups.Count == 0)
+            rows.Add(MachineSection("hosts.saved", saved.Length == 0
+                ? Text(locale.Get("hosts.empty")).Wrap().FontSize(Design.Compact ? 14 : 12).Color(Design.Muted).Padding(12)
+                : Column(saved.Select(h => MachineRow(h["host_id"]!.ToString(), null)).ToArray()).AlignItems(Align.Stretch)));
         return rows;
     }
 
     private Node MachineRow(string id, string? group)
     {
-        var row = Button(HostName(id), () => ShowHost(id));
+        var row = MachineButton("monitor", HostName(id), () => ShowHost(id));
         if (id.Length == 0) return row;
         var entries = new List<MenuEntry>();
         bool hidden = hiddenMembers.Contains(id);
@@ -377,6 +418,7 @@ public sealed partial class Machines : Component
         {
             var id = await Connection.PairAsync(Invitation.Trim(), string.IsNullOrWhiteSpace(Address) ? null : Address.Trim());
             Invitation = Address = "";
+            PairPage = false;
             await ReadMachines();
             if (LookupHost(id) is { } host && host["space_id"] == null && (string?)host["group_id"] is { } group)
                 ShowGroup(group, id);
@@ -408,25 +450,77 @@ public sealed partial class Machines : Component
     }
 #endif
 
-    private Node Picker()
+    [State] private partial bool PairPage { get; set; }
+
+    private static Node MachineButton(string icon, string label, Action select) =>
+        Row(Design.Icon(icon), Text(label).FontSize(16).FontWeight(500).Grow(), Design.Icon("chevron-right", 14))
+            .AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 8, 12, 8).Foreground(Design.Ink)
+            .CornerRadius(10).Hover(style => style.Background(Design.Hover)).Clickable(select).AccessibleName(label);
+
+    private Node MachineSection(string key, Node body) =>
+        Column(Text(locale.Get(key)).FontSize(12).FontWeight(500).Color(Design.Muted).Padding(12, 0, 0, 8),
+            Column(body).AlignItems(Align.Stretch).Background(Design.Popover).Border(1, Design.Border).CornerRadius(10))
+            .AlignItems(Align.Stretch);
+
+    private Node Picker() => Column(
+        Stack(Row(Row(Show(() => PairPage,
+                    () => Design.IconButton("arrow-left", locale.Get("settings.back"), () => PairPage = false)),
+                Text(() => locale.Get(PairPage ? "hosts.pair.page_title" : "hosts.title"))
+                    .FontSize(16).FontWeight(500).Grow().Color(Design.Ink)).MaxWidth(768).Grow().AlignItems(Align.Center))
+                .Padding(Design.Compact ? 16 : 24, 0).AlignItems(Align.Center).Justify(Justify.Center),
+            Row(Show(() => open.Contains(Selected), () => Design.IconButton("close", locale.Get("hosts.close"), ClosePicker)),
+                Design.Caption()).AlignSelf(Align.End, Align.Center).Padding(0, 0, 8, 0)).Height(52).AlignItems(Align.Stretch),
+        ScrollView(Row(Column(Show(() => PairPage, PairingPage, MachinesPage),
+                    Text(() => Failure).FontSize(14).Color(Design.Negative).Wrap().Visible(() => Failure.Length > 0))
+                .AlignItems(Align.Stretch).MaxWidth(768).Gap(12).Grow())
+            .Justify(Justify.Center).Padding(Design.Compact ? 16 : 24, 24)).Grow())
+        .AlignItems(Align.Stretch).Foreground(Design.Ink).Background(DesignWindow.PageSurface).Grow()
+        .OnKeyDown(e =>
+        {
+            if (e.Key != Key.Escape) return;
+            if (PairPage) PairPage = false;
+            else if (open.Contains(Selected)) ClosePicker();
+            e.Handled = true;
+        });
+
+    private Node MachinesPage()
     {
-        var content = Column(Row(Text(locale.Get("hosts.title")).FontSize(26).Grow(),
-            Show(() => open.Contains(Selected), () => SubtleButton(locale.Get("hosts.close"), () => Choosing = false)))
-            .AlignItems(Align.Center)).Gap(10).Padding(20);
-        if (!Mobile) content.Add(Button(locale.Get("hosts.this_computer"), () => ShowHost("")));
+        var content = Column().AlignItems(Align.Stretch).Gap(24);
+        if (!Mobile)
+        {
+            var local = Column(MachineButton("monitor", locale.Get("hosts.this_computer"), () => ShowHost("")))
+                .AlignItems(Align.Stretch);
+            if (!OperatingSystem.IsBrowser() && workspaces.TryGetValue("", out var workspace))
+                local.Add(workspace.HostInvitation(() => { ShowHost(""); workspace.OpenRemoteSettings(); }));
+            content.Add(MachineSection("hosts.this_machine_section", local));
+        }
         if (!OperatingSystem.IsBrowser())
         {
             content.Add(Dynamic(MachineRows));
-            content.Add(TextField(() => Invitation, v => Invitation = v).Header(locale.Get("hosts.pair.invitation"))
-                .Placeholder(locale.Get("hosts.pair.invitation_placeholder")));
-            content.Add(TextField(() => Address, v => Address = v).Header(locale.Get("hosts.pair.address"))
-                .Placeholder(locale.Get("hosts.pair.address_placeholder")));
-#if IOS || ANDROID
-            content.Add(Button(locale.Get("hosts.pair.scan"), ScanInvitation));
-#endif
-            content.Add(AccentButton(locale.Get("hosts.pair.action"), Pair).Enabled(() => Invitation.Length > 0));
+            content.Add(MachineSection("hosts.pair.title", MachineButton("plus", locale.Get("hosts.pair.paste"), () =>
+                { Failure = ""; PairPage = true; })));
         }
-        content.Add(Text(() => Failure));
-        return ScrollView(content).Grow();
+        return content;
+    }
+
+    private Node PairingPage()
+    {
+        var invitation = TextField(() => Invitation, v => Invitation = v).AccessibleName(locale.Get("hosts.pair.invitation"))
+            .Placeholder(locale.Get("hosts.pair.invitation_placeholder"));
+        var connect = AccentButton(locale.Get("hosts.pair.action"), Pair).Enabled(() => Invitation.Length > 0);
+        var fields = Column(Text(locale.Get("hosts.pair.invitation")).FontSize(16).FontWeight(500),
+            Text(locale.Get("hosts.pair.description")).Wrap().Color(Design.Muted).FontSize(Design.Compact ? 14 : 12))
+            .AlignItems(Align.Stretch).Gap(8).Padding(12);
+        fields.Add(Design.Compact ? Column(invitation, connect).AlignItems(Align.Stretch).Gap(8)
+            : Row(invitation.Grow(), connect).AlignItems(Align.Center).Gap(8));
+#if IOS || ANDROID
+        fields.Add(SubtleButton(locale.Get("hosts.pair.scan"), ScanInvitation));
+#endif
+        fields.Add(Show(() => Failure.Length > 0 || Address.Length > 0, () =>
+            Column(Text(locale.Get("hosts.pair.address")).FontSize(16),
+                Text(locale.Get("hosts.pair.address_description")).Wrap().FontSize(12).Color(Design.Muted),
+                TextField(() => Address, v => Address = v).AccessibleName(locale.Get("hosts.pair.address"))
+                    .Placeholder(locale.Get("hosts.pair.address_placeholder"))).AlignItems(Align.Stretch).Gap(4)));
+        return Column(fields).AlignItems(Align.Stretch).CornerRadius(10).Border(1, Design.Border).Background(Design.Popover);
     }
 }

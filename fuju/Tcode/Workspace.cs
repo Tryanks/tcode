@@ -11,8 +11,10 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     private Locale locale = new();
     private string? language;
     private AppWindow window = null!;
+    private bool initialSelectionStarted;
+    private int navigationVersion;
     private bool openLatest = Environment.GetCommandLineArgs().Contains("--open-latest");
-    private static readonly string[] ThreadTopics = ["session_status", "session_plan", "session_events"];
+    private static readonly string[] ThreadTopics = ["session_status", "session_plan", "session_events", "git_status"];
 
     [State] public partial long Revision { get; set; }
     [State] public partial string Error { get; set; } = "";
@@ -57,8 +59,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         OpenAtEntry(id, request.Position is { } at ? "#" + at : null);
     }
     internal JsonNode? MachineGroup { get { _ = Revision; return Hosting?["group"]; } }
+    internal bool ShowsGroupSidebar => MainPage != "settings" && (Design.Compact || !SidebarCollapsed);
     internal bool CanCreateGroupThread { get { _ = Revision; return Online && !ViewOnly && (string?)Scope?["type"] == "full"; } }
-    internal void StartGroupThread() => _ = NewThread();
+    internal void StartGroupThread() => _ = StartProjectThread("");
     internal IEnumerable<JsonNode> GroupThreads(string query)
     {
         _ = IndexRevision;
@@ -66,15 +69,32 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         return replica.Sessions.Values.Where(s => s["archived_at"] == null &&
             ((string?)s["title"] ?? "").Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase));
     }
-    internal Node GroupThreadRow(JsonNode thread, Action activate) => ThreadRow(thread, activate);
+    internal Node GroupThreadRow(JsonNode thread, string name, Action activate) => ThreadRow(thread, activate, name);
+    internal void AddGroupProject() => _ = AddProject();
+
     internal Node GroupSection(string name, Action activate, bool initiallyExpanded, Action<bool> saveExpanded)
     {
         var expanded = new Signal<bool>(initiallyExpanded);
-        return Column(Row(SubtleButton(name, () => { expanded.Value = !expanded.Value; saveExpanded(expanded.Value); }).Grow(),
-            SubtleButton("+", () => { activate(); _ = NewThread(); }).AccessibleName(L("sidebar.create_thread"))
-                .Visible(() => { _ = Revision; return Online && !ViewOnly; })),
-            Show(() => !Online, () => Text(() => Error).Wrap()),
-            Show(() => { _ = IndexRevision; return expanded.Value && Online && (string?)Scope?["type"] == "full"; }, () => Column(For(SidebarEntries, row => row.Key, row => SidebarItem(row, activate))))).Gap(4).AlignItems(Align.Stretch);
+        return Column(Dynamic(() =>
+        {
+            var title = L("sidebar.host").Replace("%{name}", name);
+            var toggle = Row(Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted),
+                Spacer().Width(6).Height(6).CornerRadius(3).Background(Online ? Design.Positive : Design.Muted),
+                Text(name).MaxLines(1).FontSize(13).FontWeight(600).Grow())
+                .Gap(6).Padding(8, 0).AlignItems(Align.Center).Height(32).Grow()
+                .Hover(s => s.Background(Design.Hover)).CornerRadius(7).AccessibleName(title)
+                .Role(Fuju.Accessibility.SemanticRole.Button).Clickable(() =>
+                {
+                    expanded.Value = !expanded.Value;
+                    saveExpanded(expanded.Value);
+                });
+            return Row(toggle, Design.IconButton("plus", L("sidebar.create_thread"), () => { activate(); _ = NewThread(); }, 14, 24)
+                .Visible(() => CanCreateGroupThread)).AlignItems(Align.Center);
+        }),
+            Show(() => !Online && Error.Length > 0, () => Text(() => Error).FontSize(12).Foreground(Design.Muted).Padding(8).Wrap()),
+            Show(() => { _ = IndexRevision; return expanded.Value && Online && (string?)Scope?["type"] == "full"; }, () =>
+                Column(For(SidebarEntries, row => row.Key, row => SidebarItem(row, activate))).AlignItems(Align.Stretch)))
+            .AlignItems(Align.Stretch);
     }
     private void Refresh() => Revision++;
     private void OpenConversation()
@@ -101,14 +121,26 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             Dynamic(() =>
             {
                 _ = LanguageRevision;
-                return Row(
-                    Show(() => groupSidebar?.Invoke() != true && (window.Size.Width >= 900 ? !SidebarCollapsed : Page == "threads"), () =>
-                        Sidebar().Width(() => window.Size.Width >= 900 ? 265 : window.Size.Width)),
-                    Show(() => window.Size.Width >= 900 || Page != "threads", () =>
-                        HostPanes().Grow())
-                ).AlignItems(Align.Stretch).Grow();
+                return Stack(Show(() => MainPage == "settings", SettingsView, WorkspaceShell),
+                    Show(() => Page == "palette", PaletteView)).AlignItems(Align.Stretch).Grow();
             }).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
+    }
+
+    private readonly Signal<float> sidebarWidth = new(Design.SidebarWidth);
+
+    private Node WorkspaceShell()
+    {
+        // SplitPanel identifies its end pane by node identity. A Show node flattens into its parent.
+        Node Chat() => Column(Show(() => MainPage == "hosts" && MachinePicker != null,
+            () => MachinePicker!(), () => Show(() => groupSidebar?.Invoke() == true && WaitingForGroupIndex,
+                SidebarChrome.Loading, HostPanes).Grow()).Grow()).AlignItems(Align.Stretch).Background(DesignWindow.ChatCanvas).Grow();
+        return Show(() => Design.Compact,
+            () => Show(() => MainPage == "threads", Sidebar,
+                () => Show(() => MainPage == "arrange", ArrangeThreadsView, Chat).Grow()).Grow(),
+            () => Show(() => groupSidebar?.Invoke() != true && !SidebarCollapsed,
+                () => SplitPanel(Sidebar(), Chat(), Orientation.Horizontal, 220, 0,
+                    () => sidebarWidth.Value, value => sidebarWidth.Value = Math.Clamp(value, 220, 380)).Grow(), Chat).Grow()).Grow();
     }
 
     private void Receive(JsonNode envelope)
@@ -121,12 +153,15 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         if (type == "scope_snapshot" && replica.Scope != null &&
             (!JsonNode.DeepEquals(replica.Scope, data?["scope"]) || replica.ViewOnly != ((bool?)data?["view_only"] ?? false)))
         {
+            InvalidateArtwork();
             readThrough.Clear();
             localProjectFolds.Clear();
             MessageHits = null;
             ProjectFilter = Search = Error = "";
             ResetPaneLayout();
         }
+        if (type == "index_upsert_project" && (string?)data?["id"] is { } changedProject) InvalidateArtwork(changedProject);
+        if (type == "index_remove_project" && data is JsonValue removedProject) InvalidateArtwork(removedProject.ToString());
         if (topic == "terminal" || envelope["topic"]?["content"]?["session_id"] != null)
         {
             DeliverPaneEvents(envelope, threadEvent: true);
@@ -158,14 +193,12 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             case "index_snapshot":
                 RestoreDeviceNavigation();
                 OpenRequestedThread();
-                if (openLatest)
+                if (!initialSelectionStarted && requestedThread == null && ActivePane.Thread.SessionId.Length == 0 &&
+                    (openLatest || (!Design.Compact && HostIsVisible && Page == "threads")))
                 {
+                    initialSelectionStarted = true;
+                    _ = OpenInitialThread(openLatest);
                     openLatest = false;
-                    if (!ViewOnly && (string?)Scope?["type"] == "full")
-                        _ = SelectResult(SendCommand("open_latest_session"));
-                    else if (replica.Sessions.Values.Where(row => row["archived_at"] == null)
-                        .OrderByDescending(row => (long?)row["updated_at"]).FirstOrDefault() is { } latest)
-                        SelectSession(latest["id"]!.ToString());
                 }
                 goto case "index_upsert_session";
             case "index_upsert_session": case "index_upsert_project":
@@ -194,6 +227,43 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         Refresh();
     }
 
+    private async Task OpenInitialThread(bool latest)
+    {
+        var slot = ActivePane;
+        int version = navigationVersion;
+        bool StillWaiting() => !Unmounted.IsCancellationRequested && version == navigationVersion &&
+            requestedThread == null && ActivePane == slot && slot.Thread.SessionId.Length == 0 && Page is "threads" or "chat";
+        if (ViewOnly || (string?)Scope?["type"] != "full")
+        {
+            if (latest && replica.Sessions.Values.Where(row => row["archived_at"] == null)
+                .OrderByDescending(row => (long?)row["updated_at"]).FirstOrDefault() is { } visible)
+                SelectPaneSession(visible["id"]!.ToString(), slot);
+            return;
+        }
+        async Task OpenDraft()
+        {
+            var projects = Projects.Where(p => (bool?)p["quick_chat"] != true);
+            var last = (string?)Settings?["last_project_id"];
+            var project = projects.FirstOrDefault(p => (string?)p["id"] == last) ?? projects.FirstOrDefault();
+            var command = project == null ? SendCommand("start_scratch_draft") :
+                SendCommand("start_draft", new() { ["project_id"] = (string?)project["id"], ["cwd"] = (string?)project["root"] });
+            var draft = await command.ConfigureAwait(false);
+            window.Post(() =>
+            {
+                if (StillWaiting() && (string?)draft?["type"] == "session_id" && (string?)draft["content"] is { } created)
+                    SelectPaneSession(created, slot);
+            });
+        }
+        if (!latest) { await OpenDraft().ConfigureAwait(false); return; }
+        var result = await SendCommand("open_latest_session").ConfigureAwait(false);
+        window.Post(() =>
+        {
+            if (!StillWaiting() || (string?)result?["type"] != "session_id") return;
+            if ((string?)result["content"] is { } id) SelectPaneSession(id, slot);
+            else _ = OpenDraft();
+        });
+    }
+
     private void SelectSession(string id)
     {
         var owner = paneOwner ?? this;
@@ -208,6 +278,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         ResetTools();
         replica.Select(id);
         SessionId = id;
+        if (id.Length > 0 && SessionMeta == null) _ = ResolveSelectedThread(id);
         if (id.Length > 0)
             foreach (var topic in ThreadTopics) Subscribe(topic, SessionFields(id));
         Page = "chat";
@@ -225,7 +296,18 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
 
     private async Task SelectResult(Task<JsonNode?> result)
     {
-        if (await result is { } response && (string?)response["type"] == "session_id" && (string?)response["content"] is { } id)
-            SelectSession(id);
+        var owner = paneOwner ?? this;
+        var pane = owner.ActivePane;
+        string from = owner.Page;
+        int version = ++owner.navigationVersion;
+        var response = await result.ConfigureAwait(false);
+        // The initiating row may already have been replaced by the host's index update.
+        owner.window.Post(() =>
+        {
+            if (owner.Unmounted.IsCancellationRequested || owner.navigationVersion != version ||
+                owner.ActivePane != pane || owner.Page != from) return;
+            if ((string?)response?["type"] == "session_id" && (string?)response["content"] is { } id)
+                owner.SelectPaneSession(id, pane);
+        });
     }
 }

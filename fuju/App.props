@@ -14,6 +14,10 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/DMSans[wght].ttf" LogicalName="Tcode.Fonts.DMSans" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/lilex/*.ttf" LogicalName="Tcode.Fonts.%(Filename)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../themes/tcode.json" LogicalName="Tcode.Theme" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/icons/*.svg" LogicalName="Tcode.Icons.%(Filename)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/icons/bundled/*.svg" LogicalName="Tcode.Icons.Bundled.%(Filename)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../crates/preview-mcp/src/page/agent.js" LogicalName="Tcode.PreviewAgent.js" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../locales/*.yml" WithCulture="false" LogicalName="Tcode.Locale.%(Filename)" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />

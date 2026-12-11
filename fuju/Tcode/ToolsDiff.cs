@@ -103,7 +103,7 @@ internal sealed class UnifiedDiff
 public sealed partial class Workspace
 {
     [State] private partial bool SplitDiff { get; set; }
-    [State] private partial bool WrapDiff { get; set; } = true;
+    [State] private partial bool WrapDiff { get; set; }
 
     private Node RenderDiff(JsonNode file, string patch, bool local)
     {
@@ -138,13 +138,13 @@ public sealed partial class Workspace
         }
     }
 
-    private async Task CommentOnDiff(string path, UnifiedDiff diff)
+    private async Task CommentOnDiff(string path, UnifiedDiff diff, bool baseSide = false, int? selectedLine = null, string? sectionId = null, string? sectionTitle = null)
     {
         var session = SessionId;
         var generation = diffRequest;
         bool branch = BranchDiff;
-        var old = new Signal<bool>(false);
-        var range = TextField().Header(path).Placeholder("12–14");
+        var old = new Signal<bool>(baseSide);
+        var range = TextField(selectedLine?.ToString() ?? "").Header(path).Placeholder("12–14");
         var body = TextArea().Header(L("diff.comment_placeholder")).Height(100);
         var panel = Column(CheckBox(L("pull_requests.conversation.base_side"), () => old.Value, v => old.Value = v), range, body).Gap(4);
         if (!await Form(L("diff.add_comment"), panel, "diff.submit_comment") || ViewOnly || session != SessionId
@@ -161,8 +161,8 @@ public sealed partial class Workspace
             ["session_id"] = session, ["comment"] = new JsonObject
             {
                 ["file"] = path, ["line_start"] = start, ["line_end"] = end, ["side"] = old.Value ? "old" : "new",
-                ["text"] = body.Text, ["code_excerpt"] = excerpt, ["section_id"] = branch ? "branch" : "unstaged",
-                ["section_title"] = branch ? "Branch changes" : "Working tree", ["start_index"] = first, ["end_index"] = last,
+                ["text"] = body.Text, ["code_excerpt"] = excerpt, ["section_id"] = sectionId ?? (branch ? "branch" : "unstaged"),
+                ["section_title"] = sectionTitle ?? (branch ? "Branch changes" : "Working tree"), ["start_index"] = first, ["end_index"] = last,
             },
         });
     }

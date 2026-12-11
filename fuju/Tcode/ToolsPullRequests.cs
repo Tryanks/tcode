@@ -11,6 +11,9 @@ public sealed partial class Workspace
     [State] public partial long PullRequestVersion { get; set; }
     [State] public partial string PullRequestFile { get; set; } = "";
 
+    [State] private partial bool PrShowConversation { get; set; }
+    [State] private partial bool PrShowsTools { get; set; }
+    private readonly Dictionary<string, string> prReadErrors = new(StringComparer.Ordinal);
     private JsonNode? selectedPrKey;
     private JsonNode? prConversation;
     private JsonNode? prActionState;
@@ -24,6 +27,8 @@ public sealed partial class Workspace
     private void ClearPullRequests()
     {
         prGeneration++;
+        prReadErrors.Clear();
+        PrShowConversation = PrShowsTools = false;
         selectedPrKey = prConversation = prActionState = null;
         prFiles.Clear();
         prViewed.Clear();
@@ -33,91 +38,186 @@ public sealed partial class Workspace
         PullRequestVersion++;
     }
 
-    private Node PullRequestsView() => Column(
-        Row(TextField(() => PullRequestReference, value => PullRequestReference = value)
-                .Placeholder(L("pull_requests.dialog_placeholder")).Grow(),
-            Button(L("pull_requests.dialog_link"), LinkPullRequest)
-                .Enabled(() => !ViewOnly && PullRequestReference.Trim().Length > 0)).Gap(4),
-        Dynamic(() =>
+    private Node PullRequestsView() => Dynamic(() =>
+    {
+        _ = Revision;
+        _ = PullRequestVersion;
+        var links = ToolItems(SessionMeta?["pull_requests"]).Where(link => ToolString(link, "source") != "dismissed").ToList();
+        if (selectedPrKey is JsonNode detail) return ScrollView(PrDetails(detail).AlignSelf(Align.Stretch)).Grow();
+        var linkButton = ViewOnly ? null : Row(Design.Icon("plus", 14), Text(L("pull_requests.link_menu")).FontSize(14))
+            .Gap(5).Padding(10, 2).Border(1, Design.Border).CornerRadius(7).AlignItems(Align.Center)
+            .Clickable(() => _ = PromptPullRequest()).AccessibleName(L("pull_requests.link_menu"));
+        Node Inspector() => Show(() => SessionStatus?["injected_tools"] is JsonObject, () =>
         {
-            _ = Revision;
-            var list = Column().Gap(4);
-            var links = ToolItems(SessionMeta?["pull_requests"])
-                .Where(link => ToolString(link, "source") != "dismissed").ToList();
-            if (links.Count == 0)
-                list.Add(Text(L("pull_requests.empty_title")));
-            if (!ViewOnly && links.Any(link => link["watch"] != null))
+            var injected = SessionStatus!["injected_tools"]!;
+            var label = L("pull_requests.agent_sees");
+            return Column(Row(Design.Icon("bot", 13), Text(label).FontSize(12).Color(Design.Muted))
+                .AlignItems(Align.Center).Gap(5).Padding(12, 0).Height(32)
+                .Clickable(() => PrShowsTools = !PrShowsTools).AccessibleName(label),
+                Show(() => PrShowsTools, () =>
+                {
+                    var body = Column().Gap(4).AlignItems(Align.Stretch).Padding(12, 4);
+                    foreach (var tool in ToolItems(injected["tools"]).OfType<JsonArray>().Where(t => t.Count == 2))
+                        body.Add(Column(Text(tool[0]?.ToString() ?? "").Font(Design.Mono), Text(tool[1]?.ToString() ?? "").Wrap().Color(Design.Muted)));
+                    if (!ToolBool(injected, "attached")) body.Add(Text(L("pull_requests.agent_not_attached")).Wrap().Color(Design.Muted));
+                    foreach (var instruction in ToolItems(injected["instructions"])) body.Add(Text(ToolString(instruction, "text")).Wrap().Selectable());
+                    return ScrollView(body).MaxHeight(220);
+                })).AlignItems(Align.Stretch);
+        });
+        if (links.Count == 0) return Column(ToolEmpty("git-pull-request", "pull_requests.empty_title", "pull_requests.empty_desc", linkButton), Inspector())
+            .Grow().AlignItems(Align.Stretch);
+        var list = Column().Gap(4).Padding(8).AlignItems(Align.Stretch);
+        foreach (var link in links)
+        {
+            if (link["key"] is not JsonNode key) continue;
+            var snapshot = link["snapshot"];
+            string title = ToolString(snapshot, "title");
+            var label = Row(Design.Icon("git-pull-request", 14).Foreground(Design.Positive), Text("#" + key["number"]).Font(Design.Mono).FontSize(12),
+                Text(title).FontSize(14).MaxLines(1).Grow()).AlignItems(Align.Center).Gap(6);
+            foreach (var badge in PrBadges(snapshot, false)) label.Add(badge);
+            var actions = PrLinkMenu(link, key);
+            label.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()), () => { }, 13, 24)
+                .MenuFlyout(actions));
+            string sections = string.Join("  ·  ", new[] { L("pull_requests.source_" + ToolString(link, "source")), ToolString(snapshot?["author"], "login"),
+                snapshot == null ? "" : ToolString(snapshot, "head_branch") + " → " + ToolString(snapshot, "base_branch") }.Where(v => v.Length > 0));
+            var info = Row(Text(sections).FontSize(12).Color(Design.Muted).MaxLines(1));
+            if (snapshot?["additions"] != null) info.Add(Text("  +" + snapshot["additions"]).FontSize(12).Color(Design.Positive));
+            if (snapshot?["deletions"] != null) info.Add(Text(" −" + snapshot["deletions"]).FontSize(12).Color(Design.Negative));
+            list.Add(Column(label, info.Padding(20, 0)).AlignItems(Align.Stretch).Padding(10, 4).CornerRadius(8)
+                .Hover(style => style.Background(Design.Hover)).Clickable(() => _ = ReadPullRequest(key)).AccessibleName(title).ContextMenu(actions));
+        }
+        int open = links.Count(link => ToolString(link["snapshot"], "state") == "open");
+        string summary = L("pull_requests.summary_open").Replace("%{count}", open.ToString()) + " · " +
+            L("pull_requests.summary_linked").Replace("%{count}", links.Count.ToString());
+        long synced = links.Select(link => (long?)link["snapshot"]?["synced_at"] ?? 0).Max();
+        if (synced > 0) summary += " · " + L("pull_requests.summary_synced").Replace("%{ago}", ThreadAge(synced));
+        var footer = Row(Text(summary).FontSize(12).Color(Design.Muted).MaxLines(1).Grow())
+            .Height(39).Padding(8, 0).Gap(6).AlignItems(Align.Center);
+        if (!ViewOnly && links.Any(link => link["watch"] != null))
+        {
+            bool paused = ToolBool(SessionMeta, "pull_request_watches_paused");
+            footer.Add(Design.IconButton(paused ? "play" : "pause", L(paused ? "pull_requests.resume_monitoring" : "pull_requests.pause_monitoring"),
+                () => Command("set_pull_request_watches_paused", new() { ["session_id"] = SessionId, ["paused"] = !paused })));
+        }
+        if (!ViewOnly) footer.Add(Row(Design.Icon("plus", 13), Text(L("pull_requests.link_short")).FontSize(14))
+            .AlignItems(Align.Center).Gap(2).Padding(5, 0).CornerRadius(8).Border(1, Design.Border).Clickable(() => _ = PromptPullRequest()));
+        return Column(ScrollView(list).Grow(), Inspector(), Spacer().Height(1).Background(Design.Border), footer).AlignItems(Align.Stretch).Grow();
+    });
+
+    private MenuEntry[] PrLinkMenu(JsonNode link, JsonNode key)
+    {
+        var actions = new List<MenuEntry>();
+        if (link["url"] is JsonNode url) actions.Add(MenuFlyoutItem(L("pull_requests.media.open_in_browser"), () => _ = OpenExternal(url.ToString())));
+        if (!ViewOnly)
+        {
+            bool watched = link["watch"] != null;
+            actions.Add(MenuFlyoutItem(L(watched ? "pull_requests.stop_watching" : "pull_requests.watch"), () =>
+                Command("watch_pull_request", new() { ["session_id"] = SessionId, ["key"] = key.DeepClone(), ["watching"] = !watched })));
+            actions.Add(MenuFlyoutItem(L("pull_requests.unlink"), () => _ = Unlink()));
+        }
+        return actions.ToArray();
+        async Task Unlink()
+        {
+            var session = SessionId;
+            var result = await SendCommand("unlink_pull_request", PrTarget(key));
+            if (result != null && SessionId == session && JsonNode.DeepEquals(key, selectedPrKey)) ClearPullRequests();
+        }
+    }
+
+    private IEnumerable<Node> PrBadges(JsonNode? snapshot, bool labels)
+    {
+        foreach (var (field, prefix, icon) in new[] { ("checks_state", "checks_", "circle-check"), ("review_decision", "review_", "badge-check") })
+        {
+            string state = ToolString(snapshot, field);
+            if (state.Length == 0) continue;
+            string label = L("pull_requests." + prefix + state);
+            var tone = state is "passing" or "approved" ? Design.Positive : state is "failing" or "changes_requested" ? Design.Negative : Design.Warning;
+            var row = Row(Design.Icon(icon, 14).Foreground(tone)).AlignItems(Align.Center).Gap(4).ToolTip(label);
+            if (labels) row.Add(Text(label).FontSize(12));
+            yield return row;
+        }
+    }
+
+    private Node PrDetails(JsonNode key)
+    {
+        var link = ToolItems(SessionMeta?["pull_requests"]).FirstOrDefault(item => JsonNode.DeepEquals(item["key"], key));
+        var snapshot = link?["snapshot"];
+        var back = Row(Design.Icon("chevron-left", 13), Text(L("pull_requests.detail.back")).FontSize(16)).AlignItems(Align.Center)
+            .Gap(4).Clickable(ClearPullRequests).AccessibleName(L("pull_requests.detail.back_tooltip"));
+        var bar = Row(back, Spacer().Grow(), Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"), () => _ = ReadPullRequest(key, true), 14));
+        if (link?["url"] is { } url) bar.Add(Design.IconButton("external-link", L("pull_requests.media.open_in_browser"), () => _ = OpenExternal(url.ToString()), 14));
+        if (link != null) bar.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()), () => { }, 14)
+            .MenuFlyout(PrLinkMenu(link, key)));
+        var details = Column().Gap(8).Padding(8).AlignItems(Align.Stretch);
+        details.Add(Row(Design.Icon("git-pull-request", 15).Foreground(Design.Positive), Text(ToolString(snapshot, "title")).FontSize(16).Wrap().Grow())
+            .Gap(7).AlignItems(Align.Center));
+        details.Add(Row(Text("#" + key["number"]).Font(Design.Mono).FontSize(12),
+            Text(L("pull_requests.state_" + (ToolBool(snapshot, "is_draft") ? "draft" : (string?)snapshot?["state"] ?? "unknown"))).FontSize(12)
+                .Color(Design.Positive).Padding(7, 1).CornerRadius(6).Background(AddedBand),
+            Text(ToolString(snapshot?["author"], "login")).FontSize(12).Color(Design.Muted),
+            Text(ToolString(snapshot, "base_branch") + " ← " + ToolString(snapshot, "head_branch")).Font(Design.Mono).FontSize(12).Color(Design.Muted))
+            .Gap(6).AlignItems(Align.Center));
+        var badges = Row().Gap(8);
+        foreach (var badge in PrBadges(snapshot, true)) badges.Add(badge);
+        details.Add(badges);
+        Node Segment(string label, bool conversation)
+        {
+            var node = Row(Text(label).FontSize(14)).Height(30).Grow().AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(7);
+            if (PrShowConversation == conversation) node.Background(Design.Popover);
+            return node.Clickable(() => PrShowConversation = conversation).AccessibleName(label);
+        }
+        string fileLabel = snapshot?["changed_files"] is { } n ? L("pull_requests.detail.files_count").Replace("%{count}", n.ToString()) : L("pull_requests.detail.files");
+        var tabs = Row(Row(Segment(fileLabel, false), Segment(L("pull_requests.detail.conversation"), true)).Padding(2).CornerRadius(8)
+            .Background(Design.Secondary).Grow()).AlignItems(Align.Center).Gap(5);
+        if (snapshot?["additions"] != null) tabs.Add(Text("+" + snapshot["additions"]).FontSize(12).Color(Design.Positive));
+        if (snapshot?["deletions"] != null) tabs.Add(Text("−" + snapshot["deletions"]).FontSize(12).Color(Design.Negative));
+        details.Add(tabs);
+        string section = PrShowConversation ? "conversation" : "files";
+        if (prReadErrors.TryGetValue(section, out var why))
+            details.Add(Column(Text(L("pull_requests." + section + ".load_failed")).FontSize(16),
+                Text(why).FontSize(13).Color(Design.Muted).Wrap(),
+                Row(Text(L("pull_requests.detail.retry"))).Padding(6, 0).CornerRadius(7).Border(1, Design.Border)
+                    .Clickable(() => _ = ReadPullRequest(key)).AlignSelf(Align.Start)).Gap(6).Padding(12)
+                .Background(RemovedBand).CornerRadius(9).Border(1, Design.Negative));
+        if (PrShowConversation && prConversation != null) details.Add(PrDiscussion(key, prConversation));
+        if (PrShowConversation && prActionState != null) details.Add(PrActions(key, prActionState, prConversation?["permissions"]));
+        if (!PrShowConversation && prFiles.Count > 0)
+        {
+            details.Add(Text(L("pull_requests.detail.files")));
+            foreach (var file in prFiles)
             {
-                bool paused = ToolBool(SessionMeta, "pull_request_watches_paused");
-                list.Add(Button(L(paused ? "pull_requests.resume_monitoring" : "pull_requests.pause_monitoring"),
-                    () => Command("set_pull_request_watches_paused", new() { ["session_id"] = SessionId, ["paused"] = !paused })));
-            }
-            foreach (var link in links)
-            {
-                if (link["key"] is not JsonNode key)
-                    continue;
-                var snapshot = link["snapshot"];
-                string title = $"#{key["number"]} {ToolString(snapshot, "title")}";
-                var row = Wrap(Button(title, () => ReadPullRequest(key))).Gap(4);
-                if (link["url"] is JsonNode url)
-                    row.Add(Button(L("pull_requests.media.open_in_browser"), () => OpenExternal(url.ToString())));
+                var path = ToolString(file, "path");
+                var row = Wrap(Button($"{path}   +{file["additions"]} −{file["deletions"]}",
+                    () => PullRequestFile = PullRequestFile == path ? "" : path)).Gap(4);
                 if (!ViewOnly)
                 {
-                    bool watched = link["watch"] is not null;
-                    row.Add(Button(L(watched ? "pull_requests.stop_watching" : "pull_requests.watch"),
-                        () => Command("watch_pull_request", new()
-                        {
-                            ["session_id"] = SessionId, ["key"] = key.DeepClone(), ["watching"] = !watched,
-                        })));
-                    row.Add(Button(L("pull_requests.unlink"), async () =>
-                    {
-                        var session = SessionId;
-                        var response = await SendCommand("unlink_pull_request", PrTarget(key));
-                        if (response is not null && SessionId == session && JsonNode.DeepEquals(key, selectedPrKey))
-                            ClearPullRequests();
-                    }));
+                    bool viewed = prViewed.Contains(path);
+                    row.Add(Button(L(viewed ? "pull_requests.files.mark_unviewed" : "pull_requests.files.mark_viewed"),
+                        () => SetPrViewed(key, path, !viewed)));
                 }
-                list.Add(row);
+                details.Add(row);
+                details.Add(Show(() => PullRequestFile == path, () => PrFileView(key, file)));
             }
-            return list;
-        }),
-        Dynamic(() =>
-        {
-            _ = PullRequestVersion;
-            if (selectedPrKey is not JsonNode key)
-                return null;
-            var details = Column().Gap(6);
-            details.Add(Row(Text($"{key["repository"]} #{key["number"]}"),
-                Button(L("pull_requests.detail.refresh_unloaded"), () => ReadPullRequest(key, true))).Gap(4));
-            if (prConversation is not null)
-                details.Add(PrDiscussion(key, prConversation));
-            if (prActionState is not null)
-                details.Add(PrActions(key, prActionState, prConversation?["permissions"]));
-            if (prFiles.Count > 0)
-            {
-                details.Add(Text(L("pull_requests.detail.files")));
-                foreach (var file in prFiles)
-                {
-                    var path = ToolString(file, "path");
-                    var row = Wrap(Button($"{path}   +{file["additions"]} −{file["deletions"]}",
-                        () => PullRequestFile = PullRequestFile == path ? "" : path)).Gap(4);
-                    if (!ViewOnly)
-                    {
-                        bool viewed = prViewed.Contains(path);
-                        row.Add(Button(L(viewed ? "pull_requests.files.mark_unviewed" : "pull_requests.files.mark_viewed"),
-                            () => SetPrViewed(key, path, !viewed)));
-                    }
-                    details.Add(row);
-                    details.Add(Show(() => PullRequestFile == path, () => PrFileView(key, file)));
-                }
-            }
-            if (prFilesCursor is not null)
-                details.Add(Button(L("pull_requests.detail.files"), () => NextPrFiles(key, prGeneration)));
-            return details;
-        })).Gap(8);
+        }
+        if (!PrShowConversation && prFilesCursor is not null)
+            details.Add(Button(L("pull_requests.detail.files"), () => NextPrFiles(key, prGeneration)));
+        return Column(bar.AlignItems(Align.Center).Height(39).Padding(8, 0), Spacer().Height(1).Background(Design.Border), details).AlignItems(Align.Stretch);
+    }
 
     private JsonObject PrTarget(JsonNode key) =>
         new() { ["session_id"] = SessionId, ["key"] = key.DeepClone() };
+
+    private async Task PromptPullRequest()
+    {
+        string session = SessionId;
+        var reference = TextField(PullRequestReference).Placeholder(L("pull_requests.dialog_placeholder"));
+        if (await Form(L("pull_requests.link_menu"), reference, "pull_requests.dialog_link") && session == SessionId &&
+            !ViewOnly && !string.IsNullOrWhiteSpace(reference.Text))
+        {
+            PullRequestReference = reference.Text;
+            await LinkPullRequest();
+        }
+    }
 
     private async Task LinkPullRequest()
     {
@@ -136,15 +236,36 @@ public sealed partial class Workspace
         if (args is not null)
             read["content"] = args;
         data["read"] = read;
-        var response = await Query("pull_request", data);
-        return response?["content"]?["response"]?["content"];
+        var current = connection;
+        if (current == null || !Online) return null;
+        long generation = prGeneration;
+        try
+        {
+            var response = await current.RequestAsync("query", "pull_request", data, Unmounted);
+            return response?["content"]?["response"]?["content"];
+        }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { return null; }
+        catch (Exception ex)
+        {
+            window.Post(() =>
+            {
+                if (generation != prGeneration || !Current(current)) return;
+                if (type is "files" or "conversation" or "action_state" or "viewed_files")
+                {
+                    prReadErrors[type] = ex.Message;
+                    PullRequestVersion++;
+                }
+                else Error = ex.Message;
+            });
+            return null;
+        }
     }
 
     private async Task ReadPullRequest(JsonNode key, bool refresh = false)
     {
         var generation = ++prGeneration;
-        if (!JsonNode.DeepEquals(key, selectedPrKey))
-            PullRequestComment = "";
+        if (!JsonNode.DeepEquals(key, selectedPrKey)) { PullRequestComment = ""; PrShowConversation = false; }
+        prReadErrors.Clear();
         selectedPrKey = key;
         prFiles.Clear();
         prViewed.Clear();
@@ -161,26 +282,33 @@ public sealed partial class Workspace
         var state = PrRead(key, "action_state");
         var viewed = PrRead(key, "viewed_files");
         await Task.WhenAll(conversation, state, viewed, NextPrFiles(key, generation));
-        if (generation != prGeneration)
-            return;
-        foreach (var pair in ToolItems((await viewed)?["files"]).OfType<JsonArray>())
-            if (pair.Count == 2 && pair[1]?.ToString() == "viewed")
-                prViewed.Add(pair[0]!.ToString());
-        prConversation = await conversation;
-        prActionState = await state;
-        PullRequestVersion++;
+        var readFiles = await viewed;
+        var discussion = await conversation;
+        var actions = await state;
+        window.Post(() =>
+        {
+            if (generation != prGeneration) return;
+            foreach (var pair in ToolItems(readFiles?["files"]).OfType<JsonArray>())
+                if (pair.Count == 2 && pair[1]?.ToString() == "viewed") prViewed.Add(pair[0]!.ToString());
+            prConversation = discussion;
+            prActionState = actions;
+            PullRequestVersion++;
+        });
     }
 
     private async Task NextPrFiles(JsonNode key, long generation)
     {
         var result = await PrRead(key, "files", new() { ["cursor"] = prFilesCursor });
-        if (generation != prGeneration || result is null)
-            return;
-        prBase = ToolString(result, "base");
-        prHead = ToolString(result, "head");
-        prFiles.AddRange(ToolItems(result["files"]));
-        prFilesCursor = (string?)result["next_cursor"];
-        PullRequestVersion++;
+        if (result == null) return;
+        window.Post(() =>
+        {
+            if (generation != prGeneration) return;
+            prBase = ToolString(result, "base");
+            prHead = ToolString(result, "head");
+            prFiles.AddRange(ToolItems(result["files"]));
+            prFilesCursor = (string?)result["next_cursor"];
+            PullRequestVersion++;
+        });
     }
 
     private async Task ApplyPrAction(JsonNode key, string type, JsonObject? content = null)

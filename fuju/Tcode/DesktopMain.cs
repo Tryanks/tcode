@@ -51,6 +51,9 @@ internal static class DesktopMain
             return 1;
         }
         using var platform = new DesktopPlatform();
+#if !TCODE_WINDOWS && !TCODE_MACOS
+        DesignWindow.Wayland = platform.Backend == Fuju.Linux.LinuxBackend.Wayland;
+#endif
         return App.Run(new MainApp(), platform);
     }
 }

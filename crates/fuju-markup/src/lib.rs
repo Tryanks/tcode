@@ -14,11 +14,29 @@ pub fn render(kind: &str, args: &Value) -> Result<Value, String> {
     let source = args["source"].as_str().ok_or("Missing markup source.")?;
     let dark = args["dark"].as_bool().unwrap_or(false);
     catch_unwind(AssertUnwindSafe(|| match kind {
+        "qr" => qr(source),
         "math" => math(source, args["display"].as_bool().unwrap_or(false), dark),
         "highlight" => highlight::highlight(source, args["language"].as_str().unwrap_or(""), dark),
         _ => Err("Unknown markup format.".into()),
     }))
     .map_err(|_| "Unable to render markup.".to_owned())?
+}
+
+fn qr(source: &str) -> Result<Value, String> {
+    use qrcode::{QrCode, render::svg};
+
+    if source.is_empty() || source.len() > 4096 {
+        return Err("Invalid QR code length.".into());
+    }
+    let code = QrCode::new(source.as_bytes()).map_err(|e| e.to_string())?;
+    let svg = code
+        .render::<svg::Color>()
+        .quiet_zone(false)
+        .module_dimensions(1, 1)
+        .dark_color(svg::Color("#000"))
+        .light_color(svg::Color("none"))
+        .build();
+    Ok(json!({ "size": code.width(), "svg": svg }))
 }
 
 fn math(source: &str, display: bool, dark: bool) -> Result<Value, String> {
@@ -54,6 +72,18 @@ fn math(source: &str, display: bool, dark: bool) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qr_draws_only_modules_and_bounds_the_local_input() {
+        let invitation = "tcode://pair?test-only=value";
+        let qr = render("qr", &json!({"source": invitation})).unwrap();
+        let svg = qr["svg"].as_str().unwrap();
+        assert!(qr["size"].as_u64().unwrap() >= 21);
+        assert!(svg.contains("<path"));
+        assert!(!svg.contains(invitation));
+        assert!(render("qr", &json!({"source": ""})).is_err());
+        assert!(render("qr", &json!({"source": "x".repeat(4097)})).is_err());
+    }
 
     #[test]
     fn formula_returns_self_contained_glyphs_and_baseline() {

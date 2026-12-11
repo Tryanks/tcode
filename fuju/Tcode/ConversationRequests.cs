@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Theming;
 using Fuju.Fluent;
 using static Fuju.UI;
 
@@ -29,89 +30,173 @@ public sealed partial class Workspace
         return requests;
     }
 
+    private static readonly ColorToken WaitingBorder = ColorToken.Define(Fuju.Color.Argb(0x661447e6), Fuju.Color.Argb(0x66155dfc));
+    private static readonly ColorToken WaitingFill = ColorToken.Define(Fuju.Color.Hex(0xf1f4fe), Fuju.Color.Hex(0x20252f));
+    private readonly Dictionary<(string Host, string Session, string Request), QuestionPage> requestPages = [];
+
+    private sealed class QuestionPage
+    {
+        internal readonly Signal<bool> Expanded = new(true);
+        internal readonly Signal<int> Index = new(0);
+    }
+
+    private QuestionPage RequestPage(string session, string request)
+    {
+        var key = (HostId, session, request);
+        if (!requestPages.TryGetValue(key, out var page)) requestPages[key] = page = new();
+        return page;
+    }
+
+    private static Node RequestSurface(Node body) => Column(body).AlignItems(Align.Stretch).Background(WaitingFill)
+        .Border(1, WaitingBorder).CornerRadius(14).Clip();
+
+    private static Node RequestTile(string icon) => Row(Design.Icon(icon, 17)).Width(32).Height(32)
+        .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(9).Foreground(Design.Muted).Background(Design.Secondary);
+
     private Node ApprovalPanel(string session, JsonNode request)
     {
+        string id = Field(request, "id");
+        var expanded = RequestPage(session, id).Expanded;
         var kind = request["kind"];
-        string key = Field(kind, "kind") switch
+        var (key, icon) = Field(kind, "kind") switch
         {
-            "exec_command" => "command_requested", "file_read" => "file_read_requested",
-            "file_change" => "file_requested", "plan" => "plan_requested", _ => "tool_requested"
+            "exec_command" => ("command_requested", "square-terminal"), "file_read" => ("file_read_requested", "file-text"),
+            "file_change" => ("file_requested", "pencil"), "plan" => ("plan_requested", "map"), _ => ("tool_requested", "puzzle")
         };
-        var panel = Column(Text(L("approval." + key)).FontWeight(600)).Gap(4).AlignItems(Align.Stretch);
-        var details = new[] { Field(kind, "command"), Field(kind, "cwd"), Field(kind, "name"),
-            Field(kind, "input"), Field(kind, "detail"), Field(kind, "description"), Field(request, "reason"), Field(request, "blocked_path") };
-        foreach (string detail in details.Where(value => value.Length != 0))
-            panel.Add(Text(detail).Font(CodeFont).Wrap().Selectable());
-        if (Field(kind, "markdown") is { Length: > 0 } markdown) panel.Add(MessageMarkdown(markdown));
-        if (kind?["changes"] is JsonArray changes) panel.Add(ChangedFiles(changes));
-        var options = Wrap().Gap(4);
+        string title = L("approval." + key);
+        var header = Row(RequestTile(icon), Text(title).MinWidth(0).Grow().FontSize(14).FontWeight(500),
+                Text(L("approval.pending")).FontSize(12).Color(Design.Blue),
+                Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 14)))
+            .Gap(10).Padding(14, 9, 14, 9).AlignItems(Align.Center).AccessibleName(title)
+            .Role(Fuju.Accessibility.SemanticRole.Button).Clickable(() => expanded.Value = !expanded.Value);
+        var body = Column(header).AlignItems(Align.Stretch);
+        body.Add(Show(() => expanded.Value, () =>
+        {
+            var details = Column().Gap(4).Padding(14, 0, 14, 8).AlignItems(Align.Stretch);
+            foreach (string prop in new[] { "command", "name", "input", "detail" })
+                if (Field(kind, prop) is { Length: > 0 } text) details.Add(Text(text).Font(CodeFont).FontSize(14).Wrap().Selectable());
+            if (Field(kind, "description") is { Length: > 0 } description)
+                details.Add(Text(description).FontSize(12).Color(Design.Muted).Wrap());
+            if (Field(kind, "cwd") is { Length: > 0 } cwd)
+                details.Add(Text(L("approval.in_directory").Replace("%{cwd}", cwd)).FontSize(12).Color(Design.Muted).Wrap().Selectable());
+            if (Field(kind, "markdown") is { Length: > 0 } markdown) details.Add(MessageMarkdown(markdown));
+            if (kind?["changes"] is JsonArray changes) details.Add(ChangedFiles(changes));
+            if (Field(request, "reason") is { Length: > 0 } reason) details.Add(Text(reason).Wrap().Selectable());
+            if (Field(request, "blocked_path") is { Length: > 0 } path)
+                details.Add(Text(L("approval.blocked_path").Replace("%{path}", path)).FontSize(12).Color(Design.Muted).Wrap());
+            return details;
+        }));
+        var options = Wrap().Gap(8).MinWidth(0).Grow();
         void Decide(JsonNode? decision) => Command("respond_approval", new()
-            { ["session_id"] = session, ["request_id"] = Field(request, "id"), ["decision"] = decision });
+            { ["session_id"] = session, ["request_id"] = id, ["decision"] = decision });
         foreach (var option in Elements(request["options"]))
         {
-            string label = Field(option, "label"), id = Field(option, "id");
-            options.Add(Button(label, () => Decide(new JsonObject { ["option"] = id })));
+            string label = Field(option, "label"), optionId = Field(option, "id");
+            var button = ChatAction("", label, () => Decide(new JsonObject { ["option"] = optionId }), height: 26)
+                .Border(1, Design.Input).CornerRadius(8).Background(Design.Popover);
+            if (Field(option, "kind").StartsWith("reject", StringComparison.Ordinal)) button.Foreground(Design.Negative);
+            options.Add(button);
         }
-        options.Add(Button(L("approval.cancel_turn"), () => Decide(JsonValue.Create("cancel"))));
         bool reviewed = Field(Scope?["content"]?["policy"], "approval") == "reviewed_only" && Field(kind, "kind") != "plan";
-        if (reviewed) panel.Add(Text(L("approval.space_reviewed_only")).Wrap());
-        panel.Add(options.Enabled(!ViewOnly && !reviewed));
-        return panel.Padding(8);
+        if (reviewed) body.Add(Text(L("approval.space_reviewed_only")).Wrap().Padding(14, 4, 14, 4));
+        body.Add(Row(options, ChatAction("", L("approval.cancel_turn"), () => Decide(JsonValue.Create("cancel")), secondary: true))
+            .Gap(8).AlignItems(Align.Start).Padding(14, 6, 14, 10).Enabled(!ViewOnly && !reviewed));
+        return RequestSurface(body);
     }
 
     private Node QuestionPanel(string session, JsonNode request)
     {
-        var panel = Column().Gap(6).AlignItems(Align.Stretch);
         var questions = Elements(request["questions"]).ToArray();
-        var answers = new List<(string Id, bool Multi, bool Optional, QuestionAnswer Answer)>();
+        if (questions.Length == 0) return Stack();
         string requestId = Field(request, "request_id");
+        var page = RequestPage(session, requestId);
+        var answers = new List<QuestionAnswer>();
         foreach (var question in questions)
         {
-            string id = Field(question, "id");
-            bool multi = Flag(question, "multi_select");
-            var key = (HostId, session, requestId, id);
+            var key = (HostId, session, requestId, Field(question, "id"));
             if (!questionAnswers.TryGetValue(key, out var answer))
             {
                 answer = new QuestionAnswer();
                 answer.FreeText.Value = Field(question, "prefill");
                 questionAnswers[key] = answer;
             }
-            answers.Add((id, multi, Flag(question, "optional"), answer));
-            panel.Add(Text(Field(question, "header")).FontWeight(600));
-            panel.Add(Text(Field(question, "question")).Wrap().Selectable());
-            foreach (var option in Elements(question["options"]))
-            {
-                string label = Field(option, "label"), description = Field(option, "description");
-                panel.Add(CheckBox(label, () => answer.Choices.Value.Contains(label), check =>
-                {
-                    if (multi)
-                        answer.Choices.Value = check ? [..answer.Choices.Value, label] : answer.Choices.Value.Where(v => v != label).ToArray();
-                    else
-                    {
-                        answer.Choices.Value = check ? [label] : [];
-                        if (check) answer.FreeText.Value = "";
-                    }
-                }).AccessibleDescription(description));
-            }
-            panel.Add(TextField(() => answer.FreeText.Value, text =>
-            {
-                answer.FreeText.Value = text;
-                if (!multi && text.Length != 0) answer.Choices.Value = [];
-            }).Placeholder(L("userinput.custom_placeholder")).AccessibleName(Field(question, "question")));
+            answers.Add(answer);
         }
-        panel.Add(Button(L("userinput.answer"), () =>
+        bool Answered(int i) => Flag(questions[i], "optional") || answers[i].Choices.Value.Length > 0 ||
+            !string.IsNullOrWhiteSpace(answers[i].FreeText.Value);
+        void Advance(int current)
         {
-            var response = new JsonObject();
-            foreach (var (id, multi, _, answer) in answers)
+            if (ViewOnly) return;
+            if (Enumerable.Range(0, questions.Length).FirstOrDefault(i => !Answered(i), -1) is >= 0 and var next)
             {
-                var values = answer.Choices.Value.Concat([answer.FreeText.Value.Trim()]).Where(s => s.Length != 0).Distinct().ToArray();
-                response[id] = multi
-                    ? new JsonArray(values.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray())
-                    : JsonValue.Create(values.FirstOrDefault() ?? "");
+                page.Index.Value = next;
+                return;
+            }
+            if (current < questions.Length - 1) { page.Index.Value = current + 1; return; }
+            var response = new JsonObject();
+            for (int i = 0; i < questions.Length; i++)
+            {
+                var values = answers[i].Choices.Value.Concat([answers[i].FreeText.Value.Trim()]).Where(s => s.Length > 0).Distinct().ToArray();
+                response[Field(questions[i], "id")] = Flag(questions[i], "multi_select")
+                    ? new JsonArray(values.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray()) : JsonValue.Create(values.FirstOrDefault() ?? "");
             }
             Command("respond_user_input", new() { ["session_id"] = session, ["request_id"] = requestId, ["answers"] = response });
-        }).Enabled(() => answers.All(v => v.Optional || v.Answer.Choices.Value.Length != 0 || !string.IsNullOrWhiteSpace(v.Answer.FreeText.Value))));
-        return panel.Enabled(!ViewOnly).Padding(8);
+        }
+        return RequestSurface(Dynamic(() =>
+        {
+            int i = Math.Clamp(page.Index.Value, 0, questions.Length - 1);
+            var question = questions[i];
+            var answer = answers[i];
+            bool multi = Flag(question, "multi_select"), blocking = Field(request, "delivery") != "async";
+            string title = Field(question, "header");
+            if (title.Length == 0) title = L("userinput.async_header");
+            var header = Row(RequestTile("circle-question-mark"), Text(title).FontSize(14).FontWeight(500).Grow().MinWidth(0))
+                .Gap(10).Padding(14, 9, 14, 9).AlignItems(Align.Center);
+            if (questions.Length > 1)
+            {
+                header.Add(Design.IconButton("chevron-left", L("userinput.previous"), () => page.Index.Value = i - 1, 14, 24).Enabled(i > 0));
+                header.Add(Text(L("userinput.question_count").Replace("%{index}", (i + 1).ToString()).Replace("%{total}", questions.Length.ToString())).FontSize(12));
+                header.Add(Design.IconButton("chevron-right", L("userinput.next_question"), () => page.Index.Value = i + 1, 14, 24).Enabled(i + 1 < questions.Length));
+            }
+            header.Add(Design.IconButton(page.Expanded.Value ? "chevron-down" : "chevron-up", L("userinput.collapse"), () => page.Expanded.Value = !page.Expanded.Value));
+            var panel = Column(header).AlignItems(Align.Stretch);
+            if (!page.Expanded.Value) return panel;
+            var body = Column(Text(Field(question, "question")).FontSize(14).Wrap().Selectable())
+                .Gap(6).Padding(14, 0, 14, 10).AlignItems(Align.Stretch);
+            var options = Elements(question["options"]).ToArray();
+            for (int at = 0; at < options.Length; at++)
+            {
+                string label = Field(options[at], "label"), hint = Field(options[at], "description");
+                int number = at + 1;
+                var labels = Column(Text((blocking ? number + "   " : "") + label).FontSize(14).Wrap()).Gap(2).MinWidth(0).Grow();
+                if (hint.Length > 0) labels.Add(Text(hint).Color(Design.Muted).FontSize(12).Wrap());
+                var mark = Stack().Width(16).Height(16).CornerRadius(multi ? 5 : 8).Border(1, Design.Muted);
+                var markView = Stack(mark, Show(() => answer.Choices.Value.Contains(label),
+                        () => Stack().Width(8).Height(8).CornerRadius(4).Background(Design.Blue))).AlignItems(Align.Center);
+                body.Add(Row(markView, labels).Gap(10).Padding(8, 4, 8, 4).AlignItems(Align.Start).CornerRadius(6)
+                    .Hover(s => s.Background(Design.Hover)).Role(Fuju.Accessibility.SemanticRole.Button)
+                    .AccessibleName(label).AccessibleDescription(hint).Clickable(() =>
+                    {
+                        if (multi) answer.Choices.Value = answer.Choices.Value.Contains(label)
+                            ? answer.Choices.Value.Where(v => v != label).ToArray() : [..answer.Choices.Value, label];
+                        else { answer.Choices.Value = [label]; answer.FreeText.Value = ""; Advance(i); }
+                    }));
+            }
+            var input = TextField(() => answer.FreeText.Value, text =>
+            {
+                answer.FreeText.Value = text;
+                if (!multi && text.Length > 0) answer.Choices.Value = [];
+            }).Placeholder(L("userinput.custom_placeholder")).AccessibleName(Field(question, "question")).Grow().MinWidth(0)
+                .OnKeyDown(e => { if (e.Key == Key.Enter && Answered(i)) { e.Handled = true; Advance(i); } });
+            body.Add(Row(input, Design.IconButton("arrow-up", L("userinput.submit_custom"), () => Advance(i), 14, 26)
+                    .Enabled(() => Answered(i))).AlignItems(Align.Center).Gap(6));
+            if (multi) body.Add(Row(Text(L("userinput.multi_hint")).Color(Design.Muted).FontSize(12).Grow(),
+                ChatAction("", L(i == questions.Length - 1 ? "userinput.done" : "userinput.next_question"), () => Advance(i))
+                    .Enabled(() => Answered(i))).Gap(8).AlignItems(Align.Center));
+            else if (!blocking) body.Add(Text(L("userinput.async_hint")).Color(Design.Muted).FontSize(12).Wrap());
+            panel.Add(body.Enabled(!ViewOnly));
+            return panel;
+        }));
     }
 
     private async Task ChooseFiles(string host, string session, MessageDraft draft)

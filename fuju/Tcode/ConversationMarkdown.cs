@@ -22,14 +22,14 @@ public sealed partial class Workspace
         MarkdownChildren(Markdown.Parse(source, MarkdownParser), open);
 
     private static Node MarkdownChildren(ContainerBlock blocks, Workspace? open) =>
-        Column(blocks.Select(block => MarkdownBlock(block, open)).ToArray()).Gap(6).AlignItems(Align.Stretch);
+        Column(blocks.Select(block => MarkdownBlock(block, open)).ToArray()).Gap(12).AlignItems(Align.Stretch);
 
     private static Node MarkdownBlock(Block block, Workspace? open)
     {
         switch (block)
         {
             case HeadingBlock heading:
-                return InlineText(heading.Inline, open).FontSize(heading.Level switch { 1 => 22, 2 => 20, _ => 16 }).FontWeight(600);
+                return InlineText(heading.Inline, open).FontSize(heading.Level switch { 1 => 24, 2 => 20, _ => 16 }).FontWeight(600);
             case MathBlock formula:
                 return new Formula(formula.Lines.ToString(), true, open?.locale ?? new Locale());
             case FencedCodeBlock math when math.Info?.ToLowerInvariant() is "latex" or "tex" or "math":
@@ -39,9 +39,9 @@ public sealed partial class Workspace
                 return new MermaidFence(fence.Lines.ToString(), open?.locale ?? new Locale());
 #endif
             case FencedCodeBlock fenced when fenced.Info is { Length: > 0 } language:
-                return new HighlightedCode(fenced.Lines.ToString(), language).Padding(8);
+                return CodeFence(new HighlightedCode(fenced.Lines.ToString(), language), fenced.Lines.ToString(), language, open);
             case CodeBlock code:
-                return Text(code.Lines.ToString()).Font(CodeFont).Wrap().Selectable().Padding(8);
+                return CodeFence(Text(code.Lines.ToString()).Font(CodeFont).Wrap().Selectable(), code.Lines.ToString(), "", open);
             case ParagraphBlock paragraph:
                 return InlineText(paragraph.Inline, open);
             case Table table:
@@ -54,7 +54,7 @@ public sealed partial class Workspace
                 }
                 return grid;
             case ListBlock list:
-                var items = Column().Gap(3);
+                var items = Column().Gap(0);
                 int.TryParse(list.OrderedStart, out int number);
                 foreach (var element in list.OfType<ListItemBlock>())
                     items.Add(Row(Text(list.IsOrdered ? (number++).ToString() + "." : "•"), MarkdownChildren(element, open).Grow()).Gap(8));
@@ -72,11 +72,19 @@ public sealed partial class Workspace
         }
     }
 
+    private static Node CodeFence(Node code, string source, string syntax, Workspace? owner)
+    {
+        var header = Row(Text(syntax).FontSize(12).Color(Design.Muted).Grow()).AlignItems(Align.Center);
+        if (owner != null && source.Length > 0) header.Add(owner.CopyMessage(source));
+        return Column(header, code.FontSize(13).LineHeight(20)).Gap(4).Padding(12).Background(Design.Secondary)
+            .CornerRadius(10).AlignItems(Align.Stretch);
+    }
+
     private static TextNode InlineText(ContainerInline? inline, Workspace? open)
     {
         var spans = new List<TextSpan>();
         if (inline != null) AddInlines(inline, spans, false, false, false, null, open);
-        return Text(spans.ToArray()).Wrap().Selectable();
+        return Text(spans.ToArray()).FontSize(16).LineHeight(26).Color(Design.Ink).Wrap().Selectable();
     }
 
     private static void AddInlines(ContainerInline children, List<TextSpan> spans, bool bold, bool italic, bool strike, string? link, Workspace? open)
@@ -128,7 +136,7 @@ public sealed partial class Workspace
             if (bold) span.Bold();
             if (italic) span.Italic();
             if (strike) span.Strikethrough();
-            if (inline is CodeInline) span.Font(CodeFont);
+            if (inline is CodeInline) span.Font(CodeFont).Background(Design.Secondary);
             spans.Add(span);
         }
     }

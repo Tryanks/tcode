@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Fluent;
 using Fuju.Theming;
 using static Fuju.UI;
@@ -14,6 +15,7 @@ public sealed partial class Workspace
     [State] private partial bool SidebarCollapsed { get; set; }
     [State] private partial int ProjectSectionsRevision { get; set; }
     private readonly Dictionary<string, bool> localProjectFolds = [];
+    private readonly Dictionary<string, bool> settledOpen = [];
 
     private void BindSidebarPreferences()
     {
@@ -37,10 +39,35 @@ public sealed partial class Workspace
     private IEnumerable<SidebarEntry> SidebarEntries()
     {
         _ = ProjectSectionsRevision;
+        string selectedId = ActivePane.View?.SessionId ?? ActivePane.Thread.SessionId;
         var sessions = FilteredSessions().ToList();
-        if (!GroupedSidebar)
-            return sessions.Select(t => new SidebarEntry("thread/" + t["id"], t, "")).ToList();
         var entries = new List<SidebarEntry>();
+        void AppendRows(string? project, IEnumerable<JsonNode> rows)
+        {
+            var known = rows.ToArray();
+            entries.AddRange(known.Where(t => !IsRowSettled(t)).Select(t => new SidebarEntry("thread/" + t["id"], t, "")));
+            var settled = known.Where(t => IsRowSettled(t)).Concat(SidebarSettled(project))
+                .DistinctBy(t => (string?)t["id"]).Where(t => ((string?)t["title"] ?? "").Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase))
+                .OrderByDescending(t => (long?)t["settled_at"] ?? 0).ToList();
+            int count = Math.Max(SidebarSettledCount(project), settled.Count);
+            if (count == 0) return;
+            string key = "settled/" + (project ?? "*");
+            bool open = settledOpen.GetValueOrDefault(key, settled.Any(t => (string?)t["id"] == selectedId));
+            entries.Add(new(key, null, count.ToString()));
+            if (!open && Search.Trim().Length == 0)
+            {
+                if (settled.FirstOrDefault(t => (string?)t["id"] == selectedId) is { } selected)
+                    entries.Add(new("thread/" + selected["id"], selected, ""));
+                return;
+            }
+            entries.AddRange(settled.Select(t => new SidebarEntry("thread/" + t["id"], t, "")));
+            if (count > settled.Count) entries.Add(new("more/" + (project ?? "*"), null, (count - settled.Count).ToString()));
+        }
+        if (!GroupedSidebar)
+        {
+            AppendRows(OptionalValue(ProjectFilter), sessions);
+            return entries;
+        }
         var projects = replica.Projects.Values.Where(p => ProjectFilter.Length == 0 || (string?)p["id"] == ProjectFilter)
             .ToDictionary(p => p["id"]!.ToString(), p => (bool?)p["quick_chat"] == true ? L("sidebar.quick_chats") : (string?)p["name"] ?? "");
         var groups = sessions.ToLookup(t => (string?)t["project_id"] ?? "");
@@ -56,9 +83,34 @@ public sealed partial class Workspace
             if (!groups[id].Any() && Search.Trim().Length > 0) continue;
             entries.Add(new("project/" + id, null, title));
             if (Search.Trim().Length == 0 && ProjectFolded(id)) continue;
-            entries.AddRange(groups[id].Select(t => new SidebarEntry("thread/" + t["id"], t, "")));
+            AppendRows(id, groups[id]);
         }
         return entries;
+    }
+
+    private static bool IsRowSettled(JsonNode row) => (string?)row["settled_override"] switch
+    {
+        "settled" => true,
+        null => row["settled_at"] != null,
+        _ => false
+    };
+
+    private async Task ResolveSelectedThread(string id)
+    {
+        var owner = paneOwner ?? this;
+        int access = owner.threadAccessRevision;
+        var current = owner.connection;
+        // Settled threads outside the live index can still be opened by recent-thread and deep-link actions.
+        var family = await Query("thread_family", SessionFields(id)).ConfigureAwait(false);
+        var row = Entries(family?["content"]?["sessions"]).FirstOrDefault(m => (string?)m["id"] == id);
+        if (row == null || current == null) return;
+        owner.window.Post(() =>
+        {
+            if (!owner.Current(current) || owner.threadAccessRevision != access || SessionId != id) return;
+            owner.browsedThreads[id] = row;
+            owner.IndexRevision++;
+            Refresh();
+        });
     }
 
     private bool ProjectFolded(string id) => localProjectFolds.TryGetValue(id, out var folded) ? folded :
@@ -67,6 +119,36 @@ public sealed partial class Workspace
     private Node SidebarItem(SidebarEntry entry, Action? activate = null)
     {
         if (entry.Thread is { } meta) return ThreadRow(meta, activate);
+        return Dynamic(() =>
+        {
+            _ = IndexRevision;
+            _ = ProjectSectionsRevision;
+            return SidebarHeading(entry, activate);
+        });
+    }
+
+    private Node SidebarHeading(SidebarEntry entry, Action? activate)
+    {
+        if (!entry.Key.StartsWith("project/", StringComparison.Ordinal))
+        {
+            var projectKey = entry.Key[(entry.Key.IndexOf('/') + 1)..];
+            string? scope = projectKey == "*" ? null : projectKey;
+            if (entry.Key.StartsWith("more/", StringComparison.Ordinal))
+                return SubtleButton(L("sidebar.show_more_settled").Replace("%{count}", entry.Title), () => _ = OpenSettledBrowser(scope));
+            bool isOpen = settledOpen.GetValueOrDefault(entry.Key, SidebarSettled(scope).Any(t => (string?)t["id"] == (ActivePane.View?.SessionId ?? ActivePane.Thread.SessionId)));
+            void ToggleSettled()
+            {
+                settledOpen[entry.Key] = !isOpen;
+                ProjectSectionsRevision++;
+                if (!isOpen) _ = FetchSidebarSettled(scope);
+            }
+            return Row(Design.Icon(isOpen ? "chevron-down" : "chevron-right", 10).Foreground(Design.Muted),
+                    Text(L("sidebar.settled")).FontSize(11).Foreground(Design.Muted),
+                    Text(entry.Title).FontSize(11).Foreground(Design.Muted))
+                .Gap(8).Padding(8, 0).Height(Design.Compact ? 36 : 28).AlignItems(Align.Center)
+                .CornerRadius(6).Hover(s => s.Background(Design.Hover)).Clickable(ToggleSettled)
+                .Role(SemanticRole.Button).AccessibleName(L("sidebar.settled") + " " + entry.Title);
+        }
         string id = entry.Key["project/".Length..];
         void Toggle()
         {
@@ -78,52 +160,97 @@ public sealed partial class Workspace
                 ProjectSectionsRevision++;
             }
         }
-        var header = SubtleButton(entry.Title, Toggle).AccessibleName(L("sidebar.project").Replace("%{name}", entry.Title)).Grow();
-        return Row(header, SubtleButton("+", () =>
+        var folded = ProjectFolded(id) && Search.Trim().Length == 0;
+        var project = replica.Projects.GetValueOrDefault(id);
+        var caption = (bool?)project?["quick_chat"] == true ? L("sidebar.quick_chats") : (string?)project?["name"] ?? entry.Title;
+        var title = L("sidebar.project").Replace("%{name}", caption);
+        var line = Row(Design.Icon(folded ? "chevron-right" : "chevron-down", 12).Foreground(Design.Muted),
+                ProjectArtwork(project, 16),
+                Text(caption).FontSize(14).FontWeight(500).MaxLines(1).MinWidth(0).Grow())
+            .AlignItems(Align.Center).Gap(5).Padding(8, 0, 0, 0).Height(Design.Compact ? 44 : 32)
+            .Hover(v => v.Background(Design.Hover)).CornerRadius(7).Grow()
+            .Role(SemanticRole.Button).Clickable(Toggle).AccessibleName(title).ToolTip(title);
+        if (project != null && (bool?)project["quick_chat"] != true)
+        {
+            var actions = ProjectActions(project);
+            if (actions.Length > 0) line.ContextMenu(actions);
+        }
+        var add = Design.IconButton("plus", L("sidebar.create_thread"), () =>
         {
             activate?.Invoke();
-            ProjectFilter = id;
-            _ = NewThread();
-        }).AccessibleName(L("sidebar.create_thread")).TestId("new-in-project-" + id)
-                .Visible(() => { _ = Revision; return !ViewOnly; })).Gap(4);
+            _ = StartProjectThread(id);
+        }, 14, Design.Compact ? 40 : 24).TestId("new-in-project-" + id)
+            .Visible(() => { _ = Revision; return !ViewOnly; });
+        if (!Design.Compact) add.Opacity(0).Hover(s => s.Opacity(1).Background(Design.Hover)).FocusVisible(s => s.Opacity(1));
+        return Row(line, add).AlignItems(Align.Center);
     }
 
-    private Node Sidebar() => Column(
-        Row(Text(L("palette.threads")).FontSize(22).Grow(), SubtleButton(L("hosts.title"), showMachines)),
-        TextField(() => Search, v => { Search = v; MessageHits = null; }).Placeholder(L("sidebar.search"))
-            .AccessibleName(L("sidebar.search")).TestId("thread-search"),
-        Dynamic(() =>
+    private Node SidebarHeader()
+    {
+        _ = IndexRevision;
+        _ = Revision;
+        var entries = new List<MenuEntry> { MenuFlyoutItem(L("sidebar.all_projects"), () => ProjectFilter = "") };
+        foreach (var project in Projects)
+        {
+            string id = (string)project["id"]!;
+            entries.Add(MenuFlyoutItem((string?)project["name"] ?? id, () => ProjectFilter = id));
+        }
+        var layout = L(GroupedSidebar ? "sidebar.layout_flat" : "sidebar.layout_grouped");
+        void ToggleLayout() => DevicePreferences.Save(JsonValue.Create(GroupedSidebar ? "flat" : "grouped"), "sidebar_layout");
+        entries.Add(MenuFlyoutItem(layout, ToggleLayout));
+        entries.Add(MenuFlyoutItem(L("sidebar.settled"), () => _ = OpenSettledBrowser(OptionalValue(ProjectFilter))));
+        if (!Design.Compact) entries.Add(MenuFlyoutItem(L("sidebar.collapse"), ToggleSidebar));
+        bool canAdd = !ViewOnly && (string?)Scope?["type"] == "full";
+        if (canAdd) entries.Add(MenuFlyoutItem(L("sidebar.add_project"), () => _ = AddProject()));
+        var mode = L((string?)Settings?["project_sort"] == "name_asc" ? "sidebar.sort_name" : "sidebar.sort_recent");
+        var controls = new List<Node>();
+        if (GroupedSidebar)
+            controls.Add(Design.IconButton("chevrons-up-down", L("sidebar.sort").Replace("%{mode}", mode),
+                () => Command("cycle_project_sort"), 14, 24).Enabled(canAdd).ContextMenu(entries.ToArray()));
+        else
+            controls.Add(Design.IconButton("folder", L("sidebar.filter_project"), () => { }, 14, 24)
+                .TestId("project-filter").MenuFlyout(entries.ToArray()));
+        controls.Add(Design.IconButton("layout-dashboard", layout, ToggleLayout, 14, 24));
+        controls.Add(Design.IconButton("plus", L("sidebar.quick_chat"), () => _ = StartProjectThread(""), 15, 24)
+            .Enabled(!ViewOnly).TestId("new-thread"));
+        if (canAdd) controls.Add(Design.IconButton("folder-plus", L("sidebar.add_project"), () => _ = AddProject(), 15, 24));
+        return SidebarChrome.Section(L(GroupedSidebar ? "sidebar.by_project" : "sidebar.recent"), controls.ToArray());
+    }
+
+    private Node Sidebar()
+    {
+        var content = Column().AlignItems(Align.Stretch);
+        if (!Design.Compact) content.Add(SidebarChrome.TitleBar(L("app.name")));
+        content.Add(SidebarChrome.Search(L("sidebar.search"), () => Search, value => { Search = value; MessageHits = null; },
+            OpenPalette, L("palette.threads")));
+        if (!Design.Compact) content.Add(Dynamic(() =>
+        {
+            _ = Revision;
+            return SidebarChrome.Machine(L("hosts.title"), HostLabel?.Invoke() ??
+                (IsLocalHost ? L("hosts.this_computer") : (string?)Hosting?["name"] ?? L("hosts.title")), showMachines, Online);
+        }));
+        content.Add(Dynamic(SidebarHeader));
+        content.Add(Column(
+            Show(() => Search.Trim().Length > 0, () => Button(L("palette.messages"), SearchMessages)),
+            Show(() => MessageHits?["hits"] is JsonArray { Count: > 0 }, () =>
+                ScrollView(Dynamic(() => Column(Replica.Items(MessageHits?["hits"]).Select(hit =>
+                    (Node)SubtleButton((string?)hit["snippet"] ?? "", () => OpenMessageHit(hit))).ToArray()))).Height(140)),
+            Column(List(SidebarEntries, entry => entry.Key, entry => SidebarItem(entry)).Grow())
+                .Padding(Design.Compact ? 0 : 8, 0, Design.Compact ? 0 : 8, 0).Grow(),
+            SidebarChrome.Footer(L("settings.title"), () => Page = "settings")).Grow().AlignItems(Align.Stretch));
+        return content;
+    }
+
+    internal bool WaitingForGroupIndex
+    {
+        get
         {
             _ = IndexRevision;
-            var options = new List<MenuEntry>
-            {
-                MenuFlyoutItem(L("sidebar.all_projects"), () => ProjectFilter = "")
-            };
-            foreach (var p in Projects)
-            {
-                var id = p["id"]!.ToString();
-                options.Add(MenuFlyoutItem(p["name"]!.ToString(), () => ProjectFilter = id));
-            }
-            options.Add(MenuFlyoutItem(L(GroupedSidebar ? "sidebar.layout_flat" : "sidebar.layout_grouped"), () =>
-                DevicePreferences.Save(JsonValue.Create(GroupedSidebar ? "flat" : "grouped"), "sidebar_layout")));
-            if (window.Size.Width >= 900)
-                options.Add(MenuFlyoutItem(L("sidebar.collapse"), ToggleSidebar));
-            if (!ViewOnly && (string?)Scope?["type"] == "full")
-                options.Add(MenuFlyoutItem(L("sidebar.add_project"), () => _ = AddProject()));
-            return Row(Button(ProjectFilter.Length > 0 && replica.Projects.TryGetValue(ProjectFilter, out var p2)
-                ? p2["name"]!.ToString() : L("sidebar.all_projects")).MenuFlyout(options.ToArray()).TestId("project-filter").Grow(),
-                SubtleButton("+", NewThread).AccessibleName(L("sidebar.create_thread"))
-                    .Enabled(() => { _ = Revision; return !ViewOnly; }).TestId("new-thread")).Gap(6);
-        }),
-        Show(() => Search.Trim().Length > 0, () => Button(L("palette.messages"), SearchMessages)),
-        Show(() => MessageHits?["hits"] is JsonArray { Count: > 0 }, () =>
-            ScrollView(Dynamic(() => Column(Replica.Items(MessageHits?["hits"]).Select(hit =>
-                (Node)SubtleButton((string?)hit["snippet"] ?? "", () => OpenMessageHit(hit))).ToArray()))).Height(140)),
-        List(SidebarEntries, row => row.Key, row => SidebarItem(row)).Grow(),
-        SettledThreadsButton(),
-        Row(SubtleButton(L("settings.title"), () => Page = "settings"),
-            SubtleButton(L("palette.actions"), () => Page = "palette"))
-    ).Gap(8).Padding(12).AlignItems(Align.Stretch);
+            return HostId.Length > 0 && Scope == null && (Error.Length == 0 || Error == L("remote.state.reconnecting"));
+        }
+    }
+
+    internal Func<string>? HostLabel { get; init; }
 
     private IEnumerable<JsonNode> FilteredSessions()
     {
@@ -180,26 +307,7 @@ public sealed partial class Workspace
         }
     }
 
-    private string ThreadActivity(string id, JsonNode meta)
-    {
-        var status = replica.Activity?[id];
-        var flags = new List<string>();
-        bool unread = ViewOnly || (string?)Scope?["type"] == "space"
-            ? meta["settled_at"] == null && meta["draft_text"] == null &&
-              (long?)meta["updated_at"] > LastRead(id)
-            : (bool?)status?["unread"] == true;
-        if (unread) flags.Add("●");
-        if (meta["pinned_at"] != null) flags.Add(L("sidebar.pinned"));
-        string? activity = (bool?)status?["waiting_for_approval"] == true ? "waiting_approval" :
-            (bool?)status?["waiting_for_input"] == true ? "waiting_input" :
-            (bool?)status?["failed"] == true ? "failed" :
-            (bool?)status?["working"] == true ? "working" :
-            meta["settled_at"] != null ? "settled" : null;
-        if (activity != null) flags.Add(L("sidebar." + activity));
-        return string.Join(" · ", flags);
-    }
-
-    private Node ThreadRow(JsonNode initial, Action? activate)
+    private Node ThreadRow(JsonNode initial, Action? activate, string? sourceHost = null)
     {
         string id = initial["id"]!.ToString();
         return Dynamic(() =>
@@ -207,12 +315,9 @@ public sealed partial class Workspace
             _ = IndexRevision;
             var meta = replica.Sessions.GetValueOrDefault(id) ?? initial;
             string title = (string?)meta["title"] ?? L("chat.new_thread");
-            var marker = Spacer().Width(3).Height(18).Background(FluentColors.AccentFillColorDefault)
-                .Visible(() => { _ = Revision; return HostIsVisible && ActivePane.Thread.SessionId == id; });
-            var activity = ThreadActivity(id, meta);
-            var label = Column(Text(title).Wrap()).AlignItems(Align.Stretch).Grow();
-            if (activity.Length > 0) label.Add(Text(activity).FontSize(11).Wrap());
-            var row = Row(marker, label).Gap(5).Padding(8).Clickable(() => { activate?.Invoke(); SelectSession(id); }).TestId("thread-" + id);
+            var row = ThreadSurface(id, title, meta, sourceHost)
+                .Clickable(() => { activate?.Invoke(); SelectSession(id); }).TestId("thread-" + id)
+                .Role(SemanticRole.Button).AccessibleName(L("sidebar.thread").Replace("%{title}", title)).ToolTip(title);
             var actions = new List<MenuEntry>
             {
                 MenuFlyoutItem(L("panes.open_beside"), () => OpenBeside(id)),
@@ -221,6 +326,8 @@ public sealed partial class Workspace
             };
             if (!ViewOnly)
             {
+                if (Design.Compact)
+                    actions.Add(MenuFlyoutItem(L("sidebar.ctx_arrange"), () => (paneOwner ?? this).OpenArrangeThreads(id)));
                 if ((string?)Scope?["type"] == "full")
                     actions.Add(MenuFlyoutItem(L("sidebar.ctx_mark_unread"), () => Command("mark_session_unread", SessionFields(id))));
                 actions.Add(MenuFlyoutItem(L("sidebar.ctx_rename"), () => _ = EditValue(L("sidebar.ctx_rename"), title, value =>
@@ -229,19 +336,22 @@ public sealed partial class Workspace
                 bool pinned = meta["pinned_at"] != null;
                 actions.Add(MenuFlyoutItem(L(pinned ? "sidebar.unpin" : "sidebar.pin"),
                     () => Command(pinned ? "unpin_session" : "pin_session", SessionFields(id))));
-                bool settled = meta["settled_at"] != null;
+                bool settled = IsRowSettled(meta);
                 actions.Add(MenuFlyoutItem(L(settled ? "sidebar.unsettle" : "sidebar.settle"),
                     () => Command(settled ? "unsettle_session" : "settle_session", SessionFields(id))));
             }
             actions.AddRange(ThreadManagementActions(id));
-            return row.ContextMenu(actions.ToArray());
+            row.ContextMenu(actions.ToArray());
+            return GroupedSidebar && sourceHost == null || Design.Compact ? row : Column(row).Padding(0, 0, 0, 6);
         });
     }
 
-    private Task NewThread()
+    private Task NewThread() => StartProjectThread(ProjectFilter);
+
+    private Task StartProjectThread(string projectId)
     {
-        if (ProjectFilter.Length != 0 && replica.Projects.TryGetValue(ProjectFilter, out var project))
-            return SelectResult(SendCommand("start_draft", new() { ["project_id"] = ProjectFilter, ["cwd"] = (string?)project["root"] }));
+        if (projectId.Length != 0 && replica.Projects.TryGetValue(projectId, out var project))
+            return SelectResult(SendCommand("start_draft", new() { ["project_id"] = projectId, ["cwd"] = (string?)project["root"] }));
         if ((string?)Scope?["type"] == "space" && Projects.FirstOrDefault() is { } shared)
             return SelectResult(SendCommand("start_draft", new() { ["project_id"] = (string?)shared["id"], ["cwd"] = (string?)shared["root"] }));
         return SelectResult(SendCommand("start_scratch_draft"));

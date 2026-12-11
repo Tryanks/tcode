@@ -7,11 +7,22 @@ public sealed class MainApp : App
 {
     protected override Window MainWindow()
     {
+        DesignWindow.SetFallbackColors();
         var machines = new Machines();
-        return new Window("Tcode", DevicePreferences.WindowSize, () => machines)
+        var size = DevicePreferences.WindowSize;
+        var minimum = DesignWindow.Desktop ? DesignWindow.Minimum : default;
+        return new Window("Tcode", new Size(Math.Max(size.Width, minimum.Width), Math.Max(size.Height, minimum.Height)), () =>
         {
-            State = !OperatingSystem.IsBrowser() && !OperatingSystem.IsIOS() && !OperatingSystem.IsAndroid() &&
-                (bool?)DevicePreferences.Read("window_maximized") == true ? WindowState.Maximized : WindowState.Normal,
+#if TCODE_MACOS
+            DesignMacWindow.PositionTrafficLights();
+#endif
+            return machines;
+        })
+        {
+            MinSize = minimum,
+            TitleBar = DesignWindow.CustomTitle ? TitleBarStyle.Custom : TitleBarStyle.System,
+            Backdrop = DesignWindow.Material,
+            State = DesignWindow.Desktop && (bool?)DevicePreferences.Read("window_maximized") == true ? WindowState.Maximized : WindowState.Normal,
             CanCloseAsync = machines.ConfirmQuit
         };
     }

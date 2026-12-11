@@ -25,6 +25,7 @@ public sealed partial class Workspace
         {
             threadAccessRevision++;
             browsedThreads.Clear();
+            sidebarSettledPages.Clear();
             sharedWorktrees.Clear();
             generatingTitles.Clear();
             ResetThreadBrowser();
@@ -41,7 +42,7 @@ public sealed partial class Workspace
 
     private IEnumerable<MenuEntry> ThreadManagementActions(string id)
     {
-        yield return MenuFlyoutItem(L("agents.title"), () => _ = OpenThreadFamily(id));
+        yield return MenuFlyoutItem(L("agents.title"), () => OpenThreadFamily(id));
         if (ViewOnly || ThreadMeta(id) is not { } meta) yield break;
         if (meta["archived_at"] != null)
         {

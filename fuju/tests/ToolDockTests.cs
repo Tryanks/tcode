@@ -33,15 +33,26 @@ public sealed class ToolDockTests
             var workspace = app.Find<Workspace>();
             bool Has(string id) => app.FindAll<Node>().Any(node => node.TestIdentifier == id);
             Node Item(string id) => app.Find(node => node.TestIdentifier == id);
+            void WaitFor(Func<bool> ready, TimeSpan? timeout = null,
+                [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(ready))] string? step = null)
+            {
+                try { app.RunUntil(ready, timeout); }
+                catch (UITestException ex)
+                {
+                    var controls = string.Join(", ", app.FindAll<Node>().Select(n => n.TestIdentifier).Where(id => id != null));
+                    Assert.Fail($"{step}: {ex.Message} Page={workspace.Page}, error={workspace.Error}. Controls: {controls}");
+                }
+            }
             try
             {
                 string create = "new-in-project-" + projectId;
-                app.RunUntil(() => Has(create), TimeSpan.FromSeconds(30));
+                WaitFor(() => Has(create), TimeSpan.FromSeconds(30));
                 app.Click(create);
-                app.RunUntil(() => Has("message-input") && app.FindAll<Node>().Any(n =>
+                WaitFor(() => Has("message-input") && app.FindAll<Node>().Any(n =>
                     n.TestIdentifier is { } id && id.StartsWith("thread-") && id != "thread-search"), TimeSpan.FromSeconds(30));
+                WaitFor(() => Has("open-tools-dock"));
                 app.Click("open-tools-dock");
-                app.RunUntil(() => Has("conversation-side-dock") && Has("tool-changes") && Has("message-input"));
+                WaitFor(() => Has("conversation-side-dock") && Has("tool-changes") && Has("message-input"));
                 var chat = Item("conversation").BoundsInWindow;
                 var switcher = Item("tool-changes").BoundsInWindow;
                 Assert.IsTrue(chat.Width > 300 && chat.X + chat.Width <= switcher.X + 1);
@@ -49,17 +60,19 @@ public sealed class ToolDockTests
                 Assert.AreEqual(405, side.Bounds.Width - 1 - side.StartSize, 1);
                 app.Click(side.Divider);
                 app.Press(Key.ArrowLeft);
-                app.RunUntil(() => (int?)DevicePreferences.Read("right_panel_width") > 405);
-                app.Click("tool-terminal");
-                app.RunUntil(() => Has("conversation-terminal-dock") && Has("message-input"));
+                WaitFor(() => (int?)DevicePreferences.Read("right_panel_width") > 405);
+                app.Click("toggle-terminal-dock");
+                WaitFor(() => Has("conversation-terminal-dock") && Has("conversation-side-dock") && Has("message-input"));
                 chat = Item("conversation").BoundsInWindow;
                 var terminal = Item("tool-terminal").BoundsInWindow;
                 Assert.IsTrue(chat.Height > 150 && chat.Y + chat.Height <= terminal.Y + 1);
-                app.Window.Resize(new Size(650, 840), 1);
-                app.RunUntil(() => Has("tool-terminal") && !Has("message-input") && !Has("conversation-terminal-dock"));
+                app.Click("close-side-tool");
+                WaitFor(() => !Has("conversation-side-dock") && Has("conversation-terminal-dock"));
+                app.Window.Resize(new Size(470, 840), 1);
+                WaitFor(() => Has("tool-terminal") && !Has("message-input") && !Has("conversation-terminal-dock"));
                 Assert.IsEmpty(workspace.Error);
             }
-            finally { app.Await(workspace.ShutDownForQuit()); }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }
         finally
         {

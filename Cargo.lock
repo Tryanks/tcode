@@ -11653,6 +11653,7 @@ name = "tcode-fuju-markup"
 version = "0.1.0"
 dependencies = [
  "latex-rust",
+ "qrcode",
  "serde_json",
  "syntect",
 ]

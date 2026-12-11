@@ -38,8 +38,7 @@ public sealed partial class Workspace
                     "preparing" => "composer.voice_preparing", "ready" => "composer.voice_stop",
                     "finishing" => "composer.voice_stop_waiting", _ => "composer.voice_start"
                 });
-                return Fuju.Fluent.FluentUI.SubtleButton(status.Value == "" ? "◉" : "■", Toggle)
-                    .AccessibleName(label).ToolTip(label).Width(32).TestId("conversation-dictation");
+                return Design.IconButton(status.Value == "" ? "mic" : "square", label, Toggle, 16, 32).TestId("conversation-dictation");
             });
         }
 

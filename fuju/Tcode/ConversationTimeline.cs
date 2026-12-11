@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Fluent;
 using Fuju.Imaging;
+using Fuju.Theming;
 using static Fuju.UI;
 using static Fuju.Fluent.FluentUI;
 
@@ -9,11 +10,21 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private static readonly ColorToken BubbleFill = ColorToken.Define(Fuju.Color.Argb(0x0f1f2328), Fuju.Color.Argb(0x0feceef1));
+
+    private Node MessageActions(ConversationEntry entry, Node actions, bool end)
+    {
+        var available = Stack(actions).AlignItems(end ? Align.End : Align.Start);
+        // Keep keyboard navigation and the action row in place while its controls are visually at rest.
+        available.Opacity(() => Design.Compact || hoveredEntry.Value == entry.Key || entry.Key == latestUserKey ? 1 : 0);
+        return available.Height(Design.Compact ? 44 : 24).FocusVisible(style => style.Opacity(1));
+    }
+
     private Node RenderConversationEntry(ConversationEntry entry)
     {
         var value = entry.Data;
         string id = SessionId, host = HostId;
-        Node Body(string text) => Text(text).Wrap().Selectable();
+        Node Body(string text) => Text(text).FontSize(14).Color(Design.Muted).Wrap().Selectable();
         Node Code(string text) => Text(text).Font(CodeFont).Wrap().Selectable();
         Node item;
         switch (entry.Kind)
@@ -22,23 +33,35 @@ public sealed partial class Workspace
             case "steer_requested":
             case "steer_accepted":
             case "steer_rejected":
-                var bubble = Column().Gap(4).Padding(14, 10, 14, 10).CornerRadius(14)
-                    .Background(FluentColors.SystemFillColorNeutralBackground).MaxWidth(680);
+                float px = Design.Compact ? 14 : 16, py = Design.Compact ? 9 : 10;
+                var bubble = Column().Gap(4).Padding(px, py, px, py).CornerRadius(18).Background(BubbleFill);
                 if (entry.Author.Length > 0) bubble.Add(Text(entry.Author).FontWeight(600).FontSize(12));
                 bubble.Add(LinkedMarkdown(entry.Text));
-                foreach (var path in Elements(value["attachments"])) bubble.Add(AttachmentPreview(path.ToString()));
-                var user = Column(bubble).Gap(2).AlignItems(Align.End).AlignSelf(Align.End);
+                var user = Column().Gap(2).AlignItems(Align.Stretch);
+                foreach (var path in Elements(value["attachments"]))
+                    user.Add(AttachmentPreview(path.ToString()).AlignSelf(Align.End));
+                if (!string.IsNullOrWhiteSpace(entry.Text)) user.Add(new ReadingColumn(bubble, bubble: true));
                 if (entry.Kind is "steer_requested" or "steer_accepted")
                     user.Add(Text(L(entry.Kind == "steer_accepted" ? "chat.steered" : "chat.steering")));
-                if (entry.Kind == "user_message") user.Add(TurnActions(entry, id, host));
+                if (entry.Kind == "user_message") user.Add(MessageActions(entry, TurnActions(entry, id, host), true));
                 item = user;
                 break;
             case "assistant_message":
             case "plan":
-                item = Column(LinkedMarkdown(entry.Text), CopyMessage(entry.Text).AlignSelf(Align.Start)).Gap(2);
+                var assistant = Column(LinkedMarkdown(entry.Text)).Gap(2);
+                if (!entry.ActionsInFooter) assistant.Add(MessageActions(entry, CopyMessage(entry.Text), false));
+                item = assistant.ContextMenu(MenuFlyoutItem(L("chat.copy_message"), () => { if (window.Clipboard is { } cb) _ = cb.SetTextAsync(entry.Text); }));
+                break;
+            case "turn_time": item = TurnTime(entry); break;
+            case "work_log": item = WorkLog(entry); break;
+            case "error": case "warning": case "provider_start_failed":
+                var alert = entry.Kind != "warning" ? Design.Negative : Design.Warning;
+                var message = Field(value, entry.Kind == "provider_start_failed" ? "error" : "message");
+                item = ChatPanel(Column(Row(Design.Icon("triangle-alert", 14), Text(entry.Kind == "warning" ? message : L("chat.error_label")).FontSize(12))
+                    .Foreground(alert).AlignItems(Align.Center).Gap(6), Show(() => entry.Kind != "warning", () => Text(message).Wrap().Selectable())).Gap(6));
                 break;
             case "reasoning":
-                item = Expander(L("harness_options.reasoning"), () => LinkedMarkdown(entry.Text));
+                item = ChatDisclosure(L("harness_options.reasoning"), () => LinkedMarkdown(entry.Text));
                 break;
             case "image_read":
                 item = value["image"]?["data_base64"]?.ToString() is { Length: > 0 } encoded
@@ -47,7 +70,7 @@ public sealed partial class Workspace
                 break;
             case "file_change":
             case "turn_changes_updated":
-                item = ChangedFiles(value["changes"]);
+                item = ChangedFiles(value["changes"], Field(value, "turn_id"), Field(value, "completeness") == "partial");
                 break;
             case "command_execution":
             case "tool_call":
@@ -60,7 +83,7 @@ public sealed partial class Workspace
                 var isCommand = entry.Kind == "command_execution";
                 string title = Field(value, isCommand ? "command" : "name");
                 var output = new Signal<string>(isCommand ? entry.Text : Field(value, "output"));
-                item = Expander(title.Length == 0 ? L("chat.work_log") : title, () =>
+                item = ChatDisclosure(title.Length == 0 ? L("chat.work_log") : title, () =>
                 {
                     var tool = Column().Gap(4).AlignItems(Align.Stretch);
                     if (value["input"] is { } input) tool.Add(Code(input is JsonArray array ? string.Join("\n", Elements(array)) : input.ToString()));
@@ -134,16 +157,26 @@ public sealed partial class Workspace
             case "worktree_resolved": item = Code(Field(value, "answer")); break;
             case "rewind_failed": item = Body(Field(value, "failure")); break;
             case "rewind_undone": item = Body(L("rewind.undo")); break;
-            case "provider_start_failed": item = Body(Field(value, "error")); break;
             default: item = Body(Field(value, "message")); break;
         }
-        return Column(item).Padding(6).AlignItems(Align.Stretch);
+        return Column(item).AlignItems(Align.Stretch).TestId("chat-message/" + entry.Key);
     }
 
-    private Node CopyMessage(string text) => SubtleButton(L("chat.copy"), async () =>
+    private Node CopyMessage(string text)
     {
-        if (window.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
-    }).AccessibleName(L("chat.copy_message")).FontSize(11);
+        var copied = new Signal<bool>(false);
+        async void Copy()
+        {
+            if (window.Clipboard is not { } clipboard) return;
+            await clipboard.SetTextAsync(text);
+            if (Unmounted.IsCancellationRequested) return;
+            window.Post(() => copied.Value = true);
+            try { await Task.Delay(2000, Unmounted); window.Post(() => copied.Value = false); }
+            catch (OperationCanceledException) { }
+        }
+        return Dynamic(() => Design.IconButton(copied.Value ? "check" : "copy", L("chat.copy_message"), Copy, 14, Design.Compact ? 30 : 24)
+            .Foreground(copied.Value ? Design.Positive : Design.Muted));
+    }
 
     private Node TurnActions(ConversationEntry entry, string id, string host) => Dynamic(() =>
     {
@@ -171,7 +204,7 @@ public sealed partial class Workspace
                     () => _ = RewindMessage(host, id, position, entry, mode, Field(rewind, "preview"))));
             }
         if (options.Count != 0)
-            actions.Add(SubtleButton("⋯").MenuFlyout(options.ToArray()).MinWidth(28)
+            actions.Add(Design.IconButton("undo", L("rewind.action_menu"), () => {}, 14, 24).MenuFlyout(options.ToArray())
                 .AccessibleName(L("rewind.action_menu")).ToolTip(L("rewind.action_menu")));
         return actions;
     });
@@ -231,26 +264,43 @@ public sealed partial class Workspace
         }
     }
 
-    private Node ChangedFiles(JsonNode? changes)
+    private Node ChangedFiles(JsonNode? changes, string turn = "", bool partial = false)
     {
-        var files = Column().Gap(4).AlignItems(Align.Stretch);
-        foreach (var change in Elements(changes))
+        var data = Elements(changes).Select(change =>
         {
-            string path = Field(change, "path"), diff = Field(change, "diff");
-            files.Add(Expander(path, () =>
+            string path = Field(change, "path"), patch = Field(change, "diff");
+            var lines = patch.Split('\n');
+            return (Path: path, Counted: patch.Length > 0,
+                Added: lines.Count(line => line.StartsWith('+') && !line.StartsWith("+++")),
+                Removed: lines.Count(line => line.StartsWith('-') && !line.StartsWith("---")));
+        }).ToArray();
+        if (data.Length == 0) return Stack();
+        void Diff() { OpenTool("diff"); if (turn.Length > 0) ChooseScope(turn); }
+        static Node Counts(int plus, int minus) => Row(
+            Text("+" + plus).Font(CodeFont).FontSize(12).Color(Design.Positive),
+            Text("−" + minus).Font(CodeFont).FontSize(12).Color(Design.Negative)).Gap(4).AlignItems(Align.Center);
+        string title = L("chat.changed_files").Replace("%{count}", data.Length.ToString());
+        if (partial) title += " " + L("chat.changed_files_partial");
+        var header = Wrap(Design.Icon("files", 16), Text(title).FontSize(14).FontWeight(600),
+                Counts(data.Sum(f => f.Added), data.Sum(f => f.Removed)),
+                ChatAction("", L("chat.view_diff"), Diff, height: 24).Border(1, Design.Border).ToolTip(L("chat.view_diff_tooltip")))
+            .Gap(10).Padding(12, 9, 12, 9).AlignItems(Align.Center);
+        var all = new Signal<bool>(false);
+        return Column(header, Separator(), Dynamic(() =>
+        {
+            var chips = Wrap().Gap(6).Padding(12, 10, 12, 10).AlignItems(Align.Center);
+            foreach (var file in data.Take(all.Value ? data.Length : 3))
             {
-                if (diff.Length == 0) return Text(L("diff.no_text"));
-                var lines = diff.Split('\n').Select(line =>
-                {
-                    var text = Span(line + "\n");
-                    if (line.StartsWith('+')) text.Color(FluentColors.SystemFillColorSuccess);
-                    else if (line.StartsWith('-')) text.Color(FluentColors.SystemFillColorCritical);
-                    return text;
-                }).ToArray();
-                return Text(lines).Font(CodeFont).Wrap().Selectable();
-            }));
-        }
-        return files;
+                var chip = Row(Design.Icon("file", 14), Text(Path.GetFileName(file.Path.Replace('\\','/')))
+                    .Font(CodeFont).FontSize(12)).Gap(5).Padding(8, 4, 8, 4).AlignItems(Align.Center);
+                if (file.Counted) chip.Add(Counts(file.Added, file.Removed));
+                chips.Add(chip.Background(Design.Secondary).CornerRadius(6).Hover(s => s.Background(Design.Hover))
+                    .Clickable(Diff).AccessibleName(file.Path).ToolTip(file.Path));
+            }
+            if (data.Length > 3) chips.Add(ChatAction("", all.Value ? L("chat.show_fewer_files") :
+                L("chat.more_files").Replace("%{count}", (data.Length - 3).ToString()), () => all.Value = !all.Value, height: 24));
+            return chips;
+        })).CornerRadius(12).Border(1, Design.Border).Background(Design.Secondary).AlignItems(Align.Stretch);
     }
 
     private static async Task<JsonNode?> ReadOriginalRecord(Connection machine, JsonObject target, CancellationToken token)

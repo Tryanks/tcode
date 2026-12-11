@@ -19,6 +19,13 @@ internal sealed class Replica
     internal long HistoryEnd { get; private set; }
     internal bool HasHistorySnapshot { get; private set; }
     internal JsonNode? Activity { get; private set; }
+    internal JsonObject? SettledCounts { get; private set; }
+
+    private void ReadSummary(JsonNode? data)
+    {
+        Activity = data?["activity"]?.DeepClone();
+        SettledCounts = data?["settled_counts"] as JsonObject;
+    }
 
     internal void Select(string id)
     {
@@ -58,7 +65,7 @@ internal sealed class Replica
                     Projects.Clear();
                     Sessions.Clear();
                     Select("");
-                    Settings = Hosting = Providers = Activity = null;
+                    Settings = Hosting = Providers = Activity = SettledCounts = null;
                 }
                 Scope = scope;
                 ViewOnly = (bool?)data?["view_only"] ?? false;
@@ -68,7 +75,7 @@ internal sealed class Replica
                 Sessions.Clear();
                 foreach (var p in Items(data?["projects"])) Put(Projects, p);
                 foreach (var s in Items(data?["sessions"])) Put(Sessions, s);
-                Activity = data?["activity"]?.DeepClone();
+                ReadSummary(data);
                 break;
             case "index_upsert_project": Put(Projects, data); break;
             case "index_upsert_session": Put(Sessions, data); break;
@@ -78,7 +85,7 @@ internal sealed class Replica
                 Sessions.Remove(removed);
                 if (removed == SessionId) Select("");
                 break;
-            case "index_summary_replaced": Activity = data?["activity"]?.DeepClone(); break;
+            case "index_summary_replaced": ReadSummary(data); break;
             case "index_activities_changed":
                 if (Activity is not JsonObject activities) Activity = activities = new();
                 if (data?["upserts"] is JsonObject upserts)

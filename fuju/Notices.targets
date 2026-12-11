@@ -7,6 +7,8 @@
     <_TcodeNotice Include="$(_TcodeFujuPackage)/LICENSE;$(_TcodeFujuPackage)/NOTICE;$(_TcodeFujuPackage)/THIRD-PARTY-NOTICES" NoticePath="Fuju/%(Filename)%(Extension)" />
     <_TcodeNotice Include="$(MSBuildThisFileDirectory)../LICENSE" NoticePath="Tcode/LICENSE" />
     <_TcodeNotice Include="$(MSBuildThisFileDirectory)THIRD-PARTY-NOTICES" NoticePath="Tcode/THIRD-PARTY-NOTICES" />
+    <_TcodeNotice Include="$(MSBuildThisFileDirectory)../assets/icons/bundled/LICENSE-LUCIDE" NoticePath="Icons/LICENSE-LUCIDE" />
+    <_TcodeNotice Include="$(MSBuildThisFileDirectory)../assets/fonts/lilex/OFL.txt" NoticePath="Fonts/Lilex-OFL.txt" />
     <_TcodeNotice Include="$(MSBuildThisFileDirectory)../assets/fonts/OFL.txt" NoticePath="Fonts/DM-Sans-OFL.txt" />
     <_TcodeNotice Condition="'$(TcodeWebView2)' == 'true'" Include="$(PkgWebView2Aot)/LICENSE" NoticePath="WebView2Aot/LICENSE" />
     <_TcodeNotice Condition="'$(TcodeWebView2)' == 'true'" Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" NoticePath="WebView2/%(Filename)%(Extension)" />

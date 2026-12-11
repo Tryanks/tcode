@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Fluent;
+using Fuju.Input;
 using Fuju.Theming;
 using static Fuju.UI;
 
@@ -64,7 +65,7 @@ public sealed partial class Workspace
             ? branch : branch with { First = left, Second = right };
     }
 
-    private void SplitActivePane(bool vertical)
+    private void SplitActivePane(bool vertical, bool createDraft = true)
     {
         if (PaneList.Count() >= 6) return;
         var from = ActivePane;
@@ -74,6 +75,23 @@ public sealed partial class Workspace
         PaneZoom = false;
         Page = "chat";
         PaneRevision++;
+        if (createDraft && !ViewOnly && !(from.Thread.Status?["draft"]?.GetValue<bool>() == true &&
+            string.IsNullOrEmpty((string?)ThreadMeta(from.Thread.SessionId)?["draft_text"])))
+            _ = CreatePaneDraft(from, into);
+    }
+
+    private async Task CreatePaneDraft(Pane from, Pane into)
+    {
+        var id = (string?)from.Thread.Status?["project_id"] ?? (string?)ThreadMeta(from.Thread.SessionId)?["project_id"];
+        var project = id != null ? Common.Projects.GetValueOrDefault(id) : null;
+        var response = project == null || (bool?)project["quick_chat"] == true
+            ? await SendCommand("start_scratch_draft")
+            : await SendCommand("start_draft", new() { ["project_id"] = id, ["cwd"] = (string?)project["root"] });
+        if (!PaneList.Contains(into) || into.Thread.SessionId.Length > 0 || response?["type"]?.ToString() != "session_id" ||
+            (string?)response["content"] is not { } created) return;
+        // The user may already have focused a different pane while the host was preparing the draft.
+        if (ActivePaneId == into.Id) SelectPaneSession(created, into);
+        else SetThread(into, created);
     }
 
     private void FocusNextPane(int direction)
@@ -88,6 +106,7 @@ public sealed partial class Workspace
 
     private void SelectPaneSession(string session, Pane target)
     {
+        navigationVersion++;
         var existing = session.Length == 0 ? null : PaneList.FirstOrDefault(p => p.Thread.SessionId == session);
         var slot = existing ?? target;
         ActivePaneId = slot.Id;
@@ -113,7 +132,7 @@ public sealed partial class Workspace
             return;
         }
         if (PaneList.Count() >= 6) return;
-        SplitActivePane(false);
+        SplitActivePane(false, createDraft: false);
         SelectPaneSession(id, ActivePane);
     }
 
@@ -191,25 +210,13 @@ public sealed partial class Workspace
         return PaneBody(slot);
     }
 
-    private Node HostPanes() => Column(
-        Wrap(
-            SubtleButton(L("sidebar.expand"), ToggleSidebar).Visible(() => SidebarCollapsed && window.Size.Width >= 900),
-            SubtleButton(L("mobile.threads"), () => Page = "threads").Visible(() => window.Size.Width < 900),
-            SubtleButton(L("mobile.thread"), () => ShowPanePage("chat")),
-            SubtleButton(L("terminal.title") + " / " + L("diff.title"), () => ShowPanePage("tools")).TestId("open-tools-dock"),
-            SubtleButton(L("settings.title"), () => Page = "settings")
-                .Visible(() => window.Size.Width < 900 || SidebarCollapsed || groupSidebar?.Invoke() == true)
-        ).Gap(5).Padding(8),
-        Show(() => Page == "settings", SettingsView, () =>
-            Show(() => Page == "palette", PaletteView, () =>
-                Show(() => Page is "family" or "settled", () => Dynamic(ThreadBrowserView), () =>
-                Dynamic(() =>
-                {
-                    _ = PaneRevision;
-                    bool single = window.Size.Width < 900 || PaneZoom;
-                    return DrawPane(single ? ActivePane : LayoutTree);
-                }).Grow()).Grow()).Grow()).Grow()
-    ).AlignItems(Align.Stretch).Grow();
+    private Node HostPanes() =>
+        Show(() => MainPage == "settled", () => Dynamic(ThreadBrowserView), () =>
+            Dynamic(() =>
+            {
+                _ = PaneRevision;
+                return DrawPane(Design.Compact || PaneZoom ? ActivePane : LayoutTree);
+            }).Grow()).Grow();
 
     private void ShowPanePage(string page)
     {
@@ -227,6 +234,41 @@ public sealed partial class Workspace
         return SplitPanel(DrawPane(split.First), DrawPane(split.Second),
             split.Vertical ? Orientation.Vertical : Orientation.Horizontal, 100, 100,
             () => split.Position.Value, v => split.Position.Value = v).Grow();
+    }
+
+    private IEnumerable<(string Key, string Icon, Action Run)> AvailablePaneActions()
+    {
+        var count = PaneList.Count();
+        if (count < 6)
+        {
+            yield return ("panes.split_right", "columns-2", () => SplitActivePane(false));
+            yield return ("panes.split_down", "rows-2", () => SplitActivePane(true));
+        }
+        if (count > 1)
+        {
+            yield return ("panes.close", "close", () => CloseActivePane(false));
+            yield return ("panes.close_others", "close", () => CloseActivePane(true));
+            yield return (PaneZoom ? "panes.unzoom" : "panes.zoom", PaneZoom ? "minimize-2" : "maximize-2", () => PaneZoom = !PaneZoom);
+            if (!PaneZoom)
+            {
+                foreach (var (side, key) in new[] { ("left", NamedKey.ArrowLeft), ("right", NamedKey.ArrowRight),
+                    ("up", NamedKey.ArrowUp), ("down", NamedKey.ArrowDown) })
+                {
+                    if (Neighbor(key) == null) continue;
+                    yield return ("panes.focus_" + side, "arrow-" + side, () => PositionPane(key, false, false));
+                    yield return ("panes.swap_" + side, "arrow-" + side, () => PositionPane(key, true, false));
+                    if (ActivePane.Thread.SessionId.Length > 0)
+                        yield return ("panes.move_" + side, "arrow-" + side, () => PositionPane(key, false, true));
+                }
+                yield return ("panes.focus_next", "chevron-right", () => FocusNextPane(1));
+                yield return ("panes.focus_previous", "chevron-left", () => FocusNextPane(-1));
+            }
+        }
+        foreach (var (n, key, icon) in new[] { (1, "single", "square"), (2, "columns", "columns-2"),
+            (3, "one_beside_two", "layout-dashboard"), (4, "grid", "layout-dashboard") })
+            yield return ("panes.layout_" + key, icon, () => Preset(n));
+        if (ActivePane.Thread.SessionId.Length > 0)
+            yield return ("panes.spread_agents", "users", () => _ = SpreadThreads());
     }
 
     private Node PaneBody(Pane slot)
@@ -258,22 +300,24 @@ public sealed partial class Workspace
         foreach (var (count, key) in new[] { (1, "single"), (2, "columns"), (3, "one_beside_two"), (4, "grid") })
             Add("panes.layout_" + key, () => owner.Preset(count));
         Add("panes.spread_agents", () => _ = owner.SpreadThreads());
-        var label = Text(() =>
+        Node Header() => new ChatHeader(this, owner, slot, menus);
+        Node Thread()
         {
-            _ = owner.IndexRevision;
-            return (string?)ThreadMeta(SessionId)?["title"] ??
-                (owner.PaneList.Count() > 1 ? L("panes.waiting") : "");
-        }).Grow().Wrap();
-        var current = Spacer().Width(3).Height(18).Background(FluentColors.AccentFillColorDefault)
-            .Visible(() => owner.PaneList.Count() > 1 && owner.ActivePaneId == slot.Id);
-        var menu = SubtleButton(L("panes.menu")).MenuFlyout(menus.ToArray()).TestId("pane-menu-" + slot.Id);
-        slot.FocusTarget = menu;
-        return slot.Surface = Column(Row(current, label, menu).Padding(4).Gap(4),
+            if (MainPage == "tools" && SessionId.Length > 0) return ToolDock(Header);
+            if (SessionId.Length == 0 && owner.PaneList.Count() > 1)
+            {
+                var prompt = Column(Design.Icon("columns-2", 24), Text(L("panes.waiting")).FontSize(16))
+                    .Gap(8).Foreground(Design.Muted).AlignItems(Align.Center).Justify(Justify.Center);
+                var close = Design.IconButton("close", L("panes.close"), () => { Activate(); owner.CloseActivePane(false); });
+                return Stack(prompt.AlignSelf(Align.Stretch),
+                    Row(close).Padding(8).AlignSelf(Align.End, Align.Start)).Grow();
+            }
+            Node body = MainPage == "tools" ? ToolsView() : SessionId.Length > 0 ? ConversationWithToolRail() : Conversation();
+            return Column(Header(), body.Grow()).AlignItems(Align.Stretch).Grow();
+        }
+        return slot.Surface = Column(
             Show(() => Error.Length > 0 && paneOwner != null, () => Text(() => Error).Wrap()),
-            Dynamic(() => Page == "tools" ? (SessionId.Length == 0 ? ToolsView() : ToolDock()) :
-                SessionId.Length == 0 && owner.PaneList.Count() > 1
-                    ? Button(L("chat.choose_project"), () => { Activate(); owner.Page = "threads"; })
-                    : Conversation()).Grow()
-        ).AlignItems(Align.Stretch).Grow().OnPointerPressed(_ => Activate()).OnKeyDown(_ => Activate());
+            Dynamic(Thread).Grow()).AlignItems(Align.Stretch).Grow()
+            .OnPointerPressed(_ => Activate()).OnKeyDown(_ => Activate());
     }
 }
