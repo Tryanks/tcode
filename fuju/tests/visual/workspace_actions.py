@@ -174,11 +174,29 @@ def capture_draft_checkout(window):
         window.click(235, project_y)
         window.find_text("Continue a recent thread", x_min=255, timeout=45)
 
+    def checkout_text(label, x, y):
+        from native_x11 import normalize
+        from project_forms import form_text
+        # Focus and hover outlines can join the caption in whole-screen dark-theme
+        # OCR. Read only the button row, anchored to the recent-threads heading.
+        window.frame()
+        region = (x-86, y-15, x+100, y+15)
+        if normalize(label) not in normalize(form_text(window.image, region, window.env)):
+            raise LookupError(f"Missing {label!r} on the checkout row")
+        return x, y
+
     def location():
-        x, y = window.find_text("Project checkout", x_min=255, timeout=20)
+        try:
+            x, y = window.find_text("Project checkout", x_min=255, timeout=3)
+        except LookupError:
+            x, recent_y = window.find_text("Continue a recent thread", x_min=255, timeout=10)
+            x, y = checkout_text("Project checkout", x, recent_y-40)
         window.click(x, y)
         window.input("mousemove", window.width + 15, window.height + 15)
-        new_tree = window.find_text("New worktree", x_min=255, y_max=y-8, timeout=12)
+        try:
+            new_tree = window.find_text("New worktree", x_min=255, y_max=y-8, timeout=4)
+        except LookupError:
+            new_tree = checkout_text("New worktree", x, y-38)
         return x, y, new_tree
 
     def menu():
@@ -194,9 +212,12 @@ def capture_draft_checkout(window):
             window.find_text("Continue a recent thread", x_min=255, timeout=2)
         except LookupError:
             open_draft()
-        _, y, option = location()
+        x, y, option = location()
         window.click(*option)
-        window.find_text("New worktree", x_min=255, y_min=y-10, y_max=y+10, timeout=12)
+        try:
+            window.find_text("New worktree", x_min=255, y_min=y-10, y_max=y+10, timeout=4)
+        except LookupError:
+            checkout_text("New worktree", x, y)
         right, row = window.find_text("main", x_min=850, y_min=y-15, y_max=y+15, timeout=12)
         window.click(right, row)
         window.input("mousemove", window.width + 15, window.height + 15)

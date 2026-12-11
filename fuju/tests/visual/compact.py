@@ -45,7 +45,7 @@ def open_panels(driver):
     for _ in range(3):
         driver.click(359, 26)
         try:
-            driver.find_text('Panels', y_max=55, timeout=3)
+            driver.find_text('Panels', region=(90, 0, 285, 56), timeout=8)
             return
         except LookupError:
             driver.find_text('Search notebook titles', y_max=55, timeout=3)
@@ -75,7 +75,7 @@ def capture_group(driver, group):
         driver.find_text('Search notebook titles', y_max=60, timeout=25)
         open_panels(driver)
         def open_branches():
-            x, y = driver.find_text('main', x_min=180, y_min=85, y_max=235, timeout=15)
+            x, y = driver.find_text('main', region=(180, 85, 390, 205), timeout=15)
             driver.click(x, y)
             driver.input('mousemove', driver.width + 15, driver.height + 15)
             try:
