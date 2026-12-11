@@ -36,8 +36,7 @@ public sealed partial class Workspace
         }
 
         var activity = Common.Activity?[id] ?? threadBrowserActivity.GetValueOrDefault(id);
-        Add("sidebar.ctx_rename", () => _ = EditValue(L("sidebar.ctx_rename"), title, value =>
-            Command("rename_session", new() { ["session_id"] = id, ["title"] = value })));
+        Add("sidebar.ctx_rename", () => BeginSidebarRename(id, title));
         bool generating = (paneOwner ?? this).generatingTitles.Contains(id);
         Add(generating ? "sidebar.ctx_stop_title" : "sidebar.ctx_regenerate_title",
             () => Command(generating ? "cancel_title_generation" : "regenerate_session_title", SessionFields(id)));

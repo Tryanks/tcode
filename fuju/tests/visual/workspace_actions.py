@@ -71,11 +71,8 @@ def capture_actions(window):
     visit("project-remove", lambda: choose(project, "Remove project"), "Remove project", region=(270, 40, 1090, 520))
     def rename():
         choose(thread, "Rename thread")
-        if window.kind == "fuju":
-            window.click_text("Add sample notebooks", x_min=260, timeout=5)
-        window.key("ctrl+a")
         window.input("type", "--clearmodifiers", "Uncommitted rename")
-    visit("thread-rename", rename, "Uncommitted rename")
+    visit("thread-rename", rename, "Uncommitted rename", region=(0, 110, 255, 430))
     def click_move():
         x, y = window.find_text("Cancel", x_min=260, timeout=6)
         window.click(x + 62, y)

@@ -378,8 +378,7 @@ public sealed partial class Workspace
         {
             if ((string?)Scope?["type"] == "full")
                 actions.Add(new ThreadAction(L("sidebar.ctx_mark_unread"), () => Command("mark_session_unread", SessionFields(id))));
-            actions.Add(new ThreadAction(L("sidebar.ctx_rename"), () => _ = EditValue(L("sidebar.ctx_rename"), title, value =>
-                Command("rename_session", new() { ["session_id"] = id, ["title"] = value }))));
+            actions.Add(new ThreadAction(L("sidebar.ctx_rename"), () => BeginSidebarRename(id, title)));
             actions.Add(new ThreadAction(L("sidebar.ctx_fork"), () => _ = SelectResult(SendCommand("fork_thread", new() { ["id"] = id }))));
             bool pinned = meta["pinned_at"] != null;
             actions.Add(new ThreadAction(L(pinned ? "sidebar.unpin" : "sidebar.pin"),
@@ -399,6 +398,8 @@ public sealed partial class Workspace
         string Title(JsonNode meta) => (string?)meta["title"] ?? L("chat.new_thread");
         return Dynamic(() =>
         {
+            if (RenamingThread is { } editing && editing.Id == id)
+                return Reactive.Untracked(() => ThreadSurface(id, editing.Value, CurrentMeta(), sourceHost, SidebarRenameInput(editing)));
             _ = IndexRevision;
             var meta = CurrentMeta();
             string title = Title(meta);

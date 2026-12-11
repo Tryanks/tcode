@@ -84,6 +84,60 @@ public sealed class SidebarIntegrationTests
     }
 
     [TestMethod]
+    public void RenameEditsTheSidebarInPlaceAndOnlyEnterSaves()
+    {
+        var profile = Directory.CreateTempSubdirectory("tcode-rename-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile.FullName);
+            string root = profile.CreateSubdirectory("notes").FullName;
+            File.WriteAllText(Path.Combine(profile.FullName, "sessions.json"), new JsonObject
+            {
+                ["projects"] = new JsonArray(new JsonObject { ["id"] = "p", ["name"] = "Notes", ["root"] = root, ["created_at"] = 100 }),
+                ["sessions"] = new JsonArray(new JsonObject { ["id"] = "rename", ["title"] = "Original title", ["provider"] = "codex",
+                    ["cwd"] = root, ["project_id"] = "p", ["created_at"] = 100, ["updated_at"] = 101 })
+            }.ToJsonString());
+            using var app = UITest.Mount(() => new Workspace("", () => { }), new Size(1200, 800));
+            var workspace = app.Find<Workspace>();
+            try
+            {
+                Node Thread() => app.FindByTestId("thread-rename");
+                void Edit()
+                {
+                    app.RightClick(Thread());
+                    app.Click(app.FindByText("Rename thread"));
+                    app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "thread-rename-input")?.IsFocused == true);
+                }
+                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "thread-rename") != null, TimeSpan.FromSeconds(30));
+                var bounds = Thread().BoundsInWindow;
+                Edit();
+                var field = (TextEditorNode)app.FindByTestId("thread-rename-input");
+                Assert.IsTrue(field.BoundsInWindow.X >= bounds.X && field.BoundsInWindow.Right <= bounds.Right);
+                app.Type("Unsaved");
+                Assert.AreEqual("Unsaved", field.Text);
+                app.Press(Key.Escape);
+                app.Expect("thread-rename-input").IsAbsent();
+                Assert.IsNotNull(app.FindByLabel("Thread Original title"));
+                Edit();
+                app.Type("Also unsaved");
+                app.Press(Key.Tab);
+                app.Expect("thread-rename-input").IsAbsent();
+                Edit();
+                app.Type("Saved title");
+                app.Press(Key.Enter);
+                app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Thread Saved title"));
+            }
+            finally { app.Await(workspace.ShutDownForQuit()); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            profile.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void HoldingAThreadOpensItsActionsWithoutSelectingIt()
     {
         var directory = Directory.CreateTempSubdirectory("tcode-touch-actions-");

@@ -22,7 +22,7 @@ public sealed partial class Workspace
         return L("time." + unit + "_ago").Replace("%{count}", count.ToString());
     }
 
-    private Node ThreadSurface(string id, string title, JsonNode meta, string? host)
+    private Node ThreadSurface(string id, string title, JsonNode meta, string? host, TextEditorNode? editor = null)
     {
         _ = Revision;
         bool compact = Design.Compact;
@@ -51,6 +51,11 @@ public sealed partial class Workspace
         if (selected) row.Background(Design.Active);
         if (singleLine)
         {
+            if (editor != null)
+            {
+                row.Add(editor);
+                return row.Height(32).Padding(30, 0, 10, 0);
+            }
             var line = Row().AlignItems(Align.Center).Gap(5).Grow();
             if (unread || verb != null) line.Add(Lamp());
             if (pinned) line.Add(Design.Icon("pin", 12).Foreground(Design.Muted));
@@ -101,7 +106,7 @@ public sealed partial class Workspace
         details.Add(Text((string?)meta["model"] ?? providerName).FontSize(compact ? 12 : 11)
             .MaxLines(1).MinWidth(0).Grow().Foreground(Design.Muted));
         row.Add(top);
-        row.Add(titleText);
+        row.Add(editor is null ? titleText : editor);
         row.Add(details);
         row.Height(compact ? 84 : 74).Padding(compact ? 20 : 10, 4, compact ? 20 : 10, 4)
             .Gap(compact ? 4 : 3).Justify(Justify.Center);
