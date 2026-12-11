@@ -267,7 +267,11 @@ public sealed class SidebarIntegrationTests
                     void OpenRemoval()
                     {
                         app.Click(app.FindByLabel("Actions for Notebook desk"));
+                        var bounds = app.FindByTestId("saved-machine-actions").BoundsInWindow;
+                        Assert.AreEqual(160f, bounds.Width, 1f);
+                        Assert.AreEqual(382f, bounds.Right, 1f);
                         app.Click(app.FindByText("Remove"));
+                        app.Expect("saved-machine-actions").IsAbsent();
                         app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content.StartsWith("This device forgets")), TimeSpan.FromSeconds(8));
                     }
                     OpenRemoval();

@@ -401,7 +401,7 @@ public sealed partial class Machines : Component
     {
         Node DesktopRow() => MachineButton("monitor", HostName(id), () => ShowHost(id));
         if (id.Length == 0) return Design.Compact ? CompactMachineRow(id, []) : DesktopRow();
-        var entries = new List<MenuEntry>();
+        var entries = new List<MachineAction>();
         bool hidden = hiddenMembers.Contains(id);
         if (group != null && LookupHost(id) is { } machine)
         {
@@ -409,11 +409,11 @@ public sealed partial class Machines : Component
             var manager = local?.CanManageHosting == true && (string?)local.MachineGroup?["id"] == group
                 ? local : workspaces.GetValueOrDefault(id);
             if (manager?.CanManageHosting == true)
-                entries.Add(MenuFlyoutItem(locale.Get("machines.label.set"), () =>
+                entries.Add(new MachineAction(locale.Get("machines.label.set"), () =>
                     _ = manager.EditMachineLabel(id, (string?)machine["name"] ?? id, (string?)machine["label"], ReadMachines)));
         }
         if (group != null && (hidden || !Design.Compact || open.Contains(id)))
-            entries.Add(MenuFlyoutItem(locale.Get(hidden ? "hosts.include_in_group" : "hosts.disconnect"), () =>
+            entries.Add(new MachineAction(locale.Get(hidden ? "hosts.include_in_group" : "hosts.disconnect"), () =>
             {
                 if (hidden) hiddenMembers.Remove(id); else hiddenMembers.Add(id);
                 if (!hidden) CloseHost(id);
@@ -433,14 +433,14 @@ public sealed partial class Machines : Component
                 SaveWorkspace();
             }
             if (!Design.Compact || members.IndexOf(id) > 0)
-                entries.Add(MenuFlyoutItem(locale.Get("hosts.move_up"), () => Move(-1), isEnabled: () => members.IndexOf(id) > 0));
+                entries.Add(new MachineAction(locale.Get("hosts.move_up"), () => Move(-1), Enabled: () => members.IndexOf(id) > 0));
             if (!Design.Compact || members.IndexOf(id) + 1 < members.Count)
-                entries.Add(MenuFlyoutItem(locale.Get("hosts.move_down"), () => Move(1), isEnabled: () => members.IndexOf(id) + 1 < members.Count));
+                entries.Add(new MachineAction(locale.Get("hosts.move_down"), () => Move(1), Enabled: () => members.IndexOf(id) + 1 < members.Count));
         }
         if (group == null && open.Contains(id))
-            entries.Add(MenuFlyoutItem(locale.Get("hosts.disconnect"), () => CloseHost(id)));
-        entries.Add(MenuFlyoutItem(locale.Get("hosts.forget"), () => _ = ForgetHost(id)));
-        return Design.Compact ? CompactMachineRow(id, entries.ToArray()) : DesktopRow().ContextMenu(entries.ToArray());
+            entries.Add(new MachineAction(locale.Get("hosts.disconnect"), () => CloseHost(id)));
+        entries.Add(new MachineAction(locale.Get("hosts.forget"), () => _ = ForgetHost(id)));
+        return Design.Compact ? CompactMachineRow(id, entries.ToArray()) : DesktopRow().ContextMenu(entries.Select(action => MenuFlyoutItem(action.Label, action.Run, isEnabled: action.Enabled)).ToArray());
     }
 
     private void CloseHost(string id)

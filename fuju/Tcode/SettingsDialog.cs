@@ -44,7 +44,7 @@ public sealed partial class Workspace
             var heading = titleContent?.Invoke() ?? Text(title).FontSize(18).LineHeight(28)
                 .FontWeight(alert ? 400 : 600).Color(Design.Ink);
             if (closeButton) heading.Padding(0, 0, 32, 0);
-            float inset = Design.Compact ? 12 : 24;
+            const float inset = 16;
             bool bottom = compactSheet && Design.Compact;
             var contents = Column().AlignItems(Align.Stretch).Gap(alert ? 8 : 16);
             if (bottom) contents.Add(ContextSheetHandle(window, Dismiss));

@@ -1,6 +1,5 @@
 using Fuju;
 using Fuju.Accessibility;
-using Fuju.Graphics;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -11,59 +10,6 @@ public sealed partial class Workspace
     {
         public void Describe(SemanticsBuilder semantics) => semantics.Actions(SemanticActions.ShowContextMenu);
         public bool Perform(Node node, in SemanticActionRequest request) => request.Action == SemanticAction.ShowContextMenu && open();
-    }
-
-    private sealed class ThreadMenuFrame : Layout
-    {
-        internal ThreadMenuFrame(Node content) => AddChild(content);
-
-        protected override Size Arrange(LayoutChildren children, Constraints constraints)
-        {
-            var size = children[0].Measure(constraints);
-            children[0].Place(0, 0);
-            return size;
-        }
-
-        protected override void PaintContent(PaintContext context)
-        {
-            if (WindowHost is not { } host) return;
-            var bounds = new Rect(0, 0, Bounds.Width, Bounds.Height);
-            var ink = host.Theme.IsDark ? Color.Black : host.Theme.Get(Design.Ink);
-            var corners = new CornerRadii(12);
-            context.DrawShadow(bounds, corners, new BoxShadow(0, 1, 4, 0, ink.WithAlpha(.06f)));
-            context.DrawShadow(bounds, corners, new BoxShadow(0, 16, 80, -12, ink.WithAlpha(.22f)));
-        }
-    }
-
-    private sealed class ThreadMenuPlacement : Layout
-    {
-        private readonly Point point;
-        private readonly float contentHeight;
-
-        internal ThreadMenuPlacement(Node dismiss, Node list, Point point, float contentHeight)
-        {
-            this.point = point;
-            this.contentHeight = contentHeight;
-            AddChild(dismiss);
-            AddChild(list);
-        }
-
-        protected override Size Arrange(LayoutChildren children, Constraints constraints)
-        {
-            float width = constraints.MaxWidth, height = constraints.MaxHeight;
-            children[0].Measure(Constraints.Tight(new Size(width, height)));
-            children[0].Place(0, 0);
-            float h = Math.Min(contentHeight, Math.Max(1, height - 16));
-            float max = Math.Min(420, Math.Max(1, width - 16));
-            // Measure max-content before imposing the viewport. An offered finite width
-            // makes a stretched scroll surface expand even when each label is short.
-            float intrinsic = children[1].Measure(new Constraints(0, float.PositiveInfinity, h, h)).Width;
-            float w = Math.Clamp(intrinsic, Math.Min(160, max), max);
-            children[1].Measure(Constraints.Tight(new Size(w, h)));
-            children[1].Place(Math.Clamp(point.X, 8, Math.Max(8, width - w - 8)),
-                Math.Clamp(point.Y, 8, Math.Max(8, height - h - 8)));
-            return new Size(width, height);
-        }
     }
 
     private bool OpenThreadMenu(Node anchor, Point point, string title, Func<List<ThreadAction>> choices, bool pointer)
@@ -149,7 +95,7 @@ public sealed partial class Workspace
                 .AlignItems(Align.Stretch).Background(Design.Popover).Border(1, Design.Border).CornerRadius(12)
                 .Clip().Role(SemanticRole.Menu).AccessibleName(title).TestId("thread-actions");
             var dismiss = Stack().Background(Color.Transparent).OnPointerPressed(e => { e.Handled = true; Close(); });
-            var placement = new ThreadMenuPlacement(dismiss, new ThreadMenuFrame(menu), point, contentHeight);
+            var placement = new CompactMenuPlacement(dismiss, new CompactMenuFrame(menu), point, contentHeight);
             layer = placement.Font(Design.Sans).FocusScope(contain: true).OnKeyDown(e =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }

@@ -28,7 +28,9 @@ public sealed partial class Machines
         return CompactMachineEntry(name, () => ShowGroup(id), Group == id ? Design.Icon("check", 16).Foreground(Design.Muted) : null, [count]);
     }
 
-    private Node CompactMachineRow(string id, MenuEntry[] entries)
+    private sealed record MachineAction(string Label, Action Run, Func<bool>? Enabled = null);
+
+    private Node CompactMachineRow(string id, MachineAction[] entries)
     {
         var host = LookupHost(id);
         string name = (string?)host?["label"] ?? (string?)host?["name"] ?? HostName(id);
@@ -40,9 +42,75 @@ public sealed partial class Machines
         if (hiddenMembers.Contains(id)) descriptions.Add(locale.Get("hosts.hidden_in_group"));
         var tail = Row().AlignItems(Align.Center).Gap(8);
         if (open.Contains(id)) tail.Add(Design.Icon("check", 16).Foreground(Design.Muted));
-        if (entries.Length > 0) tail.Add(Design.IconButton("ellipsis", locale.Get("hosts.actions").Replace("%{name}", name),
-            () => { }, 16, 44).MenuFlyout(entries));
+        if (entries.Length > 0)
+        {
+            var label = locale.Get("hosts.actions").Replace("%{name}", name);
+            Node? anchor = null;
+            anchor = Design.IconButton("ellipsis", label, () => OpenMachineActions(anchor!, label, entries), 16, 44)
+                .Semantics(s => s.HasPopup(PopupKind.Menu));
+            tail.Add(anchor);
+        }
         return CompactMachineEntry(name, () => ShowHost(id), tail, descriptions);
+    }
+
+    private void OpenMachineActions(Node anchor, string label, IReadOnlyList<MachineAction> entries)
+    {
+        if (WindowHost is not { } host || machineScope is not { IsDisposed: false } owner) return;
+        var scope = new Fuju.Scope(owner, this);
+        scope.Run(() =>
+        {
+            Node? layer = null;
+            CancellationTokenRegistration cancellation = default;
+            void Close()
+            {
+                if (layer == null) return;
+                host.RemoveOverlay(layer);
+                layer = null;
+                cancellation.Dispose();
+                scope.Dispose();
+                if (anchor.IsMounted) anchor.Focus();
+            }
+            var list = Column().AlignItems(Align.Stretch);
+            foreach (var entry in entries)
+            {
+                void Choose()
+                {
+                    Close();
+                    window.Post(() =>
+                    {
+                        if (!owner.IsDisposed && entry.Enabled?.Invoke() != false) owner.Run(entry.Run);
+                    });
+                }
+                list.Add(Row(Spacer().Width(16), Text(entry.Label).FontSize(14).LineHeight(20).MaxLines(1))
+                    .Height(28).Padding(8, 0).Gap(8).AlignItems(Align.Center).CornerRadius(8)
+                    .Foreground(Design.Ink).Hover(s => s.Background(Design.Hover)).FocusVisible(s => s.Background(Design.Active))
+                    .Role(SemanticRole.MenuItem).AccessibleName(entry.Label).Focusable().Clickable(Choose)
+                    .Enabled(entry.Enabled ?? (() => true)));
+            }
+            var menu = Column(ScrollView(list).Grow()).AlignItems(Align.Stretch).Padding(5)
+                .CornerRadius(12).Background(Design.Popover).Border(1, Design.Border).Clip()
+                .Role(SemanticRole.Menu).AccessibleName(label).TestId("saved-machine-actions");
+            var dismiss = Stack().Background(Color.Transparent).OnPointerPressed(e => { e.Handled = true; Close(); });
+            var bounds = anchor.BoundsInWindow;
+            // The 44px touch target surrounds a 24px menu button. The popover opens
+            // four pixels from the button, leaving the larger target available to touch.
+            float centerY = bounds.Y + bounds.Height / 2;
+            var point = new Point(bounds.X, centerY + 16);
+            layer = new CompactMenuPlacement(dismiss, new CompactMenuFrame(menu), point, 10 + 28 * entries.Count,
+                    centerY - 16)
+                .Focusable().FocusScope(contain: true).Font(Design.Sans).OnKeyDown(e =>
+                {
+                    if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+                    else if (e.Key == Key.ArrowDown || e.Key == Key.ArrowUp)
+                    {
+                        e.Handled = true;
+                        host.MoveFocus(e.Key == Key.ArrowUp);
+                    }
+                });
+            host.ShowOverlay(layer, modal: true);
+            cancellation = Unmounted.Register(() => window.Post(Close));
+            layer.Focus();
+        });
     }
 
     private Node CompactPairingPage()
