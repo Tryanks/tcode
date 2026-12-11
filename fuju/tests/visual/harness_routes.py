@@ -11,13 +11,20 @@ def open_compact_harnesses(driver):
         content = [''.join(c for word in line for c in word[0].lower() if c.isalnum()) for line in lines]
         def visible(term):
             return any(term in line for line in content)
-        if visible('searchcommands') or visible('quickthread') and visible('toggletheme'):
-            driver.key('Escape')
+        if visible('searchcommands') or (visible('toggletheme') and
+                (visible('opensettings') or visible('checkforharnessupdates') or visible('quickthread'))):
+            # Use the command sheet's own Settings action when available.
+            # Its focused search editor can consume Escape on native phones.
+            try:
+                driver.click_text('Open settings', timeout=2)
+            except LookupError:
+                driver.click(190, 85)
             time.sleep(.4)
             continue
         if visible('addharness') and (visible('codex') or visible('notebookhelper')):
             return
-        if visible('general') and (visible('harnesses') or visible('sharedspaces')):
+        if visible('general') and (visible('harnesses') or visible('sharedspaces') or
+                visible('collaboration') or visible('control')):
             try:
                 driver.click_text('Harnesses', y_min=52, timeout=3)
             except LookupError:
