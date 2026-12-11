@@ -211,6 +211,7 @@ def main():
     cli.add_argument('--panels', action='store_true')
     cli.add_argument('--auth-states', action='store_true', help='record login to an already configured disposable host')
     cli.add_argument('--review-workspace', action='store_true', help='visit a linked pull request using a local read fixture')
+    cli.add_argument('--review-width', type=int, choices=(390, 1200), help='viewport for the linked PR fixture')
     cli.add_argument('--desktop-workspace', action='store_true', help='visit the 1200 × 844 non-touch browser workspace and tools')
     cli.add_argument('--settings-width', type=int, choices=(390, 1200), help='visit connected browser settings at this viewport width')
     cli.add_argument('--settings-routes', help='optional comma-separated browser settings destinations')
@@ -227,7 +228,9 @@ def main():
     args = cli.parse_args()
     if args.verify_site and args.kind != 'fuju':
         cli.error('--verify-site applies to the Fuju WebAssembly client')
-    width = args.settings_width or (1200 if args.desktop_workspace or args.review_workspace else 390)
+    if args.review_width and not args.review_workspace:
+        cli.error("--review-width requires --review-workspace")
+    width = args.review_width or args.settings_width or (1200 if args.desktop_workspace or args.review_workspace else 390)
     touch = width == 390
     output, seed, executable = (value.resolve() for value in (args.output, args.seed, args.client))
     output.mkdir(parents=True, exist_ok=True)
@@ -340,7 +343,7 @@ def main():
                 elif args.review_workspace:
                     from web_review import capture_review
                     try:
-                        capture_review(page, output, status, review)
+                        capture_review(page, output, status, review, width)
                     except Exception:
                         page.screenshot(path=output / 'review-debug.png')
                         raise

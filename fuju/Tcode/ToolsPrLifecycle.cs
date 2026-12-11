@@ -167,9 +167,9 @@ public sealed partial class Workspace
 
         if (ToolBool(state, "can_update"))
         {
-            actions.Add(Item(L("pull_requests.compose.edit_title"), () =>
-                PrEditText(key, "pull_requests.compose.edit_title", ToolString(snapshot, "title"),
-                    value => ApplyPrAction(key, "edit", new() { ["title"] = value }))));
+            if (ToolBool(prConversation?["permissions"], "update"))
+                actions.Add(MenuFlyoutItem(L("pull_requests.compose.edit_title"),
+                    WindowMenuAnchor.Action(window, () => StartPrTitle(key, ToolString(snapshot, "title")))));
             if (status == "open")
             {
                 if (ToolBool(caps, "draft"))

@@ -29,6 +29,7 @@ public sealed partial class Workspace
         prGeneration++;
         prReadErrors.Clear();
         focusPrComment = null;
+        EditingPrTitle = null;
         ResetPrFileList();
         PrShowConversation = PrShowsTools = false;
         selectedPrKey = prConversation = prActionState = null;
@@ -168,9 +169,20 @@ public sealed partial class Workspace
             "draft" => ("git-pull-request-draft", Design.Muted),
             _ => ("git-pull-request", Design.Muted),
         };
-        var heading = Row(Design.Icon(icon, 16).Foreground(tone),
-            Text((string?)snapshot?["title"] ?? ToolString(key, "repository")).FontSize(16).LineHeight(24)
-                .FontWeight(500).Wrap().Grow()).Gap(8).AlignItems(Align.Center);
+        string title = (string?)snapshot?["title"] ?? ToolString(key, "repository");
+        var heading = Row(Design.Icon(icon, 16).Foreground(tone)).Gap(8).AlignItems(Align.Center);
+        if (!compact && EditingPrTitle is { } editing)
+            heading.Add(PrTitleInput(key, editing, () => EditingPrTitle = null));
+        else
+        {
+            heading.Add(Text(title).FontSize(16).LineHeight(24).FontWeight(500).Wrap().Grow());
+            if (!ViewOnly && ToolBool(prConversation?["permissions"], "update"))
+            {
+                var edit = Design.IconButton("pencil", L("pull_requests.compose.edit_title"), () => StartPrTitle(key, title), 14);
+                if (!compact) edit.Opacity(0).Hover(s => s.Opacity(1)).FocusVisible(s => s.Opacity(1)).InteractionStateFrom(heading);
+                heading.Add(edit);
+            }
+        }
         var metadata = Wrap(Text("#" + key["number"]).Font(Design.Mono).FontSize(secondaryFont)
                 .LineHeight(secondaryHeight).Color(Design.Muted),
             Text(L("pull_requests.state_" + state)).FontSize(12).LineHeight(16).FontWeight(500)
@@ -395,7 +407,7 @@ public sealed partial class Workspace
     private async Task ReadPullRequest(JsonNode key, bool refresh = false)
     {
         var generation = ++prGeneration;
-        if (!JsonNode.DeepEquals(key, selectedPrKey)) { PullRequestComment = ""; PrShowConversation = false; ResetPrFileList(); }
+        if (!JsonNode.DeepEquals(key, selectedPrKey)) { EditingPrTitle = null; PullRequestComment = ""; PrShowConversation = false; ResetPrFileList(); }
         prReadErrors.Clear();
         selectedPrKey = key;
         prFiles.Clear();

@@ -9,9 +9,11 @@ from web_narrow import observe
 from web_settings import Settings
 
 
-def capture_review(page, output, status, fixture):
-    driver = Settings(page, output, status, 1200)
-    toolbar, panel = (600,0,1200,54), (600,45,1200,844)
+def capture_review(page, output, status, fixture, width=1200):
+    driver = Settings(page, output, status, width)
+    narrow = width == 390
+    toolbar = (0 if narrow else 600, 0, width, 54)
+    panel = (0 if narrow else 600, 45, width, 844)
     def files():
         # OCR the exact painted filename. In this panel a full-page sparse text
         # search groups the filename, counts, branch names and patch as one line.
@@ -19,7 +21,7 @@ def capture_review(page, output, status, fixture):
         while time.monotonic() < deadline:
             pixels = page.screenshot()
             with Image.open(io.BytesIO(pixels)) as image:
-                for region in [(650,303,744,333), (921,241,1200,378), panel]:
+                for region in ([(0, 160, width, 430), panel] if narrow else [(650,303,744,333), (921,241,1200,378), panel]):
                     crop = ImageOps.autocontrast(image.convert('L').crop(region))
                     if crop.getpixel((0,0)) < 110:
                         crop = ImageOps.invert(crop)
@@ -52,14 +54,19 @@ def capture_review(page, output, status, fixture):
         driver.press('Settled', sidebar, 40)
         driver.press('Search', sidebar, 20)
     driver.press('Search', (0,30,247,125), 12)
-    driver.press('Toggle diff panel', (278,95,921,555), 60)
-    driver.press('Pull requests', toolbar, 20)
+    driver.press('Toggle diff panel', (0, 90, width, 620) if narrow else (278,95,921,555), 60)
+    try:
+        driver.press('Pull requests', toolbar, 20)
+    except LookupError:
+        if not narrow:
+            raise
+        driver.tap(194, 20)
     driver.press('Normalize notebook search', panel, 25)
     files()
-    driver.press('Review', (679, 196, 926, 243), 18)
-    record('web-review-summary', ['Submit review'], region=(0, 60, 1200, 844))
-    driver.press('Approve', (0, 60, 1200, 844), 15)
-    record('web-review-approve', ['Give your approval'], region=(0, 60, 1200, 844))
+    driver.press('Review', (0, 165, width, 340) if narrow else (679, 196, 926, 243), 18)
+    record('web-review-summary', ['Submit review'], region=(0, 60, width, 844))
+    driver.press('Approve', (0, 60, width, 844), 15)
+    record('web-review-approve', ['Give your approval'], region=(0, 60, width, 844))
     page.keyboard.press('Escape')
     driver.press('Conversation', panel, 18)
     record('web-review-conversation', ['Make notebook titles searchable'])
@@ -67,8 +74,11 @@ def capture_review(page, output, status, fixture):
         (219, 'field-reader', 'web-review-reviewers'),
         (243, 'documentation', 'web-review-labels'),
     ):
-        driver.press('Edit', (720, y - 12, 912, y + 12), 15)
-        record(state, [match], region=(570, 55, 1200, 830))
+        if narrow:
+            row = 'Reviewers' if state.endswith('reviewers') else 'Labels'
+            _, y = driver.find(row, (0, 100, width, 500), 15)
+        driver.press('Edit', (0 if narrow else 720, y - 12, width if narrow else 912, y + 12), 15)
+        record(state, [match], region=(0 if narrow else 570, 55, width, 830))
         page.keyboard.press('Escape')
         driver.find('Make notebook titles searchable', panel, 12)
     assert {'files', 'conversation', 'action_state', 'label_candidates', 'reviewer_candidates'} <= set(fixture.reads), fixture.reads
