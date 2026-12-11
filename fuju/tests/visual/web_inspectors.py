@@ -14,9 +14,18 @@ def verify_responsive_menu(page, output):
     if not observe(page, output, 'selected-thread', ['Add sample'], timeout=8, region=(48,0,305,53))['captured']:
         raise RuntimeError('The selected thread did not open.')
     for delay in (130, 30) * 3:
-        page.mouse.click(339, 26)
-        popup = page.locator('[data-fuju-popup-id]')
-        popup.last.wait_for(state='visible', timeout=4000)
+        for press in (page.touchscreen.tap, page.mouse.click):
+            press(340, 26)
+            page.wait_for_timeout(150)
+            page.mouse.move(101, 402)
+            # A hover tooltip is also a popup element. Require a real Git action
+            # inside the menu before resizing to exercise the relevant frame host.
+            if observe(page, output, 'git-menu-before-resize', ['Push'], timeout=2,
+                       region=(240, 35, 390, 170))['captured']:
+                break
+            page.keyboard.press('Escape')
+        else:
+            raise RuntimeError('The Git action menu did not show its Push entry.')
         for width in (1200, 390, 800, 390, 1200, 390):
             page.set_viewport_size({'width':width, 'height':844})
             page.wait_for_timeout(delay)

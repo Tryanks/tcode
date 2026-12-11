@@ -46,8 +46,17 @@ def capture_terminal(page, output, results, commands):
     page.wait_for_timeout(850)
     page.touchscreen.tap(275, 26)
     page.wait_for_timeout(450)
-    page.touchscreen.tap(369, 26)
-    if not click_label(page, 'Toggle terminal'):
+    def select_menu_action():
+        page.touchscreen.tap(369, 26)
+        if not click_label(page, 'Toggle terminal'):
+            return False
+        # A touch can highlight the entry while the freshly mounted menu is
+        # taking focus. Activate the visible row if it is still open.
+        if click_label(page, 'Toggle terminal', timeout=.8, locate_only=True):
+            page.mouse.click(150, 59)
+        return True
+
+    if not select_menu_action():
         results['web-narrow-terminal'] = {'captured':False, 'witness':'terminal menu item unavailable'}
         return
     if not commands.wait(page, 'toggle_terminal_panel', timeout=1) and click_label(page, 'Toggle terminal', timeout=1, locate_only=True):
@@ -63,6 +72,5 @@ def capture_terminal(page, output, results, commands):
     results[name] = {'captured':True, 'witness':'tcode-visual-terminal prompt and acknowledged Toggle terminal command'}
     # Reopen the header menu and close the PTY through it. This different command
     # must pass the same gate even though both menus unmount before IndexedDB replies.
-    page.touchscreen.tap(369, 26)
-    if not click_label(page, 'Toggle terminal') or not commands.wait(page, 'close_terminal_panel'):
+    if not select_menu_action() or not commands.wait(page, 'close_terminal_panel'):
         raise RuntimeError('Closing the terminal from the second menu was not acknowledged.')
