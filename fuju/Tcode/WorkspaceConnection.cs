@@ -121,7 +121,7 @@ public sealed partial class Workspace
         window.Post(() => { if (Current(current) && !Online) _ = Connect(); });
     }
 
-    private async Task<JsonNode?> Request(string kind, string type, JsonNode? content, long? after = null)
+    private async Task<JsonNode?> Request(string kind, string type, JsonNode? content, long? after = null, Action<string>? onError = null)
     {
         var current = connection;
         try
@@ -134,7 +134,8 @@ public sealed partial class Workspace
         catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current?.Closed == true) { return null; }
         catch (Exception error)
         {
-            window.Post(() => { if (current == null ? !Unmounted.IsCancellationRequested : Current(current)) Error = error.Message; });
+            if (onError != null) onError(error.Message);
+            else window.Post(() => { if (current == null ? !Unmounted.IsCancellationRequested : Current(current)) Error = error.Message; });
             return null;
         }
     }

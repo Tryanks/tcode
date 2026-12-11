@@ -99,25 +99,28 @@ public sealed partial class Workspace
 
         private async Task ReadDirectory(int request, string directory, bool fallback)
         {
-            var result = await owner.Query("browse_directories", new() { ["path"] = directory }).ConfigureAwait(false);
-            if (result == null && fallback) result = await owner.Query("browse_directories", new() { ["path"] = "~" }).ConfigureAwait(false);
+            string problem = "";
+            Task<JsonNode?> Browse(string path) => owner.Request("query", "browse_directories", new JsonObject { ["path"] = path }, onError: message => problem = message);
+            var result = await Browse(directory).ConfigureAwait(false);
+            if (result == null && fallback) result = await Browse("~").ConfigureAwait(false);
             owner.window.Post(() =>
             {
                 if (!open || request != generation) return;
                 listing.Value = result?["content"];
-                listingError.Value = result == null ? owner.Error : "";
+                listingError.Value = result == null ? problem : "";
                 loading.Value = false;
             });
         }
 
         private async Task Scan()
         {
-            var result = await owner.Query("scan_external_history").ConfigureAwait(false);
+            string problem = "";
+            var result = await owner.Request("query", "scan_external_history", null, onError: message => problem = message).ConfigureAwait(false);
             owner.window.Post(() =>
             {
                 if (!open) return;
                 recents.Value = result?["content"];
-                recentError.Value = result == null ? owner.Error : "";
+                recentError.Value = result == null ? problem : "";
                 scanning.Value = false;
             });
         }

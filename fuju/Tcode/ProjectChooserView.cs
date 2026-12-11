@@ -18,7 +18,7 @@ public sealed partial class Workspace
         private Node Body()
         {
             string machine = Machine;
-            editor = owner.CollaborationField(TextField(() => typed.Value, Type), 1, 1).ClearButton(false)
+            editor = owner.ProjectPathField(TextField(() => typed.Value, Type)).ClearButton(false)
                 .Placeholder(machine.Length == 0 ? L("add_project_placeholder") : L("add_project_placeholder_host").Replace("%{host}", machine))
                 .AccessibleName(L("add_project")).TestId("add-project-input").OnKeyDown(e =>
                 {
@@ -147,7 +147,7 @@ public sealed partial class Workspace
                         .Replace("%{tool}", SourceName(group.Key)).Replace("%{count}", group.Count().ToString()))));
             string action = L(choice?.Kind switch { "create" => "action_create", "recent" => "action_recent", _ => choice?.Existing == true ? "open" : "action_add" });
             return Row(Text(summary).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).Grow().TestId("add-project-summary"),
-                SubtleButton(L("cancel"), () => close?.Invoke(false)), AccentButton(action, () => _ = Submit(Primary()))
+                owner.AlertButton(L("cancel"), () => close?.Invoke(false)), owner.AlertButton(action, () => _ = Submit(Primary()), primary: true)
                     .Enabled(() => choice != null && !busy.Value).TestId("add-project-apply")).Gap(8).AlignItems(Align.Center);
         }
     }

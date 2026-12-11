@@ -82,6 +82,9 @@ public sealed class ProjectPickerTests
         f.Add();
         Assert.IsFalse(app.FindByTestId("add-project-apply").IsEnabled);
         app.Expect("add-project-folder-.hidden").IsAbsent();
+        f.Replace("add-project-input", Path.Combine(f.Parent, "not-a-directory", "file"));
+        app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content.Contains("No such file") || n.Content.Contains("cannot find", StringComparison.OrdinalIgnoreCase)));
+        Assert.IsEmpty(f.Workspace.Error);
         f.Replace("add-project-input", ".");
         app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "add-project-folder-.hidden") != null);
         f.Replace("add-project-input", "Lar");
@@ -127,7 +130,10 @@ public sealed class ProjectPickerTests
         f.Replace("change-project-path", destination);
         app.Click("change-project-apply");
         app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content.StartsWith("The machine rejected this path")));
-        app.Click("change-project-move-files");
+        Assert.IsEmpty(f.Workspace.Error);
+        var check = app.FindByTestId("change-project-move-files");
+        app.Click(check);
+        Assert.AreEqual(true, app.AccessibleElementOf(check)?.Toggled);
         app.Click("change-project-apply");
         app.RunUntil(() => File.Exists(Path.Combine(destination, "note.txt")) && app.TryFind(n => n.TestIdentifier == "change-project-path") == null);
         Assert.IsFalse(Directory.Exists(f.First));
