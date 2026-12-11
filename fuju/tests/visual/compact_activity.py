@@ -48,19 +48,21 @@ def capture_activity(driver):
     def pull_requests():
         deadline = time.monotonic() + 12
         while True:
-            x, y = agent_anchor()
             driver.frame()
+            # The linked, open PR is the green icon and number in the toolbar
+            # directly above this fixture's composer. A focused agent button
+            # changes the neighboring text's OCR after its sheet is dismissed.
             with Image.open(driver.image) as image:
                 rgb = image.convert('RGB')
                 pixels = []
-                for cx in range(x + 25, 250):
-                    for cy in range(y - 10, y + 10):
-                        r, g, b = rgb.getpixel((cx, cy))
+                for y in range(565, 700):
+                    for x in range(120, 245):
+                        r, g, b = rgb.getpixel((x, y))
                         if g > r + 22 and g > b + 10:
-                            pixels.append(cx)
-                            break
+                            pixels.append((x, y))
             if pixels:
-                driver.click((min(pixels) + max(pixels)) // 2, y)
+                xs, ys = zip(*pixels)
+                driver.click((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
                 break
             if time.monotonic() >= deadline:
                 raise LookupError('The open pull request badge did not appear next to the agent shortcut.')
