@@ -214,11 +214,11 @@ public sealed partial class Workspace
             DeviceField("settings.device_name.title", (string?)DevicePreferences.Read("device_name") ?? (OperatingSystem.IsBrowser() ? L("settings.device_name.placeholder") : Environment.MachineName),
                 L("settings.device_name.placeholder"), v => DevicePreferences.Save(OptionalValue(v), "device_name"), 240, fillCompactRow: true),
             AttachmentLimitField(),
-            Show(() => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() && !OperatingSystem.IsBrowser(), () => SettingRow("settings.system_notifications.title",
+            Show(() => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() && !OperatingSystem.IsBrowser(), () =>
                 SettingToggle("settings.system_notifications.title", () =>
                 {
                     _ = SettingsRevision;
                     return (bool?)DevicePreferences.Read("system_notifications") == true;
-                }, v => DevicePreferences.Save(v, "system_notifications")), inlineControl: true))))
+                }, v => DevicePreferences.Save(v, "system_notifications"), includeLabel: true))))
         .AlignItems(Align.Stretch).Gap(24);
 }
