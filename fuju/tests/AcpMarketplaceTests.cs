@@ -8,6 +8,19 @@ namespace Tcode.Tests;
 public sealed class AcpMarketplaceTests
 {
     [TestMethod]
+    public void CustomHarnessArgumentsPreserveQuotedValuesAndReportIncompleteInput()
+    {
+        static string[]? Words(string input) => Workspace.ParseAcpArguments(input)?.Select(item => item!.ToString()).ToArray();
+        CollectionAssert.AreEqual(new[] { "/project folder/agent.js", "--acp", "" }, Words("'/project folder/agent.js' --acp \"\""));
+        CollectionAssert.AreEqual(new[] { "escaped space", "$HOME", "one#two" }, Words("escaped\\ space \"$HOME\" one#two # ignored"));
+        CollectionAssert.AreEqual(new[] { "next", "end\\" }, Words("# one\nnext end\\"));
+        CollectionAssert.AreEqual(new[] { "linecontinued" }, Words("line\\\ncontinued"));
+        Assert.IsNull(Words("'unterminated"));
+        Assert.IsNull(Words("\"unterminated"));
+        CollectionAssert.AreEqual(Array.Empty<string>(), Words("  "));
+    }
+
+    [TestMethod]
     public void CatalogActionsUseTheRegistryItemIdAndSupportCancellingAnInstall()
     {
         var item = JsonNode.Parse("""{"id":"sample-agent","name":"Sample Agent","version":"1.2.0","description":"A sample ACP harness.","installed":false,"installing":false,"supported":true}""")!;
