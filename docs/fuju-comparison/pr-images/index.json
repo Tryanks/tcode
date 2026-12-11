@@ -1,7 +1,7 @@
 {
   "linux-compact/arrange": {
     "path": "pr-images/linux-compact/arrange.webp",
-    "sha256": "6a0d9e43be87684f302219cc1eedf8dec92013d6952f18b1ee5f60034fb6e5f0",
+    "sha256": "706cab76c92655f47acab75de021ff19659bff9276d8fbd08102e39b08340f1f",
     "themes": [
       "light",
       "dark"
@@ -9,7 +9,7 @@
   },
   "linux-compact/arrange-menu": {
     "path": "pr-images/linux-compact/arrange-menu.webp",
-    "sha256": "66434175b95b1419ae20408b1e84d5b0535b0f6782d82b185302328a580e22eb",
+    "sha256": "46896afe96613cc485bcfb1f414f45c35fec96747127e03210ccfc13b9c357bc",
     "themes": [
       "light",
       "dark"
@@ -17,7 +17,7 @@
   },
   "linux-compact/chat": {
     "path": "pr-images/linux-compact/chat.webp",
-    "sha256": "fb40ccce36654fc5fc937c417ed9d43541bac9d7c6296cc3cae8aba9ebbd7198",
+    "sha256": "a3966e67f7d25947923478f7057cbe2c2da9eb82d6f7a5d7023bf07914fd4187",
     "themes": [
       "light",
       "dark"
@@ -39,9 +39,16 @@
       "dark"
     ]
   },
+  "linux-compact/composer-context-window": {
+    "path": "pr-images/linux-compact/composer-context-window.webp",
+    "sha256": "bb455adc2caef2a948aee4340d64f864a5c9a3da2b9e6d2ec47e88bf778a4013",
+    "themes": [
+      "light"
+    ]
+  },
   "linux-compact/machines": {
     "path": "pr-images/linux-compact/machines.webp",
-    "sha256": "7a12a1062ae56245e57ce639d2fd91c1b630401b1e942db36d6e6ea7619aa3f8",
+    "sha256": "4db18c5603fcabf869f0ba222ac58d84347881af25cfdafc43b56ca285b0ad60",
     "themes": [
       "light",
       "dark"
@@ -49,7 +56,7 @@
   },
   "linux-compact/pair": {
     "path": "pr-images/linux-compact/pair.webp",
-    "sha256": "b459755a0602f53e49dc63de169e5b3d72dbdd0e09cd563a683f74e19720a765",
+    "sha256": "524b547eb2ba4870e2e0c7629c127d687d0ae39683c65f949e0cd17f7563190a",
     "themes": [
       "light",
       "dark"
@@ -113,7 +120,7 @@
   },
   "linux-compact/settings-general": {
     "path": "pr-images/linux-compact/settings-general.webp",
-    "sha256": "ad8e4dca8c0852c3331b8b5efed25a91195f5f54ed904edd915a1bc371abb1b0",
+    "sha256": "6ab70cc758511dee016652ff8299b2af1054751560fab91871d41d7d6bf0af20",
     "themes": [
       "light",
       "dark"
@@ -137,7 +144,7 @@
   },
   "linux-compact/settings-harnesses": {
     "path": "pr-images/linux-compact/settings-harnesses.webp",
-    "sha256": "4548579f16b4fb68e9ee25bd53992500fd285dde16449eb9b670c5a1cf4deec0",
+    "sha256": "2377c5eaf079c069bfa2d33dea700bc292ebd1cff8ba3698776a0cf7718c62ff",
     "themes": [
       "light",
       "dark"
@@ -201,7 +208,7 @@
   },
   "linux-compact/threads": {
     "path": "pr-images/linux-compact/threads.webp",
-    "sha256": "a8d1e924cbc8bd0f34982a9daf115a8b6ee8abf4a22f8beb751850365b305d10",
+    "sha256": "5f2f9efd58a8b42160e9b265bc5372ba78af11950e26e1e82f41c5d948e03ca5",
     "themes": [
       "light",
       "dark"
@@ -209,7 +216,7 @@
   },
   "linux-compact/threads-flat": {
     "path": "pr-images/linux-compact/threads-flat.webp",
-    "sha256": "376cae924b572e3edc6ba9f6fca997123a39607d4d8be370b4ab510b41508367",
+    "sha256": "d717e864ec333dd1ff7d442632b5ce28fc477bd3cc2f666e9e9bb2bd81cb6fac",
     "themes": [
       "light",
       "dark"
@@ -249,7 +256,7 @@
   },
   "linux-x11/chat": {
     "path": "pr-images/linux-x11/chat.webp",
-    "sha256": "0472a12e8f759375cba7b5cffbeb25ac60286c562d8e00d914091426c0eaae4c",
+    "sha256": "7158abc4128ef7678fb0882690c7409cc3c0aa67003d30066faaef8cc816502a",
     "themes": [
       "light",
       "dark"
@@ -272,14 +279,14 @@
   },
   "linux-x11/composer-context-window": {
     "path": "pr-images/linux-x11/composer-context-window.webp",
-    "sha256": "88a3fcac4bce43e7047a2eb011c5d5ef82c62ebbc7efb5fa07d1c01b6f8c84c8",
+    "sha256": "1ab47cabc53bb80b4e84775b2ace317c2fc660e6613aa81de3353353310bb8ed",
     "themes": [
       "dark"
     ]
   },
   "linux-x11/composer-models": {
     "path": "pr-images/linux-x11/composer-models.webp",
-    "sha256": "3f50927cd68f71973197309bedfa69976bbb85f27b791466d0f72a0fb1289eeb",
+    "sha256": "9dd2c7cfb4be9aedbf5e811fe231aff8a51614f7d9b8aa51f58b941b66288faa",
     "themes": [
       "light",
       "dark"
@@ -287,7 +294,7 @@
   },
   "linux-x11/composer-permissions": {
     "path": "pr-images/linux-x11/composer-permissions.webp",
-    "sha256": "a89d87182832d70ea1e8ee11a4dc5ebbd9826415acc5ee5ae173e64d28222f59",
+    "sha256": "58b5f6e9b9094e83514c7bec0241e5776e0d6fc6ca65709b0feea7757b09008c",
     "themes": [
       "light",
       "dark"
@@ -365,6 +372,13 @@
       "dark"
     ]
   },
+  "linux-x11/image-viewer": {
+    "path": "pr-images/linux-x11/image-viewer.webp",
+    "sha256": "41755b0f4f2c8f14ef00a44d8fdac4b8b3671022f9b7fea3b7e4c2a249360fba",
+    "themes": [
+      "light"
+    ]
+  },
   "linux-x11/machines": {
     "path": "pr-images/linux-x11/machines.webp",
     "sha256": "a4e67462414cd0c87faf629f4d8cee0fae3edbc65df1a288c9907b00009afc23",
@@ -383,7 +397,7 @@
   },
   "linux-x11/markdown": {
     "path": "pr-images/linux-x11/markdown.webp",
-    "sha256": "39e46323630559eea347d9d25173dbbf67fc63815d4652c7e5ec8e3a07cb2649",
+    "sha256": "c403f2ad257b343ffc918751acf1fab15d61b65a91ff4516b0451262ccd7beeb",
     "themes": [
       "light",
       "dark"
@@ -502,7 +516,7 @@
   },
   "linux-x11/project-icon": {
     "path": "pr-images/linux-x11/project-icon.webp",
-    "sha256": "827cd4fa8ea1a5735b189698b77c3a65fb17be8418d4e65ef4bb6766876b93ee",
+    "sha256": "bc4fc1404596e22f19bd2a21927218bbf49b9f6a429ca8677d8b8ade1bbfebbf",
     "themes": [
       "light",
       "dark"
@@ -510,7 +524,7 @@
   },
   "linux-x11/project-menu": {
     "path": "pr-images/linux-x11/project-menu.webp",
-    "sha256": "19dcfdbba73b4876182a6ffe547b6d9c557bdf99863698d90072bc3a24c3d559",
+    "sha256": "26a7a3cfb3ab61e0532c178f9039176afa4b47f458d2e6dc3d34afaa7260450a",
     "themes": [
       "light",
       "dark"
@@ -881,6 +895,20 @@
     "themes": [
       "light",
       "dark"
+    ]
+  },
+  "linux-x11/thread-move-selected": {
+    "path": "pr-images/linux-x11/thread-move-selected.webp",
+    "sha256": "88290964e98df21c97ea953e18bc808208a2ac8489bcfdb8a025665dd86713f7",
+    "themes": [
+      "light"
+    ]
+  },
+  "linux-x11/thread-move-targets": {
+    "path": "pr-images/linux-x11/thread-move-targets.webp",
+    "sha256": "8a1010c2e610c3e05dea20cfc4cc429a9d9e79d139e9add728a28797ce04ff9e",
+    "themes": [
+      "light"
     ]
   },
   "linux-x11/thread-rename": {

@@ -1,8 +1,8 @@
 {
   "linux-compact/dark/arrange": {
     "fuju": {
-      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
-      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -11,23 +11,26 @@
         390,
         844
       ],
-      "image_sha256": "b38dff7e7bf184652e90f042f1b8e8f263b42202427e5e4b9092444bb516ce7b",
+      "image_sha256": "01f153aa253295cfc7e18f5ec491cca425d7e4d7daed3ab0112f0c299935e069",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Drag a handle to reorder",
       "x11_display": {
-        "application_pid": 819419,
-        "display": ":16406",
+        "application_pid": 825870,
+        "display": ":4726",
         "private_authority": true,
-        "server_pid": 819411,
-        "socket_inode": 688298,
-        "socket_peer_pid": 819411,
+        "server_pid": 825857,
+        "socket_inode": 688490,
+        "socket_peer_pid": 825857,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 819419
+        "window_pid": 825870
       }
     },
     "gpui": {
@@ -49,8 +52,8 @@
   },
   "linux-compact/dark/arrange-menu": {
     "fuju": {
-      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
-      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -59,23 +62,26 @@
         390,
         844
       ],
-      "image_sha256": "05c933ac3a7a2b4b8c15bd4668bccb22dd205e47125b08dc4abb24b1447562f9",
+      "image_sha256": "6ac73c1ad0d1cac77ad2fb90ac0ab1222031a8ae43baae31331dec3b55a49726",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Arrange threads",
       "x11_display": {
-        "application_pid": 819419,
-        "display": ":16406",
+        "application_pid": 825870,
+        "display": ":4726",
         "private_authority": true,
-        "server_pid": 819411,
-        "socket_inode": 688298,
-        "socket_peer_pid": 819411,
+        "server_pid": 825857,
+        "socket_inode": 688490,
+        "socket_peer_pid": 825857,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 819419
+        "window_pid": 825870
       }
     },
     "gpui": {
@@ -97,31 +103,34 @@
   },
   "linux-compact/dark/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "a6c0c21fde616dc13d4276ccabb974e33d548c84502f4e60a55dcf959878f6ed",
+      "image_sha256": "6c992187f14a55f522bb13de7c175234f85fcd649940af2eb88d8d623bc8ab00",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Extra spaces",
       "x11_display": {
-        "application_pid": 784469,
-        "display": ":12983",
+        "application_pid": 832373,
+        "display": ":12143",
         "private_authority": true,
-        "server_pid": 784424,
-        "socket_inode": 656698,
-        "socket_peer_pid": 784424,
+        "server_pid": 832313,
+        "socket_inode": 688588,
+        "socket_peer_pid": 832313,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 784469
+        "window_pid": 832373
       }
     },
     "gpui": {
@@ -237,31 +246,29 @@
   },
   "linux-compact/dark/machines": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "6a8d682408a07ed9869e887f53f4bde90ed8b81334281e9694178bda968519e7",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "6e6319ca726ccadf51ec181b05ad318e67fa0d601d7a2881f749da30a5223391",
+      "image_sha256": "e23b72339927f8a47bcebcf334f6529d4a45323309c46297fa06832eebc41341",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "No machines added yet",
       "x11_display": {
-        "application_pid": 704683,
-        "display": ":3206",
+        "application_pid": 855747,
+        "display": ":12758",
         "private_authority": true,
-        "server_pid": 704676,
-        "socket_inode": 663534,
-        "socket_peer_pid": 704676,
+        "server_pid": 855721,
+        "socket_inode": 688593,
+        "socket_peer_pid": 855721,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 704683
+        "window_pid": 855747
       }
     },
     "gpui": {
@@ -281,31 +288,29 @@
   },
   "linux-compact/dark/pair": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "6a8d682408a07ed9869e887f53f4bde90ed8b81334281e9694178bda968519e7",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "6ae907a579dc7c43681e103fe909768085f012a6d13477b226cc205bc2018af7",
+      "image_sha256": "4ffe80bb5ea9b33b4e8173a59272e05c001a3739e11a64553584524016026cad",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Paste the invitation",
       "x11_display": {
-        "application_pid": 704683,
-        "display": ":3206",
+        "application_pid": 855747,
+        "display": ":12758",
         "private_authority": true,
-        "server_pid": 704676,
-        "socket_inode": 663534,
-        "socket_peer_pid": 704676,
+        "server_pid": 855721,
+        "socket_inode": 688593,
+        "socket_peer_pid": 855721,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 704683
+        "window_pid": 855747
       }
     },
     "gpui": {
@@ -633,31 +638,34 @@
   },
   "linux-compact/dark/settings-general": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "3ae6bee8c78309cdefd3b9a22eaa6130f3635ccfe69afa8b0d5e5fc71144b030",
+      "image_sha256": "5d36c2f61e7bf9c6ca0a2a393d1e3eb1238b372467745b050b7940a6a3574292",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Language",
       "x11_display": {
-        "application_pid": 684600,
-        "display": ":12684",
+        "application_pid": 822091,
+        "display": ":5483",
         "private_authority": true,
-        "server_pid": 684592,
-        "socket_inode": 659313,
-        "socket_peer_pid": 684592,
+        "server_pid": 822069,
+        "socket_inode": 688510,
+        "socket_peer_pid": 822069,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 684600
+        "window_pid": 822091
       }
     },
     "gpui": {
@@ -765,31 +773,30 @@
   },
   "linux-compact/dark/settings-harnesses": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "d87f491533d8c70a82388a9fbaa759399a76e65a24abff44a08057749996454d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "3106bbd8e87950b685e103699d3c535fbe7e7937e128e3ac26d57cd746d319a1",
+      "image_sha256": "4c739d713f79a93fc0997d63961f98b559bc3d1988196289eaa05f3cae2780bb",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
       "profile_sha256": "68f5420a17528e6fee09c9d88e8154f82335b298ed1679c8032d1c5d56b0c169",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Codex",
       "x11_display": {
-        "application_pid": 694491,
-        "display": ":16045",
+        "application_pid": 849469,
+        "display": ":13504",
         "private_authority": true,
-        "server_pid": 694484,
-        "socket_inode": 663512,
-        "socket_peer_pid": 694484,
-        "window": "0x400003",
+        "server_pid": 849457,
+        "socket_inode": 688588,
+        "socket_peer_pid": 849457,
+        "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 694491
+        "window_pid": 849469
       }
     },
     "gpui": {
@@ -1117,31 +1124,34 @@
   },
   "linux-compact/dark/threads": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "4e5816ab2d789b87f3de5ce01c9e76829e998ef5b78c8a51af01b231dcc57784",
+      "image_sha256": "a3baddcf22f8e7dafa69cb5dc07ca0218574bdf3460051d910181b27b4db1b21",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Draft the release",
       "x11_display": {
-        "application_pid": 784469,
-        "display": ":12983",
+        "application_pid": 832373,
+        "display": ":12143",
         "private_authority": true,
-        "server_pid": 784424,
-        "socket_inode": 656698,
-        "socket_peer_pid": 784424,
+        "server_pid": 832313,
+        "socket_inode": 688588,
+        "socket_peer_pid": 832313,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 784469
+        "window_pid": 832373
       }
     },
     "gpui": {
@@ -1161,31 +1171,34 @@
   },
   "linux-compact/dark/threads-flat": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "cf45fdee791e8135c3959c10c9c8c39ab65fe50ae5413c3b24f8485134bffcd0",
+      "image_sha256": "84ba51caab9cb556048b0e95b5c71a32a6b9ddc3d8a4cb1639090743cebd553c",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Draft the release",
       "x11_display": {
-        "application_pid": 784469,
-        "display": ":12983",
+        "application_pid": 832373,
+        "display": ":12143",
         "private_authority": true,
-        "server_pid": 784424,
-        "socket_inode": 656698,
-        "socket_peer_pid": 784424,
+        "server_pid": 832313,
+        "socket_inode": 688588,
+        "socket_peer_pid": 832313,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 784469
+        "window_pid": 832373
       }
     },
     "gpui": {
@@ -1205,8 +1218,8 @@
   },
   "linux-compact/light/arrange": {
     "fuju": {
-      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
-      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -1215,23 +1228,26 @@
         390,
         844
       ],
-      "image_sha256": "230eaf1b23f93fa8bb751baad15ee7d5df9201737f24dcc1fe4b78ac6528885b",
+      "image_sha256": "29910bb7bf81e72d86cfc7f2ad6bfb207acd4930190d7302e0d5d616c9091e6b",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Drag a handle to reorder",
       "x11_display": {
-        "application_pid": 818850,
-        "display": ":16164",
+        "application_pid": 828249,
+        "display": ":11194",
         "private_authority": true,
-        "server_pid": 818843,
-        "socket_inode": 688269,
-        "socket_peer_pid": 818843,
+        "server_pid": 828239,
+        "socket_inode": 688224,
+        "socket_peer_pid": 828239,
         "window": "0x400003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 818850
+        "window_pid": 828249
       }
     },
     "gpui": {
@@ -1253,8 +1269,8 @@
   },
   "linux-compact/light/arrange-menu": {
     "fuju": {
-      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
-      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -1263,23 +1279,26 @@
         390,
         844
       ],
-      "image_sha256": "86a2889da940ea094bc6ef20877e0fffb0618fe477466f5551033b6b9882075d",
+      "image_sha256": "b29a2fc63abc93063af292f3161e26fc3a02cf20ea1aee57a68c11b16634d9b7",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Arrange threads",
       "x11_display": {
-        "application_pid": 818850,
-        "display": ":16164",
+        "application_pid": 828249,
+        "display": ":11194",
         "private_authority": true,
-        "server_pid": 818843,
-        "socket_inode": 688269,
-        "socket_peer_pid": 818843,
+        "server_pid": 828239,
+        "socket_inode": 688224,
+        "socket_peer_pid": 828239,
         "window": "0x400003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 818850
+        "window_pid": 828249
       }
     },
     "gpui": {
@@ -1301,31 +1320,34 @@
   },
   "linux-compact/light/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "955cddb6d3b8727732c9bb873d76ba2dc48680c2cce39956a3be20b2b10d7a08",
+      "image_sha256": "52d35f2186854c9fb8346201a1864a5f0c66f695c4d1ddfd3fe59bdfdefba61d",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Extra spaces",
       "x11_display": {
-        "application_pid": 785850,
-        "display": ":16501",
+        "application_pid": 837335,
+        "display": ":12308",
         "private_authority": true,
-        "server_pid": 785832,
-        "socket_inode": 656698,
-        "socket_peer_pid": 785832,
+        "server_pid": 837302,
+        "socket_inode": 688224,
+        "socket_peer_pid": 837302,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 785850
+        "window_pid": 837335
       }
     },
     "gpui": {
@@ -1439,33 +1461,63 @@
       "witness": "Notebook lab"
     }
   },
-  "linux-compact/light/machines": {
+  "linux-compact/light/composer-context-window": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "d87f491533d8c70a82388a9fbaa759399a76e65a24abff44a08057749996454d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "89c69b609acd8f710d25893bff4c834168ac4e2ec98440e83b4d6d7db0be109e",
+      "image_sha256": "adf752bec474dcad6ec7328c9b982e939980f63ccbc22cbd15abba615ef3a7d4",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "automatically compacts"
+    },
+    "gpui": {
+      "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "634f4d3cacdcfb11bd56c80a1103b698aedfa9f67d322124f105dfc9271ba4be",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "automatically compacts"
+    }
+  },
+  "linux-compact/light/machines": {
+    "fuju": {
+      "Tcode.dll_sha256": "6a8d682408a07ed9869e887f53f4bde90ed8b81334281e9694178bda968519e7",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "geometry": [
+        390,
+        844
+      ],
+      "image_sha256": "1bf11e6c0cf1933cf47aead992204c29746b70fe2fc042d506992459c8cccad3",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "compact-layout",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "No machines added yet",
       "x11_display": {
-        "application_pid": 705114,
-        "display": ":9951",
+        "application_pid": 855902,
+        "display": ":9407",
         "private_authority": true,
-        "server_pid": 705100,
-        "socket_inode": 663512,
-        "socket_peer_pid": 705100,
+        "server_pid": 855792,
+        "socket_inode": 688611,
+        "socket_peer_pid": 855792,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 705114
+        "window_pid": 855902
       }
     },
     "gpui": {
@@ -1485,31 +1537,29 @@
   },
   "linux-compact/light/pair": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "6a8d682408a07ed9869e887f53f4bde90ed8b81334281e9694178bda968519e7",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "392ad7ac2c147cc2973e063aea0a8b9951b1705e7bdf142c4cfe1e6511b34c3b",
+      "image_sha256": "da04954834b03546ac4e3b6929fcff4adc83eeaab960a80e121bf06f95ecea61",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Paste the invitation",
       "x11_display": {
-        "application_pid": 705114,
-        "display": ":9951",
+        "application_pid": 855902,
+        "display": ":9407",
         "private_authority": true,
-        "server_pid": 705100,
-        "socket_inode": 663512,
-        "socket_peer_pid": 705100,
+        "server_pid": 855792,
+        "socket_inode": 688611,
+        "socket_peer_pid": 855792,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 705114
+        "window_pid": 855902
       }
     },
     "gpui": {
@@ -1837,31 +1887,34 @@
   },
   "linux-compact/light/settings-general": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "4b58f0bf089f47f91825d2368550f899f4dfa11d2ee9694227d3adfb4f034f9c",
+      "image_sha256": "81b60513a2b919bd07387abb6450ad443676031f4a953c6724b9610f057b2518",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Language",
       "x11_display": {
-        "application_pid": 684983,
-        "display": ":12112",
+        "application_pid": 823946,
+        "display": ":16942",
         "private_authority": true,
-        "server_pid": 684976,
-        "socket_inode": 659457,
-        "socket_peer_pid": 684976,
+        "server_pid": 823935,
+        "socket_inode": 688953,
+        "socket_peer_pid": 823935,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 684983
+        "window_pid": 823946
       }
     },
     "gpui": {
@@ -2321,31 +2374,34 @@
   },
   "linux-compact/light/threads": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "6a3cd78bf7c868ef335eca847642356bc25e281901e4211585e710251c01b752",
+      "image_sha256": "2b51fe747b4dadd564bdd51ce5c1ac182c0536c46018d22bf6f95068eb8a9ee7",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Draft the release",
       "x11_display": {
-        "application_pid": 785850,
-        "display": ":16501",
+        "application_pid": 837335,
+        "display": ":12308",
         "private_authority": true,
-        "server_pid": 785832,
-        "socket_inode": 656698,
-        "socket_peer_pid": 785832,
+        "server_pid": 837302,
+        "socket_inode": 688224,
+        "socket_peer_pid": 837302,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 785850
+        "window_pid": 837335
       }
     },
     "gpui": {
@@ -2365,31 +2421,34 @@
   },
   "linux-compact/light/threads-flat": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "88641791e72c483aba4fb1a5da91c61e62f7722992f61b7df424c1c8ba35bf4f",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "51e68d0e5e78615574119129e892caa535f6f44854d2feb1340a33ad775f6a4b",
+      "image_sha256": "605d109609fc375478fa960bcf939e657fb54ed4f3ab96c17134f34a52aa8c88",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Draft the release",
       "x11_display": {
-        "application_pid": 785850,
-        "display": ":16501",
+        "application_pid": 837335,
+        "display": ":12308",
         "private_authority": true,
-        "server_pid": 785832,
-        "socket_inode": 656698,
-        "socket_peer_pid": 785832,
+        "server_pid": 837302,
+        "socket_inode": 688224,
+        "socket_peer_pid": 837302,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 785850
+        "window_pid": 837335
       }
     },
     "gpui": {
@@ -2624,8 +2683,8 @@
   },
   "linux-x11/dark/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2633,23 +2692,26 @@
         1200,
         800
       ],
-      "image_sha256": "31e3a2845c0c9f505937300af69292986e3da8ab45840f63ab240dab9058aeed",
+      "image_sha256": "1b1e040b7e1d2f6014c03ef08cba4f1d0695d4b25fe37f27d65f5f54b3884ec3",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Extra spaces are ignored",
       "x11_display": {
-        "application_pid": 699674,
-        "display": ":6195",
+        "application_pid": 821704,
+        "display": ":5308",
         "private_authority": true,
-        "server_pid": 699666,
-        "socket_inode": 655616,
-        "socket_peer_pid": 699666,
+        "server_pid": 821668,
+        "socket_inode": 688269,
+        "socket_peer_pid": 821668,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 699674
+        "window_pid": 821704
       }
     },
     "gpui": {
@@ -2752,7 +2814,7 @@
   },
   "linux-x11/dark/composer-context-window": {
     "fuju": {
-      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "Tcode.dll_sha256": "e013f0cc353ed7568e8b5f9139e54f8e0947eac6cbee634e7de4fde7f547e1bf",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -2761,13 +2823,13 @@
         1200,
         800
       ],
-      "image_sha256": "5c2a97a384e99e9ecf9ce35a841ff375b6be2e8671bac305bb375fd9687cb7d0",
+      "image_sha256": "4cd39f0222a5bb2c0878655ff55ab47c1a11df0dd1175d2097993f28e131a07c",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Context Window"
+      "witness": "automatically compacts"
     },
     "gpui": {
       "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
@@ -2788,8 +2850,8 @@
   },
   "linux-x11/dark/composer-models": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2797,23 +2859,26 @@
         1200,
         800
       ],
-      "image_sha256": "b6d18735b52a18286036d8f2ca1270bc6214b101347e39736d9bc039e2170b8f",
+      "image_sha256": "aec2bd33fc28bbaa115770a562a49129df41241a78e76e6fc9ab9021f44dae60",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Search model",
       "x11_display": {
-        "application_pid": 706943,
-        "display": ":7941",
+        "application_pid": 824651,
+        "display": ":14598",
         "private_authority": true,
-        "server_pid": 706919,
-        "socket_inode": 663512,
-        "socket_peer_pid": 706919,
+        "server_pid": 824638,
+        "socket_inode": 688953,
+        "socket_peer_pid": 824638,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 706943
+        "window_pid": 824651
       }
     },
     "gpui": {
@@ -2834,8 +2899,8 @@
   },
   "linux-x11/dark/composer-permissions": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2843,23 +2908,26 @@
         1200,
         800
       ],
-      "image_sha256": "48e471dccf8f6090362f600fb46639cc1d771db0931819b006ad8d035ff58c9c",
+      "image_sha256": "5a1be6d2ff9159d6a4a4653111fe9a39d23333a5cf96288760c5e4c68487b68d",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Approve for me",
       "x11_display": {
-        "application_pid": 706943,
-        "display": ":7941",
+        "application_pid": 824651,
+        "display": ":14598",
         "private_authority": true,
-        "server_pid": 706919,
-        "socket_inode": 663512,
-        "socket_peer_pid": 706919,
+        "server_pid": 824638,
+        "socket_inode": 688953,
+        "socket_peer_pid": 824638,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 706943
+        "window_pid": 824651
       }
     },
     "gpui": {
@@ -3367,8 +3435,8 @@
   },
   "linux-x11/dark/markdown": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3376,23 +3444,26 @@
         1200,
         800
       ],
-      "image_sha256": "acf8eb0d8bc26fd284d1031ce5c3812801aac6281bfc083f0f0e3de4d1bb260c",
+      "image_sha256": "ae958748ff63a8109a96516fb122881532f5e6ad338f60d205616357c8e39618",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bb80be7c78b2108ed8962c5091ad8d9dbbae89754316eb993582c8827a30af8b",
       "scale": 1,
       "scene": "markdown",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Normalization helper",
       "x11_display": {
-        "application_pid": 754619,
-        "display": ":6506",
+        "application_pid": 840805,
+        "display": ":3694",
         "private_authority": true,
-        "server_pid": 754564,
-        "socket_inode": 656698,
-        "socket_peer_pid": 754564,
-        "window": "0x400003",
+        "server_pid": 840785,
+        "socket_inode": 688224,
+        "socket_peer_pid": 840785,
+        "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 754619
+        "window_pid": 840805
       }
     },
     "gpui": {
@@ -4004,8 +4075,8 @@
   },
   "linux-x11/dark/project-menu": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -4014,23 +4085,26 @@
         1200,
         800
       ],
-      "image_sha256": "1ac6e8c4db45ce3f093519798bf069019ac9b276f5f508fe55ff0cf75adfef60",
+      "image_sha256": "cd80e71583853e4aeb5c1694b77033e17d5c830ab37b41b4371188eae711b57f",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Thread rules",
       "x11_display": {
-        "application_pid": 708994,
-        "display": ":10205",
+        "application_pid": 833430,
+        "display": ":9001",
         "private_authority": true,
-        "server_pid": 708980,
-        "socket_inode": 663512,
-        "socket_peer_pid": 708980,
+        "server_pid": 833418,
+        "socket_inode": 688224,
+        "socket_peer_pid": 833418,
         "window": "0x400003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 708994
+        "window_pid": 833430
       }
     },
     "gpui": {
@@ -6448,8 +6522,8 @@
   },
   "linux-x11/light/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6457,23 +6531,26 @@
         1200,
         800
       ],
-      "image_sha256": "76a12b64d70492b2e641ea364258ab606fef096343a0d5978ef22e5c05ae30a5",
+      "image_sha256": "9c922fae52d0e60091adaf3c95b5171b528fcd103f2e6fa5df69c77f963f2263",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Extra spaces are ignored",
       "x11_display": {
-        "application_pid": 700540,
-        "display": ":11560",
+        "application_pid": 823237,
+        "display": ":10845",
         "private_authority": true,
-        "server_pid": 700515,
-        "socket_inode": 684898,
-        "socket_peer_pid": 700515,
+        "server_pid": 823229,
+        "socket_inode": 688490,
+        "socket_peer_pid": 823229,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 700540
+        "window_pid": 823237
       }
     },
     "gpui": {
@@ -6540,8 +6617,8 @@
   },
   "linux-x11/light/composer-models": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6549,23 +6626,26 @@
         1200,
         800
       ],
-      "image_sha256": "d3cd5476e9ec5fc9694f85b6407b67137fc1f47c1ed559e4d859d79335954c58",
+      "image_sha256": "b3304098c5180f0ce5b37309b43c026e7bba153acaef00eaaa54e6f7260a8e85",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Search model",
       "x11_display": {
-        "application_pid": 709313,
-        "display": ":8029",
+        "application_pid": 829792,
+        "display": ":7037",
         "private_authority": true,
-        "server_pid": 709303,
-        "socket_inode": 663512,
-        "socket_peer_pid": 709303,
+        "server_pid": 829783,
+        "socket_inode": 688953,
+        "socket_peer_pid": 829783,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 709313
+        "window_pid": 829792
       }
     },
     "gpui": {
@@ -6586,8 +6666,8 @@
   },
   "linux-x11/light/composer-permissions": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6595,23 +6675,26 @@
         1200,
         800
       ],
-      "image_sha256": "40d7f236efddf2de420b9f73b8980b379b5f9ba482d1d26eff1a6ab86d844afd",
+      "image_sha256": "04c8d88ea2c33d36e7229af994a548c4cd5415749c9801264088186e1c5c8dff",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Approve for me",
       "x11_display": {
-        "application_pid": 709313,
-        "display": ":8029",
+        "application_pid": 829792,
+        "display": ":7037",
         "private_authority": true,
-        "server_pid": 709303,
-        "socket_inode": 663512,
-        "socket_peer_pid": 709303,
+        "server_pid": 829783,
+        "socket_inode": 688953,
+        "socket_peer_pid": 829783,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 709313
+        "window_pid": 829792
       }
     },
     "gpui": {
@@ -7024,6 +7107,44 @@
       "witness": "Copy path"
     }
   },
+  "linux-x11/light/image-viewer": {
+    "fuju": {
+      "Tcode.dll_sha256": "d73bad1b5c9d4d1fec4afaa0bcc419eb9d82ab400770294886b279a66c808b08",
+      "attachment_sha256": "29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "dpi": 96,
+      "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "3b7cf247649770503ac7d1137888de617de2f226214cbd334b44d815fec87cf6",
+      "profile_sha256": "3cbffe40de2726b337a6d7e6efe86fbcbbf74568a0d1e861f2b16fb2f528adae",
+      "scale": 1,
+      "scene": "image-viewer",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Notebook cover.png at (240, 220, 960, 580) in the 1200x800 window matches all 259200 original pixels of SHA-256 29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec"
+    },
+    "gpui": {
+      "attachment_sha256": "29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec",
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "dpi": 96,
+      "executed_image_sha256": "ac71f2545a8dd69eb403138da95df1837b604543de98403e22cb3c9480a53405",
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "4da470c8d4dddffe0183e6c8d2c80965557c4735aefca6d996eee538c627df4a",
+      "profile_sha256": "3cbffe40de2726b337a6d7e6efe86fbcbbf74568a0d1e861f2b16fb2f528adae",
+      "scale": 1,
+      "scene": "image-viewer",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Notebook cover.png at (240, 220, 960, 580) in the 1200x800 window matches all 259200 original pixels of SHA-256 29e89802029cbbfae950d1daa6cd76add2658e875bbf09d35d6689c36966d4ec"
+    }
+  },
   "linux-x11/light/machines": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
@@ -7119,8 +7240,8 @@
   },
   "linux-x11/light/markdown": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7128,23 +7249,26 @@
         1200,
         800
       ],
-      "image_sha256": "90df366836df352e9570a99904adb405390588b03023c5873989370074e525b1",
+      "image_sha256": "67a0dd9625f4771f7d3e41ad7928d1ebf4f9ee50a39f0e4cf54a00b3d71e46a3",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "0903f7ae4dec66c27a99f564472fc73a7c2877404a302ee0060a0fb6144bac5d",
       "scale": 1,
       "scene": "markdown",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Normalization helper",
       "x11_display": {
-        "application_pid": 763031,
-        "display": ":14630",
+        "application_pid": 845759,
+        "display": ":3342",
         "private_authority": true,
-        "server_pid": 763023,
-        "socket_inode": 656698,
-        "socket_peer_pid": 763023,
+        "server_pid": 845729,
+        "socket_inode": 688588,
+        "socket_peer_pid": 845729,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 763031
+        "window_pid": 845759
       }
     },
     "gpui": {
@@ -7754,7 +7878,7 @@
   },
   "linux-x11/light/project-icon": {
     "fuju": {
-      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -7763,13 +7887,25 @@
         1200,
         800
       ],
-      "image_sha256": "3fe4a48da9267f4c38cd0ecb91b990e998086f6ce5c50af31043847a37930ded",
+      "image_sha256": "102b2aeac1b2989003aefc11e71277d0b1e2b3a9e1b5ac73a9b6c2ccb4ef8f8b",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Change project icon"
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
+      "witness": "Change project icon",
+      "x11_display": {
+        "application_pid": 861930,
+        "display": ":1076",
+        "private_authority": true,
+        "server_pid": 861870,
+        "socket_inode": 689157,
+        "socket_peer_pid": 861870,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 861930
+      }
     },
     "gpui": {
       "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
@@ -7790,8 +7926,8 @@
   },
   "linux-x11/light/project-menu": {
     "fuju": {
-      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
-      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
+      "Tcode.dll_sha256": "ece8e656c2b925ce2106d4d5411586c2f60c7c975ea90d2dfdfb097f51c8d700",
+      "application_source_commit": "d915ef2007aa13b2ff7bc54b6e667c02e4af802d",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -7800,23 +7936,26 @@
         1200,
         800
       ],
-      "image_sha256": "1d5f4958e4505ef1f5afcc97df37f5e06e01c64b03c270a50097f644633b339e",
+      "image_sha256": "a7f6166671c2a17f1ace123a7bd838d940a8e25746ebc849cbdc4d2f99e0fea2",
+      "libfuju_native.so_sha256": "3cddac3e441a51bcb6e0e137cdd58de4b37f7482b58b02417e0ced4c09b0d805",
+      "libtcode_fuju_text.so_sha256": "90bd6d6096b5d3307728877d8b37f655d4bc64a202fa34e1ad956f11b93bb612",
+      "libtcode_wayland_preview.so_sha256": "6dc2c39c11ce650ec1d3b82fa23963f83e50206ba9cc9801659947d0db0a9a92",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "tcode-fuju-host_sha256": "79860c72c8069e59b978c2de5dae895b24a22d7d47c0b5ea33d535712c01bd4c",
       "witness": "Thread rules",
       "x11_display": {
-        "application_pid": 710139,
-        "display": ":12090",
+        "application_pid": 835647,
+        "display": ":4727",
         "private_authority": true,
-        "server_pid": 710084,
-        "socket_inode": 663512,
-        "socket_peer_pid": 710084,
-        "window": "0x400003",
+        "server_pid": 835624,
+        "socket_inode": 688588,
+        "socket_peer_pid": 835624,
+        "window": "0x600003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 710139
+        "window_pid": 835647
       }
     },
     "gpui": {
@@ -9886,6 +10025,78 @@
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "witness": "Move to project"
+    }
+  },
+  "linux-x11/light/thread-move-selected": {
+    "fuju": {
+      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "e1683505578c618f434f78fe3b8f4d0e6576be2c1fb2f4aa0d02491a297bcc6a",
+      "profile_sha256": "885fa56b4890e642ee4087a0c1d9dcdc6f2dc1b926587b56db21b3d03dea3693",
+      "scale": 1,
+      "scene": "move-target",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Archive Notebooks"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "b57535287995ece37818c7d47cfb22e5ebd6d9aebaebd11bb477fd4691267b9f",
+      "profile_sha256": "885fa56b4890e642ee4087a0c1d9dcdc6f2dc1b926587b56db21b3d03dea3693",
+      "scale": 1,
+      "scene": "move-target",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Archive Notebooks"
+    }
+  },
+  "linux-x11/light/thread-move-targets": {
+    "fuju": {
+      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "cd3459e62182b0821c789a77f642f6f02e48a2c7b181995fe71fd203d654b7b7",
+      "profile_sha256": "885fa56b4890e642ee4087a0c1d9dcdc6f2dc1b926587b56db21b3d03dea3693",
+      "scale": 1,
+      "scene": "move-target",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Archive Notebooks"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "770caeeac4a602ce59208601dfd7e675fc94173d14bb15bef6901f546844e4d2",
+      "profile_sha256": "885fa56b4890e642ee4087a0c1d9dcdc6f2dc1b926587b56db21b3d03dea3693",
+      "scale": 1,
+      "scene": "move-target",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Archive Notebooks"
     }
   },
   "linux-x11/light/thread-rename": {
