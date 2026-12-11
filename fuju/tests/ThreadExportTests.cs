@@ -2,6 +2,7 @@ using System.Text.Json;
 using Fuju;
 using Fuju.Testing;
 using Fuju.Platform;
+using Fuju.Accessibility;
 
 namespace Tcode.Tests;
 
@@ -32,20 +33,17 @@ public sealed class ThreadExportTests
                 WaitFor(() => workspace.Online && app.TryFind(n => n.TestIdentifier == "thread-export") != null);
                 void OpenExport()
                 {
-                    var row = app.FindByTestId("thread-export").BoundsInWindow;
-                    var point = new Point(row.X + row.Width / 2, row.Y + row.Height / 2);
-                    app.Window.Move(point);
-                    app.Window.Down(point, PointerButton.Secondary);
-                    app.Window.Up(point, PointerButton.Secondary);
-                    WaitFor(() => Shows("Export as Markdown"));
+                    app.RightClick(app.FindByLabel("Thread Notebook draft"));
+                    WaitFor(() => app.TryFind(n => n is TextNode { Content: "Export as Markdown" } &&
+                        n.IsMounted && n.IsVisible && n.BoundsInWindow.Width > 0) != null);
                     app.Click(app.FindByText("Export as Markdown"));
-                    WaitFor(() => Shows("Export thread"));
+                    WaitFor(() => app.FindAllAccessible(SemanticRole.Dialog).Any(dialog => dialog.Name == "Export thread"));
                     Assert.IsTrue(app.FindAllContainingText("Notebook draft.md").Any());
                 }
 
                 OpenExport();
                 app.Click(app.FindByText("Cancel"));
-                WaitFor(() => !Shows("Export thread"));
+                WaitFor(() => !app.FindAllAccessible(SemanticRole.Dialog).Any(dialog => dialog.Name == "Export thread"));
                 Assert.IsTrue(string.IsNullOrEmpty(app.Platform.TestClipboard.Text));
                 OpenExport();
                 app.Click(app.FindByText("Copy"));

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Testing;
+using Fuju.Accessibility;
 
 namespace Tcode.Tests;
 
@@ -55,21 +56,26 @@ public sealed class ContextWindowTests
             try
             {
                 workspace.RequestThread("original", null);
-                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "composer-context-meter") != null, TimeSpan.FromSeconds(30));
+                void ClickVisible(Func<Node, bool> matches)
+                {
+                    Rect box = default;
+                    app.RunUntil(() =>
+                    {
+                        var node = app.TryFind(n => matches(n) && n.IsMounted && n.IsVisible);
+                        box = node?.BoundsInWindow ?? default;
+                        return box.Width > 0 && box.Height > 0;
+                    }, TimeSpan.FromSeconds(30));
+                    // Provider updates can remount the meter or its option rows between frames.
+                    app.Window.Click(new Point(box.X + box.Width / 2, box.Y + box.Height / 2));
+                }
                 void Edit()
                 {
-                    app.Click("composer-context-meter");
-                    app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "context-edit") != null, TimeSpan.FromSeconds(12));
-                    // The live provider snapshot can replace the caption between hit testing and dispatch.
-                    var edit = app.FindByTestId("context-edit").BoundsInWindow;
-                    var point = new Point(edit.X + edit.Width / 2, edit.Y + edit.Height / 2);
-                    app.Window.Down(point);
-                    app.Window.Up(point);
-                    app.RunUntilIdle();
+                    ClickVisible(n => n.TestIdentifier == "composer-context-meter");
+                    ClickVisible(n => n.TestIdentifier == "context-edit");
                     app.ExpectText("Auto (default)").IsVisible();
                 }
                 Edit();
-                app.Click("context-custom-input");
+                ClickVisible(n => n.TestIdentifier == "context-custom-input");
                 app.Type("2k");
                 app.Press(Key.Enter);
                 app.ExpectText("Enter 100k–1M tokens").IsVisible();
@@ -79,8 +85,12 @@ public sealed class ContextWindowTests
                 app.Expect("context-custom-input").IsAbsent();
                 Edit();
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content.Contains("400k")), TimeSpan.FromSeconds(12));
-                app.Click(app.FindByText("1M"));
+                ClickVisible(n => n is TextNode { Content: "1M" });
                 app.Expect("context-custom-input").IsAbsent();
+                Edit();
+                app.RunUntil(() => app.FindAllAccessible(SemanticRole.ListBoxOption).Any(option =>
+                    option.Name == "1M" && option.Selected == true || option.Name?.StartsWith("1M ·", StringComparison.Ordinal) == true),
+                    TimeSpan.FromSeconds(12));
             }
             finally { app.Await(workspace.ShutDownForQuit()); }
         }
