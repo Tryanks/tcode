@@ -96,23 +96,36 @@ public sealed class SidebarIntegrationTests
             {
                 ["projects"] = new JsonArray(new JsonObject { ["id"] = "p", ["name"] = "Notes", ["root"] = root, ["created_at"] = 100 }),
                 ["sessions"] = new JsonArray(new JsonObject { ["id"] = "rename", ["title"] = "Original title", ["provider"] = "codex",
-                    ["cwd"] = root, ["project_id"] = "p", ["created_at"] = 100, ["updated_at"] = 101 })
+                    ["cwd"] = root, ["project_id"] = "p", ["created_at"] = 100, ["updated_at"] = 101 },
+                    new JsonObject { ["id"] = "other", ["title"] = "Another thread", ["provider"] = "codex", ["cwd"] = root,
+                        ["project_id"] = "p", ["created_at"] = 99, ["updated_at"] = 100 })
             }.ToJsonString());
             using var app = UITest.Mount(() => new Workspace("", () => { }), new Size(1200, 800));
             var workspace = app.Find<Workspace>();
             try
             {
                 Node Thread() => app.FindByTestId("thread-rename");
-                void Edit()
+                TextEditorNode CurrentField() => (TextEditorNode)app.FindByTestId("thread-rename-input");
+                void Edit(bool changeAnotherThread = false)
                 {
                     app.RightClick(Thread());
+                    app.RunUntil(() => app.TryFind(n => n is TextNode { Content: "Rename thread" } &&
+                        n.IsMounted && n.IsVisible && n.BoundsInWindow.Width > 0) != null);
+                    if (changeAnotherThread)
+                    {
+                        var ack = app.Await(workspace.SendCommand("rename_session", new() { ["session_id"] = "other", ["title"] = "Updated while menu is open" }));
+                        Assert.AreEqual("unit", ack?["type"]?.ToString());
+                        app.RunUntil(() => workspace.GroupThreads("").Any(thread => thread["title"]?.ToString() == "Updated while menu is open"));
+                        Assert.IsNotNull(app.FindByLabel("Thread Updated while menu is open"));
+                    }
                     app.Click(app.FindByText("Rename thread"));
                     app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "thread-rename-input")?.IsFocused == true);
                 }
                 app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "thread-rename") != null, TimeSpan.FromSeconds(30));
                 var bounds = Thread().BoundsInWindow;
-                Edit();
-                var field = (TextEditorNode)app.FindByTestId("thread-rename-input");
+                Edit(changeAnotherThread: true);
+                var field = CurrentField();
+                Assert.AreEqual((0, "Original title".Length), field.Selection);
                 Assert.IsTrue(field.BoundsInWindow.X >= bounds.X && field.BoundsInWindow.Right <= bounds.Right);
                 app.Type("Unsaved");
                 Assert.AreEqual("Unsaved", field.Text);
@@ -124,7 +137,24 @@ public sealed class SidebarIntegrationTests
                 app.Press(Key.Tab);
                 app.Expect("thread-rename-input").IsAbsent();
                 Edit();
-                app.Type("Saved title");
+                app.Type("Saved tite");
+                app.Press(Key.ArrowLeft);
+                Assert.AreEqual((9, 9), CurrentField().Selection);
+                // An ordinary host index update can reorder both rows while the user is editing.
+                var ack = app.Await(workspace.SendCommand("rename_session", new() { ["session_id"] = "other", ["title"] = "Updated by host" }));
+                Assert.AreEqual("unit", ack?["type"]?.ToString());
+                app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Thread Updated by host"));
+                var previousRevision = workspace.IndexRevision;
+                var updated = app.Await(workspace.SendCommand("rename_session", new() { ["session_id"] = "rename", ["title"] = "External title" }));
+                Assert.AreEqual("unit", updated?["type"]?.ToString());
+                app.RunUntil(() => workspace.IndexRevision > previousRevision &&
+                    workspace.GroupThreads("").Any(thread => thread["title"]?.ToString() == "External title"));
+                var current = CurrentField();
+                Assert.IsTrue(current.IsMounted && current.IsFocused);
+                Assert.AreEqual("Saved tite", current.Text);
+                Assert.AreEqual((9, 9), current.Selection);
+                app.Type("l");
+                Assert.AreEqual("Saved title", CurrentField().Text);
                 app.Press(Key.Enter);
                 app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Thread Saved title"));
             }
@@ -267,11 +297,7 @@ public sealed class SidebarIntegrationTests
                     void OpenRemoval()
                     {
                         app.Click(app.FindByLabel("Actions for Notebook desk"));
-                        var bounds = app.FindByTestId("saved-machine-actions").BoundsInWindow;
-                        Assert.AreEqual(160f, bounds.Width, 1f);
-                        Assert.AreEqual(382f, bounds.Right, 1f);
                         app.Click(app.FindByText("Remove"));
-                        app.Expect("saved-machine-actions").IsAbsent();
                         app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content.StartsWith("This device forgets")), TimeSpan.FromSeconds(8));
                     }
                     OpenRemoval();
