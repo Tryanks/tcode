@@ -9,7 +9,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private static readonly FontFamily CodeFont = new("Lilex", "Cascadia Mono", "Menlo", "DejaVu Sans Mono", "monospace");
+    private static FontFamily CodeFont => Design.Mono;
     private readonly Dictionary<ulong, TerminalScreen> terminalFrames = [];
     [State] private partial ulong? SelectedTextTerminal { get; set; }
     [State] public partial long TerminalTabsVersion { get; set; }
@@ -116,32 +116,50 @@ public sealed partial class Workspace
         Dynamic(() =>
         {
             _ = TerminalTabsVersion;
-            var bar = Row().AlignItems(Align.Center).Padding(7, 0).Gap(3).Height(39);
+            bool compact = Design.Compact;
+            int barHeight = compact ? 44 : 40;
+            var bar = Row().AlignItems(Align.Center).Padding(compact ? 16 : 8, 0).Gap(4).Height(barHeight);
             var active = (ulong?)SessionStatus?["active_terminal_id"];
+            bool activeExited = false;
             foreach (var item in ToolItems(SessionStatus?["terminals"]))
             {
                 ulong id = (ulong)item["id"]!;
+                if (id == active) activeExited = ToolBool(item, "exited");
                 string title = ToolString(item, "title");
-                var tab = Row(Text(title).FontSize(14).Color(Design.Ink)).AlignItems(Align.Center).Gap(3).Height(39);
+                var tab = Row(Text(title).MaxLines(1).MaxWidth(160).FontSize(14).Color(Design.Ink))
+                    .AlignItems(Align.Center).Gap(4).Height(barHeight);
                 if (!ViewOnly) tab.Add(Design.IconButton("close", L("terminal.close_tab"), () =>
-                    Command("close_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id }), 10, 18));
+                    Command("close_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id }), 12, 20));
                 if (id == active) tab.Border(new Insets(0, 0, 0, 2), Design.Ink);
-                bar.Add(Column(tab).AlignItems(Align.Stretch).Padding(8, 0).ContextMenu(TerminalMenu(id))
+                bar.Add(Column(tab).AlignItems(Align.Stretch).Padding(10, 0).ContextMenu(TerminalTabMenu(id))
                     .Clickable(() => Command("activate_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id })));
             }
             bar.Add(Spacer().Grow());
             bool canSplit = !ViewOnly && ToolAllowed("terminals") && ToolBool(SessionStatus, "terminal_split_available");
-            if (active is ulong idToSplit && !Design.Compact)
+            bool canRestart = !ViewOnly && ToolAllowed("terminals") && activeExited;
+            void RestartActive() => Command("restart_terminal", ToolSession(SessionId));
+            if (!compact && activeExited)
+                bar.Add(Button(L("terminal.restart"), RestartActive).Enabled(canRestart));
+            if (active is ulong idToSplit && !compact)
                 foreach (var (label, direction) in new[] { ("↔", "horizontal"), ("↕", "vertical") })
                     bar.Add(Row(Text(label).FontSize(13)).AlignItems(Align.Center).Justify(Justify.Center).Width(28).Height(28)
                         .ToolTip(L("terminal.split_" + direction)).AccessibleName(L("terminal.split_" + direction))
                         .Clickable(() => SplitTerminal(idToSplit, direction)).Enabled(canSplit));
-            bar.Add(Design.IconButton("plus", L("terminal.new"), () => Command("new_terminal", ToolSession(SessionId)), 14)
-                .Enabled(() => !ViewOnly && ToolAllowed("terminals") && SessionId.Length > 0 && !ToolBool(SessionStatus, "terminal_limit_reached")));
-            if (Design.Compact && active is ulong current)
-                bar.Add(Design.IconButton("ellipsis", L("terminal.title"), () => { }).MenuFlyout(TerminalMenu(current)));
-            bar.Add(Design.IconButton("close", L("terminal.close"), () => CloseTool(true), 14));
-            return Column(bar, Stack().Height(1).Background(Design.Border)).AlignItems(Align.Stretch);
+            var add = compact
+                ? Design.IconButton("plus", L("terminal.new"), () => Command("new_terminal", ToolSession(SessionId)), 18, 44)
+                : Row(Text("+").Font(CodeFont).FontSize(13)).AlignItems(Align.Center).Justify(Justify.Center)
+                    .Width(26).Height(26).Clickable(() => Command("new_terminal", ToolSession(SessionId)))
+                    .AccessibleName(L("terminal.new")).ToolTip(L("terminal.new"));
+            bar.Add(add.Enabled(() => !ViewOnly && ToolAllowed("terminals") && SessionId.Length > 0 && !ToolBool(SessionStatus, "terminal_limit_reached")));
+            if (compact)
+                bar.Add(Design.IconButton("ellipsis", L("mobile.more_actions"), () => { }, 18, 44).MenuFlyout(
+                    MenuFlyoutItem(L("terminal.split_horizontal"), () => { if (active is ulong id) SplitTerminal(id, "horizontal"); }, isEnabled: () => active.HasValue && canSplit),
+                    MenuFlyoutItem(L("terminal.split_vertical"), () => { if (active is ulong id) SplitTerminal(id, "vertical"); }, isEnabled: () => active.HasValue && canSplit),
+                    MenuFlyoutItem(L("terminal.restart"), RestartActive, isEnabled: () => canRestart),
+                    MenuFlyoutSeparator(),
+                    MenuFlyoutItem(L("terminal.close"), () => CloseTool(true))));
+            if (!compact) bar.Add(Design.IconButton("close", L("terminal.close"), () => CloseTool(true), 14, 26));
+            return bar.Background(Design.Canvas).Border(new Insets(0, 0, 0, 1), Design.Border);
         }),
         Dynamic(() =>
         {
@@ -168,10 +186,10 @@ public sealed partial class Workspace
             foreach (var context in ToolItems(SessionStatus?["terminal_contexts"]))
                 contexts.Add(Button($"{ToolString(context, "terminal_label")} · {context["line_start"]}–{context["line_end"]} ×",
                     () => Command("remove_terminal_context", new() { ["session_id"] = SessionId, ["context_id"] = (ulong?)context["id"] })));
-            return contexts;
-        })).AlignItems(Align.Stretch).Background(Design.Paper).Grow().TestId("tool-terminal");
+            return contexts.Children.IsEmpty ? null : contexts;
+        })).AlignItems(Align.Stretch).Background(Design.Popover).Grow().TestId("tool-terminal");
 
-    private MenuEntry[] TerminalMenu(ulong id)
+    private MenuEntry[] TerminalTabMenu(ulong id)
     {
         bool writable() => !ViewOnly && ToolAllowed("terminals");
         void Restart()
@@ -179,6 +197,20 @@ public sealed partial class Workspace
             Command("activate_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id });
             Command("restart_terminal", ToolSession(SessionId));
         }
+        bool canSplit() => writable() && ToolBool(SessionStatus, "terminal_split_available");
+        return [
+            MenuFlyoutItem(L("terminal.restart"), Restart, isEnabled: writable),
+            MenuFlyoutItem(L("terminal.split_horizontal"), () => SplitTerminal(id, "horizontal"), isEnabled: canSplit),
+            MenuFlyoutItem(L("terminal.split_vertical"), () => SplitTerminal(id, "vertical"), isEnabled: canSplit),
+            MenuFlyoutSeparator(),
+            MenuFlyoutItem(L("terminal.close_tab"), () =>
+                Command("close_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id }), isEnabled: writable),
+        ];
+    }
+
+    private MenuEntry[] TerminalContentMenu(ulong id)
+    {
+        bool writable() => !ViewOnly && ToolAllowed("terminals");
         return [
             MenuFlyoutItem(L(SelectedTextTerminal == id ? "terminal.content" : "terminal.select_all"), () =>
             {
@@ -189,9 +221,6 @@ public sealed partial class Workspace
                 if (SelectedTextTerminal == id && terminalSelection is { IsMounted: true } field && terminalFrames.TryGetValue(id, out var screen)) CaptureTerminal(id, field, screen);
             }, isEnabled: () => writable() && SelectedTextTerminal == id),
             MenuFlyoutItem(L("terminal.clear"), () => Command("clear_terminal", new() { ["terminal_id"] = id }), isEnabled: writable),
-            MenuFlyoutItem(L("terminal.split_horizontal"), () => SplitTerminal(id, "horizontal"), isEnabled: writable),
-            MenuFlyoutItem(L("terminal.split_vertical"), () => SplitTerminal(id, "vertical"), isEnabled: writable),
-            MenuFlyoutItem(L("terminal.restart"), Restart, isEnabled: writable),
         ];
     }
 
@@ -219,7 +248,7 @@ public sealed partial class Workspace
                 AppWindow.Current.Post(() => { if (output.IsMounted) { output.Focus(); output.SelectAll(); } });
                 return output;
             }, () => new TerminalViewport(this, id, screen, input).AlignSelf(Align.Stretch).Grow()).Grow(),
-            input.AccessibleName(L("terminal.title")).Width(1).Height(1).Opacity(0),
+            Stack(input.AccessibleName(L("terminal.title")).Width(1).Height(1).Opacity(0)).Height(0),
             Show(() => Design.Compact, () => Row(
                 Design.IconButton("ban", L("terminal.key_ctrl_c"), () => Send("\u0003")),
                 SubtleButton("Esc", () => Send("\u001b")), SubtleButton("Tab", () => Send("\t")),
@@ -227,7 +256,7 @@ public sealed partial class Workspace
                 Design.IconButton("arrow-up", L("terminal.key_up"), () => Send("\u001b[A")),
                 Design.IconButton("arrow-down", L("terminal.key_down"), () => Send("\u001b[B")),
                 Design.IconButton("arrow-right", L("terminal.key_right"), () => Send("\u001b[C"))).Gap(4)))
-            .ContextMenu(TerminalMenu(id)).Padding(8, 0).AlignItems(Align.Stretch).Grow();
+            .ContextMenu(TerminalContentMenu(id)).Padding(8).AlignItems(Align.Stretch).Background(Design.Popover).Grow();
     }
 
     private void SplitTerminal(ulong id, string direction)

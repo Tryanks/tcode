@@ -163,7 +163,7 @@ public sealed partial class Workspace
         {
             if (e.Key == Key.Enter) { e.Handled = true; _ = OpenPreview(PreviewAddress); }
         });
-        Node Action(string icon, string key, Action run) => Design.IconButton(icon, L(key), run, 15);
+        Node Action(string icon, string key, Action run) => Design.IconButton(icon, L(key), run, 16, Design.Compact ? 44 : 24);
         var bar = Row(Action("arrow-left", "preview.back", () => previewSurface?.Back()).Enabled(() => PreviewReady),
             Action("arrow-right", "preview.forward", () => previewSurface?.Forward()).Enabled(() => PreviewReady),
             Action("refresh-cw", "preview.reload", () => previewSurface?.Reload()).Enabled(() => PreviewReady),
@@ -174,10 +174,10 @@ public sealed partial class Workspace
                 if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(PreviewAddress);
             }),
             Action("external-link", "preview.open_external", () => _ = OpenExternal(PreviewAddress)),
-            Action(DockExpanded ? "minimize-2" : "maximize-2", DockExpanded ? "diff.restore_width" : "diff.expand_width",
+            Action(DockExpanded ? "minimize" : "maximize", DockExpanded ? "diff.restore_width" : "diff.expand_width",
                 () => DockExpanded = !DockExpanded), Action("close", "preview.close", () => CloseTool()), Design.Caption())
             .ContextMenu(MenuFlyoutItem(L("preview.stop"), () => previewSurface?.Stop()))
-            .AlignItems(Align.Center).Padding(4, 0).Height(42).Gap(1);
+            .AlignItems(Align.Center).Padding(Design.Compact ? 16 : 8, 0).Height(Design.Compact ? 44 : 40).Gap(4);
         return Column(bar, Show(() => ShowPreviewServers, () => Dynamic(() =>
         {
             _ = ToolRevision;
@@ -206,7 +206,13 @@ public sealed partial class Workspace
             }
             if (previewSurface is IPreviewScript && !ViewOnly) rows.Add(SubtleButton(L("preview.show_here"), () => ClaimPreview(true)));
             return rows;
-        }), Show(() => IsLocalHost || Online, () => new PreviewViewport(this).AlignSelf(Align.Stretch).Grow())
+        }), Show(() => IsLocalHost || Online, () =>
+        {
+            var frame = Column(new PreviewViewport(this).AlignSelf(Align.Stretch).Grow())
+                .AlignItems(Align.Stretch).Grow().Padding(1).Border(1, Design.Border).CornerRadius(10).Clip();
+            int margin = OperatingSystem.IsAndroid() ? 0 : 8;
+            return Column(frame).AlignItems(Align.Stretch).Grow().Padding(margin, margin, margin, margin);
+        })
             .AlignSelf(Align.Stretch).Grow()).AlignItems(Align.Stretch).Background(Design.Paper).Grow();
     }
 

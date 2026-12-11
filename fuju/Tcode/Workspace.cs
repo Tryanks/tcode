@@ -125,12 +125,37 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             {
                 _ = LanguageRevision;
                 return Stack(Show(() => MainPage == "settings", SettingsView, WorkspaceShell),
-                    Show(() => Page == "palette", PaletteView)).AlignItems(Align.Stretch).Grow();
+                    Show(() => Page == "palette", PaletteView),
+                    Show(() => CommitNotice.Length > 0, () => Column(CommitNotification())
+                        .Padding(16).AlignSelf(Align.End, Align.Start))).AlignItems(Align.Stretch).Grow();
             }).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
     }
 
     private readonly Signal<float> sidebarWidth = new(Design.SidebarWidth);
+
+    // The original sidebar divider overlays the first pixel of the chat surface.
+    // Fuju reserves a pixel for the drag handle. Extend the pane under its handle.
+    private sealed class SidebarNeighbor : Layout
+    {
+        internal SidebarNeighbor(Node pane) => AddChild(pane);
+
+        protected override Size Arrange(LayoutChildren children, Constraints constraints)
+        {
+            var size = new Size(constraints.MaxWidth, constraints.MaxHeight);
+            children[0].Measure(Constraints.Tight(new Size(size.Width + 1, size.Height)));
+            children[0].Place(-1, 0);
+            return size;
+        }
+
+        protected override void PaintContent(Fuju.Graphics.PaintContext context)
+        {
+            var box = new Rect(-1, 0, Bounds.Width + 1, Bounds.Height);
+            var ink = Fuju.Color.Black.WithAlpha(.1f);
+            context.DrawShadow(box, default, new Fuju.Graphics.BoxShadow(0, 1, 6, 0, ink));
+            context.DrawShadow(box, default, new Fuju.Graphics.BoxShadow(0, 1, 4, -1, ink));
+        }
+    }
 
     private Node WorkspaceShell()
     {
@@ -142,7 +167,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             () => Show(() => MainPage == "threads", Sidebar,
                 () => Show(() => MainPage == "arrange", ArrangeThreadsView, Chat).Grow()).Grow(),
             () => Show(() => groupSidebar?.Invoke() != true && !SidebarCollapsed,
-                () => SplitPanel(Sidebar(), Chat(), Orientation.Horizontal, 220, 0,
+                () => SplitPanel(Sidebar(), new SidebarNeighbor(Chat()), Orientation.Horizontal, 220, 0,
                     () => sidebarWidth.Value, value => sidebarWidth.Value = Math.Clamp(value, 220, 380)).Grow(), Chat).Grow()).Grow();
     }
 

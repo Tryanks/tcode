@@ -11,7 +11,8 @@ public sealed partial class Workspace
     [State] public partial string CommitSummary { get; set; } = "";
     [State] private partial bool CreateFeatureBranch { get; set; }
     [State] private partial bool GeneratingCommit { get; set; }
-    [State] private partial string GenerationError { get; set; } = "";
+    [State] private partial string CommitNotice { get; set; } = "";
+    private int commitNoticeSequence;
     private int commitDialog;
     [State] public partial string DiffBase { get; set; } = "";
     [State] public partial bool BranchDiff { get; set; }
@@ -42,7 +43,7 @@ public sealed partial class Workspace
         int generation = ++commitDialog;
         excludedChanges.Clear();
         CreateFeatureBranch = false;
-        CommitSummary = GenerationError = "";
+        CommitSummary = "";
         _ = GenerateCommitSummary();
         string ConfirmLabel() => CreateFeatureBranch
             ? L("git.commit.confirm_feature").Replace("%{branch}", CommitBranchName())
@@ -92,16 +93,20 @@ public sealed partial class Workspace
                     .Gap(6).Padding(8).CornerRadius(8).Border(1, Design.Warning));
             if (gitStatus?["error"] is JsonNode error) body.Add(Text(error.ToString()).Color(Design.Negative).Wrap());
             var entries = ToolItems(status["changed_files"]).ToList();
-            var files = Column().AlignItems(Align.Stretch).Padding(6, 3).Gap(4);
+            var files = Column().AlignItems(Align.Stretch).Padding(5, 5, 5, entries.Count == 0 ? 5 : 3);
             foreach (var file in entries)
             {
                 string path = ToolString(file, "path");
-                files.Add(Row(CheckBox(null, () => !excludedChanges.Contains(path), include =>
+                var fileRow = Row(CheckBox(null, () => !excludedChanges.Contains(path), include =>
                 {
                     if (include) excludedChanges.Remove(path); else excludedChanges.Add(path);
-                }).AccessibleName(path), Text(path).Font(Design.Mono).FontSize(13).Grow(),
-                    Text("+" + file["insertions"]).FontSize(12).Color(Design.Positive),
-                    Text("-" + file["deletions"]).FontSize(12).Color(Design.Negative)).AlignItems(Align.Center).Gap(6));
+                }).AccessibleName(path), Text(path).Font(Design.Mono).FontSize(13).Grow())
+                    .AlignItems(Align.Center).Gap(8).Padding(4);
+                if ((int?)file["insertions"] > 0)
+                    fileRow.Add(Text("+" + file["insertions"]).FontSize(12).Color(Design.SuccessFill));
+                if ((int?)file["deletions"] > 0)
+                    fileRow.Add(Text("-" + file["deletions"]).FontSize(12).Color(Design.DangerFill));
+                files.Add(fileRow);
             }
             if (entries.Count == 0) files.Add(Text(L("git.commit.no_changes")).Color(Design.Muted));
             body.Add(Column(Text(L("git.commit.files_count").Replace("%{count}", entries.Count.ToString())).FontSize(12).Color(Design.Muted),
@@ -113,10 +118,30 @@ public sealed partial class Workspace
                     .AlignItems(Align.Center).Gap(4).Clickable(() => _ = GenerateCommitSummary()).Enabled(() => !GeneratingCommit))
                 .AlignItems(Align.Center),
             TextArea(() => CommitSummary, v => CommitSummary = v).Placeholder(L("git.commit.message_placeholder"))
-                .Height(78).Padding(10).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(8),
-            Show(() => GenerationError.Length > 0, () => Text(() => GenerationError).FontSize(12).Color(Design.Muted).Wrap()))
+                .Height(78).Padding(10).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(8))
             .AlignItems(Align.Stretch).Gap(4)
     ).AlignItems(Align.Stretch).Gap(10);
+
+    private async Task ShowCommitNotice(string message)
+    {
+        int sequence = ++commitNoticeSequence;
+        CommitNotice = message;
+        try { await Task.Delay(TimeSpan.FromSeconds(5), Unmounted); }
+        catch (OperationCanceledException) { return; }
+        window.Post(() => { if (sequence == commitNoticeSequence) CommitNotice = ""; });
+    }
+
+    private Node CommitNotification()
+    {
+        var icon = Design.Icon("circle-x", 16).Foreground(Design.DangerFill);
+        var details = Row(icon, Text(() => CommitNotice).Wrap().FontSize(14).LineHeight(20).Grow())
+            .AlignItems(Align.Start).Gap(12).Padding(16, 16, 26, 16);
+        return Stack(details.AlignSelf(Align.Stretch), Design.IconButton("close", L("hosts.close"),
+                () => CommitNotice = "", 12, 22).AlignSelf(Align.End, Align.Start))
+            .AlignItems(Align.Stretch).Width(Math.Min(352, Math.Max(160, window.Size.Width - 32)))
+            .Background(Design.Popover).CornerRadius(12).Border(1, Design.Border)
+            .Elevation(Design.OverlayShadow).Role(Fuju.Accessibility.SemanticRole.Alert);
+    }
 
     private bool CanCommit()
     {
@@ -136,7 +161,6 @@ public sealed partial class Workspace
         var typed = CommitSummary;
         int generation = commitDialog;
         GeneratingCommit = true;
-        GenerationError = "";
         var current = connection;
         if (current == null || !Online) { GeneratingCommit = false; return; }
         string? result = null, failure = null;
@@ -152,7 +176,7 @@ public sealed partial class Workspace
         {
             if (generation != commitDialog || session != SessionId || !Current(current)) return;
             GeneratingCommit = false;
-            if (failure != null) GenerationError = failure;
+            if (failure != null) _ = (paneOwner ?? this).ShowCommitNotice(failure);
             else if (typed == CommitSummary && result != null) CommitSummary = result;
         });
     }

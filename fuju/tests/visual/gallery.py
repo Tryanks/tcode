@@ -102,13 +102,15 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path)
     cli.add_argument("--require-complete", action="store_true", help="fail if a named state is missing either frame")
+    cli.add_argument("--require-identical", action="store_true",
+                     help="require every named screenshot pair and fail on any differing RGB pixel")
     args = cli.parse_args()
     root = args.root.resolve()
     provenance = json.loads((root / "provenance.json").read_text())
-    if args.require_complete:
+    if args.require_complete or args.require_identical:
         missing = []
         for surface, groups in SURFACE_ROUTES.items():
-            if surface == "linux-wayland" and not (root / surface).exists():
+            if surface == "linux-wayland" and not args.require_identical and not (root / surface).exists():
                 continue
             for theme in ("light", "dark"):
                 for states in groups.values():
@@ -208,6 +210,9 @@ def main():
                        f"{value['mean_absolute_channel_error']:.2f} |")
     summary.append("")
     (root / "gallery.md").write_text("\n".join(["# Screenshot gallery", "", *summary, *index]).rstrip() + "\n")
+
+    if args.require_identical and (incomplete or exact != complete):
+        raise SystemExit(f"{exact}/{complete} complete pairs are pixel-identical, {incomplete} pairs are missing. See gallery.md.")
 
 
 if __name__ == "__main__":
