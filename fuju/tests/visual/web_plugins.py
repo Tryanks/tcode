@@ -58,7 +58,9 @@ def capture_plugin_tabs(driver, targets):
                 except LookupError:
                     pass
             else:
-                raise LookupError(PLUGIN_ROUTES[catalog][1][1] + ' is missing from the selected ' + title + ' page.')
+                from web_settings import visible_narrow_action
+                if not visible_narrow_action(driver, 'plugins', PLUGIN_ROUTES[catalog][1][1]):
+                    raise LookupError(PLUGIN_ROUTES[catalog][1][1] + ' is missing from the selected ' + title + ' page.')
             driver.capture(catalog, PLUGIN_ROUTES[catalog][2], modal=key in SOURCE_INSTALL)
             if key in SOURCE_INSTALL:
                 driver.page.keyboard.press('Escape')

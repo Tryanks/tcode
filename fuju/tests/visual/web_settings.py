@@ -276,6 +276,7 @@ def capture_children(driver, targets, fixture_scene, profile):
                     continue
                 choices = {
                     'New collaboration': ('New collaboration','New'),
+                    'New space': ('New space','New'),
                     'Add Git platform': ('Add Git platform','Add Git'),
                     'github.com': ('github.com','GitHub','Connect'),
                     'forgejo.example.invalid': ('forgejo.example.invalid', 'Manage', 'Paused'),
@@ -447,16 +448,23 @@ def visible_narrow_action(driver, section, action):
             driver.tap(298, (bands[index][0] + bands[index][-1]) / 2)
             driver.page.wait_for_timeout(550)
             return True
-    if section == 'git-platforms' and action == 'Add Git platform':
-        # Only the plus at the left of Add Git platform fits. It is the small blue
-        # glyph immediately below this card's host actions, to the left of the label.
+    if (section, action) in (('git-platforms', 'Add Git platform'), ('plugins', 'Browse plugins'), ('plugins', 'Add package')):
+        # Read the complete colored band. A 32px Connect control has blue pixels
+        # in its last 10 rows too, but it is a different control from the 10px plus.
         image = Image.open(io.BytesIO(driver.page.screenshot())).convert('RGB')
-        rows = [y for y in range(330, 780) if any(b > r + 70 and b > g + 25
-                for r, g, b in (image.getpixel((x, y)) for x in range(291, 307)))]
-        for y in rows:
-            near = [v for v in rows if y <= v < y + 14]
-            if 7 <= len(near) <= 12:
-                driver.tap(297, (near[0] + near[-1]) / 2)
+        git = section == 'git-platforms'
+        rows = []
+        for y in range(75, 795):
+            hits = sum(b > r + 55 and b > g + 25 for r,g,b in
+                       (image.getpixel((x,y)) for x in range(284,316)))
+            if hits >= (1 if git else 26):
+                if not rows or y != rows[-1][-1] + 1:
+                    rows.append([])
+                rows[-1].append(y)
+        min_height, max_height = (7, 13) if git else (24, 38)
+        for band in rows:
+            if min_height <= len(band) <= max_height:
+                driver.tap(297, (band[0] + band[-1]) / 2)
                 driver.page.wait_for_timeout(550)
                 return True
     return False
