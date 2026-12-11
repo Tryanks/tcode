@@ -188,8 +188,8 @@ def main():
     exact = sum(result["different_pixels"] == 0 for result in metrics.values())
     changed = [result["different_percent"] for result in metrics.values()]
     paired = "pair has" if complete == 1 else "pairs have"
-    summary = [f"{complete} state/theme {paired} both full-size frames. {incomplete} entries in the "
-               "inventory lack one or both frames. Changed pixels and mean absolute per-channel error "
+    summary = [f"{complete} state/theme {paired} both full-size frames. {incomplete} entries in this gallery’s "
+               "capture list lack one or both frames. Additional dialogs and conditional views are tracked in the [interaction inventory](interaction-coverage.md). Changed pixels and mean absolute per-channel error "
                "compare the original and Fuju PNGs at their captured size.", "",
                f"{exact} {'pair has' if exact == 1 else 'pairs have'} identical RGB pixels. Across the captured pairs, the fraction of pixel "
                f"locations that differ ranges from {min(changed):.2f}% to {max(changed):.2f}%.", ""]
