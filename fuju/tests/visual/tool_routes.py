@@ -119,9 +119,12 @@ def capture_tools(driver):
                 raise LookupError("The working-tree patch did not finish syntax highlighting")
             time.sleep(.35)
         driver.capture("diff", "export const", x_min=600)
-    driver.attempt("diff", diff)
-    if not driver.results["diff"]["captured"]:
-        return
+    if driver.targets and "diff" not in driver.targets:
+        open_changes()
+    else:
+        driver.attempt("diff", diff)
+        if not driver.results["diff"]["captured"]:
+            return
 
     if not linked:
         def expanded():
@@ -149,7 +152,10 @@ def capture_tools(driver):
             driver.capture("pull-requests-linked", "Normalize notebook search", x_min=600)
         else:
             driver.capture("pull-requests", "No linked pull requests", x_min=600)
-    driver.attempt("pull-requests-linked" if linked else "pull-requests", pull_requests)
+    if linked and driver.targets and "pull-request-detail" in driver.targets and "pull-requests-linked" not in driver.targets:
+        driver.click(driver.width - 230, 20)
+    else:
+        driver.attempt("pull-requests-linked" if linked else "pull-requests", pull_requests)
 
     if linked:
         def details():
