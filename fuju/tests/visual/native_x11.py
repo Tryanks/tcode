@@ -107,12 +107,12 @@ class NativeWindow:
                 lines.setdefault(key, []).append((word["text"], x, y, w, h))
         return list(lines.values())
 
-    def find_text(self, label, x_min=0, x_max=None, y_min=0, y_max=None, timeout=4):
+    def find_text(self, label, x_min=0, x_max=None, y_min=0, y_max=None, timeout=4, region=None):
         phrase = normalize(label).replace(" ", "")
         deadline = time.monotonic() + timeout
         raw = False
         while True:
-            for line in self.lines(raw=raw):
+            for line in self.lines(raw=raw, region=region):
                 for i in range(len(line)):
                     for j in range(i + 1, len(line) + 1):
                         words = line[i:j]
@@ -249,12 +249,15 @@ def open_client(kind, executable, env, output, width, height, arguments=('--open
     slots.mkdir(mode=0o700, exist_ok=True)
     # A release capture may reserve admission to the next available slots for
     # its output tree. Never preempt a mapped client. Keep FIFO within the tree.
-    priority = slots / "priority-output"
-    try:
-        root = Path(priority.read_text().strip())
-        preferred = root.is_absolute() and output.resolve().is_relative_to(root)
-    except FileNotFoundError:
-        preferred = False
+    preferred = False
+    for priority in slots.glob("priority-output*"):
+        try:
+            root = Path(priority.read_text().strip())
+        except FileNotFoundError:
+            continue
+        if root.is_absolute() and output.resolve().is_relative_to(root):
+            preferred = True
+            break
     rank = "00000000000000000000-" if preferred else ""
     ticket = slots / f"wait-{rank}{time.monotonic_ns():020d}-{os.getpid()}"
     lock = None

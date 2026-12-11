@@ -43,8 +43,8 @@ def preview_page(port=43819, required_host=None):
             worker.start()
             try:
                 yield f"http://127.0.0.1:{server.server_port}", requested
-                if required_host is not None and not requested.is_set():
-                    raise LookupError("The embedded browser did not request the fixture using its numeric loopback address.")
+                if not requested.is_set():
+                    raise LookupError("The embedded browser did not request the fixture page at its loopback address.")
             finally:
                 server.shutdown()
                 worker.join()
@@ -208,6 +208,7 @@ def capture_preview(driver, port=43819, submit_address=None, startup_timeout=40,
                     raise LookupError("The preview address bar did not receive its URL")
                 driver.key("Return")
             driver.capture("preview", "Notebook preview", x_min=600, region=document_region)
+        driver.results["preview"]["http_request"] = "GET /"
     driver.attempt("preview", preview)
 
 

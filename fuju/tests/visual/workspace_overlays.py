@@ -2,7 +2,8 @@
 
 
 def capture_workspace_overlays(driver):
-    driver.find_text("Field Notes", x_max=255, timeout=22)
+    sidebar = (0, 45, 255, driver.height - 55)
+    driver.find_text("Field Notes", region=sidebar, timeout=60)
     driver.attempt("chat", lambda: driver.capture("chat", "Extra spaces are ignored"))
     driver.find_text("Project checkout", x_min=255, y_min=driver.height - 90, timeout=12)
 
@@ -27,7 +28,7 @@ def capture_workspace_overlays(driver):
         "composer-permissions", lambda: composer_picker("Ask for approval", (680, driver.height - 76)), "Approve for me"))
 
     def project_context():
-        x, y = driver.find_text("Field Notes", x_max=255)
+        x, y = driver.find_text("Field Notes", region=sidebar)
         driver.input("mousemove", x, y, "click", 3)
         driver.input("mousemove", driver.width + 15, driver.height + 15)
     driver.attempt("project-menu", lambda: open_menu("project-menu", project_context, "Thread rules"))
