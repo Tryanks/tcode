@@ -48,6 +48,17 @@
       globalThis.tcodeBrowser = {
         ...devicePreferences,
         renderMarkup,
+        download(name, mime, base64) {
+          const bytes = Uint8Array.from(atob(base64), byte => byte.charCodeAt(0));
+          const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = name;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
         context() {
           const id = localStorage.getItem('tcode.last_host');
           const host = JSON.parse(localStorage.getItem('tcode.hosts') ?? '[]')

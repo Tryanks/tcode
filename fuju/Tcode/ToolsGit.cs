@@ -11,8 +11,8 @@ public sealed partial class Workspace
     [State] public partial string CommitSummary { get; set; } = "";
     [State] private partial bool CreateFeatureBranch { get; set; }
     [State] private partial bool GeneratingCommit { get; set; }
-    [State] private partial string CommitNotice { get; set; } = "";
-    private int commitNoticeSequence;
+    [State] private partial string WorkspaceNotice { get; set; } = "";
+    private int noticeSequence;
     private int commitDialog;
     [State] public partial string DiffBase { get; set; } = "";
     [State] public partial bool BranchDiff { get; set; }
@@ -122,22 +122,26 @@ public sealed partial class Workspace
             .AlignItems(Align.Stretch).Gap(4)
     ).AlignItems(Align.Stretch).Gap(10);
 
-    private async Task ShowCommitNotice(string message)
+    [State] private partial bool NoticeSuccess { get; set; }
+
+    private async Task ShowWorkspaceNotice(string message, bool success = false)
     {
-        int sequence = ++commitNoticeSequence;
-        CommitNotice = message;
+        int sequence = ++noticeSequence;
+        NoticeSuccess = success;
+        WorkspaceNotice = message;
         try { await Task.Delay(TimeSpan.FromSeconds(5), Unmounted); }
         catch (OperationCanceledException) { return; }
-        window.Post(() => { if (sequence == commitNoticeSequence) CommitNotice = ""; });
+        window.Post(() => { if (sequence == noticeSequence) WorkspaceNotice = ""; });
     }
 
-    private Node CommitNotification()
+    private Node WorkspaceNotification()
     {
-        var icon = Design.Icon("circle-x", 16).Foreground(Design.DangerFill);
-        var details = Row(icon, Text(() => CommitNotice).Wrap().FontSize(14).LineHeight(20).Grow())
+        var icon = Dynamic(() => Design.Icon(NoticeSuccess ? "circle-check" : "circle-x", 16)
+            .Foreground(NoticeSuccess ? Design.Positive : Design.DangerFill));
+        var details = Row(icon, Text(() => WorkspaceNotice).Wrap().FontSize(14).LineHeight(20).Grow())
             .AlignItems(Align.Start).Gap(12).Padding(16, 16, 26, 16);
         return Stack(details.AlignSelf(Align.Stretch), Design.IconButton("close", L("hosts.close"),
-                () => CommitNotice = "", 12, 22).AlignSelf(Align.End, Align.Start))
+                () => WorkspaceNotice = "", 12, 22).AlignSelf(Align.End, Align.Start))
             .AlignItems(Align.Stretch).Width(Math.Min(352, Math.Max(160, window.Size.Width - 32)))
             .Background(Design.Popover).CornerRadius(12).Border(1, Design.Border)
             .Elevation(Design.OverlayShadow).Role(Fuju.Accessibility.SemanticRole.Alert);
@@ -176,7 +180,7 @@ public sealed partial class Workspace
         {
             if (generation != commitDialog || session != SessionId || !Current(current)) return;
             GeneratingCommit = false;
-            if (failure != null) _ = (paneOwner ?? this).ShowCommitNotice(failure);
+            if (failure != null) _ = (paneOwner ?? this).ShowWorkspaceNotice(failure);
             else if (typed == CommitSummary && result != null) CommitSummary = result;
         });
     }

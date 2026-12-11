@@ -38,19 +38,75 @@ public sealed partial class Workspace
         var access = owner.threadAccessRevision;
         var result = await Query("render_thread_export", new() { ["session_id"] = id, ["format"] = format });
         if (access != owner.threadAccessRevision || (string?)result?["type"] != "thread_export" || result["content"] is not JsonObject artifact) return;
-        var bytes = Convert.FromBase64String(artifact["bytes"]!.ToString());
+        var encoded = (string)artifact["bytes"]!;
+        var bytes = Convert.FromBase64String(encoded);
         var name = (string?)artifact["suggested_name"] ?? id;
-        var choice = await Dialog.Show(new ContentDialog
+        var summary = L("export.ready").Replace("%{name}", name).Replace("%{size}", ExportSize(bytes.Length));
+        await SettingsDialog(L("export.title"), close =>
         {
-            Title = L("export.title"), Content = () => Text(name).Wrap(),
-            PrimaryButtonText = L("export.save"), SecondaryButtonText = L("export.copy"),
-            CloseButtonText = L("settings.cancel")
-        });
-        if (access != owner.threadAccessRevision) return;
-        if (choice == ContentDialogResult.Primary)
-            await FilePicker.Save(new() { SuggestedName = name }, (stream, token) => stream.WriteAsync(bytes, token).AsTask());
-        else if (choice == ContentDialogResult.Secondary && window.Clipboard != null)
-            await window.Clipboard.SetTextAsync(Encoding.UTF8.GetString(bytes));
+            bool MayDeliver() => access == owner.threadAccessRevision && !Unmounted.IsCancellationRequested;
+
+            async Task Copy()
+            {
+                if (!MayDeliver() || window.Clipboard is not { } clipboard) return;
+                try
+                {
+                    await clipboard.SetTextAsync(Encoding.UTF8.GetString(bytes)).ConfigureAwait(false);
+                    window.Post(() => { close(true); _ = owner.ShowWorkspaceNotice(L("export.copied"), success: true); });
+                }
+                catch (Exception ex) { window.Post(() => { close(false); _ = owner.ShowWorkspaceNotice(ex.Message); }); }
+            }
+
+            var actions = Row(AlertButton(L("export.cancel"), () => close(false)),
+                    AlertButton(L("export.copy"), () => _ = Copy())).AlignItems(Align.Center).Justify(Justify.End).Gap(8);
+#if TCODE_BROWSER
+            actions.Add(AlertButton(L("export.download"), () =>
+            {
+                if (!MayDeliver()) return;
+                try
+                {
+                    DownloadThread(name, (string?)artifact["mime"] ?? "application/octet-stream", encoded);
+                    close(true);
+                    _ = owner.ShowWorkspaceNotice(L("export.downloaded").Replace("%{name}", name), success: true);
+                }
+                catch (Exception ex) { close(false); _ = owner.ShowWorkspaceNotice(ex.Message); }
+            }));
+#elif !IOS && !ANDROID
+            async Task Save()
+            {
+                if (!MayDeliver()) return;
+                string? directory = IsLocalHost ? (string?)ThreadMeta(id)?["cwd"] : Environment.CurrentDirectory;
+                var options = new SaveFileOptions { SuggestedName = name, Owner = window,
+                    StartIn = directory != null && Directory.Exists(directory) ? FolderItem.FromPath(directory) : null };
+                // Let the modal restore focus before the OS takes ownership of its save dialog.
+                close(true);
+                try
+                {
+                    var file = await FilePicker.Save(options, (stream, token) => stream.WriteAsync(bytes, token).AsTask(),
+                        Unmounted).ConfigureAwait(false);
+                    if (file != null) window.Post(() => _ = owner.ShowWorkspaceNotice(L("export.saved").Replace("%{name}", file.Name), success: true));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { window.Post(() => _ = owner.ShowWorkspaceNotice(ex.Message)); }
+            }
+            actions.Add(AlertButton(L("export.save"), () => _ = Save(), primary: true));
+#endif
+            return Column(Text(summary).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20)
+                    .Color(Design.Muted).Wrap(), actions).AlignItems(Align.Stretch).Gap(16);
+        }, compactSheet: true);
+    }
+
+#if TCODE_BROWSER
+    [System.Runtime.InteropServices.JavaScript.JSImport("globalThis.tcodeBrowser.download")]
+    private static partial void DownloadThread(string name, string mimeType, string base64);
+#endif
+
+    private static string ExportSize(int bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return FormattableString.Invariant($"{bytes / 1024d:0.0} KB");
+        if (bytes < 1024 * 1024 * 1024) return FormattableString.Invariant($"{bytes / (1024d * 1024):0.0} MB");
+        return FormattableString.Invariant($"{bytes / (1024d * 1024 * 1024):0.0} GB");
     }
 
     private string paletteOrigin = "chat";

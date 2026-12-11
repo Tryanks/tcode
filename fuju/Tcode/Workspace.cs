@@ -126,7 +126,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 _ = LanguageRevision;
                 return Stack(Show(() => MainPage == "settings", SettingsView, WorkspaceShell),
                     Show(() => Page == "palette", PaletteView),
-                    Show(() => CommitNotice.Length > 0, () => Column(CommitNotification())
+                    Show(() => WorkspaceNotice.Length > 0, () => Column(WorkspaceNotification())
                         .Padding(16).AlignSelf(Align.End, Align.Start))).AlignItems(Align.Stretch).Grow();
             }).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
