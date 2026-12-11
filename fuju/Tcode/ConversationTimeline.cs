@@ -112,7 +112,7 @@ public sealed partial class Workspace
                 var isCommand = entry.Kind == "command_execution";
                 string title = Field(value, isCommand ? "command" : "name");
                 var output = new Signal<string>(isCommand ? entry.Text : Field(value, "output"));
-                item = ChatDisclosure(title.Length == 0 ? L("chat.work_log") : title, () =>
+                item = ToolDisclosure(entry, () =>
                 {
                     var tool = Column().Gap(4).AlignItems(Align.Stretch);
                     if (value["input"] is { } input) tool.Add(Code(input is JsonArray array ? string.Join("\n", Elements(array)) : input.ToString()));
@@ -194,7 +194,9 @@ public sealed partial class Workspace
             case "rewind_undone": item = Body(L("rewind.undo")); break;
             default: item = Body(Field(value, "message")); break;
         }
-        return Column(item).AlignItems(Align.Stretch).TestId("chat-message/" + entry.Key);
+        // Adjacent segments have a 16px gap. The original leaves 36px between turns.
+        return Column(item).AlignItems(Align.Stretch).Padding(0, 0, 0, entry.HasFollowingTurn ? 20 : 0)
+            .TestId("chat-message/" + entry.Key);
     }
 
     private Node CopyMessage(string text, string? key = null)

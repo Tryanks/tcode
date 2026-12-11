@@ -59,7 +59,7 @@ public sealed partial class Workspace
             var head = Row(Design.Icon(icon, 14), Text(L(title)).FontSize(14).FontWeight(500).MaxLines(1))
                 .AlignItems(Align.Center).Gap(5).Height(24);
             if (mode != null) head.Clickable(() => OpenTool(mode));
-            if (summary != null) head.Add(Text(summary).FontSize(12).Color(Design.Muted).MaxLines(1).Grow());
+            if (summary != null) head.Add(Text(summary).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).Grow());
             var body = Column(head).AlignItems(Align.Stretch).Padding(12, 2, 12, 8).Gap(3);
             if (items.Count > 5)
             {
@@ -69,29 +69,31 @@ public sealed partial class Workspace
             }
             else foreach (var item in items) body.Add(item);
             rows.Add(body.Background(Design.Popover).CornerRadius(10).Border(1, Design.Border)
-                .Elevation(RailElevation).Clip());
+                .Elevation(RailElevation));
             count++;
         }
 
         if (SessionStatus?["goal"] is { } goal)
         {
-            var objective = new List<Node> { Text(ToolString(goal, "objective")).Wrap().MaxLines(4).FontSize(14) };
+            var objective = Column(Text(ToolString(goal, "objective")).Wrap().MaxLines(4).FontSize(14))
+                .AlignItems(Align.Stretch).Gap(4).Padding(4, 0);
             string status = ToolString(goal, "status");
             if (status != "complete" && (string?)goal["last_check"] is { Length: > 0 } check)
-                objective.Add(Text(L("composer.goal_last_check").Replace("%{reason}", check)).Wrap().MaxLines(3).FontSize(12).Color(Design.Muted));
+                objective.Add(Text(L("composer.goal_last_check").Replace("%{reason}", check)).Wrap().MaxLines(3).FontSize(12).LineHeight(16).Color(Design.Muted));
             var labels = new List<string> { L("composer.goal_" + status) };
             if (goal["tokens_used"] is { } used)
                 labels.Add(L(goal["token_budget"] == null ? "composer.goal_tokens" : "composer.goal_tokens_of_budget")
-                    .Replace("%{used}", used.ToString()).Replace("%{budget}", goal["token_budget"]?.ToString()));
+                    .Replace("%{used}", ContextTokens(ObservedTokenCount(used)))
+                    .Replace("%{budget}", ContextTokens(ObservedTokenCount(goal["token_budget"]))));
             if (goal["checks"] is { } checks) labels.Add(L("composer.goal_checks").Replace("%{count}", checks.ToString()));
-            Card("circle-dot", "chat.rail_goal", null, objective, string.Join(" · ", labels));
+            Card("circle-dot", "chat.rail_goal", null, [objective], string.Join(" · ", labels));
         }
 
         var steps = ToolItems(Plan?["steps"]).ToList();
         var planRows = new List<Node>();
         string? progress = null;
         if (ToolString(Plan, "explanation") is { Length: > 0 } explanation)
-            planRows.Add(Text(explanation).FontSize(13).MaxLines(3).Wrap().Color(Design.Muted));
+            planRows.Add(Text(explanation).FontSize(12).LineHeight(16).MaxLines(3).Wrap().Color(Design.Muted));
         if (steps.Count > 0)
         {
             progress = L("tasks.progress").Replace("%{done}", steps.Count(step => ToolString(step, "status") == "completed").ToString())
@@ -102,7 +104,7 @@ public sealed partial class Workspace
         foreach (var step in steps)
         {
             bool done = ToolString(step, "status") == "completed";
-            planRows.Add(Text(Span(ToolString(step, "step")).Strikethrough(done)).FontSize(13).MaxLines(2).Wrap()
+            planRows.Add(Text(Span(ToolString(step, "step")).Strikethrough(done)).FontSize(14).LineHeight(20).MaxLines(2).Wrap()
                 .Color(done ? Design.Muted : Design.Ink).Padding(2, 4).Clickable(() => OpenTool("tasks")));
         }
         Card("map", "chat.rail_plan", "tasks", planRows, progress);
@@ -118,8 +120,8 @@ public sealed partial class Workspace
             string state = pending ? L("agents.delivery_awaiting") : L("agents.state_" + (ToolString(activity, "execution") is { Length: > 0 } e ? e : "finished"));
             string model = ToolString(agent, "model");
             agents.Add(Column(Text(name).FontSize(14).Color(Design.Ink).MaxLines(1), Row(
-                Text(state).FontSize(12).Color(pending ? Design.Warning : Design.Muted),
-                Text(model.Length > 0 ? "· " + model : "").FontSize(12).Color(Design.Muted)).Gap(4))
+                Text(state).FontSize(12).LineHeight(16).Color(pending ? Design.Warning : Design.Muted),
+                Text(model.Length > 0 ? "· " + model : "").FontSize(12).LineHeight(16).Color(Design.Muted)).Gap(4))
                 .AlignItems(Align.Stretch).Gap(1).Padding(3, 3).Clickable(() => SelectSession(id)).AccessibleName(name));
         }
         foreach (var agent in ToolItems(SessionStatus?["native_subagents"]))
@@ -139,8 +141,8 @@ public sealed partial class Workspace
             foreach (var file in ToolItems(changes.Files))
             {
                 string path = ToolString(file, "path").Replace('\\', '/');
-                var row = Row(Text(path.Split('/').Last()).Font(Design.Mono).MaxLines(1).FontSize(12).Grow())
-                    .Gap(3).Padding(2, 4).AlignItems(Align.Center).ToolTip(path).Clickable(() =>
+                var row = Row(Text(path.Split('/').Last()).Font(Design.Mono).MaxLines(1).FontSize(12).LineHeight(16).Grow())
+                    .Gap(4).Padding(4, 4).AlignItems(Align.Center).ToolTip(path).Clickable(() =>
                     {
                         ChooseScope(changes.Id);
                         OpenTool("diff");
@@ -150,8 +152,8 @@ public sealed partial class Workspace
                 {
                     added += totals.Added;
                     removed += totals.Removed;
-                    row.Add(Text("+" + totals.Added).FontSize(12).Color(Design.Positive));
-                    row.Add(Text("−" + totals.Removed).FontSize(12).Color(Design.Negative));
+                    row.Add(Text("+" + totals.Added).FontSize(12).LineHeight(16).Color(Design.Positive));
+                    row.Add(Text("−" + totals.Removed).FontSize(12).LineHeight(16).Color(Design.Negative));
                 }
                 else uncounted++;
                 fileRows.Add(row);
@@ -169,11 +171,18 @@ public sealed partial class Workspace
         {
             if (ToolString(link, "source") == "dismissed" || link["key"] is not { } key) continue;
             var snapshot = link["snapshot"];
-            string name = $"#{key["number"]} {ToolString(snapshot, "title")}";
-            var row = Row(Text(name).FontSize(14).MaxLines(1).Grow(), Design.Icon("git-pull-request", 13))
-                .AlignItems(Align.Center).Gap(5).Padding(3, 4);
-            if (snapshot?["review_decision"]?.ToString() == "approved") row.Add(Design.Icon("circle-check", 13));
-            if (snapshot?["checks_state"]?.ToString() == "passing") row.Add(Design.Icon("badge-check", 13));
+            string title = ToolString(snapshot, "title");
+            if (title.Length == 0) title = ToolString(key, "repository");
+            string name = $"#{key["number"]} {title}";
+            var row = Row(Text("#" + key["number"]).FontSize(14).Color(Design.Muted),
+                    Text(title).FontSize(14).MaxLines(1).MinWidth(0).Grow(),
+                    Design.Icon("git-pull-request", 13).Foreground(ToolString(snapshot, "state") switch
+                    {
+                        "open" => Design.Positive, "merged" => Design.Merged, "closed" => Design.Negative, _ => Design.Muted
+                    }))
+                .AlignItems(Align.Center).Gap(4).Padding(4, 4);
+            if (snapshot?["review_decision"]?.ToString() == "approved") row.Add(Design.Icon("circle-check", 13).Foreground(Design.Positive));
+            if (snapshot?["checks_state"]?.ToString() == "passing") row.Add(Design.Icon("badge-check", 13).Foreground(Design.Positive));
             prs.Add(row.Clickable(() => { OpenTool("pull_requests"); _ = ReadPullRequest(key); }).AccessibleName(name));
         }
         Card("git-pull-request", "pull_requests.title", "pull_requests", prs);

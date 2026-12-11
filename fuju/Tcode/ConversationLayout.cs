@@ -69,6 +69,7 @@ public sealed partial class Workspace
         private readonly int pane;
         private readonly string session;
         private Size? available;
+        private float? previousMaximum;
 
         internal BottomAlignedHistory(Workspace owner, ListNode content)
         {
@@ -93,14 +94,16 @@ public sealed partial class Workspace
             var size = new Size(constraints.MaxWidth, constraints.MaxHeight);
             bool resized = available != null && available.Value != size;
             bool first = available == null && list.Count > 0;
-            bool wasAtEnd = resized && AtTranscriptEnd(list);
+            bool wasAtEnd = previousMaximum is { } maximum && list.ScrollOffset.Y >= maximum - 1;
             HistoryAnchor? previous = first && Anchors.TryGetValue(pane, out var saved) && saved.Session == session ? saved : null;
             var full = Constraints.Tight(size);
             children[0].Measure(full);
             if (list.Count > 0)
             {
                 available = size;
-                if (view.messageHit == null && !AtTranscriptEnd(list) && (wasAtEnd || first && previous?.AtEnd != false))
+                bool contentChanged = previousMaximum != list.MaxScrollOffset.Y;
+                if (view.messageHit == null && !AtTranscriptEnd(list) &&
+                    ((resized || contentChanged) && wasAtEnd || first && previous?.AtEnd != false))
                 {
                     list.ScrollToIndex(list.Count - 1, ScrollAlignment.End);
                     children[0].Measure(full);
@@ -114,6 +117,7 @@ public sealed partial class Workspace
             float content = Math.Min(size.Height, list.ContentSize.Height);
             if (content < size.Height) children[0].Measure(Constraints.Tight(new Size(size.Width, content)));
             children[0].Place(0, size.Height - content);
+            previousMaximum = list.MaxScrollOffset.Y;
             return size;
         }
     }

@@ -20,7 +20,7 @@ public sealed partial class Workspace
             if (id.Length > 0) backgroundIds.Add(id);
             bool ended = ToolBool(status, "ended");
             if (!ended) background++;
-            var row = Row(Design.Icon(ended ? "circle-check" : "terminal", 13), Text(name).Font(Design.Mono).FontSize(12).MaxLines(1).Grow())
+            var row = Row(Design.Icon(ended ? "circle-check" : "terminal", 13), Text(name).Font(Design.Mono).FontSize(12).LineHeight(16).MaxLines(1).Grow())
                 .Gap(5).AlignItems(Align.Center).Padding(2, 3);
             if (id.Length > 0) row.Clickable(() => JumpToRailItem(id));
             if (!ended && !ViewOnly && ToolString(SessionStatus?["background_control"], "stop") is "each" or "each_and_all")
@@ -47,8 +47,8 @@ public sealed partial class Workspace
             total++;
             var icon = Design.Icon(mark switch { "in_progress" => "circle-dot", "failed" => "circle-x", _ => "circle-check" }, 13)
                 .Foreground(mark switch { "in_progress" => Design.Warning, "failed" => Design.Negative, _ => Design.Positive });
-            rows.Add(Row(Text(command.Replace('\n', ' ')).Font(Design.Mono).MaxLines(1).FontSize(12).Grow(), icon)
-                .Gap(5).AlignItems(Align.Center).Padding(2, 3).ToolTip(command).Clickable(() => JumpToRailItem(entry.ItemId)));
+            rows.Add(Row(Text(command.Replace('\n', ' ')).Font(Design.Mono).MaxLines(1).FontSize(12).LineHeight(16).Grow(), icon)
+                .Gap(8).AlignItems(Align.Center).Padding(4, 4).ToolTip(command).Clickable(() => JumpToRailItem(entry.ItemId)));
         }
         string Count(string key, int count) => L("rail." + key).Replace("%{count}", count.ToString());
         var labels = new List<string>();
@@ -127,14 +127,17 @@ public sealed partial class Workspace
             });
         }
         var preview = Dynamic(() => railShotSource.Value is { } image
-            ? Image(image).Height(126).AccessibleName(L("chat.rail_screen")).Clickable(() => OpenImage(L("chat.rail_screen"), image, OriginalItem(session, shot.Item, shot.Index)))
-            : Stack().Height(126));
+            ? Image(image).Stretch(Stretch.Uniform).AspectRatio(16f / 10).Background(Design.MutedSurface)
+                .CornerRadius(10).Clip().AccessibleName(L("chat.rail_screen"))
+                .Clickable(() => OpenImage(L("chat.rail_screen"), image, OriginalItem(session, shot.Item, shot.Index)))
+            : Stack().AspectRatio(16f / 10).Background(Design.MutedSurface).CornerRadius(10));
         var bar = Row().AlignItems(Align.Center).Gap(4);
-        if (shot.Timestamp is { } ts) bar.Add(Text(ThreadAge(ts / 1000)).FontSize(12).Color(Design.Muted).Grow());
+        bar.Add(Spacer().Grow());
+        if (shot.Timestamp is { } ts) bar.Add(Text(ThreadAge(ts / 1000)).FontSize(12).LineHeight(16).Color(Design.Muted));
         if (shots.Count > 1)
         {
             bar.Add(Design.IconButton("chevron-left", L("preview.back"), () => Step(-1), 12, 20).Enabled(at > 0));
-            bar.Add(Text($"{at + 1}/{shots.Count}").FontSize(12));
+            bar.Add(Text($"{at + 1}/{shots.Count}").FontSize(12).LineHeight(16));
             bar.Add(Design.IconButton("chevron-right", L("preview.forward"), () => Step(1), 12, 20).Enabled(at < shots.Count - 1));
         }
         return [preview, bar];

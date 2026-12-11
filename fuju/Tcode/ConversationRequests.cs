@@ -63,28 +63,30 @@ public sealed partial class Workspace
             "exec_command" => ("command_requested", "square-terminal"), "file_read" => ("file_read_requested", "file-text"),
             "file_change" => ("file_requested", "pencil"), "plan" => ("plan_requested", "map"), _ => ("tool_requested", "puzzle")
         };
-        string title = L("approval." + key);
+        string title = Design.Compact && key != "plan_requested"
+            ? L("mobile." + (key == "file_read_requested" ? "read_requested" : key == "file_requested" ? "files_requested" : key))
+            : L("approval." + key);
         var header = Row(RequestTile(icon), Text(title).MinWidth(0).Grow().FontSize(14).FontWeight(500),
-                Text(L("approval.pending")).FontSize(12).Color(Design.Blue),
+                Text(L(Design.Compact ? "mobile.approval" : "approval.pending")).FontSize(12).LineHeight(16).Color(Design.Blue),
                 Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 14)))
-            .Gap(10).Padding(14, 9, 14, 9).AlignItems(Align.Center).AccessibleName(title)
+            .Gap(10).Padding(12, 9).AlignItems(Align.Center).AccessibleName(title)
             .Role(Fuju.Accessibility.SemanticRole.Button).Clickable(() => expanded.Value = !expanded.Value);
         var body = Column(header).AlignItems(Align.Stretch);
         body.Add(Show(() => expanded.Value, () =>
         {
-            var details = Column().Gap(4).Padding(14, 0, 14, 8).AlignItems(Align.Stretch);
+            var details = Column().Gap(4).Padding(12, 11).AlignItems(Align.Stretch);
             foreach (string prop in new[] { "command", "name", "input", "detail" })
-                if (Field(kind, prop) is { Length: > 0 } text) details.Add(Text(text).Font(CodeFont).FontSize(14).Wrap().Selectable());
+                if (Field(kind, prop) is { Length: > 0 } text) details.Add(Text(text).Font(CodeFont).FontSize(13).LineHeight(20).Wrap().Selectable());
             if (Field(kind, "description") is { Length: > 0 } description)
-                details.Add(Text(description).FontSize(12).Color(Design.Muted).Wrap());
+                details.Add(Text(description).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted).Wrap());
             if (Field(kind, "cwd") is { Length: > 0 } cwd)
-                details.Add(Text(L("approval.in_directory").Replace("%{cwd}", cwd)).FontSize(12).Color(Design.Muted).Wrap().Selectable());
+                details.Add(Text(L("approval.in_directory").Replace("%{cwd}", cwd)).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted).Wrap().Selectable());
             if (Field(kind, "markdown") is { Length: > 0 } markdown) details.Add(MessageMarkdown(markdown));
             if (kind?["changes"] is JsonArray changes) details.Add(ChangedFiles(changes));
             if (Field(request, "reason") is { Length: > 0 } reason) details.Add(Text(reason).Wrap().Selectable());
             if (Field(request, "blocked_path") is { Length: > 0 } path)
                 details.Add(Text(L("approval.blocked_path").Replace("%{path}", path)).FontSize(12).Color(Design.Muted).Wrap());
-            return details;
+            return Column(Stack().Height(1).Background(Design.Border), ScrollView(details).MaxHeight(240)).AlignItems(Align.Stretch);
         }));
         var options = Wrap().Gap(8).MinWidth(0).Grow();
         void Decide(JsonNode? decision) => Command("respond_approval", new()
@@ -92,16 +94,26 @@ public sealed partial class Workspace
         foreach (var option in Elements(request["options"]))
         {
             string label = Field(option, "label"), optionId = Field(option, "id");
-            var button = ChatAction("", label, () => Decide(new JsonObject { ["option"] = optionId }), height: 26)
-                .Border(1, Design.Input).CornerRadius(8).Background(Design.Popover);
+            var button = ApprovalButton(label, () => Decide(new JsonObject { ["option"] = optionId }));
             if (Field(option, "kind").StartsWith("reject", StringComparison.Ordinal)) button.Foreground(Design.Negative);
             options.Add(button);
         }
         bool reviewed = Field(Scope?["content"]?["policy"], "approval") == "reviewed_only" && Field(kind, "kind") != "plan";
         if (reviewed) body.Add(Text(L("approval.space_reviewed_only")).Wrap().Padding(14, 4, 14, 4));
-        body.Add(Row(options, ChatAction("", L("approval.cancel_turn"), () => Decide(JsonValue.Create("cancel")), secondary: true))
-            .Gap(8).AlignItems(Align.Start).Padding(14, 6, 14, 10).Enabled(!ViewOnly && !reviewed));
+        body.Add(Stack().Height(1).Background(Design.Border));
+        body.Add(Row(options, ApprovalButton(L("approval.cancel_turn"), () => Decide(JsonValue.Create("cancel")), ghost: true))
+            .Gap(8).AlignItems(Align.Start).Padding(12, 8).Enabled(!ViewOnly && !reviewed));
         return RequestSurface(body);
+    }
+
+    private static Node ApprovalButton(string label, Action click, bool ghost = false)
+    {
+        var button = Row(Text(label).FontSize(12).LineHeight(16)).Padding(9, 0).Height(Design.Compact ? 44 : 28)
+            .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(6).Foreground(Design.Ink)
+            .Hover(style => style.Background(Design.Hover)).Pressed(style => style.Background(Design.Active))
+            .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(label).Focusable().Clickable(click);
+        if (!ghost) button.Border(1, Design.Input).Background(Design.Secondary);
+        return button;
     }
 
     private Node QuestionPanel(string session, JsonNode request)

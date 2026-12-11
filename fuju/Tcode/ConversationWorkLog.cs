@@ -23,9 +23,14 @@ public sealed partial class Workspace
             var entry = source[i++];
             if (!IsActivity(entry))
             {
-                if (entry.Kind == "assistant_message" && i < source.Count && source[i].Kind == "turn_time")
+                // The file summary is turn chrome. A final assistant message still puts
+                // its copy and fork actions next to the timestamp below that summary.
+                int footer = i;
+                if (footer < source.Count && source[footer].Kind == "turn_changes_updated") footer++;
+                if (entry.Kind == "assistant_message" && footer < source.Count && source[footer].Kind == "turn_time")
                 {
                     rows.Add(entry with { ActionsInFooter = true });
+                    if (i < footer) rows.Add(source[i++]);
                     rows.Add(source[i++] with { FooterMessage = entry });
                 }
                 else rows.Add(entry);
@@ -45,6 +50,9 @@ public sealed partial class Workspace
             rows.Add(group);
             groups.Add(key, group);
         }
+        for (int index = 0; index + 1 < rows.Count; index++)
+            if (rows[index].Kind == "turn_time")
+                rows[index] = rows[index] with { HasFollowingTurn = true };
         activityRows = groups;
         return rows;
     }
@@ -135,6 +143,45 @@ public sealed partial class Workspace
         return Column(header,
             Show(() => open.Value, () => Column(items.Select(RenderConversationEntry).ToArray()).Gap(4).Padding(22, 0, 0, 0)))
             .AlignItems(Align.Stretch).Gap(4);
+    }
+
+    private Node ToolDisclosure(ConversationEntry entry, Func<Node> details)
+    {
+        bool command = entry.Kind == "command_execution";
+        string form = Field(entry.Data, "status") switch
+        {
+            "in_progress" => "running",
+            "declined" => "asked",
+            _ => "done"
+        };
+        string verb = L("tools.verb." + (command ? "run." : "call.") + form);
+        string name = command ? "" : Field(entry.Data, "name");
+        string argument = command ? Field(entry.Data, "command") : ToolArgument(entry.Data["input"]);
+        var expanded = new Signal<bool>(false);
+        var heading = Row(Design.Icon(command ? "square-terminal" : "wrench", 14).Foreground(Design.Muted),
+            Text(verb).FontSize(14).LineHeight(20).FontWeight(500).Color(Design.Ink));
+        if (name.Length > 0)
+            heading.Add(Text(name).FontSize(14).LineHeight(20).FontWeight(500).Color(Design.Ink).MaxLines(1));
+        if (argument.Length > 0)
+            heading.Add(Text(argument).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).MinWidth(0));
+        heading.Add(Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)));
+        heading.Padding(4, 0).Gap(8).Height(Design.Compact ? 44 : 26).MinWidth(0)
+            .AlignItems(Align.Center).CornerRadius(6).Hover(style => style.Background(Design.Hover))
+            .Focusable().Role(SemanticRole.Button).AccessibleName(string.Join(" ", new[] { verb, name, argument }.Where(s => s.Length > 0)))
+            .Clickable(() => expanded.Value = !expanded.Value);
+        return Column(heading, Show(() => expanded.Value, details)).Gap(4).AlignItems(Align.Stretch);
+    }
+
+    private static string ToolArgument(JsonNode? input)
+    {
+        if (input is JsonObject fields)
+        {
+            var values = fields.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value).OfType<JsonValue>();
+            input = values.FirstOrDefault(value => value.TryGetValue<string>(out string? text) && !string.IsNullOrWhiteSpace(text))
+                ?? values.FirstOrDefault();
+        }
+        return input is JsonValue value ? string.Join(" ", value.ToString().Split((char[]?)null,
+            StringSplitOptions.RemoveEmptyEntries)) : "";
     }
 
     private sealed class WorkingIndicator(Workspace owner) : Component

@@ -7,6 +7,7 @@ internal sealed record ConversationEntry(string Key, string Kind, JsonNode Data,
     internal IReadOnlyList<ConversationEntry>? Activities { get; init; }
     internal long? FinishedAt { get; init; }
     internal bool ActionsInFooter { get; init; }
+    internal bool HasFollowingTurn { get; init; }
     internal ConversationEntry? FooterMessage { get; init; }
 }
 
