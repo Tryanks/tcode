@@ -36,8 +36,40 @@ public sealed partial class Workspace
     {
         var owner = paneOwner ?? this;
         var access = owner.threadAccessRevision;
-        var result = await Query("render_thread_export", new() { ["session_id"] = id, ["format"] = format });
-        if (access != owner.threadAccessRevision || (string?)result?["type"] != "thread_export" || result["content"] is not JsonObject artifact) return;
+        var current = connection;
+        if (current == null || !Online)
+        {
+            await ShowWorkspaceNotice(L("errors.export_thread").Replace("%{error}", L("pull_requests.result.connection_lost")));
+            return;
+        }
+
+        try
+        {
+            // The originating thread menu closes immediately. Bring the result back
+            // to the workspace even if its transient row has already unmounted.
+            var result = await current.RequestAsync("query", "render_thread_export",
+                new JsonObject { ["session_id"] = id, ["format"] = format }, Unmounted).ConfigureAwait(false);
+            if ((string?)result?["type"] == "thread_export" && result["content"] is JsonObject artifact)
+                window.Post(() =>
+                {
+                    if (Current(current) && owner.threadAccessRevision == access)
+                        _ = DeliverThreadExport(id, artifact, access);
+                });
+        }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { }
+        catch (Exception error)
+        {
+            window.Post(() =>
+            {
+                if (Current(current) && owner.threadAccessRevision == access)
+                    _ = ShowWorkspaceNotice(L("errors.export_thread").Replace("%{error}", error.Message));
+            });
+        }
+    }
+
+    private async Task DeliverThreadExport(string id, JsonObject artifact, int access)
+    {
+        var owner = paneOwner ?? this;
         var encoded = (string)artifact["bytes"]!;
         var bytes = Convert.FromBase64String(encoded);
         var name = (string?)artifact["suggested_name"] ?? id;

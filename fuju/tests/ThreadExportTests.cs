@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Fuju;
 using Fuju.Testing;
+using Fuju.Platform;
 
 namespace Tcode.Tests;
 
@@ -28,10 +29,15 @@ public sealed class ThreadExportTests
             {
                 bool Shows(string value) => app.FindAllContainingText(value).Any(n => n.Content == value);
                 void WaitFor(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));
-                WaitFor(() => app.TryFind(n => n.TestIdentifier == "thread-export") != null);
+                WaitFor(() => workspace.Online && app.TryFind(n => n.TestIdentifier == "thread-export") != null);
                 void OpenExport()
                 {
-                    app.RightClick(app.FindByTestId("thread-export"));
+                    var row = app.FindByTestId("thread-export").BoundsInWindow;
+                    var point = new Point(row.X + row.Width / 2, row.Y + row.Height / 2);
+                    app.Window.Move(point);
+                    app.Window.Down(point, PointerButton.Secondary);
+                    app.Window.Up(point, PointerButton.Secondary);
+                    WaitFor(() => Shows("Export as Markdown"));
                     app.Click(app.FindByText("Export as Markdown"));
                     WaitFor(() => Shows("Export thread"));
                     Assert.IsTrue(app.FindAllContainingText("Notebook draft.md").Any());
