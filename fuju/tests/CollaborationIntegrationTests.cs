@@ -89,6 +89,15 @@ public sealed class CollaborationIntegrationTests
                 app.AdvanceTime(TimeSpan.FromMilliseconds(20));
                 Assert.AreSame(navigation, app.FindByLabel("Collaboration"),
                     "An unrelated preference change must preserve the current navigation target.");
+                var renamed = app.Await(workspace.SendCommand("patch_settings", new()
+                {
+                    ["patch"] = new JsonObject { ["type"] = "remote_host_name", ["content"] = "Notebook test host" }
+                }));
+                Assert.AreEqual("unit", renamed?["type"]?.ToString());
+                app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Notebook test host settings"),
+                    TimeSpan.FromSeconds(12));
+                Assert.AreSame(navigation, app.FindByLabel("Collaboration"),
+                    "Receiving the machine name updates the heading without unmounting its links.");
                 app.Click(navigation);
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Notebook reviewer"));
                 app.Click(app.FindByLabel("Notebook reviewer · model guide"));
