@@ -6,8 +6,11 @@ import io
 import json
 import os
 import re
+import secrets
 import signal
 import shutil
+import socket
+import struct
 import subprocess
 import time
 import tempfile
@@ -119,7 +122,7 @@ class NativeWindow:
                         y = words[0][2] + words[0][4] // 2
                         if x_min <= x <= (x_max or self.width) and y_min <= y <= (y_max or self.height):
                             return x, y
-            if time.monotonic() >= deadline:
+            if raw and time.monotonic() >= deadline:
                 raise LookupError(f"visible text {label!r} missing inside requested area")
             raw = not raw
             time.sleep(.25)
@@ -182,6 +185,44 @@ class NativeWindow:
                 (failure / (name + ".txt")).write_text(ocr)
         (self.output / "routes.json").write_text(json.dumps(self.results, indent=2) + "\n")
 
+def window_owner(window, env):
+    properties = run(["xprop", "-id", window, "_NET_WM_PID", "WM_CLASS", "_NET_WM_NAME", "WM_NAME"], env, text=True)
+    pid = re.search(r"^_NET_WM_PID\(CARDINAL\) = (\d+)$", properties, re.M)
+    identity = re.search(r'^(WM_CLASS|_NET_WM_NAME|WM_NAME)\([^)]*\) = (".+")$', properties, re.M)
+    return (int(pid[1]), identity[0]) if pid and identity else None
+
+
+class X11IdentityError(Exception):
+    pass
+
+
+class PrivateX11Window(NativeWindow):
+    def verify_target(self):
+        if self.server.poll() is not None or self.process.poll() is not None:
+            raise X11IdentityError("The private X11 server or the application exited")
+        try:
+            socket_id = self.socket_path.stat()
+        except FileNotFoundError as error:
+            raise X11IdentityError("The private X11 display no longer exists") from error
+        if (socket_id.st_dev, socket_id.st_ino) != self.socket_id:
+            raise X11IdentityError("The private X11 display changed")
+        try:
+            owner = window_owner(self.window, self.env)
+        except RuntimeError as error:
+            raise X11IdentityError("The capture window is no longer accessible") from error
+        if owner is None or owner[0] != self.process.pid or (
+            self.window_identity.startswith("WM_CLASS(") and owner[1] != self.window_identity
+        ):
+            raise X11IdentityError("The capture window is no longer owned by the launched application")
+
+    def input(self, *args):
+        self.verify_target()
+        super().input(*args)
+
+    def frame(self):
+        self.verify_target()
+        super().frame()
+
 
 def older_waiter(slots, ticket):
     for path in sorted(slots.glob("wait-*")):
@@ -206,7 +247,16 @@ def open_client(kind, executable, env, output, width, height, arguments=('--open
     # admission by ticket prevents a short probe from losing every slot-release race.
     slots = Path(tempfile.gettempdir()) / f"tcode-visual-displays-{os.getuid()}"
     slots.mkdir(mode=0o700, exist_ok=True)
-    ticket = slots / f"wait-{time.monotonic_ns():020d}-{os.getpid()}"
+    # A release capture may reserve admission to the next available slots for
+    # its output tree. Never preempt a mapped client. Keep FIFO within the tree.
+    priority = slots / "priority-output"
+    try:
+        root = Path(priority.read_text().strip())
+        preferred = root.is_absolute() and output.resolve().is_relative_to(root)
+    except FileNotFoundError:
+        preferred = False
+    rank = "00000000000000000000-" if preferred else ""
+    ticket = slots / f"wait-{rank}{time.monotonic_ns():020d}-{os.getpid()}"
     lock = None
     with tempfile.NamedTemporaryFile(dir=slots, prefix=".waiting-", delete=False) as owner:
         fcntl.flock(owner, fcntl.LOCK_EX)
@@ -236,9 +286,17 @@ def open_client(kind, executable, env, output, width, height, arguments=('--open
 
 @contextmanager
 def launch_client(kind, executable, env, output, width, height, arguments=('--open-latest',), compositor=False):
+    number = str(1024 + secrets.randbelow(16000))
+    display = ":" + number
+    socket_path = Path("/tmp/.X11-unix") / ("X" + number)
+    if socket_path.exists():
+        raise RuntimeError(f"X11 display {display} is already in use")
+    authority = Path(env["XDG_RUNTIME_DIR"]) / "capture.xauthority"
+    authority.touch(mode=0o600, exist_ok=False)
+    run(["xauth", "-f", str(authority), "add", display, ".", secrets.token_hex(16)], env)
     read_fd, write_fd = os.pipe()
     with (output / "display.log").open("w") as log:
-        server = subprocess.Popen(["Xvfb", "-displayfd", str(write_fd), "-screen", "0",
+        server = subprocess.Popen(["Xvfb", display, "-auth", str(authority), "-displayfd", str(write_fd), "-screen", "0",
                                    f"{width + 64}x{height + 64}x24", "-dpi", "96", "-nolisten", "tcp"],
                                   stdout=log, stderr=log, pass_fds=(write_fd,))
     os.close(write_fd)
@@ -246,10 +304,16 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
     resources = ExitStack()
     try:
         with os.fdopen(read_fd) as pipe:
-            number = pipe.readline().strip()
-        if not number:
+            ready = pipe.readline().strip()
+        if ready != number:
             raise RuntimeError("Xvfb could not initialize")
-        env = {**env, "DISPLAY": ":" + number, "XDG_SESSION_TYPE": "x11", "GDK_BACKEND": "x11",
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.connect(str(socket_path))
+            peer_pid, peer_uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if (peer_pid, peer_uid) != (server.pid, os.getuid()):
+            raise RuntimeError("The private X11 socket is not owned by the launched Xvfb server")
+        socket_stat = socket_path.stat()
+        env = {**env, "DISPLAY": display, "XAUTHORITY": str(authority), "XDG_SESSION_TYPE": "x11", "GDK_BACKEND": "x11",
                "FUJU_DISPLAY_SERVER": "x11", "GDK_SCALE": "1", "QT_SCALE_FACTOR": "1"}
         env.pop("WAYLAND_DISPLAY", None)
         # GTK and WebKit otherwise autolaunch a detached daemon per temporary profile.
@@ -278,14 +342,27 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
                 for wid, w, h in sorted(windows, key=lambda row: -int(row[1]) * int(row[2])):
                     if int(w) >= min(width, 600) and int(h) >= min(height, 400) and "Map State: IsViewable" in run(
                             ["xwininfo", "-id", wid], env, text=True):
-                        break
+                        owner = window_owner(wid, env)
+                        if owner and owner[0] != app.pid:
+                            raise RuntimeError("A different application mapped a window on the private X11 display")
+                        if owner:
+                            break
                 else:
                     if time.monotonic() > deadline:
                         raise RuntimeError("no mapped application window")
                     time.sleep(.2)
                     continue
                 break
-            driver = NativeWindow(kind, wid, env, output, width, height, app)
+            driver = PrivateX11Window(kind, wid, env, output, width, height, app)
+            driver.server = server
+            driver.socket_path = socket_path
+            driver.socket_id = (socket_stat.st_dev, socket_stat.st_ino)
+            driver.window_identity = owner[1]
+            (output / "display-identity.json").write_text(json.dumps({
+                "display": display, "server_pid": server.pid, "socket_peer_pid": peer_pid,
+                "socket_inode": socket_stat.st_ino, "window": wid, "window_pid": owner[0],
+                "application_pid": app.pid, "window_identity": owner[1], "private_authority": True,
+            }, indent=2) + "\n")
             driver.input("windowsize", wid, width, height)
             driver.input("windowmove", wid, 0, 0)
             driver.input("windowfocus", wid)

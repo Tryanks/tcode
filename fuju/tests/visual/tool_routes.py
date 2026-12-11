@@ -51,21 +51,41 @@ def preview_page(port=43819, required_host=None):
 
 
 def capture_tools(driver):
+    from native_x11 import normalize
+
+    def row_center(label, bounds):
+        wanted = " " + normalize(label) + " "
+        deadline = time.monotonic() + 12
+        raw = False
+        while time.monotonic() < deadline:
+            for line in driver.lines(raw=raw, region=bounds):
+                text = normalize(" ".join(word[0] for word in line))
+                if wanted in " " + text + " ":
+                    return line[0][2] + line[0][4] // 2
+            raw = not raw
+            time.sleep(.2)
+        raise LookupError(f"{label!r} did not appear inside {bounds}")
+
     def palette_action(label):
+        center = driver.width // 2
+        actions = (center - 312, 143, center + 312, 540)
         driver.click(94, 67)
-        try:
-            driver.click_text(label, timeout=5)
-        except LookupError:
-            driver.key("Escape")
-            driver.key("ctrl+k")
-            driver.click_text(label, timeout=8)
+        row_center("Quick thread", actions)
+        driver.input("type", "--clearmodifiers", label)
+        driver.key("Return")
 
     linked = driver.scene == "tools-linked"
+
+    def open_changes():
+        toolbar = (driver.width // 2, 0, driver.width, 54)
+        row_center("Commit", toolbar)
+        palette_action("Toggle diff panel")
+        row_center("Plan", toolbar)
+
     if not linked and driver.targets == {"terminal"}:
         def focused_terminal():
             driver.find_text("Commit", x_min=500, y_max=60, timeout=30)
-            driver.click(driver.width - 48, 26)
-            driver.find_text("Plan", x_min=600, y_max=45)
+            open_changes()
             driver.click(driver.width - 350, 20)
             driver.find_text("No linked pull requests", x_min=600, timeout=10)
             palette_action("Toggle terminal")
@@ -85,12 +105,7 @@ def capture_tools(driver):
         time.sleep(.9)
 
     def diff():
-        # The linked state adds the PR affordance in Fuju and shifts the Diff button one slot.
-        driver.click(driver.width - (76 if linked and driver.kind == "fuju" else 48), 26)
-        try:
-            driver.find_text("Uncommitted changes", x_min=600, y_max=95, timeout=3)
-        except LookupError:
-            palette_action("Toggle diff panel")
+        open_changes()
         # The first native syntax worker loads its grammar lazily. Wait for a blue
         # TypeScript token in the patch, not just the initial plain-text paint.
         deadline = time.monotonic() + 60

@@ -120,7 +120,12 @@ def capture_conversation(driver, scene):
             # The compact command summary above the earlier turn also says "1 command".
             # Only the group following this question contains both the command and the file read.
             _, question_y = driver.find_text("Verify the change", x_min=255)
-            driver.click_text("1 command", x_min=255, y_min=question_y)
+            try:
+                driver.click_text("1 command", x_min=255, y_min=question_y)
+            except LookupError:
+                # On the dark theme OCR can join the count to the preceding
+                # "tool call" marker. The command label is on the same button.
+                driver.click_text("command", x_min=255, y_min=question_y)
             driver.find_text("Read", x_min=255, y_min=question_y)
             driver.capture("worklog-expanded", "Read", x_min=255)
         driver.attempt("worklog-expanded", expand)

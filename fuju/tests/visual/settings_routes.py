@@ -1,5 +1,7 @@
 """Capture settings destinations by their visible labels, on either desktop client."""
 
+import time
+
 
 def capture_settings(driver):
     driver.attempt("settings-general", lambda: driver.capture("settings-general", expected="Appearance", x_min=255))
@@ -66,14 +68,16 @@ def capture_settings(driver):
         else:
             raise LookupError(f"No action {choices!r} on {section}")
         try:
-            driver.capture(name, expected=witness)
+            center = driver.width // 2
+            region = (center - 240, 68, center + 250, 410) if name == "settings-add-git-platform" else None
+            driver.capture(name, expected=witness, region=region)
         finally:
             if dismiss:
                 driver.key("Escape")
 
     for section, choices, slug, witness in (
         ("Harnesses", ("Claude Code",), "settings-harness-install", "on PATH"),
-        ("Git Platforms", ("Add Git platform", "Add Git platform…", "Add"), "settings-add-git-platform", "GitHub"),
+        ("Git Platforms", ("Add Git platform", "Add Git"), "settings-add-git-platform", "Azure DevOps"),
         ("Git Platforms", ("github.com", "GitHub", "Connect", "Manage"), "settings-git-host", "token"),
         ("Collaboration", ("New collaboration", "New"), "settings-new-collaboration", "Decision model"),
     ):
@@ -81,14 +85,19 @@ def capture_settings(driver):
                        detail(section, choices, slug, witness))
     def browse_plugins():
         navigate("Plugins")
-        driver.click_text("Browse plugins", x_min=255)
+        try:
+            driver.click_text("Browse plugins", x_min=255, timeout=2)
+        except LookupError:
+            _, y = driver.find_text("Each account keeps its plugins", x_min=255)
+            right = (driver.width + 255 + min(768, driver.width - 255 - 48)) / 2
+            driver.click(round(right - 68), y + 3)
         driver.find_text("Browse Claude Code plugins", x_min=255, timeout=8)
         driver.capture("settings-browse-plugins", expected="No plugins available", x_min=255)
         driver.click_text("Search plugins", x_min=255)
         driver.input("type", "--clearmodifiers", "Notebook")
         driver.find_text("Notebook", x_min=255)
         driver.click_text("Claude Code", x_min=255, y_min=54, y_max=107)
-        driver.find_text("Browse plugins", x_min=255)
+        driver.find_text("Each account keeps its plugins", x_min=255)
 
     driver.attempt("settings-browse-plugins", browse_plugins)
 
@@ -114,7 +123,9 @@ def capture_settings(driver):
             driver.key("Down")
             driver.key("Return")
         try:
-            driver.capture("settings-project-thread-rules", expected="Use default")
+            center = driver.width // 2
+            driver.capture("settings-project-thread-rules", expected="Use default",
+                           region=(center - 224, 78, center + 224, 364))
         finally:
             driver.key("Escape")
 
@@ -174,7 +185,6 @@ def capture_compact_details(driver, sections=False, plugins=False):
         raise LookupError(f"Missing compact row {label!r}")
 
     def menu():
-        import time
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             lines = driver.lines()
@@ -264,6 +274,15 @@ def capture_compact_details(driver, sections=False, plugins=False):
                 raise LookupError("No Field Notes row under Project overrides")
         else:
             tap(row)
+        if name == "settings-harness-detail":
+            # Both clients get the same time budget for the local availability
+            # probe. The account detail can remain in its genuine Checking state.
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                words = " ".join(word[0].casefold() for line in driver.lines() for word in line)
+                if "account" in words and "checking" not in words:
+                    break
+                time.sleep(.4)
         driver.capture(name, expected=witness)
 
     driver.attempt('settings-thread-rules', lambda: capture('Threads', 'Field Notes', 'settings-thread-rules', 'Use default'))
