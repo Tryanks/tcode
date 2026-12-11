@@ -34,28 +34,57 @@ internal sealed partial class LinuxTextRenderer
 
     private readonly Dictionary<TextureId, PictureTexture> mipmappedPictures = [];
 
+    private bool hasPictureCopies;
+
     private TextureId OriginalLevelOf(TextureId texture)
     {
         if (!mipmappedPictures.TryGetValue(texture, out var image)) return texture;
         if (image.OriginalLevel.Value != 0) return image.OriginalLevel;
 
+        // The public renderer can read a texture through a 1:1 scene. Limit the
+        // staging buffer even when the original photograph fills the device limit.
         var size = image.Size;
-        var bounds = new Rect(0, 0, size.Width, size.Height);
-        var read = new Scene();
-        read.Add(new PolySprite { Texture = texture, Source = bounds, Bounds = bounds, Tint = Color.White, Nearest = 1 });
-        read.Finish();
-        int bytes = checked(size.Width * size.Height * 4);
-        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(bytes);
+        int stride = checked(size.Width * 4);
+        int rows = Math.Clamp(4 * 1024 * 1024 / stride, 1, size.Height);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(stride * rows);
+        TextureId original = default;
         try
         {
-            var pixels = buffer.AsSpan(0, bytes);
-            inner.RenderToPixels(read, size, Color.Transparent, pixels);
-            var original = inner.CreateTexture(size, TextureFormat.Rgba8Premultiplied, false);
-            try { inner.UpdateTexture(original, 0, 0, size.Width, size.Height, pixels); }
-            catch { inner.DestroyTexture(original); throw; }
+            original = inner.CreateTexture(size, TextureFormat.Rgba8Premultiplied, false);
+            var read = new Scene();
+            for (int top = 0; top < size.Height; top += rows)
+            {
+                int height = Math.Min(rows, size.Height - top);
+                var band = new PixelSize(size.Width, height);
+                read.Clear();
+                read.Add(new PolySprite { Texture = texture, Tint = Color.White, Nearest = 1,
+                    Source = new Rect(0, top, size.Width, height), Bounds = new Rect(0, 0, size.Width, height) });
+                read.Finish();
+                var pixels = buffer.AsSpan(0, stride * height);
+                inner.RenderToPixels(read, band, Color.Transparent, pixels);
+                inner.UpdateTexture(original, 0, top, size.Width, height, pixels);
+            }
+            hasPictureCopies = true;
             return image.OriginalLevel = original;
         }
+        catch
+        {
+            if (original.Value != 0) inner.DestroyTexture(original);
+            throw;
+        }
         finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    private void ReleasePictureCopies()
+    {
+        if (!hasPictureCopies) return;
+        foreach (var image in mipmappedPictures.Values)
+        {
+            if (image.OriginalLevel.Value == 0) continue;
+            inner.DestroyTexture(image.OriginalLevel);
+            image.OriginalLevel = default;
+        }
+        hasPictureCopies = false;
     }
 
     private static bool PictureLayer(Scene source, uint number)
@@ -131,11 +160,11 @@ internal sealed partial class LinuxTextRenderer
         Scene previous = output;
         bool converted = previousConverted;
         output = capture ??= new Scene();
-        try { inner.RenderToPixels(Compose(scene, clear), size, clear, rgba); }
+        try { inner.RenderToPixels(Compose(scene, clear, presenting: false), size, clear, rgba); }
         finally { output = previous; previousConverted = converted; }
     }
 
-    private Scene Compose(Scene source, Color clear)
+    private Scene Compose(Scene source, Color clear, bool presenting = true)
     {
         previousConverted = false;
         // RGB masks require a known opaque backdrop, with no unrepresented path clipping.
@@ -143,6 +172,7 @@ internal sealed partial class LinuxTextRenderer
         bool picture = false;
         foreach (var pass in source.EffectPasses)
             if (pass.Shader == PictureSampler) { picture = true; break; }
+        if (!picture && presenting) ReleasePictureCopies();
         if ((!lcd && !picture) || !source.LayerMasks.IsEmpty) return source;
         output.Clear();
         foreach (var clip in source.Clips[1..]) output.AddClip(clip);
@@ -198,7 +228,7 @@ internal sealed partial class LinuxTextRenderer
                         output.PushLayer(new LayerOptions { Clip = composite.Clip, Effect = composite.Effect,
                             Opacity = composite.Opacity, HasShape = (composite.Flags & LayerComposite.ShapeFlag) != 0,
                             Shape = new ClipRect { Bounds = composite.Bounds, CornerRadii = composite.CornerRadii } });
-                        CopyLayer(source, (int)composite.Source, lcd, picture || samplesOriginal);
+                        CopyLayer(source, (int)composite.Source, lcd, picture);
                         output.PopLayer();
                     }
                     break;
