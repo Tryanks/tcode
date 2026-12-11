@@ -84,8 +84,15 @@ public sealed partial class Workspace
         if (section == "settings.plugins")
         {
             PluginBrowsing = false;
-            var projectId = (string?)ThreadMeta(SessionId)?["project_id"] ?? (string?)Settings?["last_project_id"];
-            PluginProject ??= (string?)Projects.FirstOrDefault(p => (string?)p["id"] == projectId)?["root"];
+            var projects = Projects.Where(p => (bool?)p["quick_chat"] != true).ToArray();
+            var projectId = (string?)SessionStatus?["project_id"] ?? (string?)SessionMeta?["project_id"] ??
+                (string?)Settings?["last_project_id"];
+            if (!projects.Any(p => (string?)p["root"] == PluginProject))
+            {
+                var project = projects.FirstOrDefault(p => (string?)p["id"] == projectId) ??
+                    (projects.Length == 1 ? projects[0] : null);
+                PluginProject = (string?)project?["root"];
+            }
             if (Design.Compact)
             {
                 foreach (var harness in PluginHarnesses())
