@@ -1,0 +1,76 @@
+using Fuju;
+using Fuju.Testing;
+
+namespace Tcode.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class HostingFormsTests
+{
+    [TestMethod]
+    public void GroupAndSpaceFormsPreserveEditsAndReflectTheHostResult()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-hosting-forms-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"), """{"language":"en"}""");
+            File.WriteAllText(Path.Combine(directory.FullName, "settings.json"),
+                """{"remote_hosting_enabled":true,"remote_host_name":"Field Notes","traverse":{"sources":[{"kind":"official","enabled":false}]}}""");
+            using var app = UITest.Mount(() => new Machines(), new Size(1200, 844));
+            var workspace = app.Find<Workspace>();
+            void WaitFor(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));
+            bool Shows(string text) => app.FindAllContainingText(text).Any(node => node.Content.Contains(text, StringComparison.Ordinal));
+            void Click(string label) => app.Click(app.FindByLabel(label));
+            try
+            {
+                WaitFor(() => workspace.Online);
+                Click("Settings");
+                WaitFor(() => Shows("Machine group"));
+                Click("Machine group");
+                WaitFor(() => Shows("Join group"));
+                Click("Create group");
+                WaitFor(() => Shows("No devices are paired"));
+                app.Press(Key.Enter);
+                Assert.IsTrue(Shows("Create a machine group"));
+                app.Press(Key.Escape);
+
+                Click("Join group");
+                WaitFor(() => Shows("Machine's IP address"));
+                app.Type("invalid-disposable-invitation");
+                app.Press(Key.Enter);
+                WaitFor(() => Shows("That is not the invitation of a machine in a group."));
+                Assert.IsTrue(Shows("Join a machine group"));
+                app.Press(Key.Escape);
+
+                Click("Shared spaces");
+                WaitFor(() => Shows("New space"));
+                Click("New space");
+                WaitFor(() => Shows("Members run commands with Field Notes"));
+                app.Type("Notebook Space");
+                app.Press(Key.Enter);
+                WaitFor(() => Shows("Delete space") && Shows("Notebook Space"));
+                Click("Done");
+                WaitFor(() => !Shows("Delete space") && Shows("0 projects"));
+                Click("Notebook Space");
+                WaitFor(() => Shows("Delete space"));
+                Click("Done");
+
+                Click("Machine group");
+                WaitFor(() => Shows("Create group"));
+                Click("Create group");
+                WaitFor(() => Shows("No devices are paired"));
+                app.Type("Notebook Team");
+                app.Press(Key.Enter);
+                WaitFor(() => Shows("Notebook Team") && Shows("Leave group"));
+            }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+}

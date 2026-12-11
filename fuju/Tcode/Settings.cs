@@ -26,7 +26,6 @@ public sealed partial class Workspace
                 SelectedProfile = null;
                 SettingsNested = null;
                 RoleTemplates = null;
-                ExpandedSpace = null;
                 PermissionScopeReady();
                 break;
             case "storage_migration_replaced":

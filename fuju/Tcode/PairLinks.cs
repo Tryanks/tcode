@@ -14,7 +14,7 @@ internal static class PairLinks
 
     // The editor validates the same versioned invitation fields as tcode_client::pairing::parse_pair_url.
     // The host still performs its own validation when it redeems the invitation.
-    internal static bool CanPair(string input)
+    internal static bool CanPair(string input, bool requireGroup = false)
     {
         string value = input.Trim();
         if (!IsInvitation(value) || System.Text.Encoding.UTF8.GetByteCount(value) > 1024) return false;
@@ -44,6 +44,7 @@ internal static class PairLinks
         if (fields.TryGetValue("space", out string? space) && (space.Length == 0 ||
             System.Text.Encoding.UTF8.GetByteCount(space) > 64 || space.Any(char.IsControl))) return false;
         if (fields.TryGetValue("group", out string? group) && (space != null || !Secret(group))) return false;
+        if (requireGroup && group == null) return false;
         if (fields.TryGetValue("relay", out string? relay) && !HttpUrl(relay)) return false;
         if (routes.Count > 8 || !routes.All(route => route == "official" || HttpUrl(route) || route == "off" && routes.Count == 1)) return false;
         return fields.TryGetValue("port", out string? port) && ushort.TryParse(port, out ushort number) && number > 0 &&
