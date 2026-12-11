@@ -172,23 +172,18 @@ public sealed partial class Workspace
         string title = L("sidebar.delete_title").Replace("%{title}", (string?)meta["title"] ?? id);
         string message = count > 1 ? L("sidebar.delete_tree_description").Replace("%{count}", count.ToString()) : L("sidebar.delete_description");
         if (meta["archived_at"] != null || (bool?)Settings?["skip_delete_confirmation"] != true)
-            if (!await Form(title, Text(message).Wrap(), "sidebar.delete_action")) return;
+            if (!await SettingsAlert(title, message, "sidebar.delete_action", danger: true)) return;
 
         bool remove = false;
         var tree = (!shared ? meta["worktree"] : null) ?? Entries(meta["other_worktrees"]).FirstOrDefault();
         if (tree?["root_project_path"] is { } path)
         {
-            var choice = await Dialog.Show(this, new ContentDialog
-            {
-                Title = L("sidebar.worktree_cleanup_title"), Content = () => Text(L("sidebar.worktree_cleanup_description")
-                    .Replace("%{path}", path.ToString())).Wrap(),
-                PrimaryButtonText = L("sidebar.worktree_cleanup_keep"), SecondaryButtonText = L("sidebar.worktree_cleanup_remove"),
-                CloseButtonText = L("settings.cancel")
-            });
-            if (choice != ContentDialogResult.Primary && choice != ContentDialogResult.Secondary) return;
-            remove = choice == ContentDialogResult.Secondary;
+            remove = await ConfirmAction(this, conversationScope, Unmounted, L("sidebar.worktree_cleanup_keep"),
+                L("sidebar.worktree_cleanup_title"),
+                L("sidebar.worktree_cleanup_description").Replace("%{path}", path.ToString()),
+                L("sidebar.worktree_cleanup_remove"), danger: true);
         }
-        if (access != threadAccessRevision || ViewOnly) return;
+        if (Unmounted.IsCancellationRequested || access != threadAccessRevision || ViewOnly) return;
         await SendCommand("delete_session", new() { ["session_id"] = id, ["remove_worktree"] = remove });
         if (Page == "settings" && SettingsSection == "settings.archived") await LoadArchive();
     }
