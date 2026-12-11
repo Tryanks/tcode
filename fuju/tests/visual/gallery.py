@@ -44,13 +44,24 @@ ROUTES = {
         "archive-confirmation": "Archive confirmation", "settings-restore-confirmation": "Restore defaults confirmation",
     },
 }
-MOBILE_ROUTES = {"Mobile navigation": {
-    "machines": "Machines", "pair": "Pair", "compact-machines-saved-group": "Saved machine group",
-    "compact-sidebar-machine-group": "Machine group workspace", "threads": "Grouped threads", "threads-flat": "Flat threads", "chat": "Thread", "panel": "Panel",
-    "pull-request-detail": "Pull request detail", "settings": "Settings", "settings-general": "Settings section",
-    "settings-thread-rules": "Thread rules", "settings-source-control-host": "Git platform",
-    "settings-harness-detail": "Harness", "arrange-menu": "Thread context menu", "arrange": "Arrange threads",
-}}
+MOBILE_ROUTES = {
+    "Mobile navigation": {
+        "machines": "Machines", "pair": "Pair", "compact-machines-saved-group": "Saved machine group",
+        "compact-sidebar-machine-group": "Machine group workspace", "threads": "Grouped threads",
+        "threads-flat": "Flat threads", "chat": "Thread", "panel": "Panel",
+        "pull-request-detail": "Pull request detail", "settings": "Settings",
+        "arrange-menu": "Thread context menu", "arrange": "Arrange threads",
+    },
+    "Settings": {
+        **{name: ROUTES["Settings"][name] for name in (
+            "settings-general", "settings-threads", "settings-control", "settings-collaboration",
+            "settings-harnesses", "settings-git-platforms", "settings-usage", "settings-plugins",
+            "settings-archived", "settings-computer-use", "settings-maintenance",
+        )},
+        "settings-thread-rules": "Project thread rules", "settings-source-control-host": "Git platform",
+        "settings-harness-detail": "Harness account",
+    },
+}
 WEB_ROUTES = {"Browser routes": {
     "browser-sign-in": "Sign in to the host", "web-narrow-workspace": "Workspace", "web-narrow-thread": "Thread",
     "web-narrow-settings": "Settings", "web-narrow-palette": "Command palette", "web-narrow-diff": "Changes",
