@@ -18,7 +18,7 @@ public sealed partial class Workspace
         catch (Exception ex) { Error = ex.Message; }
     }
 
-    private bool CanManageHosting => Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
+    internal bool CanManageHosting => Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
 
     internal void OpenHostSearch() => OpenPalette();
     internal Func<Node>? MachinePicker { get; set; }

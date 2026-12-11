@@ -13,14 +13,20 @@ internal static partial class Design
 public sealed partial class Workspace
 {
     // Fuju's modal layer owns focus containment, input blocking and restoration when dismissed.
-    private async Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
+    private Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null) =>
+        ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked);
+
+    private static async Task<bool> ShowDialog(Component owner, Fuju.Scope? workspaceScope, CancellationToken lifetime,
+        string cancelText, string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
         Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null)
     {
-        var host = WindowHost;
-        if (host == null || conversationScope is not { IsDisposed: false } workspaceScope) return false;
+        var host = owner.WindowHost;
+        if (host == null || workspaceScope is not { IsDisposed: false }) return false;
+        var window = host.AppWindow;
         // Settings rows can remount after a host snapshot. The visible modal owns its bindings
         // until it closes, independently of the row or menu that opened it.
-        var modal = new Fuju.Scope(workspaceScope, this);
+        var modal = new Fuju.Scope(workspaceScope, owner);
         var completion = new TaskCompletionSource<bool>();
         Node? layer = null;
         CancellationTokenRegistration cancel = default;
@@ -42,7 +48,7 @@ public sealed partial class Workspace
             var surface = Stack(Column(heading, body(Close)).AlignItems(Align.Stretch).Gap(alert ? 8 : 16).Padding(17))
                 .AlignItems(Align.Stretch);
             if (closeButton)
-                surface.Add(Column(Design.IconButton("close", L("settings.cancel"), Dismiss, 14, 26)
+                surface.Add(Column(Design.IconButton("close", cancelText, Dismiss, 14, 26)
                         .Enabled(() => locked?.Invoke() != true))
                     .Padding(8).AlignSelf(Align.End, Align.Start));
             var card = surface
@@ -58,12 +64,15 @@ public sealed partial class Workspace
                 .OnKeyDown(e => { if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); } });
             host.ShowOverlay(layer, modal: true);
             host.MoveFocus();
-            cancel = Unmounted.Register(() => host.AppWindow.Post(() => Close(false)));
+            cancel = lifetime.Register(() => host.AppWindow.Post(() => Close(false)));
         });
         return await completion.Task;
     }
 
-    private Node AlertButton(string label, Action click, bool danger = false, bool primary = false, bool outline = false)
+    private Node AlertButton(string label, Action click, bool danger = false, bool primary = false, bool outline = false) =>
+        AlertButton(window, label, click, danger, primary, outline);
+
+    private static Node AlertButton(AppWindow window, string label, Action click, bool danger = false, bool primary = false, bool outline = false)
     {
         var color = window.Theme.Get(Design.Danger);
         var button = Row(Text(label).FontSize(16).Color(danger ? color : primary ? Color.White : window.Theme.Get(Design.Ink)))
@@ -80,9 +89,16 @@ public sealed partial class Workspace
     }
 
     private Task<bool> SettingsAlert(string title, string description, string actionKey, bool danger) =>
-        SettingsDialog(title, done => Column(
+        ConfirmAction(this, conversationScope, Unmounted, L("settings.cancel"), title, description, L(actionKey), danger);
+
+    internal static Task<bool> ConfirmAction(Component owner, Fuju.Scope? scope, CancellationToken lifetime,
+        string cancel, string title, string description, string action, bool danger)
+    {
+        if (owner.WindowHost is not { AppWindow: var window }) return Task.FromResult(false);
+        return ShowDialog(owner, scope, lifetime, cancel, title, done => Column(
             Text(description).FontSize(14).LineHeight(20).Color(Design.Ink).Wrap(),
-            Row(AlertButton(L("settings.cancel"), () => done(false)),
-                AlertButton(L(actionKey), () => done(true), danger, primary: !danger))
+            Row(AlertButton(window, cancel, () => done(false)),
+                AlertButton(window, action, () => done(true), danger, primary: !danger))
                 .Gap(8).Justify(Justify.End)).AlignItems(Align.Stretch).Gap(16), closeButton: false, alert: true);
+    }
 }

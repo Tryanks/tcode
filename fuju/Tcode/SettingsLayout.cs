@@ -166,10 +166,10 @@ public sealed partial class Workspace
 
     private static Node SettingsDivider() => Row(Spacer().Grow().Height(1).Background(Design.Border)).Padding(12, 0, 0, 0);
 
-    private static Node SettingsCaption(string caption) => Text(caption).FontSize(12).LineHeight(16).FontWeight(500)
+    internal static Node SettingsCaption(string caption) => Text(caption).FontSize(12).LineHeight(16).FontWeight(500)
         .Color(Design.Muted).Padding(12, 0, 0, 8);
 
-    private static Node SettingsCard(Node content) => new SettingsCardFrame(Column(content).AlignItems(Align.Stretch)
+    internal static Node SettingsCard(Node content) => new SettingsCardFrame(Column(content).AlignItems(Align.Stretch)
         .Padding(1).Background(Design.Popover).Border(1, Design.Border).CornerRadius(10).Clip());
 
     private static Node SettingFootnote(string text) => Design.WrappedLabel(text).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Padding(12, 4, 12, 0);
