@@ -64,6 +64,11 @@ public sealed class HostingFormsTests
                 app.Type("Notebook Team");
                 app.Press(Key.Enter);
                 WaitFor(() => Shows("Notebook Team") && Shows("Leave group"));
+                Assert.IsTrue(Shows("1 machine"));
+                Click("Leave group");
+                WaitFor(() => Shows("Leave «Notebook Team»?"));
+                app.Press(Key.Escape);
+                WaitFor(() => !Shows("Leave «Notebook Team»?") && Shows("Notebook Team"));
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

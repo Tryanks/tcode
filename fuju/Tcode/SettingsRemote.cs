@@ -112,41 +112,6 @@ public sealed partial class Workspace
             SettingFootnote(L("remote.traverse.description"))).AlignItems(Align.Stretch).Gap(8);
     }
 
-    private Node GroupSettings() => DataSettings(() =>
-    {
-        var rows = new List<Node>();
-        if (!CanManageHosting || Hosting == null) return [SettingGroup("group.section", SettingFootnote(L("remote.hosting_off")).Padding(12))];
-        if (Hosting["group"] is not { } group) return [GroupSetupSettings()];
-        string name = group["name"]!.ToString();
-        rows.Add(Text(name).FontSize(18));
-        rows.Add(ToggleSwitch(L("group.accept_threads.title"), () => (bool?)group["accept_threads"] ?? false,
-            value => _ = ChangeHosting("set_accept_threads", value, "group")));
-        rows.Add(ToggleSwitch(L("group.accept_projects.title"), () => (bool?)group["accept_projects"] ?? false,
-            value => _ = ChangeHosting("set_accept_projects", value, "group")));
-        rows.Add(ComboBox(() => (string?)group["device_access"], value => _ = ChangeHosting("set_device_access", value, "group"),
-            () => new[] { "operate", "view", "none" }, v => v, v => L("machines.access." + v)).AccessibleName(L("hosts.group_section")));
-        foreach (var m in Entries(group["machines"]))
-        {
-            string id = m["id"]!.ToString();
-            string title = m["label"]?.ToString() ?? m["name"]?.ToString() ?? id;
-            var machine = new List<Node> { Text(title).Wrap().Grow() };
-            machine.Add(Button(L("settings.auto_settle.edit"), async ct => await EditValue(L("remote.host_name.title"), title, value =>
-                _ = ChangeHosting("set_label", new JsonObject { ["machine"] = id, ["label"] = OptionalValue(value) }, "group"))));
-            if ((bool?)m["this_machine"] != true)
-                machine.Add(Button(L("group.machines.remove"), async ct =>
-                    await ConfirmSetting(L("group.machines.remove_title").Replace("%{name}", title),
-                        L("group.machines.remove_description"), "group.machines.remove", () => _ = ChangeHosting("remove_machine", id, "group"))));
-            rows.Add(Row(machine.ToArray()).Gap(8));
-        }
-        foreach (var device in Entries(group["declined"]))
-            rows.Add(Row(Text(device["name"]?.ToString() ?? "").Grow(), Button(L("group.declined.admit"),
-                () => _ = ChangeHosting("admit", device["id"]?.DeepClone(), "group"))));
-        rows.Add(Button(L("group.leave"), async ct => await ConfirmSetting(
-            L("group.leave_title").Replace("%{name}", name), L("group.leave_description"), "group.leave",
-            () => _ = ChangeHosting("leave", group: "group"))));
-        return rows;
-    });
-
     private Node SpaceSettings() => DataSettings(() =>
     {
         if (!CanManageHosting || Hosting == null)
