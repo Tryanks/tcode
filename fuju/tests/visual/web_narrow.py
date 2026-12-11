@@ -177,6 +177,7 @@ def main():
         cli.add_argument('--' + arg, required=True, type=Path)
     cli.add_argument('--panels', action='store_true')
     cli.add_argument('--dock-boundaries', action='store_true', help='measure covered and docked Web panels around the 648 px breakpoint')
+    cli.add_argument('--split-boundaries', action='store_true', help='check the real command palette at the original split-pane limits')
     cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow toolbar and palette')
     cli.add_argument('--terminal-only', action='store_true', help='verify a real shell and commands from dismissed Fuju menus')
     cli.add_argument('--terminal-input', choices=('mouse', 'touch'), default='mouse')
@@ -242,7 +243,10 @@ def main():
                 def capture(name, words, **options):
                     status[name] = observe(page, output, name, words, **options)
 
-                if args.resize_only:
+                if args.split_boundaries:
+                    from web_inspectors import verify_split_widths
+                    verify_split_widths(page, output, status)
+                elif args.resize_only:
                     from web_inspectors import verify_responsive_menu
                     verify_responsive_menu(page, output)
                 elif args.terminal_only:

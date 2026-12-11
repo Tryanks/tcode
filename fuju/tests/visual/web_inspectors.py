@@ -58,6 +58,33 @@ def verify_responsive_menu(page, output):
             raise RuntimeError(failed.inner_text())
 
 
+def verify_split_widths(page, output, results):
+    if not observe(page, output, 'ready', ['Add sample'], timeout=90)['captured']:
+        raise RuntimeError('The split fixture did not hydrate the workspace.')
+    page.wait_for_timeout(1500)
+    # Both live clients render a 640 px-wide palette at these widths. Search for
+    # split actions so a missing row cannot be mistaken for one below the fold.
+    for width, expected, forbidden in ((744, 'No matches', 'Split down'), (745, 'Split down', 'Split right'),
+                                       (910, 'Split down', 'Split right'), (911, 'Split right', 'No matches')):
+        page.set_viewport_size({'width':width, 'height':844})
+        page.wait_for_timeout(500)
+        region = (width // 2 - 318, 96, width // 2 + 310, 535)
+        for open_palette in (lambda: page.touchscreen.tap(72, 67), lambda: page.keyboard.press('Control+k')):
+            open_palette()
+            if observe(page, output, f'palette-{width}', ['Open settings', 'Toggle terminal'],
+                       timeout=3, region=region)['captured']:
+                break
+        else:
+            raise RuntimeError(f'The command palette failed to open at {width} px.')
+        page.keyboard.type('>split', delay=40)
+        name = f'split-width-{width}'
+        results[name] = observe(page, output, name, [expected], timeout=5, region=region, forbidden=[forbidden])
+        if not results[name]['captured'] or (width == 911 and 'split down' not in (output / (name + '.txt')).read_text().casefold()):
+            raise RuntimeError(f'The palette offered the wrong splits at {width} px.')
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(500)
+
+
 def capture_palette_and_tools(page, output, results):
     def record(name, words, timeout=5, region=None):
         results[name] = observe(page, output, name, words, timeout=timeout, region=region)
