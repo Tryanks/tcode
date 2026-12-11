@@ -64,7 +64,7 @@ python fuju/tests/visual/secondary_routes.py --gpui "$GPUI_CLIENT" --fuju "$FUJU
   --seed "$SEED" --output "$CAPTURES/dialogs"
 ```
 
-Run each comparison separately in both themes. The dialog comparison needs xcompmgr to composite the native X11 menu during confirmation. It also captures startup scanning by delaying a legacy index read with a named pipe and captures a failed import using an intentionally malformed synthetic index.
+Run each comparison separately in both themes. Pass `--compositor` to `capture.py render` to run xcompmgr on its isolated X11 display when capturing menus or dialogs opened from native menus. The dialog comparison also uses xcompmgr during confirmation. It also captures startup scanning by delaying a legacy index read with a named pipe and captures a failed import using an intentionally malformed synthetic index.
 
 
 For a new comparison, review both frames for the named state and any private data. Register the unmodified pair and regenerate the gallery with the commands below. The archive verifies the visual witnesses, image dimensions and fixture fingerprints. A new scenario name preserves an existing original when the fixture changes.

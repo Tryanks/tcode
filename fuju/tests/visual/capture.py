@@ -118,6 +118,8 @@ def render(args):
             metadata = {**seed, "kind": args.kind, "client": binary.name, "client_sha256": digest(binary),
                         "fontconfig_sha256": hashlib.sha256(b"\n".join(installed_fonts)).hexdigest(),
                         "dpi": 96, "scale": 1}
+            if args.compositor:
+                metadata["compositor"] = "xcompmgr -n"
             binaries = [binary]
             def fingerprints_for_files():
                 return [(f.stat().st_ino, f.stat().st_mtime_ns, f.stat().st_size) for f in binaries]
@@ -128,7 +130,7 @@ def render(args):
             build_fingerprints = fingerprints_for_files()
             (output / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
             arguments = () if group == "compact-arrange" else ("--open-latest",)
-            with open_client(args.kind, binary, env, output, width, height, arguments=arguments) as driver:
+            with open_client(args.kind, binary, env, output, width, height, arguments=arguments, compositor=args.compositor) as driver:
                 if fingerprints_for_files() != build_fingerprints:
                     raise RuntimeError("client build changed while waiting for a display, retry with a frozen installation")
                 driver.scene = seed.get("scene", "default")
@@ -195,6 +197,7 @@ def main():
     capture.add_argument("--client", type=Path, required=True)
     capture.add_argument("--output", type=Path, required=True)
     capture.add_argument("--routes", default="chat,empty,palette,queue,machines,settings,tools")
+    capture.add_argument("--compositor", action="store_true", help="Composite X11 popup surfaces with xcompmgr")
     capture.add_argument("--only", help="comma-separated independent destinations within a route group")
     args = cli.parse_args()
     (prepare if args.mode == "prepare" else render)(args)

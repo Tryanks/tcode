@@ -65,16 +65,20 @@ public sealed partial class Workspace
                         Show(() => value.Value == index, () => Design.Icon("check", 16).Foreground(Design.Blue)))
                     .Gap(8).AlignItems(Align.Center).Padding(12, 0).Height(44).AccessibleName(label)
                     .Clickable(() => value.Value = index)).ToArray()).AlignItems(Align.Stretch));
-            return Wrap(labels.Select((label, index) => (Node)Text(label).FontSize(14).Padding(10, 6).CornerRadius(6).Border(1, Design.Border)
-                .Background(() => window.Theme.Get(value.Value == index ? Design.Active : Design.Popover))
-                .AccessibleName(label).Clickable(() => value.Value = index)).ToArray()).Gap(4);
+            var choices = labels.Select((label, index) => RadioMenuFlyoutItem(label,
+                () => value.Value == index, () => value.Value = index)).ToArray();
+            return Row(Text(() => labels[value.Value]).FontSize(16).Grow(),
+                    Design.Icon("chevron-down", 14).Foreground(Design.Muted))
+                .AlignItems(Align.Center).AlignSelf(Align.Stretch).Padding(10, 0).Height(32)
+                .CornerRadius(9).Border(1, Design.Border).Hover(s => s.Background(Design.Hover))
+                .Focusable().Clickable(() => { }).MenuFlyout(choices);
         }
         Node Body() => Column(Text(L("settings.auto_settle.title")).FontSize(14),
             Choice(daysMode, Default(DaysLabel((double?)ReadSetting("auto_settle_after_days"))),
                 L("settings.auto_settle.never"), L("settings.auto_settle.after_days")),
             Show(() => daysMode.Value == 2, () => Column(Text(L("settings.auto_settle.days")).FontSize(12),
                 NumberBox(() => days.Value, value => { if (double.IsFinite(value)) days.Value = value; }, minimum: 1, maximum: 90))),
-            Text(L("settings.auto_settle.on_merge")).FontSize(14),
+            Text(L("settings.auto_settle.on_merge")).FontSize(14).Padding(0, Design.Compact ? 0 : 12, 0, 0),
             Choice(mergeMode, Default(OnOff((bool?)ReadSetting("auto_settle_on_merge") == true)), OnOff(true), OnOff(false)))
             .AlignItems(Align.Stretch).Gap(12);
         void Save()
@@ -95,6 +99,9 @@ public sealed partial class Workspace
             SettingsNested = () => Column(Body(), Button(L("settings.auto_settle.save"), () => { Save(); SettingsNested = null; })
                 .Height(32).AlignSelf(Align.Stretch)).AlignItems(Align.Stretch).Gap(12);
         }
-        else if (await Form(title, Body())) Save();
+        else await SettingsDialog(title, done => Column(Body().Padding(0, 11, 0, 8),
+            Row(Button(L("settings.cancel"), () => done(false)).FontSize(16).Background(Design.Secondary), AccentButton(L("settings.auto_settle.save"), () => { Save(); done(true); }).FontSize(16))
+                .Justify(Justify.End).Gap(8)).AlignItems(Align.Stretch).Gap(8),
+            titleContent: () => Text(title).FontSize(18).FontWeight(400).Color(Design.Ink));
     }
 }

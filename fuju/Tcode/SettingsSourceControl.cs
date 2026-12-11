@@ -12,23 +12,18 @@ public sealed partial class Workspace
         SettingsCard(Column(DataSettings(() =>
         {
             JsonNode? git = Settings?["source_control"];
+            string Kind(string host) => (string?)(git?["hosts"]?[host]?["kind"] ?? git?["status"]?[host]?["kind"]) ?? "github";
             return Fields(git?["hosts"]).Concat(Fields(git?["status"])).Select(kv => kv.Key).Append("github.com")
-                .Distinct().Order(StringComparer.OrdinalIgnoreCase).Select(host =>
+                .Distinct().OrderBy(host => Array.IndexOf(GitKinds, Kind(host))).ThenBy(host => host != GitPublicHost(Kind(host)))
+                .ThenBy(host => host, StringComparer.OrdinalIgnoreCase).Select(host =>
                 {
                     JsonNode? status = git?["status"]?[host];
                     JsonNode? configured = git?["hosts"]?[host];
-                    string kind = (string?)(configured?["kind"] ?? status?["kind"]) ?? "github";
+                    string kind = Kind(host);
                     string mark = kind is "azure" or "azure_devops" ? "azure-devops" : kind == "gitea" ? "forgejo" : kind;
                     var problem = status?["problem"];
                     string? source = (string?)(status?["source"]?["name"] ?? status?["source"]?["tool"]);
-                    string state = L((bool?)configured?["enabled"] == false ? "source_control.paused" :
-                        (string?)problem?["type"] switch
-                        {
-                            "rejected" => "source_control.rejected", "unverified" => "source_control.unverified",
-                            "not_signed_in" => "source_control.not_signed_in", "cli_failed" => "source_control.cli_failed",
-                            "credentials_unreadable" => "source_control.credentials_unreadable",
-                            _ => status?["source"] == null ? "source_control.not_connected" : "source_control.connected"
-                        }).Replace("%{tool}", (string?)problem?["tool"] ?? "").Replace("%{error}", (string?)problem?["error"] ?? "");
+                    string state = GitHostStatus(status, (bool?)configured?["enabled"] ?? true);
                     if (status?["login"] is {} login) state += " · @" + login;
                     if (source != null) state += " · " + source;
                     bool connect = (bool?)configured?["enabled"] != false && status?["source"] == null &&
@@ -55,6 +50,30 @@ public sealed partial class Workspace
         "github" => "GitHub", "forgejo" => "Forgejo", "gitea" => "Gitea", "gitlab" => "GitLab",
         "bitbucket" => "Bitbucket", "azure" => "Azure DevOps", _ => kind
     };
+    private static string GitPublicHost(string k) => k switch
+    {
+        "github" => "github.com", "forgejo" => "codeberg.org", "gitea" => "gitea.com",
+        "gitlab" => "gitlab.com", "bitbucket" => "bitbucket.org", "azure" => "dev.azure.com", _ => ""
+    };
+    private string GitSourceLabel(JsonNode source) => (string?)source["type"] switch
+    {
+        "cli" => L("source_control.order_cli").Replace("%{tool}", (string?)source["tool"] ?? ""),
+        "env" => L("source_control.source_env").Replace("%{name}", (string?)source["name"] ?? ""),
+        "saved_basic" => L("source_control.source_api_token").Replace("%{email}", (string?)source["email"] ?? ""),
+        _ => L("source_control.order_saved")
+    };
+    private string GitHostStatus(JsonNode? status, bool enabled)
+    {
+        var problem = status?["problem"];
+        return L(!enabled ? "source_control.paused" :
+            (string?)problem?["type"] switch
+            {
+                "rejected" => "source_control.rejected", "unverified" => "source_control.unverified",
+                "not_signed_in" => "source_control.not_signed_in", "cli_failed" => "source_control.cli_failed",
+                "credentials_unreadable" => "source_control.credentials_unreadable",
+                _ => status?["source"] == null ? "source_control.not_connected" : "source_control.connected"
+            }).Replace("%{tool}", (string?)problem?["tool"] ?? "").Replace("%{error}", (string?)problem?["error"] ?? "");
+    }
     private static string GitKindKey(string kind) => kind == "azure" ? "azure_devops" : kind;
     private static string GitKindIcon(string kind) => kind switch { "azure" => "azure-devops", "gitea" => "forgejo", _ => kind };
 
@@ -86,6 +105,12 @@ public sealed partial class Workspace
     private async Task SourceHost(string host, string kind)
     {
         Command("refresh_host_credentials");
+        if (!Design.Compact)
+        {
+            await ManageSourceHostDialog(host, kind);
+            return;
+        }
+
         Node Body(Action<bool> done) => DataSettings(() =>
         {
             JsonNode? status = Settings?["source_control"]?["status"]?[host];
@@ -129,25 +154,185 @@ public sealed partial class Workspace
             {
                 if (token.Text.Length > 0) await SaveSourceToken(host, token.Text, null);
             }).Enabled(() => token.Text.Length > 0);
-            if (Design.Compact)
-            {
-                rows.RemoveAt(0);
-                rows[0] = Row(Text(L("source_control.field_status")).FontSize(14).Color(Design.Muted), Text(state).FontSize(16))
-                    .Gap(24).Padding(0, 4).AlignItems(Align.Center);
-                var remove = configured == null ? null : rows[^1];
-                if (remove != null) rows.RemoveAt(rows.Count - 1);
-                rows.Add(verify.Height(44).AlignSelf(Align.Stretch));
-                if (remove != null) rows.Add(SettingsCard(remove.Height(52).AlignSelf(Align.Stretch).Foreground(Design.Negative)));
-            }
-            else rows.Add(Row(SubtleButton(L("settings.cancel"), () => done(false)), verify).Justify(Justify.End).Gap(8));
+            rows.RemoveAt(0);
+            rows[0] = Row(Text(L("source_control.field_status")).FontSize(14).Color(Design.Muted), Text(state).FontSize(16))
+                .Gap(24).Padding(0, 4).AlignItems(Align.Center);
+            var remove = configured == null ? null : rows[^1];
+            if (remove != null) rows.RemoveAt(rows.Count - 1);
+            rows.Add(verify.Height(44).AlignSelf(Align.Stretch));
+            if (remove != null) rows.Add(SettingsCard(remove.Height(52).AlignSelf(Align.Stretch).Foreground(Design.Negative)));
             return rows;
         }, 10);
-        if (Design.Compact)
+        SettingsNestedTitle = host;
+        SettingsNested = () => Body(_ => SettingsNested = null);
+    }
+
+    private async Task ManageSourceHostDialog(string host, string kind)
+    {
+        JsonNode? Status() => Settings?["source_control"]?["status"]?[host];
+        JsonNode? Config() => Settings?["source_control"]?["hosts"]?[host];
+        bool Added() => host != GitPublicHost(kind) && ((bool?)Status()?["added"] ?? Config() != null);
+        string pr = L("pull_requests.noun." + GitKindKey(kind));
+        var token = new Signal<string>("");
+        var email = new Signal<string>("");
+        var apiToken = new Signal<bool>(Status()?["source"]?["type"]?.ToString() != "saved_bearer");
+        var replacing = new Signal<bool>(false);
+        var verifying = new Signal<bool>(false);
+        var accepted = new Signal<JsonNode?>(null);
+        var hostWindow = WindowHost!.AppWindow;
+        string Label(string key) => L("source_control." + key).Replace("%{host}", host).Replace("%{pr}", pr);
+        Node Note(string text) => Text(text).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap();
+        Node Field(string label, string value) => Row(Text(Label(label)).Width(56).FontSize(12).Color(Design.Muted),
+            Text(value).FontSize(12).Wrap().Grow()).Gap(12).AlignItems(Align.Center);
+        Node Link(string key, Action click) => Row(Text(Label(key)).FontSize(16))
+            .Height(24).AlignItems(Align.Center).Foreground(Design.Negative).AccessibleName(Label(key)).Clickable(click).Focusable();
+        Node Header() => Row(Design.Icon(GitKindIcon(kind), 18),
+                Column(Text(host).FontSize(18).FontWeight(500),
+                    Note(GitKindName(kind) + (Added() ? " · " + Label("origin_added") : ""))).Gap(1))
+            .Gap(12).AlignItems(Align.Center).Padding(0, 5);
+        Fuju.Scope? editorScope = null;
+        IEnumerable<Node> Rows(Action<bool> done)
         {
-            SettingsNestedTitle = host;
-            SettingsNested = () => Body(_ => SettingsNested = null);
+            JsonNode? status = Status(), config = Config(), source = status?["source"];
+            string? sourceType = (string?)source?["type"];
+            bool enabled = (bool?)config?["enabled"] ?? true;
+            var state = Column(Field("field_status", GitHostStatus(status, enabled))).AlignItems(Align.Stretch).Gap(4);
+            if (source != null) state.Add(Field("field_source", GitSourceLabel(source)));
+            if ((string?)status?["login"] is { Length: > 0 } login) state.Add(Field("field_account", "@" + login));
+            var rows = new List<Node> { state };
+            var footer = Row().AlignItems(Align.Center).Gap(8);
+            if (accepted.Value is {} verification)
+            {
+                var account = verification["account"];
+                string accountText = account?["login"] is {} handle ? Label(account["name"] == null ? "connected_as" : "connected_as_named")
+                    .Replace("%{login}", "@" + handle).Replace("%{name}", (string?)account["name"] ?? "") : Label("connected");
+                rows.Add(Column(Row(Design.Icon("check", 14), Text(accountText).FontSize(14)).Gap(8).Foreground(Design.Positive),
+                    Note(Label("connected_body"))).Gap(6));
+                footer.Add(Spacer().Grow());
+                footer.Add(AccentButton(Label("done"), () => done(true)).Height(24));
+                rows.Add(footer);
+                return rows;
+            }
+
+            if (sourceType == "cli" && status?["accounts"] is JsonArray { Count: > 1 } accounts)
+            {
+                var options = Entries(accounts).Select(v => v.ToString()).Prepend("").ToArray();
+                rows.Add(SettingRow("source_control.active_account", ComboBox(() => (string?)config?["account"] ?? "",
+                    value => PatchSetting("source_control_host", new JsonObject { ["host"] = host, ["kind"] = kind,
+                        ["account"] = OptionalValue(value), ["enabled"] = enabled }), () => options,
+                    value => value, value => value.Length == 0 ? Label("active_account") : "@" + value)));
+            }
+            if (sourceType == "env") rows.Add(Note(Label("env_note").Replace("%{name}", (string?)source?["name"] ?? "")));
+            if ((bool?)status?["env_overrides_account"] == true) rows.Add(Note(Label("env_override")));
+            bool asks = replacing.Value || sourceType is not ("cli" or "env");
+            if (asks)
+            {
+                var credentials = Column(Note(Label("new_token"))).AlignItems(Align.Stretch).Gap(6);
+                if (kind == "bitbucket" && apiToken.Value)
+                    credentials.Add(CollaborationField(TextField(() => email.Value, value => email.Value = value), 1, 1)
+                        .Placeholder(Label("bitbucket_email")).AccessibleName(Label("bitbucket_email_label")));
+                credentials.Add(CollaborationField(PasswordBox(() => token.Value, value => token.Value = value), 1, 1)
+                    .Placeholder(Label("token_placeholder_new")).AccessibleName(Label("new_token")));
+                credentials.Add(Note(Label("token_kept")));
+                if (kind == "bitbucket")
+                {
+                    credentials.Add(CollaborationMenu(() => Label(apiToken.Value ? "bitbucket_api_token" : "bitbucket_access_token"),
+                        [RadioMenuFlyoutItem(Label("bitbucket_api_token"), () => apiToken.Value, () => apiToken.Value = true),
+                        RadioMenuFlyoutItem(Label("bitbucket_access_token"), () => !apiToken.Value, () => apiToken.Value = false)]));
+                    credentials.Add(Note(Label(apiToken.Value ? "bitbucket_api_desc" : "bitbucket_access_desc")));
+                }
+                else if (Entries(status?["token_scopes"]).Any())
+                {
+                    var chips = Wrap(Note(Label("scopes_needed"))).AlignItems(Align.Center).Gap(4);
+                    foreach (var scope in Entries(status?["token_scopes"]))
+                        chips.Add(Text(scope.ToString()).Font(Design.Mono).FontSize(12).Padding(7, 1)
+                            .Background(Design.Secondary).CornerRadius(6));
+                    credentials.Add(chips);
+                }
+                string urlField = kind == "bitbucket" && !apiToken.Value ? "access_token_url" : "token_url";
+                if (Uri.TryCreate((string?)status?[urlField], UriKind.Absolute, out var uri) && uri.Scheme == "https")
+                {
+                    string linkLabel = Label(kind == "bitbucket" ? (apiToken.Value ? "bitbucket_api_link" : "bitbucket_access_link") : "open_token_page");
+                    credentials.Add(Row(Design.Icon("external-link", 12), Text(linkLabel).FontSize(16).Wrap())
+                        .AlignItems(Align.Center).Gap(4).Padding(6, 0).Focusable()
+                        .AccessibleName(linkLabel).Clickable(() => _ = OpenExternal(uri.AbsoluteUri)));
+                }
+                rows.Add(credentials);
+            }
+            else rows.Add(Column(SubtleButton(Label("use_token_instead"), () => replacing.Value = true).AlignSelf(Align.Start),
+                Note(Label("saved_first"))).AlignItems(Align.Stretch).Gap(2));
+            if (sourceType == "cli") rows.Add(Note(Label("cli_logout_note").Replace("%{tool}", (string?)source?["tool"] ?? "")));
+
+            string description = Label("use_desc") + (Added() ? "" : " " + Label("not_removable"));
+            rows.Add(Row(Column(Text(Label("use_title")).FontSize(14), Note(description)).Gap(3).AlignItems(Align.Stretch).Grow(),
+                    SettingToggle("source_control.use_title", () => enabled, value => PatchSetting("source_control_host",
+                        new JsonObject { ["host"] = host, ["kind"] = kind, ["enabled"] = value })))
+                .Padding(12, 10).AlignItems(Align.Center).Gap(12).CornerRadius(10).Border(1, Design.Border));
+            if ((bool?)status?["token_set"] == true)
+            {
+                string fallback = string.Join(" → ", Entries(status?["order"]).Where(s => (string?)s["type"] is "cli" or "env")
+                    .Select(s => (string?)s["type"] == "env" ? (string?)s["name"] : GitSourceLabel(s)));
+                footer.Add(Link("disconnect", () => _ = ConfirmSetting(Label("disconnect_title"),
+                    fallback.Length == 0 ? Label("disconnect_desc") : Label("disconnect_desc_fallback").Replace("%{order}", fallback),
+                    "source_control.disconnect_confirm", () => Command("set_host_token", new() { ["host"] = host, ["token"] = null }))));
+            }
+            if (Added()) footer.Add(Link("remove_host", () => _ = ConfirmSetting(Label("remove_title"), Label("remove_desc"),
+                "source_control.remove", () => { PatchSetting("remove_source_control_host", new JsonObject { ["host"] = host }); done(true); })));
+            footer.Add(Spacer().Grow());
+            if (asks)
+            {
+                footer.Add(Button(L("settings.cancel"), () => done(false)).Height(24).FontSize(16));
+                bool CanVerify() => !verifying.Value && !string.IsNullOrWhiteSpace(token.Value) &&
+                    (kind != "bitbucket" || !apiToken.Value || !string.IsNullOrWhiteSpace(email.Value));
+                async Task Verify()
+                {
+                    if (!CanVerify()) return;
+                    string value = token.Value.Trim();
+                    string? address = kind == "bitbucket" && apiToken.Value ? email.Value.Trim() : null;
+                    verifying.Value = true;
+                    JsonNode? result = null;
+                    try { result = await SaveSourceToken(host, value, address).ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is IOException or OperationCanceledException)
+                    {
+                        if (ex is IOException) hostWindow.Post(() => Error = ex.Message);
+                    }
+                    hostWindow.Post(() =>
+                    {
+                        if (Unmounted.IsCancellationRequested) return;
+                        verifying.Value = false;
+                        if ((string?)result?["type"] == "accepted") accepted.Value = result;
+                    });
+                }
+                string verifyLabel = Label(verifying.Value ? "verifying" : "verify_save");
+                footer.Add(Row(Text(verifyLabel).FontSize(16).Color(Color.White)).AlignItems(Align.Center)
+                    .Padding(10, 0).Height(24).CornerRadius(10).Background(Design.Blue)
+                    .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(verifyLabel)
+                    .Clickable(() => { editorScope?.Run(() => { _ = Verify(); }); }).Focusable().Enabled(CanVerify).Opacity(() => CanVerify() ? 1 : .5f));
+            }
+            else footer.Add(AccentButton(Label("done"), () => done(true)).Height(24));
+            rows.Add(footer);
+            return rows;
         }
-        else await SettingsDialog(host, Body);
+        Node Body(Action<bool> done)
+        {
+            editorScope = Fuju.Scope.CurrentScope;
+            var platform = new Signal<(JsonNode? Status, JsonNode? Config)>((Status(), Config()));
+            Effect.Start(() =>
+            {
+                _ = SettingsRevision;
+                var previous = platform.Peek();
+                var status = Status();
+                var config = Config();
+                if (!JsonNode.DeepEquals(previous.Status, status) || !JsonNode.DeepEquals(previous.Config, config))
+                    platform.Value = (status, config);
+            });
+            return Dynamic(() =>
+            {
+                _ = platform.Value;
+                return Column(Rows(done).ToArray()).AlignItems(Align.Stretch).Gap(16);
+            }).Padding(0, 4, 0, 0);
+        }
+        await SettingsDialog(host, Body, titleContent: Header);
     }
 
     private async Task VerifySourceToken(string host, string kind)
@@ -169,14 +354,14 @@ public sealed partial class Workspace
         await SaveSourceToken(host, token.Text, OptionalValue(email.Text));
     }
 
-    private async Task SaveSourceToken(string host, string token, string? email)
+    private async Task<JsonNode?> SaveSourceToken(string host, string token, string? email)
     {
         var credentials = new JsonObject { ["host"] = host, ["token"] = token, ["email"] = email };
         var response = await SendCommand("verify_host_token", credentials.DeepClone().AsObject());
-        if ((string?)response?["type"] != "token_check") return;
+        if ((string?)response?["type"] != "token_check") return null;
         var result = response?["content"];
         string? outcome = (string?)result?["type"];
-        if (outcome == "accepted") return;
+        if (outcome == "accepted") return result;
         string message = L(outcome switch
         {
             "rejected" => "source_control.check_rejected",
@@ -189,5 +374,6 @@ public sealed partial class Workspace
           .Replace("%{error}", result?["error"]?.ToString() ?? "");
         if (outcome is "rejected" or "missing_scopes") Error = message;
         else await ConfirmSetting(host, message, "source_control.save_anyway", () => Command("set_host_token", credentials));
+        return result;
     }
 }

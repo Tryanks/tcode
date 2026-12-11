@@ -25,7 +25,7 @@ public sealed partial class Workspace
                 .Select(m => (string)m["id"]!).ToList();
             entries.Add(MenuFlyoutItem(L("sidebar.archive_all"), () => _ = ArchiveProjectThreads(ids), isEnabled: () => ids.Count > 0));
             if ((string?)Scope?["type"] == "full")
-                entries.Add(MenuFlyoutItem(L("sidebar.remove_project"), () => _ = RemoveProject(project)));
+                entries.Add(TcodeFluentDesign.DestructiveItem(L("sidebar.remove_project"), () => _ = RemoveProject(project)));
         }
         if (IsLocalHost)
             entries.Add(MenuFlyoutItem(L("sidebar.reveal_project"), () => RevealProject(root), isEnabled: () => Directory.Exists(root)));

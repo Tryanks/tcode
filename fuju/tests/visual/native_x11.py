@@ -199,7 +199,7 @@ def older_waiter(slots, ticket):
 
 
 @contextmanager
-def open_client(kind, executable, env, output, width, height, arguments=('--open-latest',)):
+def open_client(kind, executable, env, output, width, height, arguments=('--open-latest',), compositor=False):
     # A slow full-suite run rejoins at the back for every new route group. Serializing
     # admission by ticket prevents a short probe from losing every slot-release race.
     slots = Path(tempfile.gettempdir()) / f"tcode-visual-displays-{os.getuid()}"
@@ -226,20 +226,21 @@ def open_client(kind, executable, env, output, width, height, arguments=('--open
         finally:
             ticket.unlink(missing_ok=True)
     try:
-        with launch_client(kind, executable, env, output, width, height, arguments) as driver:
+        with launch_client(kind, executable, env, output, width, height, arguments, compositor) as driver:
             yield driver
     finally:
         lock.close()
 
 
 @contextmanager
-def launch_client(kind, executable, env, output, width, height, arguments=('--open-latest',)):
+def launch_client(kind, executable, env, output, width, height, arguments=('--open-latest',), compositor=False):
     read_fd, write_fd = os.pipe()
     with (output / "display.log").open("w") as log:
         server = subprocess.Popen(["Xvfb", "-displayfd", str(write_fd), "-screen", "0",
                                    f"{width + 64}x{height + 64}x24", "-dpi", "96", "-nolisten", "tcp"],
                                   stdout=log, stderr=log, pass_fds=(write_fd,))
     os.close(write_fd)
+    manager = None
     try:
         with os.fdopen(read_fd) as pipe:
             number = pipe.readline().strip()
@@ -249,6 +250,11 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
                "FUJU_DISPLAY_SERVER": "x11", "GDK_SCALE": "1", "QT_SCALE_FACTOR": "1"}
         env.pop("WAYLAND_DISPLAY", None)
         run(["xset", "s", "off"], env)
+        if compositor:
+            manager = subprocess.Popen(["xcompmgr", "-n"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(.3)
+            if manager.poll() is not None:
+                raise RuntimeError("The X11 compositor failed to start")
         data_path = Path(env["TCODE_DATA_DIR"])
         # Use the same public data-directory label even when comparing two concurrent instances.
         # Each process has its own temporary working directory containing an independent copy.
@@ -288,5 +294,8 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
                     os.killpg(app.pid, signal.SIGKILL)
                     app.wait()
     finally:
+        if manager is not None and manager.poll() is None:
+            manager.terminate()
+            manager.wait(timeout=5)
         server.terminate()
         server.wait(timeout=10)

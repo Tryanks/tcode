@@ -1,4 +1,5 @@
 using Fuju;
+using Fuju.Theming;
 
 namespace Tcode;
 
@@ -7,6 +8,7 @@ public sealed class MainApp : App
 {
     protected override Window MainWindow()
     {
+        AppTheme.Design = new TcodeFluentDesign();
         DesignWindow.SetFallbackColors();
         var machines = new Machines();
         var size = DevicePreferences.WindowSize;
