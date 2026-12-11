@@ -208,6 +208,21 @@ public sealed class SidebarIntegrationTests
                 app.Click(app.FindByLabel("Machines"));
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Notebook lab"), TimeSpan.FromSeconds(15));
                 Assert.IsNotNull(app.FindByText("Notebook desk"));
+                if (Design.CompactFor(app.Host.AppWindow))
+                {
+                    void OpenRemoval()
+                    {
+                        app.Click(app.FindByLabel("Actions for Notebook desk"));
+                        app.Click(app.FindByText("Remove"));
+                        app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content.StartsWith("This device forgets")), TimeSpan.FromSeconds(8));
+                    }
+                    OpenRemoval();
+                    app.Click(app.FindByLabel("Cancel"));
+                    Assert.IsNotNull(app.FindByText("Notebook desk"));
+                    OpenRemoval();
+                    app.Click(app.FindByLabel("Remove"));
+                    app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "No machines added yet."), TimeSpan.FromSeconds(15));
+                }
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }
