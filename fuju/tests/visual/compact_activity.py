@@ -69,7 +69,7 @@ def capture_activity(driver):
             time.sleep(.25)
         try:
             driver.find_text('Pull requests', timeout=8)
-            driver.capture('compact-activity-pull-requests', 'Linked by you')
+            driver.capture('compact-activity-pull-requests', 'Link pull request')
         finally:
             driver.key('Escape')
 
