@@ -9,6 +9,20 @@ namespace Tcode;
 
 internal sealed class ImageViewerStage : Layout, IAnimator
 {
+#if TCODE_DESKTOP && !TCODE_WINDOWS && !TCODE_MACOS
+    protected override void PaintChildren(Fuju.Graphics.PaintContext context)
+    {
+        if (!context.Supports(LinuxTextRenderer.PictureSampler))
+        {
+            base.PaintChildren(context);
+            return;
+        }
+        context.PushLayer(new Rect(0, 0, viewport.Width, viewport.Height), default, LinuxTextRenderer.PicturePass);
+        try { base.PaintChildren(context); }
+        finally { context.PopLayer(); }
+    }
+#endif
+
     internal const float Step = 1.25f;
     private readonly Action dismiss;
     private readonly AppWindow window;

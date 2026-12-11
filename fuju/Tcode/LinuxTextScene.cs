@@ -20,6 +20,51 @@ internal sealed partial class LinuxTextRenderer
     private Scene? capture;
     private bool previousConverted;
 
+    // The viewer samples the original texels at any zoom. Its layer identifies those
+    // sprites even when Fuju retains a frame or another node uploaded the bitmap first.
+    internal static readonly EffectShader PictureSampler = new(EffectShader.CurrentContract,
+        "fn fuju_effect(input: EffectInput) -> vec4<f32> { return fuju_input0(input.position); }"u8, [], []);
+    internal static readonly EffectPass PicturePass = EffectPass.Shader(PictureSampler, 0, 0, input0: EffectSource.Content);
+
+    private sealed class PictureTexture(PixelSize size)
+    {
+        internal readonly PixelSize Size = size;
+        internal TextureId OriginalLevel;
+    }
+
+    private readonly Dictionary<TextureId, PictureTexture> mipmappedPictures = [];
+
+    private TextureId OriginalLevelOf(TextureId texture)
+    {
+        if (!mipmappedPictures.TryGetValue(texture, out var image)) return texture;
+        if (image.OriginalLevel.Value != 0) return image.OriginalLevel;
+
+        var size = image.Size;
+        var bounds = new Rect(0, 0, size.Width, size.Height);
+        var read = new Scene();
+        read.Add(new PolySprite { Texture = texture, Source = bounds, Bounds = bounds, Tint = Color.White, Nearest = 1 });
+        read.Finish();
+        int bytes = checked(size.Width * size.Height * 4);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(bytes);
+        try
+        {
+            var pixels = buffer.AsSpan(0, bytes);
+            inner.RenderToPixels(read, size, Color.Transparent, pixels);
+            var original = inner.CreateTexture(size, TextureFormat.Rgba8Premultiplied, false);
+            try { inner.UpdateTexture(original, 0, 0, size.Width, size.Height, pixels); }
+            catch { inner.DestroyTexture(original); throw; }
+            return image.OriginalLevel = original;
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    private static bool PictureLayer(Scene source, uint number)
+    {
+        if (number == 0) return false;
+        var definition = source.LayerEffects[(int)number - 1];
+        return definition.PassCount == 1 && source.EffectPasses[definition.PassStart].Shader == PictureSampler;
+    }
+
     internal static readonly EffectShader Lcd = new(EffectShader.CurrentContract, """
         // Contrast/gamma model from Microsoft Terminal's DirectWrite renderer.
         // Copyright (c) Microsoft Corporation. Licensed under the MIT license.
@@ -43,6 +88,7 @@ internal sealed partial class LinuxTextRenderer
     public TextureId CreateTexture(PixelSize size, TextureFormat format, bool mipmapped)
     {
         var id = inner.CreateTexture(size, format, mipmapped);
+        if (mipmapped && format == TextureFormat.Rgba8Premultiplied) mipmappedPictures.Add(id, new(size));
         if (format == TextureFormat.Alpha8) pages.Add(id, new MaskPage(size));
         return id;
     }
@@ -50,6 +96,8 @@ internal sealed partial class LinuxTextRenderer
     public void UpdateTexture(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> pixels)
     {
         inner.UpdateTexture(texture, x, y, width, height, pixels);
+        if (mipmappedPictures.TryGetValue(texture, out var picture) && picture.OriginalLevel.Value != 0)
+            inner.UpdateTexture(picture.OriginalLevel, x, y, width, height, pixels);
         if (!pages.TryGetValue(texture, out var page)) return;
         var rect = new Rect(x, y, width, height);
         // Fuju can reuse an evicted slot for a different size or a grayscale fallback.
@@ -63,6 +111,8 @@ internal sealed partial class LinuxTextRenderer
 
     public void DestroyTexture(TextureId texture)
     {
+        if (mipmappedPictures.Remove(texture, out var picture) && picture.OriginalLevel.Value != 0)
+            inner.DestroyTexture(picture.OriginalLevel);
         if (pages.Remove(texture, out var page) && page.Rgb.Value != 0) inner.DestroyTexture(page.Rgb);
         inner.DestroyTexture(texture);
     }
@@ -77,11 +127,6 @@ internal sealed partial class LinuxTextRenderer
 
     public void RenderToPixels(Scene scene, PixelSize size, Color clear, Span<byte> rgba)
     {
-        if (clear.A != 1)
-        {
-            inner.RenderToPixels(scene, size, clear, rgba);
-            return;
-        }
         // Readback (including previews) must not replace the presented frame retained for damage tracking.
         Scene previous = output;
         bool converted = previousConverted;
@@ -94,18 +139,21 @@ internal sealed partial class LinuxTextRenderer
     {
         previousConverted = false;
         // RGB masks require a known opaque backdrop, with no unrepresented path clipping.
-        if (clear.A != 1 || source.MonoSprites.IsEmpty || !source.LayerMasks.IsEmpty || !inner.SupportsEffect(Lcd))
-            return source;
+        bool lcd = clear.A == 1 && !source.MonoSprites.IsEmpty && inner.SupportsEffect(Lcd);
+        bool picture = false;
+        foreach (var pass in source.EffectPasses)
+            if (pass.Shader == PictureSampler) { picture = true; break; }
+        if ((!lcd && !picture) || !source.LayerMasks.IsEmpty) return source;
         output.Clear();
         foreach (var clip in source.Clips[1..]) output.AddClip(clip);
         foreach (var effect in source.LayerEffects) CopyEffect(source, effect);
-        CopyLayer(source, 0);
+        CopyLayer(source, 0, lcd, false);
         output.Finish();
         previousConverted = true;
         return output;
     }
 
-    private void CopyLayer(Scene source, int index)
+    private void CopyLayer(Scene source, int index, bool lcd, bool picture)
     {
         var layer = source.Layers[index];
         foreach (var batch in source.Batches.Slice(layer.BatchStart, layer.BatchCount))
@@ -117,7 +165,7 @@ internal sealed partial class LinuxTextRenderer
                     break;
                 case PrimitiveKind.MonoSprite:
                     var glyphs = source.MonoSprites.Slice(batch.Start, batch.Count);
-                    if (index == 0 && pages.TryGetValue(batch.Texture, out var page) && page.Rgb.Value != 0)
+                    if (lcd && index == 0 && pages.TryGetValue(batch.Texture, out var page) && page.Rgb.Value != 0)
                         AddGlyphs(glyphs, page);
                     else foreach (var glyph in glyphs) output.Add(glyph);
                     break;
@@ -128,7 +176,12 @@ internal sealed partial class LinuxTextRenderer
                     foreach (var line in source.Underlines.Slice(batch.Start, batch.Count)) output.Add(line);
                     break;
                 case PrimitiveKind.PolySprite:
-                    foreach (var sprite in source.PolySprites.Slice(batch.Start, batch.Count)) output.Add(sprite);
+                    foreach (var sprite in source.PolySprites.Slice(batch.Start, batch.Count))
+                    {
+                        var drawn = sprite;
+                        if (picture) drawn.Texture = OriginalLevelOf(sprite.Texture);
+                        output.Add(drawn);
+                    }
                     break;
                 case PrimitiveKind.Path:
                     foreach (var path in source.PathFills.Slice(batch.Start, batch.Count)) CopyPath(source, path);
@@ -136,10 +189,16 @@ internal sealed partial class LinuxTextRenderer
                 case PrimitiveKind.Layer:
                     foreach (var composite in source.LayerComposites.Slice(batch.Start, batch.Count))
                     {
+                        bool samplesOriginal = PictureLayer(source, composite.Effect);
+                        if (samplesOriginal)
+                        {
+                            CopyLayer(source, (int)composite.Source, lcd, true);
+                            continue;
+                        }
                         output.PushLayer(new LayerOptions { Clip = composite.Clip, Effect = composite.Effect,
                             Opacity = composite.Opacity, HasShape = (composite.Flags & LayerComposite.ShapeFlag) != 0,
                             Shape = new ClipRect { Bounds = composite.Bounds, CornerRadii = composite.CornerRadii } });
-                        CopyLayer(source, (int)composite.Source);
+                        CopyLayer(source, (int)composite.Source, lcd, picture || samplesOriginal);
                         output.PopLayer();
                     }
                     break;
