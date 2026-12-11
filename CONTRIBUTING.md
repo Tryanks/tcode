@@ -193,7 +193,7 @@ The GPUI controls remain available in the comparison target.
 
 - **macOS** needs the Xcode command-line tools. For iOS, install the .NET iOS workload and the version of Xcode required by the release workflow.
 - **Windows** needs the MSVC C++ build tools. Windows ARM64 also uses Git Bash and the ARM64 MSVC toolchain to build Fuju's native library at the revision in its published SDK.
-- **Linux** needs clang, lld, cmake, pkg-config, OpenSSL, zstd, zlib, Fontconfig, an X11 or Wayland client environment and a working Vulkan or OpenGL ES driver. The native preview uses GTK 3 and WebKitGTK 4.1.
+- **Linux** needs clang, lld, cmake, pkg-config, OpenSSL, zstd, zlib, Fontconfig, an X11 or Wayland client environment and a working Vulkan or OpenGL ES driver. Install the GTK 3, Wayland and xkbcommon development headers to build the Linux preview companion. The embedded browser uses WebKitGTK 4.1 at runtime.
 - **Android** needs the .NET Android workload, Android SDK/NDK, and the Rust target for the selected device ABI.
 - **Browser** needs the .NET `wasm-tools` workload and the Rust `wasm32-unknown-unknown` target for the local Markdown renderer. Run `crates/web/build.sh` before `cargo run --locked -p tcode-headless --features web -- serve` to serve the browser GUI with Tcode's normal authentication.
 

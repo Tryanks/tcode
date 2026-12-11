@@ -41,6 +41,7 @@ package() {
   cd "${srcdir}/tcode-${pkgver}-linux-${_archdir}"
   install -Dm755 bin/tcode "${pkgdir}/usr/bin/tcode"
   install -Dm755 bin/tcode-fuju-host "${pkgdir}/usr/bin/tcode-fuju-host"
+  install -Dm644 bin/libtcode_wayland_preview.so "${pkgdir}/usr/lib/libtcode_wayland_preview.so"
   install -d "${pkgdir}/usr/share/licenses/${pkgname}"
   cp -r share/licenses/tcode/. "${pkgdir}/usr/share/licenses/${pkgname}/"
   install -Dm644 share/applications/com.tryanks.tcode.desktop \

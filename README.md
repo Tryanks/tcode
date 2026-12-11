@@ -200,9 +200,10 @@ sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
 
 For an unsigned macOS build, remove quarantine after installing the app with
 `xattr -dr com.apple.quarantine /Applications/Tcode.app`. The embedded preview
-browser is available on macOS, Windows, Android, iOS and Linux with X11.
-Keep the Preview tab open while using its MCP tools. On native Wayland the
-preview URL opens in the system browser. Paired-machine previews require a
+browser is available on macOS, Windows, Android, iOS and Linux. On Linux,
+WebKitGTK embeds the page on X11 and on native Wayland with libwayland-client
+1.23 or later. Older Wayland installations can open the URL in the system
+browser. Keep the Preview tab open while using its MCP tools. Paired-machine previews require a
 browser engine with per-view storage isolation and proxy support. On Apple
 devices this requires macOS 14 or iOS 17 or later. The browser client opens
 reachable dev servers in a new tab.

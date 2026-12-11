@@ -48,6 +48,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld cmake pkg-config libssl-dev libzstd-dev zlib1g-dev
+      - name: Install Linux embedded preview build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libgtk-3-dev libwayland-dev libxkbcommon-dev
       - name: Install Metal compiler
         if: runner.os == 'macOS'
         run: xcodebuild -downloadComponent MetalToolchain
@@ -68,6 +71,7 @@ jobs:
               tar -xf "$pkg"/*.tar.gz -C "$RUNNER_TEMP/tcode-install"
               bin="$RUNNER_TEMP/tcode-install/bin"
               test -x "$bin/Tcode"
+              test -s "$bin/libtcode_wayland_preview.so"
               test -s "$RUNNER_TEMP/tcode-install/share/licenses/tcode/Fuju/THIRD-PARTY-NOTICES"
               "$bin/tcode-fuju-host" --help
               ;;

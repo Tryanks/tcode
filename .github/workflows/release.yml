@@ -117,7 +117,7 @@ jobs:
         run: |
           apt_get=(sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3)
           "${apt_get[@]}" update
-          "${apt_get[@]}" install -y --no-install-recommends build-essential clang lld cmake pkg-config libssl-dev libzstd-dev zlib1g-dev
+          "${apt_get[@]}" install -y --no-install-recommends build-essential clang lld cmake pkg-config libssl-dev libzstd-dev zlib1g-dev libgtk-3-dev libwayland-dev libxkbcommon-dev
 
       - name: Install Metal compiler
         if: runner.os == 'macOS'
@@ -314,6 +314,7 @@ jobs:
             "$stage/share/icons/hicolor/1024x1024/apps"
           install -m 755 "$RUNNER_TEMP/desktop/Tcode" "$stage/bin/tcode"
           install -m 755 "$RUNNER_TEMP/desktop/tcode-fuju-host" "$stage/bin/tcode-fuju-host"
+          install -m 644 "$RUNNER_TEMP/desktop/libtcode_wayland_preview.so" "$stage/bin/libtcode_wayland_preview.so"
           cp assets/icons/app/tcode.png \
             "$stage/share/icons/hicolor/1024x1024/apps/com.tryanks.tcode.png"
           mkdir -p "$stage/share/licenses"
@@ -363,7 +364,7 @@ jobs:
             `xattr -dr com.apple.quarantine /Applications/Tcode.app`
 
           - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows.
-          - **Linux** uses Fontconfig and Wayland or X11, with Vulkan or OpenGL ES for rendering. To embed the preview on X11, install WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian or Ubuntu, `webkit2gtk-4.1` on Arch). On native Wayland, use the preview panel to open the system browser.
+          - **Linux** uses Fontconfig and Wayland or X11, with Vulkan or OpenGL ES for rendering. To embed the preview, install WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian or Ubuntu, `webkit2gtk-4.1` on Arch). Native Wayland embedding requires libwayland-client 1.23 or later. Older Wayland installations can open the URL in the system browser.
           - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
           - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
 

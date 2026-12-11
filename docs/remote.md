@@ -1092,8 +1092,9 @@ and port in connection logs.
 The browser's storage is isolated as well as its network. The available
 facilities depend on the viewing device.
 
-- Linux X11 uses a fresh ephemeral WebKitGTK 4.1 context and a custom HTTP
-  proxy with an empty bypass list.
+- Linux uses a fresh ephemeral WebKitGTK 4.1 context and a custom HTTP proxy
+  with an empty bypass list. The embedded view runs on X11 and on native
+  Wayland with libwayland-client 1.23 or later.
 - Windows uses an InPrivate WebView2 controller with a fresh temporary
   user-data directory per remote preview. Its proxy configuration disables implicit loopback bypass.
 - macOS 14 and iOS 17 or later use a nonpersistent WKWebsiteDataStore with a
@@ -1106,8 +1107,8 @@ facilities depend on the viewing device.
   another preview with a different route.
 
 When the engine cannot isolate the slot, the app shows its availability in the
-Preview panel. Native Wayland offers the system browser. The browser client
-can open URLs reachable from that browser.
+Preview panel. Older Wayland installations can open the URL in the system
+browser. The browser client can open URLs reachable from that browser.
 
 **Open in system browser** uses the viewing device's browser and storage.
 For a paired machine's loopback URL it uses a local forwarded port owned by
