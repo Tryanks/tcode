@@ -4,6 +4,16 @@ import time
 
 
 def capture_settings(driver):
+    if getattr(driver, "targets", None) == {"settings-harness-permissions"}:
+        from harness_routes import capture_harness_permissions
+        driver.click_text("Harnesses", x_max=255)
+        capture_harness_permissions(driver, compact=False)
+        return
+    if getattr(driver, "scene", None) == "settings-acp-installed":
+        from harness_routes import capture_installed_acp
+        driver.click_text("Harnesses", x_max=255)
+        capture_installed_acp(driver, compact=False)
+        return
     driver.attempt("settings-general", lambda: driver.capture("settings-general", expected="Appearance", x_min=255))
 
     def navigate(label):

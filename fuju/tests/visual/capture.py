@@ -71,7 +71,7 @@ def prepare(args):
         elif args.scene in {"settings-web-device", "settings-web-group", "settings-hosted-space"}:
             from settings_fixture import write_browser_devices
             write_browser_devices(root / "profile", args.scene == "settings-web-group", args.scene == "settings-hosted-space")
-        elif args.scene in {"settings-conditional", "settings-guide"}:
+        elif args.scene in {"settings-conditional", "settings-guide", "settings-acp-installed"}:
             from settings_fixture import write_settings_fixture
             write_settings_fixture(root / "profile", args.scene, args.provider_cli)
         elif args.scene == "context-edit":

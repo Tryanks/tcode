@@ -104,6 +104,8 @@ Use `--terminal-only` to open and close the terminal through the header menu. Th
 
 Pass `--desktop-workspace` to visit the workspace and tools through mouse input in a 1200 × 844 desktop browser. Use `--settings-width 1200` for desktop settings or `--settings-width 390` for the touch browser. An optional `--settings-routes` argument accepts comma-separated route names. The narrow browser keeps the original settings sidebar. For clipped labels, the driver verifies the same active page at 1200 pixels, restores the 390-pixel viewport and saves its settled frame.
 
+Use `--scene settings-acp-installed` with `capture.py prepare` to create a disabled, local ACP agent called Notebook helper. On desktop, render with `--routes settings --only settings-harness-acp-installed,settings-harness-acp-remove`. For compact Linux, use the same seed with `compact.py --groups harness-acp`. Both drivers open the installed Harness, then open and cancel its removal confirmation. The Codex permission menu uses `settings-conditional` with `--routes settings --only settings-harness-permissions` on desktop or `--groups harness-permissions` on compact.
+
 The `settings-guide` and `settings-conditional` seed scenes enable the model guide, collaboration editor, installed harness account and managed Git host. The `settings-web-device` and `settings-web-group` scenes add a disconnected “Spare tablet” to a disposable profile for the two removal dialogs. The driver checks the exact fixture, cancels and reopens the named action, then confirms it against the temporary host copy. Traverse and per-machine hosting require the original native hosting feature. Browser Preview settings require a preview backend, which the original Web build excludes.
 
 ## Pull request overviews

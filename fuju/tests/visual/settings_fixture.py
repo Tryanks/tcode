@@ -7,7 +7,11 @@ from pathlib import Path
 def write_settings_fixture(profile: Path, scene: str, provider_cli: Path | None):
     path = profile / "settings.json"
     settings = json.loads(path.read_text())
-    if scene == "settings-conditional":
+    if scene == "settings-acp-installed":
+        settings["acp_agents"] = {"fixture-local": {
+            "id": "fixture-local", "name": "Notebook helper", "version": "1.0",
+            "launch": {"kind": "custom", "command": "fixture-command"}, "enabled": False}}
+    elif scene == "settings-conditional":
         if provider_cli is None or not provider_cli.is_file():
             raise ValueError("settings-conditional needs --provider-cli pointing to an installed Codex executable")
         settings["source_control"] = {"hosts": {"forgejo.example.invalid": {

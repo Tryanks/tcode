@@ -53,6 +53,12 @@ def open_panels(driver):
 
 
 def capture_group(driver, group):
+    if group in {"harness-acp", "harness-permissions"}:
+        from harness_routes import capture_harness_permissions, capture_installed_acp, open_compact_harnesses
+        open_compact_harnesses(driver)
+        capture = capture_installed_acp if group == "harness-acp" else capture_harness_permissions
+        capture(driver, compact=True)
+        return
     if group in ('settings-details', 'settings-sections', 'plugins'):
         from settings_routes import capture_compact_details
         capture_compact_details(driver, sections=group == "settings-sections", plugins=group == "plugins")
