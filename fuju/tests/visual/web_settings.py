@@ -323,24 +323,61 @@ def fixture_spare(profile, scene):
 
 def open_spare_removal(driver):
     driver.wheel(driver.width - 32, 640, 1200)
-    _, y = driver.find('Spare tablet', driver.body)
-    row = (255, max(53, int(y)-13), driver.width, min(842, int(y)+20))
-    driver.press('Remove', row)
+    try:
+        _, y = driver.find('Spare tablet', driver.body)
+        row = (255, max(53, int(y)-13), driver.width, min(842, int(y)+20))
+        driver.press('Remove', row)
+    except LookupError:
+        if driver.width != 390:
+            raise
+        # In the 86px card the name runs down one character at a time. The fixture's
+        # only offline device is the spare. Click the visible edge of that row's
+        # danger button, then independently read its full modal title before submission.
+        x, y = driver.find('Offline', driver.body)
+        image = Image.open(io.BytesIO(driver.page.screenshot())).convert('RGB')
+        red = []
+        for px in range(int(x) + 16, driver.width - 12):
+            r, g, b = image.getpixel((px, int(y) + 3))
+            if r-g > 14 and r-b > 8:
+                red.append(px)
+        if len(red) < 4:
+            raise LookupError('The offline device has no visible Remove control at this width.')
+        driver.tap((red[0]+red[-1])/2, y)
+        driver.page.wait_for_timeout(650)
+
+
+def spare_title(driver):
+    def named_title(width):
+        region = (max(0, width//2-224), 76, min(width, width//2+224), 168)
+        text = ' '.join(w['text'] for line in visible_words(driver.page, region) for w in line)
+        return 'removesparetablet' in normalize(text)
+    if named_title(driver.width):
+        return
+    if driver.width == 390:
+        driver.page.set_viewport_size({'width':1200,'height':844})
+        try:
+            settled_frame(driver.page)
+            if named_title(1200):
+                return
+        finally:
+            driver.page.set_viewport_size({'width':390,'height':844})
+            settled_frame(driver.page)
+    raise RuntimeError('The title of this alert does not name the disposable Spare tablet.')
 
 
 def verify_spare_removal(driver, name, profile, device_id):
     area = (0, 50, driver.width, 844)
-    driver.find('Spare tablet', area)
-    # Cancel and verify that the offline record survives, then reopen exactly its own
-    # action. Submitting the confirmed removal exercises the real hosting command.
+    spare_title(driver)
     driver.page.keyboard.press('Escape')
     driver.page.wait_for_timeout(500)
-    driver.find('Spare tablet', driver.body)
+    grouped = name == 'settings-group-device-revoke'
+    scene = 'settings-web-group' if grouped else 'settings-web-device'
+    if fixture_spare(profile, scene) != device_id:
+        raise RuntimeError('Cancellation changed the identity of the disposable device.')
     open_spare_removal(driver)
-    driver.find('Spare tablet', area)
+    spare_title(driver)
     cancel_x, y = driver.find('Cancel', area)
     buttons = (0, max(50, int(y)-12), driver.width, min(844, int(y)+14))
-    grouped = name == 'settings-group-device-revoke'
     try:
         driver.press('Remove everywhere' if grouped else 'Remove', buttons, 1)
     except LookupError:
