@@ -358,7 +358,7 @@ public sealed partial class Machines : Component
         content.Add(toolbar);
         content.Add(Show(() => !compact && members.Any(id => WorkspaceFor(id).WaitingForGroupIndex), SidebarChrome.Loading,
             () => Column(Threads().Grow()).Padding(compact ? 0 : 8, 0).AlignItems(Align.Stretch).Grow()).Grow());
-        if (compact) return content.Background(Design.Paper).Grow();
+        if (compact) return content.Background(DesignWindow.CompactPageSurface).Grow();
         content.Add(SidebarChrome.Footer(locale.Get("settings.title"), Settings));
         return content.Width(Design.SidebarWidth);
     }

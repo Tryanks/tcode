@@ -268,7 +268,7 @@ public sealed partial class Workspace
             Column(List(SidebarEntries, entry => entry.Key, entry => SidebarItem(entry)).Grow())
                 .Padding(Design.Compact ? 0 : 8, 0, Design.Compact ? 0 : 8, 0).Grow(),
             Show(() => !Design.Compact, () => SidebarChrome.Footer(L("settings.title"), () => Page = "settings"))).Grow().AlignItems(Align.Stretch));
-        if (Design.Compact) content.Background(Design.Paper);
+        if (Design.Compact) content.Background(DesignWindow.CompactPageSurface);
         return content;
     }
 
