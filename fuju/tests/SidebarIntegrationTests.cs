@@ -101,7 +101,18 @@ public sealed class SidebarIntegrationTests
                 app.RunUntil(() => workspace.Page == "chat", TimeSpan.FromSeconds(30));
                 workspace.Page = "threads";
                 app.RunUntil(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "thread-hold"), TimeSpan.FromSeconds(30));
-                var bounds = app.Find(n => n.TestIdentifier == "thread-hold").BoundsInWindow;
+                Node Thread() => app.FindByTestId("thread-hold");
+                bool MenuOpen() => app.FindAll<Node>().Any(n => n.TestIdentifier == "thread-actions");
+                if (DesignWindow.MobileLayout)
+                {
+                    Thread().Focus();
+                    app.Press(NamedKey.F10, KeyModifiers.Shift);
+                    app.RunUntil(MenuOpen);
+                    app.Press(Key.ArrowDown);
+                    app.Press(Key.Escape);
+                    app.RunUntil(() => !MenuOpen());
+                }
+                var bounds = Thread().BoundsInWindow;
                 var point = new Point(bounds.X + 20, bounds.Y + bounds.Height / 2);
                 var press = new PointerEvent(PointerEventKind.Down, point, PointerButton.Primary)
                     { PointerType = PointerType.Touch, PointerId = 1 };
@@ -113,9 +124,20 @@ public sealed class SidebarIntegrationTests
                 Assert.AreEqual("threads", workspace.Page);
                 if (DesignWindow.MobileLayout)
                 {
+                    workspace.Revision++;
+                    workspace.IndexRevision++;
+                    app.RunUntilIdle();
+                    Assert.IsTrue(MenuOpen());
                     Assert.IsNotNull(app.FindByText("Rename thread"));
                     app.Click(app.FindByText("Arrange threads…"));
                     app.RunUntil(() => workspace.Page == "arrange");
+                    Node Handle() => app.FindByTestId("arrange-handle-hold");
+                    bool Count(string text) => app.FindAll<TextNode>().Any(n => n.Content == text);
+                    Assert.AreEqual(DragEffects.Move, app.DragAndDrop(Handle(),
+                        app.FindByText("No pinned threads. Drag one here to pin it.")));
+                    app.RunUntil(() => Count("Pinned (1)") && Count("Active (0)"), TimeSpan.FromSeconds(10));
+                    Assert.AreEqual(DragEffects.Move, app.DragAndDrop(Handle(), app.FindByText("Active (0)")));
+                    app.RunUntil(() => Count("Pinned (0)") && Count("Active (1)"), TimeSpan.FromSeconds(10));
                     app.Click("arrange-done");
                     app.RunUntil(() => workspace.Page == "threads");
                 }
@@ -199,7 +221,13 @@ public sealed class SidebarIntegrationTests
             try
             {
                 bool Shown() => app.FindAll<Node>().Any(n => n.TestIdentifier == "thread-done");
+                app.RunUntil(() => app.FindAllAccessible(Fuju.Accessibility.SemanticRole.Button)
+                    .Any(button => button.Name == "Settled 1"), TimeSpan.FromSeconds(30));
                 Assert.IsFalse(Shown());
+                app.Click(app.FindByLabel("Settled 1"));
+                app.RunUntil(Shown, TimeSpan.FromSeconds(30));
+                app.Click(app.FindByLabel("Settled 1"));
+                app.RunUntil(() => !Shown(), TimeSpan.FromSeconds(8));
                 app.Host.AppWindow.Post(() => workspace.RequestThread("done", null));
                 app.RunUntil(Shown, TimeSpan.FromSeconds(30));
                 app.Click(app.FindByLabel("Settled 1"));

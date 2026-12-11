@@ -19,23 +19,26 @@ public sealed partial class Workspace
 
     private void OpenArrangeThreads(string id)
     {
-        if (ViewOnly || ThreadMeta(id) is not { } row) return;
-        arrangeOrigin = Page;
-        arrangeProject = GroupedSidebar ? (string?)row["project_id"] : null;
-        ArrangeSettledOpen = false;
-        Page = "arrange";
-        _ = FetchSidebarSettled(arrangeProject);
+        // The flyout closes after its action returns. Keep its owner mounted until that completes.
+        window.Post(() =>
+        {
+            if (Unmounted.IsCancellationRequested || ViewOnly || ThreadMeta(id) is not { } row) return;
+            arrangeOrigin = Page;
+            arrangeProject = GroupedSidebar ? (string?)row["project_id"] : null;
+            ArrangeSettledOpen = false;
+            Page = "arrange";
+        });
     }
 
     private Node ArrangeThreadsView()
     {
-        var done = Row(Text(L("sidebar.arrange_done")).FontSize(14)).AlignItems(Align.Center).Padding(12, 0).Height(44)
+        var done = Row(Text(L("sidebar.arrange_done")).FontSize(16).LineHeight(24)).AlignItems(Align.Center).Padding(16, 0).Height(44)
             .Role(SemanticRole.Button).Clickable(() => Page = arrangeOrigin).TestId("arrange-done");
         var header = CompactNavigationBar(() => "", () => "", () => { }, () => false, () => done);
-        var title = Text(L("sidebar.arrange_title")).FontSize(24).FontWeight(600).Padding(16, 8, 16, 0);
-        var hint = Text(L("sidebar.arrange_hint")).FontSize(14).Foreground(Design.Muted).Wrap().Padding(16, 8);
+        var title = Text(L("sidebar.arrange_title")).FontSize(20).LineHeight(28).FontWeight(600).Padding(16, 8, 16, 0);
+        var hint = Text(L("sidebar.arrange_hint")).FontSize(14).LineHeight(20).Foreground(Design.Muted).Wrap().Padding(16, 8);
         return Column(header, title, hint, ScrollView(Dynamic(ArrangeRows)).Grow()).AlignItems(Align.Stretch)
-            .Background(DesignWindow.PageSurface).Grow().TestId("arrange-threads");
+            .Background(DesignWindow.CompactPageSurface).Grow().TestId("arrange-threads");
     }
 
     private Node ArrangeRows()
@@ -53,14 +56,14 @@ public sealed partial class Workspace
         void Group(List<JsonNode> items, ArrangeSection section, string countKey)
         {
             string count = L("sidebar." + countKey).Replace("%{count}", items.Count.ToString());
-            Node caption = Text(count).FontSize(12).Foreground(Design.Muted).Padding(16, 12, 16, 4);
+            Node caption = Text(count).FontSize(12).LineHeight(16).FontWeight(500).Foreground(Design.Muted).Padding(16, 12, 16, 4);
             if (section == ArrangeSection.Settled)
                 caption = Row(Design.Icon(ArrangeSettledOpen ? "chevron-down" : "chevron-right", 12), Text(count))
                     .FontSize(12).Foreground(Design.Muted).Padding(16, 0).Gap(8).Height(44)
                     .AlignItems(Align.Center).Role(SemanticRole.Button).Clickable(() => ArrangeSettledOpen = !ArrangeSettledOpen);
             rows.Add(Target(caption, section));
             if (section == ArrangeSection.Pinned && items.Count == 0)
-                rows.Add(Target(Text(L("sidebar.arrange_pinned_empty")).FontSize(12).Foreground(Design.Muted).Padding(12, 16).Wrap(), section));
+                rows.Add(Target(Text(L("sidebar.arrange_pinned_empty")).FontSize(12).LineHeight(16).Foreground(Design.Muted).Padding(12, 16).Wrap(), section));
             if (section == ArrangeSection.Settled && !ArrangeSettledOpen) return;
             foreach (var row in items)
             {
@@ -71,10 +74,10 @@ public sealed partial class Workspace
                     .AccessibleName(L("sidebar.arrange_handle").Replace("%{title}", label)).TestId("arrange-handle-" + id);
                 if (!ViewOnly) handle.DragSource(() => new DragContent { AllowedEffects = DragEffects.Move }
                     .Add(ArrangeFormat, () => new ThreadDrag(HostId, id)));
-                var text = Column(Text(label).FontSize(16).MaxLines(2)
+                var text = Column(Text(label).FontSize(16).LineHeight(24).MaxLines(2)
                     .Foreground(section == ArrangeSection.Settled ? Design.Muted : Design.Ink)).Gap(2).MinWidth(0).Grow();
                 if (Common.Projects.GetValueOrDefault((string?)row["project_id"] ?? "") is { } project)
-                    text.Add(Text((string?)project["name"] ?? "").FontSize(14).Foreground(Design.Muted).MaxLines(1));
+                    text.Add(Text((string?)project["name"] ?? "").FontSize(14).LineHeight(20).Foreground(Design.Muted).MaxLines(1));
                 rows.Add(Target(Row(text, handle).Padding(16, 8, 4, 8).Gap(12).MinHeight(56).AlignItems(Align.Center), section, id));
             }
         }

@@ -7,7 +7,7 @@ namespace Tcode;
 public sealed partial class Workspace
 {
     // Fuju's modal layer owns focus containment, input blocking and restoration when dismissed.
-    private async Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false)
+    private async Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true)
     {
         var host = WindowHost;
         if (host == null) return false;
@@ -22,8 +22,8 @@ public sealed partial class Workspace
             completion.TrySetResult(result);
         }
         var close = Design.IconButton("close", L("settings.cancel"), () => Close(false), 14, 26);
-        var heading = Row(Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).Grow(), close)
-            .AlignItems(Align.Center);
+        var heading = Row(Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).Grow()).AlignItems(Align.Center);
+        if (closeButton) heading.Add(close);
         float inset = Design.Compact ? 12 : 24;
         var card = Column(heading, body(Close)).AlignItems(Align.Stretch).Gap(8).Padding(16)
             .Width(Math.Min(wide ? 640 : 448, Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)

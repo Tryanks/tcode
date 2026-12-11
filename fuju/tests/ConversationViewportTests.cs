@@ -45,6 +45,13 @@ public sealed class ConversationViewportTests
                 Assert.IsTrue(menu.Bottom <= trigger.Y, "Permission descriptions should open above the active composer.");
                 app.Press(Key.Escape);
                 app.Expect("permission-options").IsAbsent();
+                app.Click("composer-model");
+                app.RunUntil(() =>
+                {
+                    var marks = app.FindAll<ImageNode>().Where(n => n.TestIdentifier?.StartsWith("model-source-") == true).ToArray();
+                    return marks.Length >= 3 && marks.All(n => n.LoadState == ImageLoadState.Loaded);
+                }, TimeSpan.FromSeconds(15));
+                app.Press(Key.Escape);
                 var history = History()!;
                 Assert.IsTrue(AtEnd(history), "Opening the journal should show its tail.");
                 app.Size = new Size(1200, 560);

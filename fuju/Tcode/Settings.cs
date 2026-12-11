@@ -129,12 +129,13 @@ public sealed partial class Workspace
                 key => L(choices.First(pair => pair.Value == key).Label)).AccessibleName(L(labelKey)));
     }
 
-    private async Task<bool> Form(string title, Node content, string action = "settings.auto_settle.save")
+    private async Task<bool> Form(string title, Node content, string action = "settings.auto_settle.save", bool confirmation = false)
     {
         return await SettingsDialog(title, done => Column(ScrollView(content).AlignSelf(Align.Stretch)
                 .MaxHeight(Math.Max(80, window.Size.Height - 156)),
-            Row(SubtleButton(L("settings.cancel"), () => done(false)), AccentButton(L(action), () => done(true)))
-                .Justify(Justify.End).Gap(8)).AlignItems(Align.Stretch).Gap(12));
+            Row(confirmation ? Button(L("settings.cancel"), () => done(false)) : SubtleButton(L("settings.cancel"), () => done(false)),
+                AccentButton(L(action), () => done(true)))
+                .Justify(Justify.End).Gap(8)).AlignItems(Align.Stretch).Gap(12), closeButton: !confirmation);
     }
 
     private async Task EditValue(string label, string current, Action<string> save, bool secret = false)

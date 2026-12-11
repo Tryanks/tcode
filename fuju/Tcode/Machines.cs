@@ -522,7 +522,7 @@ public sealed partial class Machines : Component
                     Text(() => Failure).FontSize(14).Color(Design.Negative).Wrap().Visible(() => Failure.Length > 0))
                 .AlignItems(Align.Stretch).MaxWidth(768).Gap(12).Grow())
             .Justify(Justify.Center).Padding(Design.Compact ? 16 : 24, 24)).Grow())
-        .AlignItems(Align.Stretch).Foreground(Design.Ink).Background(DesignWindow.PageSurface).Grow()
+        .AlignItems(Align.Stretch).Foreground(Design.Ink).Background(Design.Compact ? DesignWindow.CompactPageSurface : DesignWindow.PageSurface).Grow()
         .OnKeyDown(e =>
         {
             if (e.Key != Key.Escape) return;

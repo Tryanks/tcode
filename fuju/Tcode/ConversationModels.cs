@@ -128,7 +128,7 @@ public sealed partial class Workspace
             foreach (var (group, label) in groups)
             {
                 var (asset, color) = ModelBrand(group);
-                var glyph = Design.Icon(asset, 16);
+                var glyph = Design.Icon(asset, 16).TestId("model-source-" + group);
                 if (group is "favorites" or "collaboration") glyph.Foreground(Design.Muted); else glyph.Foreground(Fuju.Color.Hex(color));
                 var item = Row(glyph)
                     .AlignItems(Align.Center).Justify(Justify.Center).Width(30).Height(30).CornerRadius(8)

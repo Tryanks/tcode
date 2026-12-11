@@ -17,8 +17,13 @@ public sealed partial class Workspace
     private readonly Dictionary<string, bool> localProjectFolds = [];
     private readonly Dictionary<string, bool> settledOpen = [];
 
+    private Fuju.Scope? sidebarScope;
+    private SynchronizationContext? sidebarDispatcher;
+
     private void BindSidebarPreferences()
     {
+        sidebarScope = Fuju.Scope.Current;
+        sidebarDispatcher = SynchronizationContext.Current;
         void Update()
         {
             GroupedSidebar = (string?)DevicePreferences.Read("sidebar_layout") == "grouped";
@@ -355,41 +360,68 @@ public sealed partial class Workspace
         }
     }
 
+    private sealed record ThreadAction(string Label, Action Execute)
+    {
+        internal MenuEntry MenuEntry() => MenuFlyoutItem(Label, Execute);
+    }
+
+    private List<ThreadAction> ThreadActions(string id, JsonNode meta, string title, bool compact)
+    {
+        var actions = new List<ThreadAction>
+        {
+            new ThreadAction(L("panes.open_beside"), () => OpenBeside(id)),
+            new ThreadAction(L("sidebar.ctx_export_markdown"), () => _ = ExportThread(id, "markdown")),
+            new ThreadAction(L("sidebar.ctx_export_jsonl"), () => _ = ExportThread(id, "jsonl"))
+        };
+        if (!ViewOnly)
+        {
+            if (compact && meta["draft_text"] == null)
+                actions.Add(new ThreadAction(L("sidebar.ctx_arrange"), () => (paneOwner ?? this).OpenArrangeThreads(id)));
+            if ((string?)Scope?["type"] == "full")
+                actions.Add(new ThreadAction(L("sidebar.ctx_mark_unread"), () => Command("mark_session_unread", SessionFields(id))));
+            actions.Add(new ThreadAction(L("sidebar.ctx_rename"), () => _ = EditValue(L("sidebar.ctx_rename"), title, value =>
+                Command("rename_session", new() { ["session_id"] = id, ["title"] = value }))));
+            actions.Add(new ThreadAction(L("sidebar.ctx_fork"), () => _ = SelectResult(SendCommand("fork_thread", new() { ["id"] = id }))));
+            bool pinned = meta["pinned_at"] != null;
+            actions.Add(new ThreadAction(L(pinned ? "sidebar.unpin" : "sidebar.pin"),
+                () => Command(pinned ? "unpin_session" : "pin_session", SessionFields(id))));
+            bool settled = IsRowSettled(meta);
+            actions.Add(new ThreadAction(L(settled ? "sidebar.unsettle" : "sidebar.settle"),
+                () => Command(settled ? "unsettle_session" : "settle_session", SessionFields(id))));
+        }
+        actions.AddRange(ThreadManagementCommands(id));
+        return actions;
+    }
+
     private Node ThreadRow(JsonNode initial, Action? activate, string? sourceHost = null)
     {
         string id = initial["id"]!.ToString();
+        JsonNode CurrentMeta() => ThreadMeta(id) ?? initial;
+        string Title(JsonNode meta) => (string?)meta["title"] ?? L("chat.new_thread");
         return Dynamic(() =>
         {
             _ = IndexRevision;
-            var meta = replica.Sessions.GetValueOrDefault(id) ?? initial;
-            string title = (string?)meta["title"] ?? L("chat.new_thread");
-            var row = ThreadSurface(id, title, meta, sourceHost)
+            var meta = CurrentMeta();
+            string title = Title(meta);
+            var row = Column(Dynamic(() => ThreadSurface(id, title, meta, sourceHost))).AlignItems(Align.Stretch)
                 .Clickable(() => { activate?.Invoke(); SelectSession(id); }).TestId("thread-" + id)
                 .Role(SemanticRole.Button).AccessibleName(L("sidebar.thread").Replace("%{title}", title)).ToolTip(title);
-            var actions = new List<MenuEntry>
+            if (Design.Compact)
             {
-                MenuFlyoutItem(L("panes.open_beside"), () => OpenBeside(id)),
-                MenuFlyoutItem(L("sidebar.ctx_export_markdown"), () => _ = ExportThread(id, "markdown")),
-                MenuFlyoutItem(L("sidebar.ctx_export_jsonl"), () => _ = ExportThread(id, "jsonl"))
-            };
-            if (!ViewOnly)
-            {
-                if (Design.Compact && meta["draft_text"] == null)
-                    actions.Add(MenuFlyoutItem(L("sidebar.ctx_arrange"), () => (paneOwner ?? this).OpenArrangeThreads(id)));
-                if ((string?)Scope?["type"] == "full")
-                    actions.Add(MenuFlyoutItem(L("sidebar.ctx_mark_unread"), () => Command("mark_session_unread", SessionFields(id))));
-                actions.Add(MenuFlyoutItem(L("sidebar.ctx_rename"), () => _ = EditValue(L("sidebar.ctx_rename"), title, value =>
-                    Command("rename_session", new() { ["session_id"] = id, ["title"] = value }))));
-                actions.Add(MenuFlyoutItem(L("sidebar.ctx_fork"), () => _ = SelectResult(SendCommand("fork_thread", new() { ["id"] = id }))));
-                bool pinned = meta["pinned_at"] != null;
-                actions.Add(MenuFlyoutItem(L(pinned ? "sidebar.unpin" : "sidebar.pin"),
-                    () => Command(pinned ? "unpin_session" : "pin_session", SessionFields(id))));
-                bool settled = IsRowSettled(meta);
-                actions.Add(MenuFlyoutItem(L(settled ? "sidebar.unsettle" : "sidebar.settle"),
-                    () => Command(settled ? "unsettle_session" : "settle_session", SessionFields(id))));
+                bool Open(Point? position)
+                {
+                    var bounds = row.BoundsInWindow;
+                    List<ThreadAction> Choices()
+                    {
+                        var current = CurrentMeta();
+                        return ThreadActions(id, current, Title(current), true);
+                    }
+                    return OpenThreadMenu(row, position ?? new Point(bounds.X, bounds.Y + bounds.Height), Title(CurrentMeta()), Choices);
+                }
+                row.OnContextRequested(e => e.Handled = Open(e.Position))
+                    .Semantics(new ThreadMenuSemantics(() => Open(null)));
             }
-            actions.AddRange(ThreadManagementActions(id));
-            row.ContextMenu(actions.ToArray());
+            else row.ContextMenu(ThreadActions(id, meta, title, false).Select(action => action.MenuEntry()).ToArray());
             return GroupedSidebar && sourceHost == null || Design.Compact ? row : Column(row).Padding(0, 0, 0, 6);
         });
     }

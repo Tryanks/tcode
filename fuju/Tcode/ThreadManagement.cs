@@ -40,35 +40,38 @@ public sealed partial class Workspace
         if (kind == "index_remove_session" && (string?)content?["session_id"] is { } id) browsedThreads.Remove(id);
     }
 
-    private IEnumerable<MenuEntry> ThreadManagementActions(string id)
+    private IEnumerable<MenuEntry> ThreadManagementActions(string id) =>
+        ThreadManagementCommands(id).Select(action => action.MenuEntry());
+
+    private IEnumerable<ThreadAction> ThreadManagementCommands(string id)
     {
-        yield return MenuFlyoutItem(L("agents.title"), () => OpenThreadFamily(id));
+        yield return new ThreadAction(L("agents.title"), () => OpenThreadFamily(id));
         if (ViewOnly || ThreadMeta(id) is not { } meta) yield break;
         if (meta["archived_at"] != null)
         {
-            yield return MenuFlyoutItem(L("settings.unarchive"), () => Command("unarchive_session", SessionFields(id)));
+            yield return new ThreadAction(L("settings.unarchive"), () => Command("unarchive_session", SessionFields(id)));
         }
         else
         {
             if (meta["draft_text"] == null && meta["worktree"] == null && meta["native_subagent"] == null)
-                yield return MenuFlyoutItem(L("sidebar.ctx_move_thread"), () => _ = MoveThread(meta));
+                yield return new ThreadAction(L("sidebar.ctx_move_thread"), () => _ = MoveThread(meta));
             if (meta["native_subagent"] == null && meta["draft_text"] == null)
             {
                 bool generating = generatingTitles.Contains(id);
-                yield return MenuFlyoutItem(L(generating ? "sidebar.ctx_stop_title" : "sidebar.ctx_regenerate_title"),
+                yield return new ThreadAction(L(generating ? "sidebar.ctx_stop_title" : "sidebar.ctx_regenerate_title"),
                     () => Command(generating ? "cancel_title_generation" : "regenerate_session_title", SessionFields(id)));
             }
             if (meta["draft_text"] == null)
             {
                 bool auto = meta["auto_settle_disabled_at"] == null;
-                yield return MenuFlyoutItem(L("sidebar.ctx_auto_settle") + " · " + L(auto ?
+                yield return new ThreadAction(L("sidebar.ctx_auto_settle") + " · " + L(auto ?
                     "sidebar.ctx_auto_settle_disabled" : "sidebar.ctx_auto_settle_enabled"), () =>
                     Command("set_auto_settle", new() { ["session_id"] = id, ["enabled"] = !auto }));
-                yield return MenuFlyoutItem(L("sidebar.archive"), () => _ = ArchiveThread(meta));
+                yield return new ThreadAction(L("sidebar.archive"), () => _ = ArchiveThread(meta));
             }
         }
         if ((string?)Scope?["type"] == "full")
-            yield return MenuFlyoutItem(L("sidebar.ctx_delete"), () => _ = DeleteThread(meta));
+            yield return new ThreadAction(L("sidebar.ctx_delete"), () => _ = DeleteThread(meta));
     }
 
     private async Task MoveThread(JsonNode meta)
@@ -94,7 +97,7 @@ public sealed partial class Workspace
         await Task.Yield();
         string id = (string)meta["id"]!;
         if (await Form(L("sidebar.archive_title"), Text(L("sidebar.archive_description")
-                .Replace("%{title}", (string?)meta["title"] ?? id)).Wrap(), "sidebar.archive_action") && !ViewOnly)
+                .Replace("%{title}", (string?)meta["title"] ?? id)).Wrap(), "sidebar.archive_action", confirmation: true) && !ViewOnly)
             await SendCommand("archive_session", SessionFields(id));
     }
 

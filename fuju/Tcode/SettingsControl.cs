@@ -137,12 +137,23 @@ public sealed partial class Workspace
             return collabs.Select(collab =>
             {
                 string title = (string?)collab["name"] ?? L("collaborations.unnamed");
-                return Row(Column(Text(title).FontSize(16), Text((string?)collab["lead"]?["model"] ?? "").Color(Design.Muted)
-                        .FontSize(12)).Grow(), Design.IconButton("chevron-right", L("collaborations.dialog.edit"),
-                        () => _ = EditCollaboration(collab)), Design.IconButton("trash", L("collaborations.remove"), () =>
-                        _ = ConfirmSetting(L("collaborations.remove"), title, "collaborations.remove", () =>
-                            PatchSetting("remove_collaboration", new JsonObject { ["id"] = collab["id"]?.DeepClone() }))))
-                    .AlignItems(Align.Center).Padding(12, 10).MinHeight(44);
+                Node Badge(JsonNode model)
+                {
+                    string provider = (string?)model["provider"] ?? "";
+                    string name = AvailableModels().FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), model))?.Name
+                        ?? (string?)model["model"] ?? "";
+                    return Row(Design.Icon(HarnessMark(provider), 12), Text(name).FontSize(12)).AlignItems(Align.Center)
+                        .Padding(6, 2).CornerRadius(6).Gap(4).Background(Design.Secondary);
+                }
+                var flow = Wrap().Gap(6);
+                if (collab["lead"] is {} lead) flow.Add(Badge(lead));
+                var members = Entries(collab["members"]).ToArray();
+                flow.Add(members.Length == 0 ? Text(L("collaborations.members.none_short")).FontSize(12).Color(Design.Muted)
+                    : Design.Icon("arrow-right", 12).Foreground(Design.Muted));
+                foreach (var member in members) flow.Add(Badge(member));
+                return Column(Text(title).FontSize(14).FontWeight(500), flow).Gap(6).Padding(12).AlignItems(Align.Start)
+                    .Hover(style => style.Background(Design.Hover)).Clickable(() => _ = EditCollaboration(collab)).AccessibleName(title);
+
             });
         })), SettingFootnote(L("collaborations.footnote")),
         SettingGroup("collaborations.guide.section", DataSettings(CollaborationGuideRows)),

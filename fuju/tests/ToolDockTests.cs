@@ -33,6 +33,8 @@ public sealed class ToolDockTests
             var workspace = app.Find<Workspace>();
             bool Has(string id) => app.FindAll<Node>().Any(node => node.TestIdentifier == id);
             Node Item(string id) => app.Find(node => node.TestIdentifier == id);
+            void ClickAt(Rect bounds) => app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+            void Click(string id) => ClickAt(Item(id).BoundsInWindow);
             void WaitFor(Func<bool> ready, TimeSpan? timeout = null,
                 [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(ready))] string? step = null)
             {
@@ -47,25 +49,25 @@ public sealed class ToolDockTests
             {
                 string create = "new-in-project-" + projectId;
                 WaitFor(() => Has(create), TimeSpan.FromSeconds(30));
-                app.Click(create);
+                Click(create);
                 WaitFor(() => Has("message-input"), TimeSpan.FromSeconds(30));
                 WaitFor(() => Has("open-tools-dock"));
-                app.Click("open-tools-dock");
+                Click("open-tools-dock");
                 WaitFor(() => Has("conversation-side-dock") && Has("tool-changes") && Has("message-input"));
                 var chat = Item("conversation").BoundsInWindow;
                 var switcher = Item("tool-changes").BoundsInWindow;
                 Assert.IsTrue(chat.Width > 300 && chat.X + chat.Width <= switcher.X + 1);
                 var side = (SplitPanelNode)Item("conversation-side-dock");
                 Assert.AreEqual(405, side.Bounds.Width - 1 - side.StartSize, 1);
-                app.Click(side.Divider);
+                ClickAt(side.Divider.BoundsInWindow);
                 app.Press(Key.ArrowLeft);
                 WaitFor(() => (int?)DevicePreferences.Read("right_panel_width") > 405);
-                app.Click("toggle-terminal-dock");
+                Click("toggle-terminal-dock");
                 WaitFor(() => Has("conversation-terminal-dock") && Has("conversation-side-dock") && Has("message-input"));
                 chat = Item("conversation").BoundsInWindow;
                 var terminal = Item("tool-terminal").BoundsInWindow;
                 Assert.IsTrue(chat.Height > 150 && chat.Y + chat.Height <= terminal.Y + 1);
-                app.Click("close-side-tool");
+                Click("close-side-tool");
                 WaitFor(() => !Has("conversation-side-dock") && Has("conversation-terminal-dock"));
                 app.Window.Resize(new Size(470, 840), 1);
                 WaitFor(() => Has("tool-terminal") && Has("message-input") && Has("conversation-terminal-dock")

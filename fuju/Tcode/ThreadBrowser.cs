@@ -56,17 +56,23 @@ public sealed partial class Workspace
         var current = connection;
         if (current == null || (string?)Scope?["type"] != "full") return;
         int access = threadAccessRevision;
-        var response = await Query("settled_sessions", new() { ["scope"] = new JsonObject { ["project_id"] = project }, ["limit"] = ThreadsPerPage });
-        if (!Current(current) || access != threadAccessRevision || response?["content"] is not { } result) return;
-        var ids = new List<string>();
-        foreach (var row in Entries(result["sessions"]))
+        var response = await Query("settled_sessions", new()
         {
-            if ((string?)row["id"] is not { } id) continue;
-            ids.Add(id);
-            browsedThreads[id] = row;
-        }
-        sidebarSettledPages[project ?? ""] = ids;
-        IndexRevision++;
+            ["scope"] = new JsonObject { ["project_id"] = project }, ["limit"] = ThreadsPerPage
+        }).ConfigureAwait(false);
+        window.Post(() =>
+        {
+            if (!Current(current) || access != threadAccessRevision || response?["content"] is not { } result) return;
+            var ids = new List<string>();
+            foreach (var row in Entries(result["sessions"]))
+            {
+                if ((string?)row["id"] is not { } id) continue;
+                ids.Add(id);
+                browsedThreads[id] = row;
+            }
+            sidebarSettledPages[project ?? ""] = ids;
+            IndexRevision++;
+        });
     }
 
     private async Task OpenSettledBrowser(string? project)

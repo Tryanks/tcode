@@ -116,7 +116,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         _ = Connect();
         return WithShortcuts(Column(
             Show(() => MigrationState.Length > 0, MigrationView),
-            Show(() => Error.Length > 0 && MigrationState.Length == 0, () => Row(Text(() => Error).Wrap().Grow(),
+            Show(() => Error.Length > 0 && MigrationState.Length == 0 &&
+                !(Design.Compact && MainPage == "threads" && groupSidebar?.Invoke() == true && !Online),
+                () => Row(Text(() => Error).Wrap().Grow(),
                 Button(L("hosts.local.retry"), Connect).Visible(() => !Online),
                 SubtleButton("×", () => Error = "").AccessibleName(L("hosts.close"))).Gap(8).Padding(8)),
             Dynamic(() =>

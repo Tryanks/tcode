@@ -20,6 +20,13 @@ public sealed partial class Workspace
             .Border(1, Design.Border).CornerRadius(8).Hover(s => s.Background(Design.Hover))
             .Focusable().Clickable(() => {}).MenuFlyout(items).AccessibleName(label());
 
+    private TextEditorNode CollaborationField(TextEditorNode field, int minimumLines, int maximumLines)
+    {
+        var result = field.FontSize(14).LineHeight(20).Padding(10, maximumLines == 1 ? 0 : 8)
+            .CornerRadius(8).Border(1, Design.Input).Background(() => window.Theme.Get(Design.Canvas).WithAlpha(1));
+        return maximumLines == 1 ? result.Height(32) : result.Wrap(true).MinHeight(minimumLines * 20 + 18).MaxHeight(maximumLines * 20 + 18);
+    }
+
     private async Task EditCollaboration(JsonNode? existing)
     {
         // A click may arrive before the section's initial templates request returns.
@@ -52,13 +59,12 @@ public sealed partial class Workspace
                 .FirstOrDefault(option => (string?)option["role"] == "effort");
         }
 
-        var name = TextField((string?)existing?["name"] ?? "").Placeholder(L("collaborations.name_placeholder"))
-            .AccessibleName(L("collaborations.dialog.name")).Height(32).ClearButton(false);
+        var name = CollaborationField(TextField((string?)existing?["name"] ?? "")
+            .Placeholder(L("collaborations.name_placeholder")).AccessibleName(L("collaborations.dialog.name")).ClearButton(false), 1, 1);
         var lead = new Signal<JsonNode?>(existing?["lead"]?.DeepClone());
         string template = (string?)templates["lead"] ?? "";
-        var mandate = TextArea((string?)existing?["lead_mandate"] ?? template)
-            .AccessibleName(L("collaborations.lead.title")).Placeholder(L("collaborations.lead.mandate_placeholder"))
-            .Wrap(true).FontSize(14).Height(158);
+        var mandate = CollaborationField(TextArea((string?)existing?["lead_mandate"] ?? template)
+            .AccessibleName(L("collaborations.lead.title")).Placeholder(L("collaborations.lead.mandate_placeholder")), 3, 8);
         var members = Entries(existing?["members"]).Select(m => m.DeepClone()).ToList();
         var memberRevision = new Signal<int>(0);
         var memberMenu = ModelChoices(model =>
@@ -77,8 +83,8 @@ public sealed partial class Workspace
         Action? leavePlan = null;
         Node Member(JsonNode member)
         {
-            var editor = TextArea(() => (string?)member["mandate"] ?? "", text => member["mandate"] = text)
-                .Placeholder(L("collaborations.members.mandate_placeholder")).Wrap(true).Height(76);
+            var editor = CollaborationField(TextArea(() => (string?)member["mandate"] ?? "", text => member["mandate"] = text)
+                .Placeholder(L("collaborations.members.mandate_placeholder")), 2, 8);
             void SetMandate(string text) { member["mandate"] = text; editor.Text = text; }
             var roles = Entries(templates["roles"]).Select(role => (MenuEntry)MenuFlyoutItem((string)role["name"]!,
                 () => SetMandate((string)role["mandate"]!))).Append(MenuFlyoutItem(L("collaborations.members.template_none"),
@@ -108,7 +114,10 @@ public sealed partial class Workspace
             bar.Add(Spacer().Grow());
             bar.Add(CollaborationMenu(() => L("collaborations.members.template"), roles));
             bar.Add(Design.IconButton("close", L("collaborations.members.remove"), () => { members.Remove(member); memberRevision.Value++; }));
-            return Column(bar, editor, Row(Text(L("collaborations.guide.label")).FontSize(12).Color(Design.Muted), Spacer().Grow(),
+            var guide = Entries(Settings?["model_guides"]).FirstOrDefault(item => SameCollaborationModel(item, member));
+            return Column(bar, editor, Row(Text(L("collaborations.guide.label")).FontSize(12).Color(Design.Muted),
+                    Text(GuideState(guide)).FontSize(12).Color(string.IsNullOrWhiteSpace((string?)guide?["text"]) ? Design.Muted : Design.Positive),
+                    Spacer().Grow(),
                     SubtleButton(L("collaborations.guide.edit"), async () => await EditCollaborationGuide(member, ModelName(member), lead.Value, leavePlan))))
                 .Gap(8).AlignItems(Align.Stretch).Padding(10).Border(1, Design.Border).CornerRadius(10);
         }
@@ -179,8 +188,9 @@ public sealed partial class Workspace
                 row.Add(Design.IconButton("external-link", L("collaborations.guide.open_thread"), () => SelectSession(thread.ToString())));
             if (lead != null && string.IsNullOrWhiteSpace((string?)guide?["text"]))
                 row.Add(SubtleButton(L("collaborations.guide.research"), async () => await ResearchCollaborationGuide(model, name, lead, null)));
-            row.Add(Design.IconButton("pencil", L("collaborations.guide.edit"), () => _ = EditCollaborationGuide(model, name, lead)));
-            yield return row;
+            row.Add(Design.Icon("chevron-right", 14).Foreground(Design.Muted));
+            yield return row.Hover(style => style.Background(Design.Hover)).Clickable(() => _ = EditCollaborationGuide(model, name, lead))
+                .AccessibleName(L("collaborations.guide.dialog").Replace("%{model}", name));
         }
         if (seen.Count == 0) yield return SettingFootnote(L("collaborations.guide.empty")).Padding(12);
     }
@@ -224,13 +234,13 @@ public sealed partial class Workspace
             ["model"] = model["model"]?.DeepClone()
         };
         string last = (string?)guide["text"] ?? "";
-        var area = TextArea(() => last, value =>
+        var area = CollaborationField(TextArea(() => last, value =>
         {
             if (value == last) return;
             last = value;
             guide["text"] = value;
             PatchSetting("model_guide", guide.DeepClone());
-        }).Wrap(true).Height(164).Placeholder(L("collaborations.guide.placeholder"));
+        }).Placeholder(L("collaborations.guide.placeholder")), 6, 16);
         await SettingsDialog(L("collaborations.guide.dialog").Replace("%{model}", name), close =>
         {
             var footer = Row().Gap(8).AlignItems(Align.Center);

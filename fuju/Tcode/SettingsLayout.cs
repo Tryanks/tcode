@@ -38,7 +38,7 @@ public sealed partial class Workspace
 
     private Node SettingsView() => Show(() => Design.Compact,
         () => Column(SettingsHeader(true), Show(() => SettingsDetail, SettingsContent, () => SettingsNavigation(true)).Grow())
-            .AlignItems(Align.Stretch).Background(DesignWindow.PageSurface).Grow(),
+            .AlignItems(Align.Stretch).Background(DesignWindow.CompactPageSurface).Grow(),
         () => Row(Column(Row(Text(L("app.name")).FontSize(14).FontWeight(500).Color(Design.SidebarInk))
                     .Padding(Math.Max(8, Design.TrafficInset), 0, 8, 0).Height(52).AlignItems(Align.Center),
                 SettingsNavigation(false),

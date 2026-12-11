@@ -26,6 +26,7 @@ internal static class DesignWindow
     // GPUI composites a page on the transparent native window. X11's solid Fuju window
     // uses the resulting sRGB fill for this surface (the dock has its own material).
     private static readonly ColorToken SolidPage = ColorToken.Define(Color.Hex(0xFAFAF8), Color.Hex(0x1A1D23));
+    internal static readonly ColorToken CompactPageSurface = ColorToken.Define(Color.Hex(0xFDFDFB), Color.Hex(0x1B1E24));
     internal static ColorToken PageSurface => OperatingSystem.IsLinux() && !Wayland ? SolidPage : Design.Paper;
     internal static ColorToken ChatCanvas => Design.Compact ? Design.Paper : Clear;
 

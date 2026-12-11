@@ -384,7 +384,7 @@ public sealed partial class Workspace
         modelPickerAnchor = modelControl;
         if (modelControl.Children.Length > 0 && modelControl.Children[0] is ImageNode mark) mark.Foreground(Fuju.Color.Hex(brandColor));
         var controls = Row(modelControl
-            .MaxWidth(narrow ? 116 : 180).AccessibleName(L("mobile.model") + " · " + model).ToolTip(model))
+            .MaxWidth(narrow ? 116 : 180).TestId("composer-model").AccessibleName(L("mobile.model") + " · " + model).ToolTip(model))
             .Gap(4).AlignItems(Align.Center).MinWidth(0);
         var options = Elements(SessionStatus["provider_option_descriptors"]).ToArray();
         if (!narrow) controls.Add(Stack().Width(1).Height(16).Background(Design.Border));
