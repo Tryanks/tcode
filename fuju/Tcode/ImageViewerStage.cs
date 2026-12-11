@@ -12,7 +12,11 @@ internal sealed class ImageViewerStage : Layout, IAnimator
     internal const float Step = 1.25f;
     private readonly Action dismiss;
     private readonly AppWindow window;
-    internal readonly ImageNode Picture;
+    private readonly ImageNode preview, delivered;
+    private readonly Animated<float> opacity = Animated.Create(0f);
+    private readonly Signal<bool> pannable = new(false);
+    internal ImageNode Picture => delivered.ImageSource == null ? preview : delivered;
+    internal bool HasPreview => preview.LoadState == ImageLoadState.Loaded;
     internal readonly Signal<int?> Percent = new(null);
     internal readonly Signal<bool> Zoomed = new(false), AtLimit = new(false), CanShowActual = new(false);
     private readonly Dictionary<uint, Point> fingers = new();
@@ -29,17 +33,45 @@ internal sealed class ImageViewerStage : Layout, IAnimator
     {
         this.window = window;
         this.dismiss = dismiss;
-        Picture = Image(preview).TestId("image-viewer-image");
-        AddChild(Picture);
-        this.Clip().TestId("image-viewer-stage").OnPointerPressed(Pressed).OnPointerMoved(Moved)
+        this.preview = Image(preview).TestId("image-viewer-image");
+        delivered = Image((ImageSource?)null).TestId("image-viewer-original").Opacity(() => opacity.Value);
+        AddChild(this.preview);
+        AddChild(delivered);
+        this.Clip().Cursor(() => pannable.Value, CursorShape.Grab, CursorShape.Arrow)
+            .TestId("image-viewer-stage").OnPointerPressed(Pressed).OnPointerMoved(Moved)
             .OnPointerReleased(Released).OnScroll(Scrolled);
+    }
+
+    internal void SetOriginal(ImageSource image)
+    {
+        opacity.SnapTo(0);
+        preview.TestId("image-viewer-preview");
+        delivered.TestId("image-viewer-image").ImageSource = image;
+    }
+
+    internal void DiscardOriginal()
+    {
+        opacity.SnapTo(0);
+        preview.TestId("image-viewer-image");
+        delivered.TestId("image-viewer-original").ImageSource = null;
+    }
+
+    internal async Task RevealOriginal()
+    {
+        var image = delivered.ImageSource;
+        // A cubic Bézier with x(t) = t and y(t) = 1 - (1-t)^3 matches the original step.
+        var motion = Motion.Milliseconds(200, Easing.CubicBezier(1f / 3, 1, 2f / 3, 1));
+        if (await opacity.AnimateTo(1, motion).ConfigureAwait(false))
+            window.Post(() => { if (WindowHost != null && delivered.ImageSource == image) preview.ImageSource = null; });
     }
 
     internal void Transfer(bool reading, Size? dimensions = null)
     {
-        if (loading == reading && original == dimensions) return;
+        // A stopped transfer still owns its declared size while its preview is visible.
+        var size = reading ? dimensions : original;
+        if (loading == reading && original == size) return;
         loading = reading;
-        original = dimensions;
+        original = size;
         InvalidateLayout();
     }
 
@@ -49,8 +81,10 @@ internal sealed class ImageViewerStage : Layout, IAnimator
     {
         viewport = new(constraints.MaxWidth, constraints.MaxHeight);
         var safe = window.SafeAreaInsets;
-        var decoded = Picture.NaturalSize;
-        var natural = decoded.Width > 0 && decoded.Height > 0 ? original ?? decoded : default;
+        bool hasOriginal = delivered.LoadState == ImageLoadState.Loaded;
+        var decoded = hasOriginal ? delivered.NaturalSize : preview.NaturalSize;
+        var natural = decoded;
+        if (!hasOriginal && decoded.Width > 0 && decoded.Height > 0 && original is { } declared) natural = declared;
         if (natural.Width > 0 && natural.Height > 0)
         {
             float availableWidth = Math.Max(1, viewport.Width - safe.Horizontal - 32);
@@ -75,11 +109,19 @@ internal sealed class ImageViewerStage : Layout, IAnimator
             bounds = new(viewport.Width / 2, viewport.Height / 2, 1, 1);
             Percent.Value = null;
         }
+        pannable.Value = bounds.Width > viewport.Width || bounds.Height > viewport.Height;
         Zoomed.Value = zoom > 1;
         CanShowActual.Value = fit < 1;
         AtLimit.Value = zoom >= MaxZoom;
-        children[0].Measure(Constraints.Tight(bounds.Size));
-        children[0].Place(bounds.X, bounds.Y);
+        // GPUI covers a device pixel if its centre lies on or inside the leading edge.
+        var grid = children.Grid;
+        float halfPixel = .5f / grid.Scale;
+        float left = grid.RoundUp(bounds.X - halfPixel), top = grid.RoundUp(bounds.Y - halfPixel);
+        for (int i = 0; i < children.Count; i++)
+        {
+            children[i].Measure(Constraints.Tight(bounds.Size));
+            children[i].Place(left, top);
+        }
         return viewport;
     }
 
@@ -102,6 +144,7 @@ internal sealed class ImageViewerStage : Layout, IAnimator
     protected override void OnUnmount()
     {
         WindowHost?.Clock.Remove(this);
+        opacity.Stop();
         base.OnUnmount();
     }
 

@@ -24,7 +24,7 @@ internal readonly record struct ImageTransferProgress(long Received, long? Total
 
 public sealed partial class Workspace
 {
-    private enum ImageTransferState { None, Loading, Complete, Cancelled, Failed }
+    private enum ImageTransferState { None, Loading, Decoding, Complete, Cancelled, Failed }
 
     private static ImageSource DecodeViewerImage(ReadOnlyMemory<byte> bytes, string? mime = null)
     {
@@ -57,7 +57,6 @@ public sealed partial class Workspace
     {
         if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } workspaceScope) return;
         var modal = new Fuju.Scope(workspaceScope, this);
-        var machine = connection;
         Node? layer = null;
         CancellationTokenSource? active = null;
         CancellationTokenRegistration lifetime = default;
@@ -70,8 +69,9 @@ public sealed partial class Workspace
 
         void Cancel()
         {
-            if (active == null) return;
-            active.Cancel();
+            if (active == null && transfer.Value != ImageTransferState.Decoding) return;
+            if (transfer.Value == ImageTransferState.Decoding) stage?.DiscardOriginal();
+            active?.Cancel();
             active = null;
             transfer.Value = ImageTransferState.Cancelled;
             stage?.Transfer(false);
@@ -89,8 +89,14 @@ public sealed partial class Workspace
 
         async Task ReadOriginal()
         {
-            if (original == null || machine == null || closed) return;
+            if (original == null || closed) return;
             Cancel();
+            if (connection is not { Closed: false } machine)
+            {
+                failure.Value = Label("load_failed");
+                transfer.Value = ImageTransferState.Failed;
+                return;
+            }
             var read = CancellationTokenSource.CreateLinkedTokenSource(Unmounted);
             active = read;
             progress.Value = default;
@@ -112,9 +118,8 @@ public sealed partial class Workspace
                     read.Dispose();
                     if (active != read || closed) return;
                     active = null;
-                    stage.Transfer(false);
-                    stage.Picture.ImageSource = image;
-                    transfer.Value = ImageTransferState.Complete;
+                    stage.SetOriginal(image);
+                    transfer.Value = ImageTransferState.Decoding;
                 });
             }
             catch (Exception exception)
@@ -163,7 +168,28 @@ public sealed partial class Workspace
             {
                 var state = stage.Picture.LoadState;
                 window.Post(() => { if (!closed) stage.DecodeChanged(); });
-                if (state == ImageLoadState.Loaded) return Spacer();
+                var phase = transfer.Value;
+                if (phase == ImageTransferState.Decoding && state is ImageLoadState.Loaded or ImageLoadState.Failed)
+                {
+                    var picture = stage.Picture;
+                    window.Post(() =>
+                    {
+                        if (closed || transfer.Value != ImageTransferState.Decoding || picture != stage.Picture) return;
+                        stage.Transfer(false);
+                        if (picture.LoadState == ImageLoadState.Loaded)
+                        {
+                            transfer.Value = ImageTransferState.Complete;
+                            _ = stage.RevealOriginal();
+                        }
+                        else if (picture.LoadState == ImageLoadState.Failed)
+                        {
+                            failure.Value = picture.LoadError?.Message ?? Label("load_failed");
+                            stage.DiscardOriginal();
+                            transfer.Value = ImageTransferState.Failed;
+                        }
+                    });
+                }
+                if (state == ImageLoadState.Loaded || stage.HasPreview) return Spacer();
                 if (state == ImageLoadState.Failed && stage.Picture.LoadError is ImageDecodeException && vectorFallback is { } vector)
                 {
                     vectorFallback = null;
@@ -178,13 +204,12 @@ public sealed partial class Workspace
                     _ => null
                 };
                 if (message != null) return Text(message).FontSize(14).Color(Design.Muted);
-                return state == ImageLoadState.Loading || transfer.Value == ImageTransferState.Loading
-                    ? new ComposerSpinner().Width(16).Height(16) : Design.Icon("image", 16);
+                return original == null || !IsLocalHost ? new ComposerSpinner().Width(16).Height(16) : Design.Icon("image", 16);
             }).AlignSelf(Align.Center, Align.Center);
             var bottom = Dynamic(() =>
             {
                 Node contents;
-                if (transfer.Value == ImageTransferState.Loading && !IsLocalHost)
+                if (transfer.Value is ImageTransferState.Loading or ImageTransferState.Decoding && !IsLocalHost)
                 {
                     var status = progress.Value;
                     string text = status.Total is { } total ? Label("progress").Replace("%{received}", status.Received.ToString())

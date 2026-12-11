@@ -42,7 +42,15 @@ public sealed class ImageViewerTests
                 app.RunUntil(() => stage.Percent.Value == 50);
                 var initial = stage.Picture.BoundsInWindow;
                 Assert.AreEqual(16, initial.X, .01);
+                Assert.AreEqual(332, initial.Y, .01);
                 Assert.AreEqual(358, initial.Width, .01);
+                stage.Transfer(true, new Size(1432, 716));
+                app.RunUntil(() => stage.Percent.Value == 25);
+                stage.Transfer(false);
+                app.RunUntil(() => stage.Picture.BoundsInWindow.Width == 358);
+                Assert.AreEqual(25, stage.Percent.Value);
+                stage.Transfer(true);
+                stage.Transfer(false);
                 app.Window.SetSafeAreaInsets(new Edges(8, 20, 16, 24));
                 app.RunUntil(() => stage.Percent.Value == 47 && app.FindByTestId("image-viewer-toolbar").BoundsInWindow.Y == 20);
                 Assert.AreEqual(8, app.FindByTestId("image-viewer-toolbar").BoundsInWindow.X);
@@ -71,6 +79,9 @@ public sealed class ImageViewerTests
                 workspace.OpenImage("Notebook cover", null, target);
                 var viewer = app.Within("image-viewer");
                 app.RunUntil(() => viewer.FindAll<TextNode>().Any(node => node.Content == "Retry" && node.BoundsInWindow.Width > 0));
+                File.WriteAllBytes(path, "An expired attachment is no longer an image."u8.ToArray());
+                app.Click(viewer.FindByText("Retry"));
+                app.RunUntil(() => viewer.FindAll<TextNode>().Any(node => node.Content == "Retry" && node.BoundsInWindow.Width > 0));
                 File.WriteAllText(path, """
                     <svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" /></svg>
                     """);
@@ -79,6 +90,14 @@ public sealed class ImageViewerTests
                 app.RunUntil(() => retryStage.Picture.NaturalSize == new Size(80, 40));
                 app.Press(Key.Escape);
                 app.RunUntil(() => !app.FindAll<Node>().Any(node => node.TestIdentifier == "image-viewer"));
+
+                File.WriteAllBytes(path, "The server returned an expired file."u8.ToArray());
+                workspace.OpenImage("Notebook cover", original, target);
+                var retained = app.Find<ImageViewerStage>();
+                app.RunUntil(() => app.Within("image-viewer").FindAll<TextNode>().Any(node => node.Content == "Retry")
+                    && retained.Picture.LoadState == ImageLoadState.Loaded);
+                Assert.AreEqual(new Size(716, 358), retained.Picture.NaturalSize);
+                app.Press(Key.Escape);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }
