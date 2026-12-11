@@ -41,7 +41,7 @@ public sealed partial class Workspace
     private static JsonObject OriginalItem(string session, string item, int index) =>
         new() { ["type"] = "item", ["session_id"] = session, ["item_id"] = item, ["image_index"] = index };
 
-    internal void OpenImage(string title, ImageSource? preview, JsonObject? original = null)
+    internal void OpenImage(string title, ImageSource? preview, JsonObject? original = null, ImageSource? vectorFallback = null)
     {
         if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } workspaceScope) return;
         var modal = new Fuju.Scope(workspaceScope, this);
@@ -147,6 +147,12 @@ public sealed partial class Workspace
                 var state = stage.Picture.LoadState;
                 window.Post(() => { if (!closed) stage.DecodeChanged(); });
                 if (state == ImageLoadState.Loaded) return Spacer();
+                if (state == ImageLoadState.Failed && stage.Picture.LoadError is ImageDecodeException && vectorFallback is { } vector)
+                {
+                    vectorFallback = null;
+                    window.Post(() => { if (!closed) stage.Picture.ImageSource = vector; });
+                    return new ComposerSpinner().Width(16).Height(16);
+                }
                 string? message = transfer.Value switch
                 {
                     ImageTransferState.Failed => failure.Value,

@@ -1,5 +1,6 @@
 using Fuju;
 using Fuju.Fluent;
+using Fuju.Imaging;
 using System.Text;
 using System.Text.RegularExpressions;
 using Fuju.Theming;
@@ -161,9 +162,9 @@ public sealed partial class Workspace
         };
         if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && !uri.IsFile)
         {
-            Fuju.Imaging.ImageSource source;
-            if (uri.Scheme is "https" or "http") source = Fuju.Imaging.ImageSource.FromUri(uri);
-            else if (uri.Scheme == "data" && address.IndexOf(',') is var comma && comma > 0 &&
+            if (uri.Scheme is "https" or "http") return RemoteMarkdownImage(uri, title, redirect);
+            ImageSource source;
+            if (uri.Scheme == "data" && address.IndexOf(',') is var comma && comma > 0 &&
                 address.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) &&
                 address[..comma].EndsWith(";base64", StringComparison.OrdinalIgnoreCase))
             {
@@ -179,6 +180,25 @@ public sealed partial class Workspace
             path = Field(SessionMeta, "cwd").TrimEnd('/', '\\') + "/" + path;
         return new ImageThumbnail(this, title, OriginalFile(path), Math.Clamp(window.Size.Width - 32, 1, 720),
             720, null, fitted: true, redirect);
+    }
+
+    private Node RemoteMarkdownImage(Uri address, string title, Action? redirect)
+    {
+        var vector = SvgSource.FromUri(address);
+        bool svg = address.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
+        ImageSource chosen = svg ? vector : ImageSource.FromUri(address);
+        ImageNode Thumbnail(ImageSource source) => Image(source).MaxWidth(Math.Max(1, window.Size.Width - 32)).MaxHeight(720);
+        var thumbnail = Thumbnail(chosen);
+        if (!svg)
+            thumbnail.ErrorContent(error =>
+            {
+                if (error is not ImageDecodeException) return Text(title).Wrap();
+                // Image services can return SVG from URLs without a filename or extension.
+                chosen = vector;
+                return Thumbnail(vector).ErrorContent(_ => Text(title).Wrap());
+            });
+        return thumbnail.AccessibleName(title).Focusable().Clickable(redirect ?? (() =>
+            OpenImage(title, chosen, vectorFallback: chosen == vector ? null : vector)));
     }
 
     private async Task OpenMessageLink(string address)
