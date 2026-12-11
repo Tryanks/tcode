@@ -10,6 +10,7 @@ public sealed partial class Workspace
         !ViewOnly && generation == prGeneration && JsonNode.DeepEquals(key, selectedPrKey);
 
     private Action? focusPrComment;
+    private readonly Dictionary<string, PrEditDraft> prCommentEdits = new(StringComparer.Ordinal);
 
     private Node PrCommentComposer(JsonNode key)
     {
@@ -164,7 +165,9 @@ public sealed partial class Workspace
             () => { }, 14).MenuFlyout(menu.ToArray()));
 
         var content = Column(header).Gap(4).AlignItems(Align.Stretch).Padding(0, 8);
-        if (body.Length > 0) content.Add(LinkedMarkdown(body));
+        if (!ViewOnly && prCommentEdits.TryGetValue(id, out var editDraft))
+            content.Add(PrBodyEditor(key, item, description, editDraft));
+        else if (body.Length > 0) content.Add(LinkedMarkdown(body));
         else if (description) content.Add(Text(L("pull_requests.conversation.no_description")).Color(Design.Muted));
         if (reactions.Length > 0)
         {
@@ -181,6 +184,49 @@ public sealed partial class Workspace
             content.Add(chips);
         }
         return Column(content, Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch);
+    }
+
+    private Node PrBodyEditor(JsonNode key, JsonNode item, bool description, PrEditDraft edit)
+    {
+        string id = ToolString(item, "id");
+        var field = CollaborationField(TextArea(() => edit.Text.Value, value => edit.Text.Value = value)
+            .Placeholder(L("pull_requests.compose.comment_placeholder")).AccessibleName(L("pull_requests.compose.edit")), 3, 12);
+        void Close()
+        {
+            if (prCommentEdits.TryGetValue(id, out var active) && ReferenceEquals(active, edit))
+            {
+                prCommentEdits.Remove(id);
+                PullRequestVersion++;
+            }
+        }
+        bool CanSave() => !ViewOnly && JsonNode.DeepEquals(key, selectedPrKey) && !edit.Busy.Value &&
+            !string.IsNullOrWhiteSpace(edit.Text.Value) && (description ? ToolBool(prConversation?["permissions"], "update") : ToolBool(item, "viewer_can_update"));
+        async Task Save()
+        {
+            if (!CanSave()) return;
+            edit.Busy.Value = true;
+            bool ok = description ? await ApplyPrAction(key, "edit", new() { ["body"] = edit.Text.Value })
+                : await ApplyPrAction(key, "edit_comment", new() { ["comment_id"] = id, ["body"] = edit.Text.Value });
+            edit.Busy.Value = false;
+            if (ok) Close();
+        }
+        field.OnKeyDown(e =>
+        {
+            if (e.Key == Key.Escape && edit.Text.Value == edit.Initial && !edit.Busy.Value) { e.Handled = true; Close(); }
+            var submit = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            if (e.Key == Key.Enter && (e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock)) == submit)
+            { e.Handled = true; _ = Save(); }
+        });
+        var editor = Column(field).AlignItems(Align.Stretch).Gap(8);
+        if (edit.Initial != ToolString(item, "body"))
+            editor.Add(Text(PrLabel(key, "pull_requests.compose.edit_conflict")).FontSize(12).Color(Design.Warning).Wrap());
+        editor.Add(Row(Button(L("pull_requests.compose.cancel"), Close), AccentButton(L("pull_requests.compose.save"), () => _ = Save())
+            .Enabled(CanSave)).Gap(8).Justify(Justify.End));
+        window.Post(() =>
+        {
+            if (edit.FocusOnOpen && field.IsMounted) { edit.FocusOnOpen = false; field.Focus(); }
+        });
+        return editor;
     }
 
     private async Task SetPrViewed(JsonNode key, string path, bool viewed)

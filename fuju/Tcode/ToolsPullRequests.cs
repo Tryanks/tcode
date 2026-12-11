@@ -30,6 +30,7 @@ public sealed partial class Workspace
         prReadErrors.Clear();
         focusPrComment = null;
         EditingPrTitle = null;
+        prCommentEdits.Clear();
         ResetPrFileList();
         PrShowConversation = PrShowsTools = false;
         selectedPrKey = prConversation = prActionState = null;
@@ -407,7 +408,7 @@ public sealed partial class Workspace
     private async Task ReadPullRequest(JsonNode key, bool refresh = false)
     {
         var generation = ++prGeneration;
-        if (!JsonNode.DeepEquals(key, selectedPrKey)) { EditingPrTitle = null; PullRequestComment = ""; PrShowConversation = false; ResetPrFileList(); }
+        if (!JsonNode.DeepEquals(key, selectedPrKey)) { prCommentEdits.Clear(); EditingPrTitle = null; PullRequestComment = ""; PrShowConversation = false; ResetPrFileList(); }
         prReadErrors.Clear();
         selectedPrKey = key;
         prFiles.Clear();

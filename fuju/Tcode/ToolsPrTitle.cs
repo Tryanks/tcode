@@ -7,20 +7,21 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private sealed class PrTitleDraft(string title)
+    private sealed class PrEditDraft(string initial)
     {
-        internal Signal<string> Text { get; } = new(title);
+        internal string Initial { get; } = initial;
+        internal Signal<string> Text { get; } = new(initial);
         internal Signal<bool> Busy { get; } = new(false);
         internal bool FocusOnOpen { get; set; } = true;
     }
 
-    [State] private partial PrTitleDraft? EditingPrTitle { get; set; }
+    [State] private partial PrEditDraft? EditingPrTitle { get; set; }
 
     private void StartPrTitle(JsonNode key, string initial)
     {
         if (ViewOnly || !JsonNode.DeepEquals(key, selectedPrKey) || !ToolBool(prConversation?["permissions"], "update"))
             return;
-        var edit = new PrTitleDraft(initial);
+        var edit = new PrEditDraft(initial);
         EditingPrTitle = edit;
         if (Design.Compact)
             _ = CompactTitle();
@@ -33,7 +34,7 @@ public sealed partial class Workspace
         }
     }
 
-    private Node PrTitleInput(JsonNode key, PrTitleDraft edit, Action close)
+    private Node PrTitleInput(JsonNode key, PrEditDraft edit, Action close)
     {
         var field = TextField(() => edit.Text.Value, v => edit.Text.Value = v)
             .AccessibleName(L("pull_requests.compose.edit_title")).MinWidth(0).Grow();
