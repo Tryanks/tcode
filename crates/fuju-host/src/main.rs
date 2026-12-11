@@ -37,8 +37,8 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(args: &[String]) -> io::Result<()> {
-    if args.is_empty() || args == ["--gui"] {
-        return local(!args.is_empty());
+    if args.is_empty() || args == ["--gui"] || args == ["--phone-example"] {
+        return local(!args.is_empty(), args == ["--phone-example"]);
     }
     if args == ["--cu-smoke"] {
         let mut output = io::stdout().lock();
@@ -179,7 +179,7 @@ fn print_json(value: &impl serde::Serialize) -> io::Result<()> {
     stdout.flush()
 }
 
-fn local(gui: bool) -> io::Result<()> {
+fn local(gui: bool, phone_example: bool) -> io::Result<()> {
     let login_shell_unread = tcode_services::shell_env::import_login_shell_environment().err();
     let store = SessionStore::open_host(None)?;
     if !migration::prepare(&store, gui)? {
@@ -188,8 +188,10 @@ fn local(gui: bool) -> io::Result<()> {
     let data_dir = store.root().clone();
     let machines = MachineLink::new();
     let mut services = HostServices {
-        background_startup_probes: true,
-        ai_title_generation: true,
+        // The upstream phone example starts its real host without desktop startup jobs.
+        // Provider refreshes requested from inside the example still run normally.
+        background_startup_probes: !phone_example,
+        ai_title_generation: !phone_example,
         login_shell_unread,
         machines: Some(machines.clone()),
         ..HostServices::default()

@@ -54,7 +54,12 @@ internal sealed partial class Connection
     private async Task OpenAsync(string? hostId, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        process = hostId == null ? Launch("--gui") : Launch("--connect", hostId);
+#if TCODE_VISUAL_PHONE
+        const string localMode = "--phone-example";
+#else
+        const string localMode = "--gui";
+#endif
+        process = hostId == null ? Launch(localMode) : Launch("--connect", hostId);
         process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is { Length: > 0 } line) lastDiagnostic = line;

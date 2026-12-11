@@ -34,11 +34,11 @@ public sealed partial class Workspace
         Row(SettingsCaption(L("settings.providers_section")).Grow(),
             DataSettings(() => (long?)Providers?["providers_checked_at"] is {} seconds
                 ? [Text(L("providers.checked").Replace("%{when}", TimeLabel(seconds))).FontSize(12).Color(Design.Muted)] : []),
-            Row(Design.Icon("plus", 13), Text(L("providers.acp.add_agent")).FontSize(13)).AlignItems(Align.Center)
-                .Gap(4).Height(24).Padding(7, 0).Border(1, Design.Border).CornerRadius(9)
+            Row(Design.Icon("plus", 12), Text(L("providers.acp.add_agent")).FontSize(Design.Compact ? 16 : 14)).AlignItems(Align.Center)
+                .Gap(4).Height(20).Padding(6, 0).Border(1, Design.Border).CornerRadius(10)
                 .Clickable(async () => await OpenMarketplace()).AccessibleName(L("providers.acp.add_agent")),
             Design.IconButton("rotate-ccw", L("providers.refresh"), () =>
-                { Command("refresh_provider_status"); Command("check_provider_versions"); }, 14, 26))
+                { Command("refresh_provider_status"); Command("check_provider_versions"); }, 12, 20))
             .AlignItems(Align.Center).Gap(8).Padding(0, 0, 0, 7),
         DataSettings(() => Providers?["update_run"] is { } run ? new Node[]
         {
@@ -54,6 +54,7 @@ public sealed partial class Workspace
                 if (kind == "acp") continue;
                 string key = ProviderKey(kind);
                 string id = BuiltinProfile(kind);
+                if (rows.Count > 0) rows.Add(SettingsDivider());
                 rows.Add(ProfileCard(kind, id, Settings?["providers"]?[key], harness, builtin: true));
             }
             foreach (var acp in Fields(Settings?["acp_agents"]))
@@ -61,6 +62,7 @@ public sealed partial class Workspace
                 if (acp.Value is not { } item) continue;
                 string id = acp.Key;
                 string name = item["name"]?.ToString() ?? id;
+                if (rows.Count > 0) rows.Add(SettingsDivider());
                 rows.Add(Row(ToggleSwitch(name, () => item["enabled"]?.GetValue<bool>() ?? true, value =>
                     Command("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject
                         { ["kind"] = "set_enabled", ["enabled"] = value } })).Grow(),
@@ -68,7 +70,7 @@ public sealed partial class Workspace
                         name, "providers.acp.remove", () => Command("remove_acp_agent", new() { ["id"] = id })))).Gap(8));
             }
             return rows;
-        }, 1)),
+        })),
         SettingGroup("settings.updates_section", SettingSwitch("settings.provider_updates.title",
             "provider_update_checks_disabled", "provider_update_checks_disabled", inverse: true)).Padding(0, 32, 0, 0)
     ).AlignItems(Align.Stretch).Gap(0);
@@ -154,18 +156,30 @@ public sealed partial class Workspace
     {
         string name = profile?["display_name"]?.ToString() ?? (builtin ? ProviderTitle(kind) : id);
         JsonNode? snapshot = Providers?["provider_snapshots"]?[id];
-        var heading = Row(Text(name).FontSize(overview ? 16 : 14).FontWeight(overview ? 500 : 400).Color(Design.Ink)).Gap(8).AlignItems(Align.Center);
+        var heading = Row(Text(name).FontSize(overview ? 16 : 14).LineHeight(overview ? 24 : 20)
+            .FontWeight(overview ? 500 : 400).Color(Design.Ink)).Gap(8).AlignItems(Align.Center);
         if (!overview && builtin) heading.Add(Text(L("providers.harness.default")).FontSize(12).Color(Design.Ink).Padding(8, 0).Background(Design.Secondary).CornerRadius(4));
         var endpoint = overview || builtin ? null : EndpointSummary(harness["endpoint"], profile);
         if (endpoint != null)
             heading.Add(Text(L("providers.harness.endpoint_profile")).FontSize(12).Foreground(Design.Blue)
                 .Background(() => window.Theme.Get(Design.Blue).WithAlpha(.12f)).Padding(8, 0).CornerRadius(4));
-        if (overview && (string?)snapshot?["version"] is { Length: > 0 } version) heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
-        var title = Column(heading).AlignItems(Align.Stretch);
-        string? detail = overview ? (string?)snapshot?["auth"]?["label"] : endpoint ?? AccountSummary(snapshot);
-        if (detail is { Length: > 0 } who)
-            title.Add(Text(who).FontSize(12).Color(Design.Muted));
+        var versions = Providers?["provider_versions"]?[kind];
+        if (overview && ((string?)snapshot?["version"] ?? (string?)versions?["installed"]) is { Length: > 0 } version)
+            heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
+        var title = Column(heading).AlignItems(Align.Stretch).Gap(2);
+        var accounts = overview ? Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind).ToArray() : [];
+        bool enabled = ((bool?)profile?["enabled"] ?? true) || accounts.Any(p => (bool?)p.Value?["enabled"] ?? true);
         bool ready = (bool?)snapshot?["checking"] != true && snapshot?["status"] != null;
+        string? detail = endpoint ?? AccountSummary(snapshot);
+        if (overview)
+        {
+            detail = !ready ? L("providers.status.checking") : !enabled ? L("providers.status.disabled")
+                : accounts.Length > 0 ? L("providers.harness.profile_count").Replace("%{count}", (accounts.Length + 1).ToString())
+                : string.Equals((string?)snapshot?["auth"]?["status"], "authenticated", StringComparison.OrdinalIgnoreCase)
+                    ? (string?)snapshot?["auth"]?["label"] : null;
+        }
+        if (detail is { Length: > 0 } who)
+            title.Add(Text(who).FontSize(12).LineHeight(16).Color(Design.Muted));
         string? badge = !ready ? null : (bool?)snapshot?["installed"] != true ? "providers.harness.not_installed" :
             (string?)snapshot?["diagnostic"] switch
             {
@@ -176,13 +190,14 @@ public sealed partial class Workspace
                 _ when snapshot?["supported_from"] != null => "providers.harness.outdated",
                 _ => null
             };
-        var glyph = Design.Icon(HarnessMark(kind), 16);
-        if (!overview)
+        var glyph = Design.Icon(HarnessMark(kind), overview ? 14 : 16);
+        if (overview && kind == "claude_code") glyph.Foreground(Color.Hex(BuiltinHarnessColor(kind)));
+        else if (!overview)
         {
             uint color = AccountColor(kind, id, profile, builtin);
             if (color != 0) glyph.Foreground(Color.Hex(color));
         }
-        var open = Row(glyph, title.Grow()).AlignItems(Align.Center).Gap(overview ? 8 : 12).Grow();
+        var open = Row(glyph, title.Grow()).AlignItems(Align.Center).Gap(12).Grow();
         if (overview && badge != null)
         {
             var tone = badge is "providers.harness.not_installed" or "providers.harness.failed" ? Design.Negative : Design.Warning;
@@ -194,9 +209,11 @@ public sealed partial class Workspace
             open.Add(Button(L("providers.login.sign_in"), () => Command("start_provider_login", new() { ["profile_id"] = id })).Height(24));
         Action close = () => SettingsNested = null;
         open.Clickable(() => OpenProfile()).AccessibleName(L("providers.configure").Replace("%{name}", name));
-        var toggle = SettingToggle(name, () => profile?["enabled"]?.GetValue<bool>() ?? true, enabled =>
-            ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = enabled }));
-        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, overview ? 8 : 10, overview ? 14 : 12, overview ? 8 : 10);
+        if (overview && ToolBool(versions, "update_available"))
+            open.Add(Design.Icon("download", 14).Foreground(Design.Blue).ToolTip(L("providers.update_title")));
+        var toggle = SettingToggle(name, () => enabled, selected =>
+            ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = selected }));
+        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 10);
         void OpenProfile()
         {
             SelectedProfile = id;

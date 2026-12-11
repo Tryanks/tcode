@@ -102,8 +102,6 @@ public sealed partial class Workspace
         if (section == "settings.usage") Command("refresh_provider_usage");
         if (section == "settings.source_control") Command("refresh_host_credentials");
         if (section == "settings.computer_use") _ = ReadComputerPermissions();
-        if (section == "settings.providers" && Providers?["providers_checked_at"] == null)
-            Command("refresh_provider_status");
     }
 
     private JsonNode? ReadSetting(string path)
@@ -128,9 +126,13 @@ public sealed partial class Workspace
 
     private static string? OptionalValue(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private Node SettingSwitch(string labelKey, string path, string patch, bool fallback = false, bool inverse = false) =>
-        SettingToggle(labelKey, () => (ReadSetting(path)?.GetValue<bool>() ?? fallback) ^ inverse,
-            value => PatchSetting(patch, value ^ inverse), includeLabel: true);
+    private Node SettingSwitch(string labelKey, string path, string patch, bool fallback = false, bool inverse = false)
+    {
+        bool Value() => ReadSetting(path)?.GetValue<bool>() ?? fallback;
+        return SettingToggle(labelKey, () => Value() ^ inverse, value => PatchSetting(patch, value ^ inverse), includeLabel: true,
+            reset: Dynamic(() => Value() == fallback ? null :
+                Design.IconButton("undo", L("settings.reset_item"), () => PatchSetting(patch, fallback), 12, 20)));
+    }
 
     private Node SettingChoice(string labelKey, string path, string patch, string fallback,
         params (string Value, string Label)[] choices)
