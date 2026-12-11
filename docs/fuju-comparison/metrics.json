@@ -2404,12 +2404,12 @@
       390,
       844
     ],
-    "different_pixels": 180098,
+    "different_pixels": 179011,
     "total_pixels": 329160,
-    "different_percent": 54.7144,
-    "mean_absolute_channel_error": 4.5878,
+    "different_percent": 54.3842,
+    "mean_absolute_channel_error": 4.3864,
     "reference_sha256": "3d480e51f0ba7469fa593edb38276bf772d565a541239f9f851273ad68e14049",
-    "actual_sha256": "d211e6b0a94427ef8e6f7194314e1f75de388756bec4f90c54104637aa1c200e"
+    "actual_sha256": "b6ede41a0e11556cb5113aac3bd120af560a7c2d1dc43437153afe4ed8b18175"
   },
   "mobile-web/light/web-narrow-diff": {
     "size": [
@@ -2512,12 +2512,12 @@
       390,
       844
     ],
-    "different_pixels": 177741,
+    "different_pixels": 176011,
     "total_pixels": 329160,
-    "different_percent": 53.9984,
-    "mean_absolute_channel_error": 3.8921,
+    "different_percent": 53.4728,
+    "mean_absolute_channel_error": 3.634,
     "reference_sha256": "8760d1352015dc8036bfc59ccd09c6143afef08ccf097e1f0733a50cf6c28d79",
-    "actual_sha256": "03ec439af6803a7b5a76a9ccdf4288b105d9d11f2490b22d749c253bacabb950"
+    "actual_sha256": "dac0aa54616f8b7bd4c4d44ac3f0390971449084c7e7dc23535fde66780d4639"
   },
   "mobile-web/dark/web-narrow-diff": {
     "size": [
