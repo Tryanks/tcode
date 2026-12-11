@@ -32,11 +32,13 @@ public sealed partial class Workspace
         {
             float available = constraints.HasBoundedWidth ? constraints.MaxWidth : 680;
             float inset = Design.Compact ? 16 : 24;
+            float scale = WindowHost?.Scale ?? 1;
             if (bubble)
             {
                 // Measure the real shaped text before wrapping, as the original bubble does.
                 float natural = children[0].Measure(new Constraints(0, float.PositiveInfinity, 0, float.PositiveInfinity)).Width;
-                float fitted = Math.Clamp(natural, 0, available * .75f);
+                float maximum = MathF.Ceiling(available * .75f * scale) / scale;
+                float fitted = Math.Clamp(MathF.Ceiling(natural) + 3, 0, maximum);
                 var size = children[0].Measure(new Constraints(fitted, fitted, 0, float.PositiveInfinity));
                 children[0].Place(available - fitted, 0);
                 return new Size(available, size.Height);
@@ -49,7 +51,6 @@ public sealed partial class Workspace
                 resize(narrow);
             }
             var panel = children[0].Measure(new Constraints(width, width, constraints.MinHeight, constraints.MaxHeight));
-            float scale = WindowHost?.Scale ?? 1;
             children[0].Place(MathF.Floor((available - width) / 2f * scale) / scale, 0);
             return new Size(available, panel.Height);
         }

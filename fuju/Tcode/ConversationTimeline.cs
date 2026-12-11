@@ -21,7 +21,7 @@ public sealed partial class Workspace
 
     private Node MessageActions(ConversationEntry entry, Node actions, bool end)
     {
-        var available = Stack(actions).AlignItems(end ? Align.End : Align.Start);
+        var available = Row(actions).AlignItems(Align.Center).Justify(end ? Justify.End : Justify.Start);
         // Keep keyboard navigation and the action row in place while its controls are visually at rest.
         available.Opacity(() => Design.Compact || hoveredEntry.Value == entry.Key || focusedMessageAction.Value == entry.Key || entry.Key == latestUserKey ? 1 : 0);
         return available.Height(Design.Compact ? 44 : 24).FocusVisible(style => style.Opacity(1));

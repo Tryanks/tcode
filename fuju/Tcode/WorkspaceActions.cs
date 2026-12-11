@@ -283,7 +283,7 @@ public sealed partial class Workspace
                 var item = items[i];
                 if (group != item.Group)
                 {
-                    rows.Add(Text(item.Group).FontSize(12).FontWeight(500).Foreground(Design.Muted).Padding(8, 4));
+                    rows.Add(Text(item.Group).FontSize(12).LineHeight(16).FontWeight(500).Foreground(Design.Muted).Padding(8, 4));
                     group = item.Group;
                 }
                 int index = i;
@@ -300,8 +300,8 @@ public sealed partial class Workspace
             return rows;
         })).Grow();
         var card = Column(Row(Design.Icon("search", 16).Foreground(Design.Muted), input)
-                .Height(Design.Compact ? 44 : 40).Padding(8, 0).Gap(4).AlignItems(Align.Center),
-            results).AlignItems(Align.Stretch).CornerRadius(14).Background(Design.Popover).Border(1, Design.Border)
+                .Height(Design.Compact ? 44 : 40).Padding(8, 0).Gap(Design.Compact ? 4 : 3).AlignItems(Align.Center),
+            results).AlignItems(Align.Stretch).Padding(Design.Compact ? 0 : 1).CornerRadius(14).Background(Design.Popover).Border(1, Design.Border)
             .Elevation(Design.OverlayShadow).Clip().FocusScope(contain: true).TestId("command-palette");
         if (!Design.Compact)
             card.Add(Row(Text(L("palette.navigate")), Text(L("palette.select")), Text(L("palette.close")))

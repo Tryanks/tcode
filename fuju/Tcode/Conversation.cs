@@ -293,7 +293,9 @@ public sealed partial class Workspace
             Show(() => { _ = Revision; return list.Count > 0 && list.LastVisibleIndex >= 0 && !AtTranscriptEnd(list); },
                 () => ChatAction("chevron-down", L("chat.scroll_end"), () => list.ScrollToIndex(list.Count - 1, ScrollAlignment.End), height: 24)
                     .Padding(12, 0, 12, 0).Background(Design.Secondary).Border(1, Design.Border).CornerRadius(10).AlignSelf(Align.Center).TestId("scroll-to-end")))
-            .SelectionArea().Padding(0, 0, 0, Design.Compact ? 0 : 8).AlignItems(Align.Stretch).Grow();
+            // Allow for the composer's 1px painted border, then the 8px last-item
+            // inset and desktop viewport inset. The column already provides 6px.
+            .SelectionArea().Padding(0, 0, 0, Design.Compact ? 3 : 11).AlignItems(Align.Stretch).Grow();
     }
 
     private Node MessageComposer(string host, string id, MessageDraft draft)
@@ -390,7 +392,9 @@ public sealed partial class Workspace
                 leading,
                 Dynamic(() => { _ = ConversationControlsRevision; return SendControls(host, id, draft); })
             ).Gap(4).AlignItems(Align.Center).Padding(0, Design.Compact ? 6 : 0, 0, 0))
-            .Gap(Design.Compact ? 0 : 4).Padding(Design.Compact ? 13 : 15, 11)
+            .Gap(Design.Compact ? 0 : 4)
+            .Padding(Design.Compact ? 13 : 15, Design.Compact ? 11 : 9,
+                Design.Compact ? 13 : 15, Design.Compact ? 11 : 13)
             .Border(1, Fuju.Color.Transparent).AlignItems(Align.Stretch);
         surface.SetForm(form);
         surface.Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
@@ -513,7 +517,7 @@ public sealed partial class Workspace
             for (int i = 0; i < ticks; i++) context.DrawLine(At(i), At(i + 1), context.Resolve(percentage > 90 ? Design.Danger : Design.Blue), 2);
         }).Width(16).Height(16);
         Node? anchor = null;
-        anchor = Stack(meter).Padding(4).CornerRadius(6).Hover(s => s.Background(Design.Hover))
+        anchor = Stack(meter).Padding(Design.Compact ? 4 : 7).CornerRadius(6).Hover(s => s.Background(Design.Hover))
             .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(label).ToolTip(label)
             .Focusable().Clickable(() => OpenContextUsage(anchor!)).TestId("composer-context-meter");
         return anchor;

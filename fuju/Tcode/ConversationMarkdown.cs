@@ -23,7 +23,7 @@ public sealed partial class Workspace
         MarkdownChildren(Markdown.Parse(source, MarkdownParser), open);
 
     private static Node MarkdownChildren(ContainerBlock blocks, Workspace? open) =>
-        Column(blocks.Select(block => MarkdownBlock(block, open)).ToArray()).Gap(12).AlignItems(Align.Stretch);
+        Column(blocks.Select(block => MarkdownBlock(block, open)).ToArray()).Gap(14).AlignItems(Align.Stretch);
 
     private static Node MarkdownBlock(Block block, Workspace? open)
     {
@@ -58,11 +58,7 @@ public sealed partial class Workspace
                 }
                 return grid;
             case ListBlock list:
-                var items = Column().Gap(0);
-                int.TryParse(list.OrderedStart, out int number);
-                foreach (var element in list.OfType<ListItemBlock>())
-                    items.Add(Row(Text(list.IsOrdered ? (number++).ToString() + "." : "•"), MarkdownChildren(element, open).Grow()).Gap(8));
-                return items;
+                return MarkdownList(list, open);
             case QuoteBlock quote:
                 return MarkdownChildren(quote, open).Padding(12, 2, 0, 2).Italic();
             case ThematicBreakBlock:
@@ -74,6 +70,51 @@ public sealed partial class Workspace
             default:
                 return Column();
         }
+    }
+
+    private static Node MarkdownList(ListBlock list, Workspace? open)
+    {
+        int depth = 0;
+        for (Block? parent = list.Parent; parent != null; parent = parent.Parent)
+            if (parent is ListBlock) depth++;
+        int.TryParse(list.OrderedStart, out int start);
+        string[] bullets = ["•", "◦", "▪", "‣", "⁃"];
+        var items = Column().AlignItems(Align.Stretch);
+        int index = 0;
+        foreach (var item in list.OfType<ListItemBlock>())
+        {
+            string prefix = list.IsOrdered
+                ? MarkdownOrdinal((long)start + index, start == 0 ? 0 : depth) + "."
+                : bullets[Math.Min(depth, bullets.Length - 1)];
+            var rows = Column().AlignItems(Align.Stretch).Gap(list.IsLoose ? 8 : 0);
+            for (int i = 0; i < item.Count; i++)
+            {
+                var child = item[i];
+                var body = MarkdownBlock(child, open);
+                if (i == 0 && child is ParagraphBlock)
+                    // Fuju hangs a trailing breakable space. The prefix occupies its full width.
+                    rows.Add(Row(Text(prefix + "\u00A0").FontSize(16).LineHeight(26), body.Grow()).AlignItems(Align.Start));
+                else
+                    rows.Add(Column(body).AlignItems(Align.Stretch).Padding(child is ListBlock ? 16 : 20, 0, 0, 0));
+            }
+            items.Add(rows);
+            index++;
+        }
+        return items;
+    }
+
+    private static string MarkdownOrdinal(long ordinal, int depth)
+    {
+        if (depth == 0) return ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        char first = depth == 1 ? 'A' : 'a';
+        string result = "";
+        while (ordinal > 0)
+        {
+            ordinal--;
+            result = (char)(first + ordinal % 26) + result;
+            ordinal /= 26;
+        }
+        return result;
     }
 
     private static Node CodeFence(Node code, string source, string syntax, Workspace? owner)
