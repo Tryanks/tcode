@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Fluent;
 using static Fuju.UI;
 
@@ -78,17 +79,54 @@ public sealed partial class Workspace
     {
         PopupNode.Current?.Close();
         await Task.Yield();
-        var id = (string)meta["id"]!;
-        var targets = Projects.Where(p => (string?)p["id"] != (string?)meta["project_id"]).ToArray();
-        if (targets.Length == 0) { Error = L("sidebar.move_thread_empty"); return; }
-        var project = new Signal<string>((string)targets[0]["id"]!);
-        var body = Column(ComboBox(() => project.Value, v => project.Value = v,
-            () => targets.Select(m => (string)m["id"]!), v => v, v =>
-                targets.FirstOrDefault(p => (string?)p["id"] == v) is { } p ? p["name"] + " · " + p["root"] : v)
-            .AccessibleName(L("sidebar.select_project")),
-            Text(L("sidebar.move_thread_confirm").Replace("%{provider}", ProviderTitle((string?)meta["provider"] ?? ""))).Wrap()).Gap(8);
-        if (await Form(L("sidebar.move_thread_title"), body, "sidebar.move_thread_action") && !ViewOnly)
-            await SendCommand("move_session", new() { ["session_id"] = id, ["project_id"] = project.Value });
+        string id = (string)meta["id"]!, title = L("sidebar.move_thread_title");
+        string description = L("sidebar.move_thread_confirm").Replace("%{provider}", ProviderTitle((string?)meta["provider"] ?? ""));
+        var selected = new Signal<string?>(null);
+        var busy = new Signal<bool>(false);
+        var failure = new Signal<string>("");
+        long access = threadAccessRevision;
+        bool open = true;
+
+        await SettingsDialog(title, done =>
+        {
+            async Task Apply()
+            {
+                if (busy.Value || selected.Value is not { } target || ViewOnly || access != threadAccessRevision) return;
+                busy.Value = true;
+                failure.Value = "";
+                var result = await SendCommand("move_session", new() { ["session_id"] = id, ["project_id"] = target });
+                window.Post(() =>
+                {
+                    if (!open) return;
+                    if (result != null) done(true);
+                    else
+                    {
+                        busy.Value = false;
+                        failure.Value = L("sidebar.move_thread_failed").Replace("%{reason}", Error);
+                    }
+                });
+            }
+
+            var list = Column().Gap(2).AlignItems(Align.Stretch).Role(SemanticRole.ListBox).AccessibleName(title);
+            foreach (var project in Projects.Where(p => (string?)p["id"] != (string?)meta["project_id"]))
+            {
+                string target = (string)project["id"]!, name = Field(project, "name"), root = Field(project, "root");
+                var row = Column(Text(name).MaxLines(1).FontSize(14), Text(root).MaxLines(1).FontSize(14).Color(Design.Muted))
+                    .Padding(8, 4).CornerRadius(8).Role(SemanticRole.ListBoxOption).AccessibleName(name + ": " + root)
+                    .Background(() => selected.Value == target ? window.Theme.Get(Design.Active) : Color.Transparent)
+                    .Hover(style => style.Background(Design.Hover)).Focusable().Clickable(() => selected.Value = target);
+                list.Add(row);
+            }
+            if (list.Children.Length == 0)
+                list.Add(Text(L("sidebar.move_thread_empty")).FontSize(14).LineHeight(20).Wrap().Color(Design.Muted));
+            return Column(ScrollView(list).MaxHeight(320), Text(description).FontSize(14).LineHeight(20).Wrap().Color(Design.Muted),
+                Show(() => failure.Value.Length > 0, () => Text(() => failure.Value).Wrap().Color(Design.Danger)),
+                Row(SubtleButton(L("settings.cancel"), () => done(false)),
+                    AccentButton(L("sidebar.move_thread_action"), () => _ = Apply())
+                        .Enabled(() => selected.Value != null && !busy.Value && !ViewOnly).TestId("move-thread-apply"))
+                    .Gap(8).Justify(Justify.End)).AlignItems(Align.Stretch).Gap(12);
+        });
+        open = false;
     }
 
     private async Task ArchiveThread(JsonNode meta)

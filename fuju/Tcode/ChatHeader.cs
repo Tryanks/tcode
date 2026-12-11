@@ -88,7 +88,7 @@ public sealed partial class Workspace
             if ((string?)project?["name"] is { } name)
             {
                 path.Add(chat.ProjectArtwork(project, 16));
-                path.Add(Text((bool?)project["quick_chat"] == true ? chat.L("sidebar.quick_chat") : name).FontSize(16).MaxLines(1).MaxWidth(200));
+                path.Add(Text((bool?)project["quick_chat"] == true ? chat.L("sidebar.quick_chat") : name).FontSize(16).FontWeight(500).MaxLines(1).MaxWidth(200));
                 path.Add(Text("/").FontSize(16).Foreground(Design.Muted));
             }
             var label = Text(title).MaxLines(1).FontSize(16).FontWeight(500)
@@ -105,11 +105,19 @@ public sealed partial class Workspace
                 .TestId("pane-menu-" + slot.Id);
             if (session && !overflow)
             {
-                if (chat.CanOpenEditor)
+                if (chat.CanOpenEditor && chat.EditorDirectory is { } directory)
                 {
-                    var entry = MenuFlyoutItem(chat.L("chat.open_zed"), WindowMenuAnchor.Action(chat.window, () => _ = chat.OpenEditor()));
-                    bar.Add(Segments("external-link", chat.L("chat.open"), labels, true,
-                        () => _ = chat.OpenEditor(), [entry]));
+                    string open = chat.L(chat.IsLocalHost ? "chat.open_zed" : "chat.open_zed_remote");
+                    MenuEntry Item(string label, Action action) => MenuFlyoutItem(label, WindowMenuAnchor.Action(chat.window, action));
+                    bar.Add(Segments("external-link", chat.L("chat.open"), labels, true, () => _ = chat.OpenEditor(),
+                    [
+                        Item(open, () => _ = chat.OpenEditor()),
+                        Item(chat.L("chat.reveal_in_file_manager"), () => chat.RevealProject(directory)),
+                        Item(chat.L("chat.copy_path"), () =>
+                        {
+                            if (chat.window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(directory);
+                        })
+                    ]));
                 }
                 foreach (var tool in Tools())
                 {
@@ -175,12 +183,12 @@ public sealed partial class Workspace
         private Node Segments(string icon, string title, bool labels, bool enabled, Action run, MenuEntry[] alternatives)
         {
             var primary = Row(Design.Icon(icon, 14)).AlignItems(Align.Center).Justify(Justify.Center)
-                .Padding(labels ? 8 : 5, 0).Height(24).Gap(4).Role(SemanticRole.Button)
+                .Padding(labels ? 10 : 5, 0).Height(24).Gap(4).Role(SemanticRole.Button)
                 .AccessibleName(title).ToolTip(title).Clickable(run).Enabled(enabled).Hover(s => s.Background(Design.Hover));
             if (labels) primary.Add(Text(title).MaxLines(1).FontSize(14));
-            return Row(primary, Stack().Width(1).Height(14).Background(Design.Border),
+            return Row(primary, Stack().Width(1).Height(16).Background(Design.Border),
                 WindowMenuAnchor.Attach(Design.IconButton("chevron-down", title, () => { }, 12, 24), alternatives))
-                .AlignItems(Align.Center).Height(26).Border(1, Design.Border).CornerRadius(10);
+                .Padding(1, 0).AlignItems(Align.Center).Height(26).Border(1, Design.Border).CornerRadius(10);
         }
     }
 }
