@@ -84,7 +84,8 @@ public sealed partial class Workspace
         if (section == "settings.plugins")
         {
             PluginBrowsing = false;
-            PluginProject ??= (string?)Projects.FirstOrDefault(p => (string?)p["id"] == (string?)ThreadMeta(SessionId)?["project_id"])?["root"];
+            var projectId = (string?)ThreadMeta(SessionId)?["project_id"] ?? (string?)Settings?["last_project_id"];
+            PluginProject ??= (string?)Projects.FirstOrDefault(p => (string?)p["id"] == projectId)?["root"];
             if (Design.Compact)
             {
                 foreach (var harness in PluginHarnesses())
@@ -122,8 +123,8 @@ public sealed partial class Workspace
     private static string? OptionalValue(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private Node SettingSwitch(string labelKey, string path, string patch, bool fallback = false, bool inverse = false) =>
-        SettingRow(labelKey, SettingToggle(labelKey, () => (ReadSetting(path)?.GetValue<bool>() ?? fallback) ^ inverse,
-            value => PatchSetting(patch, value ^ inverse)));
+        SettingToggle(labelKey, () => (ReadSetting(path)?.GetValue<bool>() ?? fallback) ^ inverse,
+            value => PatchSetting(patch, value ^ inverse), includeLabel: true);
 
     private Node SettingChoice(string labelKey, string path, string patch, string fallback,
         params (string Value, string Label)[] choices)

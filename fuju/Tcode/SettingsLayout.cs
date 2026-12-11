@@ -191,13 +191,14 @@ public sealed partial class Workspace
             .AlignItems(Align.Center).MinHeight(44);
     }
 
-    private Node SettingToggle(string key, Func<bool> value, Action<bool> set)
+    private Node SettingToggle(string key, Func<bool> value, Action<bool> set, bool includeLabel = false)
     {
-        return Row(Dynamic(() => Row(Spacer().Width(16).Height(16).CornerRadius(8).Background(Design.Canvas))
+        var track = Row(Dynamic(() => Row(Spacer().Width(16).Height(16).CornerRadius(8).Background(Design.Canvas))
                     .Justify(value() ? Justify.End : Justify.Start).AlignItems(Align.Center).Grow().Padding(2)))
             .Width(36).Height(20).AlignItems(Align.Stretch).CornerRadius(10)
-            .Background(() => window.Theme.Get(value() ? Design.Blue : Design.Secondary))
-            .Clickable(() => set(!value())).Focusable().Role(SemanticRole.Switch).Semantics(s => s.Toggled(value()))
+            .Background(() => window.Theme.Get(value() ? Design.Blue : Design.Secondary));
+        Node target = includeLabel ? SettingRow(key, track, inlineControl: true) : track;
+        return target.Clickable(() => set(!value())).Focusable().Role(SemanticRole.Switch).Semantics(s => s.Toggled(value()))
             .AccessibleName(L(key));
     }
 }
