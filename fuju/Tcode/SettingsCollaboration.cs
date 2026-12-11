@@ -90,7 +90,11 @@ public sealed partial class Workspace
 
         Node Caption(string label, string hint) => Column(Text(L(label)).FontSize(14).LineHeight(20).FontWeight(500),
             Design.WrappedLabel(L(hint)).FontSize(12).LineHeight(16).Color(Design.Muted)).AlignItems(Align.Stretch).Gap(2);
-        Action? leavePlan = null;
+        void LeavePlan(bool save)
+        {
+            if (save) SavePlan();
+            close(false);
+        }
         Node Member(JsonNode member)
         {
             var editor = CollaborationField(TextArea(() => (string?)member["mandate"] ?? "", text => member["mandate"] = text)
@@ -99,7 +103,10 @@ public sealed partial class Workspace
             var roles = Entries(templates["roles"]).Select(role => (MenuEntry)MenuFlyoutItem((string)role["name"]!,
                 () => SetMandate((string)role["mandate"]!))).Append(MenuFlyoutItem(L("collaborations.members.template_none"),
                     () => SetMandate(""))).ToArray();
-            var bar = Row(Text(ModelName(member)).FontSize(14).FontWeight(500)).AlignItems(Align.Center).Gap(8);
+            var model = Row(Design.Icon(HarnessMark((string)member["provider"]!), 14),
+                Text(ModelName(member)).FontSize(12).LineHeight(16).MaxLines(1)).Gap(6).Padding(8, 0, 10, 0)
+                .Height(24).CornerRadius(12).Background(Design.Secondary).AlignItems(Align.Center);
+            var bar = Row(model).AlignItems(Align.Center).Gap(8);
             if (EffortOption(member) is {} option)
             {
                 var options = Entries(option["options"]).Where(o => o["unavailable"] == null).ToArray();
@@ -128,7 +135,7 @@ public sealed partial class Workspace
             return Column(bar, editor, Row(Text(L("collaborations.guide.label")).FontSize(12).Color(Design.Muted),
                     Text(GuideState(guide)).FontSize(12).Color(string.IsNullOrWhiteSpace((string?)guide?["text"]) ? Design.Muted : Design.Positive),
                     Spacer().Grow(),
-                    SubtleButton(L("collaborations.guide.edit"), async () => await EditCollaborationGuide(member, ModelName(member), lead.Value, leavePlan))))
+                    SubtleButton(L("collaborations.guide.edit"), async () => await EditCollaborationGuide(member, ModelName(member), lead.Value, LeavePlan))))
                 .Gap(8).AlignItems(Align.Stretch).Padding(10).Border(1, Design.Border).CornerRadius(10);
         }
 
@@ -152,7 +159,6 @@ public sealed partial class Workspace
                         .Border(1, Design.Border).CornerRadius(10).MenuFlyout(MemberMenu))
                 .AlignItems(Align.End).Gap(8), memberList).AlignItems(Align.Stretch).Gap(8)).AlignItems(Align.Stretch).Gap(16);
 
-        leavePlan = () => { SavePlan(); close(false); };
         var footer = Row().Gap(8).AlignItems(Align.Center);
         if (existing != null) footer.Add(SubtleButton(L("collaborations.remove"), () =>
         {
@@ -205,9 +211,11 @@ public sealed partial class Workspace
         if (seen.Count == 0) yield return SettingsEmptyRow(L("collaborations.guide.empty"));
     }
 
-    private string GuideState(JsonNode? guide) => guide?["researched_at"] is JsonValue date
+    private string GuideState(JsonNode? guide) =>
+        string.IsNullOrWhiteSpace((string?)guide?["text"]) ? L("collaborations.guide.none")
+        : guide?["researched_at"] is JsonValue date
         ? L("collaborations.guide.researched").Replace("%{ago}", TimeLabel(date.GetValue<long>()))
-        : L(string.IsNullOrWhiteSpace((string?)guide?["text"]) ? "collaborations.guide.none" : "collaborations.guide.written");
+        : L("collaborations.guide.written");
 
     private async Task ResearchCollaborationGuide(JsonNode model, string name, JsonNode lead, Action? close)
     {
@@ -235,36 +243,70 @@ public sealed partial class Workspace
         });
     }
 
-    private async Task EditCollaborationGuide(JsonNode model, string name, JsonNode? lead = null, Action? leave = null)
-    {
-        var stored = Entries(Settings?["model_guides"]).FirstOrDefault(g => SameCollaborationModel(g, model));
-        var guide = stored?.DeepClone().AsObject() ?? new JsonObject
+    private Task EditCollaborationGuide(JsonNode model, string name, JsonNode? lead = null, Action<bool>? leave = null) =>
+        SettingsDialog(L("collaborations.guide.dialog").Replace("%{model}", name), close =>
         {
-            ["provider"] = model["provider"]?.DeepClone(), ["profile_id"] = model["profile_id"]?.DeepClone(),
-            ["model"] = model["model"]?.DeepClone()
-        };
-        string last = (string?)guide["text"] ?? "";
-        var area = CollaborationField(TextArea(() => last, value =>
-        {
-            if (value == last) return;
-            last = value;
-            guide["text"] = value;
-            PatchSetting("model_guide", guide.DeepClone());
-        }).Placeholder(L("collaborations.guide.placeholder")), 6, 16);
-        await SettingsDialog(L("collaborations.guide.dialog").Replace("%{model}", name), close =>
-        {
+            JsonNode? Stored() => Entries(Settings?["model_guides"]).FirstOrDefault(g => SameCollaborationModel(g, model));
+            var draft = new Signal<string>((string?)Stored()?["text"] ?? "");
+            var area = CollaborationField(TextArea(() => draft.Value, value =>
+            {
+                if (draft.Value == value) return;
+                draft.Value = value;
+                var guide = Stored()?.DeepClone().AsObject() ?? new JsonObject
+                {
+                    ["provider"] = model["provider"]?.DeepClone(), ["profile_id"] = model["profile_id"]?.DeepClone(),
+                    ["model"] = model["model"]?.DeepClone()
+                };
+                guide["text"] = value;
+                PatchSetting("model_guide", guide);
+            }).Placeholder(L("collaborations.guide.placeholder")), 6, 16);
+            Effect.Start(() =>
+            {
+                _ = SettingsRevision;
+                if (!area.IsFocused) draft.Value = (string?)Stored()?["text"] ?? "";
+            });
+            var state = Dynamic(() =>
+            {
+                _ = SettingsRevision;
+                var guide = Stored();
+                var row = Row(Text(GuideState(guide)).FontSize(12).LineHeight(16)
+                    .Color(string.IsNullOrWhiteSpace((string?)guide?["text"]) ? Design.Muted : Design.SuccessFill))
+                    .AlignItems(Align.Center).Gap(8);
+                if (guide?["thread_id"] is JsonValue thread)
+                {
+                    row.Add(Spacer().Grow());
+                    row.Add(SubtleButton(L("collaborations.guide.open_thread"), () =>
+                    {
+                        close(false);
+                        leave?.Invoke(false);
+                        SelectSession(thread.ToString());
+                    }));
+                }
+                return row;
+            });
             var footer = Row().Gap(8).AlignItems(Align.Center);
             if (lead != null)
             {
-                footer.Add(SubtleButton(L(string.IsNullOrWhiteSpace(last) ? "collaborations.guide.research" : "collaborations.guide.research_again"),
-                    async () => await ResearchCollaborationGuide(model, name, lead, () => { close(true); leave?.Invoke(); })));
-                footer.Add(Text(L("collaborations.guide.on_lead").Replace("%{model}", (string?)lead["model"] ?? ""))
-                    .Wrap().FontSize(12).Color(Design.Muted));
+                string ResearchLabel() => L(string.IsNullOrWhiteSpace(draft.Value)
+                    ? "collaborations.guide.research" : "collaborations.guide.research_again");
+                footer.Add(Row(Design.Icon("sparkles", 16), Text(ResearchLabel).FontSize(16).LineHeight(24))
+                    .Height(32).Gap(6).Padding(12, 0).AlignItems(Align.Center).CornerRadius(10).Border(1, Design.Input)
+                    .Foreground(Design.Ink).Hover(s => s.Background(Design.Hover)).Focusable()
+                    .Role(Fuju.Accessibility.SemanticRole.Button)
+                    .Clickable(async ct => await ResearchCollaborationGuide(model, name, lead, () =>
+                    {
+                        close(true);
+                        leave?.Invoke(true);
+                    })));
+                string on = AvailableModels().FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), lead))?.Name
+                    ?? (string?)lead["model"] ?? "";
+                footer.Add(Design.WrappedLabel(L("collaborations.guide.on_lead").Replace("%{model}", on))
+                    .FontSize(12).LineHeight(16).Color(Design.Muted).Grow());
             }
-            footer.Add(Spacer().Grow());
-            footer.Add(AccentButton(L("collaborations.guide.done"), () => close(true)));
-            return Column(Text(L("collaborations.guide.hint")).Wrap().FontSize(12).Color(Design.Muted), area, footer)
-                .AlignItems(Align.Stretch).Gap(10);
+            else footer.Add(Spacer().Grow());
+            footer.Add(AlertButton(L("collaborations.guide.done"), () => close(true), primary: true));
+            return Column(Column(Design.WrappedLabel(L("collaborations.guide.hint")).FontSize(12).LineHeight(16)
+                        .Color(Design.Muted), area, state).AlignItems(Align.Stretch).Gap(8), footer)
+                .AlignItems(Align.Stretch).Gap(16);
         }, wide: true);
-    }
 }
