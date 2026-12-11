@@ -114,15 +114,18 @@ public sealed partial class Workspace
             if (chevron) line.Add(Design.Icon("chevron-down", 12));
             return line;
         }
+        bool Open(bool branches) => activeCheckoutMenu.Value == (SessionId, branches);
         var location = Chip("folder-closed", title, draft && enabled);
-        if (draft && enabled) location.Padding(10, 0).Height(32).Border(1, Design.Border).CornerRadius(10)
+        if (draft && enabled) location.Padding(10, 0).Height(32).Border(1, () => window.Theme.Get(Open(false) ? Design.Blue : Design.Border))
+            .Background(() => Open(false) ? window.Theme.Get(Design.Secondary) : Color.Transparent).CornerRadius(10)
             .Hover(style => style.Background(Design.Hover)).Clickable(() => OpenCheckoutMenu(location, false, panelsHead))
             .AccessibleName(title).Role(Fuju.Accessibility.SemanticRole.Button).TestId("checkout-location");
         var picker = Chip("git-branch", selected, enabled);
         if (!ViewOnly)
         {
             string label = L(creatingTree ? "composer.worktree_base_named" : "composer.branch_named").Replace("%{branch}", selected);
-            picker.Height(32).Padding(10, 0).Border(1, Design.Border).CornerRadius(10)
+            picker.Height(32).Padding(11, 0).Border(1, () => window.Theme.Get(Open(true) ? Design.Blue : Design.Border))
+                .Background(() => Open(true) ? window.Theme.Get(Design.Secondary) : Color.Transparent).CornerRadius(10)
                 .Hover(style => style.Background(Design.Hover)).Clickable(() => OpenCheckoutMenu(picker, true, panelsHead))
                 .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(label).Enabled(enabled).TestId("checkout-branch");
             if (!enabled) picker.ToolTip(L("composer.wait_turn"));

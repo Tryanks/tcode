@@ -7,11 +7,15 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private readonly Signal<(string Session, bool Branches)?> activeCheckoutMenu = new(null);
+
     private void OpenCheckoutMenu(Node anchor, bool branches, bool panelsHead)
     {
         if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } scope || ViewOnly ||
             Flag(SessionStatus, "checkout_blocked")) return;
+        if (activeCheckoutMenu.Value.HasValue) return;
         string session = SessionId;
+        activeCheckoutMenu.Value = (session, branches);
         var lifetime = new Fuju.Scope(scope, this);
         lifetime.Run(() =>
         {
@@ -20,6 +24,7 @@ public sealed partial class Workspace
             void Close()
             {
                 if (layer == null) return;
+                activeCheckoutMenu.Value = null;
                 host.RemoveOverlay(layer);
                 layer = null;
                 cancelled.Dispose();
@@ -68,11 +73,11 @@ public sealed partial class Workspace
                 return rows;
             });
             var menu = Column(ScrollView(list).MaxHeight(Math.Min(280, Math.Max(1, window.Size.Height - 32))))
-                .AlignItems(Align.Stretch).Padding(8).CornerRadius(12).Border(1, Design.Border).Background(Design.Popover)
-                .Elevation(Design.OverlayShadow).Clip().Role(SemanticRole.Menu).TestId(branches ? "checkout-branches-menu" : "checkout-location-menu");
+                .AlignItems(Align.Stretch).Padding(8, 10, 8, 8).CornerRadius(12).Border(1, Design.Border).Background(Design.Popover)
+                .Clip().Role(SemanticRole.Menu).TestId(branches ? "checkout-branches-menu" : "checkout-location-menu");
             var outside = Stack().AlignSelf(Align.Stretch, Align.Stretch).Background(Color.Transparent)
                 .OnPointerPressed(e => e.Handled = true).OnPointerReleased(e => { e.Handled = true; window.Post(Close); });
-            layer = new ComposerPopoverPlacement(outside, menu, anchor.BoundsInWindow, branches ? 230 : 210,
+            layer = new ComposerPopoverPlacement(outside, new CompactMenuFrame(menu), anchor.BoundsInWindow, branches ? 230 : 210,
                 below: panelsHead, rightAligned: branches, offset: 0);
             layer.Font(Design.Sans).Focusable().FocusScope(contain: true).OnKeyDown(e =>
             {
