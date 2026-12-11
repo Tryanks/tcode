@@ -41,6 +41,9 @@ def read_capture(directory, side, route, theme):
     if "assembly_sha256" in environment:
         record["Tcode.dll_sha256"] = environment["assembly_sha256"]
     record.update(image_sha256=sha256(frame), witness=result["witness"])
+    for field in ("acknowledged", "input"):
+        if field in result:
+            record[field] = result[field]
     return frame, record
 
 
