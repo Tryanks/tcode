@@ -10,6 +10,14 @@ namespace Tcode.Tests;
 [DoNotParallelize]
 public sealed class SidebarIntegrationTests
 {
+    // Host snapshots may replace a virtual row between pointer events. Hit the
+    // current surface at the visible control's location, as the native pointer does.
+    private static void ClickControl(UITest app, Node control)
+    {
+        var box = control.BoundsInWindow;
+        app.Window.Click(new Point(box.X + box.Width / 2, box.Y + box.Height / 2));
+    }
+
     [TestMethod]
     public async Task AnExistingProjectCanBeFoundAndOpenedFromTheGroupedSidebar()
     {
@@ -35,7 +43,7 @@ public sealed class SidebarIntegrationTests
             {
                 string create = "new-in-project-" + projectId;
                 app.RunUntil(() => app.FindAll<Node>().Any(n => n.TestIdentifier == create), TimeSpan.FromSeconds(30));
-                app.Click(create);
+                ClickControl(app, app.FindByTestId(create));
                 bool ThreadRow(Node n) => n.TestIdentifier is { } key && key.StartsWith("thread-", StringComparison.Ordinal) && key != "thread-search";
                 app.RunUntil(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "message-input"), TimeSpan.FromSeconds(30));
                 Assert.IsFalse(app.FindAll<Node>().Any(ThreadRow));
@@ -64,7 +72,7 @@ public sealed class SidebarIntegrationTests
                 Assert.AreEqual(256f, conversation.X, 1f);
                 Assert.AreEqual(134f, conversation.Width, 1f);
                 Assert.AreEqual(17, (int?)DevicePreferences.Read("future_option"));
-                Assert.IsEmpty(workspace.Error);
+                Assert.IsEmpty(workspace.Error, workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit()); }
         }
@@ -250,16 +258,16 @@ public sealed class SidebarIntegrationTests
                 app.RunUntil(() => app.FindAllAccessible(Fuju.Accessibility.SemanticRole.Button)
                     .Any(button => button.Name == "Settled 1"), TimeSpan.FromSeconds(30));
                 Assert.IsFalse(Shown());
-                app.Click(app.FindByLabel("Settled 1"));
+                ClickControl(app, app.FindByLabel("Settled 1"));
                 app.RunUntil(Shown, TimeSpan.FromSeconds(30));
-                app.Click(app.FindByLabel("Settled 1"));
+                ClickControl(app, app.FindByLabel("Settled 1"));
                 app.RunUntil(() => !Shown(), TimeSpan.FromSeconds(8));
                 app.Host.AppWindow.Post(() => workspace.RequestThread("done", null));
                 app.RunUntil(Shown, TimeSpan.FromSeconds(30));
-                app.Click(app.FindByLabel("Settled 1"));
+                ClickControl(app, app.FindByLabel("Settled 1"));
                 app.RunUntilIdle();
                 Assert.IsTrue(Shown());
-                Assert.IsEmpty(workspace.Error);
+                Assert.IsEmpty(workspace.Error, workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

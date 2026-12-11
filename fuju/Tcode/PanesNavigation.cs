@@ -80,9 +80,9 @@ public sealed partial class Workspace
             .OrderBy(t => t.Offset).ThenBy(t => t.Forward).Select(t => t.Pane).FirstOrDefault();
     }
 
-    private static void SetThread(Pane pane, string id)
+    private static void SetThread(Pane pane, string id, bool newlyCreated = false)
     {
-        if (pane.View != null) pane.View.SelectThisPane(id);
+        if (pane.View != null) pane.View.SelectThisPane(id, newlyCreated);
         else pane.Thread.Select(id);
     }
 

@@ -254,7 +254,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             window.Post(() =>
             {
                 if (StillWaiting() && (string?)draft?["type"] == "session_id" && (string?)draft["content"] is { } created)
-                    SelectPaneSession(created, slot);
+                    SelectPaneSession(created, slot, newlyCreated: true);
             });
         }
         if (!latest) { await OpenDraft().ConfigureAwait(false); return; }
@@ -273,7 +273,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         owner.SelectPaneSession(id, paneOwner == null ? owner.ActivePane : paneSlot!);
     }
 
-    private void SelectThisPane(string id)
+    private void SelectThisPane(string id, bool newlyCreated = false)
     {
         if (id == SessionId) { OpenConversation(); return; }
         if (SessionId.Length > 0)
@@ -281,7 +281,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         ResetTools();
         replica.Select(id);
         SessionId = id;
-        if (id.Length > 0 && SessionMeta == null) _ = ResolveSelectedThread(id);
+        // A successful creation reply can precede its index event. A fresh draft
+        // is resident in the host and has no persisted family to look up yet.
+        if (!newlyCreated && id.Length > 0 && SessionMeta == null) _ = ResolveSelectedThread(id);
         if (id.Length > 0)
             foreach (var topic in ThreadTopics) Subscribe(topic, SessionFields(id));
         Page = "chat";
@@ -310,7 +312,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             if (owner.Unmounted.IsCancellationRequested || owner.navigationVersion != version ||
                 owner.ActivePane != pane || owner.Page != from) return;
             if ((string?)response?["type"] == "session_id" && (string?)response["content"] is { } id)
-                owner.SelectPaneSession(id, pane);
+                owner.SelectPaneSession(id, pane, newlyCreated: true);
         });
     }
 }

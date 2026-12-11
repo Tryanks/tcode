@@ -90,8 +90,8 @@ public sealed partial class Workspace
         if (!PaneList.Contains(into) || into.Thread.SessionId.Length > 0 || response?["type"]?.ToString() != "session_id" ||
             (string?)response["content"] is not { } created) return;
         // The user may already have focused a different pane while the host was preparing the draft.
-        if (ActivePaneId == into.Id) SelectPaneSession(created, into);
-        else SetThread(into, created);
+        if (ActivePaneId == into.Id) SelectPaneSession(created, into, newlyCreated: true);
+        else SetThread(into, created, newlyCreated: true);
     }
 
     private void FocusNextPane(int direction)
@@ -104,7 +104,7 @@ public sealed partial class Workspace
         window.Post(() => active.FocusTarget?.Focus());
     }
 
-    private void SelectPaneSession(string session, Pane target)
+    private void SelectPaneSession(string session, Pane target, bool newlyCreated = false)
     {
         navigationVersion++;
         var existing = session.Length == 0 ? null : PaneList.FirstOrDefault(p => p.Thread.SessionId == session);
@@ -119,8 +119,7 @@ public sealed partial class Workspace
             slot.History.Add(session);
             slot.Cursor = slot.History.Count - 1;
         }
-        if (slot.View != null) slot.View.SelectThisPane(session);
-        else slot.Thread.Select(session);
+        SetThread(slot, session, newlyCreated);
         if (slot.Id == 0 && session.Length == 0) Page = "chat";
     }
 
