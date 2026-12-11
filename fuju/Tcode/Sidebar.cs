@@ -407,7 +407,7 @@ public sealed partial class Workspace
                 .Role(SemanticRole.Button).AccessibleName(L("sidebar.thread").Replace("%{title}", title)).ToolTip(title);
             if (Design.Compact)
             {
-                bool Open(Point? position)
+                bool Open(Point? position, bool pointer = false)
                 {
                     var bounds = row.BoundsInWindow;
                     List<ThreadAction> Choices()
@@ -415,9 +415,9 @@ public sealed partial class Workspace
                         var current = CurrentMeta();
                         return CompactThreadActions(id, current, Title(current));
                     }
-                    return OpenThreadMenu(row, position ?? new Point(bounds.X, bounds.Y + bounds.Height), Title(CurrentMeta()), Choices);
+                    return OpenThreadMenu(row, position ?? new Point(bounds.X, bounds.Y + bounds.Height), Title(CurrentMeta()), Choices, pointer);
                 }
-                row.OnContextRequested(e => e.Handled = Open(e.Position))
+                row.OnContextRequested(e => e.Handled = Open(e.Position, e.Source == Fuju.Input.ContextRequestSource.Pointer))
                     .Semantics(new ThreadMenuSemantics(() => Open(null)));
             }
             else row.ContextMenu(ThreadActions(id, meta, title).Select(action => action.MenuEntry()).ToArray());

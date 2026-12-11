@@ -32,8 +32,8 @@ public sealed partial class Workspace
 
     private Node ArrangeThreadsView()
     {
-        var done = Row(Text(L("sidebar.arrange_done")).FontSize(16).LineHeight(24)).AlignItems(Align.Center).Padding(16, 0).Height(44)
-            .Role(SemanticRole.Button).Clickable(() => Page = arrangeOrigin).TestId("arrange-done");
+        var done = Row(Text(L("sidebar.arrange_done")).FontSize(16).LineHeight(24)).AlignItems(Align.Center).Padding(12, 0).Height(32)
+            .Role(SemanticRole.Button).Focusable().AccessibleName(L("sidebar.arrange_done")).Clickable(() => Page = arrangeOrigin).TestId("arrange-done");
         var header = CompactNavigationBar(() => "", () => "", () => { }, () => false, () => done);
         var title = Text(L("sidebar.arrange_title")).FontSize(20).LineHeight(28).FontWeight(600).Padding(16, 8, 16, 0);
         var hint = Text(L("sidebar.arrange_hint")).FontSize(14).LineHeight(20).Foreground(Design.Muted).Wrap().Padding(16, 8);

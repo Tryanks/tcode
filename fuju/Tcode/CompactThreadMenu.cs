@@ -1,6 +1,6 @@
 using Fuju;
 using Fuju.Accessibility;
-using Fuju.Theming;
+using Fuju.Graphics;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -11,6 +11,28 @@ public sealed partial class Workspace
     {
         public void Describe(SemanticsBuilder semantics) => semantics.Actions(SemanticActions.ShowContextMenu);
         public bool Perform(Node node, in SemanticActionRequest request) => request.Action == SemanticAction.ShowContextMenu && open();
+    }
+
+    private sealed class ThreadMenuFrame : Layout
+    {
+        internal ThreadMenuFrame(Node content) => AddChild(content);
+
+        protected override Size Arrange(LayoutChildren children, Constraints constraints)
+        {
+            var size = children[0].Measure(constraints);
+            children[0].Place(0, 0);
+            return size;
+        }
+
+        protected override void PaintContent(PaintContext context)
+        {
+            if (WindowHost is not { } host) return;
+            var bounds = new Rect(0, 0, Bounds.Width, Bounds.Height);
+            var ink = host.Theme.IsDark ? Color.Black : host.Theme.Get(Design.Ink);
+            var corners = new CornerRadii(12);
+            context.DrawShadow(bounds, corners, new BoxShadow(0, 1, 4, 0, ink.WithAlpha(.06f)));
+            context.DrawShadow(bounds, corners, new BoxShadow(0, 16, 80, -12, ink.WithAlpha(.22f)));
+        }
     }
 
     private sealed class ThreadMenuPlacement : Layout
@@ -44,7 +66,7 @@ public sealed partial class Workspace
         }
     }
 
-    private bool OpenThreadMenu(Node anchor, Point point, string title, Func<List<ThreadAction>> choices)
+    private bool OpenThreadMenu(Node anchor, Point point, string title, Func<List<ThreadAction>> choices, bool pointer)
     {
         if (WindowHost is not { } host || sidebarScope is not { IsDisposed: false } owner) return false;
         var actions = choices();
@@ -52,6 +74,7 @@ public sealed partial class Workspace
         var lifetime = new Fuju.Scope(owner, this);
         lifetime.Run(() =>
         {
+            if (pointer) anchor.Background(Design.Hover);
             Node? layer = null;
             CancellationTokenRegistration cancel = default;
             void Close()
@@ -61,7 +84,11 @@ public sealed partial class Workspace
                 layer = null;
                 cancel.Dispose();
                 lifetime.Dispose();
-                if (anchor.IsMounted) anchor.Focus();
+                if (anchor.IsMounted)
+                {
+                    if (pointer) anchor.Background(Color.Transparent);
+                    anchor.Focus();
+                }
             }
             void Choose(ThreadAction action)
             {
@@ -75,21 +102,30 @@ public sealed partial class Workspace
             }
             var rows = new List<Node>();
             var items = Column().AlignItems(Align.Stretch);
+            // A GPUI menu keeps touch targets and separator margins when it overflows. Captions and
+            // separator strokes flex down to their content minimum before the list begins scrolling.
+            int separators = actions.Count(a => a.Execute == null && a.Label.Length == 0);
+            int captions = actions.Count(a => a.Execute == null && a.Label.Length > 0);
+            int buttons = actions.Count - separators - captions;
+            float minimum = 10 + buttons * 44 + separators * 8 + captions * 16;
+            float available = Math.Max(0, window.Size.Height - 16 - minimum);
+            float stroke = Math.Clamp(available / Math.Max(1, separators), 0, 1);
+            float captionHeight = 16 + Math.Clamp((available - separators * stroke) / Math.Max(1, captions), 0, 12);
             float contentHeight = 10;
             foreach (var action in actions)
             {
                 if (action.Execute == null && action.Label.Length == 0)
                 {
-                    items.Add(Column(Spacer().Height(1).Background(Design.Border)).Height(8)
+                    items.Add(Column(Spacer().Height(stroke).Background(Design.Border)).Height(8 + stroke)
                         .AlignItems(Align.Stretch).Justify(Justify.Center).Padding(4, 0));
-                    contentHeight += 8;
+                    contentHeight += 8 + stroke;
                     continue;
                 }
                 if (action.Execute == null)
                 {
                     items.Add(Row(Text(action.Label).FontSize(12).LineHeight(16).Foreground(Design.Muted))
-                        .Padding(12, 0).AlignItems(Align.Center).Height(24));
-                    contentHeight += 24;
+                        .Padding(12, 0).AlignItems(Align.Center).Height(captionHeight));
+                    contentHeight += captionHeight;
                     continue;
                 }
                 Node icon = action.Checked == true ? Design.Icon("check", 16) : Spacer().Width(16);
@@ -109,11 +145,11 @@ public sealed partial class Workspace
                 contentHeight += 44;
                 items.Add(row);
             }
-            var menu = Column(ScrollView(items).Grow()).Padding(4)
+            var menu = Column(ScrollView(items).Grow()).Padding(5, 4)
                 .AlignItems(Align.Stretch).Background(Design.Popover).Border(1, Design.Border).CornerRadius(12)
-                .Elevation(ThemeElevation.Popup).Clip().Role(SemanticRole.Menu).AccessibleName(title).TestId("thread-actions");
+                .Clip().Role(SemanticRole.Menu).AccessibleName(title).TestId("thread-actions");
             var dismiss = Stack().Background(Color.Transparent).OnPointerPressed(e => { e.Handled = true; Close(); });
-            var placement = new ThreadMenuPlacement(dismiss, menu, point, contentHeight);
+            var placement = new ThreadMenuPlacement(dismiss, new ThreadMenuFrame(menu), point, contentHeight);
             layer = placement.Font(Design.Sans).FocusScope(contain: true).OnKeyDown(e =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }
