@@ -119,7 +119,7 @@ public sealed partial class Workspace
         private (int Cols, int Rows, int Width, int Height) sent;
         protected override Node Build() =>
             Canvas(Paint)
-                .Font(CodeFont).AccessibleName(owner.L("terminal.content"))
+                .Font(Design.TerminalFont).AccessibleName(owner.L("terminal.content"))
                 .Clickable(() => input.Focus()).Grow();
 
         private void Paint(CanvasContext context)

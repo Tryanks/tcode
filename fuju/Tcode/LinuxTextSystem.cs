@@ -9,6 +9,7 @@ internal sealed unsafe partial class LinuxTextSystem(ITextSystem backend) : Bund
 {
     private readonly List<(FontFaceInfo Info, nint Face)> faces = [];
     private readonly Dictionary<FontId, (nint Face, bool Slant)> selected = [];
+    private bool resolvedSystemMono;
     private byte[]? lastCoverage;
     private byte[]? lastRgb;
 
@@ -29,7 +30,7 @@ internal sealed unsafe partial class LinuxTextSystem(ITextSystem backend) : Bund
         base.AddFont(data);
         foreach (var info in FontFaceInfo.Read(data))
         {
-            if (info.Family is not ("DM Sans" or "DM Sans 9pt" or "Lilex")) continue;
+            if (info.Family is not ("DM Sans" or "DM Sans 9pt" or "Lilex" or "DejaVu Sans Mono")) continue;
             fixed (byte* pointer = data)
             {
                 nint face = Open(pointer, (nuint)data.Length, (uint)info.Index);
@@ -40,6 +41,11 @@ internal sealed unsafe partial class LinuxTextSystem(ITextSystem backend) : Bund
 
     public override FontId ResolveFont(in FontDescriptor descriptor)
     {
+        if (descriptor.Family == "DejaVu Sans Mono" && !resolvedSystemMono)
+        {
+            resolvedSystemMono = true;
+            LinuxMonoFont.LoadInto(this);
+        }
         FontId id = base.ResolveFont(descriptor);
         int best = int.MaxValue;
         foreach (var (info, face) in faces)

@@ -72,7 +72,9 @@ internal static partial class Design
     internal static readonly FontFamily Sans = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsWindows()
         ? FontFamily.System : FontFamily.FromResource(Assets, "Tcode.Fonts.DMSans");
     internal static readonly FontFamily Mono = OperatingSystem.IsMacOS() ? new FontFamily("Menlo")
-        : OperatingSystem.IsWindows() ? new FontFamily("Consolas") : LoadLilex();
+        : OperatingSystem.IsWindows() ? new FontFamily("Consolas")
+        : OperatingSystem.IsLinux() ? new FontFamily("DejaVu Sans Mono") : LoadLilex();
+    internal static readonly FontFamily TerminalFont = OperatingSystem.IsLinux() ? LoadLilex() : Mono;
 
     private static FontFamily LoadLilex()
     {

@@ -229,7 +229,7 @@ public sealed partial class Workspace
     private Node TerminalPane(ulong id)
     {
         var screen = terminalFrames[id];
-        var output = TextArea(screen.Document).Wrap(false).ReadOnly(true).Font(CodeFont)
+        var output = TextArea(screen.Document).Wrap(false).ReadOnly(true).Font(Design.TerminalFont)
             .Header(L("terminal.content")).Grow();
         void Send(string keys) => WriteTerminal(id, keys);
         var input = TextField().Enabled(!ViewOnly);
