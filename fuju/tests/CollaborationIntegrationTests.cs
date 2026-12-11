@@ -83,7 +83,13 @@ public sealed class CollaborationIntegrationTests
                 app.RunUntil(() => workspace.Online, TimeSpan.FromSeconds(20));
                 app.Click(app.FindByLabel("Settings"));
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Collaboration"));
-                app.Click(app.FindByLabel("Collaboration"));
+                var navigation = app.FindByLabel("Collaboration");
+                app.Click(app.FindByLabel("System notifications"));
+                app.RunUntil(() => (bool?)DevicePreferences.Read("system_notifications") == true);
+                app.AdvanceTime(TimeSpan.FromMilliseconds(20));
+                Assert.AreSame(navigation, app.FindByLabel("Collaboration"),
+                    "An unrelated preference change must preserve the current navigation target.");
+                app.Click(navigation);
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Notebook reviewer"));
                 app.Click(app.FindByLabel("Notebook reviewer · model guide"));
                 app.RunUntil(() => app.FindAll<TextEditorNode>().Any(e => e.Text == "Review the notebook."));

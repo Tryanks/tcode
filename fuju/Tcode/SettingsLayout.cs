@@ -69,13 +69,25 @@ public sealed partial class Workspace
                 .AlignItems(Align.Center)).Height(52), FadedHairline()).AlignItems(Align.Stretch);
     }
 
-    private Node SettingsNavigation(bool compact) => ScrollView(Dynamic(() =>
+    private Node SettingsNavigation(bool compact)
     {
-        _ = SettingsRevision;
+        bool hostsLocally = !DesignWindow.MobileLayout && !OperatingSystem.IsBrowser();
+        var access = new Signal<(bool HasHost, string? HostName)>(default);
+        Effect.Start(() =>
+        {
+            _ = SettingsRevision;
+            access.Value = (HasHostSettings, IsLocalHost && !hostsLocally ? null : (string?)Hosting?["host_name"]);
+        });
+        return ScrollView(Dynamic(() => SettingsNavigationGroups(compact, hostsLocally, access.Value)))
+            .AlignSelf(Align.Stretch).Grow();
+    }
+
+    private Node SettingsNavigationGroups(bool compact, bool hostsLocally, (bool HasHost, string? HostName) access)
+    {
         var groups = Column().AlignItems(Align.Stretch).Gap(compact ? 24 : 16);
         void AddGroup(string caption, IEnumerable<SettingLink> links)
         {
-            var available = links.Where(link => (link.Key == "settings.general" || HasHostSettings)
+            var available = links.Where(link => (link.Key == "settings.general" || access.HasHost)
                 && (link.Key != "settings.browser" || !OperatingSystem.IsBrowser())).ToArray();
             if (available.Length == 0) return;
             Node Rows(IEnumerable<SettingLink> links)
@@ -107,14 +119,12 @@ public sealed partial class Workspace
         }
         // Native phone clients connect to an existing host. Only desktop clients
         // expose hosting settings as preferences for this device.
-        bool hostsLocally = !DesignWindow.MobileLayout && !OperatingSystem.IsBrowser();
         AddGroup(L("settings.this_device"), hostsLocally ? DeviceLinks : DeviceLinks.Take(1));
-        string? hostName = IsLocalHost && !hostsLocally ? null : (string?)Hosting?["host_name"];
-        string caption = hostName is { Length: > 0 } name
+        string caption = access.HostName is { Length: > 0 } name
             ? L("settings.machine_settings").Replace("%{name}", name) : L("settings.machine_settings_fallback");
         AddGroup(caption, OperatingSystem.IsBrowser() ? DeviceLinks.Skip(1).Take(3).Concat(MachineLinks) : MachineLinks);
         return groups.Padding(compact ? 16 : 8, compact ? 16 : 2, compact ? 16 : 8, 12);
-    })).AlignSelf(Align.Stretch).Grow();
+    }
 
     private Node SettingsNavRow(SettingLink link, bool compact) => Dynamic(() =>
     {
