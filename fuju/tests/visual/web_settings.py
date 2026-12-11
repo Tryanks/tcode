@@ -166,13 +166,23 @@ class Settings:
             if name == 'settings-restore-confirmation' and not re.search(r'(?im)^Cancel$', text):
                 match = None
             return match, text
-        match, text = witness(pixels, region)
+        def verify(pixels, width, region):
+            match, text = witness(pixels, region)
+            if not match and modal:
+                # Isolate the dialog paper from the dimmed workspace. Dark GPUI dialogs
+                # otherwise disappear into the page-wide adaptive OCR threshold.
+                left = max(0, width // 2 - 224)
+                right = min(width, width // 2 + 224)
+                match, dialog_text = witness(pixels, (left, 78, right, min(744, region[3])))
+                text += '\n\nDialog region\n' + dialog_text
+            return match, text
+        match, text = verify(pixels, self.width, region)
         resized = False
         if not match and self.width == 390:
             self.page.set_viewport_size({'width':1200, 'height':844})
             try:
                 full = settled_frame(self.page)
-                match, wide_text = witness(full, (0 if modal else 255, 52, 1200, 844))
+                match, wide_text = verify(full, 1200, (0 if modal else 255, 52, 1200, 844))
                 text += '\n\nSame open destination at 1200 × 844\n' + wide_text
                 resized = bool(match)
             finally:

@@ -7,7 +7,8 @@ def capture_desktop(page, output, status):
     driver = Settings(page, output, status, 1200)
     main = (255, 0, 1200, 844)
     toolbar = (615, 0, 1200, 54)
-    palette = (250, 55, 985, 650)
+    # Keep the dark palette's solid background inside the OCR region.
+    palette = (278, 95, 921, 555)
 
     def record(name, alternatives, region, timeout=75):
         status[name] = observe(page, output, name, alternatives, region=region, timeout=timeout)
