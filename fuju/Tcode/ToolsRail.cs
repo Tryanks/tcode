@@ -33,7 +33,7 @@ public sealed partial class Workspace
             float width = constraints.MaxWidth, height = constraints.MaxHeight;
             float rail = Math.Clamp((width - 680) / 2 - 32, 220, 300);
             bool room = !Design.Compact && width >= 944;
-            bool inline = !room && !Design.Compact;
+            bool inline = !room;
             if (lastInline != inline)
             {
                 lastInline = inline;

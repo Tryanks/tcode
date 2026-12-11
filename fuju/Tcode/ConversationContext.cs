@@ -46,8 +46,24 @@ public sealed partial class Workspace
 
     private void OpenContextUsage(Node anchor)
     {
+        string session = SessionId;
+        OpenConversationPopover(anchor, L("composer.context_window_title"), "context-usage", close =>
+            Dynamic(() =>
+            {
+                _ = Revision;
+                return ContextUsageBody(() =>
+                {
+                    close();
+                    if (session == SessionId && !ViewOnly && !Flag(SessionStatus, "conversation_read_only") && WindowDescriptor is { } descriptor)
+                        _ = EditContextWindow(session, descriptor);
+                });
+            }));
+    }
+
+    private void OpenConversationPopover(Node anchor, string title, string testId, Func<Action, Node> build)
+    {
         if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } scope) return;
-        string session = SessionId, title = L("composer.context_window_title");
+        string session = SessionId;
         var life = new Fuju.Scope(scope, this);
         life.Run(() =>
         {
@@ -62,14 +78,7 @@ public sealed partial class Workspace
                 life.Dispose();
                 anchor.Focus();
             }
-            void Edit()
-            {
-                Close();
-                if (session == SessionId && !ViewOnly && !Flag(SessionStatus, "conversation_read_only") && WindowDescriptor is { } descriptor)
-                    _ = EditContextWindow(session, descriptor);
-            }
-
-            var body = Dynamic(() => { _ = Revision; return ContextUsageBody(Edit); });
+            var body = build(Close);
             var dismiss = Stack().AlignSelf(Align.Stretch, Align.Stretch)
                 .Background(Design.Compact ? window.Theme.Get(Design.Scrim) : Color.Transparent)
                 .OnPointerPressed(e => e.Handled = true)
@@ -93,7 +102,7 @@ public sealed partial class Workspace
                     .CornerRadius(12).Elevation(Design.OverlayShadow).Clip();
                 layer = new ComposerPopoverPlacement(dismiss, surface, anchor.BoundsInWindow, 266);
             }
-            surface.Role(SemanticRole.Dialog).AccessibleName(title).TestId("context-usage");
+            surface.Role(SemanticRole.Dialog).AccessibleName(title).TestId(testId);
             layer.Focusable().FocusScope(contain: true).Font(Design.Sans).OnKeyDown(e =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
@@ -101,6 +110,10 @@ public sealed partial class Workspace
             host.ShowOverlay(layer, modal: true);
             cancelled = Unmounted.Register(() => host.AppWindow.Post(Close));
             layer.Focus();
+            Effect.Start(() =>
+            {
+                if (SessionId != session) window.Post(Close);
+            });
         });
     }
 

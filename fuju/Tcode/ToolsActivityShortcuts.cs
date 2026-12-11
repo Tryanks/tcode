@@ -20,17 +20,20 @@ public sealed partial class Workspace
             string label = L("background.pill").Replace("%{count}", tasks.Length.ToString());
             var content = Row(Spacer().Width(6).Height(6).CornerRadius(3).Background(Design.Muted),
                 Text(label).FontSize(14).LineHeight(20)).AlignItems(Align.Center).Gap(6);
-            items.Add(ActivityShortcut(content, label, "activity-background").Focusable().Flyout(() =>
-                Dynamic(() =>
-                {
-                    _ = Revision;
-                    return Column(Text(L("background.title")).FontSize(14).FontWeight(500),
-                        BackgroundActivityRows(SessionId, Elements(SessionStatus?["background_tasks"]), []))
-                        .Width(340).AlignItems(Align.Stretch).Gap(4);
-                })));
+            var button = ActivityShortcut(content, label, "activity-background").Focusable();
+            Node Body() => Dynamic(() =>
+            {
+                _ = Revision;
+                var rows = BackgroundActivityRows(SessionId, Elements(SessionStatus?["background_tasks"]), []);
+                return Design.Compact ? rows : Column(Text(L("background.title")).FontSize(14).FontWeight(500), rows)
+                    .Width(340).AlignItems(Align.Stretch).Gap(4);
+            });
+            items.Add(Design.Compact
+                ? button.Clickable(() => OpenConversationPopover(button, L("background.title"), "activity-background-sheet", _ => Body()))
+                : button.Flyout(Body));
         }
-        if (!IsToolOpen("agents") && AgentActivityShortcut() is { } agents) items.Add(agents);
-        if (!IsToolOpen("pull_requests") && PullRequestActivityShortcut() is { } links) items.Add(links);
+        if ((Design.Compact || !IsToolOpen("agents")) && AgentActivityShortcut() is { } agents) items.Add(agents);
+        if ((Design.Compact || !IsToolOpen("pull_requests")) && PullRequestActivityShortcut() is { } links) items.Add(links);
         if (SessionMeta?["fork_origin"] is { } origin)
         {
             string id = ToolString(origin, "thread_id");
@@ -78,7 +81,7 @@ public sealed partial class Workspace
         bool running = deliveries.Contains("running") || native.Any(agent => ToolString(agent, "status") == "in_progress");
         if (running || deliveries.Contains("awaiting_settle"))
             content.Add(Spacer().Width(6).Height(6).CornerRadius(3).Background(running ? Design.Blue : Design.Warning));
-        return ActivityShortcut(content, label, "activity-agents").Clickable(() => OpenTool("agents"));
+        return ActivityToolButton(content, label, "agents", "agents.title", OriginalAgentsPanel);
     }
 
     private Node? PullRequestActivityShortcut()
@@ -111,7 +114,20 @@ public sealed partial class Workspace
         if (ToolItems(Common.Activity?[SessionId]?["wakes"]?["pull_requests"])
             .Any(key => links.Any(link => JsonNode.DeepEquals(key, link["key"]))))
             parts.Add(Design.Icon("eye", 12).Foreground(Design.Muted));
-        return ActivityShortcut(parts, summary, "activity-pull-requests").Clickable(() => OpenTool("pull_requests"));
+        return ActivityToolButton(parts, summary, "pull_requests", "pull_requests.title", () => PullRequestsView());
+    }
+
+    private Node ActivityToolButton(Node content, string label, string mode, string titleKey, Func<Node> panel)
+    {
+        string id = "activity-" + mode.Replace('_', '-');
+        var button = ActivityShortcut(content, label, id).Focusable();
+        return button.Clickable(() =>
+        {
+            if (Design.Compact)
+                OpenConversationPopover(button, L(titleKey), id + "-sheet", _ => panel());
+            else
+                OpenTool(mode);
+        });
     }
 
     private static Node ActivityShortcut(Node content, string label, string id) =>
