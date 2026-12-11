@@ -132,7 +132,7 @@ public sealed partial class Workspace
         string Name() => (string?)Profile()?["display_name"] ?? (builtin ? ProviderTitle(kind) : id);
         bool Enabled() => ((bool?)Profile()?["enabled"] ?? true) || overview && Fields(Settings?["profiles"]).Any(p =>
             (string?)p.Value?["kind"] == kind && ((bool?)p.Value?["enabled"] ?? true));
-        var contents = HarnessLive(() => [Profile(), overview ? Settings?["profiles"] : null,
+        var contents = HarnessLive(() => [Profile(), HarnessDescriptor(kind, id), overview ? Settings?["profiles"] : null,
             Providers?["provider_snapshots"]?[id], Providers?["provider_versions"]?[kind]], () =>
                 ProfileCardContent(kind, id, Profile(), HarnessDescriptor(kind, id) ?? harness, builtin, overview));
         return HarnessActionRow(contents, Name, Enabled,
