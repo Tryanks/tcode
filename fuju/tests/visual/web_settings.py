@@ -11,6 +11,7 @@ from PIL import Image, ImageChops, ImageOps, ImageStat
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from web_narrow import observe, settled_frame
+from web_plugins import PLUGIN_ROUTES, capture_plugin_tabs
 
 
 # These settings are available on the serving machine from an authenticated Web session.
@@ -230,6 +231,7 @@ def capture_settings(page, output, results, width, targets, fixture_scene, profi
             (path / (name + '.txt')).write_text(str(error))
             driver.write_results()
     capture_children(driver, targets, fixture_scene, profile)
+    capture_plugin_tabs(driver, targets)
 
 # Open child pages using the actual controls at the capture width. A failed entry
 # remains a failed capture rather than substituting an image from another viewport.
@@ -253,12 +255,13 @@ DETAILS = {
     'settings-harness-account': ('harnesses', ('Codex',), ('Field Notes account',)),
     'settings-host-managed': ('git-platforms', ('forgejo.example.invalid',), ('Use this Git platform',)),
 }
-CONDITIONAL = {'settings-device-revoke', 'settings-group-device-revoke', 'settings-edit-collaboration','settings-model-guide','settings-harness-account','settings-host-managed'}
+DETAILS.update(PLUGIN_ROUTES)
+CONDITIONAL = set(PLUGIN_ROUTES) | {'settings-device-revoke', 'settings-group-device-revoke', 'settings-edit-collaboration','settings-model-guide','settings-harness-account','settings-host-managed'}
 
 
 def capture_children(driver, targets, fixture_scene, profile):
     for name, (section, actions, witnesses) in DETAILS.items():
-        if (targets and name not in targets) or (name in CONDITIONAL and name not in targets):
+        if name in PLUGIN_ROUTES or (targets and name not in targets) or (name in CONDITIONAL and name not in targets):
             continue
         try:
             driver.select(section)
@@ -386,8 +389,8 @@ def verify_spare_removal(driver, name, profile, device_id):
         frame = Image.open(io.BytesIO(driver.page.screenshot())).convert('RGB')
         matches = []
         for x in range(int(cancel_x) + 20, min(int(cancel_x) + 310, driver.width)):
-            rgb = frame.getpixel((x, int(y) + 6))
-            if rgb[0] > rgb[1] + 50 and rgb[0] > rgb[2] + 35:
+            tones = (frame.getpixel((x, int(y) + offset)) for offset in (-3, 0, 3, 6))
+            if any(r > g + 50 and r > b + 35 for r, g, b in tones):
                 matches.append(x)
         if len(matches) < 25 or matches[-1] - matches[0] > 200:
             raise LookupError('The named device alert has no single visible danger action.')
