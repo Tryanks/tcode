@@ -41,21 +41,41 @@ def capture_settings(driver):
 
         driver.attempt("settings-" + slug, take)
 
-    def market(custom=False):
+    def market(custom=False, invalid=False):
         navigate("Harnesses")
         driver.click_text("Add Harness", x_min=255, timeout=12)
+        center = driver.width // 2
+        dialog = (center - 335, 65, center + 338, 630)
         try:
-            if custom:
-                driver.click_text("Custom", x_min=255, timeout=8)
-                driver.capture("settings-acp-custom", expected="standard input",
-                               region=(driver.width // 2 - 332, 65, driver.width // 2 + 340, 535))
-            else:
+            if not custom:
                 driver.capture("settings-acp-marketplace", expected="Custom")
+                return
+            driver.click_text("Custom", region=(dialog[0], 490, dialog[2], 630), timeout=8)
+            if not invalid:
+                driver.capture("settings-acp-custom", expected="standard input", region=dialog)
+                return
+            # A harmless unterminated argument remains in the form; it cannot install a harness.
+            x, y = driver.find_text("My Harness", region=dialog, timeout=8)
+            driver.click(x, y)
+            driver.input("type", "--clearmodifiers", "Draft harness")
+            driver.click(x, y + 44)
+            driver.input("type", "--clearmodifiers", "fixture-no-execution")
+            driver.click(x, y + 88)
+            driver.input("type", "--clearmodifiers", "'unclosed")
+            try:
+                driver.click_text("Add", x_min=center, y_min=y + 60, region=dialog, timeout=2)
+            except LookupError:
+                # Light-theme OCR can miss the white label on the blue trailing button.
+                _, action_y = driver.find_text("Cancel", x_min=center, y_min=y + 60, region=dialog, timeout=6)
+                driver.click(center + 245, action_y)
+            driver.capture("settings-acp-custom-arguments", expected="These arguments cannot be read", region=dialog)
         finally:
             driver.key("Escape")
 
     driver.attempt("settings-acp-marketplace", market)
     driver.attempt("settings-acp-custom", lambda: market(True))
+    if driver.targets and "settings-acp-custom-arguments" in driver.targets:
+        driver.attempt("settings-acp-custom-arguments", lambda: market(True, True))
 
     def detail(section, choices, name, witness, dismiss=True):
         navigate(section)
@@ -159,16 +179,30 @@ def capture_settings(driver):
     if driver.targets and "settings-edit-collaboration" in driver.targets:
         driver.attempt("settings-edit-collaboration", lambda: detail("Collaboration", ("Notebook release review",),
                        "settings-edit-collaboration", "Coordinate the notebook release"))
-    if driver.targets and "settings-model-guide" in driver.targets:
-        def guide():
-            navigate("Collaboration")
-            _, y = driver.find_text("Model guides", x_min=255)
-            driver.click_text("Notebook reviewer", x_min=255, y_min=y + 5)
-            try:
+    def guide(empty=False):
+        navigate("Collaboration")
+        _, y = driver.find_text("Model guides", x_min=255)
+        driver.click_text("Notebook reviewer", x_min=255, y_min=y + 5)
+        try:
+            if not empty:
                 driver.capture("settings-model-guide", expected="Start from the expected behavior")
-            finally:
-                driver.key("Escape")
+                return
+            center = driver.width // 2
+            body = (center - 321, 170, center + 321, 515)
+            driver.find_text("Written", region=body, timeout=12)
+            driver.click_text("Start from the expected behavior", region=body, timeout=8)
+            driver.key("ctrl+a")
+            driver.key("BackSpace")
+            driver.find_text("Research", region=body, timeout=8)
+            driver.capture("settings-model-guide-empty", expected="None yet", region=body)
+        finally:
+            driver.key("Escape")
+
+    if driver.targets and "settings-model-guide" in driver.targets:
         driver.attempt("settings-model-guide", guide)
+    if driver.targets and "settings-model-guide-empty" in driver.targets:
+        driver.attempt("settings-model-guide-empty", lambda: guide(True))
+
 
 
 def capture_compact_details(driver, sections=False, plugins=False):
@@ -206,7 +240,12 @@ def capture_compact_details(driver, sections=False, plugins=False):
                 driver.click(360, 26)
                 # The cross-fade retains the old Threads header briefly. The same
                 # coordinate opens Search on the new settings screen.
-                driver.find_text("General", y_min=52, timeout=6)
+                try:
+                    driver.find_text("General", y_min=52, timeout=6)
+                except LookupError:
+                    # A restored thread can replace the initial list while the gear
+                    # is opening Settings. Inspect the new screen and retry the action.
+                    continue
             elif "settings" in top and ("this device" in text or "git platforms" in text and "harnesses" in text):
                 driver.scroll(160, 440, -18)
             elif "settings" in top or "field notes account" in text or "use default" in text or "delete confirmation" in text:
