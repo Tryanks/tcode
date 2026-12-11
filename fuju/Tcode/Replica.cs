@@ -10,6 +10,7 @@ internal sealed class Replica
     internal JsonNode? Settings { get; private set; }
     internal JsonNode? Providers { get; private set; }
     internal JsonNode? Hosting { get; private set; }
+    internal DateTimeOffset HostingReceivedAt { get; private set; }
     internal JsonNode? Scope { get; private set; }
     internal bool ViewOnly { get; private set; }
     internal string SessionId { get; private set; } = "";
@@ -97,7 +98,7 @@ internal sealed class Replica
                 break;
             case "settings_snapshot":
             case "settings_replaced": Settings = data; break;
-            case "hosting_replaced": Hosting = data; break;
+            case "hosting_replaced": Hosting = data; HostingReceivedAt = DateTimeOffset.UtcNow; break;
             case "providers_replaced": Providers = data; break;
             case "provider_usage_changed":
                 if (Providers is JsonObject providers)

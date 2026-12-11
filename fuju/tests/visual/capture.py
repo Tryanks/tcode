@@ -65,6 +65,9 @@ def prepare(args):
         if args.scene in {"tools-linked", "tools-rail"}:
             from tool_fixture import write_tools_fixture
             write_tools_fixture(root / "profile", project, overview=args.scene == "tools-rail")
+        elif args.scene in {"settings-web-device", "settings-web-group"}:
+            from settings_fixture import write_browser_devices
+            write_browser_devices(root / "profile", args.scene == "settings-web-group")
         elif args.scene in {"settings-conditional", "settings-guide"}:
             from settings_fixture import write_settings_fixture
             write_settings_fixture(root / "profile", args.scene, args.provider_cli)

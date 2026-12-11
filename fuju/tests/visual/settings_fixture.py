@@ -26,3 +26,29 @@ def write_settings_fixture(profile: Path, scene: str, provider_cli: Path | None)
         settings["model_guides"] = [{"provider": "codex", "model": "Notebook reviewer",
                                      "text": "Start from the expected behavior. Use the release checklist to verify the result before reporting."}]
     path.write_text(json.dumps(settings))
+
+
+def write_browser_devices(profile, grouped):
+    """One disconnected disposable device, plus optionally the fixture host's own group."""
+    import secrets
+    import subprocess
+    secret = secrets.token_bytes(32)
+    # RFC 8410 PKCS#8 Ed25519 private key and X.509 public key. Never print the private key.
+    pkcs8 = bytes.fromhex('302e020100300506032b657004220420') + secret
+    spki = subprocess.run(['openssl','pkey','-inform','DER','-pubout','-outform','DER'],
+                          input=pkcs8, check=True, capture_output=True).stdout
+    if len(spki) != 44 or not spki.startswith(bytes.fromhex('302a300506032b6570032100')):
+        raise RuntimeError('The fixture public key was not Ed25519.')
+    identity = spki[-32:].hex()
+    spare = {'id':secrets.token_hex(32), 'name':'Spare tablet', 'platform':'Test OS',
+             'access':{'type':'full'}, 'created_unix':1704067200}
+    host = {'v':6, 'host_name':'Field Notes', 'secret_key':secret.hex(), 'devices':[spare]}
+    if grouped:
+        entry = {'state':'member', 'counter':1, 'by':identity, 'changed_unix':1704067200}
+        host['group'] = {'id':secrets.token_hex(32), 'name':'Notebook team',
+                         'machines':[{'id':identity, 'name':'Field Notes', 'entry':entry}],
+                         'devices':[{'id':spare['id'], 'name':spare['name'], 'platform':spare['platform'], 'entry':entry}]}
+    target = profile / 'traverse.json'
+    with target.open('x') as stream:
+        json.dump(host, stream)
+    target.chmod(0o600)

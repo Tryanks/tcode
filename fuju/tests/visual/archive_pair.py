@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.request import urlopen
 
 from PIL import Image
 
@@ -17,8 +18,8 @@ from compare import sha256
 
 MATCH = ("source_sha256", "geometry", "fontconfig_sha256", "scale", "dpi", "chromium", "touch", "compositor", "preview_port")
 DIGEST_MAPS = {"profile_sha256": "profile_sha256", "legacy_fixture_sha256": "legacy_input_sha256"}
-METADATA = (*MATCH, "scene", "client_sha256", "executed_image_sha256", "Tcode.dll_sha256",
-            "tcode-fuju-host_sha256", "libtcode_wayland_preview.so_sha256", "libtcode_fuju_text.so_sha256")
+METADATA = (*MATCH, "scene", "fixture_scene", "client_sha256", "executed_image_sha256", "Tcode.dll_sha256",
+            "tcode-fuju-host_sha256", "libtcode_wayland_preview.so_sha256", "libtcode_fuju_text.so_sha256", "web_modules_sha256")
 
 
 def read_capture(directory, side, route, theme):
@@ -54,8 +55,13 @@ def main():
     cli.add_argument("--route", required=True)
     cli.add_argument("--name", help="gallery label for a separate scenario using the same route")
     cli.add_argument("--theme", choices=("light", "dark"), required=True)
-    cli.add_argument("--surface", choices=("linux-x11", "linux-compact", "mobile-web", "linux-wayland"), required=True)
+    cli.add_argument("--surface", choices=("linux-x11", "linux-compact", "mobile-web", "desktop-web", "linux-wayland"), required=True)
+    cli.add_argument("--supersede-reference", nargs=2, metavar=("PREVIOUS_SHA256", "PINNED_RAW_URL"),
+                     help="replace a mistimed original after verifying its immutable public copy")
+    cli.add_argument("--reference-reason", help="explain which reference state was corrected")
     args = cli.parse_args()
+    if bool(args.supersede_reference) != bool(args.reference_reason and args.reference_reason.strip()):
+        cli.error("--supersede-reference and --reference-reason must be supplied together")
     name = args.name or args.route
     if not all(re.fullmatch("[a-z0-9-]+", item) for item in (args.route, name)):
         cli.error("route names must contain lowercase letters, digits and hyphens")
@@ -80,7 +86,24 @@ def main():
         for side, (frame, record) in images.items():
             target = root / args.surface / args.theme / side / (name + ".png")
             if side == "gpui" and target.exists() and sha256(target) != record["image_sha256"]:
-                cli.error(f"the original is already frozen for {key}; use a separate scenario name")
+                if not args.supersede_reference:
+                    cli.error(f"the original is already frozen for {key}; use a separate scenario name")
+                old_hash, old_url = args.supersede_reference
+                previous = provenance.get(key, {}).get(side, {})
+                if not re.fullmatch(r"[a-f0-9]{64}", old_hash) or previous.get("image_sha256") != old_hash or sha256(target) != old_hash:
+                    cli.error("the specified previous SHA does not match the archived reference and manifest")
+                raw_path = "docs/fuju-comparison/" + target.relative_to(root).as_posix()
+                if not re.fullmatch(r"https://raw\.githubusercontent\.com/[\w.-]+/[\w.-]+/[a-f0-9]{40}/" + re.escape(raw_path), old_url):
+                    cli.error("the old reference must have a GitHub URL pinned to a complete commit at the same gallery path")
+                fields = (*METADATA, *DIGEST_MAPS.values())
+                if not previous.get("client_sha256") or any(previous.get(field) != record.get(field) for field in fields):
+                    cli.error("a corrected reference must use the same original binary, fixture and capture environment")
+                with urlopen(old_url, timeout=15) as response:
+                    if hashlib.file_digest(response, "sha256").hexdigest() != old_hash:
+                        cli.error("the immutable public PNG does not match the archived reference")
+                record["previous_references"] = [*previous.get("previous_references", []), {
+                    "image_sha256": old_hash, "url": old_url, "reason": args.reference_reason,
+                }]
             target.parent.mkdir(exist_ok=True, parents=True)
             if not target.exists() or sha256(target) != record["image_sha256"]:
                 with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:

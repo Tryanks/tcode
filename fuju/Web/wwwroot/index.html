@@ -66,10 +66,10 @@
           if (!host) throw Error('Browser sign-in required.');
           const ua = navigator.userAgent;
           const name = /Edg\//.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox' :
-            /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Browser';
+            /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'WebKit';
           const platform = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' :
             /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : null;
-          return JSON.stringify({ ...host, protocol_version: protocolVersion, device: {name: JSON.parse(devicePreferences.preferences()).device_name || name, platform} });
+          return JSON.stringify({ ...host, protocol_version: protocolVersion, browser_family: name, device: {name: JSON.parse(devicePreferences.preferences()).device_name || name, platform} });
         },
         outbox(request) {
           const host = JSON.parse(globalThis.tcodeBrowser.context());

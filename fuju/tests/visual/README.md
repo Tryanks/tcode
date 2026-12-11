@@ -92,11 +92,19 @@ python fuju/tests/visual/archive_pair.py --surface linux-x11 --theme light --rou
 python fuju/tests/visual/gallery.py /tmp/tcode-gallery
 ```
 
+An original captured during a transition can be corrected with `--supersede-reference PREVIOUS_SHA256 PINNED_RAW_URL --reference-reason REASON`. First reproduce the settled state twice on the same original build and fixture. The archive checks the previous image against both the local manifest and the public PNG at its full commit SHA. Its provenance keeps the previous hash, public link and reason alongside the replacement.
+
+When recording the self-contained Fuju headless binary, pass `--verify-site target/fuju-web/wwwroot` to check that the page loaded its published application and runtime WebAssembly modules. The capture records their SHA-256 hashes from the running server.
+
 For a focused narrow browser run, replace `--panels` with `--inspectors-only`. It opens the real command palette and the Changes, Plan and Pull requests tabs at 390 × 844. It preserves the complete viewport while using the menu bounds for dark-theme text recognition.
 
 Use `--dock-boundaries` with each headless client to open the Pull requests inspector and resize the connected browser to 640, 647, 648 and 649 pixels. The check measures the surface colors in the saved frames to verify where the inspector changes from covering the viewport to docking beside the conversation.
 
 Use `--terminal-only` to open and close the terminal through the header menu. The check requires the synthetic Bash prompt and both command acknowledgements from the serving machine. Use `--resize-only` to resize the signed-in page across header breakpoints with the Git menu open.
+
+Pass `--desktop-workspace` to visit the workspace and tools through mouse input in a 1200 × 844 desktop browser. Use `--settings-width 1200` for desktop settings or `--settings-width 390` for the touch browser. An optional `--settings-routes` argument accepts comma-separated route names. The narrow browser keeps the original settings sidebar. For clipped labels, the driver verifies the same active page at 1200 pixels, restores the 390-pixel viewport and saves its settled frame.
+
+The `settings-guide` and `settings-conditional` seed scenes enable the model guide, collaboration editor, installed harness account and managed Git host. The `settings-web-device` and `settings-web-group` scenes add a disconnected “Spare tablet” to a disposable profile for the two removal dialogs. The driver checks the exact fixture, cancels and reopens the named action, then confirms it against the temporary host copy. Traverse and per-machine hosting require the original native hosting feature. Browser Preview settings require a preview backend, which the original Web build excludes.
 
 ## Pull request overviews
 

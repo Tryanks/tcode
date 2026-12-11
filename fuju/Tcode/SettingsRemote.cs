@@ -40,7 +40,7 @@ public sealed partial class Workspace
             Button(L("hosts.invite.open_settings"), openSettings).FontSize(12)).AlignItems(Align.Center).Gap(8).Padding(12);
     });
 
-    private Node RemoteSettings() => SettingGroup("remote.host.section",
+    private Node RemoteSettings() => OperatingSystem.IsBrowser() ? BrowserRemoteSettings() : SettingGroup("remote.host.section",
         Show(() => IsLocalHost, () => SettingSwitch("remote.host.title", "remote_hosting_enabled", "remote_hosting_enabled")),
         DeviceField("remote.host_name.title", (string?)Settings?["remote_host_name"] ?? (string?)Hosting?["host_name"] ?? "",
                 "", v => PatchSetting("remote_host_name", OptionalValue(v)), 240),

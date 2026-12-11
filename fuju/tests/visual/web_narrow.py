@@ -1,7 +1,8 @@
-"""Capture the production web client at a 390×844 touch viewport against a synthetic loopback host."""
+"""Capture the production browser client against an isolated authenticated loopback host."""
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import os
@@ -15,7 +16,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageOps, ImageStat
 from playwright.sync_api import sync_playwright
 
 from capture import digest, fingerprints, isolated_environment
@@ -27,10 +28,34 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def settled_frame(page):
+    # The first frame with text can still be missing asynchronous SVGs or midway
+    # through the GPUI tab-strip transition after a resize. Ignore a blinking caret.
+    page.wait_for_timeout(700)
+    previous = Image.open(io.BytesIO(page.screenshot())).convert('RGB')
+    deadline = time.monotonic() + 12
+    quiet = samples = 0
+    while samples < 4 or time.monotonic() < deadline:
+        page.wait_for_timeout(300)
+        samples += 1
+        pixels = page.screenshot()
+        current = Image.open(io.BytesIO(pixels)).convert('RGB')
+        delta = ImageChops.difference(previous, current).convert('L')
+        # GPUI's hover/focus animation can change a few shades between frames
+        # even after every control has reached its final bounds.
+        changed = sum(delta.histogram()[16:])
+        quiet = quiet + 1 if changed <= current.width * current.height * .001 else 0
+        if quiet >= 2:
+            return pixels
+        previous = current
+    raise RuntimeError(f'The browser view still moved at {changed} pixels between frames.')
+
+
 def observe(page, output, name, alternatives, timeout=60, region=None, forbidden=()):
     deadline = time.monotonic() + timeout
+    pixels = page.screenshot()
+    settled = False
     while True:
-        pixels = page.screenshot()
         with Image.open(io.BytesIO(pixels)) as frame:
             im = frame.convert('L')
             if region:
@@ -44,6 +69,10 @@ def observe(page, output, name, alternatives, timeout=60, region=None, forbidden
                               env=dict(os.environ, OMP_THREAD_LIMIT='1'), capture_output=True, check=True).stdout.decode()
         witness = next((item for item in alternatives if item.casefold() in ' '.join(text.casefold().split())), None)
         if witness and not any(term.casefold() in text.casefold() for term in forbidden):
+            if name.startswith(('web-narrow-', 'web-desktop-')) and not settled:
+                pixels = settled_frame(page)
+                settled = True
+                continue
             (output / (name + '.png')).write_bytes(pixels)
             (output / (name + '.txt')).write_text(text)
             return {'captured': True, 'witness': witness}
@@ -54,6 +83,8 @@ def observe(page, output, name, alternatives, timeout=60, region=None, forbidden
             (failures / (name + '.txt')).write_text(text)
             return {'captured': False, 'witness': ' / '.join(alternatives)}
         page.wait_for_timeout(600)
+        pixels = page.screenshot()
+        settled = False
 
 
 def click_label(page, label, timeout=7, locate_only=False, mouse=False):
@@ -176,6 +207,9 @@ def main():
     for arg in ('client', 'seed', 'output'):
         cli.add_argument('--' + arg, required=True, type=Path)
     cli.add_argument('--panels', action='store_true')
+    cli.add_argument('--desktop-workspace', action='store_true', help='visit the 1200 × 844 non-touch browser workspace and tools')
+    cli.add_argument('--settings-width', type=int, choices=(390, 1200), help='visit connected browser settings at this viewport width')
+    cli.add_argument('--settings-routes', help='optional comma-separated browser settings destinations')
     cli.add_argument('--dock-boundaries', action='store_true', help='measure covered and docked Web panels around the 648 px breakpoint')
     cli.add_argument('--split-boundaries', action='store_true', help='check the real command palette at the original split-pane limits')
     cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow toolbar and palette')
@@ -183,8 +217,13 @@ def main():
     cli.add_argument('--terminal-input', choices=('mouse', 'touch'), default='mouse')
     cli.add_argument('--resize-only', action='store_true', help='resize the connected Web app with its native header menu open')
     cli.add_argument('--chromium', default=shutil.which('chromium'))
+    cli.add_argument('--verify-site', type=Path, help='verify the two loaded Fuju WebAssembly modules against a published wwwroot')
     cli.add_argument('--source-binary', type=Path, help='Underlying executable when --client is a loader wrapper')
     args = cli.parse_args()
+    if args.verify_site and args.kind != 'fuju':
+        cli.error('--verify-site applies to the Fuju WebAssembly client')
+    width = args.settings_width or (1200 if args.desktop_workspace else 390)
+    touch = width == 390
     output, seed, executable = (value.resolve() for value in (args.output, args.seed, args.client))
     output.mkdir(parents=True, exist_ok=True)
     meta = json.loads((seed / 'seed.json').read_text())
@@ -217,13 +256,27 @@ def main():
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=args.chromium, args=[
                     '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-webgpu', '--ignore-gpu-blocklist'])
-                context = browser.new_context(viewport={'width':390, 'height':844}, device_scale_factor=1,
-                                              is_mobile=True, has_touch=True, color_scheme=meta['theme'], locale='en-US')
+                context = browser.new_context(viewport={'width':width, 'height':844}, device_scale_factor=1,
+                                              is_mobile=touch, has_touch=touch, color_scheme=meta['theme'], locale='en-US')
                 # GPUI supports both WebGPU and WebGL2. Select its software-supported renderer in CI.
                 context.add_init_script("Object.defineProperty(navigator,'gpu',{get:()=>undefined})")
                 preferences = json.dumps({'appearance':meta['theme'], 'language':'en', 'sidebar_layout':'grouped'})
                 context.add_init_script('localStorage.setItem("tcode.preferences",' + json.dumps(preferences) + ')')
                 page = context.new_page()
+                page.set_default_timeout(60000)
+                expected = {}
+                loaded = set()
+                if args.verify_site:
+                    framework = args.verify_site / '_framework'
+                    for pattern in ('Tcode.*.wasm', 'dotnet.native.*.wasm'):
+                        module, = framework.glob(pattern)
+                        expected[f'{origin}/_framework/{module.name}'] = module
+
+                    def saw_module(reply):
+                        if reply.ok and reply.url in expected:
+                            loaded.add(reply.url)
+
+                    page.on('response', saw_module)
                 if args.terminal_only:
                     from web_terminal import TerminalCommands, capture_terminal
                     commands = TerminalCommands(page)
@@ -240,10 +293,40 @@ def main():
                 form.wait_for(state='detached', timeout=60000)
                 page.locator('canvas').first.wait_for(timeout=60000)
 
+                if args.verify_site:
+                    deadline = time.monotonic() + 60
+                    while loaded != expected.keys() and time.monotonic() < deadline:
+                        page.wait_for_timeout(250)
+                    if loaded != expected.keys():
+                        raise RuntimeError(f'The page did not load the published modules: {expected.keys() - loaded}')
+                    module_hashes = {}
+                    for url, module in expected.items():
+                        response = context.request.get(url)
+                        try:
+                            actual = hashlib.sha256(response.body()).hexdigest()
+                            if not response.ok or actual != digest(module):
+                                raise RuntimeError(f'The serving headless binary contains a different {module.name}')
+                            module_hashes[module.name] = actual
+                        finally:
+                            response.dispose()
+
+                evidence = {**meta, 'kind':args.kind, 'geometry':[width,844], 'client_sha256':digest(args.source_binary or executable),
+                            'fixture_scene':meta.get('scene'), 'scene':('browser-settings' if args.settings_width else 'desktop-web' if args.desktop_workspace else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
+                if args.verify_site:
+                    evidence['web_modules_sha256'] = module_hashes
+                (output / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
+
                 def capture(name, words, **options):
                     status[name] = observe(page, output, name, words, **options)
 
-                if args.split_boundaries:
+                if args.desktop_workspace:
+                    from web_desktop import capture_desktop
+                    capture_desktop(page, output, status)
+                elif args.settings_width:
+                    from web_settings import capture_settings
+                    targets = (args.settings_routes or '').split(',')
+                    capture_settings(page, output, status, width, set(filter(None, targets)), meta.get('scene'), profile)
+                elif args.split_boundaries:
                     from web_inspectors import verify_split_widths
                     verify_split_widths(page, output, status)
                 elif args.resize_only:
@@ -289,16 +372,13 @@ def main():
                             inspect_fuju_panels(page, output, status)
                         else:
                             inspect_panels(page, output, status)
-                browser_version = browser.version
                 browser.close()
         finally:
             if host.poll() is None:
                 os.killpg(host.pid, signal.SIGTERM)
             host.wait(timeout=15)
             (output / 'routes.json').write_text(json.dumps(status, indent=2) + '\n')
-        evidence = {**meta, 'kind':args.kind, 'geometry':[390,844], 'client_sha256':digest(args.source_binary or executable),
-                    'scene':'narrow-web', 'touch':True, 'scale':1, 'chromium':browser_version}
-        (output / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
+
 
 
 if __name__ == '__main__':

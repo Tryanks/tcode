@@ -138,6 +138,13 @@ public sealed partial class Workspace
         return SettingRow(label, selector);
     }
 
+    private static string DefaultDeviceName =>
+#if TCODE_BROWSER
+        Connection.BrowserDeviceName;
+#else
+        Environment.MachineName;
+#endif
+
     private Node DeviceField(string key, string current, string placeholder, Action<string> apply, float width, bool fillCompactRow = false)
     {
         var field = TextField(current).Placeholder(placeholder).AccessibleName(L(key)).ClearButton(false)
@@ -160,7 +167,7 @@ public sealed partial class Workspace
             Design.IconButton("undo", L("settings.reset_item"), () =>
             {
                 DevicePreferences.Save(null, "device_name");
-                field.Text = saved = OperatingSystem.IsBrowser() ? placeholder : Environment.MachineName;
+                field.Text = saved = DefaultDeviceName;
             }, 12, 16));
         return SettingRow(key, control, reset);
     }
@@ -211,7 +218,7 @@ public sealed partial class Workspace
             DeviceChoice("settings.theme.title", "appearance", ["system", "light", "dark"],
                 ["settings.theme.system", "settings.theme.light", "settings.theme.dark"])),
         SettingGroup("settings.device_section",
-            DeviceField("settings.device_name.title", (string?)DevicePreferences.Read("device_name") ?? (OperatingSystem.IsBrowser() ? L("settings.device_name.placeholder") : Environment.MachineName),
+            DeviceField("settings.device_name.title", (string?)DevicePreferences.Read("device_name") ?? DefaultDeviceName,
                 L("settings.device_name.placeholder"), v => DevicePreferences.Save(OptionalValue(v), "device_name"), 240, fillCompactRow: true),
             AttachmentLimitField(),
             Show(() => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() && !OperatingSystem.IsBrowser(), () =>
