@@ -124,24 +124,27 @@ def capture_compact_machine_group(driver):
     def picker():
         # A restored conversation can finish opening after the initial empty Threads
         # shell. Only act once either the populated list or conversation has loaded.
-        for _ in range(4):
-            try:
-                driver.find_text("Notebook lab", region=(8, 124, 374, 310), timeout=1)
+        deadline = time.monotonic() + 75
+        last_click = 0
+        raw = False
+        while time.monotonic() < deadline:
+            lines = driver.lines(raw=raw)
+            raw = not raw
+            words = ["".join(c for token in line for c in token[0].casefold() if c.isalnum()) for line in lines]
+
+            def visible(phrase):
+                return any(phrase in line for line in words)
+
+            if visible("notebooklab") and visible("notebookdesk"):
                 break
-            except LookupError:
-                pass
-            try:
-                driver.find_text("Threads", region=(102, 0, 285, 55), timeout=4)
-            except LookupError:
-                driver.find_text("Search notebook titles", y_max=55, timeout=12)
-                driver.click(24, 26)
-                driver.find_text("Threads", region=(102, 0, 285, 55), timeout=8)
-            driver.click(30, 26)
-            try:
-                driver.find_text("Notebook lab", timeout=6)
-                break
-            except LookupError:
-                continue
+            if time.monotonic() - last_click > 2:
+                if any(visible(label) for label in ("searchthreads", "addsamplenotebooks", "drafttherelease")):
+                    driver.click(30, 26)
+                    last_click = time.monotonic()
+                elif any(visible(label) for label in ("extraspaces", "matchinglettercase", "askanything", "typeamessage")):
+                    driver.click(24, 26)
+                    last_click = time.monotonic()
+            time.sleep(.3)
         driver.find_text("Notebook desk", timeout=10)
         driver.find_text("Notebook laptop", timeout=10)
         driver.capture("compact-machines-saved-group", "Notebook lab")
