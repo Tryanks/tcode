@@ -133,8 +133,9 @@ public sealed partial class Workspace
     {
         var viewport = ScrollView(code.FontSize(13).LineHeight(26), ScrollAxes.Horizontal)
             .TestId("markdown-code-viewport");
+        // GPUI paints the code surface one pixel below the surrounding paragraph boxes.
         var card = Stack(Column(viewport).AlignItems(Align.Stretch).Padding(14)).AlignItems(Align.Stretch)
-            .Background(Design.MutedSurface).CornerRadius(12);
+            .Background(Design.MutedSurface).CornerRadius(12).Translate(0, 1);
         if (owner == null || source.Length == 0) return card;
         var corner = Stack(owner.CopyMessage(source, code: true)).Background(Design.MutedSurface).CornerRadius(8);
         card.Add(Column(corner).Padding(0, 4, 4, 0).AlignSelf(Align.End, Align.Start));
