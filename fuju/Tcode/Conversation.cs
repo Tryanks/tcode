@@ -391,8 +391,7 @@ public sealed partial class Workspace
                 Dynamic(() => { _ = ConversationControlsRevision; return SendControls(host, id, draft); })
             ).Gap(4).AlignItems(Align.Center).Padding(0, Design.Compact ? 6 : 0, 0, 0))
             .Gap(Design.Compact ? 0 : 4)
-            .Padding(Design.Compact ? 13 : 15, Design.Compact ? 11 : 9,
-                Design.Compact ? 13 : 15, Design.Compact ? 11 : 13)
+            .Padding(Design.Compact ? 13 : 15, Design.Compact ? 11 : 13)
             .Border(1, Fuju.Color.Transparent).AlignItems(Align.Stretch);
         surface.SetForm(form);
         surface.Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });

@@ -24,13 +24,13 @@ public sealed partial class Workspace
             return Dynamic(() =>
             {
                 if (runs.Value is not JsonArray { Count: > 0 } tokens)
-                    return Text(source).Font(CodeFont).Wrap().Selectable();
+                    return Text(source).Font(CodeFont).Selectable();
                 var spans = new List<TextSpan>(tokens.Count);
                 int start = 0;
                 foreach (var item in tokens)
                 {
                     if (item is not JsonArray { Count: 4 } token || (int?)token[0] is not { } end ||
-                        end <= start || end > source.Length) return Text(source).Font(CodeFont).Wrap().Selectable();
+                        end <= start || end > source.Length) return Text(source).Font(CodeFont).Selectable();
                     var span = Span(source[start..end]).Font(CodeFont);
                     if ((uint?)token[1] is { } rgb) span.Color(Color.Hex(rgb));
                     if ((bool?)token[2] == true) span.Italic();
@@ -39,7 +39,7 @@ public sealed partial class Workspace
                     start = end;
                 }
                 if (start < source.Length) spans.Add(Span(source[start..]).Font(CodeFont));
-                return Text(spans.ToArray()).Wrap().Selectable();
+                return Text(spans.ToArray()).Selectable();
             });
         }
 

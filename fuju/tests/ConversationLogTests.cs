@@ -113,6 +113,19 @@ public sealed class ConversationLogTests
     }
 
     [TestMethod]
+    public void FencedCodeKeepsLongLinesHorizontallyScrollable()
+    {
+        string line = "const value = " + new string('x', 90);
+        using var ui = Fuju.Testing.UITest.Mount(() => Workspace.MessageMarkdown(
+            "### Example\n\n```typescript\n" + line + "\n```"), new Fuju.Size(240, 160));
+        var code = (Fuju.ScrollViewNode)ui.FindByTestId("markdown-code-viewport");
+        Assert.IsTrue(code.MaxScrollOffset.X > 200);
+        Assert.AreEqual(26, code.ViewportSize.Height, 1);
+        Assert.IsNotNull(ui.FindByText(line));
+        Assert.IsFalse(ui.FindAll<Fuju.TextNode>().Any(text => text.Content == "typescript"));
+    }
+
+    [TestMethod]
     public void VisualizationUsesNativeTextForContentAndOmitsScriptsAndExternalEmbeds()
     {
         const string page = """

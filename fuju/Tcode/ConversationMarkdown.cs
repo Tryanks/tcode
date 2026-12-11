@@ -22,15 +22,27 @@ public sealed partial class Workspace
     internal static Node MessageMarkdown(string source, Workspace? open = null) =>
         MarkdownChildren(Markdown.Parse(source, MarkdownParser), open);
 
-    private static Node MarkdownChildren(ContainerBlock blocks, Workspace? open) =>
-        Column(blocks.Select(block => MarkdownBlock(block, open)).ToArray()).Gap(14).AlignItems(Align.Stretch);
+    private static Node MarkdownChildren(ContainerBlock blocks, Workspace? open)
+    {
+        var column = Column().AlignItems(Align.Stretch);
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var block = blocks[i];
+            Node body = MarkdownBlock(block, open);
+            if (i < blocks.Count - 1)
+                body = Column(body).AlignItems(Align.Stretch).Padding(0, 0, 0, block is HeadingBlock ? 5 : 14);
+            column.Add(body);
+        }
+        return column;
+    }
 
     private static Node MarkdownBlock(Block block, Workspace? open)
     {
         switch (block)
         {
             case HeadingBlock heading:
-                return InlineText(heading.Inline, open).FontSize(heading.Level switch { 1 => 24, 2 => 20, _ => 16 }).FontWeight(600);
+                return InlineText(heading.Inline, open).FontSize(heading.Level switch { 1 => 18, 2 => 16, _ => 14 })
+                    .FontWeight(heading.Level switch { 1 => 700, 6 => 500, _ => 600 });
             case MathBlock formula:
                 return new Formula(formula.Lines.ToString(), true, open?.locale ?? new Locale());
             case FencedCodeBlock math when math.Info?.ToLowerInvariant() is "latex" or "tex" or "math":
@@ -40,9 +52,9 @@ public sealed partial class Workspace
                 return new MermaidFence(fence.Lines.ToString(), open?.locale ?? new Locale(), open);
 #endif
             case FencedCodeBlock fenced when fenced.Info is { Length: > 0 } language:
-                return CodeFence(new HighlightedCode(fenced.Lines.ToString(), language), fenced.Lines.ToString(), language, open);
+                return CodeFence(new HighlightedCode(fenced.Lines.ToString(), language), fenced.Lines.ToString(), open);
             case CodeBlock code:
-                return CodeFence(Text(code.Lines.ToString()).Font(CodeFont).Wrap().Selectable(), code.Lines.ToString(), "", open);
+                return CodeFence(Text(code.Lines.ToString()).Font(CodeFont).Selectable(), code.Lines.ToString(), open);
             case ParagraphBlock paragraph when open != null && paragraph.Inline?.FirstChild is LinkInline { IsImage: true, NextSibling: null } image
                 && open.MarkdownImage(image, null) is { } blockImage:
                 return blockImage;
@@ -117,12 +129,17 @@ public sealed partial class Workspace
         return result;
     }
 
-    private static Node CodeFence(Node code, string source, string syntax, Workspace? owner)
+    private static Node CodeFence(Node code, string source, Workspace? owner)
     {
-        var header = Row(Text(syntax).FontSize(12).Color(Design.Muted).Grow()).AlignItems(Align.Center);
-        if (owner != null && source.Length > 0) header.Add(owner.CopyMessage(source));
-        return Column(header, code.FontSize(13).LineHeight(20)).Gap(4).Padding(12).Background(Design.Secondary)
-            .CornerRadius(10).AlignItems(Align.Stretch);
+        var viewport = ScrollView(code.FontSize(13).LineHeight(26), ScrollAxes.Horizontal)
+            .TestId("markdown-code-viewport");
+        var card = Stack(Column(viewport).AlignItems(Align.Stretch).Padding(14)).AlignItems(Align.Stretch)
+            .Background(Design.MutedSurface).CornerRadius(12);
+        if (owner == null || source.Length == 0) return card;
+        var corner = Stack(owner.CopyMessage(source, code: true)).Background(Design.MutedSurface).CornerRadius(8);
+        card.Add(Column(corner).Padding(0, 4, 4, 0).AlignSelf(Align.End, Align.Start));
+        return card.ContextMenu(MenuFlyoutItem(owner.L("markdown.code_copy"),
+            () => { if (owner.window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(source); }));
     }
 
     private static TextNode InlineText(ContainerInline? inline, Workspace? open)

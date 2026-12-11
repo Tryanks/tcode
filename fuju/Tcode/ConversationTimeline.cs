@@ -221,7 +221,7 @@ public sealed partial class Workspace
         return item;
     }
 
-    private Node CopyMessage(string text, string? key = null)
+    private Node CopyMessage(string text, string? key = null, bool code = false)
     {
         var copied = new Signal<bool>(false);
         async void Copy()
@@ -233,7 +233,7 @@ public sealed partial class Workspace
             try { await Task.Delay(2000, Unmounted); window.Post(() => copied.Value = false); }
             catch (OperationCanceledException) { }
         }
-        return Dynamic(() => Design.IconButton(copied.Value ? "check" : "copy", L("chat.copy_message"), Copy, 14, Design.Compact ? 30 : 24)
+        return Dynamic(() => Design.IconButton(copied.Value ? "check" : "copy", L(code ? (copied.Value ? "chat.copied" : "chat.copy") : "chat.copy_message"), Copy, 14, Design.Compact ? 30 : 24)
             .Foreground(copied.Value ? Design.Positive : Design.Muted).OnFocusChanged(focused => { if (key != null) TrackMessageFocus(key, focused); }));
     }
 
