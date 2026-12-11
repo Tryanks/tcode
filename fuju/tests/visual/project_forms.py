@@ -59,12 +59,12 @@ def capture_project_forms(window, project_directory):
     def move():
         change()
         from PIL import Image, ImageChops
-        x, y = window.find_text("Move the folder to the new path", x_min=260)
+        _, y = window.find_text("Move the folder to the new path", x_min=260)
         window.frame()
         box = (window.width // 2 - 304, y - 9, window.width // 2 - 282, y + 10)
         with Image.open(window.image) as frame:
             before = frame.convert("RGB").crop(box)
-        window.click(x, y)
+        window.click((box[0] + box[2]) // 2, y)
         window.frame()
         with Image.open(window.image) as frame:
             if ImageChops.difference(before, frame.convert("RGB").crop(box)).getbbox() is None:
