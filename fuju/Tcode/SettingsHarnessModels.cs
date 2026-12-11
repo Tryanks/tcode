@@ -6,7 +6,10 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node HarnessModels(string kind, string id, JsonNode? profile)
+    private Node HarnessModels(string kind, string id, JsonNode? profile) =>
+        HarnessLive(() => [Providers?["model_catalogs"]?[kind], Settings?["favorite_models"]], () => HarnessModelRows(kind, id, profile));
+
+    private Node HarnessModelRows(string kind, string id, JsonNode? profile)
     {
         var catalog = Entries(Providers?["model_catalogs"]?[kind]).Where(model => Field(model, "id").Length > 0)
             .DistinctBy(model => Field(model, "id")).ToDictionary(model => Field(model, "id"));

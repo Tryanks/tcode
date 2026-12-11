@@ -12,7 +12,7 @@ public sealed partial class Workspace
     [State] private partial long SettingsRevision { get; set; }
     private JsonNode? diskUsage, storageMigration;
 
-    private void OnSettingsEvent(JsonNode envelope)
+    internal void OnSettingsEvent(JsonNode envelope)
     {
         string? kind = (string?)envelope["event"]?["type"];
         switch (kind)

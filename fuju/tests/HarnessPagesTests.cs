@@ -34,6 +34,10 @@ public sealed class HarnessPagesTests
             {
                 app.RunUntil(() => workspace.Online, TimeSpan.FromSeconds(20));
                 app.Click(app.FindByLabel("Settings"));
+                void ProviderNotification() => workspace.OnSettingsEvent(new JsonObject
+                {
+                    ["event"] = new JsonObject { ["type"] = "providers_replaced" }
+                });
                 void Wait(string text) => app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == text), TimeSpan.FromSeconds(12));
                 Wait("Harnesses");
                 app.Click(app.FindByLabel("Harnesses"));
@@ -47,6 +51,7 @@ public sealed class HarnessPagesTests
                 Assert.IsNotNull(scope.FindByLabel("Configure Codex"));
                 app.Click(scope.FindByLabel("Default permissions"));
                 Wait("Read Only");
+                ProviderNotification();
                 Assert.IsTrue(app.FindAll<TextNode>().Any(n => n.Content?.Contains("read-only sandbox") == true));
                 Assert.IsTrue(app.FindByRole(SemanticRole.Menu, "Default permissions").BoundsInWindow.Width > 500,
                     "The menu should size to its localized descriptions.");
@@ -65,7 +70,11 @@ public sealed class HarnessPagesTests
                 app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByLabel("Sign in to another account"));
                 Wait("Copy settings, skills, commands and agents from the default account");
                 scope = app.Within(app.Host.OverlayRoots[^1]);
-                Assert.IsNotNull(scope.FindByLabel("Name"));
+                var accountName = (TextEditorNode)scope.FindByLabel("Name");
+                app.Fill(accountName, "Notebook account");
+                ProviderNotification();
+                Assert.AreSame(accountName, scope.FindByLabel("Name"));
+                Assert.AreEqual("Notebook account", accountName.Text);
                 Assert.AreEqual(0, scope.FindAll<TextNode>().Count(n => n.Content == "MCP servers"));
                 app.Click(scope.FindByRole(SemanticRole.Button, "Codex"));
                 Wait("Default permissions");
@@ -77,6 +86,9 @@ public sealed class HarnessPagesTests
                 scope = app.Within(app.Host.OverlayRoots[^1]);
                 var arguments = (TextEditorNode)scope.FindByLabel("Launch arguments");
                 app.Fill(arguments, "--example");
+                ProviderNotification();
+                Assert.AreSame(arguments, scope.FindByLabel("Launch arguments"));
+                Assert.IsTrue(arguments.IsFocused);
                 app.Press(Key.Enter);
                 app.RunUntil(() => File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("--example"));
                 Assert.IsNotNull(scope.FindByText("Environment variables"));
@@ -86,6 +98,11 @@ public sealed class HarnessPagesTests
                 app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByRole(SemanticRole.Button, "Cancel"));
                 Wait("Launch arguments");
                 Assert.IsTrue(File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("fixture-local"));
+                app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByRole(SemanticRole.Button, "Remove…"));
+                Wait("Cancel");
+                app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByRole(SemanticRole.Button, "Remove"));
+                app.RunUntil(() => !File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("fixture-local"));
+                app.RunUntil(() => app.Host.OverlayRoots.IsEmpty);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

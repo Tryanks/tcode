@@ -16,12 +16,19 @@ public sealed partial class Workspace
         var panel = Column().AlignItems(Align.Stretch).Gap(24);
         string name = (string?)profile?["display_name"] ?? (builtin ? ProviderTitle(kind) : id);
         bool endpoint = !builtin && EndpointSummary(harness["endpoint"], profile) != null;
-        if (((string?)snapshot?["status"])?.ToLowerInvariant() is "warning" or "error" &&
-            !string.Equals((string?)snapshot["diagnostic"], "unauthenticated", StringComparison.OrdinalIgnoreCase) &&
-            HarnessDiagnostic(harness, snapshot) is { Length: > 0 } detail)
-            panel.Add(HarnessNotice(window.Theme.Get(Design.WarningFill), HarnessSecondary(detail)));
-        if (endpoint) panel.Add(HarnessEndpoint(id, profile, harness["endpoint"]!));
-        else if (HarnessSignIn(kind, id, harness, snapshot) is {} login) panel.Add(login);
+        Node Status()
+        {
+            var current = Providers?["provider_snapshots"]?[id];
+            var rows = Column().AlignItems(Align.Stretch).Gap(24);
+            if (((string?)current?["status"])?.ToLowerInvariant() is "warning" or "error" &&
+                !string.Equals((string?)current["diagnostic"], "unauthenticated", StringComparison.OrdinalIgnoreCase) &&
+                HarnessDiagnostic(harness, current) is { Length: > 0 } detail)
+                rows.Add(HarnessNotice(window.Theme.Get(Design.WarningFill), HarnessSecondary(detail)));
+            if (endpoint) rows.Add(HarnessEndpoint(id, profile, harness["endpoint"]!));
+            else if (HarnessSignIn(kind, id, harness, current) is {} login) rows.Add(login);
+            return rows.Children.IsEmpty ? Spacer().Height(0) : rows.Padding(0, 0, 0, 24);
+        }
+        var status = HarnessLive(() => [Providers?["provider_snapshots"]?[id]], Status);
         var colors = Row().AlignItems(Align.Center).Gap(8);
         foreach (string hex in new[] { "#2563eb", "#16a34a", "#ea580c", "#dc2626", "#7c3aed", "#0891b2" })
         {
@@ -61,7 +68,7 @@ public sealed partial class Workspace
                 _ = ConfirmSetting(L("providers.delete_confirm_title").Replace("%{name}", name), L(key + "_body"), key, () =>
                 { Command("delete_profile", new() { ["profile_id"] = id }); back(); }, danger: true)));
         }
-        return panel;
+        return Column(status, panel).AlignItems(Align.Stretch);
     }
 
     private static string HarnessDisplayName(string kind, string id, JsonNode? profile, JsonNode? snapshot)

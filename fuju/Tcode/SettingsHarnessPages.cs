@@ -45,16 +45,23 @@ public sealed partial class Workspace
         });
         Node Body(Action close) => Dynamic(() =>
         {
-            if (page.Value is HarnessPage.Overview or HarnessPage.Profile) _ = SettingsRevision;
-            return page.Value switch
+            var current = page.Value;
+            var profileId = selected.Value;
+            // Build each form once per navigation. Provider probes can replace
+            // snapshots while the user is typing or a permission menu is open.
+            return Reactive.Untracked(() => current switch
             {
-                HarnessPage.Profile => HarnessAccount(kind, selected.Value, Profile(selected.Value), harness, Back),
-                HarnessPage.AddAccount or HarnessPage.AddEndpoint => HarnessCreate(kind, harness, page.Value == HarnessPage.AddEndpoint,
+                HarnessPage.Profile => HarnessLive(() => [Profile(profileId)],
+                    () => HarnessAccount(kind, profileId, Profile(profileId), harness, Back)),
+                HarnessPage.AddAccount or HarnessPage.AddEndpoint => HarnessCreate(kind, harness, current == HarnessPage.AddEndpoint,
                     profile => Navigate(HarnessPage.Profile, profile), Back),
-                HarnessPage.Overview when kind == "acp" => AcpHarnessOverview(id, harness, close),
-                _ => HarnessOverview(kind, id, Profile(id), harness, profile => Navigate(HarnessPage.Profile, profile),
-                    endpoint => Navigate(endpoint ? HarnessPage.AddEndpoint : HarnessPage.AddAccount), close)
-            };
+                HarnessPage.Overview when kind == "acp" => HarnessLive(() => [Settings?["acp_agents"]?[id]],
+                    () => AcpHarnessOverview(id, harness, close)),
+                _ => HarnessLive(() => [Profile(id), Settings?["profiles"], Providers?["provider_versions"]?[kind]?["update_available"],
+                    JsonValue.Create(HarnessMissing(Providers?["provider_snapshots"]?[id]))],
+                    () => HarnessOverview(kind, id, Profile(id), harness, profile => Navigate(HarnessPage.Profile, profile),
+                        endpoint => Navigate(endpoint ? HarnessPage.AddEndpoint : HarnessPage.AddAccount), close))
+            });
         });
         SelectedProfile = id;
         if (Design.Compact)
@@ -67,10 +74,28 @@ public sealed partial class Workspace
         async Task Dialog()
         {
             await SettingsDialog(caption, done => ScrollView(Body(() => done(false)))
-                .MaxHeight(Math.Max(120, window.Size.Height * .88f - 86)), wide: true, titleContent: Header);
+                .MaxHeight(Math.Max(120, window.Size.Height * .88f - 86)), wide: true, titleContent: () => Column(Header()).AlignItems(Align.Stretch));
             SelectedProfile = null;
         }
     }
+
+    private Node HarnessLive(Func<JsonNode?[]> inputs, Func<Node> content)
+    {
+        var previous = inputs();
+        var revision = new Signal<int>(0);
+        Effect.Start(() =>
+        {
+            _ = SettingsRevision;
+            var current = inputs();
+            if (current.Length == previous.Length && current.Zip(previous, JsonNode.DeepEquals).All(equal => equal)) return;
+            previous = current;
+            revision.Value = revision.Peek() + 1;
+        });
+        return Dynamic(() => { _ = revision.Value; return Reactive.Untracked(content); });
+    }
+
+    private static bool HarnessMissing(JsonNode? snapshot) => (bool?)snapshot?["installed"] == false &&
+        (bool?)snapshot["checking"] != true && snapshot["status"] != null;
 
     private Node HarnessHeader(string kind, string id, JsonNode harness)
     {
@@ -182,7 +207,7 @@ public sealed partial class Workspace
             else if ((string?)version["update_command"] is {} manual)
                 sections.Add(TextField(manual).ReadOnly(true).AccessibleName(L("providers.update_now")));
         }
-        if ((bool?)snapshot?["installed"] == false && (bool?)snapshot["checking"] != true && snapshot["status"] != null &&
+        if (HarnessMissing(snapshot) &&
             (string?)harness["binary_name"] is { } binary)
         {
             sections.Add(MissingHarness(id, profile, harness, binary));
@@ -193,11 +218,14 @@ public sealed partial class Workspace
         bool shared = profiles.Length > 0 || endpoints || (bool?)harness["account_login"] == true;
         if (shared)
         {
-            var accounts = Column(ProfileCard(kind, id, profile, harness, true, false, () => select(id))).AlignItems(Align.Stretch);
+            Node AccountRow(string accountId, JsonNode? account, bool builtin) =>
+                HarnessLive(() => [Providers?["provider_snapshots"]?[accountId]],
+                    () => ProfileCard(kind, accountId, account, harness, builtin, false, () => select(accountId)));
+            var accounts = Column(AccountRow(id, profile, true)).AlignItems(Align.Stretch);
             foreach (var account in profiles)
             {
                 accounts.Add(SettingsDivider());
-                accounts.Add(ProfileCard(kind, account.Key, account.Value, harness, false, false, () => select(account.Key)));
+                accounts.Add(AccountRow(account.Key, account.Value, false));
             }
             var actions = Row().AlignItems(Align.Center).Gap(4);
             if ((bool?)harness["account_login"] == true && harness["config_dir_env"] != null)
