@@ -59,7 +59,7 @@ public sealed partial class Workspace
                 rows.Add(action.Clickable(() => { Close(); ProfilePatch(provider, "set_default_permission", value); }));
             }
             return Column(ScrollView(rows).MaxHeight(Math.Min(360, window.Size.Height - 16))).AlignItems(Align.Stretch)
-                .MinWidth(320).Padding(4).CornerRadius(12).Background(Design.Popover)
+                .MinWidth(320).Padding(4, 5).CornerRadius(12).Background(Design.Popover)
                 .Border(1, Design.Border).Elevation(Design.OverlayShadow).Clip().Font(Design.Sans)
                 .Role(SemanticRole.Menu).AccessibleName(title);
         }
@@ -108,7 +108,7 @@ public sealed partial class Workspace
             var size = children[1].Measure(new Constraints(320, float.PositiveInfinity, 0, Math.Max(1, height - 16)));
             var trigger = anchor.BoundsInWindow;
             children[1].Place(Math.Clamp(trigger.X, 8, Math.Max(8, width - size.Width - 8)),
-                Math.Clamp(trigger.Bottom + 4, 8, Math.Max(8, height - size.Height - 8)));
+                Math.Clamp(trigger.Bottom, 8, Math.Max(8, height - size.Height - 8)));
             return new Size(width, height);
         }
     }
