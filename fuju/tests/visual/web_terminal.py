@@ -56,7 +56,8 @@ def capture_terminal(page, output, results, commands, input_method='mouse'):
         raise RuntimeError('The terminal fixture did not open the selected thread.')
 
     def select_menu_action(expected):
-        for open_menu in (page.touchscreen.tap, page.mouse.click, page.touchscreen.tap):
+        open_menu = page.mouse.click if input_method == 'mouse' else page.touchscreen.tap
+        for _ in range(3):
             open_menu(369, 26)
             page.wait_for_timeout(300)
             # The native overflow surface contains several rows. A tooltip (also
@@ -82,3 +83,5 @@ def capture_terminal(page, output, results, commands, input_method='mouse'):
     # must pass the same gate even though both menus unmount before IndexedDB replies.
     if not select_menu_action('close_terminal_panel'):
         raise RuntimeError('Closing the terminal from the second menu was not acknowledged.')
+    results[name]['input'] = input_method
+    results[name]['acknowledged'] = ['toggle_terminal_panel', 'close_terminal_panel']
