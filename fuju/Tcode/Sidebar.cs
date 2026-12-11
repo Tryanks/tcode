@@ -369,8 +369,8 @@ public sealed partial class Workspace
     {
         var actions = new List<ThreadAction>
         {
-            new ThreadAction(L("sidebar.ctx_export_markdown"), WindowMenuAnchor.Action(window, () => _ = ExportThread(id, "markdown"))),
-            new ThreadAction(L("sidebar.ctx_export_jsonl"), WindowMenuAnchor.Action(window, () => _ = ExportThread(id, "jsonl")))
+            new ThreadAction(L("sidebar.ctx_export_markdown"), () => _ = ExportThread(id, "markdown")),
+            new ThreadAction(L("sidebar.ctx_export_jsonl"), () => _ = ExportThread(id, "jsonl"))
         };
         if (!Design.Compact && (PaneList.Any(pane => pane.Thread.SessionId == id) || CanSplitPane(ActivePane, false)))
             actions.Insert(0, new ThreadAction(L("panes.open_beside"), () => OpenBeside(id)));
@@ -394,41 +394,54 @@ public sealed partial class Workspace
     private Node ThreadRow(string id, Action? activate, string? sourceHost = null)
     {
         if (ThreadMeta(id) is not { } initial) return Spacer();
-        JsonNode CurrentMeta() => ThreadMeta(id) ?? initial;
-        string Title(JsonNode meta) => (string?)meta["title"] ?? L("chat.new_thread");
-        bool IsEditing() => RenamingThread?.Id == id;
-        var display = Dynamic(() =>
+        JsonNode CurrentMeta()
         {
             _ = IndexRevision;
+            return ThreadMeta(id) ?? initial;
+        }
+        string Title(JsonNode meta) => (string?)meta["title"] ?? L("chat.new_thread");
+        string CurrentTitle() => Title(CurrentMeta());
+        bool IsEditing() => RenamingThread?.Id == id;
+
+        var row = Column(Dynamic(() =>
+        {
             var meta = CurrentMeta();
-            string title = Title(meta);
-            var row = Column(Dynamic(() => ThreadSurface(id, title, meta, sourceHost))).AlignItems(Align.Stretch)
-                .Clickable(() => { activate?.Invoke(); SelectSession(id); }).TestId("thread-" + id)
-                .Role(SemanticRole.Button).AccessibleName(L("sidebar.thread").Replace("%{title}", title)).ToolTip(title);
+            return ThreadSurface(id, Title(meta), meta, sourceHost);
+        })).AlignItems(Align.Stretch).Clickable(() => { activate?.Invoke(); SelectSession(id); })
+            .TestId("thread-" + id).Role(SemanticRole.Button)
+            .AccessibleName(() => L("sidebar.thread").Replace("%{title}", CurrentTitle()))
+            .ToolTip(() => Text(CurrentTitle).Wrap());
+        var desktopMenu = new Signal<Node?>(null);
+        bool Open(Point? position, bool pointer = false)
+        {
+            var bounds = row.BoundsInWindow;
+            var point = position ?? new Point(row.IsRightToLeft && !Design.Compact ? bounds.Right : bounds.X, bounds.Bottom);
+            var current = CurrentMeta();
             if (Design.Compact)
             {
-                bool Open(Point? position, bool pointer = false)
+                List<ThreadAction> Choices()
                 {
-                    var bounds = row.BoundsInWindow;
-                    List<ThreadAction> Choices()
-                    {
-                        var current = CurrentMeta();
-                        return CompactThreadActions(id, current, Title(current));
-                    }
-                    return OpenThreadMenu(row, position ?? new Point(bounds.X, bounds.Y + bounds.Height), Title(CurrentMeta()), Choices, pointer);
+                    var meta = CurrentMeta();
+                    return CompactThreadActions(id, meta, Title(meta));
                 }
-                row.OnContextRequested(e => e.Handled = Open(e.Position, e.Source == Fuju.Input.ContextRequestSource.Pointer))
-                    .Semantics(new ThreadMenuSemantics(() => Open(null)));
+                return OpenThreadMenu(row, point, Title(current), Choices, pointer);
             }
-            else row.ContextMenu(ThreadActions(id, meta, title).Select(action => action.MenuEntry()).ToArray());
-            return GroupedSidebar && sourceHost == null || Design.Compact ? row : Column(row).Padding(0, 0, 0, 6);
-        }).Visible(() => !IsEditing());
+            var anchor = Spacer().ContextMenu(ThreadActions(id, current, Title(current)).Select(action => action.MenuEntry()).ToArray());
+            desktopMenu.Value = anchor;
+            MenuBehaviour.Of(anchor)!.OpenAt(point);
+            return true;
+        }
+        row.OnContextRequested(e => e.Handled = Open(e.Position, e.Source == Fuju.Input.ContextRequestSource.Pointer))
+            .Semantics(new ThreadMenuSemantics(() => Open(null)));
+        var display = Column(row).AlignItems(Align.Stretch)
+            .Padding(() => new Insets(0, 0, 0, GroupedSidebar && sourceHost == null || Design.Compact ? 0 : 6))
+            .Visible(() => !IsEditing());
         var editor = Show(IsEditing, () =>
         {
             var editing = RenamingThread!;
             return Reactive.Untracked(() => ThreadSurface(id, editing.Value, CurrentMeta(), sourceHost, SidebarRenameInput(editing)));
         });
-        return Column(display, editor).AlignItems(Align.Stretch);
+        return Column(display, editor, Dynamic(() => desktopMenu.Value ?? Spacer()).Width(0).Height(0)).AlignItems(Align.Stretch);
     }
 
     private Task NewThread() => StartProjectThread(ProjectFilter);
