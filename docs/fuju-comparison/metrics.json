@@ -268,12 +268,12 @@
       1200,
       800
     ],
-    "different_pixels": 206700,
+    "different_pixels": 206699,
     "total_pixels": 960000,
-    "different_percent": 21.5312,
-    "mean_absolute_channel_error": 4.2437,
+    "different_percent": 21.5311,
+    "mean_absolute_channel_error": 4.2275,
     "reference_sha256": "78734951d5d9bd49c013b6bcdc6a34b85e900200c9353b4ca925641f5e4d513c",
-    "actual_sha256": "0acbcd206fc8da159eace24ecc0bc64d0bd3a1f094973a19c175c76ac16b4843"
+    "actual_sha256": "b85eebc2c755ad80d8fb0215c59e197a5741b34b920b06eb5d24c263a156c86d"
   },
   "linux-x11/light/machines": {
     "size": [
@@ -1120,12 +1120,12 @@
       1200,
       800
     ],
-    "different_pixels": 155712,
+    "different_pixels": 155702,
     "total_pixels": 960000,
-    "different_percent": 16.22,
-    "mean_absolute_channel_error": 3.9931,
+    "different_percent": 16.219,
+    "mean_absolute_channel_error": 3.9685,
     "reference_sha256": "7dcef2c5409942465b31372165862aec8dfbdebdcd7d8186da25d510a8c7a4f4",
-    "actual_sha256": "bc213f5c8cbc2a023b8f3f529c893302a944d8a07fce29df4f7c9fbb542b1adf"
+    "actual_sha256": "9578d564c4c41b131a2490c4e5ee10fb2756178231c60076651c58764d91305a"
   },
   "linux-x11/dark/machines": {
     "size": [
@@ -1732,48 +1732,48 @@
       390,
       844
     ],
-    "different_pixels": 254482,
+    "different_pixels": 77773,
     "total_pixels": 329160,
-    "different_percent": 77.3126,
-    "mean_absolute_channel_error": 6.9257,
+    "different_percent": 23.6277,
+    "mean_absolute_channel_error": 5.246,
     "reference_sha256": "00423e544227f7f1e9441782a51cae13053238176857f94eece516bda4acea58",
-    "actual_sha256": "6181940d5f0db15725c118625fec6b492f35c7cdeda54e60024da9a92551c038"
+    "actual_sha256": "c980c68d56f4c01864bc3bf0446b10b0030195cb3ad6c6ea61ce117b373e58c6"
   },
   "linux-compact/light/compact-sidebar-machine-group": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329099,
+    "different_pixels": 8881,
     "total_pixels": 329160,
-    "different_percent": 99.9815,
-    "mean_absolute_channel_error": 2.6658,
+    "different_percent": 2.6981,
+    "mean_absolute_channel_error": 2.0214,
     "reference_sha256": "3c005e8af5c3ddaa20920b6221643eed6b0a62627445b870aec79d158e947834",
-    "actual_sha256": "5d8c59e6b32b6054ecb85e38bde033676accbf854d0abbd7302055459ad2e0a0"
+    "actual_sha256": "5a42a19394c77424d579ef07e43547330695a9c8b1e023ccbb0b21dd8586f9a2"
   },
   "linux-compact/light/threads": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329095,
+    "different_pixels": 10529,
     "total_pixels": 329160,
-    "different_percent": 99.9803,
-    "mean_absolute_channel_error": 2.4855,
+    "different_percent": 3.1987,
+    "mean_absolute_channel_error": 1.8428,
     "reference_sha256": "420ead7e27d7205141b3d6db4f4d91cfbdfbaf1b1fe2774b69519c15d3cc0186",
-    "actual_sha256": "0f7c75955aec1fb731b162213df39e82e3eefadbb00f4fa3d6820f20b0673552"
+    "actual_sha256": "da032bcfe112e6a058c00eeac84be1ce54ee178307f23f640cb3359eb1d06879"
   },
   "linux-compact/light/threads-flat": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329095,
+    "different_pixels": 11914,
     "total_pixels": 329160,
-    "different_percent": 99.9803,
-    "mean_absolute_channel_error": 2.774,
+    "different_percent": 3.6195,
+    "mean_absolute_channel_error": 2.1346,
     "reference_sha256": "de6e87c0303c1162939e89097b619e5609e04b20def6420f3d306332f9588a55",
-    "actual_sha256": "8265ade725221529331149d4db19f2524d5fd05031c02ff76798d07a7ad937bb"
+    "actual_sha256": "bcc13b911d7a817a3ec77d33e13a67c1f153af3dd84ec09907803b4381cd0c72"
   },
   "linux-compact/light/chat": {
     "size": [
@@ -2044,48 +2044,48 @@
       390,
       844
     ],
-    "different_pixels": 250566,
+    "different_pixels": 66670,
     "total_pixels": 329160,
-    "different_percent": 76.1229,
-    "mean_absolute_channel_error": 6.023,
+    "different_percent": 20.2546,
+    "mean_absolute_channel_error": 5.3992,
     "reference_sha256": "c7d3823021d7595c9a7f75c94c330c0259a20d35e871b6f527e92de36ac1b5e0",
-    "actual_sha256": "97fc8ba014e852246cfede221620e64b057d9c0fc0366b1eace72d64e3cbe16d"
+    "actual_sha256": "f5ec8c63cce33331ed0493955a353e1acb629b8926bbe3a0c0e09a0bb3e78ddd"
   },
   "linux-compact/dark/compact-sidebar-machine-group": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329103,
+    "different_pixels": 8885,
     "total_pixels": 329160,
-    "different_percent": 99.9827,
-    "mean_absolute_channel_error": 2.6392,
+    "different_percent": 2.6993,
+    "mean_absolute_channel_error": 1.9987,
     "reference_sha256": "1bfd2370346970bc694e88f06c5a82979e2eaeed2b2bf2cfe13816c742e0ac96",
-    "actual_sha256": "ffe411991b13f830e944b284571c7fbd02b358a057632838da3e397bed1eefed"
+    "actual_sha256": "8f548955c60cf68a6e6c70bf58c40d57c1ecfe5fc4f9927dbc8f8f713cfd5059"
   },
   "linux-compact/dark/threads": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329105,
+    "different_pixels": 10539,
     "total_pixels": 329160,
-    "different_percent": 99.9833,
-    "mean_absolute_channel_error": 2.4141,
+    "different_percent": 3.2018,
+    "mean_absolute_channel_error": 1.7788,
     "reference_sha256": "002fe5f1c534c2f97194942ea240d1b116f1ade315b966da24f2129bea7558af",
-    "actual_sha256": "950dcd7d26cba95ebcaafd04c650598fba1dbdd9cf695c79d88f9e9604e925e2"
+    "actual_sha256": "6033d528339f07bb6144614d175eb87af25a752d87507e13e2868bf2246c7e46"
   },
   "linux-compact/dark/threads-flat": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329105,
+    "different_pixels": 11924,
     "total_pixels": 329160,
-    "different_percent": 99.9833,
-    "mean_absolute_channel_error": 2.6697,
+    "different_percent": 3.6226,
+    "mean_absolute_channel_error": 2.0365,
     "reference_sha256": "005b9ddc9fffe84cc255dcfe74998d5a69413407a0a9f57286e3baa8e7e98046",
-    "actual_sha256": "407716c0ca306c4ccf3fc05ce71ee86d911d5eeae521877960787616bcd073e9"
+    "actual_sha256": "e87c6806df18fd343f4222e1363f21b7a26f24bc6f9a59cb92c5b46c64927738"
   },
   "linux-compact/dark/chat": {
     "size": [

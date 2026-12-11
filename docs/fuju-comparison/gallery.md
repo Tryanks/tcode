@@ -2,7 +2,7 @@
 
 212 state/theme pairs have both full-size frames. 0 entries in the inventory lack one or both frames. Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
 
-2 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 99.98%.
+2 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 81.58%.
 
 [Linux desktop](#linux-desktop) · [Linux compact window](#linux-compact-window) · [Mobile web](#mobile-web)
 
@@ -63,7 +63,7 @@
 | Split down | [Original](linux-x11/light/gpui/panes-rows.png) | [Fuju](linux-x11/light/fuju/panes-rows.png) | 27.08% | 4.53 |
 | Model menu | [Original](linux-x11/light/gpui/composer-models.png) | [Fuju](linux-x11/light/fuju/composer-models.png) | 19.83% | 3.31 |
 | Permission menu | [Original](linux-x11/light/gpui/composer-permissions.png) | [Fuju](linux-x11/light/fuju/composer-permissions.png) | 21.39% | 5.00 |
-| Project menu | [Original](linux-x11/light/gpui/project-menu.png) | [Fuju](linux-x11/light/fuju/project-menu.png) | 21.53% | 4.24 |
+| Project menu | [Original](linux-x11/light/gpui/project-menu.png) | [Fuju](linux-x11/light/fuju/project-menu.png) | 21.53% | 4.23 |
 
 #### Machines
 
@@ -187,7 +187,7 @@
 | Split down | [Original](linux-x11/dark/gpui/panes-rows.png) | [Fuju](linux-x11/dark/fuju/panes-rows.png) | 22.50% | 3.99 |
 | Model menu | [Original](linux-x11/dark/gpui/composer-models.png) | [Fuju](linux-x11/dark/fuju/composer-models.png) | 12.88% | 2.56 |
 | Permission menu | [Original](linux-x11/dark/gpui/composer-permissions.png) | [Fuju](linux-x11/dark/fuju/composer-permissions.png) | 15.60% | 4.41 |
-| Project menu | [Original](linux-x11/dark/gpui/project-menu.png) | [Fuju](linux-x11/dark/fuju/project-menu.png) | 16.22% | 3.99 |
+| Project menu | [Original](linux-x11/dark/gpui/project-menu.png) | [Fuju](linux-x11/dark/fuju/project-menu.png) | 16.22% | 3.97 |
 
 #### Machines
 
@@ -289,10 +289,10 @@
 | --- | --- | --- | ---: | ---: |
 | Machines | [Original](linux-compact/light/gpui/machines.png) | [Fuju](linux-compact/light/fuju/machines.png) | 28.49% | 4.16 |
 | Pair | [Original](linux-compact/light/gpui/pair.png) | [Fuju](linux-compact/light/fuju/pair.png) | 23.63% | 7.21 |
-| Saved machine group | [Original](linux-compact/light/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/light/fuju/compact-machines-saved-group.png) | 77.31% | 6.93 |
-| Machine group workspace | [Original](linux-compact/light/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/light/fuju/compact-sidebar-machine-group.png) | 99.98% | 2.67 |
-| Grouped threads | [Original](linux-compact/light/gpui/threads.png) | [Fuju](linux-compact/light/fuju/threads.png) | 99.98% | 2.49 |
-| Flat threads | [Original](linux-compact/light/gpui/threads-flat.png) | [Fuju](linux-compact/light/fuju/threads-flat.png) | 99.98% | 2.77 |
+| Saved machine group | [Original](linux-compact/light/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/light/fuju/compact-machines-saved-group.png) | 23.63% | 5.25 |
+| Machine group workspace | [Original](linux-compact/light/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/light/fuju/compact-sidebar-machine-group.png) | 2.70% | 2.02 |
+| Grouped threads | [Original](linux-compact/light/gpui/threads.png) | [Fuju](linux-compact/light/fuju/threads.png) | 3.20% | 1.84 |
+| Flat threads | [Original](linux-compact/light/gpui/threads-flat.png) | [Fuju](linux-compact/light/fuju/threads-flat.png) | 3.62% | 2.13 |
 | Thread | [Original](linux-compact/light/gpui/chat.png) | [Fuju](linux-compact/light/fuju/chat.png) | 38.46% | 10.70 |
 | Panel | [Original](linux-compact/light/gpui/panel.png) | [Fuju](linux-compact/light/fuju/panel.png) | 12.96% | 4.32 |
 | Pull request detail | [Original](linux-compact/light/gpui/pull-request-detail.png) | [Fuju](linux-compact/light/fuju/pull-request-detail.png) | 27.95% | 7.04 |
@@ -337,10 +337,10 @@
 | --- | --- | --- | ---: | ---: |
 | Machines | [Original](linux-compact/dark/gpui/machines.png) | [Fuju](linux-compact/dark/fuju/machines.png) | 26.63% | 4.99 |
 | Pair | [Original](linux-compact/dark/gpui/pair.png) | [Fuju](linux-compact/dark/fuju/pair.png) | 23.30% | 7.23 |
-| Saved machine group | [Original](linux-compact/dark/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/dark/fuju/compact-machines-saved-group.png) | 76.12% | 6.02 |
-| Machine group workspace | [Original](linux-compact/dark/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/dark/fuju/compact-sidebar-machine-group.png) | 99.98% | 2.64 |
-| Grouped threads | [Original](linux-compact/dark/gpui/threads.png) | [Fuju](linux-compact/dark/fuju/threads.png) | 99.98% | 2.41 |
-| Flat threads | [Original](linux-compact/dark/gpui/threads-flat.png) | [Fuju](linux-compact/dark/fuju/threads-flat.png) | 99.98% | 2.67 |
+| Saved machine group | [Original](linux-compact/dark/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/dark/fuju/compact-machines-saved-group.png) | 20.25% | 5.40 |
+| Machine group workspace | [Original](linux-compact/dark/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/dark/fuju/compact-sidebar-machine-group.png) | 2.70% | 2.00 |
+| Grouped threads | [Original](linux-compact/dark/gpui/threads.png) | [Fuju](linux-compact/dark/fuju/threads.png) | 3.20% | 1.78 |
+| Flat threads | [Original](linux-compact/dark/gpui/threads-flat.png) | [Fuju](linux-compact/dark/fuju/threads-flat.png) | 3.62% | 2.04 |
 | Thread | [Original](linux-compact/dark/gpui/chat.png) | [Fuju](linux-compact/dark/fuju/chat.png) | 38.01% | 10.28 |
 | Panel | [Original](linux-compact/dark/gpui/panel.png) | [Fuju](linux-compact/dark/fuju/panel.png) | 12.92% | 4.07 |
 | Pull request detail | [Original](linux-compact/dark/gpui/pull-request-detail.png) | [Fuju](linux-compact/dark/fuju/pull-request-detail.png) | 28.22% | 6.63 |
