@@ -12,7 +12,12 @@ from web_settings import Settings
 def capture_review(page, output, status, fixture, width=1200):
     driver = Settings(page, output, status, width)
     narrow = width == 390
-    toolbar = (0 if narrow else 600, 0, width, 54)
+    # A 390px browser can clip the desktop dock's tab titles. Navigate through
+    # the full toolbar, then return to the requested viewport before recording.
+    if narrow:
+        page.set_viewport_size({'width': 1200, 'height': 844})
+        page.wait_for_timeout(600)
+    toolbar = (600, 0, 1200, 54)
     panel = (0 if narrow else 600, 45, width, 844)
     def files():
         # OCR the exact painted filename. In this panel a full-page sparse text
@@ -54,17 +59,18 @@ def capture_review(page, output, status, fixture, width=1200):
         driver.press('Settled', sidebar, 40)
         driver.press('Search', sidebar, 20)
     driver.press('Search', (0,30,247,125), 12)
-    driver.press('Toggle diff panel', (0, 90, width, 620) if narrow else (278,95,921,555), 60)
-    try:
-        driver.press('Pull requests', toolbar, 20)
-    except LookupError:
-        if not narrow:
-            raise
-        driver.tap(194, 20)
-    driver.press('Normalize notebook search', panel, 25)
+    driver.press('Toggle diff panel', (278,95,921,555), 60)
+    driver.press('Pull requests', toolbar, 20)
+    driver.press('Normalize notebook search', (600,45,1200,844), 25)
+    if narrow:
+        # The chat header's sidebar button removes the 256px navigator.
+        driver.tap(275,20)
+        page.wait_for_timeout(400)
+        page.set_viewport_size({'width': width, 'height': 844})
+        page.wait_for_timeout(650)
     files()
     driver.press('Review', (0, 165, width, 340) if narrow else (679, 196, 926, 243), 18)
-    record('web-review-summary', ['Submit review'], region=(0, 60, width, 844))
+    record('web-review-summary', ['Submit general feedback', 'Summarize your review'], region=(0, 60, width, 844))
     driver.press('Approve', (0, 60, width, 844), 15)
     record('web-review-approve', ['Give your approval'], region=(0, 60, width, 844))
     page.keyboard.press('Escape')
