@@ -33,14 +33,14 @@ SECTIONS = {
 }
 
 
-def words(pixels, region):
+def words(pixels, region, page_segmentation=11):
     image = Image.open(io.BytesIO(pixels)).convert('L').crop(region)
     if ImageStat.Stat(image).mean[0] < 100:
         image = ImageOps.invert(image)
     image = ImageOps.autocontrast(image).resize((image.width * 2, image.height * 2))
     buffer = io.BytesIO()
     image.save(buffer, format='PNG')
-    result = subprocess.run(['tesseract', 'stdin', 'stdout', '--psm', '11', 'tsv'],
+    result = subprocess.run(['tesseract', 'stdin', 'stdout', '--psm', str(page_segmentation), 'tsv'],
                             input=buffer.getvalue(), capture_output=True, check=True,
                             env=dict(os.environ, OMP_THREAD_LIMIT='1'))
     lines = {}
@@ -51,11 +51,11 @@ def words(pixels, region):
     return list(lines.values())
 
 
-def visible_words(page, region):
+def visible_words(page, region, page_segmentation=11):
     left, top, right, bottom = region
     width, height = right - left, bottom - top
     cropped = page.screenshot(clip={'x': left, 'y': top, 'width': width, 'height': height})
-    return words(cropped, (0, 0, width, height))
+    return words(cropped, (0, 0, width, height), page_segmentation)
 
 
 def normalize(text):
@@ -284,6 +284,9 @@ def capture_children(driver, targets, fixture_scene, profile):
                     'Notebook reviewer': ('Written', 'Notebook reviewer'),
                 }.get(action, (action,))
                 movements = (16000, 900, -700, -16000) if action in ('Add project', 'Restore defaults') else (0, 520, 520, 520, -1900)
+                if driver.width == 390 and action in ('Add project', 'Restore defaults'):
+                    movements = (4000,) * 28
+                previous = None
                 for move in movements:
                     if move: driver.wheel(driver.width-35, 645, move)
                     visible = visible_words(driver.page, area)
@@ -292,9 +295,15 @@ def capture_children(driver, targets, fixture_scene, profile):
                         driver.tap(*pos)
                         driver.page.wait_for_timeout(650)
                         break
+                    if visible_narrow_action(driver, section, action):
+                        break
+                    if driver.width == 390 and action in ('Add project', 'Restore defaults'):
+                        current = driver.page.screenshot(clip={'x':279, 'y':54, 'width':87, 'height':784})
+                        if current == previous:
+                            raise LookupError(f'{action} remained outside the visible settings column at its lower edge.')
+                        previous = current
                 else:
-                    if not visible_narrow_action(driver, section, action):
-                        raise LookupError(f'No visible {action} in {section} at {driver.width} px')
+                    raise LookupError(f'No visible {action} in {section} at {driver.width} px')
             captured = driver.capture(name, witnesses, modal=True)
             if captured and name in ('settings-device-revoke', 'settings-group-device-revoke'):
                 verify_spare_removal(driver, name, profile, spare)
@@ -456,8 +465,8 @@ def visible_narrow_action(driver, section, action):
         rows = []
         for y in range(75, 795):
             hits = sum(b > r + 55 and b > g + 25 for r,g,b in
-                       (image.getpixel((x,y)) for x in range(284,316)))
-            if hits >= (1 if git else 26):
+                       (image.getpixel((x,y)) for x in (range(284,316) if git else range(281,290))))
+            if hits >= (1 if git else 5):
                 if not rows or y != rows[-1][-1] + 1:
                     rows.append([])
                 rows[-1].append(y)

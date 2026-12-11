@@ -15,8 +15,48 @@ for key, title in HARNESSES.items():
         PLUGIN_ROUTES['settings-browse-plugins-' + key] = ('plugins', (title, 'Browse plugins'), ('Browse ' + title + ' plugins',))
 
 
+def select_provider(driver, title):
+    if driver.width != 390:
+        driver.press(title, (255, 62, driver.width, 126))
+        return
+
+    from web_settings import locate, normalize, visible_words
+    # The original puts a horizontally scrollable 86px viewport in the settings
+    # column. Restore its start before searching each tab. A long touch swipe can
+    # skip Pi completely, and the final Antigravity title is clipped on the left.
+    area = (278, 80, 366, 112)
+    driver.page.mouse.move(324, 96)
+    driver.page.mouse.wheel(-2000, 0)
+    driver.page.wait_for_timeout(300)
+    previous = None
+    for _ in range(38):
+        rows = visible_words(driver.page, area, page_segmentation=7)
+        position = locate(rows, title, area)
+        if not position:
+            for row in rows:
+                for word in row:
+                    label = normalize(word['text']).strip('0')
+                    if len(label) >= 4 and (title.lower().startswith(label) or title.lower().endswith(label)):
+                        if label == 'code' and title == 'OpenCode':
+                            continue
+                        position = (area[0] + (int(word['left']) + int(word['width']) / 2) / 2, 96)
+                        break
+        if position:
+            driver.tap(*position)
+            driver.page.wait_for_timeout(400)
+            return
+        # Stop only after the same pixels persist at the right edge. Later
+        # providers remain reachable when a previous session left the bar there.
+        current = driver.page.screenshot(clip={'x':278, 'y':80, 'width':88, 'height':32})
+        if current == previous:
+            break
+        previous = current
+        driver.page.mouse.wheel(24, 0)
+        driver.page.wait_for_timeout(225)
+    raise LookupError(f'{title} was not visible while scrolling the 390px provider tab bar.')
+
+
 def capture_plugin_tabs(driver, targets):
-    tab_bar = (255, 62, driver.width, 126)
     for key, title in HARNESSES.items():
         installed = 'settings-plugins-' + key
         catalog = ('settings-add-plugin-package-' if key in SOURCE_INSTALL else 'settings-browse-plugins-') + key
@@ -25,26 +65,7 @@ def capture_plugin_tabs(driver, targets):
         try:
             driver.select('plugins')
             driver.wheel(driver.width - 40, 560, -12000)
-            for scrolling in range(10):
-                try:
-                    driver.press(title, tab_bar, .5)
-                    break
-                except LookupError:
-                    if driver.width != 390 or scrolling == 9:
-                        raise
-                    driver.page.mouse.move(325, 95)
-                    driver.page.mouse.wheel(64, 0)
-                    # A real finger gesture also covers platforms that route horizontal
-                    # swipes separately from wheel input. Stay inside the 86px tab strip.
-                    cdp = driver.page.context.new_cdp_session(driver.page)
-                    try:
-                        cdp.send('Input.dispatchTouchEvent', {'type':'touchStart','touchPoints':[{'x':359,'y':95}]})
-                        for x in (347,335,323,311,299,287):
-                            cdp.send('Input.dispatchTouchEvent', {'type':'touchMove','touchPoints':[{'x':x,'y':95}]})
-                        cdp.send('Input.dispatchTouchEvent', {'type':'touchEnd','touchPoints':[]})
-                    finally:
-                        cdp.detach()
-                    driver.page.wait_for_timeout(350)
+            select_provider(driver, title)
             if not driver.capture(installed, PLUGIN_ROUTES[installed][2]):
                 raise LookupError('The selected harness page did not show ' + title + ' plugin settings.')
             if catalog not in targets:
