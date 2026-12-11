@@ -9,86 +9,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node HarnessOverview(string kind, string id, JsonNode? profile, JsonNode harness, JsonNode snapshot, Action close)
-    {
-        var topics = new List<Node>();
-        var profiles = Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind).ToList();
-        var accounts = Column(ProfileCard(kind, id, profile, harness, builtin: true, overview: false)).AlignItems(Align.Stretch);
-        foreach (var account in profiles)
-        {
-            accounts.Add(SettingsDivider());
-            accounts.Add(ProfileCard(kind, account.Key, account.Value, harness, builtin: false, overview: false));
-        }
-        Node Caption(string key) => SettingsCaption(L(key));
-        var accountActions = Row(Caption((bool?)harness["endpoint"]?["profiles"] == true ? "providers.harness.accounts" : "providers.harness.accounts_only").Grow(), SubtleButton("+ " + L("providers.harness.add_account"), async () => await NewProfile(kind, false)))
-            .AlignItems(Align.Center);
-        if ((bool?)harness["endpoint"]?["profiles"] == true) accountActions.Add(SubtleButton("+ " + L("providers.harness.add_endpoint"), async () => await NewProfile(kind, true)));
-        if (Design.Compact)
-        {
-            topics.Add(Row(Design.Icon(HarnessMark(kind), 14), Text(ProviderTitle(kind)).FontSize(16)).AlignItems(Align.Center).Gap(12).Height(24));
-            var section = Column(Caption((bool?)harness["endpoint"]?["profiles"] == true ? "providers.harness.accounts" : "providers.harness.accounts_only"), SettingsCard(accounts),
-                SubtleButton("+ " + L("providers.harness.add_account"), async () => await NewProfile(kind, false)).FontSize(16).AlignSelf(Align.Start))
-                .AlignItems(Align.Stretch);
-            if ((bool?)harness["endpoint"]?["profiles"] == true) section.Add(SubtleButton("+ " + L("providers.harness.add_endpoint"), async () => await NewProfile(kind, true)).AlignSelf(Align.Start));
-            topics.Add(section);
-        }
-        else topics.Add(Column(accountActions, SettingsCard(accounts)).AlignItems(Align.Stretch));
-        Node Setting(string label, string? caption, Node control)
-        {
-            var labels = Column(Text(label).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 22 : 20),
-                caption != null ? Text(caption).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted).Wrap() : Spacer()).AlignItems(Align.Stretch).Gap(2);
-            return Design.Compact ? Column(labels, control).Gap(8).AlignItems(Align.Stretch).Padding(12, 10, 12, 10)
-                : Row(labels.Grow(), control).Padding(12, 10).Gap(12).AlignItems(Align.Center);
-        }
-        var run = Column().AlignItems(Align.Stretch);
-        void AddSetting(Node row)
-        {
-            if (!run.Children.IsEmpty) run.Add(SettingsDivider());
-            run.Add(row);
-        }
-        if (harness["permission"]?["options"] is JsonArray options)
-            AddSetting(Setting(L("providers.harness.default_permission"), L("providers.harness.default_permission_help"),
-                ComboBox(() => (string?)(profile?["default_permission"] ?? harness["permission"]?["recommended"]),
-                    v => ProfilePatch(id, "set_default_permission", v), () => Entries(options).Select(o => (string?)o["value"] ?? ""), v => v,
-                    v => (string?)Entries(options).FirstOrDefault(o => (string?)o["value"] == v)?["label"] ?? v).Width(182).AlignSelf(Align.Start)));
-        void Field(string label, string key, string patch, string placeholder)
-        {
-            string initial = (string?)profile?[key] ?? "";
-            var input = TextField(initial).Placeholder(placeholder).AccessibleName(L(label)).ClearButton(false);
-            input.Border(0, Color.Transparent).Background(Color.Transparent).Padding(10, 0).FontSize(14).Grow();
-            var control = Row(input).AlignItems(Align.Stretch).Height(Design.Compact ? 44 : 32).Border(1, Design.Input)
-                .Background(Design.Secondary).CornerRadius(8).Clip();
-            if (!Design.Compact) control.Width(240);
-            string saved = initial;
-            void Commit() { if (input.Text != saved) { saved = input.Text; ProfilePatch(id, patch, OptionalValue(saved)); } }
-            input.OnFocusChanged(focused => { if (!focused) Commit(); });
-            input.OnKeyDown(e => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } });
-            AddSetting(Setting(L(label), L("providers.harness.all_accounts"), control));
-        }
-        if ((string?)harness["binary_name"] is {} name)
-            Field("providers.harness.binary", "binary_path", "set_binary_path", L("providers.harness.binary_placeholder").Replace("%{binary}", name));
-        if ((bool?)harness["launch_args"] == true) Field("providers.launch_args", "launch_args", "set_launch_args", "");
-        foreach (var toggle in Entries(harness["toggles"]))
-        {
-            string key = toggle.ToString();
-            AddSetting(Setting(L("providers.toggle." + key), L("providers.toggle." + key + "_help"),
-                SettingToggle("providers.toggle." + key, () => (bool?)profile?["pi_" + key] == true, value =>
-                    ProfilePatch(id, "set_toggle", new JsonObject { ["id"] = key, ["enabled"] = value }))));
-        }
-        AddSetting(EnvironmentEditor(id, kind, true, true).Padding(12, 10, 12, 10));
-        topics.Add(Column(Caption("providers.harness.run"), SettingsCard(run)).AlignItems(Align.Stretch));
-        if ((bool?)harness["native_mcp_config"] == true)
-            topics.Add(Column(Caption("providers.harness.native_mcp"),
-                SettingsCard(new NativeServers(this, id)), SectionFootnote(L("providers.harness.native_mcp_help").Replace("%{name}", ProviderTitle(kind))))
-                .AlignItems(Align.Stretch));
-        if (Entries(harness["plugins"]?["actions"]).Any())
-            topics.Add(Column(Caption("providers.harness.integrations"),
-                SettingsCard(Row(Text(L("settings.plugins")).FontSize(14).Grow(), Design.Icon("chevron-right", 14))
-                    .AlignItems(Align.Center).Padding(12).Clickable(() => { close(); PluginHarness = kind; SetSettingsSection("settings.plugins"); })))
-                .AlignItems(Align.Stretch));
-        return Column(topics.ToArray()).AlignItems(Align.Stretch).Gap(24);
-    }
-
     private static uint BuiltinHarnessColor(string kind) => kind switch
     {
         "codex" => 0x8B5CF6, "claude" or "claude_code" => 0xD97757, "pi" => 0x4D9ABF,
@@ -159,26 +79,44 @@ public sealed partial class Workspace
         };
     }
 
-    private sealed class NativeServers(Workspace owner, string id) : Component
+    private sealed class NativeServers(Workspace owner, string id, string name) : Component
     {
-        private readonly Signal<string[]?> servers = new(null);
+        private readonly Signal<JsonNode?> result = new(null);
+        private readonly Signal<string?> error = new(null);
         protected override Node Build()
         {
             _ = Read();
             return Dynamic(() =>
             {
-                var rows = Column((servers.Value ?? []).Select(name => (Node)Text(name).Font(Design.Mono).FontSize(13)).ToArray())
-                    .AlignItems(Align.Stretch).Padding(12);
-                if (servers.Value is { Length: 0 }) rows.Add(Text(owner.L("providers.harness.native_mcp_empty")).FontSize(Design.Compact ? 16 : 14));
-                return rows;
+                if (error.Value == null && result.Value == null) return Spacer().Height(0);
+                var rows = new List<Node>();
+                foreach (var server in Entries(result.Value))
+                {
+                    string target = (string?)server["target"] ?? "";
+                    if ((bool?)server["enabled"] == false)
+                        target = owner.L("providers.harness.native_mcp_off").Replace("%{target}", target);
+                    rows.Add(Column(SettingsBodyText(Field(server, "name")), SettingsDetailText(target))
+                        .AlignItems(Align.Stretch).Gap(2).Padding(12, 10));
+                }
+                if (error.Value is {} reason)
+                    rows.Add(Column(SettingsBodyText(owner.L("providers.harness.native_mcp_failed")),
+                        SettingsDetailText(reason)).AlignItems(Align.Stretch).Gap(2).Padding(12, 10));
+                else if (rows.Count == 0)
+                    rows.Add(SettingsBodyText(owner.L("providers.harness.native_mcp_empty")).Padding(12, 10));
+                return Column(owner.HarnessGroup(owner.L("providers.harness.native_mcp"), rows),
+                    SettingFootnote(owner.L("providers.harness.native_mcp_help").Replace("%{name}", name))).AlignItems(Align.Stretch);
             });
         }
         private async Task Read()
         {
             var response = await owner.Query("native_mcp_servers", new() { ["profile_id"] = id }).ConfigureAwait(false);
             if (Unmounted.IsCancellationRequested) return;
-            owner.window.Post(() => { if (!Unmounted.IsCancellationRequested) servers.Value = response == null
-                ? [owner.L("providers.harness.native_mcp_failed")] : Entries(response["content"]).Select(e => (string?)e["name"] ?? "").ToArray(); });
+            owner.window.Post(() =>
+            {
+                if (Unmounted.IsCancellationRequested) return;
+                if (response == null) error.Value = owner.Error ?? "";
+                else result.Value = response["content"] ?? new JsonArray();
+            });
         }
     }
 }

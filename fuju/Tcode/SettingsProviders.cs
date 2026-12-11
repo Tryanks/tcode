@@ -84,7 +84,7 @@ public sealed partial class Workspace
             ["profile_id"] = id, ["patch"] = new JsonObject { ["kind"] = kind, ["value"] = value }
         });
 
-    private Node ProfileCard(string kind, string id, JsonNode? profile, JsonNode harness, bool builtin, bool overview = true)
+    private Node ProfileCard(string kind, string id, JsonNode? profile, JsonNode harness, bool builtin, bool overview = true, Action? select = null)
     {
         string name = profile?["display_name"]?.ToString() ?? (builtin ? ProviderTitle(kind) : id);
         JsonNode? snapshot = Providers?["provider_snapshots"]?[id];
@@ -138,177 +138,43 @@ public sealed partial class Workspace
         }
         if (!overview && endpoint == null && (bool?)harness["account_login"] == true && (bool?)snapshot?["installed"] == true
             && string.Equals((string?)snapshot["auth"]?["status"], "unauthenticated", StringComparison.OrdinalIgnoreCase))
-            open.Add(Button(L("providers.login.sign_in"), () => Command("start_provider_login", new() { ["profile_id"] = id })).Height(24));
-        Action close = () => SettingsNested = null;
-        open.Clickable(() => OpenProfile()).AccessibleName(L("providers.configure").Replace("%{name}", name));
+            open.Add(Button(L("providers.login.sign_in"), () => _ = HarnessLogin(kind, id, name, true)).Height(24));
+        open.Clickable(select ?? (() => OpenHarness(kind, id, harness)))
+            .AccessibleName(L("providers.configure").Replace("%{name}", name));
         if (overview && ToolBool(versions, "update_available"))
             open.Add(Design.Icon("download", 14).Foreground(Design.Blue).ToolTip(L("providers.update_title")));
         var toggle = SettingToggle(name, () => enabled, selected =>
             ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = selected }));
         var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 10);
-        void OpenProfile()
-        {
-            SelectedProfile = id;
-            if (Design.Compact)
-            {
-                SettingsNestedTitle = name;
-                SettingsNested = FreshDetails;
-            }
-            else _ = OpenDialog();
-        }
-        async Task OpenDialog()
-        {
-            Node Header() => Dynamic(() =>
-            {
-                _ = SettingsRevision;
-                var current = Providers?["provider_snapshots"]?[id];
-                var label = Row(Text(name).FontSize(16).LineHeight(24).FontWeight(500)).AlignItems(Align.Center).Gap(8);
-                if (overview && (string?)current?["version"] is { Length: > 0 } version)
-                    label.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted));
-                var labels = Column(label).AlignItems(Align.Stretch).Gap(2).Grow();
-                if (overview && (string?)(harness["launch_summary"] ?? current?["binary"]) is { Length: > 0 } path)
-                    labels.Add(Text(path).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1));
-                var header = Row(Design.Icon(HarnessMark(kind), 16), labels).AlignItems(Align.Center).Gap(12);
-                if (overview) header.Add(Design.IconButton("rotate-ccw", L("providers.harness.recheck"),
-                    () => { Command("refresh_provider_status"); Command("check_provider_versions"); }, 14, 26));
-                return header;
-            });
-            await SettingsDialog(name, done =>
-            {
-                close = () => done(false);
-                return Dynamic(() =>
-                {
-                    _ = SettingsRevision;
-                    var details = FreshDetails();
-                    return (bool?)Providers?["provider_snapshots"]?[id]?["installed"] == false && window.Size.Height >= 430
-                        ? details : ScrollView(details).MaxHeight(Math.Max(120, window.Size.Height * .88f - (overview ? 86 : 64)));
-                });
-            }, wide: true, titleContent: Header);
-            SelectedProfile = null;
-        }
-        Node FreshDetails() => DataSettings(() =>
-        {
-            profile = builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
-            snapshot = Providers?["provider_snapshots"]?[id];
-            return [Details()];
-        });
-        Node Details()
-        {
-            if ((bool?)snapshot?["installed"] == false && (bool?)snapshot?["checking"] != true &&
-                snapshot?["status"] != null && builtin && (string?)harness["binary_name"] is {} binary)
-            {
-                var path = TextField((string?)profile?["binary_path"] ?? "").Placeholder(L("providers.harness.binary_path"))
-                    .AccessibleName(L("providers.harness.binary_path")).ClearButton(false).Width(118).Height(32);
-                var missing = Column(Text(L("providers.harness.not_found").Replace("%{binary}", binary)).Wrap().FontSize(14))
-                    .AlignItems(Align.Stretch).Gap(12);
-                if ((string?)harness["install_command"] is {} install)
-                {
-                    missing.Add(Text(L("providers.harness.install")).Color(Design.Muted).FontSize(12));
-                    missing.Add(Row(Text(install).Font(Design.Mono).FontSize(13).Wrap().Grow(),
-                        Design.IconButton("copy", L("chat.copy"), () =>
-                        { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(install); }, 14, 24)).Gap(8).Padding(8, 0)
-                        .Background(Design.Secondary).CornerRadius(8));
-                    missing.Add(Text(L("providers.harness.install_help")).Wrap().FontSize(12).Color(Design.Muted));
-                }
-                var check = Button(L("providers.harness.recheck"), () =>
-                    {
-                        if (path.Text != ((string?)profile?["binary_path"] ?? "")) ProfilePatch(id, "set_binary_path", OptionalValue(path.Text));
-                        Command("refresh_provider_status");
-                    }).Height(26);
-                var where = Text(L("providers.harness.elsewhere")).FontSize(14);
-                var controls = Row(path, check).Gap(8).AlignItems(Align.Center);
-                Node location = Design.Compact ? Column(where, controls).AlignItems(Align.Stretch).Gap(6)
-                    : Row(where.Grow(), controls).AlignItems(Align.Center);
-                missing.Add(SettingsCard(location.Padding(12)));
-                return missing;
-            }
-            if (builtin && overview && (bool?)harness["account_login"] == true && snapshot != null)
-                return HarnessOverview(kind, id, profile, harness, snapshot, close);
-            var details = new List<Node>();
-            if (builtin && overview)
-            {
-                var accounts = Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind)
-                    .Select(p => ProfileCard(kind, p.Key, p.Value, harness, false)).ToArray();
-                if (accounts.Length > 0) details.Add(SettingGroup("providers.harness.accounts", accounts));
-            }
-            if (builtin && Providers?["provider_versions"]?[kind] is { } versionState)
-            {
-                if ((bool?)versionState["update_available"] == true && (bool?)versionState["update_requires_terminal"] != true)
-                    details.Add(Button(L("providers.update_now") + " " + versionState["latest"], () =>
-                        Command("update_providers", new() { ["providers"] = ToStringArray([kind]) })));
-                else if ((string?)versionState["update_command"] is { } manual && (bool?)versionState["update_available"] == true)
-                    details.Add(TextField(manual).ReadOnly(true).Header(L("providers.update_now")));
-            }
-            if (snapshot?["version"] is { } version) details.Add(Text(version.ToString()));
-            if (snapshot?["message"] is { } message) details.Add(Text(message.ToString()).Wrap());
-            void Input(string label, string key, string patch) => details.Add(Button(L(label), async ct =>
-                await EditValue(L(label), profile?[key]?.ToString() ?? "", v => ProfilePatch(id, patch, OptionalValue(v)))));
-            Input("providers.harness.name", "display_name", "set_display_name");
-            Input("providers.harness.binary_path", "binary_path", "set_binary_path");
-            if (builtin && harness["home_path"]?.GetValue<bool>() == true)
-                Input("providers.harness.config_dir", "home_path", "set_home_path");
-            if (harness["launch_args"]?.GetValue<bool>() == true)
-                Input("providers.launch_args", "launch_args", "set_launch_args");
-            details.Add(EnvironmentEditor(id, kind, builtin, shared: false));
-            if (builtin && harness["account_login"]?.GetValue<bool>() == true)
-                details.Add(EnvironmentEditor(id, kind, builtin, shared: true));
-            Input("providers.accent", "accent_color", "set_accent_color");
-            details.Add(Button(L("providers.models.title"), async ct =>
-            {
-                var models = TextArea(string.Join("\n", Entries(profile?["custom_models"]).Select(n => n.ToString())))
-                    .Header(L("providers.models.title"));
-                if (await Form(L("providers.models.title"), models))
-                    ProfilePatch(id, "set_custom_models", Lines(models.Text));
-            }));
-            if (builtin && harness["permission"]?["options"] is JsonArray modes)
-                details.Add(ComboBox(() => profile?["default_permission"]?.ToString() ?? harness["permission"]?["recommended"]?.ToString(),
-                    value => ProfilePatch(id, "set_default_permission", value),
-                    () => Entries(modes).Select(m => m["value"]?.ToString() ?? ""), v => v,
-                    v => Entries(modes).FirstOrDefault(m => m["value"]?.ToString() == v)?["label"]?.ToString() ?? v)
-                    .AccessibleName(L("providers.harness.default_permission")));
-            if (harness["account_login"]?.GetValue<bool>() == true)
-            {
-                var args = new JsonObject { ["profile_id"] = id };
-                details.Add(Row(Button(L("providers.login.sign_in"), () => Command("start_provider_login", args.DeepClone().AsObject())),
-                    Button(L("providers.login.sign_out"), async ct =>
-                        await ConfirmSetting(L("providers.login.sign_out_confirm_title").Replace("%{name}", name),
-                            L("providers.login.sign_out_confirm_body"), "providers.login.sign_out",
-                            () => Command("logout_provider", args.DeepClone().AsObject())))).Gap(8));
-                if (snapshot?["login"] is { } login)
-                {
-                    if (Uri.TryCreate((string?)login["content"]?["url"], UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
-                        details.Add(Button(L("providers.login.open_browser"), async ct => { await UriLauncher.Open(link); }));
-                    foreach (var field in new[] { "url", "code", "message" })
-                        if (login["content"]?[field] is { } value) details.Add(TextField(value.ToString()).ReadOnly(true));
-                    if (login["type"]?.ToString() == "awaiting_code")
-                        details.Add(Button(L("providers.login.code"), async ct => await EditValue(L("providers.login.code"), "", code =>
-                            Command("submit_provider_login_code", new() { ["profile_id"] = id, ["code"] = code }), secret: true)));
-                    details.Add(Button(L("settings.cancel"), () => Command("cancel_provider_login", args.DeepClone().AsObject())));
-                }
-            }
-            if (builtin && harness["mcp_servers"]?.GetValue<bool>() == true)
-                details.Add(Button(L("providers.harness.native_mcp"), async ct =>
-                {
-                    var response = await Query("native_mcp_servers", new() { ["profile_id"] = id });
-                    if (response == null) return;
-                    var entries = Entries(response["content"]).Select(e => Text(
-                        (string?)e["name"] ?? e.ToString()).Wrap()).ToArray();
-                    await Dialog.Show(this, new ContentDialog { Title = L("providers.harness.native_mcp"),
-                        Content = () => entries.Length == 0 ? Text(L("providers.harness.native_mcp_empty")) :
-                            ScrollView(Column(entries).Gap(6)).Height(220), CloseButtonText = L("spaces.done") });
-                }));
-            if (builtin && harness["account_login"]?.GetValue<bool>() == true)
-                details.Add(Button(L("providers.harness.add_account"), async ct => await NewProfile(kind, endpoint: false)));
-            if (builtin && harness["endpoint"]?["profiles"]?.GetValue<bool>() == true)
-                details.Add(Button(L("providers.harness.add_endpoint"), async ct => await NewProfile(kind, endpoint: true)));
-            if (!builtin)
-                details.Add(Button(L("providers.harness.delete"), async ct => await ConfirmSetting(
-                    L("providers.delete_confirm_title").Replace("%{name}", name), L("providers.harness.delete_account_body"),
-                    "providers.harness.delete", () => Command("delete_profile", new() { ["profile_id"] = id }))));
-            return Column(details.ToArray()).AlignItems(Align.Stretch).Gap(8).Padding(8);
-        }
         return row;
+    }
 
+    private Node MissingHarness(string id, JsonNode? profile, JsonNode harness, string binary)
+    {
+        var path = TextField((string?)profile?["binary_path"] ?? "").Placeholder(L("providers.harness.binary_path"))
+            .AccessibleName(L("providers.harness.binary_path")).ClearButton(false).Width(118).Height(32);
+        var missing = Column(Text(L("providers.harness.not_found").Replace("%{binary}", binary)).Wrap().FontSize(14))
+            .AlignItems(Align.Stretch).Gap(12);
+        if ((string?)harness["install_command"] is {} install)
+        {
+            missing.Add(Text(L("providers.harness.install")).Color(Design.Muted).FontSize(12));
+            missing.Add(Row(Text(install).Font(Design.Mono).FontSize(13).Wrap().Grow(),
+                Design.IconButton("copy", L("chat.copy"), () =>
+                { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(install); }, 14, 24)).Gap(8).Padding(8, 0)
+                .Background(Design.Secondary).CornerRadius(8));
+            missing.Add(Text(L("providers.harness.install_help")).Wrap().FontSize(12).Color(Design.Muted));
+        }
+        var check = Button(L("providers.harness.recheck"), () =>
+            {
+                if (path.Text != ((string?)profile?["binary_path"] ?? "")) ProfilePatch(id, "set_binary_path", OptionalValue(path.Text));
+                Command("refresh_provider_status");
+            }).Height(26);
+        var where = Text(L("providers.harness.elsewhere")).FontSize(14);
+        var controls = Row(path, check).Gap(8).AlignItems(Align.Center);
+        Node location = Design.Compact ? Column(where, controls).AlignItems(Align.Stretch).Gap(6)
+            : Row(where.Grow(), controls).AlignItems(Align.Center);
+        missing.Add(SettingsCard(location.Padding(12)));
+        return missing;
     }
 
     private static string HarnessMark(string kind) => kind switch
@@ -324,11 +190,11 @@ public sealed partial class Workspace
             .Replace("%{count}", (elapsed < 3600 ? elapsed / 60 : elapsed / 3600).ToString());
     }
 
-    private Node EnvironmentEditor(string id, string kind, bool builtin, bool shared)
+    private Node EnvironmentEditor(string id, string kind, bool builtin, bool shared, JsonNode? endpoint = null, bool account = false)
     {
         string secretId = shared ? "harness:" + ProviderKey(kind) : id;
         string field = shared ? "shared_env" : "env";
-        string label = L("providers.env.title");
+        string label = L(endpoint == null ? "providers.env.title" : "providers.harness.other_env");
         JsonNode? Current() => builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
         async Task Edit(string? previous)
         {
@@ -359,12 +225,13 @@ public sealed partial class Workspace
                 await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = previous, ["value"] = null });
         }
         var nodes = new List<Node> { Text(label).FontSize(Design.Compact ? 16 : 14) };
-        if (shared) nodes.Add(Text(L("providers.harness.all_accounts")).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12));
-        if (!Entries(Current()?[field]).Any()) nodes.Add(Text(L("providers.env.empty")).Color(Design.Muted).FontSize(12));
+        if (shared || account) nodes.Add(Text(L(shared ? "providers.harness.all_accounts" : "providers.harness.this_account")).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12));
+        var visible = Entries(Current()?[field]).Where(item => endpoint == null || !new[] { "base_url_env", "model_env", "key_env" }.Any(k => (string?)endpoint[k] == (string?)item["name"])).ToArray();
+        if (visible.Length == 0) nodes.Add(Text(L("providers.env.empty")).Color(Design.Muted).FontSize(12));
         var add = SubtleButton("+ " + L("providers.env.add"), async () => await Edit(null));
         add.Border(1, Design.Border).CornerRadius(10).FontSize(16).Height(22);
         nodes.Add(add.AlignSelf(Align.End));
-        foreach (var item in Entries(Current()?[field]))
+        foreach (var item in visible)
         {
             string key = item["name"]!.ToString();
             nodes.Add(Row(Text(key).Grow(), Button(L("settings.auto_settle.edit"), async ct => await Edit(key)),
@@ -381,28 +248,6 @@ public sealed partial class Workspace
                 })).Gap(6));
         }
         return Column(nodes.ToArray()).AlignItems(Align.Stretch).Gap(4);
-    }
-
-    private async Task NewProfile(string kind, bool endpoint)
-    {
-        var name = TextField().Header(L("providers.harness.account"));
-        var address = TextField().Header(L("providers.third_party.base_url"));
-        var model = TextField().Header(L("providers.third_party.model"));
-        var key = PasswordBox().Header(L("providers.third_party.key"));
-        var inherit = new Signal<bool>(false);
-        var fields = new List<Node> { name };
-        if (endpoint) fields.AddRange([address, model, key]);
-        fields.Add(CheckBox(L("providers.inherit_config"), () => inherit.Value, v => inherit.Value = v));
-        if (!await Form(L(endpoint ? "providers.harness.add_endpoint" : "providers.harness.add_account"),
-            Column(fields.ToArray()).Gap(6), "providers.harness.add") || OptionalValue(name.Text) is not { } title) return;
-        var payload = new JsonObject { ["provider"] = kind, ["name"] = title, ["inherit_config"] = inherit.Value };
-        if (endpoint)
-        {
-            payload["base_url"] = address.Text.Trim();
-            payload["model"] = OptionalValue(model.Text);
-            payload["api_key"] = key.Text;
-        }
-        Command(endpoint ? "create_third_party_profile" : "create_account_profile", payload);
     }
 
     private static bool SupportsUsage(string kind, JsonNode? endpoint, JsonNode? harnessSettings, JsonNode? profile)
