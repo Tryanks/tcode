@@ -210,7 +210,7 @@ public sealed partial class Workspace
         var tabs = Row(Row(Segment(fileLabel, false), Segment(conversationLabel, true)).Padding(2).CornerRadius(8)
             .Background(Design.Secondary).Grow()).AlignItems(Align.Center).Gap(compact ? 8 : 4)
             .Padding(compact ? 16 : 8, compact ? 8 : 4);
-        if (snapshot?["additions"] != null && snapshot["deletions"] != null)
+        if (!PrShowConversation && snapshot?["additions"] != null && snapshot["deletions"] != null)
             tabs.Add(Row(Text("+" + snapshot["additions"]).FontSize(secondaryFont).Color(Design.Positive),
                 Text("−" + snapshot["deletions"]).FontSize(secondaryFont).Color(Design.Negative)).Gap(4));
         details.Add(tabs);
@@ -357,7 +357,7 @@ public sealed partial class Workspace
         }, locked: () => pending.Value);
     }
 
-    private async Task<JsonNode?> PrRead(JsonNode key, string type, JsonObject? args = null)
+    private async Task<JsonNode?> PrRead(JsonNode key, string type, JsonObject? args = null, Action<string>? onError = null)
     {
         var data = PrTarget(key);
         var read = new JsonObject { ["type"] = type };
@@ -385,6 +385,7 @@ public sealed partial class Workspace
                     prReadErrors[type] = ((ex as Connection.Rejected)?.Code, ex.Message);
                     PullRequestVersion++;
                 }
+                else if (onError != null) onError(ex.Message);
                 else Error = ex.Message;
             });
             return null;
@@ -508,7 +509,7 @@ public sealed partial class Workspace
         if (!ToolBool(discussion, "complete"))
             column.Add(Text(L("pull_requests.conversation.capped_unknown")));
         column.Add(PrCommentComposer(key));
-        return column;
+        return column.Padding(Design.Compact ? 16 : 8, 0);
     }
 
 }

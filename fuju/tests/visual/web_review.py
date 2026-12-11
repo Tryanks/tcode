@@ -63,4 +63,12 @@ def capture_review(page, output, status, fixture):
     page.keyboard.press('Escape')
     driver.press('Conversation', panel, 18)
     record('web-review-conversation', ['Make notebook titles searchable'])
-    assert {'files','conversation','action_state'} <= set(fixture.reads), fixture.reads
+    for y, match, state in (
+        (219, 'field-reader', 'web-review-reviewers'),
+        (243, 'documentation', 'web-review-labels'),
+    ):
+        driver.press('Edit', (720, y - 12, 912, y + 12), 15)
+        record(state, [match], region=(570, 55, 1200, 830))
+        page.keyboard.press('Escape')
+        driver.find('Make notebook titles searchable', panel, 12)
+    assert {'files', 'conversation', 'action_state', 'label_candidates', 'reviewer_candidates'} <= set(fixture.reads), fixture.reads

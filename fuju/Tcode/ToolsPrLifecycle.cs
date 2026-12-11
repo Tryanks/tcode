@@ -47,8 +47,9 @@ public sealed partial class Workspace
             }
             if (editable)
             {
-                var edit = SubtleButton(L("pull_requests.meta.edit"), () => _ = PickPrMetadata(key, reviewers,
-                    L(reviewers ? "pull_requests.meta.reviewers_title" : "pull_requests.meta.labels_title")));
+                var edit = Row(Text(L("pull_requests.meta.edit")).FontSize(12)).Height(compact ? 32 : 20)
+                    .AlignItems(Align.Center).Padding(6, 0).CornerRadius(6).Hover(v => v.Background(Design.Hover));
+                edit.Clickable(() => _ = PickPrMetadata(key, reviewers, edit.BoundsInWindow));
                 row.Add(edit.AccessibleName(title + " · " + L("pull_requests.meta.edit")));
             }
             panel.Add(row);
@@ -59,32 +60,85 @@ public sealed partial class Workspace
         return panel.Padding(0, 8, 0, 0);
     }
 
-    private async Task PickPrMetadata(JsonNode key, bool reviewers, string title)
+    private async Task PickPrMetadata(JsonNode key, bool reviewers, Rect anchor)
     {
         var generation = prGeneration;
-        var response = await PrRead(key, reviewers ? "reviewer_candidates" : "label_candidates");
-        if (response == null || !PrIsCurrent(key, generation)) return;
-        var options = Column().Gap(4);
-        var choices = new List<(JsonNode Value, bool Applied, Signal<bool> Selected)>();
-        foreach (var item in ToolItems(response[reviewers ? "reviewers" : "labels"]))
+        if (!PrIsCurrent(key, generation)) return;
+        string title = L(reviewers ? "pull_requests.meta.reviewers_title" : "pull_requests.meta.labels_title");
+        string query = reviewers ? "reviewer_candidates" : "label_candidates";
+        string filterLabel = L(reviewers ? "pull_requests.meta.reviewers_search" : "pull_requests.meta.labels_search");
+        var answer = new Signal<JsonNode?>(null);
+        var failure = new Signal<string>("");
+        var filter = new Signal<string>("");
+        var applying = new Signal<bool>(false);
+        var selected = new Dictionary<string, Signal<bool>>(StringComparer.Ordinal);
+        bool open = true;
+        async Task Load()
         {
-            var value = reviewers ? item["reviewer"] : item["id"];
-            if (value == null) continue;
-            bool applied = ToolBool(item, reviewers ? "requested" : "applied");
-            var selected = new Signal<bool>(applied);
-            choices.Add((value, applied, selected));
-            options.Add(CheckBox(reviewers ? ToolString(value, "login") : ToolString(item, "name"),
-                () => selected.Value, checkedValue => selected.Value = checkedValue));
+            var result = await PrRead(key, query, onError: reason => { if (open) failure.Value = reason; });
+            if (open && PrIsCurrent(key, generation)) answer.Value = result;
         }
-        if (choices.Count == 0)
-            options.Add(Text(L(reviewers ? "pull_requests.meta.reviewers_empty" : "pull_requests.meta.labels_empty")));
-        if (!await Form(title, ScrollView(options).Height(300), "pull_requests.meta.apply") || !PrIsCurrent(key, generation)) return;
-        var added = new JsonArray();
-        var removed = new JsonArray();
-        foreach (var (value, applied, selected) in choices)
-            if (applied != selected.Value) (applied ? removed : added).Add(value.DeepClone());
-        if (added.Count + removed.Count > 0)
-            await ApplyPrAction(key, reviewers ? "set_reviewers" : "set_labels", new() { ["add"] = added, ["remove"] = removed });
+        await SettingsDialog(title, close =>
+        {
+            var input = TextField(() => filter.Value, value => filter.Value = value).Placeholder(filterLabel)
+                .AccessibleName(filterLabel).Height(32);
+            JsonNode? Identity(JsonNode item) => reviewers ? item["reviewer"] : item["id"];
+            string Name(JsonNode item) => reviewers ? ToolString(item["reviewer"], "login") : ToolString(item, "name");
+            bool Applied(JsonNode item) => ToolBool(item, reviewers ? "requested" : "applied");
+            IEnumerable<JsonNode> Entries() => ToolItems(answer.Value?[reviewers ? "reviewers" : "labels"]);
+            Signal<bool> Selection(JsonNode item)
+            {
+                string id = Identity(item)?.ToJsonString() ?? "";
+                if (!selected.TryGetValue(id, out var value)) selected[id] = value = new(Applied(item));
+                return value;
+            }
+            bool Changed() => Entries().Any(item => Selection(item).Value != Applied(item));
+            async Task Apply()
+            {
+                if (applying.Value || !Changed() || !PrIsCurrent(key, generation)) return;
+                var added = new JsonArray();
+                var removed = new JsonArray();
+                foreach (var item in Entries())
+                {
+                    if (Identity(item) is { } value && Selection(item).Value != Applied(item))
+                        (Applied(item) ? removed : added).Add(value.DeepClone());
+                }
+                applying.Value = true;
+                bool ok = await ApplyPrAction(key, reviewers ? "set_reviewers" : "set_labels",
+                    new() { ["add"] = added, ["remove"] = removed });
+                applying.Value = false;
+                if (ok) close(true);
+            }
+            var items = Dynamic(() =>
+            {
+                if (failure.Value.Length > 0)
+                    return Text(L("pull_requests.meta.read_failed").Replace("%{reason}", failure.Value)).Wrap().Color(Design.Warning).Padding(8);
+                if (answer.Value == null) return Text(L("pull_requests.meta.loading")).Color(Design.Muted).Padding(8);
+                var visible = Entries().Where(item =>
+                    Name(item).Contains(filter.Value, StringComparison.OrdinalIgnoreCase) ||
+                    ToolString(item, reviewers ? "name" : "description").Contains(filter.Value, StringComparison.OrdinalIgnoreCase)).ToList();
+                var options = Column().Gap(2).AlignItems(Align.Stretch);
+                foreach (var item in visible)
+                {
+                    var checkedValue = Selection(item);
+                    options.Add(CheckBox(Name(item), () => checkedValue.Value, value => checkedValue.Value = value)
+                        .Height(Design.Compact ? 44 : 32));
+                }
+                if (visible.Count == 0)
+                    options.Add(Text(L("pull_requests.meta." + (reviewers ? "reviewers_" : "labels_") +
+                        (Entries().Any() ? "no_match" : "empty"))).FontSize(14).Color(Design.Muted).Wrap().Padding(8));
+                return ScrollView(options).MaxHeight(280);
+            });
+            var truncated = Show(() => answer.Value != null && !ToolBool(answer.Value, "complete"), () =>
+                Text(PrLabel(key, "pull_requests.meta." + (reviewers ? "reviewers_truncated" : "labels_truncated")))
+                    .FontSize(12).Color(Design.Muted).Wrap());
+            var footer = Row(SubtleButton(L("settings.cancel"), () => close(false)),
+                AccentButton(L("pull_requests.meta.apply"), () => _ = Apply()).Enabled(() => !applying.Value && Changed()))
+                .Gap(8).Padding(8, 4).Justify(Justify.End);
+            window.Post(() => { if (open) { input.Focus(); _ = Load(); } });
+            return Column(input, items, truncated, footer).AlignItems(Align.Stretch).Gap(4);
+        }, closeButton: false, compactSheet: true, locked: () => applying.Value, anchor: anchor, popoverWidth: 320, popoverHeading: false);
+        open = false;
     }
 
     private string PrLabel(JsonNode key, string label) => L(label)

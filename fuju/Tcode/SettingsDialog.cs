@@ -14,12 +14,12 @@ public sealed partial class Workspace
 {
     // Fuju's modal layer owns focus containment, input blocking and restoration when dismissed.
     private Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
-        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null) =>
-        ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked, compactSheet, anchor);
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null, float popoverWidth = 440, bool popoverHeading = true) =>
+        ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked, compactSheet, anchor, popoverWidth, popoverHeading);
 
     private static async Task<bool> ShowDialog(Component owner, Fuju.Scope? workspaceScope, CancellationToken lifetime,
         string cancelText, string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
-        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null)
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null, float popoverWidth = 440, bool popoverHeading = true)
     {
         var host = owner.WindowHost;
         if (host == null || workspaceScope is not { IsDisposed: false }) return false;
@@ -48,16 +48,16 @@ public sealed partial class Workspace
             bool bottom = compactSheet && Design.Compact;
             var contents = Column().AlignItems(Align.Stretch).Gap(alert ? 8 : anchor.HasValue ? 12 : 16);
             if (bottom) contents.Add(ContextSheetHandle(window, Dismiss));
-            contents.Add(heading);
+            if (bottom || popoverHeading) contents.Add(heading);
             contents.Add(body(Close));
-            var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(anchor.HasValue ? 12 : 17)))
+            var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(anchor.HasValue ? (popoverHeading ? 12 : 4) : 17)))
                 .AlignItems(Align.Stretch);
             if (closeButton)
                 surface.Add(Column(Design.IconButton("close", cancelText, Dismiss, 14, 26)
                         .Enabled(() => locked?.Invoke() != true))
                     .Padding(8).AlignSelf(Align.End, Align.Start));
             var card = surface
-                .Width(bottom ? window.Size.Width : Math.Min(wide ? 640 : 448, Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)
+                .Width(bottom ? window.Size.Width : Math.Min(anchor.HasValue ? popoverWidth : wide ? 640 : 448, Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)
                 .CornerRadius(14).Elevation(Design.OverlayShadow).Clip().Role(SemanticRole.Dialog).AccessibleName(title);
             var scrim = Spacer().AlignSelf(Align.Stretch, Align.Stretch)
                 .Background(() => anchor.HasValue && !bottom ? Color.Transparent : window.Theme.Get(Design.Scrim))
@@ -65,7 +65,7 @@ public sealed partial class Workspace
             float top = window.Size.Height / 10 + 16 * host.OverlayRoots.Length;
             if (bottom) card.CornerRadius(new CornerRadii(14, 14, 0, 0));
             if (anchor is { } bounds && !bottom)
-                layer = new ComposerPopoverPlacement(scrim, card, bounds, 440, below: true);
+                layer = new ComposerPopoverPlacement(scrim, card, bounds, popoverWidth, below: true);
             else
             {
                 var placement = bottom ? Column(Spacer().Grow(), card).AlignItems(Align.Stretch)

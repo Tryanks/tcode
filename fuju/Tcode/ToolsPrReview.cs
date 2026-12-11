@@ -155,7 +155,11 @@ public sealed partial class Workspace
         }
         Add("pull_requests.conversation.copy_text", () => { if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(body); });
         if (canReact && reactions.Length == 0)
-            header.Add(Design.IconButton("sticker", L("pull_requests.reactions.add"), ReactionPicker, 14));
+        {
+            var add = Design.IconButton("sticker", L("pull_requests.reactions.add"), ReactionPicker, 14);
+            if (!compact) add.Opacity(0).Hover(s => s.Opacity(1)).FocusVisible(s => s.Opacity(1)).InteractionStateFrom(header);
+            header.Add(add);
+        }
         header.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", ToolString(key, "number")),
             () => { }, 14).MenuFlyout(menu.ToArray()));
 
