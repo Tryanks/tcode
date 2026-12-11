@@ -228,5 +228,9 @@ def capture_overview(driver):
             if time.monotonic() >= deadline:
                 raise LookupError("Observed-screen thumbnail did not load in the workspace overview")
             time.sleep(.3)
-        driver.capture("workspace-activity", "Read the search helper", x_min=rail)
+        # The completed step is struck through. Check the accompanying plan text
+        # and agent title directly in the same rail instead of OCR across a strike.
+        region = (rail, 45, driver.width, driver.height)
+        driver.find_text("Review the change", region=region, timeout=15)
+        driver.capture("workspace-activity", "Review notebook matching", region=region)
     driver.attempt("workspace-activity", overview)
