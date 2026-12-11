@@ -2,7 +2,7 @@
 
 216 state/theme pairs have both full-size frames. 0 entries in the inventory lack one or both frames. Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
 
-2 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 54.38%.
+2 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 50.23%.
 
 [Linux desktop](#linux-desktop) · [Linux compact window](#linux-compact-window) · [Mobile web](#mobile-web) · [Linux Wayland desktop](#linux-wayland-desktop)
 
@@ -393,7 +393,7 @@
 | Workspace | [Original](mobile-web/light/gpui/web-narrow-workspace.png) | [Fuju](mobile-web/light/fuju/web-narrow-workspace.png) | 12.95% | 4.11 |
 | Thread | [Original](mobile-web/light/gpui/web-narrow-thread.png) | [Fuju](mobile-web/light/fuju/web-narrow-thread.png) | 22.32% | 2.58 |
 | Settings | [Original](mobile-web/light/gpui/web-narrow-settings.png) | [Fuju](mobile-web/light/fuju/web-narrow-settings.png) | 24.31% | 5.69 |
-| Command palette | [Original](mobile-web/light/gpui/web-narrow-palette.png) | [Fuju](mobile-web/light/fuju/web-narrow-palette.png) | 54.38% | 4.39 |
+| Command palette | [Original](mobile-web/light/gpui/web-narrow-palette.png) | [Fuju](mobile-web/light/fuju/web-narrow-palette.png) | 28.71% | 4.33 |
 | Changes | [Original](mobile-web/light/gpui/web-narrow-diff.png) | [Fuju](mobile-web/light/fuju/web-narrow-diff.png) | 9.46% | 2.29 |
 | Plan | [Original](mobile-web/light/gpui/web-narrow-plan.png) | [Fuju](mobile-web/light/fuju/web-narrow-plan.png) | 1.75% | 1.23 |
 | Pull requests | [Original](mobile-web/light/gpui/web-narrow-pull-requests.png) | [Fuju](mobile-web/light/fuju/web-narrow-pull-requests.png) | 4.57% | 3.04 |
@@ -413,11 +413,11 @@
 | Workspace | [Original](mobile-web/dark/gpui/web-narrow-workspace.png) | [Fuju](mobile-web/dark/fuju/web-narrow-workspace.png) | 10.34% | 3.96 |
 | Thread | [Original](mobile-web/dark/gpui/web-narrow-thread.png) | [Fuju](mobile-web/dark/fuju/web-narrow-thread.png) | 18.56% | 1.92 |
 | Settings | [Original](mobile-web/dark/gpui/web-narrow-settings.png) | [Fuju](mobile-web/dark/fuju/web-narrow-settings.png) | 22.72% | 5.35 |
-| Command palette | [Original](mobile-web/dark/gpui/web-narrow-palette.png) | [Fuju](mobile-web/dark/fuju/web-narrow-palette.png) | 53.47% | 3.63 |
+| Command palette | [Original](mobile-web/dark/gpui/web-narrow-palette.png) | [Fuju](mobile-web/dark/fuju/web-narrow-palette.png) | 13.39% | 3.49 |
 | Changes | [Original](mobile-web/dark/gpui/web-narrow-diff.png) | [Fuju](mobile-web/dark/fuju/web-narrow-diff.png) | 9.46% | 2.10 |
 | Plan | [Original](mobile-web/dark/gpui/web-narrow-plan.png) | [Fuju](mobile-web/dark/fuju/web-narrow-plan.png) | 1.84% | 1.08 |
 | Pull requests | [Original](mobile-web/dark/gpui/web-narrow-pull-requests.png) | [Fuju](mobile-web/dark/fuju/web-narrow-pull-requests.png) | 4.66% | 2.60 |
-| Terminal | [Original](mobile-web/dark/gpui/web-narrow-terminal.png) | [Fuju](mobile-web/dark/fuju/web-narrow-terminal.png) | 21.40% | 3.92 |
+| Terminal | [Original](mobile-web/dark/gpui/web-narrow-terminal.png) | [Fuju](mobile-web/dark/fuju/web-narrow-terminal.png) | 21.44% | 3.98 |
 
 ## Linux Wayland desktop
 

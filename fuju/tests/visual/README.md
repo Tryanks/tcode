@@ -97,3 +97,7 @@ For a focused narrow browser run, replace `--panels` with `--inspectors-only`. I
 Use `--dock-boundaries` with each headless client to open the Pull requests inspector and resize the connected browser to 640, 647, 648 and 649 pixels. The check measures the surface colors in the saved frames to verify where the inspector changes from covering the viewport to docking beside the conversation.
 
 Use `--terminal-only` to open and close the terminal through the header menu. The check requires the synthetic Bash prompt and both command acknowledgements from the serving machine. Use `--resize-only` to resize the signed-in page across header breakpoints with the Git menu open.
+
+## Pull request overviews
+
+After regenerating the gallery, run `python fuju/tests/visual/review_overviews.py docs/fuju-comparison` from the repository root. It groups the original and Fuju comparison sheets by platform and theme for the GitHub submission form. Each overview preserves every decoded pixel of its component sheets.
