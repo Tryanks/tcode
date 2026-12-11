@@ -72,22 +72,24 @@ public sealed partial class Workspace
     private Node SettingsNavigation(bool compact)
     {
         bool hostsLocally = !DesignWindow.MobileLayout && !OperatingSystem.IsBrowser();
-        var access = new Signal<(bool HasHost, string? HostName)>(default);
+        var hasHost = new Signal<bool>(false);
+        var hostName = new Signal<string?>(null);
         Effect.Start(() =>
         {
             _ = SettingsRevision;
-            access.Value = (HasHostSettings, IsLocalHost && !hostsLocally ? null : (string?)Hosting?["host_name"]);
+            hasHost.Value = HasHostSettings;
+            hostName.Value = IsLocalHost && !hostsLocally ? null : (string?)Hosting?["host_name"];
         });
-        return ScrollView(Dynamic(() => SettingsNavigationGroups(compact, hostsLocally, access.Value)))
+        return ScrollView(Dynamic(() => SettingsNavigationGroups(compact, hostsLocally, hasHost.Value, hostName)))
             .AlignSelf(Align.Stretch).Grow();
     }
 
-    private Node SettingsNavigationGroups(bool compact, bool hostsLocally, (bool HasHost, string? HostName) access)
+    private Node SettingsNavigationGroups(bool compact, bool hostsLocally, bool hasHost, Signal<string?> hostName)
     {
         var groups = Column().AlignItems(Align.Stretch).Gap(compact ? 24 : 16);
-        void AddGroup(string caption, IEnumerable<SettingLink> links)
+        void AddGroup(Node caption, IEnumerable<SettingLink> links)
         {
-            var available = links.Where(link => (link.Key == "settings.general" || access.HasHost)
+            var available = links.Where(link => (link.Key == "settings.general" || hasHost)
                 && (link.Key != "settings.browser" || !OperatingSystem.IsBrowser())).ToArray();
             if (available.Length == 0) return;
             Node Rows(IEnumerable<SettingLink> links)
@@ -102,7 +104,7 @@ public sealed partial class Workspace
             }
             var rows = Rows(available.Where(link => !link.Advanced));
             var advanced = available.Where(it => it.Advanced).ToArray();
-            var group = Column(SettingsCaption(caption), compact ? SettingsCard(rows) : rows).AlignItems(Align.Stretch);
+            var group = Column(caption, compact ? SettingsCard(rows) : rows).AlignItems(Align.Stretch);
             if (advanced.Length > 0)
             {
                 bool expanded = SettingsAdvanced ?? IsLocalHost;
@@ -119,9 +121,9 @@ public sealed partial class Workspace
         }
         // Native phone clients connect to an existing host. Only desktop clients
         // expose hosting settings as preferences for this device.
-        AddGroup(L("settings.this_device"), hostsLocally ? DeviceLinks : DeviceLinks.Take(1));
-        string caption = access.HostName is { Length: > 0 } name
-            ? L("settings.machine_settings").Replace("%{name}", name) : L("settings.machine_settings_fallback");
+        AddGroup(SettingsCaption(L("settings.this_device")), hostsLocally ? DeviceLinks : DeviceLinks.Take(1));
+        var caption = Dynamic(() => SettingsCaption(hostName.Value is { Length: > 0 } name
+            ? L("settings.machine_settings").Replace("%{name}", name) : L("settings.machine_settings_fallback")));
         AddGroup(caption, OperatingSystem.IsBrowser() ? DeviceLinks.Skip(1).Take(3).Concat(MachineLinks) : MachineLinks);
         return groups.Padding(compact ? 16 : 8, compact ? 16 : 2, compact ? 16 : 8, 12);
     }
