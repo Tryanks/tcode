@@ -132,7 +132,7 @@ def main():
         metadata = {**seed, 'kind': args.kind, 'scene': 'wayland-preview', 'client_sha256': digest(args.source_binary or client),
                     'compositor': 'Sway headless', 'dpi': 96, 'scale': 1, 'preview_port': args.port,
                     'fontconfig_sha256': hashlib.sha256(b'\n'.join(installed_fonts)).hexdigest()}
-        for library in ('Tcode.dll', 'libtcode_wayland_preview.so', 'tcode-fuju-host'):
+        for library in ('Tcode.dll', 'libtcode_wayland_preview.so', 'libtcode_fuju_text.so', 'tcode-fuju-host'):
             path = client.parent / library
             if args.kind == 'fuju' and path.is_file():
                 metadata[library + '_sha256'] = digest(path)

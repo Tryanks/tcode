@@ -96,9 +96,10 @@ def main():
     meta = json.loads((seed / 'seed.json').read_text())
     evidence = {**meta, 'scene':'compact-layout', 'geometry':[390,844], 'kind':args.kind, 'client':client.name,
                 'client_sha256':digest(args.source_binary or client), 'scale':1, 'dpi':96}
-    assembly = client.with_name('Tcode.dll')
-    if args.kind == 'fuju' and assembly.is_file():
-        evidence['Tcode.dll_sha256'] = digest(assembly)
+    for file in ('Tcode.dll', 'libtcode_fuju_text.so'):
+        sidecar = client.with_name(file)
+        if args.kind == 'fuju' and sidecar.is_file():
+            evidence[file + '_sha256'] = digest(sidecar)
     (output / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
     with tempfile.TemporaryDirectory() as tmp:
         sandbox = Path(tmp)

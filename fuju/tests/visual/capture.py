@@ -131,7 +131,7 @@ def render(args):
             binaries = [binary]
             def fingerprints_for_files():
                 return [(f.stat().st_ino, f.stat().st_mtime_ns, f.stat().st_size) for f in binaries]
-            for sidecar in ("Tcode.dll", "tcode-fuju-host"):
+            for sidecar in ("Tcode.dll", "tcode-fuju-host", "libtcode_fuju_text.so"):
                 if args.kind == "fuju" and (binary.parent / sidecar).is_file():
                     binaries.append(binary.parent / sidecar)
                     metadata[sidecar + "_sha256"] = digest(binary.parent / sidecar)

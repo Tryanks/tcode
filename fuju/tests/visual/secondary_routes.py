@@ -133,9 +133,10 @@ def main():
                             window.attempt('archive-confirmation', lambda: archive_dialog(window, meta['theme'], out))
             evidence = {**meta, 'scene': 'secondary', 'kind': kind, 'client': executable.name, 'client_sha256': digest(executable),
                         'legacy_fixture_sha256': fixture_hashes}
-            assembly = executable.with_name('Tcode.dll')
-            if kind == 'fuju' and assembly.is_file():
-                evidence['Tcode.dll_sha256'] = digest(assembly)
+            for file in ('Tcode.dll', 'libtcode_fuju_text.so'):
+                sidecar = executable.with_name(file)
+                if kind == 'fuju' and sidecar.is_file():
+                    evidence[file + '_sha256'] = digest(sidecar)
             (out / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
 
 
