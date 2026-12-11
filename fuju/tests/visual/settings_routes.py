@@ -192,7 +192,20 @@ def capture_compact_details(driver):
     def capture(section, row, name, witness):
         menu()
         tap(section)
-        tap(row)
+        if name == "settings-thread-rules" and driver.kind == "fuju":
+            # This page has another Field Notes row in the Projects group. Select
+            # the instance under Project overrides, never the launch-project row.
+            for _ in range(32):
+                try:
+                    _, top = driver.find_text("Project overrides", y_min=55, y_max=driver.height - 85, timeout=.5)
+                    driver.click_text(row, y_min=top + 4, y_max=min(driver.height, top + 185), timeout=1)
+                    break
+                except LookupError:
+                    driver.scroll(driver.width // 2, driver.height * 2 // 3, 1)
+            else:
+                raise LookupError("No Field Notes row under Project overrides")
+        else:
+            tap(row)
         driver.capture(name, expected=witness)
 
     driver.attempt('settings-thread-rules', lambda: capture('Threads', 'Field Notes', 'settings-thread-rules', 'Use default'))

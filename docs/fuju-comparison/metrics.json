@@ -16,12 +16,12 @@
       1200,
       800
     ],
-    "different_pixels": 187585,
+    "different_pixels": 186539,
     "total_pixels": 960000,
-    "different_percent": 19.5401,
-    "mean_absolute_channel_error": 4.3968,
+    "different_percent": 19.4311,
+    "mean_absolute_channel_error": 4.317,
     "reference_sha256": "b174a817339c0ec8650748150a1938cc949a3c8fd8cef5e063d4a8a20660dad7",
-    "actual_sha256": "ebdb1ab7f663c5cf59b8204a1036aa34977242d9f90a4d212b04a2235e0dc2d0"
+    "actual_sha256": "99663f642f95a478d8990e12f017f9ac2ee40d5f21c85c0e48addecea31eec63"
   },
   "linux-x11/light/workspace-activity": {
     "size": [
@@ -64,12 +64,12 @@
       1200,
       800
     ],
-    "different_pixels": 192475,
+    "different_pixels": 185179,
     "total_pixels": 960000,
-    "different_percent": 20.0495,
-    "mean_absolute_channel_error": 4.1549,
+    "different_percent": 19.2895,
+    "mean_absolute_channel_error": 3.9578,
     "reference_sha256": "82ee1fc5571fa4cf0a7a7880a5d850e6f5bc3b89280dc80a9405d0c2d17563fe",
-    "actual_sha256": "5ceb0df22d6608321afd579db4c6cac7d41ebd4a649ed8f722ff7969056a8ebf"
+    "actual_sha256": "d6eb01547beb778304a546493d7abc185de8c3b765abb4c31cc229947e56de80"
   },
   "linux-x11/light/question": {
     "size": [
@@ -82,6 +82,18 @@
     "mean_absolute_channel_error": 5.5775,
     "reference_sha256": "7cb3f758e660a59fd6a200e7af56d1ba81110f360086e339545d772bd51bb6d3",
     "actual_sha256": "794fe0e33cbac72f41538a5fbd68c2556abd6151ed5dae0fb59d3d41603e76e7"
+  },
+  "linux-x11/light/worklog-expanded": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 255402,
+    "total_pixels": 960000,
+    "different_percent": 26.6044,
+    "mean_absolute_channel_error": 6.5591,
+    "reference_sha256": "01b8d4cb5a3d220254791abb216e261a8c9c463ddfc8bf825a9ddef3b81dae55",
+    "actual_sha256": "43bfd89da93fdc8f2aff3db195dd9925f635023a89546adb6159bd3ffa8f0034"
   },
   "linux-x11/light/queue": {
     "size": [
@@ -100,12 +112,12 @@
       1200,
       800
     ],
-    "different_pixels": 274650,
+    "different_pixels": 275666,
     "total_pixels": 960000,
-    "different_percent": 28.6094,
-    "mean_absolute_channel_error": 6.0776,
-    "reference_sha256": "e30a725a1972b756a353479e3228a9a96ae978e39e3d2928c43a4f8e8b375102",
-    "actual_sha256": "0381683c05b8379065fc6bc86432e311a9c9900a5d82ce12c6bd227b34eb6591"
+    "different_percent": 28.7152,
+    "mean_absolute_channel_error": 6.1407,
+    "reference_sha256": "c790eb00ddbbb46e1e35a5f14f916a346e282befa8f2c3fe9a1d603675541f3b",
+    "actual_sha256": "8220127fbc3f5809c428ef2b1ee35135a74679e0a2a0dd119ca09c17730999e8"
   },
   "linux-x11/light/approval": {
     "size": [
@@ -364,48 +376,48 @@
       1200,
       800
     ],
-    "different_pixels": 553498,
+    "different_pixels": 552411,
     "total_pixels": 960000,
-    "different_percent": 57.656,
-    "mean_absolute_channel_error": 4.4706,
+    "different_percent": 57.5428,
+    "mean_absolute_channel_error": 4.3759,
     "reference_sha256": "79d4830586db5f854296c4b806d1993ecbddc7d6e7eb5fe6d19acc0603872cfa",
-    "actual_sha256": "18753a82cf360b050822ca39168a607580697711d3aec9e48a22e264a1ce71c6"
+    "actual_sha256": "3bce5de0f77c9651eef16dce535fa756d9b5dc7175831d95c3685dd7a8be5daa"
   },
   "linux-x11/light/diff-linked": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 576774,
+    "different_pixels": 575684,
     "total_pixels": 960000,
-    "different_percent": 60.0806,
-    "mean_absolute_channel_error": 5.1044,
+    "different_percent": 59.9671,
+    "mean_absolute_channel_error": 5.0074,
     "reference_sha256": "44e045793f5db1360066c2eecd23a04afe3c86fbc74cc1aa53e7590b546a1485",
-    "actual_sha256": "0c0d776e789c02346f732deeff15f243e7375e499047baf725127b497950f43d"
+    "actual_sha256": "a44a4ad984ccb323ec457246766cca530292093852a9c8b7e7fd055a8f37cfaf"
   },
   "linux-x11/light/terminal": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 559500,
+    "different_pixels": 559344,
     "total_pixels": 960000,
-    "different_percent": 58.2812,
-    "mean_absolute_channel_error": 4.537,
+    "different_percent": 58.265,
+    "mean_absolute_channel_error": 4.5346,
     "reference_sha256": "b692850b7e3c2555b533ddd7fc3613fec5339befa0999a8bc4edeb40d62e5495",
-    "actual_sha256": "c0eac6698eecd5bc8513fc75946087dc0fd979ddda313b7cbb84ccee761afffc"
+    "actual_sha256": "b7b606924d84e285b999b79373ec958054cc0e4c1329b9d93fc0b687e025e6a9"
   },
   "linux-x11/light/agents": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 548722,
+    "different_pixels": 547587,
     "total_pixels": 960000,
-    "different_percent": 57.1585,
-    "mean_absolute_channel_error": 4.8562,
+    "different_percent": 57.0403,
+    "mean_absolute_channel_error": 4.7629,
     "reference_sha256": "dbc318b1d737e73a63fc53ebcd8cee413e883d89a0e756829f55533051895643",
-    "actual_sha256": "b7ded0031e285017271a72664f96aac5c3905ce2340f4cc51b76734e72fc5c52"
+    "actual_sha256": "d0987020df9eb06a1b31d99bda27081b5e6871a1cc22ef074a78f63016b43ce2"
   },
   "linux-x11/light/pull-requests": {
     "size": [
@@ -424,24 +436,24 @@
       1200,
       800
     ],
-    "different_pixels": 551460,
+    "different_pixels": 550316,
     "total_pixels": 960000,
-    "different_percent": 57.4438,
-    "mean_absolute_channel_error": 4.6521,
+    "different_percent": 57.3246,
+    "mean_absolute_channel_error": 4.5597,
     "reference_sha256": "60563db1de9047c5f4c5b763afa36f2c2be7af77ea33e2b51b6fb0b7c73bb2e0",
-    "actual_sha256": "fce7e0529bdee1036a335fd3ee33dc20033472ecfc27b054810c15359c3b59c8"
+    "actual_sha256": "11e874c2a0f8d2a968969718fcc1cb7423b7750a428955a2192a61c78b8a8a6a"
   },
   "linux-x11/light/pull-request-detail": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 546944,
+    "different_pixels": 545800,
     "total_pixels": 960000,
-    "different_percent": 56.9733,
-    "mean_absolute_channel_error": 5.9204,
+    "different_percent": 56.8542,
+    "mean_absolute_channel_error": 5.657,
     "reference_sha256": "c465c4c5487489795ebe274622a909056d4edf0f93066e47f3badf956e5e5311",
-    "actual_sha256": "8a19bacb65ffbbfdf78a2cedb4becb74ecc7543b92d307038e93843bf4286aa7"
+    "actual_sha256": "30dd19a57a418205b823e6441391d99111dd88c35af9627cd161a74de1f5eb4a"
   },
   "linux-x11/light/preview": {
     "size": [
@@ -700,12 +712,36 @@
       1200,
       800
     ],
-    "different_pixels": 323483,
+    "different_pixels": 267287,
     "total_pixels": 960000,
-    "different_percent": 33.6961,
-    "mean_absolute_channel_error": 10.1409,
+    "different_percent": 27.8424,
+    "mean_absolute_channel_error": 8.6881,
     "reference_sha256": "7ad0d03585e68470fcf2d382d093614a054047ba7d2e73b896140344f0d3747a",
-    "actual_sha256": "c3fd5a0b073bb7ac32a113b1523b2cffc9b4fb0335c0fba22544f5dfd760d510"
+    "actual_sha256": "55a0794c34b28b509089605edfee1e46acb6be4229090b8191a1dce3abc17db5"
+  },
+  "linux-x11/light/settings-edit-collaboration": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 275298,
+    "total_pixels": 960000,
+    "different_percent": 28.6769,
+    "mean_absolute_channel_error": 8.3882,
+    "reference_sha256": "cd0063db18b04afa7a6d604dc44dd3e0fb46d9d17295a4d52f0a2611d2ec8319",
+    "actual_sha256": "f5b24e541bc132420c05e496019da979f380e7038e8e3004ff3b25e4410fcbd5"
+  },
+  "linux-x11/light/settings-model-guide": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 229105,
+    "total_pixels": 960000,
+    "different_percent": 23.8651,
+    "mean_absolute_channel_error": 6.8607,
+    "reference_sha256": "3eb560fe3e2a77dc55d818c21978afcc202e42a35489bf3e28d1bc3669bbdc63",
+    "actual_sha256": "75c8cc30ab4b106e8b17872fa93b68691d0720a369e275e9cf436cc3f691c0cb"
   },
   "linux-x11/light/settings-browse-plugins": {
     "size": [
@@ -796,12 +832,12 @@
       1200,
       800
     ],
-    "different_pixels": 170444,
+    "different_pixels": 175969,
     "total_pixels": 960000,
-    "different_percent": 17.7546,
-    "mean_absolute_channel_error": 2.8204,
+    "different_percent": 18.3301,
+    "mean_absolute_channel_error": 3.4413,
     "reference_sha256": "0cd561f7884fd9f77971ab6ed773895f6b79d1d9d1c68d72db9b9d371c6f2aa6",
-    "actual_sha256": "7f3176e342c94f3bf788eb045bafbab746800c6d3ddd3f8f10382b3037f49f16"
+    "actual_sha256": "6cc742821c56dc81cb5d12ae29b069697f17d7ea88769efec95794b04dc6f8f6"
   },
   "linux-x11/light/settings-restore-confirmation": {
     "size": [
@@ -832,24 +868,24 @@
       1200,
       800
     ],
-    "different_pixels": 157827,
+    "different_pixels": 156780,
     "total_pixels": 960000,
-    "different_percent": 16.4403,
-    "mean_absolute_channel_error": 4.053,
+    "different_percent": 16.3313,
+    "mean_absolute_channel_error": 3.9715,
     "reference_sha256": "c62ad193466cd3ad3e29ecb99d4f527f76e662b1f07c2c4144f6c7bcb1241596",
-    "actual_sha256": "a7c1b0cc71e5bbceb06340b378842aa74e87fedda36918ae5bf720409974ef58"
+    "actual_sha256": "26c047d7811dee627744670afbe5af286d01f7256f2a500c69edfab0589c9eac"
   },
   "linux-x11/dark/workspace-activity": {
     "size": [
       1500,
       1000
     ],
-    "different_pixels": 389566,
+    "different_pixels": 383490,
     "total_pixels": 1500000,
-    "different_percent": 25.9711,
-    "mean_absolute_channel_error": 8.379,
+    "different_percent": 25.566,
+    "mean_absolute_channel_error": 6.7318,
     "reference_sha256": "08067f4dc59034f853ea7052d889d5943a66678b032e2658bd7ae37ceb994f3d",
-    "actual_sha256": "4e4efd5f55c69d46ab632d08528c2b29b6625a09db0e5cee85280c9464aaf796"
+    "actual_sha256": "bd7149d4c2f253a803520f53365abb2f441a19abd806c0538ed04a1cbf56d505"
   },
   "linux-x11/dark/empty": {
     "size": [
@@ -880,12 +916,12 @@
       1200,
       800
     ],
-    "different_pixels": 152544,
+    "different_pixels": 145248,
     "total_pixels": 960000,
-    "different_percent": 15.89,
-    "mean_absolute_channel_error": 3.8864,
+    "different_percent": 15.13,
+    "mean_absolute_channel_error": 3.6656,
     "reference_sha256": "d750cd192790877b9093d1c614b88d99fd3fd823146efbe9751f6b6a6b7a0d98",
-    "actual_sha256": "b70397a0419d3f51de4d9ccd637505b810dd00d0e3e685a2efa197a33f4e224e"
+    "actual_sha256": "d264ea1ea0d5401e460032a142e3ab7290e5ac0e21da4f908b09bc5dc4d83d73"
   },
   "linux-x11/dark/question": {
     "size": [
@@ -1192,24 +1228,24 @@
       1200,
       800
     ],
-    "different_pixels": 543316,
+    "different_pixels": 542229,
     "total_pixels": 960000,
-    "different_percent": 56.5954,
-    "mean_absolute_channel_error": 4.7109,
+    "different_percent": 56.4822,
+    "mean_absolute_channel_error": 4.6211,
     "reference_sha256": "be84c53bc5300ac57ab91f8c1e38b3a90600d55518d5729cd34389f408b4dcf9",
-    "actual_sha256": "d3567e1e5d706154f4c0a44b75d9d75054b8451ce65320a7d61c06b4fa7745ee"
+    "actual_sha256": "077f66dad9b9c26281e3011c3a34acab4a40fc20f1e5ca6268a2c6770329b44a"
   },
   "linux-x11/dark/diff-linked": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 562949,
+    "different_pixels": 561863,
     "total_pixels": 960000,
-    "different_percent": 58.6405,
-    "mean_absolute_channel_error": 5.2814,
+    "different_percent": 58.5274,
+    "mean_absolute_channel_error": 5.1893,
     "reference_sha256": "3a0463d65709471b89aeae1ed90366d35418901fd407200c0e63c4f49d54ea35",
-    "actual_sha256": "0c5b3caf9763aa4dbf1483a3c051b8983fbd7c9e42db151fc9535f86174a6da6"
+    "actual_sha256": "18352b459aa88b77df32fa5c30c841f9fb46678b6e41f68478cf03114a4682e9"
   },
   "linux-x11/dark/terminal": {
     "size": [
@@ -1228,12 +1264,12 @@
       1200,
       800
     ],
-    "different_pixels": 539094,
+    "different_pixels": 537959,
     "total_pixels": 960000,
-    "different_percent": 56.1556,
-    "mean_absolute_channel_error": 5.248,
+    "different_percent": 56.0374,
+    "mean_absolute_channel_error": 5.1595,
     "reference_sha256": "a34a77a2b1d7e0611a8a77a86d78226d492f60101e816253528b910f1df3c0cd",
-    "actual_sha256": "61a499b5b3ac6b1147845b9ea1b693ffe795912861f5658a583142d5b47e48b9"
+    "actual_sha256": "0a8d2b8b5a9b796428cf27688ca0e70cc1c0517f79cb47e21cd5bbcf198d6ed0"
   },
   "linux-x11/dark/pull-requests": {
     "size": [
@@ -1252,24 +1288,24 @@
       1200,
       800
     ],
-    "different_pixels": 541536,
+    "different_pixels": 540392,
     "total_pixels": 960000,
-    "different_percent": 56.41,
-    "mean_absolute_channel_error": 4.8815,
+    "different_percent": 56.2908,
+    "mean_absolute_channel_error": 4.7933,
     "reference_sha256": "49c5fe366f4eda4e9be17732dfb6bca0a0288747226a952287d2d364186d8819",
-    "actual_sha256": "f2834d9377316b308809078c10a0c0a0496db02bbbb6838ad3f1417fa4588725"
+    "actual_sha256": "f0ee99e75d4a54acc239f045532de6a6b7f5889564cd41040d42a2ef1ff2c98b"
   },
   "linux-x11/dark/pull-request-detail": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 541536,
+    "different_pixels": 540392,
     "total_pixels": 960000,
-    "different_percent": 56.41,
-    "mean_absolute_channel_error": 6.2434,
+    "different_percent": 56.2908,
+    "mean_absolute_channel_error": 6.0268,
     "reference_sha256": "f6e6321e8ebc7f61aa125977f60d6af97101b0ca8d1dba2b6e502861ee1b85aa",
-    "actual_sha256": "5328db6f048e0eb32dfdae269925e0ef3cbaeff6fc7efb41e06fbe89e8431633"
+    "actual_sha256": "16bda6da9839a596926a77fa4790b98208784e52c790f35f941532159c272056"
   },
   "linux-x11/dark/preview": {
     "size": [
@@ -1528,12 +1564,36 @@
       1200,
       800
     ],
-    "different_pixels": 236824,
+    "different_pixels": 173726,
     "total_pixels": 960000,
-    "different_percent": 24.6692,
-    "mean_absolute_channel_error": 10.2892,
+    "different_percent": 18.0965,
+    "mean_absolute_channel_error": 7.9864,
     "reference_sha256": "40e2acb96cad8396d948e61bc0bcc4068add327eace0f0efe1d0c3bb9a6717bd",
-    "actual_sha256": "03a90f062c7105034bb24901e5d1f5a201b0c3ff3c17e74584f7d2b11e33e2bc"
+    "actual_sha256": "70503ad52b73d30387fdc425dede999904b4c4d7eab48848655a9d56868aec26"
+  },
+  "linux-x11/dark/settings-edit-collaboration": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 190891,
+    "total_pixels": 960000,
+    "different_percent": 19.8845,
+    "mean_absolute_channel_error": 6.6112,
+    "reference_sha256": "5a1416534d215d2769f481b90b2f6e7cf7b488620729a867539ada869316fb5c",
+    "actual_sha256": "5b161abad455f1207461ecafaf9c5d3033e57312dc1235fa0d5d2ad8e0a7f0ed"
+  },
+  "linux-x11/dark/settings-model-guide": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 156738,
+    "total_pixels": 960000,
+    "different_percent": 16.3269,
+    "mean_absolute_channel_error": 4.6593,
+    "reference_sha256": "67c8e203b442892cebcd3c6149c5fd93662d6b798c2d7f2cf717e3eda8044e01",
+    "actual_sha256": "71bc072d1775bb529484d3d7859e71039b41e2dbc4f916de17c5cb2940cd02dc"
   },
   "linux-x11/dark/settings-browse-plugins": {
     "size": [
@@ -1624,12 +1684,12 @@
       1200,
       800
     ],
-    "different_pixels": 109045,
+    "different_pixels": 109928,
     "total_pixels": 960000,
-    "different_percent": 11.3589,
-    "mean_absolute_channel_error": 2.048,
+    "different_percent": 11.4508,
+    "mean_absolute_channel_error": 2.3684,
     "reference_sha256": "66f25c85310a65a8dfc0b6b0ac64bd45b66c49cd8190e0f2f943bf94bc991e4b",
-    "actual_sha256": "8f7072043a63f70595de83c8c19a6f02e33d79f64610faecfcb69ca3644ebea9"
+    "actual_sha256": "c78acf53eb245cda02f838c6ab3ce21c67fb1c84c8b2d0470e86782a32981b7c"
   },
   "linux-x11/dark/settings-restore-confirmation": {
     "size": [
@@ -1648,24 +1708,24 @@
       390,
       844
     ],
-    "different_pixels": 306541,
+    "different_pixels": 93790,
     "total_pixels": 329160,
-    "different_percent": 93.1283,
-    "mean_absolute_channel_error": 6.3351,
+    "different_percent": 28.4937,
+    "mean_absolute_channel_error": 4.1563,
     "reference_sha256": "05f23e2df2ba3e34f5721047a32cce7bc58ec26b411fe4b65beeb9435430b5b9",
-    "actual_sha256": "5018e105896452b0df0b57a3b0a75a7c1d4c114be46a81aca81e0fcc64de11a8"
+    "actual_sha256": "1d4194f82ca08a520d22a4fffc9a3d506c917582e3a7c6d78d3e5bf201391f71"
   },
   "linux-compact/light/pair": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 328903,
+    "different_pixels": 77777,
     "total_pixels": 329160,
-    "different_percent": 99.9219,
-    "mean_absolute_channel_error": 9.3974,
+    "different_percent": 23.6289,
+    "mean_absolute_channel_error": 7.2128,
     "reference_sha256": "5ffda5ac800b827a46845f7762019cbfce419b9854723397ea46119dc6f70f89",
-    "actual_sha256": "bccc86c3a3e3fc5f0226865441e2d1b0141e22272dc03d1e01bde46524a4cf0b"
+    "actual_sha256": "160c61c5052d6b2d55ddb9d1ce195443f9cf0b30b03be9a5501c08e767348077"
   },
   "linux-compact/light/compact-machines-saved-group": {
     "size": [
@@ -1678,6 +1738,18 @@
     "mean_absolute_channel_error": 6.9257,
     "reference_sha256": "00423e544227f7f1e9441782a51cae13053238176857f94eece516bda4acea58",
     "actual_sha256": "6181940d5f0db15725c118625fec6b492f35c7cdeda54e60024da9a92551c038"
+  },
+  "linux-compact/light/compact-sidebar-machine-group": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 329099,
+    "total_pixels": 329160,
+    "different_percent": 99.9815,
+    "mean_absolute_channel_error": 2.6658,
+    "reference_sha256": "3c005e8af5c3ddaa20920b6221643eed6b0a62627445b870aec79d158e947834",
+    "actual_sha256": "5d8c59e6b32b6054ecb85e38bde033676accbf854d0abbd7302055459ad2e0a0"
   },
   "linux-compact/light/threads": {
     "size": [
@@ -1708,96 +1780,144 @@
       390,
       844
     ],
-    "different_pixels": 329159,
+    "different_pixels": 126610,
     "total_pixels": 329160,
-    "different_percent": 99.9997,
-    "mean_absolute_channel_error": 11.1236,
+    "different_percent": 38.4646,
+    "mean_absolute_channel_error": 10.6987,
     "reference_sha256": "51c63b854b96a64a1d3e636be51c0a8705ad80bd7d8083a1d80af5a0a2412918",
-    "actual_sha256": "6bbb51e4ea8a46d1fbfb7e1335bd28357d4ec3d55fc963ef75de6b81f0c714c8"
+    "actual_sha256": "4132c0a38ff25915903655dc1b525f4dfb08e43e306e5d38569f7dc42d92aa95"
   },
   "linux-compact/light/panel": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 328991,
+    "different_pixels": 42675,
     "total_pixels": 329160,
-    "different_percent": 99.9487,
-    "mean_absolute_channel_error": 7.1269,
+    "different_percent": 12.9648,
+    "mean_absolute_channel_error": 4.3192,
     "reference_sha256": "3edaaca4e6d37d2af600f3d26c975d82b267924c8f894fad814cf30115257bf6",
-    "actual_sha256": "78374ebbae89732efa910d602063232829232eaee1a03a78e32754985dfc32ac"
+    "actual_sha256": "6db9c092fc869f1dd2834a5a2bc18747e6794f1a6425d40af2e3c5052cd023e4"
   },
   "linux-compact/light/pull-request-detail": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 328276,
+    "different_pixels": 92014,
     "total_pixels": 329160,
-    "different_percent": 99.7314,
-    "mean_absolute_channel_error": 7.5472,
+    "different_percent": 27.9542,
+    "mean_absolute_channel_error": 7.0438,
     "reference_sha256": "aaa3ebbb57eab2daf044174c3d9d9e2c4e63c12f2630665432a125e52a6d8665",
-    "actual_sha256": "a24e8875481d9c1a24f0798b50c1cb9a6b9f13171edc453ce5bcd2e39a6a8e99"
+    "actual_sha256": "eddb29e2286ae05e7a5773ca1d466de50fac6657d1592525ff6219cbbe4127d5"
   },
   "linux-compact/light/settings": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 138663,
+    "different_pixels": 101101,
     "total_pixels": 329160,
-    "different_percent": 42.1263,
-    "mean_absolute_channel_error": 7.0542,
+    "different_percent": 30.7148,
+    "mean_absolute_channel_error": 6.5788,
     "reference_sha256": "ec8afacc348d3e52c850a37482149002ee5e44d76b18c482f086ea005e4e72fb",
-    "actual_sha256": "f5132af430116b407c2a9c7c2103b0f687e2851891db6db5f00a8c86456171b4"
+    "actual_sha256": "7031a9a2745442ca80d5e229300909f55b7be8e29d4b137e58cd3b480e000212"
   },
   "linux-compact/light/settings-general": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 177822,
+    "different_pixels": 97205,
     "total_pixels": 329160,
-    "different_percent": 54.023,
-    "mean_absolute_channel_error": 10.197,
+    "different_percent": 29.5312,
+    "mean_absolute_channel_error": 9.4956,
     "reference_sha256": "2e285ed83435b06cd88139b4ba2e3fd3225b74c01a94ee8ad833d8919de46f64",
-    "actual_sha256": "afedcdaab3d063b8da85ce578e779b51836bf2e5fa86a7bd7e6e8b10e524e3f2"
+    "actual_sha256": "82e8a43386791a7d3de9275ab2de6e78637928a76f1d6fb925bd86f8e88e7276"
+  },
+  "linux-compact/light/settings-thread-rules": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 65770,
+    "total_pixels": 329160,
+    "different_percent": 19.9812,
+    "mean_absolute_channel_error": 5.3123,
+    "reference_sha256": "5fb134dadeba94a1335e630e8f953865f3b20bec39b2d63682c2258f7b88650a",
+    "actual_sha256": "05789db159a80452702027597b01ee34c0d086c6f429e4753f7716a322170eef"
+  },
+  "linux-compact/light/settings-source-control-host": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 92726,
+    "total_pixels": 329160,
+    "different_percent": 28.1705,
+    "mean_absolute_channel_error": 10.7884,
+    "reference_sha256": "517822f084f982b14359333afe9fd52e9eb58c432bb35359afd574bb4fddd357",
+    "actual_sha256": "2c06ef08df78244d39e667d528cee53ca9af0465655c7d7c32d7b4b460f94703"
+  },
+  "linux-compact/light/settings-harness-detail": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 127090,
+    "total_pixels": 329160,
+    "different_percent": 38.6104,
+    "mean_absolute_channel_error": 11.9201,
+    "reference_sha256": "5d5b5d2bf662c9f7ba7369ad82b7cd61a9d7cc7b4162afe099ae68c72c1be033",
+    "actual_sha256": "9245a16a2ead582984f7a3b01c12fe576a9a2228ddab85c0be13e22e7588ab12"
+  },
+  "linux-compact/light/arrange-menu": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 165340,
+    "total_pixels": 329160,
+    "different_percent": 50.2309,
+    "mean_absolute_channel_error": 8.4653,
+    "reference_sha256": "f6b6d2eeafc73dabe368cfbccfe0c79f5b58302a8f51898ef71ca08b975673a4",
+    "actual_sha256": "70954db2035e042354e3d65b1a8145d544014dd3bd3c9bbd35090bf16872d9cc"
   },
   "linux-compact/light/arrange": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329142,
+    "different_pixels": 10306,
     "total_pixels": 329160,
-    "different_percent": 99.9945,
-    "mean_absolute_channel_error": 6.1983,
+    "different_percent": 3.131,
+    "mean_absolute_channel_error": 1.5694,
     "reference_sha256": "fb06eb0c0ac6cc0f89634be12ed6ad865be49ce9f0b06dd13f4a3b414fe29ab1",
-    "actual_sha256": "ff54c6213b909eda36704c58349e1f8a0af06e16eea3e96455c7e6dbdf20cf97"
+    "actual_sha256": "d7a1bf80b8b6dc489ba31908f3ae81acd5dff65cbfaa5bb5605b19c058ec2421"
   },
   "linux-compact/dark/machines": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 305903,
+    "different_pixels": 87655,
     "total_pixels": 329160,
-    "different_percent": 92.9344,
-    "mean_absolute_channel_error": 5.7591,
+    "different_percent": 26.6299,
+    "mean_absolute_channel_error": 4.9912,
     "reference_sha256": "94cf7c9550cc33dbfa9b82d712c3a62bc0afdb1a3a3f0b58cd71f7b9152579fb",
-    "actual_sha256": "c0b2b0bb492ff54d82e66254cc8dfe278a24ce421854c72c184bb659dc134300"
+    "actual_sha256": "b39a64e40501d57bd9733fda87bcc4d70ad4e2f522876b18650c520fac92b213"
   },
   "linux-compact/dark/pair": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 328567,
+    "different_pixels": 76700,
     "total_pixels": 329160,
-    "different_percent": 99.8198,
-    "mean_absolute_channel_error": 8.0041,
+    "different_percent": 23.3017,
+    "mean_absolute_channel_error": 7.2261,
     "reference_sha256": "bf56b92f7ea15dc84c0458cfcdfe28152adc35455aa9c008785307d2359a7ceb",
-    "actual_sha256": "dc9077c2cbb9787e01b6cadd28e50b6b7df3168b0d40922e78dd44a9855e479f"
+    "actual_sha256": "6b760722ac0183bc80d38e2cc889876e0f8ee3b404e6178dfc6238b23870288e"
   },
   "linux-compact/dark/compact-machines-saved-group": {
     "size": [
@@ -1810,6 +1930,18 @@
     "mean_absolute_channel_error": 6.023,
     "reference_sha256": "c7d3823021d7595c9a7f75c94c330c0259a20d35e871b6f527e92de36ac1b5e0",
     "actual_sha256": "97fc8ba014e852246cfede221620e64b057d9c0fc0366b1eace72d64e3cbe16d"
+  },
+  "linux-compact/dark/compact-sidebar-machine-group": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 329103,
+    "total_pixels": 329160,
+    "different_percent": 99.9827,
+    "mean_absolute_channel_error": 2.6392,
+    "reference_sha256": "1bfd2370346970bc694e88f06c5a82979e2eaeed2b2bf2cfe13816c742e0ac96",
+    "actual_sha256": "ffe411991b13f830e944b284571c7fbd02b358a057632838da3e397bed1eefed"
   },
   "linux-compact/dark/threads": {
     "size": [
@@ -1840,24 +1972,36 @@
       390,
       844
     ],
-    "different_pixels": 328250,
+    "different_pixels": 125120,
     "total_pixels": 329160,
-    "different_percent": 99.7235,
-    "mean_absolute_channel_error": 10.7664,
+    "different_percent": 38.0119,
+    "mean_absolute_channel_error": 10.2758,
     "reference_sha256": "e3be11d98fe5a4b2cbd8620c79c386f4997db63a225340df7e5b3cb20887c874",
-    "actual_sha256": "32180a22876aaa7a59143c36aff9aae16fbb0ce6fe2ddfb33d7f99997b8d370d"
+    "actual_sha256": "4d2bedaed2bb699cce7d86f4ac8e23c9e185c0234e0db3970307a6bff17613e2"
   },
   "linux-compact/dark/panel": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329121,
+    "different_pixels": 42531,
     "total_pixels": 329160,
-    "different_percent": 99.9882,
-    "mean_absolute_channel_error": 5.3027,
+    "different_percent": 12.9211,
+    "mean_absolute_channel_error": 4.071,
     "reference_sha256": "6684453074f8e2ad170a5c9aadac0d3a51b8e44d2f70e89f06f738fe10a542a2",
-    "actual_sha256": "22efc92e184d265e2c492327a0b84384fb8ba456c0f91734c9a7290865dcda56"
+    "actual_sha256": "3d93d5e77fab8a33278c4473406a1fc64fdea9530caf03f33baea78745a35843"
+  },
+  "linux-compact/dark/pull-request-detail": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 92894,
+    "total_pixels": 329160,
+    "different_percent": 28.2215,
+    "mean_absolute_channel_error": 6.6315,
+    "reference_sha256": "79ec7a9f722f6d611e6e05235f3e9095507f74a5f6a0faf6dd13eda3bce41f06",
+    "actual_sha256": "3c10975e7d2cbe2aeae00671308ba51d5d1b808e7355901c8c09c2dbb860521b"
   },
   "linux-compact/dark/settings": {
     "size": [
@@ -1888,71 +2032,95 @@
       390,
       844
     ],
-    "different_pixels": 251214,
+    "different_pixels": 60125,
     "total_pixels": 329160,
-    "different_percent": 76.3197,
-    "mean_absolute_channel_error": 5.8934,
+    "different_percent": 18.2662,
+    "mean_absolute_channel_error": 5.341,
     "reference_sha256": "ec9a29c6caf9ac0aa8b93218d93c43fa628fe12f78fa1cf1e96e6ad79be25cfc",
-    "actual_sha256": "aaf3d96183a1c840c0ff68a571784b4cc2ee285be794117fd73a2957abed38aa"
+    "actual_sha256": "f77177cfa8c985f5ff7d1ec7274229d04bfa31d1268bc83fe45c46f38baa2600"
   },
   "linux-compact/dark/settings-source-control-host": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 287861,
+    "different_pixels": 89043,
     "total_pixels": 329160,
-    "different_percent": 87.4532,
-    "mean_absolute_channel_error": 10.4615,
+    "different_percent": 27.0516,
+    "mean_absolute_channel_error": 9.8698,
     "reference_sha256": "4c018862cc19723ec4e54320109a7e90c518634b991f209f8e9915c3fce56b91",
-    "actual_sha256": "bd29bdb648b6db5c41c8c8bd3698554abf79e7e191c247c1285e1ad4db1f3989"
+    "actual_sha256": "15a0acc8e5b3930419819e51f5ccd7eb51bc01d2aedca337604cf15a740486c4"
   },
   "linux-compact/dark/settings-harness-detail": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 220924,
+    "different_pixels": 125949,
     "total_pixels": 329160,
-    "different_percent": 67.1175,
-    "mean_absolute_channel_error": 12.1635,
+    "different_percent": 38.2638,
+    "mean_absolute_channel_error": 11.7903,
     "reference_sha256": "818fb296553a1772bea8e94c0dbe44073915e8577546ebd8fa837c91929c6ed9",
-    "actual_sha256": "da0e002726d741abcca7af7dbd19f750407d35c447fb48fbcafa95c276d14b2b"
+    "actual_sha256": "a30d9fe4df041e0deab7d90c83dde35e797be8db2fbdb6d055b06f8a330f1436"
+  },
+  "linux-compact/dark/arrange-menu": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 165319,
+    "total_pixels": 329160,
+    "different_percent": 50.2245,
+    "mean_absolute_channel_error": 6.5958,
+    "reference_sha256": "206ca8e25a1129af115685a1c0d69cfcbd9d76d1d659f0844e357e5abaf379f6",
+    "actual_sha256": "65d9b65f5286c656b948e869e2a6a72877f67668dc72a50221d8fbca64bec5b0"
+  },
+  "linux-compact/dark/arrange": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 10308,
+    "total_pixels": 329160,
+    "different_percent": 3.1316,
+    "mean_absolute_channel_error": 1.556,
+    "reference_sha256": "b24d33a4d75e9c68dde253378c45ab2e71ff785dacb8db5855130a2e3b77ad37",
+    "actual_sha256": "e948841788ab16e751c7ac5b44e9fedead5cb4844e5b984e7f717347db90f601"
   },
   "mobile-web/light/browser-sign-in": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 303314,
+    "different_pixels": 0,
     "total_pixels": 329160,
-    "different_percent": 92.1479,
-    "mean_absolute_channel_error": 23.9142,
+    "different_percent": 0.0,
+    "mean_absolute_channel_error": 0.0,
     "reference_sha256": "26aae804083a9933262dc441952bf701c2d68be4ad2d9f3a1dd5ef09626f0d5a",
-    "actual_sha256": "f9414269afceebd132099c93085864e0632171d720d8d666830a6591f786261c"
+    "actual_sha256": "26aae804083a9933262dc441952bf701c2d68be4ad2d9f3a1dd5ef09626f0d5a"
   },
   "mobile-web/light/web-narrow-workspace": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 50122,
+    "different_pixels": 42611,
     "total_pixels": 329160,
-    "different_percent": 15.2272,
-    "mean_absolute_channel_error": 4.7199,
-    "reference_sha256": "313c7ecf567b37cadbb0cbae33b97d301832cfb9067b02d9c33ac91603b6ead3",
-    "actual_sha256": "c782798fe066808f54ff3b2355493b29c00a598e479992768c87beadd912a67b"
+    "different_percent": 12.9454,
+    "mean_absolute_channel_error": 4.1094,
+    "reference_sha256": "5bd7543caa384c8b8f6d2989d3802b384c49ff7e65e31afed7e54b6630c4f080",
+    "actual_sha256": "32f811368876e507fd4328f28a923bc80418dc9a0d2b05f71c9077a33fc2cea3"
   },
   "mobile-web/light/web-narrow-thread": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 75276,
+    "different_pixels": 73480,
     "total_pixels": 329160,
-    "different_percent": 22.8691,
-    "mean_absolute_channel_error": 2.9374,
-    "reference_sha256": "0fc2a42ad45ed669863ed376a028cce2f79085ebb019494d029a5d0b2eae85f7",
+    "different_percent": 22.3235,
+    "mean_absolute_channel_error": 2.5776,
+    "reference_sha256": "92b41e289c40bacd56bcceecca9cf97a8e104b654f992680dc9111bb9f37774c",
     "actual_sha256": "915c75c3143d16b9c356fb649dbe2a1a633b861049da144d8f20068483d7e16d"
   },
   "mobile-web/light/web-narrow-settings": {
@@ -1960,36 +2128,36 @@
       390,
       844
     ],
-    "different_pixels": 77865,
+    "different_pixels": 80020,
     "total_pixels": 329160,
-    "different_percent": 23.6557,
-    "mean_absolute_channel_error": 5.4091,
+    "different_percent": 24.3104,
+    "mean_absolute_channel_error": 5.6912,
     "reference_sha256": "f8f36e1649164c5904e762f5366046d48dde2f1fb394371a11b40824d4f1afa7",
-    "actual_sha256": "e90ec8b9d909d4ec7169923f200644d586f1c9563ee48cf7d9500ba61a76e5d6"
+    "actual_sha256": "88cd7cd5f8a83e058a2f1a3a83833e3b962f8d96eeb9482df0e0b0c090306d8c"
   },
   "mobile-web/light/web-narrow-palette": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 178517,
+    "different_pixels": 178497,
     "total_pixels": 329160,
-    "different_percent": 54.2341,
-    "mean_absolute_channel_error": 5.3142,
-    "reference_sha256": "85f0ff94906050db65b615f5b3ac73de29097a4ba6934085725b193c22b9d64c",
-    "actual_sha256": "9cdcaf5db2550bf674c4a1389ba24b5435a2a30ccacd6ef788447803e549c5f4"
+    "different_percent": 54.228,
+    "mean_absolute_channel_error": 4.2745,
+    "reference_sha256": "3d480e51f0ba7469fa593edb38276bf772d565a541239f9f851273ad68e14049",
+    "actual_sha256": "c431ca1fbd5047f1725bbbe6e9bf62f6f37624fc64ad86d1a2a88331163cd7c2"
   },
   "mobile-web/light/web-narrow-diff": {
     "size": [
       390,
       844
     ],
-    "different_pixels": 329159,
+    "different_pixels": 329118,
     "total_pixels": 329160,
-    "different_percent": 99.9997,
-    "mean_absolute_channel_error": 5.3721,
-    "reference_sha256": "09e06085c0c7f2226287509c53c00dded1dffb19881344d0173d3092e16100b0",
-    "actual_sha256": "2dd4b965752595102d9012e1b20b032df41010377dd5b24467b86d4adad942b8"
+    "different_percent": 99.9872,
+    "mean_absolute_channel_error": 5.417,
+    "reference_sha256": "7ee20c3164bc3b613e5ab50ac2233d2e6e896f001d23b2ed3a19df9daf28b92e",
+    "actual_sha256": "c27547413c798b594041655ff3012df3d20971ee0fff2ff08d83bbade6f245b3"
   },
   "mobile-web/light/web-narrow-plan": {
     "size": [
@@ -1999,11 +2167,107 @@
     "different_pixels": 329138,
     "total_pixels": 329160,
     "different_percent": 99.9933,
-    "mean_absolute_channel_error": 4.6603,
-    "reference_sha256": "0ce31dbfb248290aa2ef46ae91a959085ea1af945f93434aac1910f26d9bc8be",
-    "actual_sha256": "f7737225bbc8ef447b0a98e1316cdc5734627ac3b1f62b2b657a3d7165dc09b3"
+    "mean_absolute_channel_error": 4.704,
+    "reference_sha256": "14ebad245bfd462e22b2eb893682c5295a14b91e4be99f9ab06cd588a02a6f32",
+    "actual_sha256": "52419de1f5396a05e17506811e71f5b9b59023d91fe7891c5d99e5afa9df74bc"
   },
   "mobile-web/light/web-narrow-pull-requests": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 329018,
+    "total_pixels": 329160,
+    "different_percent": 99.9569,
+    "mean_absolute_channel_error": 6.4982,
+    "reference_sha256": "18b326b95d2d987b9010fcf2009d1d1ff6b05781c190c67deb386d63bd96382c",
+    "actual_sha256": "73b19bc5f0c0719ee486cd961a7834cbc58af7d57dbf22325dcd53e2a6cdbf8b"
+  },
+  "mobile-web/dark/browser-sign-in": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 0,
+    "total_pixels": 329160,
+    "different_percent": 0.0,
+    "mean_absolute_channel_error": 0.0,
+    "reference_sha256": "60ceddae198562e68021e7337a75b01f650000bee2e84bf657cefe4edde766fc",
+    "actual_sha256": "60ceddae198562e68021e7337a75b01f650000bee2e84bf657cefe4edde766fc"
+  },
+  "mobile-web/dark/web-narrow-workspace": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 34030,
+    "total_pixels": 329160,
+    "different_percent": 10.3384,
+    "mean_absolute_channel_error": 3.9575,
+    "reference_sha256": "b68a2a9210a2d21c099380168adbb5722ac1409e9be60ae3c2485ecd5f958efe",
+    "actual_sha256": "9843fb998232c7d300bc1a670177b751f40fd04fb832f895998fd1706abf5435"
+  },
+  "mobile-web/dark/web-narrow-thread": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 61084,
+    "total_pixels": 329160,
+    "different_percent": 18.5575,
+    "mean_absolute_channel_error": 1.9226,
+    "reference_sha256": "bbdac7320020ab6763e4867746a4af467d3b605594972caebc27899e000b2881",
+    "actual_sha256": "4ff589a3593ce221897d5fa4ea606f9e0888a35e400095f5ab734f9bb8434ef1"
+  },
+  "mobile-web/dark/web-narrow-settings": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 74794,
+    "total_pixels": 329160,
+    "different_percent": 22.7227,
+    "mean_absolute_channel_error": 5.3468,
+    "reference_sha256": "a2306acc88348629316b87fe4ce82af0e38db0a5609f03a0d148dd7737017897",
+    "actual_sha256": "a9fe94199c024ebc843c77bc624ded121858c60f6fc22a719f3546df04829a20"
+  },
+  "mobile-web/dark/web-narrow-palette": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 177226,
+    "total_pixels": 329160,
+    "different_percent": 53.8419,
+    "mean_absolute_channel_error": 3.8035,
+    "reference_sha256": "8760d1352015dc8036bfc59ccd09c6143afef08ccf097e1f0733a50cf6c28d79",
+    "actual_sha256": "5ba50c31f217e20735e8d12424667f3c579f4a116cb6b591059975a9fafe8557"
+  },
+  "mobile-web/dark/web-narrow-diff": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 329144,
+    "total_pixels": 329160,
+    "different_percent": 99.9951,
+    "mean_absolute_channel_error": 9.7262,
+    "reference_sha256": "e957c1daf79fa43fd9d67b203fc3a640177e0d6fb2bc8754414000a892f16081",
+    "actual_sha256": "8da4806159240cec3d141c8aec1aa7454e8c396fb924e2cd4790c25d2f8d1e66"
+  },
+  "mobile-web/dark/web-narrow-plan": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 329095,
+    "total_pixels": 329160,
+    "different_percent": 99.9803,
+    "mean_absolute_channel_error": 9.7803,
+    "reference_sha256": "f16d158d2d0ed58b0f426bb3a7df54c9e154f8040463bf179f4ba73f8aaf76f5",
+    "actual_sha256": "67c3e6f3a704faa6511d3c8c6bffcd6c0bcfbadb16a5b58f6799909836699033"
+  },
+  "mobile-web/dark/web-narrow-pull-requests": {
     "size": [
       390,
       844
@@ -2011,32 +2275,8 @@
     "different_pixels": 329125,
     "total_pixels": 329160,
     "different_percent": 99.9894,
-    "mean_absolute_channel_error": 6.2683,
-    "reference_sha256": "713b74d084f602fdc005676366363106e0cf86c4da53c7e228936978186e47fe",
-    "actual_sha256": "4f290cd691c6b6da55d7115b598317ec68fa2e2b5e36e7a579a30b6917582f64"
-  },
-  "mobile-web/dark/browser-sign-in": {
-    "size": [
-      390,
-      844
-    ],
-    "different_pixels": 329160,
-    "total_pixels": 329160,
-    "different_percent": 100.0,
-    "mean_absolute_channel_error": 23.7482,
-    "reference_sha256": "60ceddae198562e68021e7337a75b01f650000bee2e84bf657cefe4edde766fc",
-    "actual_sha256": "1a01a25f17c730521208c4ca6b606c16ab169870cf2bed339e9955f6728163ba"
-  },
-  "mobile-web/dark/web-narrow-workspace": {
-    "size": [
-      390,
-      844
-    ],
-    "different_pixels": 41538,
-    "total_pixels": 329160,
-    "different_percent": 12.6194,
-    "mean_absolute_channel_error": 4.6258,
-    "reference_sha256": "00b6467e1dc4ef05f1439c1d34d527604243fff8be4a181f0b65961245661dea",
-    "actual_sha256": "b01406d7718c52f321e39de4f84740377fba5bb53c4a0addae453dc80e031a2e"
+    "mean_absolute_channel_error": 11.1831,
+    "reference_sha256": "4b477e752a9538f030c42eb1c34142fd0fd34bc08a48ee9091b1d27489616540",
+    "actual_sha256": "de3fdcb06bba3fb8c063f5674093c7e2f8028d77e097f2bcd8b292213c343ffb"
   }
 }

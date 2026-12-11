@@ -56,7 +56,7 @@ def observe(page, output, name, alternatives, timeout=60, region=None, forbidden
         page.wait_for_timeout(600)
 
 
-def click_label(page, label, timeout=7):
+def click_label(page, label, timeout=7, locate_only=False):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         image = Image.open(io.BytesIO(page.screenshot())).convert('L')
@@ -78,10 +78,49 @@ def click_label(page, label, timeout=7):
                     x0 = int(subset[0]['left'])
                     x1 = int(subset[-1]['left']) + int(subset[-1]['width'])
                     y = int(subset[0]['top']) + int(subset[0]['height']) / 2
-                    page.touchscreen.tap((x0 + x1) / 4, y / 2)
+                    if not locate_only:
+                        page.touchscreen.tap((x0 + x1) / 4, y / 2)
                     return True
         page.wait_for_timeout(350)
     return False
+
+
+def inspect_fuju_panels(page, output, results):
+    # Keep the original touch viewport throughout: the toolbar and its PTY do
+    # not need a desktop-size transition to open a drawer on narrow Web.
+    if click_label(page, 'Search', timeout=1, locate_only=True):
+        page.touchscreen.tap(275, 26)
+    def choose(command):
+        page.keyboard.press('Control+k')
+        if click_label(page, command, timeout=4):
+            return True
+        page.keyboard.press('Escape')
+        if not click_label(page, 'Search', timeout=1):
+            page.touchscreen.tap(20, 26)
+            page.wait_for_timeout(500)
+            page.touchscreen.tap(72, 67)
+        if not click_label(page, command, timeout=4):
+            return False
+        if click_label(page, 'Search', timeout=1, locate_only=True):
+            page.touchscreen.tap(275, 26)
+        return True
+
+    def capture(name, witnesses, timeout=10):
+        results[name] = observe(page, output, name, witnesses, timeout=timeout)
+        return results[name]['captured']
+
+    if choose('Toggle terminal'):
+        if not capture('web-narrow-terminal', ['tcode-visual-terminal', 'bash'], timeout=3):
+            # The split reserves 245 pixels at the bottom. New PTY is beside its Close button.
+            page.touchscreen.tap(338, 624)
+            capture('web-narrow-terminal', ['tcode-visual-terminal', 'bash'], timeout=18)
+        page.touchscreen.tap(369, 624)
+    if choose('Toggle diff panel'):
+        capture('web-narrow-diff', ['Uncommitted changes', 'search.ts', 'export const'])
+        if click_label(page, 'Plan'):
+            capture('web-narrow-plan', ['No plan', 'Plan steps', 'No steps'])
+        if click_label(page, 'Pull requests'):
+            capture('web-narrow-pull-requests', ['No linked pull requests', 'Link pull request'])
 
 
 def inspect_panels(page, output, results):
@@ -136,6 +175,8 @@ def main():
     for arg in ('client', 'seed', 'output'):
         cli.add_argument('--' + arg, required=True, type=Path)
     cli.add_argument('--panels', action='store_true')
+    cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow Fuju toolbar and palette')
+    cli.add_argument('--terminal-only', action='store_true', help='verify a real shell and commands from dismissed Fuju menus')
     cli.add_argument('--chromium', default=shutil.which('chromium'))
     cli.add_argument('--source-binary', type=Path, help='Underlying executable when --client is a loader wrapper')
     args = cli.parse_args()
@@ -178,6 +219,9 @@ def main():
                 preferences = json.dumps({'appearance':meta['theme'], 'language':'en', 'sidebar_layout':'grouped'})
                 context.add_init_script('localStorage.setItem("tcode.preferences",' + json.dumps(preferences) + ')')
                 page = context.new_page()
+                if args.terminal_only:
+                    from web_terminal import TerminalCommands, capture_terminal
+                    commands = TerminalCommands(page)
                 page.goto(origin, wait_until='domcontentloaded')
                 form = page.locator('#auth')
                 password = form.locator('input[name=password]')
@@ -194,34 +238,43 @@ def main():
                 def capture(name, words, **options):
                     status[name] = observe(page, output, name, words, **options)
 
-                capture('web-narrow-workspace', ['Add sample','Draft the release'], timeout=150)
-                # Rows can arrive before hydration and role negotiation have finished.
-                page.wait_for_timeout(3500)
-                capture('web-narrow-workspace', ['continue','build','ask','checkout'], timeout=45,
-                        region=(255,130,390,800), forbidden=('view only','no active','devices view'))
-                page.touchscreen.tap(45, 823)
-                capture('web-narrow-settings', ['Archived Threads','Collaboration'], timeout=15)
-                page.touchscreen.tap(45, 823)
-                page.wait_for_timeout(450)
-                if not click_label(page,'Add sample',timeout=4):
-                    page.touchscreen.tap(95, 198)
-                page.wait_for_timeout(800)
-                page.touchscreen.tap(275, 26)
-                page.wait_for_timeout(650)
-                if args.kind == 'fuju':
-                    # On a fresh machine a draft may temporarily own the title while the index loads.
-                    # The recent-thread item opens the very same seeded thread from that screen.
-                    click_label(page, 'Add sample notebooks', timeout=2)
-                capture('web-narrow-thread', ['sample note','sample','search notebook'], timeout=9,region=(0,0,390,125))
-                page.touchscreen.tap(20, 26)
-                page.wait_for_timeout(450)
-                page.touchscreen.tap(72, 67)
-                capture('web-narrow-palette', ['Toggle terminal', 'Search threads','command'], timeout=8)
-                page.keyboard.press('Escape')
-                page.wait_for_timeout(400)
-                page.touchscreen.tap(275, 26)
-                if args.panels:
-                    inspect_panels(page, output, status)
+                if args.terminal_only:
+                    capture_terminal(page, output, status, commands)
+                elif args.inspectors_only:
+                    from web_inspectors import capture_palette_and_tools
+                    capture_palette_and_tools(page, output, status)
+                else:
+                    capture('web-narrow-workspace', ['Add sample','Draft the release'], timeout=150)
+                    # Rows can arrive before hydration and role negotiation have finished.
+                    page.wait_for_timeout(3500)
+                    capture('web-narrow-workspace', ['continue','build','ask','checkout'], timeout=45,
+                            region=(255,130,390,800), forbidden=('view only','no active','devices view'))
+                    page.touchscreen.tap(45, 823)
+                    capture('web-narrow-settings', ['Archived Threads','Collaboration'], timeout=15)
+                    page.touchscreen.tap(45, 823)
+                    page.wait_for_timeout(450)
+                    if not click_label(page,'Add sample',timeout=4):
+                        page.touchscreen.tap(95, 198)
+                    page.wait_for_timeout(800)
+                    page.touchscreen.tap(275, 26)
+                    page.wait_for_timeout(650)
+                    if args.kind == 'fuju':
+                        # On a fresh machine a draft may temporarily own the title while the index loads.
+                        # The recent-thread item opens the very same seeded thread from that screen.
+                        click_label(page, 'Add sample notebooks', timeout=2)
+                    capture('web-narrow-thread', ['sample note','sample','search notebook'], timeout=9,region=(0,0,390,125))
+                    page.touchscreen.tap(20, 26)
+                    page.wait_for_timeout(450)
+                    page.touchscreen.tap(72, 67)
+                    capture('web-narrow-palette', ['Toggle terminal', 'Search threads','command'], timeout=8)
+                    page.keyboard.press('Escape')
+                    page.wait_for_timeout(400)
+                    page.touchscreen.tap(275, 26)
+                    if args.panels:
+                        if args.kind == 'fuju':
+                            inspect_fuju_panels(page, output, status)
+                        else:
+                            inspect_panels(page, output, status)
                 browser_version = browser.version
                 browser.close()
         finally:

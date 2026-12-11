@@ -17,7 +17,7 @@ python fuju/tests/visual/compare.py --reference /tmp/tcode-original-light \
 
 Repeat with `--theme dark` and fresh destination directories. `--routes settings` runs only the settings routes. The run records each route's visual witness, any failure, native frames and OCR. Inspect the discarded/failed view before publishing any evidence. Both clients receive an isolated home, synthetic profile and fixture Git repository. Keep diagnostics and runtime data out of the gallery.
 
-To check a candidate against a stored original use the stored `gpui` directory as `--reference`. Add `--require-identical` to fail on even a one-channel difference at one pixel. Mismatched dimensions and missing images fail comparison. The comparison never writes either input. Generate contact sheets and measurements for the archived pairs using `python fuju/tests/visual/gallery.py docs/fuju-comparison`. [Review gallery](../../../docs/fuju-comparison/README.md)
+To check a candidate against a stored original use the stored `gpui` directory as `--reference`. Add `--require-identical` to fail on even a one-channel difference at one pixel. Mismatched dimensions and missing images fail comparison. The comparison never writes either input. Use `--require-complete` on the gallery command to check that every named state has both images in both themes on every listed surface. Generate contact sheets and measurements for the archived pairs using `python fuju/tests/visual/gallery.py docs/fuju-comparison`. [Review gallery](../../../docs/fuju-comparison/README.md)
 
 ## Conditional routes
 
@@ -74,3 +74,5 @@ python fuju/tests/visual/archive_pair.py --surface linux-x11 --theme light --rou
   --gpui /tmp/tcode-original-light --fuju /tmp/tcode-fuju-light --gallery /tmp/tcode-gallery
 python fuju/tests/visual/gallery.py /tmp/tcode-gallery
 ```
+
+For a focused narrow Fuju browser run, replace `--panels` with `--inspectors-only`. It opens the real command palette and the Changes, Plan and Pull requests tabs at 390 × 844. It preserves the complete viewport while using the menu bounds for dark-theme text recognition.

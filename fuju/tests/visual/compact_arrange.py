@@ -27,11 +27,15 @@ def capture_arrange(driver):
         raise LookupError("The compact fixture's thread list did not open")
 
     def arrange():
-        x, y = locate_thread_list()
+        _, y = locate_thread_list()
+        # Use the same point inside the identified row even when glyph widths differ.
+        x = driver.width // 4
         driver.input("mousemove", x, y, "click", 3)
         for _ in range(4):
             try:
-                driver.click_text("Arrange threads", timeout=2)
+                driver.find_text("Arrange threads", timeout=2)
+                driver.capture("arrange-menu", "Arrange threads")
+                driver.click_text("Arrange threads")
                 break
             except LookupError:
                 driver.scroll(x, min(driver.height - 30, y + 160), 3)

@@ -41,6 +41,17 @@ def conversation(driver):
     driver.click(*point)
 
 
+def open_panels(driver):
+    for _ in range(3):
+        driver.click(359, 26)
+        try:
+            driver.find_text('Panels', y_max=55, timeout=3)
+            return
+        except LookupError:
+            driver.find_text('Search notebook titles', y_max=55, timeout=3)
+    raise LookupError('The compact Panels page did not open.')
+
+
 def capture_group(driver, group):
     if group == 'settings-details':
         from settings_routes import capture_compact_details
@@ -50,7 +61,7 @@ def capture_group(driver, group):
     if group == 'tools':
         conversation(driver)
         driver.find_text('Search notebook titles', y_max=60, timeout=12)
-        record(driver, 'panel', 'Uncommitted changes', lambda: driver.click(359, 26))
+        record(driver, 'panel', 'Uncommitted changes', lambda: open_panels(driver))
         try:
             driver.click_text('Pull requests', timeout=2)
         except LookupError:
@@ -78,6 +89,7 @@ def main():
     cli.add_argument('--source-binary', type=Path)
     cli.add_argument('--kind', choices=('gpui', 'fuju'), required=True)
     cli.add_argument('--groups', default='threads,machines,settings')
+    cli.add_argument('--only', help='Comma-separated independent destinations within a group')
     args = cli.parse_args()
     client, seed, output = args.client.resolve(), args.seed.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -98,6 +110,7 @@ def main():
             raise RuntimeError('seed changed')
         with open_client(args.kind, client, isolated_environment(sandbox, profile), output, 390, 844, arguments=()) as driver:
             for group in args.groups.split(','):
+                driver.targets = set(args.only.split(',')) if args.only else None
                 time.sleep(.6)
                 capture_group(driver, group)
 

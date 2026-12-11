@@ -49,7 +49,7 @@ MOBILE_ROUTES = {"Mobile navigation": {
     "compact-sidebar-machine-group": "Machine group workspace", "threads": "Grouped threads", "threads-flat": "Flat threads", "chat": "Thread", "panel": "Panel",
     "pull-request-detail": "Pull request detail", "settings": "Settings", "settings-general": "Settings section",
     "settings-thread-rules": "Thread rules", "settings-source-control-host": "Git platform",
-    "settings-harness-detail": "Harness", "arrange": "Arrange threads",
+    "settings-harness-detail": "Harness", "arrange-menu": "Thread context menu", "arrange": "Arrange threads",
 }}
 WEB_ROUTES = {"Browser routes": {
     "browser-sign-in": "Sign in to the host", "web-narrow-workspace": "Workspace", "web-narrow-thread": "Thread",
@@ -86,9 +86,22 @@ def sheet(root, surface, theme, section, pairs, number):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path)
+    cli.add_argument("--require-complete", action="store_true", help="fail if a named state is missing either frame")
     args = cli.parse_args()
     root = args.root.resolve()
     provenance = json.loads((root / "provenance.json").read_text())
+    if args.require_complete:
+        missing = []
+        for surface, groups in (("linux-x11", ROUTES), ("linux-compact", MOBILE_ROUTES), ("mobile-web", WEB_ROUTES)):
+            for theme in ("light", "dark"):
+                for states in groups.values():
+                    for route in states:
+                        for side in ("gpui", "fuju"):
+                            frame = Path(surface) / theme / side / (route + ".png")
+                            if not (root / frame).is_file():
+                                missing.append(frame.as_posix())
+        if missing:
+            raise SystemExit("Missing required screenshots:\n" + "\n".join(missing))
     current_sheets = set()
     coverage = []
     metrics, index, complete, incomplete = {}, [], 0, 0
@@ -177,7 +190,7 @@ def main():
                        f"[Fuju]({prefix}/fuju/{state}.png) | {value['different_percent']:.2f}% | "
                        f"{value['mean_absolute_channel_error']:.2f} |")
     summary.append("")
-    (root / "gallery.md").write_text("\n".join(["# Screenshot gallery", "", *summary, *index]) + "\n")
+    (root / "gallery.md").write_text("\n".join(["# Screenshot gallery", "", *summary, *index]).rstrip() + "\n")
 
 
 if __name__ == "__main__":
