@@ -169,6 +169,20 @@ def capture_settings(driver):
     driver.attempt("settings-restore-confirmation", restore_confirmation)
 
     # These pages require the installed-provider / paused-platform fixture, supplied separately.
+    def harness_child(name):
+        navigate("Harnesses")
+        driver.click_text("Codex", x_min=255, y_min=52, timeout=8)
+        center = driver.width // 2
+        modal = (center - 380, 60, center + 380, driver.height)
+        try:
+            capture_harness_child(driver, name, modal)
+        finally:
+            driver.key("Escape")
+
+    for name in ("settings-harness-profile", "settings-harness-add-account"):
+        if driver.targets and name in driver.targets:
+            driver.attempt(name, lambda name=name: harness_child(name))
+
     if driver.targets and "settings-harness-account" in driver.targets:
         driver.attempt("settings-harness-account", lambda: detail("Harnesses", ("Codex",),
                        "settings-harness-account", "Field Notes account"))
@@ -203,6 +217,18 @@ def capture_settings(driver):
     if driver.targets and "settings-model-guide-empty" in driver.targets:
         driver.attempt("settings-model-guide-empty", lambda: guide(True))
 
+
+
+def capture_harness_child(driver, name, region):
+    if name == "settings-harness-profile":
+        driver.click_text("Field Notes account", region=region, timeout=8)
+        # Login and probe diagnostics vary by platform. These two fields always
+        # belong to the selected profile, independently of its auth state.
+        driver.find_text("Shown as", region=region, timeout=8)
+        driver.capture(name, "Accent color", region=region)
+    else:
+        driver.click_text("Sign in to another account", region=region, timeout=8)
+        driver.capture(name, "its own", region=region)
 
 
 def capture_compact_details(driver, sections=False, plugins=False):
@@ -328,3 +354,13 @@ def capture_compact_details(driver, sections=False, plugins=False):
     driver.attempt('settings-source-control-host', lambda: capture('Git Platforms', 'forgejo.example.invalid',
                    'settings-source-control-host', 'Use this Git platform'))
     driver.attempt('settings-harness-detail', lambda: capture('Harnesses', 'Codex', 'settings-harness-detail', 'Field Notes account'))
+
+    def harness_child(name):
+        menu()
+        tap("Harnesses")
+        tap("Codex")
+        capture_harness_child(driver, name, (0, 52, driver.width, driver.height))
+
+    for name in ("settings-harness-profile", "settings-harness-add-account"):
+        if driver.targets and name in driver.targets:
+            driver.attempt(name, lambda name=name: harness_child(name))
