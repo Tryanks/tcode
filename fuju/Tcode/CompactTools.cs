@@ -50,7 +50,7 @@ public sealed partial class Workspace
         var page = Column(CompactToolHeader(L("chat.panels"), L("mobile.thread"), () => SetToolScreen("chat")),
             Column(ScrollView(track, ScrollAxes.Horizontal).Height(48)).Padding(16, 8).AlignItems(Align.Stretch)).AlignItems(Align.Stretch).Grow();
         if (!ViewOnly && SessionStatus is { } status && status["git_branch"] != null)
-            page.Add(Column(CheckoutFooter()).Padding(8, 0, 8, 8).AlignItems(Align.Stretch));
+            page.Add(Column(CheckoutFooter(panelsHead: true)).Padding(8, 0, 8, 8).AlignItems(Align.Stretch));
 
         Node body = selected switch
         {

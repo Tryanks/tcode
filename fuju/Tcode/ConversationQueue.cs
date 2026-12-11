@@ -97,9 +97,9 @@ public sealed partial class Workspace
         }
     }
 
-    private Node CheckoutFooter()
+    private Node CheckoutFooter(bool panelsHead = false)
     {
-        string session = SessionId, branch = Field(SessionStatus, "git_branch");
+        string branch = Field(SessionStatus, "git_branch");
         var workspace = SessionStatus?["draft_workspace"];
         var tree = SessionStatus?["worktree"];
         bool creatingTree = Field(workspace, "kind") == "new_worktree";
@@ -107,8 +107,6 @@ public sealed partial class Workspace
         bool draft = Flag(SessionStatus, "draft");
         bool enabled = !ViewOnly && !Flag(SessionStatus, "checkout_blocked");
         string title = L(tree != null || creatingTree ? "composer.new_worktree" : "composer.local_checkout");
-        void SetMode(bool worktree, string name) => Command("set_draft_workspace", new() { ["session_id"] = session,
-            ["mode"] = worktree ? new JsonObject { ["kind"] = "new_worktree", ["base"] = name } : new JsonObject { ["kind"] = "local_checkout" } });
         Node Chip(string icon, string label, bool chevron)
         {
             var line = Row(Design.Icon(icon, 12), Text(label).FontSize(12).MaxLines(1))
@@ -118,27 +116,17 @@ public sealed partial class Workspace
         }
         var location = Chip("folder-closed", title, draft && enabled);
         if (draft && enabled) location.Padding(10, 0).Height(32).Border(1, Design.Border).CornerRadius(10)
-            .Hover(style => style.Background(Design.Hover)).Clickable(() => {}).AccessibleName(title)
-            .Role(Fuju.Accessibility.SemanticRole.Button).MenuFlyout(MenuFlyoutItem(L("composer.local_checkout"), () => SetMode(false, selected)),
-                MenuFlyoutItem(L("composer.new_worktree"), () => SetMode(true, selected)));
-        async void ChooseBranch()
+            .Hover(style => style.Background(Design.Hover)).Clickable(() => OpenCheckoutMenu(location, false, panelsHead))
+            .AccessibleName(title).Role(Fuju.Accessibility.SemanticRole.Button).TestId("checkout-location");
+        var picker = Chip("git-branch", selected, enabled);
+        if (!ViewOnly)
         {
-            Command("load_branches", new() { ["session_id"] = session });
-            await ComposerPanel(L("composer.branch_named").Replace("%{branch}", selected), () =>
-            {
-                var rows = Column().Gap(2).AlignItems(Align.Stretch);
-                foreach (string value in Elements(SessionStatus?["branches"]).Select(b => b.ToString()).DefaultIfEmpty(selected))
-                    rows.Add(ChatAction(value == selected ? "check" : "git-branch", value, () =>
-                    {
-                        if (creatingTree) SetMode(true, value);
-                        else Command("checkout_branch", new() { ["session_id"] = session, ["branch"] = value });
-                    }));
-                return rows;
-            });
+            string label = L(creatingTree ? "composer.worktree_base_named" : "composer.branch_named").Replace("%{branch}", selected);
+            picker.Height(32).Padding(10, 0).Border(1, Design.Border).CornerRadius(10)
+                .Hover(style => style.Background(Design.Hover)).Clickable(() => OpenCheckoutMenu(picker, true, panelsHead))
+                .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(label).Enabled(enabled).TestId("checkout-branch");
+            if (!enabled) picker.ToolTip(L("composer.wait_turn"));
         }
-        var picker = Chip("git-branch", selected, enabled).Height(32).Padding(10, 0)
-            .Border(1, Design.Border).CornerRadius(10).Hover(style => style.Background(Design.Hover))
-            .Clickable(ChooseBranch).Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(selected).Enabled(enabled);
         return Row(location, Spacer().Grow(), picker).Gap(8).AlignItems(Align.Center).Padding(8, 2, 8, 0);
     }
 }

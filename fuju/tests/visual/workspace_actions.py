@@ -109,8 +109,26 @@ def capture_actions(window):
     from context_routes import meter
     visit("composer-context-window", lambda: meter(window), "automatically compacts",
           region=(250, 35, 1140, 755))
-    visit("composer-branches", lambda: window.click_text("main", x_min=800, y_min=window.height - 50), "main",
-          region=(260, 60, 1140, window.height - 45))
+    def branches():
+        from PIL import Image
+        x, y = window.find_text("main", x_min=800, y_min=window.height - 45, timeout=12)
+        window.frame()
+        # A branch menu leaves the sidebar fully lit. A modal branch selector changes these pixels.
+        with Image.open(window.image) as frame:
+            points = [(40, 60), (140, 90), (180, 310)]
+            before = [frame.convert("RGB").getpixel(point) for point in points]
+        window.click(x, y)
+        window.input("mousemove", window.width + 15, window.height + 15)
+        region = (x - 205, y - 78, x + 40, y - 18)
+        try:
+            window.capture("composer-branches", "main", region=region)
+            with Image.open(window.output / "composer-branches.png") as frame:
+                if [frame.convert("RGB").getpixel(point) for point in points] != before:
+                    raise LookupError("The branch menu dimmed the underlying workspace")
+            window.results["composer-branches"]["witness"] = "main in the popup above the branch button, with the sidebar still visible"
+        finally:
+            window.key("Escape")
+    window.attempt("composer-branches", branches)
 
     def enter_prefix(prefix):
         window.click_text("Ask anything", x_min=255, y_min=window.height - 165)

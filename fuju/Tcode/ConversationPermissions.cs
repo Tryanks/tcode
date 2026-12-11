@@ -60,12 +60,16 @@ public sealed partial class Workspace
 
         private readonly float preferredWidth;
         private readonly bool below;
+        private readonly bool rightAligned;
+        private readonly float offset;
 
-        internal ComposerPopoverPlacement(Node dismiss, Node menu, Rect anchor, float preferredWidth, bool below = false)
+        internal ComposerPopoverPlacement(Node dismiss, Node menu, Rect anchor, float preferredWidth, bool below = false, bool rightAligned = false, float offset = 4)
         {
             this.anchor = anchor;
             this.preferredWidth = preferredWidth;
             this.below = below;
+            this.rightAligned = rightAligned;
+            this.offset = offset;
             AddChild(dismiss);
             AddChild(menu);
         }
@@ -77,8 +81,8 @@ public sealed partial class Workspace
             children[0].Place(0, 0);
             float menuWidth = Math.Min(preferredWidth, Math.Max(1, width - 16));
             var size = children[1].Measure(new Constraints(menuWidth, menuWidth, 0, Math.Max(1, height - 16)));
-            float left = Math.Clamp(anchor.X, 8, Math.Max(8, width - menuWidth - 8));
-            float top = below && anchor.Bottom + 4 + size.Height <= height - 8 ? anchor.Bottom + 4 : anchor.Y - size.Height - 4;
+            float left = Math.Clamp(rightAligned ? anchor.Right - menuWidth : anchor.X, 8, Math.Max(8, width - menuWidth - 8));
+            float top = below && anchor.Bottom + offset + size.Height <= height - 8 ? anchor.Bottom + offset : anchor.Y - size.Height - offset;
             children[1].Place(left, Math.Clamp(top, 8, Math.Max(8, height - size.Height - 8)));
             return new Size(width, height);
         }

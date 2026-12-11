@@ -10,7 +10,7 @@ PROJECT_FORMS = {
 }
 WORKSPACE_ACTIONS = {
     "project-icon", "thread-rename", "thread-export", "composer-context-window",
-    "composer-slash-commands", "composer-file-mentions",
+    "composer-slash-commands", "composer-file-mentions", "composer-branches",
 }
 
 
@@ -25,7 +25,7 @@ def capture_workspace_interactions(driver, project_directory):
             if "project-add-folder" in driver.targets:
                 driver.targets.add("project-add-filter")
             capture_project_forms(driver, project_directory)
-        for actions in ({"composer-context-window", "composer-slash-commands", "composer-file-mentions"},
+        for actions in ({"composer-context-window", "composer-slash-commands", "composer-file-mentions", "composer-branches"},
                         {"project-icon", "thread-rename", "thread-export"}):
             if requested & actions:
                 driver.targets = requested & actions
