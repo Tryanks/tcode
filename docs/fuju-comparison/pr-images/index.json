@@ -46,6 +46,14 @@
       "light"
     ]
   },
+  "linux-compact/image-viewer": {
+    "path": "pr-images/linux-compact/image-viewer.webp",
+    "sha256": "3124724129f5f0e18e72a71be7d698c2188fc101268514ab18b8b04dcbd56d92",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
   "linux-compact/machines": {
     "path": "pr-images/linux-compact/machines.webp",
     "sha256": "4db18c5603fcabf869f0ba222ac58d84347881af25cfdafc43b56ca285b0ad60",
@@ -272,7 +280,22 @@
   },
   "linux-x11/composer-branches": {
     "path": "pr-images/linux-x11/composer-branches.webp",
-    "sha256": "7c7b6141bae4df5c6ee7d4111e10f1ece3f37e239f33156780b77c19d0fc713d",
+    "sha256": "2ddcc88e2e8901ce4790544b1627199636950187c54b3d9235cda907376af368",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
+  "linux-x11/composer-context-edit": {
+    "path": "pr-images/linux-x11/composer-context-edit.webp",
+    "sha256": "5d342d39c7434333ac98fba4d931113daedc92cff00c11bf1ae168a5df7d7797",
+    "themes": [
+      "dark"
+    ]
+  },
+  "linux-x11/composer-context-observed": {
+    "path": "pr-images/linux-x11/composer-context-observed.webp",
+    "sha256": "5c054f41fbc6472a70f466981129e261fbd3d99237dfc1dc8b956760d309317e",
     "themes": [
       "dark"
     ]
@@ -298,6 +321,13 @@
     "themes": [
       "light",
       "dark"
+    ]
+  },
+  "linux-x11/composer-slash-commands": {
+    "path": "pr-images/linux-x11/composer-slash-commands.webp",
+    "sha256": "75f7adbbef19f882ff864794c719baf7783dc8873586d77ba430299551318ad1",
+    "themes": [
+      "light"
     ]
   },
   "linux-x11/diff": {
@@ -374,9 +404,10 @@
   },
   "linux-x11/image-viewer": {
     "path": "pr-images/linux-x11/image-viewer.webp",
-    "sha256": "41755b0f4f2c8f14ef00a44d8fdac4b8b3671022f9b7fea3b7e4c2a249360fba",
+    "sha256": "07f921df67c775977a95cc887b15b89ef6e3bf484cce6107a32b495967d24c63",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "linux-x11/machines": {
@@ -868,8 +899,9 @@
   },
   "linux-x11/thread-delete": {
     "path": "pr-images/linux-x11/thread-delete.webp",
-    "sha256": "43877dc773d5e978cb8e9b6fb5e22b3996eebb99c73863b3ed6c7ce1c874409d",
+    "sha256": "044aca344e87e9642ba820517ae1bd09250cfd4aa683041c05e0a0dfcb314fe7",
     "themes": [
+      "light",
       "dark"
     ]
   },
@@ -899,21 +931,23 @@
   },
   "linux-x11/thread-move-selected": {
     "path": "pr-images/linux-x11/thread-move-selected.webp",
-    "sha256": "88290964e98df21c97ea953e18bc808208a2ac8489bcfdb8a025665dd86713f7",
+    "sha256": "985beba1ace96cc5b96bdb7ab821d998779eb008ff203ad17b4ffb46693e788c",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "linux-x11/thread-move-targets": {
     "path": "pr-images/linux-x11/thread-move-targets.webp",
-    "sha256": "8a1010c2e610c3e05dea20cfc4cc429a9d9e79d139e9add728a28797ce04ff9e",
+    "sha256": "cf1cb9917efbf25d5c27553bc77ab6d22588eed478b8a8c865479198ee75ddb5",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "linux-x11/thread-rename": {
     "path": "pr-images/linux-x11/thread-rename.webp",
-    "sha256": "458b5eb6758f6bb6ff6ec2844a0a0751282dee873ba71a717ff7daed6604e700",
+    "sha256": "cc83e82bbcfff555bacf794bad7bc98d9d833330f6abb99c15bffe059ed3e654",
     "themes": [
       "light",
       "dark"

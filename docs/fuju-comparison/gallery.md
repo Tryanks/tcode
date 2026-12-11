@@ -1,6 +1,6 @@
 # Screenshot gallery
 
-248 state/theme pairs have both full-size frames. 0 entries in this gallery’s capture list lack one or both frames. Additional dialogs and conditional views are tracked in the [interaction inventory](interaction-coverage.md). Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
+258 state/theme pairs have both full-size frames. 0 entries in this gallery’s capture list lack one or both frames. Additional dialogs and conditional views are tracked in the [interaction inventory](interaction-coverage.md). Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
 
 2 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 100.00%.
 
@@ -8,10 +8,10 @@
 
 | Surface | Theme | Paired states | Awaiting one or both images |
 | --- | --- | ---: | ---: |
-| Linux desktop | light | 87 | 0 |
-| Linux desktop | dark | 86 | 0 |
-| Linux compact window | light | 28 | 0 |
-| Linux compact window | dark | 27 | 0 |
+| Linux desktop | light | 90 | 0 |
+| Linux desktop | dark | 91 | 0 |
+| Linux compact window | light | 29 | 0 |
+| Linux compact window | dark | 28 | 0 |
 | Mobile web | light | 9 | 0 |
 | Mobile web | dark | 9 | 0 |
 | Linux Wayland desktop | light | 1 | 0 |
@@ -21,7 +21,7 @@
 
 | Surface, theme and state | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Linux desktop, light, thread-rename | [Original](linux-x11/light/gpui/thread-rename.png) | [Fuju](linux-x11/light/fuju/thread-rename.png) | 99.99% | 64.40 |
+| Linux desktop, light, composer-branches | [Original](linux-x11/light/gpui/composer-branches.png) | [Fuju](linux-x11/light/fuju/composer-branches.png) | 96.69% | 68.34 |
 | Linux compact window, light, composer-context-window | [Original](linux-compact/light/gpui/composer-context-window.png) | [Fuju](linux-compact/light/fuju/composer-context-window.png) | 85.54% | 57.45 |
 | Linux desktop, light, thread-export | [Original](linux-x11/light/gpui/thread-export.png) | [Fuju](linux-x11/light/fuju/thread-export.png) | 100.00% | 21.11 |
 | Linux desktop, dark, thread-rename | [Original](linux-x11/dark/gpui/thread-rename.png) | [Fuju](linux-x11/dark/fuju/thread-rename.png) | 100.00% | 15.96 |
@@ -161,11 +161,15 @@
 
 [![Additional states 3, light, original and Fuju](contact-sheets/linux-x11-light-additional-states-3.jpg)](contact-sheets/linux-x11-light-additional-states-3.jpg)
 
+[![Additional states 4, light, original and Fuju](contact-sheets/linux-x11-light-additional-states-4.jpg)](contact-sheets/linux-x11-light-additional-states-4.jpg)
+
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
+| Composer branches | [Original](linux-x11/light/gpui/composer-branches.png) | [Fuju](linux-x11/light/fuju/composer-branches.png) | 96.69% | 68.34 |
+| Composer slash commands | [Original](linux-x11/light/gpui/composer-slash-commands.png) | [Fuju](linux-x11/light/fuju/composer-slash-commands.png) | 28.36% | 7.47 |
 | Header git menu | [Original](linux-x11/light/gpui/header-git-menu.png) | [Fuju](linux-x11/light/fuju/header-git-menu.png) | 12.82% | 3.17 |
 | Header open menu | [Original](linux-x11/light/gpui/header-open-menu.png) | [Fuju](linux-x11/light/fuju/header-open-menu.png) | 11.16% | 3.23 |
-| Image viewer | [Original](linux-x11/light/gpui/image-viewer.png) | [Fuju](linux-x11/light/fuju/image-viewer.png) | 4.15% | 1.06 |
+| Image viewer | [Original](linux-x11/light/gpui/image-viewer.png) | [Fuju](linux-x11/light/fuju/image-viewer.png) | 4.14% | 1.06 |
 | Pane menu | [Original](linux-x11/light/gpui/pane-menu.png) | [Fuju](linux-x11/light/fuju/pane-menu.png) | 15.31% | 3.99 |
 | Pr link dialog | [Original](linux-x11/light/gpui/pr-link-dialog.png) | [Fuju](linux-x11/light/fuju/pr-link-dialog.png) | 16.40% | 3.68 |
 | Project add | [Original](linux-x11/light/gpui/project-add.png) | [Fuju](linux-x11/light/fuju/project-add.png) | 29.28% | 12.76 |
@@ -173,12 +177,13 @@
 | Project change path | [Original](linux-x11/light/gpui/project-change-path.png) | [Fuju](linux-x11/light/fuju/project-change-path.png) | 24.90% | 10.71 |
 | Project icon | [Original](linux-x11/light/gpui/project-icon.png) | [Fuju](linux-x11/light/fuju/project-icon.png) | 12.93% | 1.20 |
 | Project remove | [Original](linux-x11/light/gpui/project-remove.png) | [Fuju](linux-x11/light/fuju/project-remove.png) | 11.05% | 2.83 |
+| Thread delete | [Original](linux-x11/light/gpui/thread-delete.png) | [Fuju](linux-x11/light/fuju/thread-delete.png) | 11.03% | 3.00 |
 | Thread export | [Original](linux-x11/light/gpui/thread-export.png) | [Fuju](linux-x11/light/fuju/thread-export.png) | 100.00% | 21.11 |
 | Thread menu | [Original](linux-x11/light/gpui/thread-menu.png) | [Fuju](linux-x11/light/fuju/thread-menu.png) | 30.63% | 5.90 |
 | Thread move | [Original](linux-x11/light/gpui/thread-move.png) | [Fuju](linux-x11/light/fuju/thread-move.png) | 14.69% | 4.80 |
 | Thread move selected | [Original](linux-x11/light/gpui/thread-move-selected.png) | [Fuju](linux-x11/light/fuju/thread-move-selected.png) | 14.70% | 4.39 |
 | Thread move targets | [Original](linux-x11/light/gpui/thread-move-targets.png) | [Fuju](linux-x11/light/fuju/thread-move-targets.png) | 14.07% | 4.20 |
-| Thread rename | [Original](linux-x11/light/gpui/thread-rename.png) | [Fuju](linux-x11/light/fuju/thread-rename.png) | 99.99% | 64.40 |
+| Thread rename | [Original](linux-x11/light/gpui/thread-rename.png) | [Fuju](linux-x11/light/fuju/thread-rename.png) | 6.61% | 2.54 |
 
 ### Dark
 
@@ -312,12 +317,17 @@
 
 [![Additional states 3, dark, original and Fuju](contact-sheets/linux-x11-dark-additional-states-3.jpg)](contact-sheets/linux-x11-dark-additional-states-3.jpg)
 
+[![Additional states 4, dark, original and Fuju](contact-sheets/linux-x11-dark-additional-states-4.jpg)](contact-sheets/linux-x11-dark-additional-states-4.jpg)
+
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
 | Composer branches | [Original](linux-x11/dark/gpui/composer-branches.png) | [Fuju](linux-x11/dark/fuju/composer-branches.png) | 96.69% | 10.13 |
+| Composer context edit | [Original](linux-x11/dark/gpui/composer-context-edit.png) | [Fuju](linux-x11/dark/fuju/composer-context-edit.png) | 8.46% | 2.38 |
+| Composer context observed | [Original](linux-x11/dark/gpui/composer-context-observed.png) | [Fuju](linux-x11/dark/fuju/composer-context-observed.png) | 15.28% | 4.20 |
 | Composer context window | [Original](linux-x11/dark/gpui/composer-context-window.png) | [Fuju](linux-x11/dark/fuju/composer-context-window.png) | 8.96% | 3.13 |
 | Header git menu | [Original](linux-x11/dark/gpui/header-git-menu.png) | [Fuju](linux-x11/dark/fuju/header-git-menu.png) | 10.05% | 3.42 |
 | Header open menu | [Original](linux-x11/dark/gpui/header-open-menu.png) | [Fuju](linux-x11/dark/fuju/header-open-menu.png) | 8.60% | 3.35 |
+| Image viewer | [Original](linux-x11/dark/gpui/image-viewer.png) | [Fuju](linux-x11/dark/fuju/image-viewer.png) | 3.59% | 0.78 |
 | Pane menu | [Original](linux-x11/dark/gpui/pane-menu.png) | [Fuju](linux-x11/dark/fuju/pane-menu.png) | 12.45% | 4.18 |
 | Project add | [Original](linux-x11/dark/gpui/project-add.png) | [Fuju](linux-x11/dark/fuju/project-add.png) | 21.37% | 5.64 |
 | Project archive all | [Original](linux-x11/dark/gpui/project-archive-all.png) | [Fuju](linux-x11/dark/fuju/project-archive-all.png) | 7.24% | 2.12 |
@@ -328,6 +338,8 @@
 | Thread export | [Original](linux-x11/dark/gpui/thread-export.png) | [Fuju](linux-x11/dark/fuju/thread-export.png) | 99.98% | 10.21 |
 | Thread menu | [Original](linux-x11/dark/gpui/thread-menu.png) | [Fuju](linux-x11/dark/fuju/thread-menu.png) | 24.11% | 5.76 |
 | Thread move | [Original](linux-x11/dark/gpui/thread-move.png) | [Fuju](linux-x11/dark/fuju/thread-move.png) | 10.71% | 3.01 |
+| Thread move selected | [Original](linux-x11/dark/gpui/thread-move-selected.png) | [Fuju](linux-x11/dark/fuju/thread-move-selected.png) | 10.84% | 3.00 |
+| Thread move targets | [Original](linux-x11/dark/gpui/thread-move-targets.png) | [Fuju](linux-x11/dark/fuju/thread-move-targets.png) | 10.21% | 2.86 |
 | Thread rename | [Original](linux-x11/dark/gpui/thread-rename.png) | [Fuju](linux-x11/dark/fuju/thread-rename.png) | 100.00% | 15.96 |
 
 ## Linux compact window
@@ -388,6 +400,7 @@
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
 | Composer context window | [Original](linux-compact/light/gpui/composer-context-window.png) | [Fuju](linux-compact/light/fuju/composer-context-window.png) | 85.54% | 57.45 |
+| Image viewer | [Original](linux-compact/light/gpui/image-viewer.png) | [Fuju](linux-compact/light/fuju/image-viewer.png) | 27.21% | 4.79 |
 
 ### Dark
 
@@ -437,6 +450,14 @@
 | Git platform | [Original](linux-compact/dark/gpui/settings-source-control-host.png) | [Fuju](linux-compact/dark/fuju/settings-source-control-host.png) | 15.53% | 4.72 |
 | Harness account | [Original](linux-compact/dark/gpui/settings-harness-detail.png) | [Fuju](linux-compact/dark/fuju/settings-harness-detail.png) | 36.37% | 10.97 |
 | Claude Code plugin settings | [Original](linux-compact/dark/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/dark/fuju/settings-plugins-harness.png) | 10.13% | 3.11 |
+
+#### Additional states
+
+[![Additional states 1, dark, original and Fuju](contact-sheets/linux-compact-dark-additional-states-1.jpg)](contact-sheets/linux-compact-dark-additional-states-1.jpg)
+
+| State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
+| --- | --- | --- | ---: | ---: |
+| Image viewer | [Original](linux-compact/dark/gpui/image-viewer.png) | [Fuju](linux-compact/dark/fuju/image-viewer.png) | 24.85% | 3.73 |
 
 ## Mobile web
 
