@@ -65,14 +65,36 @@ internal sealed partial class Connection
 
 internal sealed partial class Connection
 {
-    internal async Task<string> RoutePreviewAsync(string url)
+    internal async Task<string> OpenPreviewProxyAsync(string slot)
+    {
+#if TCODE_BROWSER
+        await Task.CompletedTask;
+        throw new NotSupportedException("Native preview proxy unavailable in the browser.");
+#else
+        var value = await DeviceRequestAsync(new()
+            { ["preview_proxy"] = new JsonObject { ["type"] = "open", ["slot"] = slot } }).ConfigureAwait(false);
+        return (string?)value ?? throw new IOException("Missing preview proxy.");
+#endif
+    }
+
+    internal async Task ClosePreviewProxyAsync(string slot)
+    {
+#if TCODE_BROWSER
+        await Task.CompletedTask;
+#else
+        if (!Closed)
+            await DeviceRequestAsync(new() { ["preview_proxy"] = new JsonObject { ["type"] = "close", ["slot"] = slot } }).ConfigureAwait(false);
+#endif
+    }
+
+    internal async Task<string> RoutePreviewAsync(string url, string? slot = null)
     {
 #if TCODE_BROWSER
         await Task.CompletedTask;
         return url;
 #else
         if (machine == "local") return url;
-        var response = await DeviceRequestAsync(new() { ["preview_url"] = url }).ConfigureAwait(false);
+        var response = await DeviceRequestAsync(new() { ["preview_url"] = url, ["preview_slot"] = slot }).ConfigureAwait(false);
         return (string?)response ?? throw new IOException("Missing preview route.");
 #endif
     }

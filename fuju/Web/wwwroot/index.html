@@ -30,11 +30,13 @@
   <script type="module">
     import { authorizeBrowser, protocolVersion } from './auth.mjs';
     import { devicePreferences } from './preferences.mjs';
+    import { renderMarkup } from './markup.mjs';
     import { editOutbox } from './outbox.mjs';
     try {
       const state = await authorizeBrowser();
       globalThis.tcodeBrowser = {
         ...devicePreferences,
+        renderMarkup,
         context() {
           const id = localStorage.getItem('tcode.last_host');
           const host = JSON.parse(localStorage.getItem('tcode.hosts') ?? '[]')

@@ -1,12 +1,12 @@
 mod editor;
 mod hosting;
+mod migration;
 mod outbox;
 mod relay;
 mod speech;
 
 use std::io::{self, BufRead, Read, Write};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use serde_json::json;
 use tcode_client::HostLink;
@@ -37,13 +37,20 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(args: &[String]) -> io::Result<()> {
-    if args.is_empty() {
-        return local();
+    if args.is_empty() || args == ["--gui"] {
+        return local(!args.is_empty());
     }
     if args == ["--cu-smoke"] {
         let mut output = io::stdout().lock();
         output.write_all(computer_use_mcp::smoke().as_bytes())?;
         return output.flush();
+    }
+    if let [flag, kind] = args
+        && flag == "--render-markup"
+    {
+        let args: serde_json::Value = serde_json::from_reader(io::stdin().take(4 * 1024 * 1024))?;
+        let result = tcode_fuju_markup::render(kind, &args).map_err(io::Error::other)?;
+        return serde_json::to_writer(io::stdout().lock(), &result).map_err(io::Error::other);
     }
     if let [flag, theme] = args
         && flag == "--render-mermaid"
@@ -122,7 +129,7 @@ fn run(args: &[String]) -> io::Result<()> {
             .map_err(|e| io::Error::other(e.to_string())),
         [flag] if flag == "--help" || flag == "-h" => {
             eprintln!(
-                "tcode-fuju-host [--connect HOST_ID | --pair [--address IP] | --pair INVITATION [IP] | --list-hosts | --forget HOST_ID | --outbox HOST_ID | --dictate LANGUAGE | --render-mermaid LIGHT_OR_DARK]\nWith --pair [--address IP], supply the invitation on stdin."
+                "tcode-fuju-host [--connect HOST_ID | --pair [--address IP] | --pair INVITATION [IP] | --list-hosts | --forget HOST_ID | --outbox HOST_ID | --dictate LANGUAGE | --render-mermaid LIGHT_OR_DARK | --render-markup FORMAT]\nWith --pair [--address IP], supply the invitation on stdin."
             );
             Ok(())
         }
@@ -172,15 +179,11 @@ fn print_json(value: &impl serde::Serialize) -> io::Result<()> {
     stdout.flush()
 }
 
-fn local() -> io::Result<()> {
+fn local(gui: bool) -> io::Result<()> {
     let login_shell_unread = tcode_services::shell_env::import_login_shell_environment().err();
     let store = SessionStore::open_host(None)?;
-    if store.needs_migration()? {
-        eprintln!(
-            "Migrating the Tcode session store in {}",
-            store.root().display()
-        );
-        store.migrate(|_| {}, &AtomicBool::new(false))?;
+    if !migration::prepare(&store, gui)? {
+        return Ok(());
     }
     let data_dir = store.root().clone();
     let machines = MachineLink::new();

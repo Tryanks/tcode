@@ -16,5 +16,6 @@
           Inputs="@(_TcodeAuthInput)" Outputs="$(_TcodeAuthDir)/auth.mjs">
     <Exec Command="$(_TcodePython) &quot;../../crates/web/build_auth.py&quot; &quot;$(_TcodeAuthDir)&quot;" />
   </Target>
+  <Import Project="Markup.targets" />
   <Import Project="../Notices.targets" />
 </Project>

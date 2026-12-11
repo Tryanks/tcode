@@ -4,6 +4,7 @@ app:
 attention:
   waiting: "%{harness} is waiting for your decision."
 chat:
+  remote_thread_native: "Open this link in the desktop or mobile app to view the thread on its machine."
   sending: "Sending…"
   waiting_connection: "Waiting for connection…"
   retry_delivery: "Retry"
@@ -495,6 +496,7 @@ migration:
   importing: "Copying threads: %{done} of %{total} · %{bytes} of %{total_bytes}"
   publishing: "Finishing…"
   archiving: "Removing the original files…"
+  cancelled: "The upgrade stopped safely. You can retry when you are ready."
   quitting: "Stopping. Nothing is lost; the upgrade continues the next time Tcode starts."
   failed: "The upgrade could not finish: %{reason}"
 settings:
@@ -1510,6 +1512,7 @@ editor:
     pipe_not_connected: "Tcode is not connected to %{machine}. Open it in Tcode and try again."
     pipe_failed: "%{machine} did not open the connection: %{reason}"
     proxy_no_app: "Tcode is not running. Start Tcode and choose Open in Zed there."
+    proxy_update: "Choose Open in Zed in Tcode to update this machine’s SSH configuration."
     proxy_not_ours: "Another user's program holds Tcode's pipe on this computer; Tcode will not connect through it."
 notice:
   switched_branch: "Switched to %{branch}"
@@ -1563,6 +1566,7 @@ image_viewer:
   close: "Close"
   load_failed: "This image could not be loaded."
 preview:
+  remote_isolation_unavailable: "This platform cannot isolate the browser data and network connection for this paired machine."
   external_unavailable: "Open the remote page in Preview first. Its forwarded browser link works only while this preview stays open."
   remote_forwarding: "Remote loopback URLs are forwarded. Other addresses open from this device."
   load_error: "Could not load %{url}: %{message} (%{code})"

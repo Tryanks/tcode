@@ -23,6 +23,12 @@ internal sealed partial class Connection
     internal static string DeviceDataDirectory => DataDirectory;
 
     private ulong attachment;
+    internal void RememberApplied(string session, long after)
+    {
+        if (attachment == 0 || Closed) return;
+        try { Call("cursor", attachment, new JsonObject { ["session"] = session, ["after"] = after }.ToJsonString()); }
+        catch (IOException) when (Closed) { }
+    }
 
     [LibraryImport(Bridge, EntryPoint = "tcode_mobile_call", StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr MobileCall(string operation, string? directory, string? name,
@@ -33,7 +39,7 @@ internal sealed partial class Connection
 
     private static JsonNode? Call(string operation, ulong handle = 0, string? argument = null)
     {
-        #if ANDROID
+#if ANDROID
         if (operation is "pair" or "connect") MobileDiscovery.Install();
 #endif
         var setup = operation is "connect" or "list" or "pair" or "forget";

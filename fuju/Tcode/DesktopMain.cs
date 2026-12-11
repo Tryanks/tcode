@@ -17,6 +17,12 @@ internal static class DesktopMain
     {
         try
         {
+            if (args.FirstOrDefault() == "ssh-proxy")
+            {
+                // Opening the machine from Fuju renews its editor grant and updates old Zed configurations.
+                Console.Error.WriteLine(new Locale().Get("editor.zed.proxy_update"));
+                return 255;
+            }
             if (args.Contains("--cu-smoke"))
             {
                 Console.Write(Connection.ComputerUseSmokeAsync().GetAwaiter().GetResult());

@@ -5,11 +5,18 @@
 # the downloadable archives, staged in dist/<amd64|arm64>/tcode-headless.
 ARG BINARY_SOURCE=source
 
+FROM --platform=$BUILDPLATFORM rust:1-trixie AS markup
+WORKDIR /src
+COPY . .
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo build --locked --release -p tcode-fuju-markup --target wasm32-unknown-unknown
+
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS web
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-RUN dotnet workload install wasm-tools && crates/web/build.sh
+COPY --from=markup /src/target/wasm32-unknown-unknown/release/tcode_fuju_markup.wasm /src/tcode-markup.wasm
+RUN dotnet workload install wasm-tools && TcodeMarkupFile=/src/tcode-markup.wasm crates/web/build.sh
 
 FROM rust:1-trixie AS source
 RUN apt-get update \

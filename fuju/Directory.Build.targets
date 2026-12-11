@@ -1,0 +1,30 @@
+<Project>
+  <PropertyGroup>
+    <_TcodeWinArm64 Condition="'$(RuntimeIdentifier)' == 'win-arm64' or ('$(RuntimeIdentifier)' == '' and '$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64')">true</_TcodeWinArm64>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_TcodeWinArm64)' == 'true'">
+    <!-- This target supplies the same artifacts as Fuju.Native.win-x64 for the native ARM64 compiler. -->
+    <_FujuNativeTargetsImported>true</_FujuNativeTargetsImported>
+    <_TcodeFujuTargetRoot>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'target'))</_TcodeFujuTargetRoot>
+    <_TcodeFujuTargetRoot Condition="'$(CARGO_TARGET_DIR)' != ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', '$(CARGO_TARGET_DIR)'))</_TcodeFujuTargetRoot>
+    <_TcodeFujuVersion>$(FujuVersion)</_TcodeFujuVersion>
+    <_TcodeFujuVersion Condition="'$(_TcodeFujuVersion)' == ''">$([System.IO.Path]::GetFileName('$(PkgFuju_Testing)'))</_TcodeFujuVersion>
+    <_TcodeFujuNativeDir>$([MSBuild]::NormalizePath('$(_TcodeFujuTargetRoot)', 'fuju-native', '$(_TcodeFujuVersion)', 'win-arm64'))</_TcodeFujuNativeDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_TcodeWinArm64)' == 'true'">
+    <DirectPInvoke Include="fuju_native" />
+    <NativeLibrary Include="$(_TcodeFujuNativeDir)/fuju_native.lib" />
+    <Content Include="$(_TcodeFujuNativeDir)/fuju_native.dll" Link="fuju_native.dll"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+  <Target Name="BuildFujuWindowsArm64Runtime" BeforeTargets="PrepareForBuild;LinkNative"
+          Condition="'$(_TcodeWinArm64)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_TcodeFujuSdkManifest>$(NuGetPackageRoot)/fuju.sdk/$(_TcodeFujuVersion)/fuju.sdk.nuspec</_TcodeFujuSdkManifest>
+    </PropertyGroup>
+    <Exec Command="bash &quot;$(MSBuildThisFileDirectory)Tcode/build-windows-arm64.sh&quot; &quot;$(_TcodeFujuSdkManifest)&quot; &quot;$(_TcodeFujuNativeDir)&quot;" />
+    <ReadLinesFromFile File="$(_TcodeFujuNativeDir)/linker-args.txt">
+      <Output TaskParameter="Lines" ItemName="LinkerArg" />
+    </ReadLinesFromFile>
+  </Target>
+</Project>

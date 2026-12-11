@@ -25,8 +25,19 @@
     <PackageReference Include="Xamarin.AndroidX.Camera.View" Version="1.6.2" />
     <PackageReference Include="Xamarin.AndroidX.Fragment" Version="1.9.1" />
     <PackageReference Include="Xamarin.AndroidX.Tracing.Tracing.Ktx" Version="2.0.3" />
-    <PackageReference Include="Xamarin.AndroidX.Lifecycle.LiveData" Version="2.11.0.1" />
-    <PackageReference Include="Xamarin.AndroidX.Lifecycle.LiveData.Core.Ktx" Version="2.11.0.1" />
+    <PackageReference Include="Xamarin.AndroidX.WebKit" Version="1.17.1" />
     <PackageReference Include="Xamarin.Google.MLKit.BarcodeScanning" Version="117.3.0.10" />
   </ItemGroup>
+  <Target Name="IncludeAndroidBindingNotices" BeforeTargets="_ComputeAndroidAssetsPaths"
+          DependsOnTargets="ResolveReferences" Condition="'$(TargetPlatformIdentifier)' == 'android'">
+    <ItemGroup>
+      <_TcodeBinding Include="@(ReferencePath)" Condition="$([System.String]::Copy('%(ReferencePath.NuGetPackageId)').StartsWith('Xamarin.'))">
+        <PackageDir>$(NuGetPackageRoot)/$([System.String]::Copy('%(ReferencePath.NuGetPackageId)').ToLowerInvariant())/%(ReferencePath.NuGetPackageVersion)</PackageDir>
+      </_TcodeBinding>
+      <AndroidAsset Include="%(_TcodeBinding.PackageDir)/LICENSE.md" LogicalName="licenses/Android/%(_TcodeBinding.NuGetPackageId)/LICENSE.md"
+                    Condition="Exists('%(_TcodeBinding.PackageDir)/LICENSE.md')" />
+      <AndroidAsset Include="%(_TcodeBinding.PackageDir)/THIRD-PARTY-NOTICES.txt" LogicalName="licenses/Android/%(_TcodeBinding.NuGetPackageId)/THIRD-PARTY-NOTICES.txt"
+                    Condition="Exists('%(_TcodeBinding.PackageDir)/THIRD-PARTY-NOTICES.txt')" />
+    </ItemGroup>
+  </Target>
 </Project>

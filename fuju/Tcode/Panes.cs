@@ -13,6 +13,7 @@ public sealed partial class Workspace
     {
         public Workspace? View { get; set; }
         public string Screen { get; set; } = "chat";
+        public string? PendingEntry { get; set; }
         public Node? Surface { get; set; }
         public Node? FocusTarget { get; set; }
         public List<string> History { get; } = [];
@@ -141,7 +142,7 @@ public sealed partial class Workspace
         PaneList.FirstOrDefault(p => p.Thread.SessionId == id)?.Thread.HistoryEnd;
 
     private bool ObservesTerminal(JsonNode envelope) => envelope["topic"]?["content"] is JsonObject content &&
-        paneTopics.Contains(TopicKey("terminal", content));
+        (paneOwner ?? this).subscriptions.Contains(this, "terminal", content);
 
     private void DeliverPaneEvents(JsonNode envelope, bool threadEvent)
     {
@@ -175,12 +176,16 @@ public sealed partial class Workspace
         slot.View = this;
         SessionId = slot.Thread.SessionId;
         Page = slot.Screen;
+        if (slot.PendingEntry is { } entry && SessionId.Length > 0)
+        {
+            messageHit = (SessionId, entry);
+            slot.PendingEntry = null;
+        }
         if (SessionId.Length > 0)
             foreach (var topic in ThreadTopics) Subscribe(topic, SessionFields(SessionId));
         Unmounted.Register(() =>
         {
-            foreach (string key in paneTopics.ToArray())
-                if (paneOwner!.watchedTopics.TryGetValue(key, out var entry)) Unsubscribe(entry.Type, entry.Content);
+            foreach (var entry in paneOwner!.subscriptions.Watched(this)) Unsubscribe(entry.Type, entry.Content);
             if (ReferenceEquals(slot.View, this)) slot.View = null;
         });
         return PaneBody(slot);
@@ -193,6 +198,7 @@ public sealed partial class Workspace
             SubtleButton(L("mobile.thread"), () => ShowPanePage("chat")),
             SubtleButton(L("terminal.title") + " / " + L("diff.title"), () => ShowPanePage("tools")),
             SubtleButton(L("settings.title"), () => Page = "settings")
+                .Visible(() => window.Size.Width < 900 || SidebarCollapsed || groupSidebar?.Invoke() == true)
         ).Gap(5).Padding(8),
         Show(() => Page == "settings", SettingsView, () =>
             Show(() => Page == "palette", PaletteView, () =>

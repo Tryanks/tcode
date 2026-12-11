@@ -89,6 +89,16 @@ public sealed class ConversationLogTests
     }
 
     [TestMethod]
+    public void InlineMathKeepsCopyableSourceAndCodeEscapesStayLiteral()
+    {
+        const string input = """Inline $x^2$ and \(y+1\), then `$source$`.""";
+        using var ui = Fuju.Testing.UITest.Mount(() => Workspace.MessageMarkdown(input));
+        var formulas = ui.FindAll<Fuju.TextNode>().SelectMany(node => node.Spans.ToArray())
+            .OfType<Fuju.InlineObjectSpan>().Select(span => span.AlternativeText).ToArray();
+        CollectionAssert.AreEqual(new[] { "x^2", "y+1" }, formulas);
+    }
+
+    [TestMethod]
     public void ComposerPathsUseTheSameMarkdownReferencesAsTheHost()
     {
         Assert.AreEqual(@"[a\[b\].rs](src/has%20space/a%5Bb%5D.rs)", Workspace.FileMention("src/has space/a[b].rs"));

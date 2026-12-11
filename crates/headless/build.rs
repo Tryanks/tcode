@@ -11,6 +11,7 @@ fn main() {
     assert!(
         site.join("index.html").is_file()
             && site.join("auth.mjs").is_file()
+            && site.join("tcode-markup.wasm").is_file()
             && site.join("_framework").is_dir(),
         "missing browser bundle: run crates/web/build.sh before building tcode-headless --features web"
     );

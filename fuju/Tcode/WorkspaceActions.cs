@@ -32,8 +32,10 @@ public sealed partial class Workspace
 
     private async Task ExportThread(string id, string format)
     {
+        var owner = paneOwner ?? this;
+        var access = owner.threadAccessRevision;
         var result = await Query("render_thread_export", new() { ["session_id"] = id, ["format"] = format });
-        if ((string?)result?["type"] != "thread_export" || result["content"] is not JsonObject artifact) return;
+        if (access != owner.threadAccessRevision || (string?)result?["type"] != "thread_export" || result["content"] is not JsonObject artifact) return;
         var bytes = Convert.FromBase64String(artifact["bytes"]!.ToString());
         var name = (string?)artifact["suggested_name"] ?? id;
         var choice = await Dialog.Show(new ContentDialog
@@ -42,6 +44,7 @@ public sealed partial class Workspace
             PrimaryButtonText = L("export.save"), SecondaryButtonText = L("export.copy"),
             CloseButtonText = L("settings.cancel")
         });
+        if (access != owner.threadAccessRevision) return;
         if (choice == ContentDialogResult.Primary)
             await FilePicker.Save(new() { SuggestedName = name }, (stream, token) => stream.WriteAsync(bytes, token).AsTask());
         else if (choice == ContentDialogResult.Secondary && window.Clipboard != null)
@@ -53,17 +56,20 @@ public sealed partial class Workspace
         var search = new Signal<string>("");
         IEnumerable<(string Name, Action Go)> Matches()
         {
+            _ = IndexRevision;
+            var pane = ActivePane;
+            var active = pane.View ?? this;
             var actions = new List<(string Name, Action Go)>
             {
                 (L("palette.open_settings"), () => Page = "settings"),
                 (L("hosts.title"), showMachines),
-                (L("palette.toggle_terminal"), () => Page = "tools"),
+                (L("palette.toggle_terminal"), () => ShowPanePage("tools")),
             };
             if (!ViewOnly) actions.Add((L("chat.new_thread"), () => _ = NewThread()));
-            if (CanOpenEditor) actions.Add((L("chat.open_zed"), () => _ = OpenEditor()));
-            if (SessionId.Length > 0)
+            if (active.CanOpenEditor) actions.Add((L("chat.open_zed"), () => _ = active.OpenEditor()));
+            if (pane.Thread.SessionId.Length > 0)
             {
-                string id = SessionId;
+                string id = pane.Thread.SessionId;
                 actions.Add((L("palette.export_jsonl"), () => _ = ExportThread(id, "jsonl")));
                 actions.Add((L("palette.export_markdown"), () => _ = ExportThread(id, "markdown")));
             }

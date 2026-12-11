@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Fuju.Theming;
 using Markdig;
 using Markdig.Extensions.Tables;
+using Markdig.Extensions.Mathematics;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 using static Fuju.UI;
@@ -13,8 +14,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private static readonly MarkdownPipeline MarkdownParser = new MarkdownPipelineBuilder()
-        .UsePipeTables().UseEmphasisExtras().UseAutoLinks().Build();
+    private static readonly MarkdownPipeline MarkdownParser = ConversationParser();
 
     private Node LinkedMarkdown(string source) => MessageMarkdown(source, this);
 
@@ -30,10 +30,16 @@ public sealed partial class Workspace
         {
             case HeadingBlock heading:
                 return InlineText(heading.Inline, open).FontSize(heading.Level switch { 1 => 22, 2 => 20, _ => 16 }).FontWeight(600);
+            case MathBlock formula:
+                return new Formula(formula.Lines.ToString(), true, open?.locale ?? new Locale());
+            case FencedCodeBlock math when math.Info?.ToLowerInvariant() is "latex" or "tex" or "math":
+                return new Formula(math.Lines.ToString(), true, open?.locale ?? new Locale());
 #if !TCODE_BROWSER
             case FencedCodeBlock fence when string.Equals(fence.Info, "mermaid", StringComparison.OrdinalIgnoreCase):
                 return new MermaidFence(fence.Lines.ToString(), open?.locale ?? new Locale());
 #endif
+            case FencedCodeBlock fenced when fenced.Info is { Length: > 0 } language:
+                return new HighlightedCode(fenced.Lines.ToString(), language).Padding(8);
             case CodeBlock code:
                 return Text(code.Lines.ToString()).Font(CodeFont).Wrap().Selectable().Padding(8);
             case ParagraphBlock paragraph:
@@ -77,6 +83,16 @@ public sealed partial class Workspace
     {
         foreach (var inline in children)
         {
+            if (inline is MathInline math)
+            {
+                spans.Add(InlineFormula(math.Content.ToString(), math.DelimiterCount > 1, open));
+                continue;
+            }
+            if (inline is MathNotation latex)
+            {
+                spans.Add(InlineFormula(latex.Source, latex.Display, open));
+                continue;
+            }
             if (inline is EmphasisInline emphasis)
             {
                 AddInlines(emphasis, spans, bold || emphasis.DelimiterChar != '~' && emphasis.DelimiterCount >= 2,
@@ -123,14 +139,21 @@ public sealed partial class Workspace
         {
             var target = address["tcode-thread://".Length..].Split('#', 2);
             var parts = target[0].Split('@', 2);
-            if (parts.Length > 1 && parts[1] != HostId) { (paneOwner ?? this).OpenMachineChooser(); return; }
-            if (!Common.Sessions.ContainsKey(parts[0])) return;
-            SelectSession(parts[0]);
-            if (target.Length > 1 && long.TryParse(target[1], out var at) && at >= 0)
+            long? position = target.Length > 1 && long.TryParse(target[1], out var record) && record >= 0 ? record : null;
+            if (parts.Length > 1 && parts[1] != HostId && parts[1] != (string?)Hosting?["host_id"])
             {
-                messageHit = (parts[0], "#" + at);
-                window.Post(RevealMessageHit);
+                if (OperatingSystem.IsBrowser())
+                {
+                    Error = L("chat.remote_thread_native");
+                    return;
+                }
+                var owner = paneOwner ?? this;
+                if (owner.ActivateRemoteThread is { } activate) activate(parts[1], parts[0], position);
+                else owner.OpenMachineChooser();
+                return;
             }
+            if (!Common.Sessions.ContainsKey(parts[0])) return;
+            OpenAtEntry(parts[0], position is { } at ? "#" + at : null);
             return;
         }
         var cwd = Field(SessionMeta, "cwd");
@@ -146,20 +169,28 @@ public sealed partial class Workspace
         bool absolute = path.StartsWith('/') || path.StartsWith('\\') || path.Length > 2 && path[1] == ':';
         if (!absolute) path = cwd.TrimEnd('/', '\\') + "/" + path;
         string host = HostId, session = SessionId;
-        Node preview = AttachmentPreview(path);
+        string? body = null;
         if (!IsImagePath(path))
         {
-            var response = await Query("read_file_preview", new() { ["path"] = path });
-            if (host != HostId || session != SessionId) return;
+            var response = await Query("read_file_preview", new() { ["path"] = path }).ConfigureAwait(false);
             if (Field(response, "type") == "file_bytes")
             {
                 var bytes = Convert.FromBase64String(Field(response, "content"));
-                try { preview = Column(Text(new UTF8Encoding(false, true).GetString(bytes)).Font(CodeFont).Wrap().Selectable(), preview).Gap(6); }
+                try { body = new UTF8Encoding(false, true).GetString(bytes); }
                 catch (DecoderFallbackException) { }
             }
         }
-        await Dialog.Show(this, new ContentDialog { Title = Path.GetFileName(path.Replace('\\', '/')),
-            Content = () => ScrollView(preview).MaxHeight(400), CloseButtonText = L("hosts.close") });
+        window.Post(() =>
+        {
+            if (Unmounted.IsCancellationRequested || host != HostId || session != SessionId) return;
+            _ = Dialog.Show(this, new ContentDialog { Title = Path.GetFileName(path.Replace('\\', '/')),
+                Content = () =>
+                {
+                    Node preview = AttachmentPreview(path);
+                    if (body != null) preview = Column(Text(body).Font(CodeFont).Wrap().Selectable(), preview).Gap(6);
+                    return ScrollView(preview).MaxHeight(400);
+                }, CloseButtonText = L("hosts.close") });
+        });
     }
 
     private static Uri? WebLink(Uri? uri) => uri?.Scheme is "https" or "http" or "mailto" ? uri : null;

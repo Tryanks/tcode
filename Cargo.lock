@@ -11639,12 +11639,22 @@ dependencies = [
  "tcode-client",
  "tcode-core",
  "tcode-editor",
+ "tcode-fuju-markup",
  "tcode-protocol",
  "tcode-runtime",
  "tcode-services",
  "tcode-traverse",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "tcode-fuju-markup"
+version = "0.1.0"
+dependencies = [
+ "latex-rust",
+ "serde_json",
+ "syntect",
 ]
 
 [[package]]
@@ -11656,6 +11666,7 @@ dependencies = [
  "futures-lite",
  "serde_json",
  "tcode-client",
+ "tcode-fuju-markup",
  "tcode-protocol",
  "tcode-traverse",
 ]

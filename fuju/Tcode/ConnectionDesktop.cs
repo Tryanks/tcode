@@ -49,16 +49,57 @@ internal sealed partial class Connection
         return Process.Start(info) ?? throw new IOException($"Could not start {name}.");
     }
 
-    private Task OpenAsync(string? hostId, CancellationToken cancel)
+    internal Action<JsonNode>? StartupChanged { get; set; }
+
+    private async Task OpenAsync(string? hostId, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        process = hostId == null ? Launch() : Launch("--connect", hostId);
+        process = hostId == null ? Launch("--gui") : Launch("--connect", hostId);
         process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is { Length: > 0 } line) lastDiagnostic = line;
         };
         process.BeginErrorReadLine();
-        return Task.CompletedTask;
+        if (hostId != null) return;
+        var input = process.StandardInput;
+        using var stop = cancel.Register(() =>
+        {
+            try { input.Close(); }
+            catch (Exception error) when (error is IOException or InvalidOperationException) { }
+        });
+        try
+        {
+            while (await process.StandardOutput.ReadLineAsync(cancel).ConfigureAwait(false) is { } line)
+            {
+                var message = JsonNode.Parse(line);
+                if ((string?)message?["type"] != "startup" || message?["content"] is not JsonObject state)
+                    throw new IOException("Invalid Tcode startup response.");
+                if ((string?)state["state"] == "ready")
+                {
+                    if ((bool?)state["continue"] == true)
+                    {
+                        await process.StandardInput.WriteLineAsync("continue".AsMemory(), cancel).ConfigureAwait(false);
+                        await process.StandardInput.FlushAsync(cancel).ConfigureAwait(false);
+                    }
+                    StartupChanged?.Invoke(state);
+                    return;
+                }
+                StartupChanged?.Invoke(state);
+                if ((string?)state["state"] == "failed") throw new IOException((string?)state["reason"]);
+                if ((string?)state["state"] == "cancelled") throw new OperationCanceledException(cancel);
+            }
+            await process.WaitForExitAsync(cancel).ConfigureAwait(false);
+            throw new IOException(lastDiagnostic ?? "The Tcode host closed during startup.");
+        }
+        catch
+        {
+            // EOF requests a clean migration stop. Drain final progress and let the store
+            // release its lock before a retry can open the same data directory.
+            process.StandardInput.Close();
+            await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task<string?> ReadAsync(CancellationToken cancel)
@@ -124,6 +165,9 @@ internal sealed partial class Connection
         if (child.ExitCode != 0) throw new IOException((await errors).Trim());
         return await output;
     }
+
+    private static async Task<JsonNode?> StoreWhileOffline(string host, JsonObject request)
+        => JsonNode.Parse(await OneShotAsync(request.ToJsonString(), "--outbox", host).ConfigureAwait(false));
 
     internal static async Task<string> PairAsync(string invitation, string? address = null)
         => (string?)(JsonNode.Parse(await OneShotAsync(invitation, address == null ? ["--pair"] : ["--pair", "--address", address]))?["host_id"])

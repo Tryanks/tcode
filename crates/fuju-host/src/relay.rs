@@ -14,7 +14,7 @@ use tcode_client::original::{OpenedOriginal, OriginalOpener};
 use tcode_client::outgoing::Outgoing;
 use tcode_protocol::{ClientPayload, MAX_LINE_BYTES, OriginalTarget};
 use tcode_traverse::Connection;
-use tcode_traverse::preview::AttachedPreview;
+use tcode_traverse::preview::{AttachedPreview, DevicePreviewRequest};
 
 use crate::editor::{Action as EditorAction, Editor};
 use crate::hosting::{Hosting, Update};
@@ -68,7 +68,8 @@ struct Request {
     payload: Option<ClientPayload>,
     editor: Option<EditorAction>,
     permission: Option<PermissionAction>,
-    preview_url: Option<String>,
+    #[serde(flatten)]
+    preview: DevicePreviewRequest,
     original: Option<OriginalTarget>,
     #[serde(default)]
     cancel_original: bool,
@@ -251,12 +252,8 @@ fn run(
                         )?;
                         continue;
                     }
-                    if let Some(url) = message.preview_url {
-                        let result = preview
-                            .as_mut()
-                            .ok_or_else(|| "Remote preview transport unavailable".to_owned())
-                            .and_then(|routes| routes.navigate(&url))
-                            .map_err(|e| tcode_protocol::ProtocolError::new("preview", e));
+                    if message.preview.present() {
+                        let result = message.preview.respond(preview.as_mut());
                         write_value(
                             &mut stdout,
                             &json!({"type":"ack","content":{"id":id,"result":result}}),
@@ -324,7 +321,7 @@ fn run(
                     if let Some(states) = &state {
                         write_value(
                             &mut stdout,
-                            &json!({"type":"connection_path","content":{"path":null}}),
+                            &json!({"type":"connection_path","content":{"path":null,"online":false}}),
                         )?;
                         while let Ok(status) = states.try_recv() {
                             if let ConnectionState::Offline { reason } = status {
@@ -339,9 +336,10 @@ fn run(
                 }
                 Input::State(status) => {
                     let path = status.as_ref().and_then(ConnectionState::transfer_path);
+                    let online = status.as_ref().is_some_and(ConnectionState::is_connected);
                     write_value(
                         &mut stdout,
-                        &json!({"type":"connection_path","content":{"path":path}}),
+                        &json!({"type":"connection_path","content":{"path":path,"online":online}}),
                     )?;
                     match status {
                         Some(

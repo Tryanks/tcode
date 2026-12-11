@@ -125,7 +125,8 @@ internal static partial class DevicePreferences
                     if (node[key] == null) node[key] = new JsonObject();
                     node = node[key] as JsonObject ?? throw new InvalidDataException($"Invalid stored preference {key}.");
                 }
-                node[path[^1]] = value?.DeepClone();
+                if (value == null) node.Remove(path[^1]);
+                else node[path[^1]] = value.DeepClone();
                 var staging = FilePath + ".fuju-tmp";
                 var options = new FileStreamOptions { Access = FileAccess.Write, Mode = FileMode.Create, Share = FileShare.None };
                 if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;

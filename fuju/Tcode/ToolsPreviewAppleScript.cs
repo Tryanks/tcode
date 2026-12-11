@@ -74,6 +74,18 @@ public sealed partial class Workspace
         private static nint NativeString(string s) =>
             MsgUtf8(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), s);
 
+        [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+        private static extern nint CreateUserScript(nint script, nint selector, nint source, nint atStart, byte mainFrame, nint world);
+
+        private static void AddDocumentAgent(nint configuration, string source)
+        {
+            var world = Send(objc_getClass("WKContentWorld"), "worldWithName:", NativeString("tcode"));
+            var agent = CreateUserScript(Send(objc_getClass("WKUserScript"), "alloc"),
+                sel_registerName("initWithSource:injectionTime:forMainFrameOnly:inContentWorld:"), NativeString(source), 0, 1, world);
+            Send(Send(configuration, "userContentController"), "addUserScript:", agent);
+            Send(agent, "release");
+        }
+
         public Task<JsonNode?> Script(string body, bool isolated)
         {
             nint worlds = objc_getClass("WKContentWorld");

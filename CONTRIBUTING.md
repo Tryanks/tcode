@@ -195,7 +195,7 @@ The GPUI controls remain available in the comparison target.
 - **Windows** needs the MSVC C++ build tools. Windows ARM64 also uses Git Bash and the ARM64 MSVC toolchain to build Fuju's native library at the revision in its published SDK.
 - **Linux** needs clang, lld, cmake, pkg-config, OpenSSL, zstd, zlib, Fontconfig, an X11 or Wayland client environment and a working Vulkan or OpenGL ES driver. The native preview uses GTK 3 and WebKitGTK 4.1.
 - **Android** needs the .NET Android workload, Android SDK/NDK, and the Rust target for the selected device ABI.
-- **Browser** needs the .NET `wasm-tools` workload. Run `crates/web/build.sh` before `cargo run --locked -p tcode-headless --features web -- serve` to serve the browser GUI with Tcode's normal authentication.
+- **Browser** needs the .NET `wasm-tools` workload and the Rust `wasm32-unknown-unknown` target for the local Markdown renderer. Run `crates/web/build.sh` before `cargo run --locked -p tcode-headless --features web -- serve` to serve the browser GUI with Tcode's normal authentication.
 
 Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 `cursor-agent`, `grok`, `agy`) and can be overridden in **Settings → Harnesses**.
@@ -237,9 +237,9 @@ unit checks alone do not establish visual correctness. Launch one instance and
 look at the surface you changed. Check another state only where the change can
 look different there: a colour or theme-token change in the other theme
 (toggle it in the running app), a layout, wrapping or overflow change at a
-narrow width (resize the window). `cargo run -p tcode-ui --example phone` opens
-the shared shell at phone geometry without a device, for a change to what only
-the phone shell shows. Reuse the running instance instead of relaunching, and
+narrow width (resize the window). The Fuju desktop window switches to the
+compact layout below 900 logical pixels. Use the mobile build to check
+platform-specific controls and input. Reuse the running instance instead of relaunching, and
 stop once the changed surface has been seen in the states it affects.
 
 ### Verifying real behaviour

@@ -252,7 +252,7 @@ public sealed partial class Workspace
     {
         var items = Entries(ArchivePage?["sessions"])
             .OrderByDescending(s => (long?)s["archived_at"]).ThenBy(s => (string?)s["id"], StringComparer.Ordinal).ToArray();
-        var nodes = new List<Node> { Button(L("control.activity_refresh"), async ct => await LoadArchive()) };
+        var nodes = new List<Node> { Button(L("control.settings.activity_refresh"), async ct => await LoadArchive()) };
         if (items.Length == 0) nodes.Add(Text(L(ArchivePage == null ? "settings.archived_loading" : "settings.archived_empty")));
         else
         {

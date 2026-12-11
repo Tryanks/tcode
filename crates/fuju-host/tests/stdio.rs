@@ -63,3 +63,77 @@ fn closing_the_fuju_client_flushes_projects_for_the_next_window() {
     assert_eq!(remote["content"]["event"]["content"]["enabled"], false);
     assert!(remote["content"]["event"]["content"]["invite"].is_null());
 }
+
+#[test]
+fn the_gui_can_retry_a_failed_legacy_upgrade_and_read_the_imported_thread() {
+    use std::io::{BufRead, BufReader};
+
+    let profile = tempfile::tempdir().unwrap();
+    let start = || {
+        tcode_services::process::command(env!("CARGO_BIN_EXE_tcode-fuju-host"))
+            .arg("--gui")
+            .env("TCODE_DATA_DIR", profile.path())
+            .env("TERM", "dumb")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let index = profile.path().join("sessions.json");
+    let log = profile.path().join("saved.jsonl");
+    let record = r#"{"ts":1,"event":{"type":"turn_started","turn_id":"existing"}}"#;
+    std::fs::write(&log, format!("{record}\n")).unwrap();
+    std::fs::write(&index, "invalid legacy index").unwrap();
+
+    let mut child = start();
+    let states: Vec<Value> = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    assert!(!child.wait().unwrap().success());
+    assert_eq!(states.first().unwrap()["content"]["state"], "migrating");
+    assert_eq!(states.last().unwrap()["content"]["state"], "failed");
+    assert!(log.exists() && !profile.path().join("tcode.db").exists());
+
+    std::fs::write(
+        &index,
+        json!({"projects":[],"sessions":[{"id":"saved","title":"Saved thread",
+        "provider":"codex","cwd":"/work/fixture","created_at":1,"updated_at":2}]})
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = start();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut phases = vec![];
+    loop {
+        let frame: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+        if frame["content"]["state"] == "ready" {
+            assert_eq!(frame["content"]["continue"], true);
+            break;
+        }
+        if let Some(phase) = frame["content"]["phase"].as_str() {
+            phases.push(phase.to_owned());
+        }
+    }
+    assert!(phases.iter().any(|phase| phase == "importing"));
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input, "continue").unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"id":7,"payload":{"type":"query","content":{"type":"session_history_page",
+        "content":{"session_id":"saved","before":1,"limit":1}}}})
+    )
+    .unwrap();
+    drop(input);
+    let response: Value = output
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+        .find(|frame| frame["content"]["id"] == 7)
+        .unwrap();
+    assert_eq!(
+        response["content"]["result"]["Ok"]["content"]["records"][0]["event"]["turn_id"],
+        "existing"
+    );
+    assert!(child.wait().unwrap().success());
+}

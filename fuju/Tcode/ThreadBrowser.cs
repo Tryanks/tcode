@@ -144,6 +144,47 @@ public sealed partial class Workspace
         return Column(Row(actions.ToArray()).Gap(5), Text(status).Wrap().Visible(() => status.Length != 0)).Gap(4);
     }
 
+    internal Action<string, string, long?>? ActivateRemoteThread { get; set; }
+
+    private IEnumerable<Node> RemoteChildRows(JsonNode parent)
+    {
+        foreach (var child in Entries(parent["remote_children"]))
+        {
+            string machine = child["machine"]!.ToString(), id = child["thread_id"]!.ToString();
+            string? state = (string?)child["state"], pending = (string?)child["pending"];
+            string name = GroupMachineTitle(machine);
+            var labels = new List<string> { name, L(state switch
+            {
+                "reported" => "agents.report_reported", "failed" => "agents.report_failed",
+                "cancelled" => "agents.state_cancelled", "settled" => "sidebar.settled",
+                "machine_left" => "machines.dispatch.machine_left", _ => "agents.state_working"
+            }) };
+            if (pending != null) labels.Add(L("machines.dispatch.pending_" + pending).Replace("%{machine}", name));
+            var buttons = new List<Node>();
+            if (ActivateRemoteThread != null && Entries(Hosting?["group"]?["machines"]).Any(m => (string?)m["id"] == machine))
+                buttons.Add(Button(L("agents.open_child"), () => ActivateRemoteThread?.Invoke(machine, id, null)));
+            void AddAction(string op, string key)
+            {
+                if (ViewOnly || (string?)Scope?["type"] != "full" || pending == "cancel" || pending == op) return;
+                buttons.Add(SubtleButton(L(key), async ct =>
+                {
+                    if (op == "cancel" && !await Form(L("agents.cancel_title"), Text(L("agents.cancel_description")).Wrap(), "agents.cancel")) return;
+                    if (!ViewOnly && (string?)Scope?["type"] == "full")
+                    {
+                        await SendCommand("control_remote_child", new() { ["session_id"] = parent["id"]!.DeepClone(),
+                            ["machine"] = machine, ["thread_id"] = id, ["op"] = op });
+                        await LoadFamilyRows();
+                    }
+                }));
+            }
+            if (state == "running") AddAction("interrupt", "agents.stop");
+            if (state is "reported" or "failed") AddAction("settle", "agents.settle");
+            if (state is "running" or "reported" or "failed") AddAction("cancel", "agents.cancel");
+            yield return Column(Text((string?)child["title"] ?? id).Wrap(), Text(string.Join(" · ", labels)).Wrap(),
+                Wrap(buttons.ToArray()).Gap(5)).Padding(5);
+        }
+    }
+
     private Node ThreadBrowserView()
     {
         bool family = Page == "family";
@@ -153,7 +194,7 @@ public sealed partial class Workspace
                 Button(L("settings.back"), OpenConversation)),
         };
         if (family)
-            nodes.Add(Row(Button(L("control.activity_refresh"), async ct => await LoadFamilyRows()),
+            nodes.Add(Row(Button(L("control.settings.activity_refresh"), async ct => await LoadFamilyRows()),
                 Button(L("agents.settle_all"), async ct => { if (familyId is { } id) await SettleFamily(id); })
                     .Visible(() => !ViewOnly)).Gap(8));
         else nodes.Add(Row(TextField(() => SettledSearch, v => SettledSearch = v).Header(L("sidebar.search")).Grow(),
@@ -164,7 +205,13 @@ public sealed partial class Workspace
             _ = IndexRevision;
             IEnumerable<JsonNode> rows = threadBrowserRows;
             if (family) rows = rows.Skip(FamilyPage * ThreadsPerPage).Take(ThreadsPerPage);
-            return Column(rows.Select(m => ThreadBrowserRow(m, family)).ToArray()).Gap(7);
+            var contents = new List<Node>();
+            foreach (var meta in rows)
+            {
+                contents.Add(ThreadBrowserRow(meta, family));
+                if (family) contents.AddRange(RemoteChildRows(Common.Sessions.GetValueOrDefault(meta["id"]!.ToString()) ?? meta));
+            }
+            return Column(contents.ToArray()).Gap(7);
         })).Grow());
         nodes.Add(Dynamic(() =>
         {

@@ -24,6 +24,9 @@ internal sealed partial class Connection
     [JSImport("globalThis.tcodeBrowser.outbox")]
     private static partial Task<string> BrowserOutbox(string request);
 
+    private static async Task<JsonNode?> StoreWhileOffline(string host, JsonObject request)
+        => JsonNode.Parse(await BrowserOutbox(request.ToJsonString()));
+
     private async Task<JsonNode?> OutboxAsync(JsonObject request, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();

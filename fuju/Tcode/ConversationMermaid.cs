@@ -64,20 +64,7 @@ internal sealed partial class Connection
         var args = new JsonObject { ["source"] = source, ["dark"] = dark };
         return await Task.Run(() => Call("diagram", argument: args.ToJsonString()), cancel).ConfigureAwait(false);
 #else
-        using var process = Launch("--render-mermaid", dark ? "dark" : "light");
-        using var cleanup = cancel.Register(() =>
-        {
-            try { if (!process.HasExited) process.Kill(); }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
-        });
-        var output = process.StandardOutput.ReadToEndAsync(cancel);
-        var diagnostic = process.StandardError.ReadToEndAsync(cancel);
-        await process.StandardInput.WriteAsync(source.AsMemory(), cancel).ConfigureAwait(false);
-        process.StandardInput.Close();
-        await Task.WhenAll(output, diagnostic, process.WaitForExitAsync(cancel)).ConfigureAwait(false);
-        if (process.ExitCode != 0) throw new IOException((await diagnostic).Trim());
-        return JsonNode.Parse(await output);
+        return await RunMarkupHelper(source, ["--render-mermaid", dark ? "dark" : "light"], cancel).ConfigureAwait(false);
 #endif
     }
 }

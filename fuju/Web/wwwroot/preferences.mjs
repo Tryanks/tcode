@@ -9,7 +9,8 @@ function apply(root, path, value) {
     node = node[key];
     if (typeof node !== 'object' || Array.isArray(node)) throw Error('Invalid stored preferences.');
   }
-  Object.defineProperty(node, path.at(-1), {value, configurable: true, enumerable: true, writable: true});
+  if (value == null) delete node[path.at(-1)];
+  else Object.defineProperty(node, path.at(-1), {value, configurable: true, enumerable: true, writable: true});
 }
 
 function read() {

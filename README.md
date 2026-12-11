@@ -16,7 +16,7 @@ on your desktop, your phone, or in a browser.
 [![CI](https://github.com/Tryanks/tcode/actions/workflows/ci.yml/badge.svg)](https://github.com/Tryanks/tcode/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-<img src="docs/images/chat-light.png" width="840" alt="Tcode chat view">
+<img src="docs/images/chat-light.png" width="840" alt="Tcode’s Fuju desktop client showing a notebook search conversation in light mode">
 
 </div>
 
@@ -69,8 +69,8 @@ send it as context), an embedded preview browser the agent can drive over MCP,
 and a live plan/task panel.
 
 <div align="center">
-<img src="docs/images/diff.png" width="49%" alt="Diff panel">
-<img src="docs/images/queue.png" width="49%" alt="Queued messages above the composer">
+<img src="docs/images/diff.png" width="49%" alt="Working-tree changes for search.ts in Tcode’s Fuju desktop client">
+<img src="docs/images/queue.png" width="49%" alt="A queued follow-up about search tests above the Fuju message composer">
 </div>
 
 ## Supported agents
@@ -92,7 +92,7 @@ Install one from **Settings → Harnesses**, or point Tcode at any command that
 speaks ACP.
 
 <div align="center">
-<img src="docs/images/acp-marketplace.png" width="720" alt="ACP agent marketplace in Settings → Harnesses">
+<img src="docs/images/acp-marketplace.png" width="720" alt="The ACP registry in Fuju’s Harnesses settings, with agent descriptions, versions and install buttons">
 </div>
 
 > ACP entries that duplicate a native integration are deliberately hidden from
@@ -198,8 +198,12 @@ sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
 
 For an unsigned macOS build, remove quarantine after installing the app with
 `xattr -dr com.apple.quarantine /Applications/Tcode.app`. The embedded preview
-browser is available on macOS, Windows, Android, iOS and Linux. On Linux the X11 window embeds WebKitGTK. On Wayland the preview can open in a separate window. The browser client
-opens dev servers in a new tab instead.
+browser is available on macOS, Windows, Android, iOS and Linux with X11.
+Keep the Preview tab open while using its MCP tools. On native Wayland the
+preview URL opens in the system browser. Paired-machine previews require a
+browser engine with per-view storage isolation and proxy support. On Apple
+devices this requires macOS 14 or iOS 17 or later. The browser client opens
+reachable dev servers in a new tab.
 
 Each release uses the native application icon format for its platform: `.icns`
 inside the macOS app bundle, an `.ico` resource embedded directly in the Windows
@@ -229,7 +233,7 @@ lives in `~/.tcode` on every platform. A data directory an earlier version kept
 in your platform's app-data directory moves there on the first start.
 
 <div align="center">
-<img src="docs/images/chat-dark.png" width="840" alt="Tcode in dark mode">
+<img src="docs/images/chat-dark.png" width="840" alt="The same notebook search conversation in Fuju’s dark theme">
 </div>
 
 ## Building from source
@@ -242,7 +246,7 @@ toolchain. From the repository root, run:
 cargo run
 ```
 
-The desktop project can also be run directly with `dotnet run --project fuju/Tcode/Tcode.csproj`.
+To run the desktop project directly, use `dotnet run --project Tcode/Tcode.csproj` from the `fuju` directory.
 Set `TCODE_DATA_DIR` to a temporary directory to try a separate profile. Platform prerequisites,
 the mobile and browser builds, and test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 

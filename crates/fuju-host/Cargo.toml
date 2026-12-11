@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+tcode-fuju-markup = { path = "../fuju-markup" }
 async-channel = "2"
 base64 = "0.23"
 computer-use-mcp = { path = "../computer-use-mcp" }

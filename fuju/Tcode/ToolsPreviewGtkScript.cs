@@ -59,6 +59,23 @@ public sealed partial class Workspace
             return new InvalidOperationException(message);
         }
 
+        [DllImport(WebKit)] private static extern nint webkit_web_view_get_user_content_manager(nint view);
+        [DllImport(WebKit)] private static extern nint webkit_user_script_new_for_world(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int frames, int time,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string world, nint allow, nint block);
+        [DllImport(WebKit)] private static extern void webkit_user_content_manager_add_script(nint manager, nint script);
+        [DllImport(WebKit)] private static extern void webkit_user_script_unref(nint script);
+
+        private static void AddDocumentAgent(nint view, string source)
+        {
+            // Retain the named world through the user content manager. Ref identities and
+            // trusted-input listeners then survive separate asynchronous tool invocations.
+            var agent = webkit_user_script_new_for_world(source, 1 /* top frame */, 0 /* start */, "tcode", 0, 0);
+            if (agent == 0) throw new InvalidOperationException("WebKit could not register the preview agent");
+            try { webkit_user_content_manager_add_script(webkit_web_view_get_user_content_manager(view), agent); }
+            finally { webkit_user_script_unref(agent); }
+        }
+
         public Task<JsonNode?> Script(string body, bool isolated) =>
             AwaitNative(state => webkit_web_view_call_async_javascript_function(webview, body, -1, 0, isolated ? "tcode" : null, 0, 0, Completed, state),
                 static (view, result) =>

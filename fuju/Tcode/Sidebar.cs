@@ -23,8 +23,12 @@ public sealed partial class Workspace
             SidebarCollapsed = (bool?)DevicePreferences.Read("sidebar_collapsed") == true;
         }
         Update();
-        DevicePreferences.Changed += Update;
-        Unmounted.Register(() => DevicePreferences.Changed -= Update);
+        void PreferencesChanged() => window.Post(() =>
+        {
+            if (!Unmounted.IsCancellationRequested) Update();
+        });
+        DevicePreferences.Changed += PreferencesChanged;
+        Unmounted.Register(() => DevicePreferences.Changed -= PreferencesChanged);
     }
 
     private void ToggleSidebar() => DevicePreferences.Save(JsonValue.Create(!SidebarCollapsed), "sidebar_collapsed");
@@ -38,7 +42,7 @@ public sealed partial class Workspace
             return sessions.Select(t => new SidebarEntry("thread/" + t["id"], t, "")).ToList();
         var entries = new List<SidebarEntry>();
         var projects = replica.Projects.Values.Where(p => ProjectFilter.Length == 0 || (string?)p["id"] == ProjectFilter)
-            .ToDictionary(p => p["id"]!.ToString(), p => (string?)p["name"] ?? "");
+            .ToDictionary(p => p["id"]!.ToString(), p => (bool?)p["quick_chat"] == true ? L("sidebar.quick_chats") : (string?)p["name"] ?? "");
         var groups = sessions.ToLookup(t => (string?)t["project_id"] ?? "");
         if (groups[""].Any()) projects[""] = L("sidebar.quick_chats");
         foreach (var g in groups)
@@ -80,7 +84,8 @@ public sealed partial class Workspace
             activate?.Invoke();
             ProjectFilter = id;
             _ = NewThread();
-        }).AccessibleName(L("sidebar.create_thread")).Visible(() => { _ = Revision; return !ViewOnly; })).Gap(4);
+        }).AccessibleName(L("sidebar.create_thread")).TestId("new-in-project-" + id)
+                .Visible(() => { _ = Revision; return !ViewOnly; })).Gap(4);
     }
 
     private Node Sidebar() => Column(
@@ -106,7 +111,7 @@ public sealed partial class Workspace
             if (!ViewOnly && (string?)Scope?["type"] == "full")
                 options.Add(MenuFlyoutItem(L("sidebar.add_project"), () => _ = AddProject()));
             return Row(Button(ProjectFilter.Length > 0 && replica.Projects.TryGetValue(ProjectFilter, out var p2)
-                ? p2["name"]!.ToString() : L("sidebar.all_projects")).MenuFlyout(options.ToArray()).Grow(),
+                ? p2["name"]!.ToString() : L("sidebar.all_projects")).MenuFlyout(options.ToArray()).TestId("project-filter").Grow(),
                 SubtleButton("+", NewThread).AccessibleName(L("sidebar.create_thread"))
                     .Enabled(() => { _ = Revision; return !ViewOnly; }).TestId("new-thread")).Gap(6);
         }),
@@ -245,7 +250,8 @@ public sealed partial class Workspace
     private async Task SearchMessages()
     {
         var query = Search.Trim();
+        var access = threadAccessRevision;
         var result = await Query("search_session_content", new() { ["query"] = query, ["limit"] = 40 });
-        if (Search.Trim() == query) MessageHits = result?["content"];
+        if (access == threadAccessRevision && Search.Trim() == query) MessageHits = result?["content"];
     }
 }

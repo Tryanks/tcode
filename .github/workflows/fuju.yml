@@ -52,7 +52,7 @@ jobs:
         if: runner.os == 'macOS'
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Test the client
-        run: dotnet test --project tests/Tcode.Tests.csproj -p:BuildTcodeHost=false
+        run: dotnet test --project tests/Tcode.Tests.csproj
       - name: Package desktop app with its host
         run: dotnet publish Tcode/Tcode.csproj -r ${{ matrix.rid }} -c Release -p:FujuPackage=true -p:FujuFlatpak=false
       - name: Check packaged executables
@@ -101,11 +101,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
       - *dotnet
       - *linux-tools
       - run: dotnet workload install wasm-tools
       - run: ../crates/web/build.sh
       - run: test -s ../target/fuju-web/wwwroot/licenses/Fuju/THIRD-PARTY-NOTICES
+      - name: Check the embedded browser host
+        run: cargo clippy --locked -p tcode-headless --features web --all-targets -- -D warnings
       - name: Build headless host with the published site
         run: cargo build --locked -p tcode-headless --features web
 

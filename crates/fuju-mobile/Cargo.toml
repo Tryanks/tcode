@@ -8,6 +8,7 @@ publish = false
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
+tcode-fuju-markup = { path = "../fuju-markup" }
 async-channel = "2"
 base64 = "0.23"
 futures-lite = "2"

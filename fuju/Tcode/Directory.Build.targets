@@ -31,24 +31,7 @@
              Link="$(_TcodeHostName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <PropertyGroup Condition="'$(_TcodeRid)' == 'win-arm64'">
-    <_TcodeFujuNativeDir>$(_TcodeTargetDir)/fuju-native/$(FujuVersion)/win-arm64</_TcodeFujuNativeDir>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(_TcodeRid)' == 'win-arm64'">
-    <NativeLibrary Include="$(_TcodeFujuNativeDir)/fuju_native.lib" />
-    <Content Include="$(_TcodeFujuNativeDir)/fuju_native.dll" Link="fuju_native.dll"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
-  </ItemGroup>
-  <Target Name="BuildFujuWindowsArm64Runtime" BeforeTargets="PrepareForBuild;LinkNative"
-          Condition="'$(_TcodeRid)' == 'win-arm64' and '$(DesignTimeBuild)' != 'true'">
-    <PropertyGroup>
-      <_TcodeFujuSdkManifest>$(NuGetPackageRoot)/fuju.sdk/$(FujuVersion)/fuju.sdk.nuspec</_TcodeFujuSdkManifest>
-    </PropertyGroup>
-    <Exec Command="bash &quot;$(MSBuildThisFileDirectory)build-windows-arm64.sh&quot; &quot;$(_TcodeFujuSdkManifest)&quot; &quot;$(_TcodeFujuNativeDir)&quot;" />
-    <ReadLinesFromFile File="$(_TcodeFujuNativeDir)/linker-args.txt">
-      <Output TaskParameter="Lines" ItemName="LinkerArg" />
-    </ReadLinesFromFile>
-  </Target>
+  <Import Project="../Directory.Build.targets" />
 
   <Target Name="BuildTcodeRustHost" BeforeTargets="PrepareForBuild"
           Condition="'$(BuildTcodeHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">

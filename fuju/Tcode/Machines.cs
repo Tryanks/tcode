@@ -8,7 +8,11 @@ namespace Tcode;
 
 public sealed partial class Machines : Component
 {
-    private readonly Locale locale = new((string?)DevicePreferences.Read("language"));
+    private Locale locale = new((string?)DevicePreferences.Read("language"));
+    private string? machineLanguage = (string?)DevicePreferences.Read("language");
+    [State] private partial bool GroupByProject { get; set; }
+    [State] private partial int MachineLanguageRevision { get; set; }
+    [State] private partial string GroupSearch { get; set; } = "";
     private readonly Dictionary<string, Workspace> workspaces = [];
     private readonly StateList<string> open = new();
     private readonly StateList<JsonNode> paired = new();
@@ -54,6 +58,22 @@ public sealed partial class Machines : Component
     protected override Node Build()
     {
         window = AppWindow.Current;
+        void UpdatePreferences()
+        {
+            GroupByProject = (string?)DevicePreferences.Read("sidebar_layout") == "grouped";
+            string? current = (string?)DevicePreferences.Read("language");
+            if (current == machineLanguage) return;
+            locale = new Locale(current);
+            machineLanguage = current;
+            MachineLanguageRevision++;
+        }
+        UpdatePreferences();
+        void PreferencesChanged() => window.Post(() =>
+        {
+            if (!Unmounted.IsCancellationRequested) UpdatePreferences();
+        });
+        DevicePreferences.Changed += PreferencesChanged;
+        Unmounted.Register(() => DevicePreferences.Changed -= PreferencesChanged);
         if (!OperatingSystem.IsBrowser())
         {
             PairLinks.Listen(link => window.Post(() =>
@@ -72,7 +92,7 @@ public sealed partial class Machines : Component
         var clients = For(() => open, id => id, id => WorkspaceFor(id)
             .Visible(() => !Choosing && Selected == id).Grow());
         return Column(
-            Show(() => Choosing, Picker),
+            Show(() => Choosing, () => Dynamic(() => { _ = MachineLanguageRevision; return Picker(); })),
             Show(() => !Choosing && Group.Length > 0 && surface.Size.Width < 900, () =>
                 Wrap(For(() => members, id => id, id => SubtleButton(HostName(id), () => SelectGroupHost(id)))).Gap(4)),
             Row(Show(() => !Choosing && Group.Length > 0 && surface.Size.Width >= 900, GroupSidebar),
@@ -164,8 +184,36 @@ public sealed partial class Machines : Component
     private Workspace WorkspaceFor(string id)
     {
         if (workspaces.TryGetValue(id, out var existing)) return existing;
-        return workspaces[id] = new Workspace(id, ShowMachines, () => !Choosing && Selected == id,
-            () => Group.Length > 0 && window.Size.Width >= 900);
+        var workspace = new Workspace(id, ShowMachines, () => !Choosing && Selected == id,
+            () => Group.Length > 0 && window.Size.Width >= 900)
+        {
+            ActivateRemoteThread = (machine, thread, position) => _ = OpenRemoteThread(machine, thread, position),
+            ActivateForNotification = () =>
+            {
+                if (Group.Length > 0 && members.Contains(id)) { SelectGroupHost(id); Choosing = false; }
+                else ShowHost(id);
+            }
+        };
+        workspaces[id] = workspace;
+        return workspace;
+    }
+
+    private async Task OpenRemoteThread(string machine, string thread, long? position)
+    {
+        if (string.IsNullOrWhiteSpace(machine) || string.IsNullOrWhiteSpace(thread) || OperatingSystem.IsBrowser()) return;
+        var local = workspaces.GetValueOrDefault("");
+        bool thisMachine = local != null && local.IsMachine(machine);
+        if (!thisMachine && LookupHost(machine) == null) await ReadMachines();
+        if (Unmounted.IsCancellationRequested) return;
+        if (!thisMachine && LookupHost(machine) == null)
+        {
+            ShowMachines();
+            return;
+        }
+        string id = thisMachine ? "" : machine;
+        if (Group.Length > 0 && members.Contains(id)) SelectGroupHost(id);
+        else ShowHost(id);
+        WorkspaceFor(id).RequestThread(thread, position);
     }
 
     private JsonNode? LookupHost(string id) => paired.FirstOrDefault(host => (string?)host["host_id"] == id);
@@ -207,16 +255,34 @@ public sealed partial class Machines : Component
         SaveWorkspace();
     }
 
-    private Node GroupSidebar() => Column(
-        Row(Text(locale.Get("palette.threads")).FontSize(22).Grow(),
-            SubtleButton(locale.Get("hosts.title"), ShowMachines)),
-        ScrollView(Column(For(() => members, id => id, id =>
-            WorkspaceFor(id).GroupSection(HostName(id), () => SelectGroupHost(id), !collapsed.Contains(id), expand =>
-            {
-                if (expand) collapsed.Remove(id); else collapsed.Add(id);
-                SaveWorkspace();
-            })))).Grow()
+    private sealed record MachineThread(string Host, JsonNode Thread);
+    private IEnumerable<MachineThread> GroupThreads() => members
+        .SelectMany(id => WorkspaceFor(id).GroupThreads(GroupSearch).Select(thread => new MachineThread(id, thread)))
+        .OrderByDescending(row => row.Thread["pinned_at"] != null)
+        .ThenByDescending(row => (long?)row.Thread["updated_at"] ?? 0)
+        .ThenBy(row => row.Host, StringComparer.Ordinal)
+        .ThenBy(row => (string?)row.Thread["id"], StringComparer.Ordinal).ToArray();
+
+    private Node GroupSidebar()
+    {
+        var newThread = Dynamic(() => SubtleButton("+").AccessibleName(locale.Get("sidebar.create_thread")).MenuFlyout(members.Where(id => WorkspaceFor(id).CanCreateGroupThread)
+            .Select(id => MenuFlyoutItem(HostName(id), () => { SelectGroupHost(id); WorkspaceFor(id).StartGroupThread(); })).ToArray()));
+        return Column(
+            Row(Text(locale.Get("palette.threads")).FontSize(22).Grow(), newThread,
+                SubtleButton(locale.Get("hosts.title"), ShowMachines)),
+            TextField(() => GroupSearch, value => GroupSearch = value).Placeholder(locale.Get("sidebar.search")),
+            Dynamic(() => SubtleButton(locale.Get(GroupByProject ? "sidebar.layout_flat" : "sidebar.layout_grouped"),
+                () => DevicePreferences.Save(JsonValue.Create(GroupByProject ? "flat" : "grouped"), "sidebar_layout"))),
+            Show(() => GroupByProject && GroupSearch.Trim().Length == 0, () =>
+                ScrollView(Column(For(() => members, id => id, id =>
+                    WorkspaceFor(id).GroupSection(HostName(id), () => SelectGroupHost(id), !collapsed.Contains(id), expand =>
+                    {
+                        if (expand) collapsed.Remove(id); else collapsed.Add(id);
+                        SaveWorkspace();
+                    })))).Grow(), () => List(GroupThreads, row => row.Host + "/" + row.Thread["id"], row =>
+                        WorkspaceFor(row.Host).GroupThreadRow(row.Thread, () => SelectGroupHost(row.Host))).Grow()).Grow()
         ).Width(265).Padding(10).Gap(8).AlignItems(Align.Stretch);
+    }
 
     private Node MachineRows()
     {
@@ -344,7 +410,9 @@ public sealed partial class Machines : Component
 
     private Node Picker()
     {
-        var content = Column(Text(locale.Get("hosts.title")).FontSize(26)).Gap(10).Padding(20);
+        var content = Column(Row(Text(locale.Get("hosts.title")).FontSize(26).Grow(),
+            Show(() => open.Contains(Selected), () => SubtleButton(locale.Get("hosts.close"), () => Choosing = false)))
+            .AlignItems(Align.Center)).Gap(10).Padding(20);
         if (!Mobile) content.Add(Button(locale.Get("hosts.this_computer"), () => ShowHost("")));
         if (!OperatingSystem.IsBrowser())
         {

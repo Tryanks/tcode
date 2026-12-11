@@ -6,11 +6,13 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+#if !IOS && !ANDROID
+    private readonly Connection.Delivery ownedDelivery = new();
+    private Connection.Delivery delivery => paneOwner?.delivery ?? ownedDelivery;
+#endif
     private Connection? ownedConnection;
     private Connection? connection => paneOwner?.connection ?? ownedConnection;
-    private readonly HashSet<string> paneTopics = new();
-    private readonly Dictionary<string, int> topicOwners = new();
-    private readonly Dictionary<string, (string Type, JsonObject? Content)> watchedTopics = new();
+    private readonly PaneSubscriptions subscriptions = new();
     private int failures;
     private long connectedAt;
     private bool reconnectScheduled;
@@ -21,7 +23,18 @@ public sealed partial class Workspace
     {
         if (Unmounted.IsCancellationRequested) return;
         var old = connection;
+#if IOS || ANDROID
         var current = new Connection();
+#else
+        var current = new Connection(delivery);
+#endif
+#if !IOS && !ANDROID && !TCODE_BROWSER
+        if (IsLocalHost)
+        {
+            MigrationState = "";
+            current.StartupChanged = status => window.Post(() => { if (Current(current)) UpdateMigration(status); });
+        }
+#endif
         ownedConnection = current;
         Online = false;
         Error = "";
@@ -47,30 +60,45 @@ public sealed partial class Workspace
                         if (!JsonNode.DeepEquals(Scope, scope?["scope"]) ||
                             replica.ViewOnly != ((bool?)scope?["view_only"] ?? false))
                         {
-                            watchedTopics.Clear();
-                            topicOwners.Clear();
-                            paneTopics.Clear();
+                            subscriptions.Clear();
                         }
                         Receive(envelope);
-                        foreach (var (type, fields) in watchedTopics.Values.ToArray())
+                        foreach (var (type, fields) in subscriptions.Watched())
                             _ = Request("subscribe", type, fields, type == "session_events" ? PaneCursor((string?)fields?["session_id"]) : null);
                     }
                     else Receive(envelope);
+#if IOS || ANDROID
+                    if ((string?)envelope["event"]?["type"] is "session_snapshot" or "session_event" &&
+                        (string?)envelope["topic"]?["content"]?["session_id"] is { } session &&
+                        PaneCursor(session) is { } after)
+                        current.RememberApplied(session, after);
+#endif
                 }),
                 error => window.Post(() => Disconnected(current, error)),
-                error => window.Post(() => { if (Current(current)) Error = error; })).ConfigureAwait(false);
+                error => window.Post(() => { if (Current(current)) Error = error; }),
+                online => window.Post(() => ShowAvailability(current, online))).ConfigureAwait(false);
             window.Post(() =>
             {
                 if (!Current(current) || current.Closed) return;
-                Online = true;
+                ShowAvailability(current, current.Available);
                 connectedAt = Stopwatch.GetTimestamp();
                 Subscribe("scope");
             });
         }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { }
         catch (Exception error)
         {
             window.Post(() => Disconnected(current, error.Message));
         }
+    }
+
+    private void ShowAvailability(Connection current, bool online)
+    {
+        if (!Current(current)) return;
+        Online = online;
+        var reconnecting = L("remote.state.reconnecting");
+        if (!online && Error.Length == 0) Error = reconnecting;
+        else if (online && Error == reconnecting) Error = "";
     }
 
     private void Disconnected(Connection current, string error)
@@ -96,12 +124,19 @@ public sealed partial class Workspace
     private async Task<JsonNode?> Request(string kind, string type, JsonNode? content, long? after = null)
     {
         var current = connection;
-        if (current == null || !Online) return null;
-        try { return await current.RequestAsync(kind, type, content, Unmounted, after).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { return null; }
+        try
+        {
+#if !IOS && !ANDROID
+            if (kind == "command") return await delivery.Send(hostId, type, content, Unmounted).ConfigureAwait(false);
+#endif
+            if (current == null || current.Closed) return null;
+            if (!Online && kind == "query") return null;
+            return await current.RequestAsync(kind, type, content, Unmounted, after).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current?.Closed == true) { return null; }
         catch (Exception error)
         {
-            window.Post(() => { if (Current(current)) Error = error.Message; });
+            window.Post(() => { if (current == null ? !Unmounted.IsCancellationRequested : Current(current)) Error = error.Message; });
             return null;
         }
     }
@@ -112,34 +147,16 @@ public sealed partial class Workspace
     private void Subscribe(string type, JsonObject? content = null)
     {
         Workspace owner = paneOwner ?? this;
-        if (type is not ("scope" or "index" or "space_index" or "settings" or "providers" or "hosting" or "runtime_events"))
-        {
-            string key = TopicKey(type, content);
-            if (!paneTopics.Add(key)) return;
-            owner.watchedTopics[key] = (type, content?.DeepClone().AsObject());
-            int count = owner.topicOwners.GetValueOrDefault(key) + 1;
-            owner.topicOwners[key] = count;
-            if (count > 1) return;
-        }
+        if (type is not ("scope" or "index" or "space_index" or "settings" or "providers" or "hosting" or "runtime_events")
+            && !owner.subscriptions.Start(this, type, content)) return;
         _ = owner.Request("subscribe", type, content);
     }
 
     private void Unsubscribe(string type, JsonObject? content = null)
     {
         Workspace owner = paneOwner ?? this;
-        string key = TopicKey(type, content);
-        if (!paneTopics.Remove(key)) return;
-        int count = owner.topicOwners.GetValueOrDefault(key);
-        if (count > 1)
-        {
-            owner.topicOwners[key] = count - 1;
-            return;
-        }
-        owner.topicOwners.Remove(key);
-        owner.watchedTopics.Remove(key);
-        _ = owner.Request("unsubscribe", type, content);
+        if (owner.subscriptions.Stop(this, type, content)) _ = owner.Request("unsubscribe", type, content);
     }
 
-    private static string TopicKey(string type, JsonObject? fields) => type + ":" + fields?.ToJsonString();
     private static JsonObject SessionFields(string id) => new() { ["session_id"] = id };
 }

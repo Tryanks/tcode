@@ -13,8 +13,13 @@ published = Path('../target/fuju-web')
 site = published / 'wwwroot'
 manifest = json.loads((published / 'Tcode.staticwebassets.endpoints.json').read_text())
 assets = {endpoint['AssetFile'] for endpoint in manifest['Endpoints']}
-if 'index.html' not in assets or 'auth.mjs' not in assets:
-    raise SystemExit('Incomplete browser asset manifest')
+required = {
+    'index.html', 'auth.mjs', 'outbox.mjs', 'preferences.mjs',
+    'markup.mjs', 'markup-worker.mjs', 'tcode-markup.wasm',
+}
+missing = required.difference(assets)
+if missing:
+    raise SystemExit('Missing browser assets: ' + ', '.join(sorted(missing)))
 for path in site.rglob('*'):
     if path.is_file() and path.relative_to(site).as_posix() not in assets:
         path.unlink()

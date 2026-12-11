@@ -10,6 +10,7 @@ public sealed partial class Workspace
     {
         void Move(Rect rect, float scale, float windowHeight);
         void Navigate(string address);
+        void SetVisible(bool visible);
         void Back();
         void Forward();
         void Reload();
@@ -23,27 +24,81 @@ public sealed partial class Workspace
         protected override Node Build()
         {
             var window = AppWindow.Current;
-            workspace.previewSurface = TryOpen(window.NativeHandle);
-            var surface = workspace.previewSurface;
+            var notice = new Signal<string>("");
+            if (workspace.IsLocalHost)
+                Attach(window, null, null, notice);
+            else
+                _ = OpenAttached(window, notice);
+            return Dynamic(() => notice.Value.Length > 0 ? Text(notice.Value).Wrap() : Stack().Grow());
+        }
+
+        private async Task OpenAttached(AppWindow window, Signal<string> notice)
+        {
+            notice.Value = workspace.L("preview.remote_isolation_unavailable");
+            if (OperatingSystem.IsBrowser() || window.NativeHandle == 0 || workspace.connection is not { } client ||
+                !workspace.ToolAllowed("preview")) return;
+            string slot = Guid.NewGuid().ToString("N");
+            var opening = client.OpenPreviewProxyAsync(slot);
+            Task? closing = null;
+            void Close() => closing ??= CloseLease(opening, () => client.ClosePreviewProxyAsync(slot));
+            Unmounted.Register(Close);
+            notice.Value = workspace.L("preview.starting");
+            try
+            {
+                string origin = await opening;
+                if (Unmounted.IsCancellationRequested || workspace.connection != client) { Close(); return; }
+                if (!Uri.TryCreate(origin, UriKind.Absolute, out var proxy) || proxy.Scheme != "http" ||
+                    proxy.Host != "127.0.0.1" || proxy.Port < 1 || proxy.UserInfo.Length > 0 ||
+                    proxy.PathAndQuery != "/" || proxy.Fragment.Length > 0)
+                    throw new InvalidOperationException(workspace.L("preview.remote_isolation_unavailable"));
+                if (!Attach(window, proxy, slot, notice)) Close();
+            }
+            catch (Exception ex)
+            {
+                Close();
+                notice.Value = workspace.L("preview.remote_isolation_unavailable");
+                workspace.Error = ex.Message;
+            }
+        }
+
+        private static async Task CloseLease(Task<string> opening, Func<Task> close)
+        {
+            // Finish outside the Fuju component scope even if the user closes this
+            // tab while the authenticated proxy is still being created.
+            try { await opening.ConfigureAwait(false); await close().ConfigureAwait(false); }
+            catch (Exception) { /* Disconnection also releases native leases. */ }
+        }
+
+        private bool Attach(AppWindow window, Uri? proxy, string? slot, Signal<string> notice)
+        {
+            var surface = TryOpen(window.NativeHandle, proxy, slot, workspace.InstallPreviewAgent());
+            workspace.previewSurface = surface;
             workspace.SetPreviewReady(surface != null);
-            workspace.OfferPreview(surface);
             if (surface == null)
-                return Text(workspace.L("preview.unavailable_hint")).Wrap();
+            {
+                notice.Value = workspace.L(proxy == null ? "preview.unavailable_hint" : "preview.remote_isolation_unavailable");
+                return false;
+            }
+            surface.SetVisible(false);
+            workspace.previewSlot = slot;
+            workspace.OfferPreview(surface);
+            notice.Value = "";
             Unmounted.Register(() =>
             {
                 workspace.WithdrawPreview(surface);
                 surface.Dispose();
                 if (workspace.previewSurface == surface)
                 {
+                    workspace.previewSlot = null;
+                    workspace.previewNavigation = null;
                     workspace.previewSurface = null;
                     workspace.PreviewReady = false;
                 }
             });
             _ = UpdateSurface(surface, window);
             var address = Reactive.Untracked(() => workspace.PreviewAddress);
-            if (address.Length > 0)
-                _ = workspace.OpenPreview(address);
-            return Stack().Grow();
+            if (address.Length > 0) _ = workspace.OpenPreview(address);
+            return true;
         }
 
         private async Task UpdateSurface(IPreviewSurface surface, AppWindow window)
@@ -52,6 +107,7 @@ public sealed partial class Workspace
             Unmounted.Register(timer.Dispose);
             Rect lastBounds = default;
             float lastScale = 0;
+            bool wasVisible = false;
             string? lastUrl = null;
             long nextInputCheck = Environment.TickCount64;
             Task? inputCheck = null;
@@ -62,13 +118,20 @@ public sealed partial class Workspace
                     var bounds = BoundsInWindow;
                     float scale = WindowHost?.Scale ?? 1;
                     bounds = workspace.PreviewBounds(bounds);
-                    if (bounds.Width > 0 && bounds.Height > 0 && (bounds != lastBounds || scale != lastScale))
+                    bool visible = (workspace.paneOwner?.HostIsVisible ?? workspace.HostIsVisible) && bounds.Width > 0 && bounds.Height > 0;
+                    if (wasVisible != visible)
+                    {
+                        surface.SetVisible(visible);
+                        wasVisible = visible;
+                    }
+                    if (visible && bounds.Width > 0 && bounds.Height > 0 && (bounds != lastBounds || scale != lastScale))
                     {
                         surface.Move(bounds, scale, window.Size.Height);
                         lastBounds = bounds;
                         lastScale = scale;
                     }
                     surface.Pump();
+                    workspace.AdvancePreviewLayout();
                     if (surface is IPreviewScript script && Environment.TickCount64 >= nextInputCheck && inputCheck?.IsCompleted != false)
                     {
                         nextInputCheck = Environment.TickCount64 + 700;
@@ -78,7 +141,7 @@ public sealed partial class Workspace
                     if (!string.IsNullOrWhiteSpace(address) && address != lastUrl && address != "about:blank")
                     {
                         lastUrl = address;
-                        workspace.PreviewAddress = workspace.OriginalPreviewAddress(address);
+                        workspace.PreviewAddress = address;
                         workspace.ReportPreview(workspace.PreviewAddress);
                     }
                 }
@@ -103,7 +166,7 @@ public sealed partial class Workspace
             }
         }
 
-        private static IPreviewSurface? TryOpen(nint parent)
+        private static IPreviewSurface? TryOpen(nint parent, Uri? proxy, string? slot, string bootstrap)
         {
             if (parent == 0)
                 return null;
@@ -111,16 +174,16 @@ public sealed partial class Workspace
             {
 #if ANDROID
                 if (OperatingSystem.IsAndroid())
-                    return AndroidPreview.Open(parent);
+                    return AndroidPreview.Open(parent, proxy, slot);
 #endif
 #if TCODE_WEBVIEW2
                 if (OperatingSystem.IsWindows())
-                    return WindowsPreview.Open(parent);
+                    return WindowsPreview.Open(parent, proxy, bootstrap);
 #endif
                 if (OperatingSystem.IsMacOS() || OperatingSystem.IsIOS())
-                    return ApplePreview.Open(parent);
+                    return ApplePreview.Open(parent, proxy, bootstrap);
                 if (OperatingSystem.IsLinux() && (nuint)parent <= uint.MaxValue)
-                    return X11Preview.Open(parent);
+                    return X11Preview.Open(parent, proxy, bootstrap);
             }
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }
@@ -137,6 +200,7 @@ public sealed partial class Workspace
         [DllImport(Gtk)] private static extern void gtk_container_add(nint container, nint widget);
         [DllImport(Gtk)] private static extern void gtk_widget_realize(nint widget);
         [DllImport(Gtk)] private static extern void gtk_widget_show_all(nint widget);
+        [DllImport(Gtk)] private static extern void gtk_widget_hide(nint widget);
         [DllImport(Gtk)] private static extern nint gtk_widget_get_window(nint widget);
         [DllImport(Gtk)] private static extern void gtk_widget_destroy(nint widget);
         [DllImport(Gtk)] private static extern void gtk_window_resize(nint window, int width, int height);
@@ -155,9 +219,8 @@ public sealed partial class Workspace
         [DllImport(WebKit)] private static extern void webkit_web_view_go_forward(nint view);
         [DllImport(WebKit)] private static extern void webkit_web_view_reload(nint view);
         [DllImport(WebKit)] private static extern void webkit_web_view_stop_loading(nint view);
-        private bool shown;
 
-        public static X11Preview? Open(nint parent)
+        public static X11Preview? Open(nint parent, Uri? proxy, string bootstrap)
         {
             if (!NativeLibrary.TryLoad(WebKit, out var library))
                 return null;
@@ -166,12 +229,14 @@ public sealed partial class Workspace
             if (gtk_init_check(0, 0) == 0)
                 return null;
             var child = gtk_window_new(1);
-            var view = webkit_web_view_new();
+            if (child == 0) return null;
+            var view = proxy == null ? webkit_web_view_new() : CreateIsolatedGtkView(proxy);
             if (view == 0)
             {
                 gtk_widget_destroy(child);
                 return null;
             }
+            AddDocumentAgent(view, bootstrap);
             gtk_container_add(child, view);
             gtk_widget_realize(child);
             nint window = gtk_widget_get_window(child);
@@ -191,17 +256,17 @@ public sealed partial class Workspace
             int width = Math.Max(1, (int)MathF.Round(rect.Width * scale)), height = Math.Max(1, (int)MathF.Round(rect.Height * scale));
             int gtkScale = Math.Max(1, gtk_widget_get_scale_factor(gtkWindow));
             gtk_window_resize(gtkWindow, Math.Max(1, width / gtkScale), Math.Max(1, height / gtkScale));
-            if (!shown)
-            {
-                gtk_widget_show_all(gtkWindow);
-                shown = true;
-            }
             XMoveResizeWindow(display, xid, (int)MathF.Round(rect.X * scale), (int)MathF.Round(rect.Y * scale), (uint)width, (uint)height);
             XFlush(display);
         }
         public void Pump()
         {
             for (int i = 0; i < 24 && g_main_context_iteration(0, 0) != 0; i++) { }
+        }
+        public void SetVisible(bool visible)
+        {
+            if (visible) gtk_widget_show_all(gtkWindow);
+            else gtk_widget_hide(gtkWindow);
         }
         public void Navigate(string address) => webkit_web_view_load_uri(webview, address);
         public string? Address => Marshal.PtrToStringUTF8(webkit_web_view_get_uri(webview));
@@ -228,7 +293,7 @@ public sealed partial class Workspace
         private static nint Send(nint obj, string name) => Msg(obj, sel_registerName(name));
         private static nint Send(nint obj, string name, nint arg) => MsgArg(obj, sel_registerName(name), arg);
 
-        public static ApplePreview? Open(nint window)
+        public static ApplePreview? Open(nint window, Uri? proxy, string bootstrap)
         {
             if (!NativeLibrary.TryLoad("/System/Library/Frameworks/WebKit.framework/WebKit", out var library))
                 return null;
@@ -240,6 +305,13 @@ public sealed partial class Workspace
                 return null;
             }
             var config = Send(objc_getClass("WKWebViewConfiguration"), "new");
+            if (proxy != null && !SetIsolatedAppleProxy(config, proxy))
+            {
+                Send(config, "release");
+                NativeLibrary.Free(library);
+                return null;
+            }
+            AddDocumentAgent(config, bootstrap);
             var webview = MsgInit(Send(type, "alloc"), sel_registerName("initWithFrame:configuration:"), default, config);
             Send(config, "release");
             if (webview == 0)
@@ -260,6 +332,7 @@ public sealed partial class Workspace
                 Send(view, "loadRequest:", Send(objc_getClass("NSURLRequest"), "requestWithURL:", url));
         }
         public string? Address => Marshal.PtrToStringUTF8(Send(Send(Send(view, "URL"), "absoluteString"), "UTF8String"));
+        public void SetVisible(bool visible) => Send(view, "setHidden:", visible ? 0 : 1);
         public void Back() => Send(view, "goBack");
         public void Forward() => Send(view, "goForward");
         public void Reload() => Send(view, "reload");

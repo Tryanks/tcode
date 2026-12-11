@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <_TcodeMarkupRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../..'))</_TcodeMarkupRoot>
+    <_BuildTcodeMarkup Condition="'$(TcodeMarkupFile)' == ''">true</_BuildTcodeMarkup>
+    <TcodeMarkupFile Condition="'$(TcodeMarkupFile)' == ''">$(_TcodeMarkupRoot)target/wasm32-unknown-unknown/release/tcode_fuju_markup.wasm</TcodeMarkupFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(TcodeMarkupFile)" Link="wwwroot/tcode-markup.wasm" CopyToPublishDirectory="PreserveNewest" />
+    <_TcodeMarkupInput Include="$(_TcodeMarkupRoot)crates/fuju-markup/src/**/*.rs;$(_TcodeMarkupRoot)crates/fuju-markup/Cargo.toml;$(_TcodeMarkupRoot)Cargo.lock;$(_TcodeMarkupRoot)crates/ui/assets/syntaxes.bin;$(_TcodeMarkupRoot)crates/ui/assets/highlight_theme.rs" />
+  </ItemGroup>
+  <Target Name="BuildTcodeBrowserMarkup" BeforeTargets="PrepareForBuild" Condition="'$(_BuildTcodeMarkup)' == 'true'"
+          Inputs="@(_TcodeMarkupInput)" Outputs="$(TcodeMarkupFile)">
+    <Exec WorkingDirectory="$(_TcodeMarkupRoot)"
+          Command="cargo build --locked -p tcode-fuju-markup --release --target wasm32-unknown-unknown --target-dir target" />
+  </Target>
+  <Target Name="ValidateTcodeBrowserMarkup" BeforeTargets="PrepareForBuild" DependsOnTargets="BuildTcodeBrowserMarkup">
+    <Error Condition="!Exists('$(TcodeMarkupFile)')" Text="Could not find the Tcode browser markup renderer at $(TcodeMarkupFile)." />
+  </Target>
+</Project>

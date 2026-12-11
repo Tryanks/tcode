@@ -68,9 +68,10 @@ public sealed partial class Workspace
         subscribedThread = thread;
         subscribedToolTopics.Add("git_status");
         if (ToolAllowed("preview"))
+        {
             subscribedToolTopics.Add("preview_session");
-        if (Scope?["type"]?.ToString() == "full")
             subscribedToolTopics.Add("dev_servers");
+        }
         foreach (var topic in subscribedToolTopics)
             Subscribe(topic, ToolSession(thread));
         UpdateTerminalSubscriptions(SessionStatus);
@@ -95,7 +96,6 @@ public sealed partial class Workspace
         gitStatus = null;
         devServers = null;
         previewSession = null;
-        previewRoutes.Clear();
         PreviewAddress = "";
         ClearGit();
         ClearPullRequests();
@@ -149,8 +149,9 @@ public sealed partial class Workspace
         ToolRevision++;
     }
 
-    private readonly Dictionary<string, Uri> previewRoutes = new(StringComparer.OrdinalIgnoreCase);
     private IPreviewSurface? previewSurface;
+    private string? previewSlot;
+    private (string Intended, string? Previous)? previewNavigation;
     private void SetPreviewReady(bool ready) => PreviewReady = ready;
     [State] public partial bool PreviewReady { get; set; }
     [State] public partial string PreviewAddress { get; set; } = "";
@@ -199,19 +200,20 @@ public sealed partial class Workspace
                         () => OpenPreview($"http://localhost:{port}/")).Enabled(!OperatingSystem.IsBrowser()));
                 }
                 return rows;
-            }), new PreviewViewport(this).AlignSelf(Align.Stretch).Grow()).AlignItems(Align.Stretch).Gap(8).Grow();
+            }), Show(() => IsLocalHost || Online, () => new PreviewViewport(this).AlignSelf(Align.Stretch).Grow()).AlignSelf(Align.Stretch).Grow()).AlignItems(Align.Stretch).Gap(8).Grow();
 
     private async Task OpenPreview(string value)
     {
         var surface = previewSurface;
         if (surface == null)
         {
-            await OpenExternal(value);
+            if (IsLocalHost || OperatingSystem.IsBrowser()) await OpenExternal(value);
+            else Error = L("preview.remote_isolation_unavailable");
             return;
         }
         try
         {
-            await NavigatePreview(surface, value);
+            NavigatePreview(surface, value);
         }
         catch (Exception ex) { Error = ex.Message; }
     }
@@ -249,35 +251,25 @@ public sealed partial class Workspace
         catch (Exception ex) { Error = ex.Message; }
     }
 
-    private async Task NavigatePreview(IPreviewSurface surface, string value)
+    private void NavigatePreview(IPreviewSurface surface, string value)
     {
         if (PreviewUri(value) is not { } uri)
             throw new InvalidOperationException(Error);
-        var routed = await RoutePreview(uri);
+        if (!IsLocalHost && previewSlot == null)
+            throw new InvalidOperationException(L("preview.remote_isolation_unavailable"));
         if (surface != previewSurface)
             return;
+        previewNavigation = (uri.AbsoluteUri, surface.Address);
         PreviewAddress = uri.AbsoluteUri;
-        surface.Navigate(routed);
+        surface.Navigate(uri.AbsoluteUri);
     }
 
     private async Task<string> RoutePreview(Uri uri)
     {
         if (!uri.IsLoopback || IsLocalHost)
             return uri.AbsoluteUri;
-        if (!ToolAllowed("preview") || connection == null)
+        if (!ToolAllowed("preview") || connection == null || previewSlot == null)
             throw new InvalidOperationException(L("preview.external_unavailable"));
-        string url = await connection.RoutePreviewAsync(uri.AbsoluteUri);
-        var local = new Uri(url);
-        if (local != uri)
-            previewRoutes[local.GetLeftPart(UriPartial.Authority)] = uri;
-        return url;
-    }
-
-    private string OriginalPreviewAddress(string url)
-    {
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-            previewRoutes.TryGetValue(uri.GetLeftPart(UriPartial.Authority), out var host))
-            return new Uri(new Uri(host.GetLeftPart(UriPartial.Authority)), uri.PathAndQuery + uri.Fragment).AbsoluteUri;
-        return url;
+        return await connection.RoutePreviewAsync(uri.AbsoluteUri, previewSlot);
     }
 }

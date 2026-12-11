@@ -76,24 +76,6 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # The container image runs tcode-headless with the browser bundle built
-      # in. Release publishing builds both with fat LTO and smoke-tests the
-      # images; here the bundle only has to build and the binary pass Clippy.
-      - uses: actions/setup-dotnet@v6
-        if: runner.os == 'Linux'
-        with:
-          global-json-file: fuju/global.json
-
-      - name: Build the browser bundle
-        if: runner.os == 'Linux'
-        run: |
-          dotnet workload install wasm-tools
-          crates/web/build.sh
-
-      - name: Run Clippy on the container's headless host
-        if: runner.os == 'Linux'
-        run: cargo clippy -p tcode-headless --features web --all-targets --locked -- -D warnings
-
       - uses: actions/setup-node@v7
         if: runner.os == 'Linux'
         with:

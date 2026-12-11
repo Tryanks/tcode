@@ -4,6 +4,8 @@
     <FujuNativePackage>false</FujuNativePackage>
   </PropertyGroup>
   <PropertyGroup>
+    <FujuIcon Condition="$(RuntimeIdentifier.StartsWith('win-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">$(MSBuildThisFileDirectory)../../assets/icons/app/tcode.ico</FujuIcon>
+    <FujuIcon Condition="$(RuntimeIdentifier.StartsWith('osx-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">$(MSBuildThisFileDirectory)../../assets/icons/app/tcode.icns</FujuIcon>
     <FujuInfoPlist>$(MSBuildThisFileDirectory)ConversationPrivacy.plist</FujuInfoPlist>
   </PropertyGroup>
   <ItemGroup>

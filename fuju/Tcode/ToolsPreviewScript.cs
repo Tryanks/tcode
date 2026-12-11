@@ -23,6 +23,16 @@ public sealed partial class Workspace
     private string previewOwner = "";
     private string? previewClaim;
     private (int W, int H)? previewSize;
+    private TaskCompletionSource? previewLayout;
+    private int previewLayoutFrames;
+    private void AdvancePreviewLayout()
+    {
+        if (previewLayout != null && --previewLayoutFrames <= 0)
+        {
+            previewLayout.TrySetResult();
+            previewLayout = null;
+        }
+    }
     private bool PreviewEnabled => (bool?)Settings?["browser"]?["enabled"] != false;
 
     private JsonObject PreviewCanvas() => previewSize is { } size
@@ -77,6 +87,8 @@ public sealed partial class Workspace
         previewOwner = "";
         previewClaim = null;
         previewSize = null;
+        previewLayout?.TrySetCanceled();
+        previewLayout = null;
         foreach (var cancel in previewCalls.Values.ToArray())
         {
             cancel.Cancel();
@@ -113,6 +125,8 @@ public sealed partial class Workspace
             var args = request is JsonObject obj ? obj[name]?.DeepClone() as JsonObject ?? new() : new JsonObject();
             var token = cancel.Token;
             JsonNode? result;
+            if (name is not ("Open" or "Navigate" or "Resize" or "Status"))
+                await AwaitPreviewCommit(script, token);
             if (name == "Screenshot")
             {
                 JsonNode? region = null;
@@ -149,12 +163,18 @@ public sealed partial class Workspace
                 var address = (string?)args["url"] ?? (string?)Settings?["browser"]?["home_url"];
                 if (address != null)
                 {
-                    await NavigatePreview(previewSurface!, address);
+                    NavigatePreview(previewSurface!, address);
                 }
                 return new JsonObject { ["ok"] = true, ["url"] = PreviewAddress, ["loading"] = true };
             case "Resize":
                 previewSize = args["width"] is JsonValue width && args["height"] is JsonValue height
                     ? (Math.Max(1, width.GetValue<int>()), Math.Max(1, height.GetValue<int>())) : null;
+                // Native webviews allocate asynchronously after their parent moves. Complete
+                // resize after the allocation so the next screenshot uses the requested viewport.
+                previewLayout?.TrySetCanceled();
+                previewLayout = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                previewLayoutFrames = 2;
+                await previewLayout.Task.WaitAsync(token);
                 ReportPreview(PreviewAddress);
                 var canvas = PreviewCanvas();
                 canvas["ok"] = true;
@@ -176,14 +196,39 @@ public sealed partial class Workspace
         var result = await InvokePage(script, id, method, args, token);
         if (result is JsonObject response)
         {
-            if (response["url"] is JsonNode reportedUrl)
-                response["url"] = OriginalPreviewAddress(reportedUrl.ToString());
             if (name == "Status")
+            {
                 response["canvas"] = PreviewCanvas();
+                if (previewNavigation is { } pending && !PreviewCommitted(ToolString(response, "url"), pending))
+                {
+                    response["url"] = pending.Intended;
+                    response["loading"] = true;
+                }
+            }
         }
         if (name is "Snapshot" or "Status")
             await CheckPreviewInput(script, token);
         return result;
+    }
+
+    private static bool PreviewCommitted(string url, (string Intended, string? Previous) pending) =>
+        url.Length > 0 && url != "about:blank" && (url != pending.Previous || url == pending.Intended);
+
+    private async Task AwaitPreviewCommit(IPreviewScript script, CancellationToken token)
+    {
+        var deadline = Environment.TickCount64 + 15_000;
+        while (previewNavigation is { } pending)
+        {
+            var page = await script.Script("return {url:location.href, loading:document.readyState==='loading'};", true).WaitAsync(token);
+            if (PreviewCommitted(ToolString(page, "url"), pending) && !ToolBool(page, "loading"))
+            {
+                if (previewNavigation == pending) previewNavigation = null;
+                return;
+            }
+            if (Environment.TickCount64 >= deadline)
+                throw new TimeoutException(L("preview.starting"));
+            await Task.Delay(50, token);
+        }
     }
 
     private string InstallPreviewAgent() => $$"""

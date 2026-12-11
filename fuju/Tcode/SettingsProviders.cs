@@ -70,7 +70,7 @@ public sealed partial class Workspace
             if (ShowRegistry) Command("refresh_acp_registry");
         }),
         Show(() => ShowRegistry, () => Column(
-            TextField(() => RegistrySearch, v => RegistrySearch = v).Placeholder(L("providers.acp.search")).AccessibleName(L("providers.acp.search")),
+            TextField(() => RegistrySearch, v => RegistrySearch = v).Placeholder(L("providers.acp.search")).AccessibleName(L("providers.acp.search")).AlignSelf(Align.Stretch),
             Button(L("providers.acp.custom"), async ct =>
             {
                 var name = TextField().Header(L("providers.harness.unnamed"));
@@ -83,20 +83,24 @@ public sealed partial class Workspace
             }),
             DataSettings(() =>
             {
-                IEnumerable<JsonNode> rows = Entries(Providers?["acp_marketplace_items"]).Where(item =>
-                    (item["name"]?.ToString() ?? "").Contains(RegistrySearch, StringComparison.OrdinalIgnoreCase));
-                return rows.Select(item =>
-                {
-                    string id = item["value"]!.ToString();
-                    bool installing = item["installing"]?.GetValue<bool>() == true;
-                    bool installed = item["installed"]?.GetValue<bool>() == true;
-                    return Row(Text(item["name"]?.ToString() ?? id).Wrap().Grow(), Button(L(installing ?
-                        "providers.acp.cancel_install" : installed ? "providers.acp.installed" : "providers.acp.install"),
-                        () => Command(installing ? "cancel_acp_install" : "install_acp_agent", new() { ["id"] = id }))
-                        .Enabled(!installed && item["supported"]?.GetValue<bool>() == true)).Gap(8);
-                });
+                return Entries(Providers?["acp_marketplace_items"]).Where(item =>
+                    new[] { "name", "id", "description" }.Any(field => item[field]?.ToString()
+                        .Contains(RegistrySearch, StringComparison.CurrentCultureIgnoreCase) == true))
+                    .Select(item => AcpMarketplaceRow(item, L, (type, id) => Command(type, new() { ["id"] = id })));
             })).Gap(8))
     ).Gap(10);
+
+    internal static Node AcpMarketplaceRow(JsonNode item, Func<string, string> label, Action<string, string> send)
+    {
+        string id = (string)item["id"]!;
+        bool installing = (bool?)item["installing"] == true;
+        bool installed = (bool?)item["installed"] == true;
+        string action = label(installing ? "providers.acp.cancel_install" : installed ? "providers.acp.installed" : "providers.acp.install");
+        return Row(Column(Text((string?)item["name"] ?? id).FontWeight(600),
+                Text((string?)item["description"] ?? "").Wrap()).Gap(3).Grow(),
+            Text((string?)item["version"] ?? ""), Button(action, () => send(installing ? "cancel_acp_install" : "install_acp_agent", id))
+                .Enabled(installing || (!installed && (bool?)item["supported"] == true))).AlignItems(Align.Center).Gap(8);
+    }
 
     private static JsonArray Lines(string text) => new(text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
         .Select(value => (JsonNode?)JsonValue.Create(value.TrimEnd('\r'))).ToArray());

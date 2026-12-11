@@ -774,6 +774,7 @@ SDK version pinned in `fuju/global.json`, then run these commands from the
 repository root:
 
 ```sh
+rustup target add wasm32-unknown-unknown
 (cd fuju && dotnet workload install wasm-tools)
 crates/web/build.sh
 cargo build --locked -p tcode-headless --release --features web
@@ -1073,112 +1074,45 @@ Nothing is configured on devices; they take the URL from the invitation.
 
 ## Remote Preview routing
 
-Windows, Linux and Android embedded previews use their machine's network for
-all HTTP and HTTPS traffic. `http://localhost:5173/app` opens the dev server on
-the machine, even when it listens only on loopback. The URL stays unchanged in
-the address bar, redirects, scripts and `preview_status`. No dev-server port
-needs to be exposed. The dev-server picks list the machine's own listeners,
-not this device's, and a pick opens through the same routing.
-Open-in-system-browser still opens on this device and cannot use the embedded
-preview's routing.
+An embedded Fuju preview for a paired machine uses an authenticated Traverse
+connection for its HTTP and HTTPS traffic. Entering `http://localhost:5173/app`
+opens the server listening on that machine. Redirects and page resources use
+the same proxy. The address bar, page scripts and MCP see the logical URL.
+Keep the Preview tab open while using its MCP tools.
 
-Preview traffic rides the attachment's own Traverse connection: each browser
-connection becomes one tunnel that names its `host:port`, and the machine
-dials that address the way any local program would. There is no separate proxy
-port, no proxy credential and nothing to configure in hosting settings; the
-paired, end-to-end encrypted connection is the authority. Plain HTTP is
-forwarded; HTTPS stays an opaque tunnel with certificate validation performed
-by the client webview, without TLS interception. The machine connects directly
-to destinations; OS routing and global TUNs apply. Tcode does not read
-upstream-proxy environment variables or system proxy settings.
+Each mounted preview obtains its own loopback proxy listener from the native
+attachment. Each browser connection opens a tunnel to its destination on the
+machine. The host dials that address using its own network. HTTPS uses CONNECT
+and retains the browser's normal certificate validation. Revoking the device,
+closing the preview or ending the attachment closes its proxy and tunnels.
+The host limits each attachment to 56 concurrent tunnels and times out a dial
+after 10 seconds. `RUST_LOG=tcode_traverse=info` includes the destination host
+and port in connection logs.
 
-One attachment holds at most 56 tunnels at once. Dialling a destination times
-out after 10 seconds; a tunnel stays open while both ends hold it. Revoking a
-device or stopping hosting closes its connection and every tunnel on it; while
-the attachment is reconnecting, opening a tunnel fails at once, and after it
-reconnects new tunnels use the new connection. Connection logs contain the
-destination host and port, never request bodies. For headless diagnostics use
-`RUST_LOG=tcode_traverse=info`.
+The browser's storage is isolated as well as its network. The available
+facilities depend on the viewing device.
 
-Android requires WebView's `PROXY_OVERRIDE` capability. It removes implicit
-localhost bypasses, waits for the override before navigation, and clears it when
-the attachment's views are destroyed. The override is process-wide, so embedded
-preview views belong to one attachment.
+- Linux X11 uses a fresh ephemeral WebKitGTK 4.1 context and a custom HTTP
+  proxy with an empty bypass list.
+- Windows uses an InPrivate WebView2 controller with a fresh temporary
+  user-data directory per remote preview. Its proxy configuration disables implicit loopback bypass.
+- macOS 14 and iOS 17 or later use a nonpersistent WKWebsiteDataStore with a
+  Network.framework HTTP CONNECT proxy. Older versions cannot open an
+  embedded paired-machine preview.
+- Android requires AndroidX WebKit's `MULTI_PROFILE` and `PROXY_OVERRIDE`.
+  Each preview has a new profile. Since Android's proxy setting applies to
+  the entire process, a remote preview holds an exclusive lease. Navigation
+  starts after WebView confirms the override. Close it before starting
+  another preview with a different route.
 
-macOS and iOS attached Preview use per-port forwarding for HTTP(S) loopback
-URLs: `localhost`, IPv4 loopback addresses and `::1`. WebKit applies a website
-store's proxy configuration to public destinations but bypasses destinations on
-the viewing device's own interfaces, so a proxy cannot keep loopback on the
-machine. The requested host and port are sent unchanged in the tunnel's opening
-line. The viewing device allocates its own loopback port, so a viewer service at
-the remote port cannot collide with it. `localhost` reserves both IPv4 and IPv6
-listeners at that port. Numeric loopback URLs need that same address to be
-bindable on the viewing device; unassigned
-addresses such as `127.0.0.2` can report an allocation error. Tcode does not
-add loopback aliases to the OS. No OS DNS, hosts file or proxy settings are
-changed. Public/LAN destinations are **direct from the viewer**, as the Preview
-note explains; this is a remote dev server workflow, not arbitrary remote
-browsing.
+When the engine cannot isolate the slot, the app shows its availability in the
+Preview panel. Native Wayland offers the system browser. The browser client
+can open URLs reachable from that browser.
 
-Each browser slot owns its forwarding table and a separate nonpersistent WebKit
-website store. Relative assets and WebSockets derived from the page's actual
-location use the same forwarded port. Top-level loopback links/redirects pass
-through the same mapper, including redirects to another port. The native request
-is retained when changing its URL; HTTP bodies, site authorization, WebSocket
-frames and TLS records are not interpreted by the forwarding transport. Closing
-the preview or changing attachment drops listeners and accepted tunnels; merely
-hiding a retained preview keeps them alive. A new attachment receives new routes
-and a fresh store.
-
-The address bar, copy and stored URL retain logical remote intent. Native
-back/forward/reload reuse the live mappings. `preview_status.url` and
-`preview_wait_for` use the logical remote URL; `actual_url` is added when it
-differs. `preview_evaluate`, page scripts and `window.location` see the
-**actual local URL**. Open externally uses that live mapped URL and stops
-working when the owning slot closes. Without a suitable live route, it reports
-that Preview must open the page first, rather than opening the viewer's
-unrelated original-port service.
-
-Mapping preserves the requested hostname but changes its port. The HTTP Host
-header and browser Origin therefore contain the viewing port. HTTPS retains the
-hostname/SNI and normal WebKit certificate validation; a development certificate
-must already be trusted and cover that hostname. Port-sensitive host/origin
-allowlists, CORS, CSP and OAuth callbacks can need app configuration. Cookies are
-not isolated by port, which is why attached slots use separate website stores.
-There is no blanket certificate bypass or credential injection into site auth.
-
-Absolute subresource URLs, hardcoded API/HMR ports and worker-owned endpoints are
-not automatically rewritten. Configure them to derive their endpoint from the
-actual page location or an explicitly resolved live forward; entering an
-additional page URL creates its mapping but does not rewrite application code.
-Navigation, transport and authentication failures use Preview's existing error
-surface and automation errors. Local macOS Preview retains ordinary direct
-networking and its existing store.
-
-Windows uses WebView2's proxy configuration with implicit loopback bypass
-disabled; Linux gives WebKitGTK's ephemeral context a custom proxy with no
-ignored hosts; Android uses the WebView proxy override. All three point the
-engine at
-an attachment-owned loopback HTTP proxy that speaks `CONNECT host:port` and
-absolute-form requests. The proxy opens one tunnel per browser connection,
-rewrites an absolute-form request line to origin form, drops its own
-hop-by-hop headers and copies everything else verbatim, WebSocket upgrades
-included. It serves one request per connection and answers ambiguous
-framing (chunked plus `Content-Length`, unknown transfer codings, origin-form
-requests) with `400`. Unsupported proxy facilities fail closed; there is no
-direct-network fallback. Closing the attachment cancels the listener and
-active connections. macOS and iOS keep their per-browser URL mapping over the
-same tunnels.
-
-When the main connection reconnects and its saved addresses change, existing
-Preview browsers follow the new connection: their local proxy/forwarding ports,
-URLs, history and website stores survive, connections made over the old
-connection end, and new ones use the replacement. Tcode does not replay
-interrupted requests or reload pages automatically: use the existing Reload
-action if a page was interrupted. Another machine cannot retarget an existing
-attachment's Preview.
-
-The browser client cannot override its browser's proxy.
+**Open in system browser** uses the viewing device's browser and storage.
+For a paired machine's loopback URL it uses a local forwarded port owned by
+the currently open preview. The forward lasts until that preview closes.
+Opening a public URL externally uses the viewing device's network.
 
 ## Open in Zed on a machine
 
@@ -1196,13 +1130,14 @@ home directory (`$SHELL -c`; on Windows `%COMSPEC%`, normally cmd.exe, with
 `/c`, as Win32-OpenSSH does), SFTP is served, and port, X11 and agent
 forwarding are refused. Its host key lives in the machine's data directory.
 
-The entry first shows what it does; opening from there agrees to Tcode adding
-one `ssh_connections` entry per paired machine to Zed's `settings.json`,
-keeping everything else in the file, and **Don't show this again** skips the
-note on this device from then on. The entries point Zed's ssh at `ssh/config`
-in Tcode's data directory, whose `tcode-<id>` hosts run `tcode ssh-proxy`, so
-plain `ssh` never sees them. Each connection counts towards the 56 tunnels of
-an attachment but is not closed when idle.
+Opening a machine from this entry adds or updates its `ssh_connections` entry
+in Zed's `settings.json`. **Don't show this again** skips the note on this
+device. Each entry gives Zed a machine-specific SSH configuration under
+`ssh/` in Tcode's data directory. Its `tcode-<id>` host runs
+`tcode-fuju-host ssh-proxy`. The first time you open that machine from Fuju,
+Tcode updates the path in an existing Zed entry and preserves its saved
+projects. Each connection counts towards the 56 tunnels of an attachment
+and can stay open when idle.
 
 The proxy hands its bytes to the running Tcode, which admits a Zed only
 within a minute of Open in Zed for that machine; that Zed then keeps the
@@ -1463,9 +1398,19 @@ with **Pair again**; protocol mismatches stop with **Update the app**.
   local build, or from a release older than the key. To sign a local release
   build with the same key, export `TCODE_ANDROID_KEYSTORE` (path to the
   keystore), `TCODE_ANDROID_KEYSTORE_PASSWORD`, `TCODE_ANDROID_KEY_ALIAS` and
-  `TCODE_ANDROID_KEY_PASSWORD` before running `crates/android/host/build.sh
-  --release`; with none of them set, Gradle's per-machine debug keystore signs
-  the build. The iOS IPA is unsigned: re-sign it with your own Apple ID, or
+  `TCODE_ANDROID_KEY_PASSWORD`, then publish the Fuju mobile project from
+  the repository root:
+
+  ```sh
+  dotnet publish fuju/Mobile/Mobile.csproj -f net11.0-android -r android-arm64 -c Release \
+    -p:AndroidPackageFormat=apk -p:AndroidKeyStore=true \
+    "-p:AndroidSigningKeyStore=$TCODE_ANDROID_KEYSTORE" \
+    "-p:AndroidSigningKeyAlias=$TCODE_ANDROID_KEY_ALIAS" \
+    -p:AndroidSigningStorePass=env:TCODE_ANDROID_KEYSTORE_PASSWORD \
+    -p:AndroidSigningKeyPass=env:TCODE_ANDROID_KEY_PASSWORD
+  ```
+
+  The iOS IPA is unsigned: re-sign it with your own Apple ID, or
   install it with a sideloading tool such as AltStore or Sideloadly. For
   Android, enable USB debugging and authorize your computer, then replace
   `VERSION` with the downloaded release version:

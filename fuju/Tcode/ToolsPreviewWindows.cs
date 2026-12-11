@@ -16,30 +16,50 @@ public sealed partial class Workspace
     {
         private IComObject<ICoreWebView2Controller>? controller;
         private IComObject<ICoreWebView2>? webview;
-        private bool closed;
+        private bool closed, visible;
         private string? destination;
+        private DirectoryInfo? temporaryProfile;
         private RECT bounds;
 
-        public static WindowsPreview? Open(nint handle)
+        public static WindowsPreview? Open(nint handle, Uri? proxy, string bootstrap)
         {
             if (WebView2Utilities.GetAvailableCoreWebView2BrowserVersionString() is null)
                 return null;
             var instance = new WindowsPreview();
-            instance.Initializing = instance.Initialize(handle);
+            instance.Initializing = instance.Initialize(handle, proxy, bootstrap);
             return instance;
         }
 
         private Task Initializing { get; set; } = Task.CompletedTask;
 
-        private async Task Initialize(nint handle)
+        private async Task Initialize(nint handle, Uri? proxy, string bootstrap)
         {
+            using var options = new CoreWebView2EnvironmentOptions();
             var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tcode", "Preview");
-            using var environment = await WebView2.Functions.CreateCoreWebView2EnvironmentWithOptionsAsync(null, profile, null);
+            if (proxy != null)
+            {
+                temporaryProfile = Directory.CreateTempSubdirectory("tcode-preview-");
+                profile = temporaryProfile.FullName;
+                string arguments =
+                    $"--proxy-server={proxy.GetLeftPart(UriPartial.Authority)} --proxy-bypass-list=<-loopback> --disable-quic " +
+                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+                var pointer = Marshal.StringToCoTaskMemUni(arguments);
+                try { Marshal.ThrowExceptionForHR(options.put_AdditionalBrowserArguments(new PWSTR(pointer)).Value); }
+                finally { Marshal.FreeCoTaskMem(pointer); }
+            }
+            using var environment = await WebView2.Functions.CreateCoreWebView2EnvironmentWithOptionsAsync(null, profile, options);
             if (closed || environment is null)
                 return;
-            var created = await environment.CreateCoreWebView2ControllerAsync(handle);
-            if (created == null)
-                return;
+            IComObject<ICoreWebView2Controller>? created;
+            if (proxy == null) created = await environment.CreateCoreWebView2ControllerAsync(handle);
+            else
+            {
+                using var privateOptions = environment.CreateCoreWebView2ControllerOptions()
+                    ?? throw new InvalidOperationException("WebView2 private profiles are unavailable");
+                privateOptions.IsInPrivateModeEnabled = true;
+                created = await environment.CreateCoreWebView2ControllerWithOptionsAsync(handle, privateOptions);
+            }
+            if (created == null) throw new InvalidOperationException("WebView2 could not create its controller");
             if (closed)
             {
                 created.Object.Close();
@@ -48,8 +68,12 @@ public sealed partial class Workspace
             }
             controller = created;
             controller.Bounds = bounds;
+            controller.IsVisible = visible;
             webview = controller.CoreWebView2;
-            if (destination != null)
+            if (webview == null) throw new InvalidOperationException("WebView2 is unavailable");
+            await webview.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
+                new JsonObject { ["source"] = bootstrap, ["worldName"] = "tcode" }.ToJsonString());
+            if (!closed && destination != null)
                 webview?.Navigate(destination);
         }
 
@@ -130,6 +154,11 @@ public sealed partial class Workspace
             destination = address;
             webview?.Navigate(address);
         }
+        public void SetVisible(bool show)
+        {
+            visible = show;
+            controller?.IsVisible = show;
+        }
         public void Back() => webview?.GoBack();
         public void Forward() => webview?.GoForward();
         public void Stop() => webview?.Stop();
@@ -140,6 +169,20 @@ public sealed partial class Workspace
             webview?.Dispose();
             controller?.Object.Close();
             controller?.Dispose();
+            if (temporaryProfile is { } directory) _ = RemoveProfile(directory);
+        }
+
+        private static async Task RemoveProfile(DirectoryInfo directory)
+        {
+            // The WebView2 browser process releases its profile after its last controller closes.
+            for (int attempt = 0; attempt < 30; attempt++)
+            {
+                try { directory.Delete(true); return; }
+                catch (DirectoryNotFoundException) { return; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                await Task.Delay(1000).ConfigureAwait(false);
+            }
         }
     }
 }

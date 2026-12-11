@@ -84,10 +84,11 @@ fn attach(host: NativeClientHost, id: &str) -> Reply {
                 _ => None,
             };
             let path = state.transfer_path();
+            let online = state.is_connected();
             state_link.set_connection_state(state);
             if writer
                 .send(Ok(
-                    json!({"type":"connection_path","content":{"path":path}}),
+                    json!({"type":"connection_path","content":{"path":path, "online":online}}),
                 ))
                 .await
                 .is_err()
@@ -128,15 +129,10 @@ fn attach(host: NativeClientHost, id: &str) -> Reply {
 fn device_request(attachment: &Arc<Attachment>, line: &str) -> Reply {
     let message: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
     let id = message["id"].as_u64().ok_or("Missing device request ID.")?;
-    if let Some(url) = message["preview_url"].as_str() {
-        let result = attachment
-            .preview
-            .lock()
-            .unwrap()
-            .as_mut()
-            .ok_or_else(|| "Remote preview transport unavailable".to_owned())
-            .and_then(|routes| routes.navigate(url))
-            .map_err(|e| tcode_protocol::ProtocolError::new("preview", e));
+    if message.get("preview_url").is_some() || message.get("preview_proxy").is_some() {
+        let request: tcode_traverse::preview::DevicePreviewRequest =
+            serde_json::from_value(message).map_err(|error| error.to_string())?;
+        let result = request.respond(attachment.preview.lock().unwrap().as_mut());
         attachment
             .send
             .send_blocking(Ok(
@@ -228,6 +224,10 @@ fn exchange(attachment: &Arc<Attachment>, line: &str) -> Reply {
 
 fn call(op: &str, dir: &str, device: &str, platform: &str, handle: u64, argument: &str) -> Reply {
     match op {
+        "markup" => {
+            let args: Value = serde_json::from_str(argument).map_err(|e| e.to_string())?;
+            tcode_fuju_markup::render(args["type"].as_str().unwrap_or(""), &args)
+        }
         "diagram" => {
             let args: Value = serde_json::from_str(argument).map_err(|e| e.to_string())?;
             let source = args["source"].as_str().ok_or("Missing diagram source.")?;
@@ -291,14 +291,25 @@ fn call(op: &str, dir: &str, device: &str, platform: &str, handle: u64, argument
             }
             Ok(Value::Null)
         }
-        "read" | "write" => {
+        "read" | "write" | "cursor" => {
             let attachment = attachments()
                 .lock()
                 .unwrap()
                 .get(&handle)
                 .cloned()
                 .ok_or("Connection closed.")?;
-            if op == "write" {
+            if op == "cursor" {
+                let cursor: Value = serde_json::from_str(argument).map_err(|e| e.to_string())?;
+                let id = cursor["session"].as_str().ok_or("Missing session id.")?;
+                let after = cursor["after"].as_u64().ok_or("Missing session cursor.")?;
+                attachment.link.remember_after(
+                    &tcode_protocol::Topic::SessionEvents {
+                        session_id: id.into(),
+                    },
+                    after,
+                );
+                Ok(Value::Null)
+            } else if op == "write" {
                 exchange(&attachment, argument)
             } else {
                 match attachment.receive.recv_blocking() {

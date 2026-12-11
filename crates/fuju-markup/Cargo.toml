@@ -1,0 +1,13 @@
+[package]
+name = "tcode-fuju-markup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+latex-rust = "3.0.1"
+serde_json = "1"
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }

@@ -19,9 +19,21 @@ public sealed partial class Workspace
     private void OpenMessageHit(JsonNode hit)
     {
         string session = Field(hit, "session_id");
-        messageHit = (session, Field(hit, "entry_id"));
+        OpenAtEntry(session, Field(hit, "entry_id"));
+    }
+
+    private void OpenAtEntry(string session, string? entry)
+    {
         SelectSession(session);
-        window.Post(RevealMessageHit);
+        var slot = (paneOwner ?? this).ActivePane;
+        slot.PendingEntry = null;
+        if (string.IsNullOrEmpty(entry)) return;
+        if (slot.View is { } view)
+        {
+            view.messageHit = (session, entry);
+            window.Post(view.RevealMessageHit);
+        }
+        else slot.PendingEntry = entry;
     }
 
     private void RevealMessageHit()

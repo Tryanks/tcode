@@ -39,7 +39,34 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     private IReadOnlyList<JsonNode> Records => replica.Records;
     private long HistoryFrom => replica.HistoryFrom;
     private string L(string key) => locale.Get(key);
+    private (string Id, long? Position)? requestedThread;
+    internal bool IsMachine(string machine) => IsLocalHost && (string?)Hosting?["host_id"] == machine;
+    internal void RequestThread(string id, long? position)
+    {
+        requestedThread = (id, position);
+        openLatest = false;
+        triedNavigation = true;
+        if (Online && Scope != null) OpenRequestedThread();
+    }
+    private void OpenRequestedThread()
+    {
+        if (requestedThread is not { } request || Scope == null) return;
+        string id = request.Id;
+        if ((string?)Scope["type"] != "full" && !replica.Sessions.ContainsKey(id)) return;
+        requestedThread = null;
+        OpenAtEntry(id, request.Position is { } at ? "#" + at : null);
+    }
     internal JsonNode? MachineGroup { get { _ = Revision; return Hosting?["group"]; } }
+    internal bool CanCreateGroupThread { get { _ = Revision; return Online && !ViewOnly && (string?)Scope?["type"] == "full"; } }
+    internal void StartGroupThread() => _ = NewThread();
+    internal IEnumerable<JsonNode> GroupThreads(string query)
+    {
+        _ = IndexRevision;
+        if (!Online || (string?)Scope?["type"] != "full") return [];
+        return replica.Sessions.Values.Where(s => s["archived_at"] == null &&
+            ((string?)s["title"] ?? "").Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase));
+    }
+    internal Node GroupThreadRow(JsonNode thread, Action activate) => ThreadRow(thread, activate);
     internal Node GroupSection(string name, Action activate, bool initiallyExpanded, Action<bool> saveExpanded)
     {
         var expanded = new Signal<bool>(initiallyExpanded);
@@ -47,7 +74,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             SubtleButton("+", () => { activate(); _ = NewThread(); }).AccessibleName(L("sidebar.create_thread"))
                 .Visible(() => { _ = Revision; return Online && !ViewOnly; })),
             Show(() => !Online, () => Text(() => Error).Wrap()),
-            Show(() => expanded.Value, () => Column(For(SidebarEntries, row => row.Key, row => SidebarItem(row, activate))))).Gap(4).AlignItems(Align.Stretch);
+            Show(() => { _ = IndexRevision; return expanded.Value && Online && (string?)Scope?["type"] == "full"; }, () => Column(For(SidebarEntries, row => row.Key, row => SidebarItem(row, activate))))).Gap(4).AlignItems(Align.Stretch);
     }
     private void Refresh() => Revision++;
     private void OpenConversation()
@@ -67,7 +94,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         ObserveDevicePreferences();
         _ = Connect();
         return WithShortcuts(Column(
-            Show(() => Error.Length > 0, () => Row(Text(() => Error).Wrap().Grow(),
+            Show(() => MigrationState.Length > 0, MigrationView),
+            Show(() => Error.Length > 0 && MigrationState.Length == 0, () => Row(Text(() => Error).Wrap().Grow(),
                 Button(L("hosts.local.retry"), Connect).Visible(() => !Online),
                 SubtleButton("×", () => Error = "").AccessibleName(L("hosts.close"))).Gap(8).Padding(8)),
             Dynamic(() =>
@@ -79,7 +107,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                     Show(() => window.Size.Width >= 900 || Page != "threads", () =>
                         HostPanes().Grow())
                 ).AlignItems(Align.Stretch).Grow();
-            }).Grow()
+            }).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
     }
 
@@ -129,10 +157,15 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 break;
             case "index_snapshot":
                 RestoreDeviceNavigation();
+                OpenRequestedThread();
                 if (openLatest)
                 {
                     openLatest = false;
-                    _ = SelectResult(SendCommand("open_latest_session"));
+                    if (!ViewOnly && (string?)Scope?["type"] == "full")
+                        _ = SelectResult(SendCommand("open_latest_session"));
+                    else if (replica.Sessions.Values.Where(row => row["archived_at"] == null)
+                        .OrderByDescending(row => (long?)row["updated_at"]).FirstOrDefault() is { } latest)
+                        SelectSession(latest["id"]!.ToString());
                 }
                 goto case "index_upsert_session";
             case "index_upsert_session": case "index_upsert_project":

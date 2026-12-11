@@ -13,9 +13,21 @@ internal sealed partial class Connection : IAsyncDisposable
     private Task? pump;
     private long nextRequest;
     private string machine = "local";
+#if !IOS && !ANDROID
+    internal Connection(Delivery? deferred = null)
+    {
+        ownsDelivery = deferred == null;
+        delivery = deferred ?? new Delivery();
+    }
+    private readonly bool ownsDelivery;
+    private readonly Delivery delivery;
+#endif
     private int disposed;
+    private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? transportPath;
     internal string? Path => Volatile.Read(ref transportPath);
+    private bool available = !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
+    internal bool Available => Volatile.Read(ref available);
     internal bool Closed => lifetime.IsCancellationRequested;
     internal bool CanRetry { get; private set; } = true;
 
@@ -27,7 +39,7 @@ internal sealed partial class Connection : IAsyncDisposable
     }
 
     internal async Task StartAsync(string? hostId, Action<JsonNode> onEvent, Action<string> onError,
-        Action<string>? onDeliveryError = null)
+        Action<string>? onDeliveryError = null, Action<bool>? onAvailability = null)
     {
         await startup.WaitAsync(lifetime.Token).ConfigureAwait(false);
         try
@@ -39,33 +51,26 @@ internal sealed partial class Connection : IAsyncDisposable
                 hostId == null && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() ? "local" : null;
             await OpenAsync(hostId, lifetime.Token).ConfigureAwait(false);
             lifetime.Token.ThrowIfCancellationRequested();
-            pump = ReadLoopAsync(onEvent, onError);
+            pump = ReadLoopAsync(onEvent, onError, onAvailability);
 #if !IOS && !ANDROID
-            var entries = await OutboxAsync(new() { ["op"] = "list" }, lifetime.Token).ConfigureAwait(false);
-            foreach (var entry in (entries?["entries"] as JsonArray ?? []).OfType<JsonObject>())
-            {
-                var command = entry["command"];
-                if ((string?)entry["key"] is not { Length: > 0 } key || (string?)command?["type"] is not { } type)
-                    throw new InvalidDataException("Invalid saved command.");
-                _ = RestoreCommandAsync(key, type, command["content"], onDeliveryError);
-            }
+            await delivery.Attach(this, onDeliveryError).ConfigureAwait(false);
 #endif
         }
         finally { startup.Release(); }
     }
 
-#if !IOS && !ANDROID
-    private async Task RestoreCommandAsync(string key, string type, JsonNode? content, Action<string>? report)
-    {
-        try { await RequestCoreAsync("command", type, content, lifetime.Token, null, key).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception error) { report?.Invoke(error.Message); }
-    }
-#endif
-
-    internal Task<JsonNode?> RequestAsync(string kind, string type, JsonNode? content,
+    internal async Task<JsonNode?> RequestAsync(string kind, string type, JsonNode? content,
         CancellationToken cancel = default, long? after = null)
-        => RequestCoreAsync(kind, type, content, cancel, after, null);
+    {
+#if !IOS && !ANDROID
+        if (kind == "command")
+        {
+            using var owner = ownsDelivery ? CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token) : null;
+            return await delivery.Send(machine, type, content, owner?.Token ?? cancel).ConfigureAwait(false);
+        }
+#endif
+        return await RequestCoreAsync(kind, type, content, cancel, after, null).ConfigureAwait(false);
+    }
 
     private sealed class Rejected(string message) : IOException(message);
 
@@ -87,21 +92,7 @@ internal sealed partial class Connection : IAsyncDisposable
         if (kind == "subscribe") subscriptions[id] = 0;
         try
         {
-            var stored = savedKey != null;
-            await writer.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-#if !IOS && !ANDROID
-                if (key != null && !stored)
-                {
-                    var put = new JsonObject { ["op"] = "put", ["key"] = key, ["command"] = payload.DeepClone() };
-                    var reply = await OutboxAsync(put, token).ConfigureAwait(false);
-                    stored = (bool?)reply?["saved"] == true;
-                }
-#endif
-                await WriteAsync(request.ToJsonString(), token).ConfigureAwait(false);
-            }
-            finally { writer.Release(); }
+            await WriteMessageAsync(request, token).ConfigureAwait(false);
             var acknowledged = false;
             try
             {
@@ -117,10 +108,10 @@ internal sealed partial class Connection : IAsyncDisposable
             finally
             {
 #if !IOS && !ANDROID
-                if (acknowledged && stored)
+                if (acknowledged && savedKey != null)
                     await OutboxAsync(new() { ["op"] = "retire", ["key"] = key }, CancellationToken.None).ConfigureAwait(false);
 #else
-                _ = (acknowledged, stored);
+                _ = acknowledged;
 #endif
             }
         }
@@ -138,7 +129,7 @@ internal sealed partial class Connection : IAsyncDisposable
         finally { writer.Release(); }
     }
 
-    private async Task ReadLoopAsync(Action<JsonNode> onEvent, Action<string> onError)
+    private async Task ReadLoopAsync(Action<JsonNode> onEvent, Action<string> onError, Action<bool>? onAvailability)
     {
         try
         {
@@ -152,6 +143,11 @@ internal sealed partial class Connection : IAsyncDisposable
                 if (kind == "connection_path")
                 {
                     Volatile.Write(ref transportPath, (string?)content["path"]);
+                    if ((bool?)content["online"] is { } online && online != Available)
+                    {
+                        Volatile.Write(ref available, online);
+                        onAvailability?.Invoke(online);
+                    }
                     continue;
                 }
                 if (kind == "original")
@@ -183,11 +179,15 @@ internal sealed partial class Connection : IAsyncDisposable
             if (!lifetime.IsCancellationRequested)
             {
                 foreach (var waiter in pending.Values) waiter.TrySetException(error);
+#if !IOS && !ANDROID
+                if (!CanRetry) delivery.RejectAwaiting(error);
+#endif
                 onError(error.Message);
             }
         }
         finally
         {
+            Volatile.Write(ref available, false);
             Volatile.Write(ref transportPath, null);
             await lifetime.CancelAsync();
         }
@@ -195,11 +195,24 @@ internal sealed partial class Connection : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        await lifetime.CancelAsync();
-        await startup.WaitAsync().ConfigureAwait(false);
-        try { await CloseAsync().ConfigureAwait(false); }
-        finally { startup.Release(); }
-        if (pump != null) await pump.ConfigureAwait(false);
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            await stopped.Task.ConfigureAwait(false);
+            return;
+        }
+        try
+        {
+            await lifetime.CancelAsync();
+            await startup.WaitAsync().ConfigureAwait(false);
+            try { await CloseAsync().ConfigureAwait(false); }
+            finally { startup.Release(); }
+            if (pump != null) await pump.ConfigureAwait(false);
+            stopped.TrySetResult();
+        }
+        catch (Exception error)
+        {
+            stopped.TrySetException(error);
+            throw;
+        }
     }
 }

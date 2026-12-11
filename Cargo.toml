@@ -10,6 +10,7 @@ members = [
     "crates/editor",
     "crates/fuju-host",
     "crates/fuju-mobile",
+    "crates/fuju-markup",
     "crates/web",
     "crates/services",
     "crates/runtime",
