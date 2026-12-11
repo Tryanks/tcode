@@ -172,9 +172,11 @@ class Settings:
             if not match and modal:
                 # Isolate the dialog paper from the dimmed workspace. Dark GPUI dialogs
                 # otherwise disappear into the page-wide adaptive OCR threshold.
-                left = max(0, width // 2 - 224)
-                right = min(width, width // 2 + 224)
-                match, dialog_text = witness(pixels, (left, 78, right, min(744, region[3])))
+                half_width = 320 if name == 'settings-hosted-space' else 224
+                left = max(0, width // 2 - half_width)
+                right = min(width, width // 2 + half_width)
+                bottom = 840 if name == 'settings-hosted-space' else 744
+                match, dialog_text = witness(pixels, (left, 78, right, min(bottom, region[3])))
                 text += '\n\nDialog region\n' + dialog_text
             return match, text
         match, text = verify(pixels, self.width, region)
@@ -273,6 +275,8 @@ def capture_children(driver, targets, fixture_scene, profile):
             driver.select(section)
             for i, action in enumerate(actions):
                 area = driver.body if i == 0 or action == 'Field Notes' else (0, 16, driver.width, 840)
+                if i and name in ('settings-rename-space', 'settings-delete-space'):
+                    area = (max(0, driver.width // 2 - 320), 78, min(driver.width, driver.width // 2 + 320), 840)
                 if action == 'Notebook space' and fixture_scene != 'settings-hosted-space':
                     raise RuntimeError('The separate disposable space fixture is required.')
                 if name in ('settings-group-leave','settings-group-label') and fixture_scene != 'settings-web-group':
@@ -289,7 +293,7 @@ def capture_children(driver, targets, fixture_scene, profile):
                     'New space': ('New space','New'),
                     # This fixture contains one paused space. Its status pill stays
                     # visible when the narrow name column has collapsed entirely.
-                    'Notebook space': ('Notebook space','Paused'),
+                    'Notebook space': ('Paused', 'Notebook space') if driver.width == 390 else ('Notebook space', 'Paused'),
                     'Add Git platform': ('Add Git platform','Add Git'),
                     'github.com': ('github.com','GitHub','Connect'),
                     'forgejo.example.invalid': ('forgejo.example.invalid', 'Manage', 'Paused'),
@@ -299,6 +303,10 @@ def capture_children(driver, targets, fixture_scene, profile):
                 movements = (16000, 900, -700, -16000) if action in ('Add project', 'Restore defaults', 'Leave group') else (0, 520, 520, 520, -1900)
                 if driver.width == 390 and action in ('Add project', 'Restore defaults', 'Leave group'):
                     movements = (4000,) * 28
+                if driver.width == 390 and section == 'group' and action == 'Rename':
+                    # A single-letter-wide warning precedes the fixture's one machine.
+                    # Its rename control sits above the Leave group card at the end.
+                    movements = (16000, -220, -220, -220, -300, -300)
                 previous = None
                 for move in movements:
                     if move: driver.wheel(driver.width-35, 645, move)
