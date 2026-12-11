@@ -142,53 +142,6 @@ public sealed partial class Workspace
             "sidebar.remove_project_action", () => Command("delete_project", new() { ["project_id"] = id }));
     }
 
-    private async Task ChooseProjectIcon(string project, string root)
-    {
-        var listing = new Signal<JsonNode?>(null);
-        var selected = new Signal<string>("");
-        var directory = new Signal<string>(root);
-        int asked = 0;
-        async Task Browse(string path)
-        {
-            int generation = ++asked;
-            var result = await Query("browse_icon_images", new() { ["directory"] = path });
-            if (generation != asked || result?["content"] is not { } files) return;
-            listing.Value = files;
-            directory.Value = (string?)files["directory"] ?? path;
-            selected.Value = "";
-        }
-        _ = Browse(root);
-        var body = Column(TextField(() => directory.Value, v => { asked++; directory.Value = v; })
-            .Header(L("project_icon.folder")), Button(L("project_icon.go"), async ct => await Browse(directory.Value)),
-            ScrollView(Dynamic(() =>
-            {
-                var rows = new List<Node>();
-                if ((string?)listing.Value?["parent"] is { } parent)
-                    rows.Add(Button("..", async ct => await Browse(parent)).AccessibleName(L("project_icon.parent")));
-                foreach (var item in Entries(listing.Value?["entries"]))
-                {
-                    string path = (string)item["path"]!;
-                    string title = (string?)item["name"] ?? path;
-                    if ((bool?)item["is_dir"] == true) rows.Add(SubtleButton(title, async ct => await Browse(path)));
-                    else rows.Add(ToggleButton(title, () => selected.Value == path, v => selected.Value = v ? path : ""));
-                }
-                return Column(rows.ToArray()).Gap(4);
-            })).Height(220)).Gap(6);
-        var choice = await Dialog.Show(this, new ContentDialog
-        {
-            Title = L("project_icon.title"), Content = () => body,
-            PrimaryButtonText = L("project_icon.choose"), IsPrimaryButtonEnabled = () => selected.Value.Length > 0,
-            SecondaryButtonText = L("project_icon.default"), CloseButtonText = L("settings.cancel")
-        });
-        asked++;
-        if (choice == ContentDialogResult.Secondary) Command("set_project_icon", new() { ["project_id"] = project, ["png"] = null });
-        if (choice != ContentDialogResult.Primary) return;
-        var result = await Query("read_icon_image", new() { ["path"] = selected.Value });
-        if ((string?)result?["type"] != "file_bytes" || (string?)result["content"] is not { } image) return;
-        var png = new JsonArray(Convert.FromBase64String(image).Select(b => (JsonNode?)JsonValue.Create(b)).ToArray());
-        Command("set_project_icon", new() { ["project_id"] = project, ["png"] = png });
-    }
-
     private async Task MoveProjectToMachine(string projectId, string name)
     {
         var machines = Entries(Hosting?["group"]?["machines"]).Where(m => (bool?)m["this_machine"] != true).ToList();
