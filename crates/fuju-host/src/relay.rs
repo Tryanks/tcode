@@ -399,6 +399,10 @@ async fn stream_original(
     let result = async {
         let opener = opener.ok_or_else(|| "Original file transfer is unavailable".to_string())?;
         let mut original = Reading(opener.open(target).await.map_err(|e| e.message)?);
+        output
+            .send((id, json!({"id":id,"metadata":original.0.metadata}), false))
+            .await
+            .map_err(|e| e.to_string())?;
         while let Some(block) = original.0.reader.read().await.map_err(|e| e.message)? {
             let block = base64::engine::general_purpose::STANDARD.encode(block);
             output

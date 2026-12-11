@@ -127,7 +127,7 @@ public sealed partial class Workspace
             });
         }
         var preview = Dynamic(() => railShotSource.Value is { } image
-            ? Image(image).Height(126).AccessibleName(L("chat.rail_screen")).Clickable(() => _ = Full())
+            ? Image(image).Height(126).AccessibleName(L("chat.rail_screen")).Clickable(() => OpenImage(L("chat.rail_screen"), image, OriginalItem(session, shot.Item, shot.Index)))
             : Stack().Height(126));
         var bar = Row().AlignItems(Align.Center).Gap(4);
         if (shot.Timestamp is { } ts) bar.Add(Text(ThreadAge(ts / 1000)).FontSize(12).Color(Design.Muted).Grow());
@@ -159,13 +159,6 @@ public sealed partial class Workspace
                 if (!Unmounted.IsCancellationRequested && SessionId == session && requestedRailShot == key)
                     railShotSource.Value = ImageSource.FromBytes(bytes);
             });
-        }
-        async Task Full()
-        {
-            var image = await Query("read_item_image", Fields());
-            if (session != SessionId || image?["content"] is not JsonValue encoded) return;
-            var original = ImageSource.FromBytes(Convert.FromBase64String(encoded.ToString()));
-            await SettingsDialog(L("chat.rail_screen"), _ => Image(original).MaxHeight(window.Size.Height * .7f), wide: true);
         }
     }
 }

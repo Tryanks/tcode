@@ -9,7 +9,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private sealed class MermaidFence(string source, Locale language) : Component
+    private sealed class MermaidFence(string source, Locale language, Workspace? owner) : Component
     {
         private readonly Signal<bool> showSource = new(false);
         private readonly Signal<JsonNode?> diagram = new(null);
@@ -27,8 +27,10 @@ public sealed partial class Workspace
                 if (diagram.Value is not { } result) return Text(language.Get("markdown.mermaid_drawing"));
                 float width = (float?)result["width"] ?? 1, height = (float?)result["height"] ?? 1;
                 float scale = Math.Min(1, Math.Min(Math.Max(160, app.Size.Width - 48) / Math.Max(1, width), 600 / Math.Max(1, height)));
-                return Image(SvgSource.FromText((string)result["svg"]!)).MaxWidth(width * scale)
-                    .Height(Math.Max(1, height * scale)).AccessibleName(language.Get("markdown.mermaid_diagram"));
+                var graphicSource = SvgSource.FromText((string)result["svg"]!);
+                string title = language.Get("markdown.mermaid_diagram");
+                var graphic = Image(graphicSource).MaxWidth(width * scale).Height(Math.Max(1, height * scale)).AccessibleName(title);
+                return owner == null ? graphic : graphic.Focusable().Clickable(() => owner.OpenImage(title, graphicSource));
             }), Dynamic(() =>
                 SubtleButton(language.Get(showSource.Value ? "markdown.mermaid_show_diagram" : "markdown.mermaid_show_source"),
                     () => showSource.Value = !showSource.Value).AlignSelf(Align.Start).FontSize(12)

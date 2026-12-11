@@ -367,8 +367,21 @@ public sealed partial class Workspace
                 _ = draft.Changes.Value;
                 var files = Wrap().Gap(4);
                 foreach (var file in draft.Files)
-                    files.Add(Button(file.Name + " ×", async () => await RemoveFile(host, id, draft, file))
-                        .AccessibleName(L("attach.remove_file") + " " + file.Name));
+                {
+                    if (!IsImagePath(file.Path))
+                    {
+                        files.Add(Button(file.Name + " ×", async () => await RemoveFile(host, id, draft, file))
+                            .AccessibleName(L("attach.remove_file") + " " + file.Name));
+                        continue;
+                    }
+                    var original = OriginalFile(file.Path);
+                    var thumbnail = ImageTile(file.Name, original, 18, 18);
+                    var open = Row(thumbnail, Text(file.Name).Font(Design.Mono).FontSize(12).MaxLines(1))
+                        .Gap(4).AlignItems(Align.Center).Focusable().Clickable(() => OpenImage(file.Name, null, original));
+                    files.Add(Row(open, Design.IconButton("close", L("composer.remove_image"),
+                            () => _ = RemoveFile(host, id, draft, file), 12, 20))
+                        .Gap(4).AlignItems(Align.Center).Padding(4, 2).CornerRadius(6).Background(Design.Secondary));
+                }
                 return files;
             }),
             completions,

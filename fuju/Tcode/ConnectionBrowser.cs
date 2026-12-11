@@ -86,7 +86,7 @@ internal sealed partial class Connection
         return Encoding.UTF8.GetString(message.GetBuffer(), 0, checked((int)message.Length));
     }
 
-    internal async Task CopyOriginalAsync(JsonNode target, Stream destination, CancellationToken cancel)
+    internal async Task CopyOriginalAsync(JsonNode target, Stream destination, CancellationToken cancel, Action<ImageTransferProgress>? progress = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             new Uri(origin ?? throw new IOException("Connection closed."), "/original?target=" + Uri.EscapeDataString(target.ToJsonString())));
@@ -94,7 +94,25 @@ internal sealed partial class Connection
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         using var reader = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
-        await reader.CopyToAsync(destination, cancel).ConfigureAwait(false);
+        if (progress == null)
+        {
+            await reader.CopyToAsync(destination, cancel).ConfigureAwait(false);
+            return;
+        }
+        Fuju.Size? size = null;
+        if (response.Headers.TryGetValues("X-Image-Dimensions", out var dimensions) &&
+            dimensions.FirstOrDefault()?.Split('x') is [var w, var h] &&
+            int.TryParse(w, out int width) && int.TryParse(h, out int height)) size = new(width, height);
+        var status = new ImageTransferProgress(0, response.Content.Headers.ContentLength, size, response.Content.Headers.ContentType?.MediaType);
+        progress(status);
+        byte[] buffer = new byte[64 * 1024];
+        int count;
+        while ((count = await reader.ReadAsync(buffer, cancel).ConfigureAwait(false)) != 0)
+        {
+            await destination.WriteAsync(buffer.AsMemory(0, count), cancel).ConfigureAwait(false);
+            status = status with { Received = status.Received + count };
+            progress(status);
+        }
     }
 
     private Task CloseAsync()

@@ -36,12 +36,15 @@ public sealed partial class Workspace
                 return new Formula(math.Lines.ToString(), true, open?.locale ?? new Locale());
 #if !TCODE_BROWSER
             case FencedCodeBlock fence when string.Equals(fence.Info, "mermaid", StringComparison.OrdinalIgnoreCase):
-                return new MermaidFence(fence.Lines.ToString(), open?.locale ?? new Locale());
+                return new MermaidFence(fence.Lines.ToString(), open?.locale ?? new Locale(), open);
 #endif
             case FencedCodeBlock fenced when fenced.Info is { Length: > 0 } language:
                 return CodeFence(new HighlightedCode(fenced.Lines.ToString(), language), fenced.Lines.ToString(), language, open);
             case CodeBlock code:
                 return CodeFence(Text(code.Lines.ToString()).Font(CodeFont).Wrap().Selectable(), code.Lines.ToString(), "", open);
+            case ParagraphBlock paragraph when open != null && paragraph.Inline?.FirstChild is LinkInline { IsImage: true, NextSibling: null } image
+                && open.MarkdownImage(image, null) is { } blockImage:
+                return blockImage;
             case ParagraphBlock paragraph:
                 return InlineText(paragraph.Inline, open);
             case Table table:
@@ -110,6 +113,11 @@ public sealed partial class Workspace
             }
             if (inline is LinkInline hyperlink)
             {
+                if (hyperlink.IsImage && open?.MarkdownImage(hyperlink, link) is { } image)
+                {
+                    spans.Add(InlineObject(image, hyperlink.Title ?? hyperlink.Url ?? ""));
+                    continue;
+                }
                 AddInlines(hyperlink, spans, bold, italic, strike, hyperlink.Url, open);
                 continue;
             }
@@ -139,6 +147,38 @@ public sealed partial class Workspace
             if (inline is CodeInline) span.Font(CodeFont).Background(Design.Secondary);
             spans.Add(span);
         }
+    }
+
+    private Node? MarkdownImage(LinkInline image, string? link)
+    {
+        if (image.Url is not { Length: > 0 } address) return null;
+        string title = string.Concat(image.Descendants().OfType<LiteralInline>().Select(part => part.Content.ToString()));
+        if (title.Length == 0) title = image.Title ?? L("markdown.open_image");
+        Action? redirect = link == null ? null : () =>
+        {
+            if (Uri.TryCreate(link, UriKind.Absolute, out var uri) && WebLink(uri) is { } web) _ = UriLauncher.Open(web);
+            else _ = OpenMessageLink(link);
+        };
+        if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && !uri.IsFile)
+        {
+            Fuju.Imaging.ImageSource source;
+            if (uri.Scheme is "https" or "http") source = Fuju.Imaging.ImageSource.FromUri(uri);
+            else if (uri.Scheme == "data" && address.IndexOf(',') is var comma && comma > 0 &&
+                address.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) &&
+                address[..comma].EndsWith(";base64", StringComparison.OrdinalIgnoreCase))
+            {
+                try { source = DecodeViewerImage(Convert.FromBase64String(address[(comma + 1)..])); }
+                catch (FormatException) { return null; }
+            }
+            else return null;
+            return Image(source).MaxWidth(Math.Max(1, window.Size.Width - 32)).MaxHeight(720).AccessibleName(title)
+                .Focusable().Clickable(redirect ?? (() => OpenImage(title, source)));
+        }
+        string path = uri?.IsFile == true ? uri.LocalPath : Uri.UnescapeDataString(address);
+        if (!path.StartsWith('/') && !path.StartsWith('\\') && !(path.Length > 2 && path[1] == ':'))
+            path = Field(SessionMeta, "cwd").TrimEnd('/', '\\') + "/" + path;
+        return new ImageThumbnail(this, title, OriginalFile(path), Math.Clamp(window.Size.Width - 32, 1, 720),
+            720, null, fitted: true, redirect);
     }
 
     private async Task OpenMessageLink(string address)
@@ -177,8 +217,12 @@ public sealed partial class Workspace
         bool absolute = path.StartsWith('/') || path.StartsWith('\\') || path.Length > 2 && path[1] == ':';
         if (!absolute) path = cwd.TrimEnd('/', '\\') + "/" + path;
         string host = HostId, session = SessionId;
+        if (IsImagePath(path))
+        {
+            OpenImage(Path.GetFileName(path.Replace('\\', '/')), null, OriginalFile(path));
+            return;
+        }
         string? body = null;
-        if (!IsImagePath(path))
         {
             var response = await Query("read_file_preview", new() { ["path"] = path }).ConfigureAwait(false);
             if (Field(response, "type") == "file_bytes")

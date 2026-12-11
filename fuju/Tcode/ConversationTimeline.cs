@@ -93,9 +93,9 @@ public sealed partial class Workspace
                 item = ChatDisclosure(L("harness_options.reasoning"), () => LinkedMarkdown(entry.Text));
                 break;
             case "image_read":
-                item = value["image"]?["data_base64"]?.ToString() is { Length: > 0 } encoded
-                    ? Image(ImageSource.FromBytes(Convert.FromBase64String(encoded))).Height(220).AccessibleName(Field(value, "path"))
-                    : AttachmentPreview(Field(value, "path"));
+                string imagePath = Field(value, "path");
+                item = ImageTile(Path.GetFileName(imagePath.Replace('\\', '/')), OriginalItem(id, entry.ItemId, 0),
+                    120, 80, Field(value["image"], "data_base64"));
                 break;
             case "file_change":
             case "turn_changes_updated":
@@ -125,9 +125,15 @@ public sealed partial class Workspace
                             if (Field(answer, "type") == "item_output") output.Value = Field(answer, "content");
                         }));
                     if (value["exit_code"] is { } exit) tool.Add(Body("$? = " + exit));
+                    var images = Wrap().Gap(8);
+                    int index = 0;
                     foreach (var image in Elements(value["image_reads"]))
-                        if (Field(image, "data_base64") is { Length: > 0 } data)
-                            tool.Add(Image(ImageSource.FromBytes(Convert.FromBase64String(data))).Height(180));
+                    {
+                        images.Add(ImageTile($"{title} · {index + 1}", OriginalItem(id, entry.ItemId, index),
+                            120, 80, Field(image, "data_base64")));
+                        index++;
+                    }
+                    if (index > 0) tool.Add(images);
                     return tool;
                 });
                 break;
@@ -344,16 +350,9 @@ public sealed partial class Workspace
 
     private Node AttachmentPreview(string path)
     {
-        var source = new Signal<ImageSource?>(null);
-        var controls = Wrap();
-        if (IsImagePath(path)) controls.Add(Button(path, async () =>
-        {
-            string host = HostId, session = SessionId;
-            var response = await Query("read_image_preview", new() { ["path"] = path, ["pixels"] = 900, ["cover"] = false });
-            if (session == SessionId && host == HostId && Field(response, "type") == "file_bytes")
-                source.Value = ImageSource.FromBytes(Convert.FromBase64String(Field(response, "content")));
-        }));
-        else controls.Add(Text(path).Wrap());
+        if (IsImagePath(path))
+            return ImageTile(Path.GetFileName(path.Replace('\\', '/')), OriginalFile(path), 120, 120);
+        var controls = Wrap(Text(path).Wrap());
         controls.Add(Button(L("export.download"), async token =>
         {
             if (connection is not { } machine) return;
@@ -365,6 +364,6 @@ public sealed partial class Workspace
             }
             catch (Exception error) when (!token.IsCancellationRequested) { Error = error.Message; }
         }));
-        return Column(controls.Gap(4), Show(() => source.Value != null, () => Image(() => source.Value).Height(220).AccessibleName(path))).Gap(4);
+        return controls.Gap(4);
     }
 }

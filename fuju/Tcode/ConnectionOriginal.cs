@@ -7,7 +7,7 @@ namespace Tcode;
 
 internal sealed partial class Connection
 {
-    private readonly ConcurrentDictionary<long, Channel<string>> originals = new();
+    private readonly ConcurrentDictionary<long, Channel<JsonNode>> originals = new();
 
     private async Task HandleOriginalAsync(JsonNode content)
     {
@@ -16,20 +16,20 @@ internal sealed partial class Connection
             blocks.Writer.TryComplete(new IOException(error.ToString()));
         else if ((bool?)content["complete"] == true)
             blocks.Writer.TryComplete();
-        else if (content["block"] is { } block)
+        else if (content["block"] != null || content["metadata"] != null)
         {
-            try { await blocks.Writer.WriteAsync((string)block!, lifetime.Token); }
+            try { await blocks.Writer.WriteAsync(content, lifetime.Token); }
             catch (ChannelClosedException) { }
         }
     }
 
-    internal async Task CopyOriginalAsync(JsonNode target, Stream destination, CancellationToken cancel)
+    internal async Task CopyOriginalAsync(JsonNode target, Stream destination, CancellationToken cancel, Action<ImageTransferProgress>? progress = null)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var token = linked.Token;
         token.ThrowIfCancellationRequested();
         var id = Interlocked.Increment(ref nextRequest);
-        var blocks = Channel.CreateBounded<string>(4);
+        var blocks = Channel.CreateBounded<JsonNode>(4);
         originals[id] = blocks;
         var requested = false;
         var finished = false;
@@ -37,8 +37,23 @@ internal sealed partial class Connection
         {
             await WriteMessageAsync(new JsonObject { ["id"] = id, ["original"] = target.DeepClone() }, token);
             requested = true;
-            await foreach (var block in blocks.Reader.ReadAllAsync(token))
-                await destination.WriteAsync(Convert.FromBase64String(block), token);
+            ImageTransferProgress status = default;
+            await foreach (var packet in blocks.Reader.ReadAllAsync(token))
+            {
+                if (packet["metadata"] is { } metadata)
+                {
+                    var dimensions = metadata["dimensions"] as JsonArray;
+                    status = new(0, (long?)metadata["len"], dimensions?.Count == 2
+                        ? new Fuju.Size((int)dimensions[0]!, (int)dimensions[1]!) : null, (string?)metadata["mime"]);
+                }
+                else
+                {
+                    var bytes = Convert.FromBase64String((string)packet["block"]!);
+                    await destination.WriteAsync(bytes, token);
+                    status = status with { Received = status.Received + bytes.Length };
+                }
+                progress?.Invoke(status);
+            }
             finished = true;
         }
         finally

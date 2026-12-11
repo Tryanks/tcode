@@ -35,7 +35,7 @@ public sealed partial class Workspace
             {
                 if (failure.Value.Length != 0) return Text(failure.Value).Wrap();
                 if (content.Value.Length == 0) return Text(owner.L("chat.visualize_building"));
-                return RenderVisual(content.Value, owner.window.Theme, Math.Clamp((int)owner.window.Size.Width - 32, 240, 720))
+                return RenderVisual(content.Value, owner.window.Theme, Math.Clamp((int)owner.window.Size.Width - 32, 240, 720), owner)
                     .AccessibleName(Field(input, "title"));
             });
         }
@@ -83,7 +83,7 @@ public sealed partial class Workspace
         }
     }
 
-    internal static Node RenderVisual(string html, Theme theme, int width)
+    internal static Node RenderVisual(string html, Theme theme, int width, Workspace? owner = null)
     {
         if (Encoding.UTF8.GetByteCount(html) > VisualBytes) return Column();
         var device = new DefaultRenderDevice
@@ -100,7 +100,7 @@ public sealed partial class Workspace
         defaults.TextContent = ":root{" + string.Join(";", palette.Select(kv => kv.Key + ":" + kv.Value)) +
             "} body{color:var(--foreground);margin:0;font-size:14px} table{width:100%}";
         document.Head?.Prepend(defaults);
-        var renderer = new VisualRenderer(palette, width);
+        var renderer = new VisualRenderer(palette, width, owner);
         return renderer.Element(document.Body, 0) ?? Column();
     }
 
@@ -128,7 +128,7 @@ public sealed partial class Workspace
         };
     }
 
-    private sealed class VisualRenderer(Dictionary<string, string> palette, int width)
+    private sealed class VisualRenderer(Dictionary<string, string> palette, int width, Workspace? owner)
     {
         private int nodes;
         private static readonly HashSet<string> Hidden = ["base", "head", "script", "style", "template", "noscript",
@@ -278,18 +278,26 @@ public sealed partial class Workspace
             var view = Regex.Split(svg.GetAttribute("viewBox")?.Trim() ?? "", @"[\s,]+");
             float height = view.Length == 4 && Pixels(view[2]) is > 0 and var vw && Pixels(view[3]) is { } vh
                 ? width * vh / vw : Pixels(svg.GetAttribute("height")) ?? 180;
-            return Image(SvgSource.FromText(markup)).Height(Math.Clamp(height, 12, 1200)).AccessibleName(
-                svg.GetAttribute("aria-label") ?? svg.QuerySelector("title")?.TextContent ?? "SVG");
+            string label = svg.GetAttribute("aria-label") ?? svg.QuerySelector("title")?.TextContent ?? "SVG";
+            var source = SvgSource.FromText(markup);
+            var thumbnail = Image(source).Height(Math.Clamp(height, 12, 1200)).AccessibleName(label);
+            return owner == null ? thumbnail : thumbnail.Focusable().Clickable(() => owner.OpenImage(label, source));
         }
 
-        private static Node? Raster(IElement image)
+        private Node? Raster(IElement image)
         {
             var src = image.GetAttribute("src") ?? "";
             int comma = src.IndexOf(',');
             if (comma > 0 && src[..comma].ToLowerInvariant() is "data:image/png;base64" or "data:image/jpeg;base64" or
                 "data:image/gif;base64" or "data:image/webp;base64")
             {
-                try { return Image(ImageSource.FromBytes(Convert.FromBase64String(src[(comma + 1)..]))).MaxHeight(1024); }
+                try
+                {
+                    var source = ImageSource.FromBytes(Convert.FromBase64String(src[(comma + 1)..]));
+                    var label = image.GetAttribute("alt") ?? owner?.L("markdown.open_image") ?? "";
+                    var thumbnail = Image(source).MaxHeight(1024).AccessibleName(label);
+                    return owner == null ? thumbnail : thumbnail.Focusable().Clickable(() => owner.OpenImage(label, source));
+                }
                 catch (FormatException) { }
             }
             return image.GetAttribute("alt") is { Length: > 0 } alt ? Text(alt).Wrap() : null;
