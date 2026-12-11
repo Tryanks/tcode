@@ -287,6 +287,9 @@ def capture_children(driver, targets, fixture_scene, profile):
                 choices = {
                     'New collaboration': ('New collaboration','New'),
                     'New space': ('New space','New'),
+                    # This fixture contains one paused space. Its status pill stays
+                    # visible when the narrow name column has collapsed entirely.
+                    'Notebook space': ('Notebook space','Paused'),
                     'Add Git platform': ('Add Git platform','Add Git'),
                     'github.com': ('github.com','GitHub','Connect'),
                     'forgejo.example.invalid': ('forgejo.example.invalid', 'Manage', 'Paused'),
