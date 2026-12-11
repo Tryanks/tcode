@@ -420,26 +420,26 @@ public sealed partial class Workspace
 
     private Node ContextMeter()
     {
-        var usage = SessionStatus?["usage"];
-        long used = (long?)usage?["used_tokens"] ?? 0;
-        long capacity = (long?)usage?["context_window"] ?? (long?)SessionStatus?["context_window"] ?? 0;
+        var (_, _, percentage) = ContextUsage(SessionStatus);
         string label = L("composer.context_window_title");
         var meter = Canvas(context =>
         {
             var center = new Point(8, 8);
             context.StrokePath(context.NewPath().AddCircle(center, 7), context.Resolve(Design.Muted).WithAlpha(.35f), 2.5f);
-            if (used <= 0 || capacity <= 0) return;
-            int ticks = Math.Clamp((int)Math.Round(64d * used / capacity), 1, 64);
+            if (percentage is not > 0) return;
+            int ticks = Math.Clamp((int)Math.Round(64d * percentage.Value / 100), 1, 64);
             Point At(int tick)
             {
                 double angle = tick * Math.PI / 32 - Math.PI / 2;
                 return new Point(center.X + 7 * (float)Math.Cos(angle), center.Y + 7 * (float)Math.Sin(angle));
             }
-            for (int i = 0; i < ticks; i++) context.DrawLine(At(i), At(i + 1), context.Resolve(Design.Blue), 2);
+            for (int i = 0; i < ticks; i++) context.DrawLine(At(i), At(i + 1), context.Resolve(percentage > 90 ? Design.Danger : Design.Blue), 2);
         }).Width(16).Height(16);
-        return Stack(meter).Padding(4).CornerRadius(6).Hover(s => s.Background(Design.Hover))
+        Node? anchor = null;
+        anchor = Stack(meter).Padding(4).CornerRadius(6).Hover(s => s.Background(Design.Hover))
             .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(label).ToolTip(label)
-            .Clickable(() => _ = ComposerPanel(label, SessionActivity));
+            .Focusable().Clickable(() => OpenContextUsage(anchor!)).TestId("composer-context-meter");
+        return anchor;
     }
 
     private async Task ComposerPanel(string title, Func<Node> build) => await Dialog.Show(this, new ContentDialog

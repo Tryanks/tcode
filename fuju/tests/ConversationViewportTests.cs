@@ -90,6 +90,15 @@ public sealed class ConversationViewportTests
                 bool AtEnd(ListNode list) => list.MaxScrollOffset.Y - list.ScrollOffset.Y <= 1;
                 app.RunUntil(() => History() is { } list && list.ViewportSize.Height > 0, TimeSpan.FromSeconds(30));
                 app.RunUntil(() => app.TryFind(node => node.TestIdentifier == "composer-permissions") != null);
+                app.Click("composer-context-meter");
+                app.ExpectText("Waiting for context observation").IsVisible();
+                app.ExpectText("Codex automatically compacts its context when needed.").IsVisible();
+                var meter = app.FindByTestId("composer-context-meter").BoundsInWindow;
+                var pane = app.FindByTestId("context-usage").BoundsInWindow;
+                Assert.AreEqual(266, pane.Width, 1);
+                Assert.IsTrue(pane.Bottom <= meter.Y);
+                app.Press(Key.Escape);
+                app.Expect("context-usage").IsAbsent();
                 app.Click("composer-permissions");
                 app.ExpectText("★ Recommended").IsVisible();
                 app.ExpectText("Applies from the next turn").IsVisible();

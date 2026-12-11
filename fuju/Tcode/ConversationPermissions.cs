@@ -54,13 +54,16 @@ public sealed partial class Workspace
     }
 
     // Size the menu from its localized rows so wrapped descriptions stay immediately above the chip.
-    private sealed class PermissionPlacement : Layout
+    private sealed class ComposerPopoverPlacement : Layout
     {
         private readonly Rect anchor;
 
-        internal PermissionPlacement(Node dismiss, Node menu, Rect anchor)
+        private readonly float preferredWidth;
+
+        internal ComposerPopoverPlacement(Node dismiss, Node menu, Rect anchor, float preferredWidth)
         {
             this.anchor = anchor;
+            this.preferredWidth = preferredWidth;
             AddChild(dismiss);
             AddChild(menu);
         }
@@ -70,7 +73,7 @@ public sealed partial class Workspace
             float width = constraints.MaxWidth, height = constraints.MaxHeight;
             children[0].Measure(Constraints.Tight(new Size(width, height)));
             children[0].Place(0, 0);
-            float menuWidth = Math.Min(290, Math.Max(1, width - 16));
+            float menuWidth = Math.Min(preferredWidth, Math.Max(1, width - 16));
             var size = children[1].Measure(new Constraints(menuWidth, menuWidth, 0, Math.Max(1, height - 16)));
             float left = Math.Clamp(anchor.X, 8, Math.Max(8, width - menuWidth - 8));
             children[1].Place(left, Math.Clamp(anchor.Y - size.Height - 4, 8, Math.Max(8, height - size.Height - 8)));
@@ -150,7 +153,7 @@ public sealed partial class Workspace
         var menu = Column(ScrollView(body).MaxHeight(max)).AlignItems(Align.Stretch).Background(Design.Popover).Border(1, Design.Border)
             .CornerRadius(12).Elevation(ThemeElevation.Popup).Clip().Role(SemanticRole.Menu).AccessibleName(label).TestId("permission-options");
         var dismiss = Stack().Background(Fuju.Color.Transparent).OnPointerPressed(e => { e.Handled = true; Close(); });
-        layer = new PermissionPlacement(dismiss, menu, anchor.BoundsInWindow).FocusScope(contain: true).Font(Design.Sans)
+        layer = new ComposerPopoverPlacement(dismiss, menu, anchor.BoundsInWindow, 290).FocusScope(contain: true).Font(Design.Sans)
             .OnKeyDown(e =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
