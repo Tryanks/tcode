@@ -428,33 +428,26 @@ pub(crate) fn handle_client_message(
                 let (device, key) = key.split_once(':').unwrap_or(("local", &key));
                 (device.to_owned(), key.to_owned())
             });
-            if let Some((device, key)) = &scoped_key {
-                let mut completed = cx.completed.lock().unwrap();
-                if let Some(cache) = completed.get_mut(device)
-                    && let Some(index) = cache.iter().position(|(cached, _)| cached == key)
-                {
-                    let cached = cache.remove(index).unwrap();
-                    let result = cached.1.clone();
-                    cache.push_back(cached);
-                    cx.send_message(HostMessage::Ack { id, result });
-                    cx.principal = Principal::Full;
-                    cx.author = None;
-                    cx.space = None;
-                    cx.origin = None;
-                    return;
-                }
+            if let Some((device, key)) = &scoped_key
+                && cx.command_already_started(device, key, id)
+            {
+                cx.principal = Principal::Full;
+                cx.author = None;
+                cx.space = None;
+                cx.origin = None;
+                return;
             }
             cx.delivery_key = scoped_key.as_ref().map(|(_, key)| key.clone());
             let outcome = dispatch_command(state, cx, command);
             cx.delivery_key = None;
             match outcome {
                 CommandOutcome::Immediate(result) => {
-                    complete_command(cx, id, scoped_key, result);
+                    cx.complete_command(id, scoped_key, result);
                 }
                 CommandOutcome::Pending(task) => {
                     let response_cx = cx.clone();
                     cx.spawn_detached(async move {
-                        complete_command(&response_cx, id, scoped_key, task.await);
+                        response_cx.complete_command(id, scoped_key, task.await);
                     });
                 }
                 CommandOutcome::StoreBarrier(barrier) => {
@@ -502,23 +495,6 @@ pub(crate) fn handle_client_message(
     cx.author = None;
     cx.space = None;
     cx.origin = None;
-}
-
-fn complete_command(
-    cx: &HostCx,
-    id: u64,
-    scoped_key: Option<(String, String)>,
-    result: Result<CommandResponse, ProtocolError>,
-) {
-    if let Some((device, key)) = scoped_key {
-        let mut completed = cx.completed.lock().unwrap();
-        let cache = completed.entry(device).or_default();
-        cache.push_back((key, result.clone()));
-        while cache.len() > 512 {
-            cache.pop_front();
-        }
-    }
-    cx.send_message(HostMessage::Ack { id, result });
 }
 
 enum CommandOutcome {
@@ -1049,6 +1025,50 @@ pub(crate) mod tests {
             drop(self.store);
             self.dir
         }
+    }
+
+    #[test]
+    fn reconnect_during_profile_creation_receives_the_original_profile_id() {
+        let dir = TempDir::new("pending-profile-replay");
+        let host = spawn_host(
+            SessionStore::open_at(dir.path().into()).unwrap(),
+            HostServices::default(),
+        )
+        .unwrap();
+        smol::block_on(host.update_state_for_test(|state, cx| {
+            for id in [1, 2] {
+                handle_client_message(
+                    state,
+                    cx,
+                    ClientMessage {
+                        id,
+                        principal: None,
+                        key: Some("device:profile-request".into()),
+                        payload: ClientPayload::Command(Command::CreateAccountProfile {
+                            provider: ProviderKind::Codex,
+                            name: "Work".into(),
+                            inherit_config: false,
+                        }),
+                    },
+                    AttachmentPolicy::LOCAL,
+                );
+            }
+        }))
+        .unwrap();
+        let mut replies = std::collections::HashMap::new();
+        while replies.len() < 2 {
+            let line = host.from_host.recv_blocking().unwrap();
+            if let HostMessage::Ack { id, result } =
+                tcode_protocol::decode_host_line(&line).unwrap()
+            {
+                let CommandResponse::ProfileId(profile) = result.unwrap() else {
+                    panic!("expected profile id")
+                };
+                replies.insert(id, profile);
+            }
+        }
+        assert_eq!(replies[&1], replies[&2]);
+        smol::block_on(host.stop());
     }
 
     #[cfg(unix)]

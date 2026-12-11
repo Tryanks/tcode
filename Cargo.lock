@@ -11528,28 +11528,22 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "computer-use-mcp",
- "core-foundation 0.10.1",
  "embed-resource",
  "env_logger",
- "futures-lite",
  "gpui-fast",
  "gpui-fast-platform",
- "jsonc-parser",
- "libc",
  "log",
- "serde_json",
  "smol",
  "tcode-client",
+ "tcode-editor",
  "tcode-protocol",
  "tcode-runtime",
  "tcode-services",
  "tcode-traverse",
  "tcode-ui",
- "url",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",
- "windows 0.101.0",
 ]
 
 [[package]]
@@ -11608,6 +11602,60 @@ dependencies = [
  "serde_json",
  "shell-words",
  "uuid",
+]
+
+[[package]]
+name = "tcode-editor"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.1",
+ "futures-lite",
+ "jsonc-parser",
+ "libc",
+ "log",
+ "rust-i18n",
+ "serde_json",
+ "smol",
+ "sys-locale",
+ "tcode-client",
+ "tcode-services",
+ "tcode-traverse",
+ "url",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "tcode-fuju-host"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64 0.23.1",
+ "env_logger",
+ "serde",
+ "serde_json",
+ "smol",
+ "tcode-client",
+ "tcode-core",
+ "tcode-editor",
+ "tcode-protocol",
+ "tcode-runtime",
+ "tcode-services",
+ "tcode-traverse",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "tcode-fuju-mobile"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64 0.23.1",
+ "futures-lite",
+ "serde_json",
+ "tcode-client",
+ "tcode-protocol",
+ "tcode-traverse",
 ]
 
 [[package]]

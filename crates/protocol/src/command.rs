@@ -179,6 +179,15 @@ crate::wire::wire_types! {
     pub struct SettleChildrenResult @default { pub settled: Vec<ChildSettlement>, pub skipped: Vec<ChildSettlement> }
 }
 
+macro_rules! command_policy {
+    ($names:ident, $vis:vis $check:ident, $( $pattern:pat => $name:literal ),+ $(,)?) => {
+        pub const $names: &'static [&'static str] = &[$($name),+];
+         $vis fn $check(&self) -> bool {
+            matches!(self, $( $pattern )|+)
+        }
+    };
+}
+
 impl Command {
     pub fn session_id(&self) -> Option<&str> {
         macro_rules! match_session_id {
@@ -210,40 +219,37 @@ impl Command {
         }
     }
 
-    pub fn contains_secret(&self) -> bool {
-        matches!(
-            self,
-            Self::SetHostToken { .. }
-                | Self::VerifyHostToken { .. }
-                | Self::SetProfileSecret { .. }
-                | Self::CreateThirdPartyProfile { .. }
-                | Self::SubmitProviderLoginCode { .. }
-        )
+    command_policy!(SECRET_COMMANDS, pub contains_secret,
+        Self::SetHostToken { .. } => "set_host_token",
+        Self::VerifyHostToken { .. } => "verify_host_token",
+        Self::SetProfileSecret { .. } => "set_profile_secret",
+        Self::CreateThirdPartyProfile { .. } => "create_third_party_profile",
+        Self::SubmitProviderLoginCode { .. } => "submit_provider_login_code",
+    );
+    pub fn requires_delivery_key(&self) -> bool {
+        !self.is_transient()
     }
 
-    pub fn requires_delivery_key(&self) -> bool {
-        !matches!(
-            self,
-            Self::TerminalInput { .. }
-                | Self::SetTerminalHeight { .. }
-                | Self::ResizeTerminal { .. }
-                | Self::PreviewReply { .. }
-                | Self::ReportPreviewTabs { .. }
-                | Self::ReportPreviewInput { .. }
-                | Self::ShutdownAllAndFlush
-                | Self::OpenLatestSession
-                | Self::RefreshHostCredentials
-                | Self::RunPullRequestAction { .. }
-                | Self::PreviewRewind { .. }
-                | Self::RefreshProviderStatus
-                | Self::RefreshProviderUsage
-                | Self::CheckProviderVersions
-                | Self::MeasureDiskUsage
-                | Self::RefreshAcpRegistry
-                | Self::RefreshModels { .. }
-                | Self::RefreshAcpCatalog { .. }
-                | Self::RefreshProviderPlugins { .. }
-                | Self::LoadBranches { .. }
-        )
-    }
+    command_policy!(TRANSIENT_COMMANDS, is_transient,
+        Self::TerminalInput { .. } => "terminal_input",
+        Self::SetTerminalHeight { .. } => "set_terminal_height",
+        Self::ResizeTerminal { .. } => "resize_terminal",
+        Self::PreviewReply { .. } => "preview_reply",
+        Self::ReportPreviewTabs { .. } => "report_preview_tabs",
+        Self::ReportPreviewInput { .. } => "report_preview_input",
+        Self::ShutdownAllAndFlush => "shutdown_all_and_flush",
+        Self::OpenLatestSession => "open_latest_session",
+        Self::RefreshHostCredentials => "refresh_host_credentials",
+        Self::RunPullRequestAction { .. } => "run_pull_request_action",
+        Self::PreviewRewind { .. } => "preview_rewind",
+        Self::RefreshProviderStatus => "refresh_provider_status",
+        Self::RefreshProviderUsage => "refresh_provider_usage",
+        Self::CheckProviderVersions => "check_provider_versions",
+        Self::MeasureDiskUsage => "measure_disk_usage",
+        Self::RefreshAcpRegistry => "refresh_acp_registry",
+        Self::RefreshModels { .. } => "refresh_models",
+        Self::RefreshAcpCatalog { .. } => "refresh_acp_catalog",
+        Self::RefreshProviderPlugins { .. } => "refresh_provider_plugins",
+        Self::LoadBranches { .. } => "load_branches",
+    );
 }

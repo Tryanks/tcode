@@ -79,25 +79,15 @@ jobs:
       # The container image runs tcode-headless with the browser bundle built
       # in. Release publishing builds both with fat LTO and smoke-tests the
       # images; here the bundle only has to build and the binary pass Clippy.
-      - name: Read the locked wasm-bindgen version
-        id: wasm-bindgen
+      - uses: actions/setup-dotnet@v6
         if: runner.os == 'Linux'
-        run: echo "version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;q;}' Cargo.lock)" >> "$GITHUB_OUTPUT"
-
-      - name: Install wasm-bindgen
-        if: runner.os == 'Linux'
-        uses: taiki-e/install-action@v2
         with:
-          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+          global-json-file: fuju/global.json
 
       - name: Build the browser bundle
         if: runner.os == 'Linux'
-        env:
-          CARGO_PROFILE_RELEASE_LTO: 'off'
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
         run: |
-          rustup target add wasm32-unknown-unknown
+          dotnet workload install wasm-tools
           crates/web/build.sh
 
       - name: Run Clippy on the container's headless host

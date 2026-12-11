@@ -13,12 +13,17 @@ pub(super) fn alias(machine: &str) -> String {
     format!("tcode-{}", prefix.to_ascii_lowercase())
 }
 
-pub(super) fn ssh_config_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("ssh").join("config")
+pub(super) fn ssh_config_path(data_dir: &Path, endpoint: crate::Endpoint) -> PathBuf {
+    data_dir.join("ssh").join(endpoint.named("config"))
 }
 
-pub(super) fn write_ssh_config(data_dir: &Path, exe: &Path, machines: &[String]) -> io::Result<()> {
-    let path = ssh_config_path(data_dir);
+pub(super) fn write_ssh_config(
+    data_dir: &Path,
+    exe: &Path,
+    machines: &[String],
+    endpoint: crate::Endpoint,
+) -> io::Result<()> {
+    let path = ssh_config_path(data_dir, endpoint);
     let directory = path.parent().expect("the config sits in a directory");
     std::fs::create_dir_all(directory)?;
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };

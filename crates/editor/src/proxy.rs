@@ -5,8 +5,8 @@ use std::{
 
 use super::endpoint::LocalStream;
 
-pub(crate) fn run(args: &[String]) -> i32 {
-    tcode_ui::settings::apply_locale(None);
+pub fn run(args: &[String], per_machine: bool) -> i32 {
+    crate::set_language(None);
     let mut machine = None;
     let mut data_dir = None;
     let mut words = args.iter();
@@ -28,19 +28,24 @@ pub(crate) fn run(args: &[String]) -> i32 {
             return 255;
         }
     };
-    let mut stream = match LocalStream::connect(&data_dir) {
+    let endpoint = if per_machine {
+        crate::Endpoint::machine(&machine)
+    } else {
+        crate::Endpoint::default()
+    };
+    let mut stream = match LocalStream::connect(&data_dir, endpoint) {
         Ok(stream) => stream,
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            eprintln!("{}", tcode_ui::tr!("editor.zed.proxy_not_ours"));
+            eprintln!("{}", rust_i18n::t!("editor.zed.proxy_not_ours"));
             return 255;
         }
         Err(_) => {
-            eprintln!("{}", tcode_ui::tr!("editor.zed.proxy_no_app"));
+            eprintln!("{}", rust_i18n::t!("editor.zed.proxy_no_app"));
             return 255;
         }
     };
     if stream.write_all(format!("{machine}\n").as_bytes()).is_err() {
-        eprintln!("{}", tcode_ui::tr!("editor.zed.proxy_no_app"));
+        eprintln!("{}", rust_i18n::t!("editor.zed.proxy_no_app"));
         return 255;
     }
     let mut reply = Vec::new();
@@ -50,7 +55,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             Ok(1) if byte[0] == b'\n' => break,
             Ok(1) if reply.len() < 4096 => reply.push(byte[0]),
             _ => {
-                eprintln!("{}", tcode_ui::tr!("editor.zed.proxy_no_app"));
+                eprintln!("{}", rust_i18n::t!("editor.zed.proxy_no_app"));
                 return 255;
             }
         }

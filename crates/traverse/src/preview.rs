@@ -143,6 +143,32 @@ fn into_tokio(listener: std::net::TcpListener) -> io::Result<TcpListener> {
     TcpListener::from_std(listener)
 }
 
+pub struct AttachedPreview {
+    live: tcode_client::host::LiveHost,
+    endpoint: PreviewEndpoint,
+    routes: PreviewRoutes,
+}
+
+impl AttachedPreview {
+    pub fn new(live: tcode_client::host::LiveHost) -> Option<Self> {
+        let endpoint = PreviewEndpoint::new(&live.snapshot(), live.tunnels()?);
+        Some(Self {
+            live,
+            routes: PreviewRoutes::new(endpoint.clone()),
+            endpoint,
+        })
+    }
+
+    pub fn navigate(&mut self, logical: &str) -> Result<String, String> {
+        let url = Url::parse(logical).map_err(|e| e.to_string())?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("Preview requires an HTTP or HTTPS URL".into());
+        }
+        self.endpoint.update(&self.live.snapshot())?;
+        self.routes.navigate(logical)
+    }
+}
+
 struct Route {
     remote: Url,
     port: u16,

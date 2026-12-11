@@ -5,24 +5,25 @@
 # the downloadable archives, staged in dist/<amd64|arm64>/tcode-headless.
 ARG BINARY_SOURCE=source
 
-FROM rust:1-trixie AS source
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        binaryen clang cmake libssl-dev libzstd-dev pkg-config python3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && rustup target add wasm32-unknown-unknown
-# crates/web/build.sh requires the CLI that matches the locked wasm-bindgen.
-COPY Cargo.lock /tmp/Cargo.lock
-RUN version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;q}' /tmp/Cargo.lock) \
-    && cargo install wasm-bindgen-cli --version "$version" --locked
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS web
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
+RUN dotnet workload install wasm-tools && crates/web/build.sh
+
+FROM rust:1-trixie AS source
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends clang cmake libssl-dev libzstd-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+COPY --from=web /src/target/fuju-web/wwwroot target/fuju-web/wwwroot
 ARG TARGETARCH
+ENV CARGO_TARGET_DIR=/build/target
 RUN --mount=type=cache,id=tcode-cargo-registry,target=/usr/local/cargo/registry \
-    --mount=type=cache,id=tcode-target-${TARGETARCH},target=/src/target,sharing=locked \
-    crates/web/build.sh \
-    && cargo build -p tcode-headless --features web --release --locked \
-    && cp target/release/tcode-headless /tcode-headless
+    --mount=type=cache,id=tcode-target-${TARGETARCH},target=/build/target,sharing=locked \
+    cargo build -p tcode-headless --features web --release --locked \
+    && cp /build/target/release/tcode-headless /tcode-headless
 
 FROM scratch AS release
 ARG TARGETARCH

@@ -2,63 +2,62 @@
 name = "tcode"
 version = "0.1.0"
 edition = "2024"
+default-run = "tcode"
 
 [[bin]]
 name = "tcode"
+path = "src/dev.rs"
+
+[[bin]]
+name = "tcode-gpui"
 path = "src/main.rs"
+required-features = ["gpui-comparison"]
 
 [package.metadata.bundle]
 name = "Tcode"
 identifier = "com.tryanks.tcode"
 icon = ["../../assets/icons/app/tcode.icns"]
 
-[dependencies]
-tcode-client = { path = "../client" }
-tcode-services = { path = "../services" }
-tcode-protocol = { path = "../protocol" }
-tcode-traverse = { path = "../traverse", features = ["native", "ssh"] }
-tcode-runtime = { path = "../runtime" }
-tcode-ui = { path = "../ui" }
-computer-use-mcp = { path = "../computer-use-mcp" }
-gpui = { package = "gpui-fast", version = "0.1.20", default-features = false }
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.20", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-env_logger = "0.11"
-log = "0.4"
-smol = "2"
-async-channel = "2"
-futures-lite = "2"
-jsonc-parser = { version = "0.34", features = ["cst"] }
-url = "2"
+[features]
+gpui-comparison = [
+    "dep:tcode-client",
+    "dep:tcode-protocol",
+    "dep:tcode-traverse",
+    "dep:tcode-runtime",
+    "dep:tcode-ui",
+    "dep:computer-use-mcp",
+    "dep:gpui",
+    "dep:gpui_platform",
+    "dep:env_logger",
+    "dep:log",
+    "dep:smol",
+    "dep:async-channel",
+    "dep:tcode-editor",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+    "dep:wayland-protocols-plasma",
+]
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+[dependencies]
+tcode-client = { path = "../client", optional = true }
+tcode-services = { path = "../services" }
+tcode-protocol = { path = "../protocol", optional = true }
+tcode-traverse = { path = "../traverse", features = ["native", "ssh"], optional = true }
+tcode-runtime = { path = "../runtime", optional = true }
+tcode-ui = { path = "../ui", optional = true }
+computer-use-mcp = { path = "../computer-use-mcp", optional = true }
+gpui = { package = "gpui-fast", version = "0.1.20", default-features = false, optional = true }
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.20", features = ["font-kit", "x11", "wayland", "runtime_shaders"], optional = true }
+env_logger = { version = "0.11", optional = true }
+log = { version = "0.4", optional = true }
+smol = { version = "2", optional = true }
+async-channel = { version = "2", optional = true }
+tcode-editor = { path = "../editor", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-wayland-protocols-plasma = { version = "0.3", features = ["client"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-
-[target.'cfg(windows)'.dependencies]
-windows = { version = "=0.101.0", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_Security_Cryptography",
-    "Win32_Security_Cryptography_Catalog",
-    "Win32_Security_Cryptography_Sip",
-    "Win32_Security_WinTrust",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_IO",
-    "Win32_System_Pipes",
-    "Win32_System_Threading",
-] }
-
-[dev-dependencies]
-serde_json = "1"
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "staging"], optional = true }
+wayland-protocols-plasma = { version = "0.3", features = ["client"], optional = true }
 
 [build-dependencies]
 embed-resource = "3.0.11"

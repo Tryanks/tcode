@@ -20,3 +20,7 @@
 
 # macOS Finder metadata.
 .DS_Store
+
+/fuju/**/bin/
+/fuju/**/obj/
+/fuju/artifacts/

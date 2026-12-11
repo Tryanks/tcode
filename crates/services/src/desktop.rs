@@ -1,5 +1,6 @@
 use std::io;
 use std::path::Path;
+use std::process::Stdio;
 
 const ZED_CLI_CANDIDATES: &[&str] = &["zed", "zeditor", "zed-cli", "zedit"];
 
@@ -14,13 +15,23 @@ pub fn zed_cli() -> Option<std::path::PathBuf> {
 }
 
 pub fn open_in_zed_with(cli: &Path, target: &str) -> io::Result<()> {
-    crate::process::command(cli).arg(target).spawn().map(drop)
+    crate::process::command(cli)
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .map(drop)
 }
 
 fn open_with_candidates(candidates: &[&str], cwd: &Path) -> io::Result<()> {
     let mut not_found = None;
     for cmd in candidates {
-        match crate::process::command(cmd).arg(cwd).spawn() {
+        match crate::process::command(cmd)
+            .arg(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+        {
             Ok(child) => {
                 drop(child);
                 return Ok(());

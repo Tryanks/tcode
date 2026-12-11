@@ -1,0 +1,84 @@
+<Project>
+  <PropertyGroup>
+    <BuildTcodeHost Condition="'$(BuildTcodeHost)' == ''">true</BuildTcodeHost>
+    <_TcodeRid>$(RuntimeIdentifier)</_TcodeRid>
+    <_TcodeRid Condition="'$(_TcodeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_TcodeRid>
+    <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'osx-arm64'">aarch64-apple-darwin</_TcodeRustTarget>
+    <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'win-arm64'">aarch64-pc-windows-msvc</_TcodeRustTarget>
+    <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'win-x64'">x86_64-pc-windows-msvc</_TcodeRustTarget>
+    <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'linux-x64'">x86_64-unknown-linux-gnu</_TcodeRustTarget>
+    <_TcodeRustTarget Condition="'$(_TcodeRid)' == 'linux-arm64'">aarch64-unknown-linux-gnu</_TcodeRustTarget>
+    <_TcodeRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</_TcodeRoot>
+    <_TcodeTargetDir Condition="'$(CARGO_TARGET_DIR)' == ''">$(_TcodeRoot)target</_TcodeTargetDir>
+    <_TcodeTargetDir Condition="'$(CARGO_TARGET_DIR)' != ''">$([MSBuild]::NormalizePath('$(_TcodeRoot)', '$(CARGO_TARGET_DIR)'))</_TcodeTargetDir>
+    <_TcodeCrossTarget Condition="'$(_TcodeRid)' != '$(NETCoreSdkRuntimeIdentifier)'">--target $(_TcodeRustTarget)</_TcodeCrossTarget>
+    <_TcodeCrossDir Condition="'$(_TcodeCrossTarget)' != ''">$(_TcodeRustTarget)/</_TcodeCrossDir>
+    <_TcodeProfile>debug</_TcodeProfile>
+    <_TcodeProfile Condition="'$(Configuration)' == 'Release'">release</_TcodeProfile>
+    <_TcodeReleaseFlag Condition="'$(_TcodeProfile)' == 'release'">--release</_TcodeReleaseFlag>
+    <FujuCodesignEntitlements Condition="'$(_TcodeRid)' == 'osx-arm64' and '$(FujuCodesignEntitlements)' == ''">$(_TcodeRoot)assets/macos/tcode.entitlements</FujuCodesignEntitlements>
+    <FujuAppCategory Condition="'$(_TcodeRid)' == 'osx-arm64'">public.app-category.developer-tools</FujuAppCategory>
+    <_TcodeHostName>tcode-fuju-host</_TcodeHostName>
+    <_TcodeHostName Condition="$(_TcodeRid.StartsWith('win-'))">tcode-fuju-host.exe</_TcodeHostName>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(BuildTcodeHost)' == 'true'">
+    <Content Include="$(_TcodeTargetDir)/$(_TcodeCrossDir)$(_TcodeProfile)/$(_TcodeHostName)"
+             Link="$(_TcodeHostName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(_TcodeRid)' == 'win-arm64'">
+    <_TcodeFujuNativeDir>$(_TcodeTargetDir)/fuju-native/$(FujuVersion)/win-arm64</_TcodeFujuNativeDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_TcodeRid)' == 'win-arm64'">
+    <NativeLibrary Include="$(_TcodeFujuNativeDir)/fuju_native.lib" />
+    <Content Include="$(_TcodeFujuNativeDir)/fuju_native.dll" Link="fuju_native.dll"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+  <Target Name="BuildFujuWindowsArm64Runtime" BeforeTargets="PrepareForBuild;LinkNative"
+          Condition="'$(_TcodeRid)' == 'win-arm64' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_TcodeFujuSdkManifest>$(NuGetPackageRoot)/fuju.sdk/$(FujuVersion)/fuju.sdk.nuspec</_TcodeFujuSdkManifest>
+    </PropertyGroup>
+    <Exec Command="bash &quot;$(MSBuildThisFileDirectory)build-windows-arm64.sh&quot; &quot;$(_TcodeFujuSdkManifest)&quot; &quot;$(_TcodeFujuNativeDir)&quot;" />
+    <ReadLinesFromFile File="$(_TcodeFujuNativeDir)/linker-args.txt">
+      <Output TaskParameter="Lines" ItemName="LinkerArg" />
+    </ReadLinesFromFile>
+  </Target>
+
+  <Target Name="BuildTcodeRustHost" BeforeTargets="PrepareForBuild"
+          Condition="'$(BuildTcodeHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(_TcodeRustTarget)' == ''" Text="The Fuju desktop client does not support the runtime identifier '$(_TcodeRid)'." />
+    <Exec WorkingDirectory="$(_TcodeRoot)" Command="cargo build --locked -p tcode-fuju-host $(_TcodeReleaseFlag) $(_TcodeCrossTarget) --target-dir &quot;$(_TcodeTargetDir)&quot;" />
+  </Target>
+
+  <Target Name="PackageTcodeLinuxHost" AfterTargets="_FujuLinuxPackageBinaries">
+    <Copy SourceFiles="$(PublishDir)$(_TcodeHostName)" DestinationFolder="$(_FujuLinuxTree)bin" />
+    <Exec Command="chmod 755 &quot;$(_FujuLinuxTree)bin/$(_TcodeHostName)&quot;" />
+  </Target>
+
+  <Target Name="PackageTcodeWindowsHost" AfterTargets="FujuPackageWindowsExe">
+    <ItemGroup>
+      <_TcodeWindowsFiles Include="$(PublishDir)$(_TcodeHostName)" />
+      <_TcodeWindowsFiles Include="$(PublishDir)WebView2Loader.dll" Condition="'$(TcodeWebView2)' == 'true'" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_TcodeWindowsFiles)" DestinationFolder="$(FujuPackageDir)" />
+    <Exec Condition="'$(FujuSignCommand)' != ''"
+          Command="$([System.String]::Format('$(FujuSignCommand)', '&quot;$(FujuPackageDir)$(_TcodeHostName)&quot;'))" />
+    <Copy Condition="'$(FujuWindowsArchive)' == 'zip'" SourceFiles="@(_TcodeWindowsFiles->'$(FujuPackageDir)%(Filename)%(Extension)')" DestinationFolder="$(_FujuArchiveStage)" />
+    <ZipDirectory Condition="'$(FujuWindowsArchive)' == 'zip'" SourceDirectory="$(_FujuArchiveStage)" DestinationFile="$(_FujuArchive)" Overwrite="true" />
+  </Target>
+
+  <Target Name="PackageTcodeMacHost" AfterTargets="FujuPackageMacApp">
+    <Exec WorkingDirectory="$(_TcodeRoot)"
+          Command="/usr/libexec/PlistBuddy -c &quot;Merge crates/app/Info.plist&quot; &quot;$(_FujuAppContents)Info.plist&quot;" />
+    <Copy SourceFiles="$(PublishDir)$(_TcodeHostName)" DestinationFolder="$(_FujuAppContents)MacOS" />
+    <Exec Command="codesign $(_FujuCodesignOptions) &quot;$(_FujuAppContents)MacOS/$(_TcodeHostName)&quot;" />
+    <Exec Command="codesign $(_FujuCodesignOptions) &quot;$(_FujuApp)&quot;" />
+    <Exec Command="codesign --verify --deep --strict &quot;$(_FujuApp)&quot;" />
+    <Exec Condition="$(FujuMacArchive.Contains('zip'))"
+          Command="ditto -c -k --sequesterRsrc --keepParent &quot;$(_FujuApp.TrimEnd('/'))&quot; &quot;$(_FujuArchiveBase).zip&quot;" />
+    <Exec Condition="$(FujuMacArchive.Contains('dmg'))"
+          Command="hdiutil create -ov -quiet -fs APFS -format UDZO -volname &quot;$(FujuAppName)&quot; -srcfolder &quot;$(_FujuApp)&quot; &quot;$(_FujuArchiveBase).dmg&quot;" />
+  </Target>
+</Project>

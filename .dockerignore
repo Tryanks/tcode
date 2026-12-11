@@ -14,3 +14,7 @@ crates/android/host/.gradle/
 crates/android/host/build/
 crates/android/host/app/build/
 crates/android/host/app/src/main/jniLibs/
+
+fuju/**/bin/
+fuju/**/obj/
+fuju/artifacts/

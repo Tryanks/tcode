@@ -14,10 +14,6 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      # The artifact runs on machines without the Graphics Tools SDK layers;
-      # debug_assertions would make gpui request D3D11_CREATE_DEVICE_DEBUG
-      # and die at startup with DXGI_ERROR_SDK_COMPONENT_MISSING.
-      CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "false"
     steps:
       - uses: actions/checkout@v7
 
@@ -35,13 +31,16 @@ jobs:
           shared-key: ci-${{ runner.os }}-${{ runner.arch }}
           save-if: false
 
-      - name: Build
-        run: cargo build --locked --bin tcode
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: fuju/global.json
+
+      - name: Publish standalone Fuju debug build
+        run: dotnet publish fuju/Tcode/Tcode.csproj -c Debug -r win-x64 -o dist
 
       - uses: actions/upload-artifact@v7
         with:
           name: tcode-windows-x64-debug
-          path: |
-            target/debug/tcode.exe
-            target/debug/tcode.pdb
+          path: dist/
+          if-no-files-found: error
           retention-days: 3

@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <_TcodeAuthDir>$(BaseIntermediateOutputPath)tcode-auth</_TcodeAuthDir>
+    <_TcodePython>python3</_TcodePython>
+    <_TcodePython Condition="$([MSBuild]::IsOSPlatform('Windows'))">python</_TcodePython>
+  </PropertyGroup>
+  <ItemGroup>
+    <FujuWebFont Include="../../crates/web/assets/NotoSansJP-Regular.otf;../../crates/web/assets/NotoSansSC-Regular.otf;../../assets/fonts/lilex/Lilex-Regular.ttf;../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf" />
+    <Content Include="$(_TcodeAuthDir)/auth.mjs" Link="wwwroot/auth.mjs" CopyToPublishDirectory="PreserveNewest" />
+    <_TcodeAuthInput Include="../../crates/web/build_auth.py;../../crates/web/static/auth.mjs;../../crates/protocol/src/lib.rs;../../locales/*.yml" />
+  </ItemGroup>
+  <Target Name="GenerateTcodeBrowserAuth" BeforeTargets="PrepareForBuild"
+          Inputs="@(_TcodeAuthInput)" Outputs="$(_TcodeAuthDir)/auth.mjs">
+    <Exec Command="$(_TcodePython) &quot;../../crates/web/build_auth.py&quot; &quot;$(_TcodeAuthDir)&quot;" />
+  </Target>
+</Project>

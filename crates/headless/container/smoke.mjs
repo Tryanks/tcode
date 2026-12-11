@@ -83,17 +83,26 @@ function stop() {
 async function browser(base) {
   const page = await fetch(base);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /auth\.mjs/);
+  const html = await page.text();
+  assert.match(html, /auth\.mjs/);
+  const importMap = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
   const auth = await fetch(`${base}/auth.mjs`);
   assert.equal(auth.status, 200);
   const authFile = path.join(device, 'auth.mjs');
   await writeFile(authFile, await auth.text());
   command(process.execPath, ['--check', authFile]);
   assert.doesNotMatch(await readFile(authFile, 'utf8'), /__AUTH_LOCALES__/, 'The login page embeds its translations');
-  const wasm = await fetch(`${base}/tcode_web_bg.wasm`);
+  const runtimeUrl = new URL(importMap.imports['./_framework/dotnet.js'], base);
+  const runtime = await fetch(runtimeUrl);
+  assert.equal(runtime.status, 200);
+  const wasmName = (await runtime.text()).match(/dotnet\.native\.[\w-]+\.wasm/)[0];
+  const wasm = await fetch(new URL(wasmName, runtimeUrl));
   assert.equal(wasm.status, 200);
   assert.deepEqual([...new Uint8Array(await wasm.arrayBuffer()).slice(0, 4)], [0, 97, 115, 109]);
-  const font = await fetch(`${base}/NotoSansJP-Regular.otf`, { method: 'HEAD' });
+  const fonts = await (await fetch(`${base}/fuju-fonts.json`)).json();
+  const jp = fonts.find(file => file.endsWith('/NotoSansJP-Regular.otf'));
+  assert.ok(jp);
+  const font = await fetch(new URL(jp, base), { method: 'HEAD' });
   assert.equal(font.status, 200);
   assert.equal(font.headers.get('content-type'), 'font/otf');
   const login = async value => fetch(`${base}/auth/login`, {

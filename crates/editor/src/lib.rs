@@ -1,7 +1,9 @@
+rust_i18n::i18n!("../../locales", fallback = "en");
+
 mod endpoint;
 mod grant;
 mod process;
-pub(crate) mod proxy;
+pub mod proxy;
 mod zed_config;
 
 use std::{
@@ -44,20 +46,48 @@ fn alive(key: grant::ProcessKey) -> bool {
     process::process(key.pid).is_some_and(|info| info.started == key.started)
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Endpoint(Option<u64>);
+
+impl Endpoint {
+    fn machine(id: &str) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        id.hash(&mut hash);
+        Self(Some(hash.finish()))
+    }
+
+    fn named(self, base: &str) -> String {
+        match self.0 {
+            Some(id) => format!("{base}-{id:016x}"),
+            None => base.to_owned(),
+        }
+    }
+}
 #[derive(Clone)]
-pub(crate) struct ZedRemote(Arc<Inner>);
+pub struct ZedRemote(Arc<Inner>);
 
 struct Inner {
     data_dir: PathBuf,
+    endpoint: Endpoint,
     grants: Mutex<grant::Grants>,
     links: Mutex<HashMap<String, Weak<dyn TunnelOpener>>>,
     listening: OnceLock<Result<(), String>>,
 }
 
 impl ZedRemote {
-    pub(crate) fn new(data_dir: PathBuf) -> Self {
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self::with_endpoint(data_dir, Endpoint::default())
+    }
+
+    pub fn for_machine(data_dir: PathBuf, host_id: &str) -> Self {
+        Self::with_endpoint(data_dir, Endpoint::machine(host_id))
+    }
+
+    fn with_endpoint(data_dir: PathBuf, endpoint: Endpoint) -> Self {
         Self(Arc::new(Inner {
             data_dir,
+            endpoint,
             grants: Mutex::default(),
             links: Mutex::default(),
             listening: OnceLock::new(),
@@ -69,8 +99,8 @@ impl ZedRemote {
         self.0
             .listening
             .get_or_init(move || {
-                let listener =
-                    endpoint::Listener::bind(&inner.data_dir).map_err(|error| error.to_string())?;
+                let listener = endpoint::Listener::bind(&inner.data_dir, inner.endpoint)
+                    .map_err(|error| error.to_string())?;
                 std::thread::Builder::new()
                     .name("tcode-ssh-pipe".into())
                     .spawn(move || {
@@ -117,7 +147,7 @@ impl ZedRemote {
     fn prepare(&self, target: &MachinePath) -> Result<(PathBuf, String, bool), String> {
         let inner = &self.0;
         let cli = tcode_services::desktop::zed_cli()
-            .ok_or_else(|| tcode_ui::tr!("errors.zed_cli_missing").into_owned())?;
+            .ok_or_else(|| rust_i18n::t!("errors.zed_cli_missing").into_owned())?;
         self.listen()?;
         let exe = process::current_exe()
             .ok_or_else(|| "Tcode could not find its own executable".to_owned())?;
@@ -125,15 +155,16 @@ impl ZedRemote {
             .map_err(|error| format!("hosts.json: {error}"))?;
         let mut machines: Vec<(String, String)> = hosts
             .iter()
+            .filter(|host| inner.endpoint.0.is_none() || host.host_id == target.host_id)
             .map(|host| (host.host_id.clone(), host.name.clone()))
             .collect();
         if !machines.iter().any(|(id, _)| *id == target.host_id) {
             machines.push((target.host_id.clone(), zed_config::alias(&target.host_id)));
         }
         let ids: Vec<String> = machines.iter().map(|(id, _)| id.clone()).collect();
-        zed_config::write_ssh_config(&inner.data_dir, &exe, &ids)
+        zed_config::write_ssh_config(&inner.data_dir, &exe, &ids, inner.endpoint)
             .map_err(|error| error.to_string())?;
-        let settings_changed = update_zed_settings(&inner.data_dir, &machines)?;
+        let settings_changed = update_zed_settings(&inner.data_dir, &machines, inner.endpoint)?;
         inner
             .links
             .lock()
@@ -152,7 +183,16 @@ impl ZedRemote {
 fn update_zed_settings(
     data_dir: &std::path::Path,
     machines: &[(String, String)],
+    endpoint: Endpoint,
 ) -> Result<bool, String> {
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data_dir.join("ssh").join("zed-settings.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
     let path = zed_config::zed_settings_path()
         .ok_or_else(|| "Tcode could not find Zed's settings".to_owned())?;
     let current = match std::fs::read_to_string(&path) {
@@ -160,7 +200,7 @@ fn update_zed_settings(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
-    let config = zed_config::ssh_config_path(data_dir);
+    let config = zed_config::ssh_config_path(data_dir, endpoint);
     let mut updated = None;
     for (id, name) in machines {
         let text: &str = updated.as_deref().unwrap_or(&current);
@@ -226,9 +266,9 @@ fn admit(inner: &Inner, machine: &str, stream: &endpoint::LocalStream) -> Result
         .and_then(|hosts| hosts.into_iter().find(|host| host.host_id == machine))
         .map_or_else(|| machine.to_owned(), |host| host.name);
     let refused = |refusal: grant::Refusal| match refusal {
-        grant::Refusal::NotZed => tcode_ui::tr!("editor.zed.pipe_not_zed").into_owned(),
+        grant::Refusal::NotZed => rust_i18n::t!("editor.zed.pipe_not_zed").into_owned(),
         grant::Refusal::NotGranted => {
-            tcode_ui::tr!("editor.zed.pipe_not_granted", machine = name.as_str()).into_owned()
+            rust_i18n::t!("editor.zed.pipe_not_granted", machine = name.as_str()).into_owned()
         }
     };
     let pid = stream.peer_pid().map_err(|error| error.to_string())?;
@@ -242,7 +282,7 @@ fn admit(inner: &Inner, machine: &str, stream: &endpoint::LocalStream) -> Result
         .admit(machine, zed, Instant::now(), alive)
         .map_err(refused)?;
     let not_connected =
-        || tcode_ui::tr!("editor.zed.pipe_not_connected", machine = name.as_str()).into_owned();
+        || rust_i18n::t!("editor.zed.pipe_not_connected", machine = name.as_str()).into_owned();
     let tunnels = inner
         .links
         .lock()
@@ -253,7 +293,7 @@ fn admit(inner: &Inner, machine: &str, stream: &endpoint::LocalStream) -> Result
     futures_lite::future::block_on(tunnels.open(StreamTarget::Ssh)).map_err(|error| {
         match error.kind() {
             std::io::ErrorKind::NotConnected => not_connected(),
-            _ => tcode_ui::tr!(
+            _ => rust_i18n::t!(
                 "editor.zed.pipe_failed",
                 machine = name.as_str(),
                 reason = error.to_string()
@@ -306,4 +346,19 @@ fn splice(stream: endpoint::LocalStream, tunnel: Tunnel) {
     if let Ok(upload) = upload {
         let _ = upload.join();
     }
+}
+
+pub fn set_language(language: Option<&str>) {
+    let locale = language
+        .map(str::to_owned)
+        .or_else(sys_locale::get_locale)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    rust_i18n::set_locale(if locale.starts_with("zh") {
+        "zh-CN"
+    } else if locale.starts_with("ja") {
+        "ja"
+    } else {
+        "en"
+    });
 }

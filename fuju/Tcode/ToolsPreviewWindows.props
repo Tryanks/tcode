@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup Condition="('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))) or $(RuntimeIdentifier.StartsWith('win-'))">
+    <DefineConstants>$(DefineConstants);TCODE_WEBVIEW2</DefineConstants>
+    <TcodeWebView2>true</TcodeWebView2>
+    <_TcodeLoaderRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_TcodeLoaderRid>
+    <_TcodeLoaderRid Condition="'$(_TcodeLoaderRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_TcodeLoaderRid>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TcodeWebView2)' == 'true'">
+    <PackageReference Include="WebView2Aot" Version="1.7.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26"
+                      GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
+    <None Include="$(PkgMicrosoft_Web_WebView2)/runtimes/$(_TcodeLoaderRid)/native/WebView2Loader.dll"
+          Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -176,48 +176,24 @@ way.
 
 ### Building
 
-You need a recent Rust toolchain (edition 2024). The first build compiles GPUI
-from source and takes 10–20 minutes; later builds are fast.
+Install the .NET 11 SDK and a current Rust toolchain (edition 2024).
+The C# desktop project builds the Rust host and copies it next to the executable.
+From the repository root:
 
 ```sh
-git clone https://github.com/Tryanks/tcode
-cd tcode
 cargo run
+dotnet test --project fuju/tests/Tcode.Tests.csproj
 ```
 
-If `mbx` is installed, run cargo through it (`mbx build`, `mbx nextest run`, ...) so compiled work
-is shared across worktrees; the [`mbx` skill](.agents/skills/mbx/SKILL.md)
-has the detection and sandbox details.
+`cargo run` starts `dotnet run --project fuju/Tcode/Tcode.csproj`. The project SDK and package
+versions are pinned in `fuju/global.json`. To publish the desktop application and its Rust host,
+use `dotnet publish fuju/Tcode/Tcode.csproj -c Release -p:FujuPackage=true`.
 
-Platform prerequisites:
-
-- **macOS** — Xcode command-line tools.
-- **Windows** — MSVC toolchain.
-- **Linux** — a Vulkan driver plus the usual GPUI build deps and WebKitGTK 4.1
-  with GTK 3 for the embedded preview. The Debian list is the one CI installs:
-
-  ```sh
-  # Debian / Ubuntu
-  sudo apt install build-essential clang cmake pkg-config libssl-dev libzstd-dev \
-    libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
-    libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libgbm-dev libvulkan-dev \
-    libwebkit2gtk-4.1-dev libgtk-3-dev
-  # Arch Linux (headers ship with the libraries)
-  sudo pacman -S --needed base-devel clang cmake pkgconf openssl zstd alsa-lib \
-    fontconfig wayland libxkbcommon libxkbcommon-x11 libx11 libxcb mesa \
-    vulkan-icd-loader vulkan-headers webkit2gtk-4.1 gtk3
-  ```
-
-  On a Wayland session the preview runs GTK on a nested compositor of its
-  own (experimental); `WAYLAND_DISPLAY= cargo run` embeds it into an X11
-  window through XWayland instead. That compositor's tests
-  (`crates/platform/wayland-nest`) start a headless `sway` to be hosted in,
-  so they need `sway` installed.
-
-  The build needs the GTK and WebKitGTK development files, but the binary does
-  not link them: `crates/platform/gtk-dlopen` loads them when the preview is
-  first asked for, and on a machine without them the Preview says why it is
-  unavailable.
+- **macOS** needs the Xcode command-line tools. For iOS, install the .NET iOS workload and the version of Xcode required by the release workflow.
+- **Windows** needs the MSVC C++ build tools. Windows ARM64 also uses Git Bash and the ARM64 MSVC toolchain to build Fuju's native library at the revision in its published SDK.
+- **Linux** needs clang, lld, cmake, pkg-config, OpenSSL, zstd, zlib, Fontconfig, an X11 or Wayland client environment and a working Vulkan or OpenGL ES driver. The native preview uses GTK 3 and WebKitGTK 4.1.
+- **Android** needs the .NET Android workload, Android SDK/NDK, and the Rust target for the selected device ABI.
+- **Browser** needs the .NET `wasm-tools` workload. Run `crates/web/build.sh` before `cargo run --locked -p tcode-headless --features web -- serve` to serve the browser GUI with Tcode's normal authentication.
 
 Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 `cursor-agent`, `grok`, `agy`) and can be overridden in **Settings → Harnesses**.
@@ -385,9 +361,11 @@ crates/traverse          tcode-traverse owns remote access: the iroh endpoint,
                          Traverse manifest, and the browser listener
 crates/traverse-server   tcode-traverse, the self-hostable Traverse instance
                          (relay, pkarr store, manifest)
-crates/ui                the one GPUI shell every client opens via `run_shell`;
-                         owns localization (crates/ui/src/i18n.rs) and presentation
-crates/app/src/main.rs   desktop binary and composition root (default `cargo run`)
+fuju/Tcode               Fuju components, workspace replica, and desktop entry point
+fuju/Mobile, fuju/Web    mobile and browser projects sharing the Fuju components
+crates/fuju-host         desktop host, local runtime and authenticated remote attachments
+crates/fuju-mobile       mobile bridge to native client transports
+crates/app/src/dev.rs    runs the desktop Fuju project from a source checkout
 crates/headless          headless host binary
 crates/ios, crates/android, crates/web
                          platform bootstrap only: a ClientHost and a call into

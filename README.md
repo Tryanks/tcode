@@ -237,20 +237,17 @@ in your platform's app-data directory moves there on the first start.
 
 ## Building from source
 
-Build instructions, platform prerequisites, workspace layout, tests and provider
-probes are in [CONTRIBUTING.md](CONTRIBUTING.md). To review the compact layout
-without a device, open the shared shell at phone geometry:
+Tcode builds its interface with [Fuju](https://github.com/eimsound/Fuju). The Rust host runs the
+agent CLIs and opens the existing Tcode data directory. Install the .NET 11 SDK and a current Rust
+toolchain. From the repository root, run:
 
 ```sh
-cargo run -p tcode-ui --example phone              # 393×852
-cargo run -p tcode-ui --example phone -- --android # 412×915
+cargo run
 ```
 
-The editable macOS 26 source is
-[`assets/icons/app/tcode.icon`](assets/icons/app/tcode.icon). Icon Composer's
-official 16-bit Display P3 render is committed as
-[`assets/icons/app/tcode.png`](assets/icons/app/tcode.png), then converted into
-the native macOS and Windows icon formats used by releases.
+The desktop project can also be run directly with `dotnet run --project fuju/Tcode/Tcode.csproj`.
+Set `TCODE_DATA_DIR` to a temporary directory to try a separate profile. Platform prerequisites,
+the mobile and browser builds, and test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing
 

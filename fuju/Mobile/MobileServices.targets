@@ -1,0 +1,29 @@
+<Project>
+  <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'ios'">
+    <_TcodeSwift>$(MSBuildThisFileDirectory)iOS/</_TcodeSwift>
+    <_TcodeServicesDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'services', '$(RuntimeIdentifier)'))</_TcodeServicesDir>
+    <_TcodeServicesArchive>$(_TcodeServicesDir)libtcode_ios_services.a</_TcodeServicesArchive>
+    <LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios'">
+    <PartialAppManifest Include="$(_TcodeSwift)Services.plist" />
+    <_TcodeSwiftInputs Include="$(_TcodeSwift)Services.swift;$(_TcodeSwift)build.sh;$(MSBuildThisFileDirectory)../../crates/ios/host/Sources/Native*.swift;$(MSBuildThisFileDirectory)../../crates/ios/host/Sources/MachineBrowse.swift;$(MSBuildThisFileDirectory)../../crates/client/src/speech/apple/Transcription.swift" />
+    <NativeLibrary Include="$(_TcodeServicesArchive)" Condition="'$(PublishAot)' == 'true'" />
+    <LinkerArg Include="-framework AVFoundation;-framework Speech;-framework Network" Condition="'$(PublishAot)' == 'true'" />
+    <NativeReference Include="$(_TcodeServicesArchive)" Kind="Static" ForceLoad="true" Frameworks="AVFoundation Speech Network" Condition="'$(PublishAot)' != 'true'" />
+  </ItemGroup>
+  <Target Name="BuildTcodeIosServices" BeforeTargets="PrepareForBuild" Inputs="@(_TcodeSwiftInputs)" Outputs="$(_TcodeServicesArchive)"
+          Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(_TcodeServicesDir)" />
+    <Exec Command="sh &quot;$(_TcodeSwift)build.sh&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(_TcodeServicesArchive)&quot;" />
+  </Target>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+    <AndroidManifestOverlay Include="$(MSBuildThisFileDirectory)Android/Services.xml" />
+    <AndroidJavaSource Include="$(MSBuildThisFileDirectory)../../crates/android/host/app/src/main/java/com/tryanks/tcode/QrScannerActivity.java" />
+    <PackageReference Include="Xamarin.AndroidX.Camera.Camera2" Version="1.4.2.3" />
+    <PackageReference Include="Xamarin.AndroidX.Camera.Lifecycle" Version="1.4.2.3" />
+    <PackageReference Include="Xamarin.AndroidX.Camera.View" Version="1.4.2.3" />
+    <PackageReference Include="Xamarin.AndroidX.Fragment" Version="1.8.9.3" />
+    <PackageReference Include="Xamarin.Google.MLKit.BarcodeScanning" Version="117.3.0.10" />
+  </ItemGroup>
+</Project>

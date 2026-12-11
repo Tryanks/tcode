@@ -51,28 +51,33 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            os: macos-26
+            os: xcode-27
             target: aarch64-apple-darwin
+            rid: osx-arm64
             platform: macos
             arch: arm64
           - label: Windows x64
-            os: windows-2022
+            os: windows-2025
             target: x86_64-pc-windows-msvc
+            rid: win-x64
             platform: windows
             arch: x64
           - label: Windows arm64
-            os: windows-2022
+            os: windows-11-arm
             target: aarch64-pc-windows-msvc
+            rid: win-arm64
             platform: windows
             arch: arm64
           - label: Linux x64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            rid: linux-x64
             platform: linux
             arch: x64
           - label: Linux arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            rid: linux-arm64
             platform: linux
             arch: arm64
           - label: iOS arm64
@@ -80,6 +85,7 @@ jobs:
             # ship only Xcode 26.x, so the IPA needs GitHub's Xcode 27 image.
             os: xcode-27
             target: aarch64-apple-ios
+            rid: ios-arm64
             platform: ios
             arch: arm64
     runs-on: ${{ matrix.os }}
@@ -102,98 +108,59 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: fuju/global.json
+
       - name: Install Linux system dependencies
         if: matrix.platform == 'linux'
         run: |
           apt_get=(sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3)
           "${apt_get[@]}" update
-          "${apt_get[@]}" install -y --no-install-recommends \
-            build-essential clang cmake pkg-config libssl-dev libzstd-dev \
-            libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libgbm-dev libvulkan-dev \
-            libwebkit2gtk-4.1-dev libgtk-3-dev
+          "${apt_get[@]}" install -y --no-install-recommends build-essential clang lld cmake pkg-config libssl-dev libzstd-dev zlib1g-dev
 
-      - name: Build release binary
+      - name: Install Metal compiler
+        if: runner.os == 'macOS'
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Publish Fuju desktop and Rust host
         if: matrix.platform != 'ios'
         shell: bash
+        env:
+          RID: ${{ matrix.rid }}
         run: |
-          start=$SECONDS
-          cargo build --release --locked --target "${{ matrix.target }}"
-          elapsed=$((SECONDS - start))
-          echo "### ${{ matrix.label }} build: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          args=()
+          if [[ "$RID" == osx-arm64 ]]; then
+            args+=(-p:FujuPackage=true -p:FujuMacArchive=none "-p:FujuPackageDir=$GITHUB_WORKSPACE/dist/" "-p:FujuAppVersion=${VERSION%%-*}")
+          fi
+          dotnet publish fuju/Tcode/Tcode.csproj -r "$RID" -c Release -p:Version="$VERSION" -o "$RUNNER_TEMP/desktop" "${args[@]}"
 
-      # The preview's libraries are loaded at run time (crates/platform/gtk-dlopen)
-      # so Tcode starts where they are missing; a DT_NEEDED on any of them
-      # would stop it starting again.
-      - name: Check the Linux binary does not link GTK or WebKitGTK
+      - name: Check the Linux client loads GTK and WebKitGTK on demand
         if: matrix.platform == 'linux'
         shell: bash
         run: |
           set -euo pipefail
-          needed=$(readelf -d "target/${{ matrix.target }}/release/tcode" | grep NEEDED)
+          needed=$(readelf -d "$RUNNER_TEMP/desktop/Tcode" | grep NEEDED)
           echo "$needed"
           if grep -E 'lib(webkit2gtk|javascriptcoregtk|soup|gtk|gdk|cairo|gio|gobject|glib|pango|atk|harfbuzz)' <<<"$needed"; then
-            echo "::error::tcode links a GTK/WebKitGTK library directly; add it to crates/platform/gtk-dlopen"
+            echo "::error::the Fuju desktop client links an optional preview library directly"
             exit 1
           fi
 
-      - name: Build unsigned iOS app
-        if: matrix.platform == 'ios'
-        shell: bash
-        env:
-          TCODE_IOS_RUST_PROFILE: release
-        run: |
-          set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
-          start=$SECONDS
-          crates/ios/host/build.sh --device
-          elapsed=$((SECONDS - start))
-          echo "### ${{ matrix.label }} build: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Package iOS IPA
+      - name: Build and package unsigned Fuju iOS app
         if: matrix.platform == 'ios'
         shell: bash
         run: |
           set -euo pipefail
+          dotnet workload install ios
+          dotnet build fuju/Mobile/Mobile.csproj -f net11.0-ios -r ios-arm64 -c Release \
+            -p:Version="$VERSION" -p:ApplicationDisplayVersion="${VERSION%%-*}" -p:ApplicationVersion=1 \
+            -p:_IsPublishing=true -p:EnableCodeSigning=false
           stage="$RUNNER_TEMP/ipa"
           mkdir -p "$stage/Payload" dist
-          ditto crates/ios/host/build/Build/Products/Release-iphoneos/Tcode.app "$stage/Payload/Tcode.app"
-          (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/dist/tcode-${VERSION}-ios-${{ matrix.arch }}-unsigned.ipa" Payload)
-          rm -rf "$stage"
-
-      - name: Assemble macOS app bundle
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="dist/Tcode.app"
-          mkdir -p \
-            "$app/Contents/MacOS" \
-            "$app/Contents/Resources"
-          cp "target/${{ matrix.target }}/release/tcode" "$app/Contents/MacOS/tcode"
-          cp assets/icons/app/tcode.icns "$app/Contents/Resources/tcode.icns"
-          chmod +x "$app/Contents/MacOS/tcode"
-          cat > "$app/Contents/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>CFBundleExecutable</key><string>tcode</string>
-            <key>CFBundleIconFile</key><string>tcode.icns</string>
-            <key>CFBundleIdentifier</key><string>com.tryanks.tcode</string>
-            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>CFBundleName</key><string>Tcode</string>
-            <key>CFBundleDisplayName</key><string>Tcode</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-            <key>CFBundleVersion</key><string>${VERSION}</string>
-            <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-            <key>LSMinimumSystemVersion</key><string>27.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-            <key>NSMicrophoneUsageDescription</key><string>Tcode uses the microphone for voice input in the message composer.</string>
-            <key>NSSpeechRecognitionUsageDescription</key><string>Tcode transcribes your speech on-device to type messages by voice.</string>
-          </dict></plist>
-          PLIST
-          plutil -lint "$app/Contents/Info.plist"
+          ditto fuju/Mobile/bin/Release/net11.0-ios/ios-arm64/Tcode.app "$stage/Payload/Tcode.app"
+          (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/dist/tcode-${VERSION}-ios-arm64-unsigned.ipa" Payload)
 
       # Signing credentials are optional. With none of the six MACOS_* secrets the
       # build ships unsigned; with all six it is signed, notarized and stapled; a
@@ -277,6 +244,9 @@ jobs:
             security list-keychain -d user -s "$keychain" login.keychain-db
             rm -f "$cert_path"
 
+            codesign --force --timestamp --options runtime \
+              --entitlements assets/macos/tcode.entitlements \
+              --sign "$MACOS_SIGN_IDENTITY" "$app/Contents/MacOS/tcode-fuju-host"
             # Notarization requires the hardened runtime.
             codesign --force --timestamp --options runtime \
               --entitlements assets/macos/tcode.entitlements \
@@ -321,7 +291,8 @@ jobs:
         run: |
           $stage = "dist\tcode-$env:VERSION-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target\${{ matrix.target }}\release\tcode.exe" "$stage\tcode.exe"
+          Copy-Item "$env:RUNNER_TEMP\desktop\Tcode.exe" "$stage\tcode.exe"
+          Copy-Item "$env:RUNNER_TEMP\desktop\tcode-fuju-host.exe","$env:RUNNER_TEMP\desktop\WebView2Loader.dll" $stage
           @"
           Tcode $env:VERSION
 
@@ -340,7 +311,8 @@ jobs:
             "$stage/bin" \
             "$stage/share/applications" \
             "$stage/share/icons/hicolor/1024x1024/apps"
-          cp "target/${{ matrix.target }}/release/tcode" "$stage/bin/tcode"
+          install -m 755 "$RUNNER_TEMP/desktop/Tcode" "$stage/bin/tcode"
+          install -m 755 "$RUNNER_TEMP/desktop/tcode-fuju-host" "$stage/bin/tcode-fuju-host"
           cp assets/icons/app/tcode.png \
             "$stage/share/icons/hicolor/1024x1024/apps/com.tryanks.tcode.png"
           chmod +x "$stage/bin/tcode"
@@ -460,16 +432,11 @@ jobs:
         with:
           ref: ${{ needs.setup.outputs.tag }}
 
-      - name: Install stable Rust target
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v6
         with:
-          targets: wasm32-unknown-unknown
+          global-json-file: fuju/global.json
 
-      - name: Install wasm tools
-        run: |
-          cargo install wasm-bindgen-cli --locked --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;q;}' Cargo.lock)"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends binaryen
+      - run: dotnet workload install wasm-tools
 
       - name: Build browser bundle
         run: crates/web/build.sh
@@ -478,7 +445,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: web-dist
-          path: crates/web/dist
+          path: target/fuju-web/wwwroot
           if-no-files-found: error
           retention-days: 1
 
@@ -542,7 +509,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: web-dist
-          path: crates/web/dist
+          path: target/fuju-web/wwwroot
 
       - name: Build headless server with embedded web client
         shell: bash
@@ -869,6 +836,10 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: fuju/global.json
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
@@ -883,12 +854,13 @@ jobs:
 
       - name: Install Android NDK and cargo-ndk
         run: |
-          sdkmanager 'ndk;27.1.12297006'
+          sdkmanager 'platforms;android-37.0' 'ndk;27.1.12297006'
+          dotnet workload install android
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
 
       # Signing credentials are optional. With none of the four ANDROID_* secrets the
-      # APK is signed with Gradle's debug keystore, which is generated per runner, so
+      # APK is signed with the Android SDK's debug keystore, which is generated per runner, so
       # it does not install over a previous build; with all four it is signed with the
       # fixed release key; a partial set fails this step naming the missing secrets.
       # Create the key once and keep it (a lost key means users must uninstall):
@@ -928,16 +900,24 @@ jobs:
             echo "TCODE_ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      # Release profile, stripped native library, R8; signed by the step above.
-      - name: Build Android release APK
-        run: crates/android/host/build.sh --release
-
-      - name: Package Android APK
+      - name: Publish Fuju Android APK
         run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "${TCODE_ANDROID_KEYSTORE:-}" ]]; then
+            args+=(-p:AndroidKeyStore=true "-p:AndroidSigningKeyStore=$TCODE_ANDROID_KEYSTORE"
+              "-p:AndroidSigningKeyAlias=$TCODE_ANDROID_KEY_ALIAS"
+              -p:AndroidSigningStorePass=env:TCODE_ANDROID_KEYSTORE_PASSWORD
+              -p:AndroidSigningKeyPass=env:TCODE_ANDROID_KEY_PASSWORD)
+          fi
+          dotnet publish fuju/Mobile/Mobile.csproj -f net11.0-android -r android-arm64 -c Release \
+            -p:Version="$VERSION" -p:ApplicationDisplayVersion="$VERSION" -p:ApplicationVersion=1 \
+            -p:AndroidPackageFormat=apk "${args[@]}"
           mkdir -p dist
-          cp crates/android/host/app/build/outputs/apk/release/app-release.apk \
-            "dist/tcode-${VERSION}-android-arm64.apk"
-          ls -lh dist
+          apk=(fuju/Mobile/bin/Release/net11.0-android/android-arm64/publish/*-Signed.apk)
+          test "${#apk[@]}" -eq 1
+          cp "${apk[0]}" "dist/tcode-${VERSION}-android-arm64.apk"
+          unzip -Z1 "${apk[0]}" | grep -Fx 'lib/arm64-v8a/libtcode_fuju_mobile.so'
 
       - name: Upload packaged artifact
         uses: actions/upload-artifact@v7

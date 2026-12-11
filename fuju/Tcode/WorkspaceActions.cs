@@ -1,0 +1,79 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Fluent;
+using Fuju.Input;
+using static Fuju.UI;
+using static Fuju.Fluent.FluentUI;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+    private async Task ExportThread(string id, string format)
+    {
+        var result = await Query("render_thread_export", new() { ["session_id"] = id, ["format"] = format });
+        if ((string?)result?["type"] != "thread_export" || result["content"] is not JsonObject artifact) return;
+        var bytes = Convert.FromBase64String(artifact["bytes"]!.ToString());
+        var name = (string?)artifact["suggested_name"] ?? id;
+        var choice = await Dialog.Show(new ContentDialog
+        {
+            Title = L("export.title"), Content = () => Text(name).Wrap(),
+            PrimaryButtonText = L("export.save"), SecondaryButtonText = L("export.copy"),
+            CloseButtonText = L("settings.cancel")
+        });
+        if (choice == ContentDialogResult.Primary)
+            await FilePicker.Save(new() { SuggestedName = name }, (stream, token) => stream.WriteAsync(bytes, token).AsTask());
+        else if (choice == ContentDialogResult.Secondary && window.Clipboard != null)
+            await window.Clipboard.SetTextAsync(Encoding.UTF8.GetString(bytes));
+    }
+
+    private Node PaletteView()
+    {
+        var search = new Signal<string>("");
+        IEnumerable<(string Name, Action Go)> Matches()
+        {
+            var actions = new List<(string Name, Action Go)>
+            {
+                (L("palette.open_settings"), () => Page = "settings"),
+                (L("hosts.title"), showMachines),
+                (L("palette.toggle_terminal"), () => Page = "tools"),
+            };
+            if (!ViewOnly) actions.Add((L("chat.new_thread"), () => _ = NewThread()));
+            if (SessionId.Length > 0)
+            {
+                string id = SessionId;
+                actions.Add((L("palette.export_jsonl"), () => _ = ExportThread(id, "jsonl")));
+                actions.Add((L("palette.export_markdown"), () => _ = ExportThread(id, "markdown")));
+            }
+            actions.AddRange(replica.Projects.Values.Select(project =>
+                ((string?)project["name"] ?? "", (Action)(() => { ProjectFilter = project["id"]!.ToString(); Page = "threads"; }))));
+            actions.AddRange(replica.Sessions.Values.Select(session =>
+                ((string?)session["title"] ?? "", (Action)(() => SelectSession(session["id"]!.ToString())))));
+            return actions.Where(a => a.Name.Contains(search.Value, StringComparison.CurrentCultureIgnoreCase)).Take(50);
+        }
+        return Column(TextField(() => search.Value, v => search.Value = v).Placeholder(L("palette.placeholder")),
+            ScrollView(Dynamic(() => Column(Matches().Select(entry =>
+                (Node)SubtleButton(entry.Name, () => { OpenConversation(); entry.Go(); })).ToArray()))).Grow()
+        ).Padding(16).Gap(6).AlignItems(Align.Stretch);
+    }
+
+    private Node WithShortcuts(Node node) => node.OnKeyDown(e =>
+    {
+        if (e.Matches(new KeyChord('k', KeyModifiers.Primary))) Page = Page == "palette" ? "chat" : "palette";
+        else if (e.Matches(new KeyChord(',', KeyModifiers.Primary))) Page = "settings";
+        else if (e.Key == Key.Escape && Page is "tools" or "settings" or "palette") OpenConversation();
+        else
+        {
+            for (int i = 1; i <= 9; i++)
+            {
+                if (!e.Matches(new KeyChord((char)('0' + i), KeyModifiers.Primary))) continue;
+                if (FilteredSessions().ElementAtOrDefault(i - 1) is { } row) SelectSession(row["id"]!.ToString());
+                e.Handled = true;
+                break;
+            }
+            return;
+        }
+        e.Handled = true;
+    });
+}

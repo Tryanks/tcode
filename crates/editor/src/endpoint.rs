@@ -32,7 +32,7 @@ mod platform {
     }
 
     impl Listener {
-        pub(crate) fn bind(data_dir: &Path) -> io::Result<Listener> {
+        pub(crate) fn bind(data_dir: &Path, endpoint: crate::Endpoint) -> io::Result<Listener> {
             let directory = data_dir.join("ssh");
             match DirBuilder::new().mode(0o700).create(&directory) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -40,7 +40,7 @@ mod platform {
                 }
                 result => result?,
             }
-            let (path, address) = address(data_dir)?;
+            let (path, address) = address(data_dir, endpoint)?;
             let listener = match UnixListener::bind_addr(&address) {
                 Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
                     if UnixStream::connect_addr(&address).is_ok() {
@@ -64,8 +64,13 @@ mod platform {
         }
     }
 
-    fn address(data_dir: &Path) -> io::Result<(std::path::PathBuf, SocketAddr)> {
-        let path = data_dir.join("ssh").join("proxy.sock");
+    fn address(
+        data_dir: &Path,
+        endpoint: crate::Endpoint,
+    ) -> io::Result<(std::path::PathBuf, SocketAddr)> {
+        let path = data_dir
+            .join("ssh")
+            .join(format!("{}.sock", endpoint.named("proxy")));
         let address = SocketAddr::from_pathname(&path).map_err(|error| {
             io::Error::new(
                 error.kind(),
@@ -80,8 +85,11 @@ mod platform {
     }
 
     impl LocalStream {
-        pub(crate) fn connect(data_dir: &Path) -> io::Result<LocalStream> {
-            let (_, address) = address(data_dir)?;
+        pub(crate) fn connect(
+            data_dir: &Path,
+            endpoint: crate::Endpoint,
+        ) -> io::Result<LocalStream> {
+            let (_, address) = address(data_dir, endpoint)?;
             Ok(LocalStream {
                 stream: UnixStream::connect_addr(&address)?,
             })
@@ -209,8 +217,8 @@ mod platform {
     }
 
     impl Listener {
-        pub(crate) fn bind(data_dir: &Path) -> io::Result<Listener> {
-            let name = pipe_name(data_dir)?;
+        pub(crate) fn bind(data_dir: &Path, endpoint: crate::Endpoint) -> io::Result<Listener> {
+            let name = pipe_name(data_dir, endpoint)?;
             let security = SecurityDescriptor::current_user_only()?;
             let first = instance(&name, &security, true).map_err(|error| {
                 if error.raw_os_error() == Some(ERROR_ACCESS_DENIED.0 as i32) {
@@ -288,7 +296,7 @@ mod platform {
         Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
     }
 
-    fn pipe_name(data_dir: &Path) -> io::Result<Vec<u16>> {
+    fn pipe_name(data_dir: &Path, endpoint: crate::Endpoint) -> io::Result<Vec<u16>> {
         let directory = std::fs::canonicalize(data_dir)?;
         let directory = directory.to_string_lossy().to_lowercase();
         let hash = directory
@@ -298,7 +306,8 @@ mod platform {
             });
         // SAFETY: the pseudo handle needs no closing.
         let user = user_sid(unsafe { GetCurrentProcess() })?;
-        Ok(format!(r"\\.\pipe\tcode-ssh-{user}-{hash:016x}")
+        Ok(endpoint
+            .named(&format!(r"\\.\pipe\tcode-ssh-{user}-{hash:016x}"))
             .encode_utf16()
             .chain([0])
             .collect())
@@ -409,8 +418,11 @@ mod platform {
             }
         }
 
-        pub(crate) fn connect(data_dir: &Path) -> io::Result<LocalStream> {
-            let name = pipe_name(data_dir)?;
+        pub(crate) fn connect(
+            data_dir: &Path,
+            endpoint: crate::Endpoint,
+        ) -> io::Result<LocalStream> {
+            let name = pipe_name(data_dir, endpoint)?;
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 // SAFETY: `name` is NUL-terminated.

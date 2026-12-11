@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Fuju.Sdk" />
+  <Import Project="../App.props" />
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);TCODE_BROWSER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Tcode/*.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Fuju.Sdk" />
+</Project>

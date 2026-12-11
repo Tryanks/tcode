@@ -40,6 +40,7 @@ package() {
   esac
   cd "${srcdir}/tcode-${pkgver}-linux-${_archdir}"
   install -Dm755 bin/tcode "${pkgdir}/usr/bin/tcode"
+  install -Dm755 bin/tcode-fuju-host "${pkgdir}/usr/bin/tcode-fuju-host"
   install -Dm644 share/applications/com.tryanks.tcode.desktop \
     "${pkgdir}/usr/share/applications/com.tryanks.tcode.desktop"
   install -Dm644 share/icons/hicolor/1024x1024/apps/com.tryanks.tcode.png \

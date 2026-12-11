@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_tcode._udp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>直接连接同一网络中已配对的 Tcode 执行端。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan a QR code to pair with a Tcode host.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Dictate text into your Tcode draft.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe speech into your Tcode draft without sending a message.</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.tryanks.tcode.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tcode</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

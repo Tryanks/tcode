@@ -1,0 +1,4 @@
+<key>NSMicrophoneUsageDescription</key>
+<string>Tcode uses the microphone for voice input in the message composer.</string>
+<key>NSSpeechRecognitionUsageDescription</key>
+<string>Tcode transcribes your speech on-device to type messages by voice.</string>

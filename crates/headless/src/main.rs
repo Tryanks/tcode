@@ -19,22 +19,8 @@ use tcode_traverse::native_host::default_device_name;
 use tcode_traverse::{HostConfig, HostMux, Invitation, TraverseHost};
 
 #[cfg(feature = "web")]
-const STATIC_BUNDLE: Option<StaticBundle> = Some(&[
-    ("/index.html", include_bytes!("../../web/dist/index.html")),
-    ("/auth.mjs", include_bytes!("../../web/dist/auth.mjs")),
-    (
-        "/tcode_web.js",
-        include_bytes!("../../web/dist/tcode_web.js"),
-    ),
-    (
-        "/tcode_web_bg.wasm",
-        include_bytes!("../../web/dist/tcode_web_bg.wasm"),
-    ),
-    (
-        "/NotoSansJP-Regular.otf",
-        include_bytes!("../../web/dist/NotoSansJP-Regular.otf"),
-    ),
-]);
+const STATIC_BUNDLE: Option<StaticBundle> =
+    Some(include!(concat!(env!("OUT_DIR"), "/fuju_web.rs")));
 #[cfg(not(feature = "web"))]
 const STATIC_BUNDLE: Option<StaticBundle> = None;
 const DEFAULT_BROWSER_LISTEN: &str = "127.0.0.1:47420";
