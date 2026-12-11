@@ -29,9 +29,18 @@ public sealed partial class Workspace
         {
             var info = catalog.GetValueOrDefault(model);
             var title = Row(SettingsBodyText((string?)info?["display_name"] ?? model)).Grow().Gap(6).AlignItems(Align.Center).Clip();
+            var capabilities = Entries(info?["options"]).Select(option => Field(option, "role") switch
+            {
+                "speed" => "providers.models.cap_fast",
+                "thinking" => "providers.models.cap_thinking",
+                "effort" => "providers.models.cap_reasoning",
+                _ => null
+            }).OfType<string>().Distinct().Select(L).ToArray();
+            if (capabilities.Length > 0)
+                title.Add(Design.Icon("info", 14).Foreground(Design.Muted).ToolTip(string.Join(" · ", capabilities)));
             bool isCustom = custom.Contains(model);
             if (isCustom) title.Add(SettingsDetailText(L("providers.models.custom")).Padding(4, 0).Background(Design.Secondary).CornerRadius(4));
-            var row = Row(title).Gap(6).Padding(12, 10).AlignItems(Align.Center);
+            var row = Row(title).MinHeight(44).Gap(8).Padding(12, 10).AlignItems(Align.Center);
             if (isCustom) row.Add(Design.IconButton("x", L("providers.models.remove"), () =>
             {
                 ProfilePatch(id, "set_custom_models", ToStringArray(custom.Where(m => m != model)));

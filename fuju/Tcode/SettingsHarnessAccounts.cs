@@ -19,7 +19,11 @@ public sealed partial class Workspace
         if (((string?)snapshot?["status"])?.ToLowerInvariant() is "warning" or "error" &&
             !string.Equals((string?)snapshot["diagnostic"], "unauthenticated", StringComparison.OrdinalIgnoreCase) &&
             HarnessDiagnostic(harness, snapshot) is { Length: > 0 } detail)
-            panel.Add(SettingsDetailText(detail).Color(Design.Warning));
+        {
+            var tone = window.Theme.Get(Design.Warning);
+            panel.Add(Row(HarnessSecondary(detail).Grow()).AlignItems(Align.Center).Padding(12, 10)
+                .Background(tone.WithAlpha(.12f)).Border(1, tone.WithAlpha(.22f)).CornerRadius(10));
+        }
         if (endpoint) panel.Add(HarnessEndpoint(id, profile, harness["endpoint"]!));
         else if (HarnessSignIn(kind, id, harness, snapshot) is {} login) panel.Add(login);
         var colors = Row().AlignItems(Align.Center).Gap(8);
