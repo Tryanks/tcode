@@ -113,11 +113,13 @@ public sealed partial class Workspace
             });
             host.ShowOverlay(layer, modal: true);
             string sourcePage = Page;
-            int access = threadAccessRevision;
+            var access = Scope?.DeepClone();
+            bool readOnly = ViewOnly;
             Effect.Start(() =>
             {
                 _ = Revision;
-                if (Page != sourcePage || access != threadAccessRevision) Close();
+                bool leftPage = Page != sourcePage && (compact || Page is not ("chat" or "threads"));
+                if (leftPage || ViewOnly != readOnly || !System.Text.Json.Nodes.JsonNode.DeepEquals(access, Scope)) Close();
             });
             cancel = Unmounted.Register(() => host.AppWindow.Post(Close));
             if (rows.Count > 0) rows[0].Focus();

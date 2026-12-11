@@ -123,7 +123,7 @@ public sealed class SidebarIntegrationTests
                         var ack = app.Await(workspace.SendCommand("rename_session", new() { ["session_id"] = "other", ["title"] = "Updated while menu is open" }));
                         Assert.AreEqual("unit", ack?["type"]?.ToString());
                         app.RunUntil(() => workspace.GroupThreads("").Any(thread => thread["title"]?.ToString() == "Updated while menu is open"));
-                        Assert.IsNotNull(app.FindByLabel("Thread Updated while menu is open"));
+                        app.RunUntil(() => app.FindAll<TextNode>().Any(node => node.Content == "Updated while menu is open"));
                     }
                     app.Click(app.FindByText("Rename thread"));
                     app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "thread-rename-input")?.IsFocused == true);
