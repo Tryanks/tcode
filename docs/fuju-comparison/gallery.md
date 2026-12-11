@@ -1,15 +1,15 @@
 # Screenshot gallery
 
-216 state/theme pairs have both full-size frames. 0 entries in the inventory lack one or both frames. Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
+240 state/theme pairs have both full-size frames. 0 entries in the inventory lack one or both frames. Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
 
-2 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 50.23%.
+2 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 100.00%.
 
 [Linux desktop](#linux-desktop) · [Linux compact window](#linux-compact-window) · [Mobile web](#mobile-web) · [Linux Wayland desktop](#linux-wayland-desktop)
 
 | Surface | Theme | Paired states | Awaiting one or both images |
 | --- | --- | ---: | ---: |
-| Linux desktop | light | 71 | 0 |
-| Linux desktop | dark | 71 | 0 |
+| Linux desktop | light | 82 | 0 |
+| Linux desktop | dark | 84 | 0 |
 | Linux compact window | light | 27 | 0 |
 | Linux compact window | dark | 27 | 0 |
 | Mobile web | light | 9 | 0 |
@@ -21,11 +21,11 @@
 
 | Surface, theme and state | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Linux compact window, light, settings-git-platforms | [Original](linux-compact/light/gpui/settings-git-platforms.png) | [Fuju](linux-compact/light/fuju/settings-git-platforms.png) | 46.94% | 16.57 |
-| Linux compact window, light, settings-threads | [Original](linux-compact/light/gpui/settings-threads.png) | [Fuju](linux-compact/light/fuju/settings-threads.png) | 27.41% | 16.16 |
-| Linux compact window, light, settings-collaboration | [Original](linux-compact/light/gpui/settings-collaboration.png) | [Fuju](linux-compact/light/fuju/settings-collaboration.png) | 36.74% | 14.87 |
-| Linux compact window, light, settings-maintenance | [Original](linux-compact/light/gpui/settings-maintenance.png) | [Fuju](linux-compact/light/fuju/settings-maintenance.png) | 49.88% | 14.79 |
-| Linux compact window, dark, settings-git-platforms | [Original](linux-compact/dark/gpui/settings-git-platforms.png) | [Fuju](linux-compact/dark/fuju/settings-git-platforms.png) | 43.63% | 14.59 |
+| Linux desktop, light, thread-rename | [Original](linux-x11/light/gpui/thread-rename.png) | [Fuju](linux-x11/light/fuju/thread-rename.png) | 99.99% | 64.40 |
+| Linux desktop, light, thread-export | [Original](linux-x11/light/gpui/thread-export.png) | [Fuju](linux-x11/light/fuju/thread-export.png) | 100.00% | 21.11 |
+| Linux desktop, light, project-icon | [Original](linux-x11/light/gpui/project-icon.png) | [Fuju](linux-x11/light/fuju/project-icon.png) | 81.38% | 17.69 |
+| Linux desktop, dark, thread-rename | [Original](linux-x11/dark/gpui/thread-rename.png) | [Fuju](linux-x11/dark/fuju/thread-rename.png) | 100.00% | 15.96 |
+| Linux desktop, light, project-add | [Original](linux-x11/light/gpui/project-add.png) | [Fuju](linux-x11/light/fuju/project-add.png) | 29.28% | 12.76 |
 
 ## Linux desktop
 
@@ -43,29 +43,29 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Populated conversation | [Original](linux-x11/light/gpui/chat.png) | [Fuju](linux-x11/light/fuju/chat.png) | 18.45% | 3.59 |
+| Populated conversation | [Original](linux-x11/light/gpui/chat.png) | [Fuju](linux-x11/light/fuju/chat.png) | 8.48% | 2.71 |
 | Conversation with linked work | [Original](linux-x11/light/gpui/chat-linked.png) | [Fuju](linux-x11/light/fuju/chat-linked.png) | 19.43% | 4.32 |
-| Eight activity cards (1500 × 1000) | [Original](linux-x11/light/gpui/workspace-activity.png) | [Fuju](linux-x11/light/fuju/workspace-activity.png) | 27.17% | 6.76 |
-| Existing empty thread | [Original](linux-x11/light/gpui/empty.png) | [Fuju](linux-x11/light/fuju/empty.png) | 16.41% | 2.10 |
+| Eight activity cards (1500 × 1000) | [Original](linux-x11/light/gpui/workspace-activity.png) | [Fuju](linux-x11/light/fuju/workspace-activity.png) | 15.08% | 5.56 |
+| Existing empty thread | [Original](linux-x11/light/gpui/empty.png) | [Fuju](linux-x11/light/fuju/empty.png) | 6.12% | 1.13 |
 | Welcome | [Original](linux-x11/light/gpui/empty-no-project.png) | [Fuju](linux-x11/light/fuju/empty-no-project.png) | 18.21% | 2.60 |
-| New thread | [Original](linux-x11/light/gpui/draft.png) | [Fuju](linux-x11/light/fuju/draft.png) | 19.29% | 3.96 |
+| New thread | [Original](linux-x11/light/gpui/draft.png) | [Fuju](linux-x11/light/fuju/draft.png) | 18.31% | 3.43 |
 | Question | [Original](linux-x11/light/gpui/question.png) | [Fuju](linux-x11/light/fuju/question.png) | 34.49% | 5.58 |
-| Expanded work log | [Original](linux-x11/light/gpui/worklog-expanded.png) | [Fuju](linux-x11/light/fuju/worklog-expanded.png) | 26.60% | 6.56 |
+| Expanded work log | [Original](linux-x11/light/gpui/worklog-expanded.png) | [Fuju](linux-x11/light/fuju/worklog-expanded.png) | 16.78% | 5.19 |
 | Queued messages | [Original](linux-x11/light/gpui/queue.png) | [Fuju](linux-x11/light/fuju/queue.png) | 19.75% | 4.56 |
-| Work log | [Original](linux-x11/light/gpui/worklog.png) | [Fuju](linux-x11/light/fuju/worklog.png) | 28.72% | 6.14 |
-| Approval | [Original](linux-x11/light/gpui/approval.png) | [Fuju](linux-x11/light/fuju/approval.png) | 31.44% | 6.24 |
+| Work log | [Original](linux-x11/light/gpui/worklog.png) | [Fuju](linux-x11/light/fuju/worklog.png) | 12.08% | 3.95 |
+| Approval | [Original](linux-x11/light/gpui/approval.png) | [Fuju](linux-x11/light/fuju/approval.png) | 16.34% | 5.14 |
 | Markdown | [Original](linux-x11/light/gpui/markdown.png) | [Fuju](linux-x11/light/fuju/markdown.png) | 22.96% | 5.48 |
-| Command palette | [Original](linux-x11/light/gpui/palette.png) | [Fuju](linux-x11/light/fuju/palette.png) | 30.64% | 2.80 |
+| Command palette | [Original](linux-x11/light/gpui/palette.png) | [Fuju](linux-x11/light/fuju/palette.png) | 24.31% | 2.35 |
 | Grouped sidebar | [Original](linux-x11/light/gpui/sidebar-grouped.png) | [Fuju](linux-x11/light/fuju/sidebar-grouped.png) | 18.45% | 3.60 |
 | Flat sidebar | [Original](linux-x11/light/gpui/sidebar-flat.png) | [Fuju](linux-x11/light/fuju/sidebar-flat.png) | 12.41% | 3.53 |
 | Collapsed sidebar | [Original](linux-x11/light/gpui/sidebar-collapsed.png) | [Fuju](linux-x11/light/fuju/sidebar-collapsed.png) | 10.74% | 2.61 |
 | Settled threads folded | [Original](linux-x11/light/gpui/sidebar-settled-folded.png) | [Fuju](linux-x11/light/fuju/sidebar-settled-folded.png) | 12.08% | 3.24 |
 | Project folded | [Original](linux-x11/light/gpui/sidebar-project-folded.png) | [Fuju](linux-x11/light/fuju/sidebar-project-folded.png) | 11.61% | 3.04 |
-| Split right | [Original](linux-x11/light/gpui/panes-columns.png) | [Fuju](linux-x11/light/fuju/panes-columns.png) | 18.29% | 3.99 |
-| Split down | [Original](linux-x11/light/gpui/panes-rows.png) | [Fuju](linux-x11/light/fuju/panes-rows.png) | 27.08% | 4.53 |
-| Model menu | [Original](linux-x11/light/gpui/composer-models.png) | [Fuju](linux-x11/light/fuju/composer-models.png) | 19.83% | 3.31 |
-| Permission menu | [Original](linux-x11/light/gpui/composer-permissions.png) | [Fuju](linux-x11/light/fuju/composer-permissions.png) | 21.39% | 5.00 |
-| Project menu | [Original](linux-x11/light/gpui/project-menu.png) | [Fuju](linux-x11/light/fuju/project-menu.png) | 21.53% | 4.23 |
+| Split right | [Original](linux-x11/light/gpui/panes-columns.png) | [Fuju](linux-x11/light/fuju/panes-columns.png) | 8.55% | 3.07 |
+| Split down | [Original](linux-x11/light/gpui/panes-rows.png) | [Fuju](linux-x11/light/fuju/panes-rows.png) | 13.10% | 3.30 |
+| Model menu | [Original](linux-x11/light/gpui/composer-models.png) | [Fuju](linux-x11/light/fuju/composer-models.png) | 17.27% | 2.67 |
+| Permission menu | [Original](linux-x11/light/gpui/composer-permissions.png) | [Fuju](linux-x11/light/fuju/composer-permissions.png) | 18.10% | 4.35 |
+| Project menu | [Original](linux-x11/light/gpui/project-menu.png) | [Fuju](linux-x11/light/fuju/project-menu.png) | 23.65% | 4.31 |
 
 #### Machines
 
@@ -73,10 +73,10 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Machines | [Original](linux-x11/light/gpui/machines.png) | [Fuju](linux-x11/light/fuju/machines.png) | 13.18% | 2.15 |
-| Pairing form | [Original](linux-x11/light/gpui/pair.png) | [Fuju](linux-x11/light/fuju/pair.png) | 11.33% | 2.22 |
-| Saved two-machine group | [Original](linux-x11/light/gpui/machines-saved-group.png) | [Fuju](linux-x11/light/fuju/machines-saved-group.png) | 22.34% | 3.30 |
-| Group workspace | [Original](linux-x11/light/gpui/sidebar-machine-group.png) | [Fuju](linux-x11/light/fuju/sidebar-machine-group.png) | 7.59% | 0.49 |
+| Machines | [Original](linux-x11/light/gpui/machines.png) | [Fuju](linux-x11/light/fuju/machines.png) | 12.58% | 1.80 |
+| Pairing form | [Original](linux-x11/light/gpui/pair.png) | [Fuju](linux-x11/light/fuju/pair.png) | 10.76% | 1.94 |
+| Saved two-machine group | [Original](linux-x11/light/gpui/machines-saved-group.png) | [Fuju](linux-x11/light/fuju/machines-saved-group.png) | 21.73% | 2.92 |
+| Group workspace | [Original](linux-x11/light/gpui/sidebar-machine-group.png) | [Fuju](linux-x11/light/fuju/sidebar-machine-group.png) | 7.57% | 0.45 |
 
 #### Tools
 
@@ -113,34 +113,34 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| General | [Original](linux-x11/light/gpui/settings-general.png) | [Fuju](linux-x11/light/fuju/settings-general.png) | 13.63% | 4.11 |
-| Remote | [Original](linux-x11/light/gpui/settings-remote.png) | [Fuju](linux-x11/light/fuju/settings-remote.png) | 7.88% | 2.21 |
-| Shared spaces | [Original](linux-x11/light/gpui/settings-spaces.png) | [Fuju](linux-x11/light/fuju/settings-spaces.png) | 6.98% | 2.15 |
-| Machine group | [Original](linux-x11/light/gpui/settings-group.png) | [Fuju](linux-x11/light/fuju/settings-group.png) | 6.98% | 2.15 |
-| Traverse | [Original](linux-x11/light/gpui/settings-traverse.png) | [Fuju](linux-x11/light/fuju/settings-traverse.png) | 8.43% | 2.80 |
-| Threads | [Original](linux-x11/light/gpui/settings-threads.png) | [Fuju](linux-x11/light/fuju/settings-threads.png) | 24.42% | 9.30 |
-| Project thread rules | [Original](linux-x11/light/gpui/settings-project-thread-rules.png) | [Fuju](linux-x11/light/fuju/settings-project-thread-rules.png) | 33.86% | 6.44 |
-| Control | [Original](linux-x11/light/gpui/settings-control.png) | [Fuju](linux-x11/light/fuju/settings-control.png) | 19.46% | 6.61 |
-| Collaboration | [Original](linux-x11/light/gpui/settings-collaboration.png) | [Fuju](linux-x11/light/fuju/settings-collaboration.png) | 17.72% | 6.13 |
-| Harnesses | [Original](linux-x11/light/gpui/settings-harnesses.png) | [Fuju](linux-x11/light/fuju/settings-harnesses.png) | 13.29% | 3.74 |
-| Harness installation | [Original](linux-x11/light/gpui/settings-harness-install.png) | [Fuju](linux-x11/light/fuju/settings-harness-install.png) | 21.57% | 3.78 |
-| Harness account | [Original](linux-x11/light/gpui/settings-harness-account.png) | [Fuju](linux-x11/light/fuju/settings-harness-account.png) | 29.63% | 6.84 |
-| ACP marketplace | [Original](linux-x11/light/gpui/settings-acp-marketplace.png) | [Fuju](linux-x11/light/fuju/settings-acp-marketplace.png) | 23.19% | 4.47 |
-| Git platforms | [Original](linux-x11/light/gpui/settings-git-platforms.png) | [Fuju](linux-x11/light/fuju/settings-git-platforms.png) | 24.20% | 6.98 |
-| Connect a Git host | [Original](linux-x11/light/gpui/settings-git-host.png) | [Fuju](linux-x11/light/fuju/settings-git-host.png) | 29.65% | 6.52 |
-| Paused Forgejo host | [Original](linux-x11/light/gpui/settings-host-managed.png) | [Fuju](linux-x11/light/fuju/settings-host-managed.png) | 27.21% | 5.65 |
-| Add Git platform | [Original](linux-x11/light/gpui/settings-add-git-platform.png) | [Fuju](linux-x11/light/fuju/settings-add-git-platform.png) | 27.24% | 5.64 |
-| Usage | [Original](linux-x11/light/gpui/settings-usage.png) | [Fuju](linux-x11/light/fuju/settings-usage.png) | 16.47% | 4.59 |
-| Plugins | [Original](linux-x11/light/gpui/settings-plugins.png) | [Fuju](linux-x11/light/fuju/settings-plugins.png) | 46.95% | 8.69 |
-| Archived threads | [Original](linux-x11/light/gpui/settings-archived.png) | [Fuju](linux-x11/light/fuju/settings-archived.png) | 4.66% | 2.10 |
-| New collaboration | [Original](linux-x11/light/gpui/settings-new-collaboration.png) | [Fuju](linux-x11/light/fuju/settings-new-collaboration.png) | 25.63% | 8.62 |
-| Edit a collaboration | [Original](linux-x11/light/gpui/settings-edit-collaboration.png) | [Fuju](linux-x11/light/fuju/settings-edit-collaboration.png) | 28.62% | 8.54 |
-| Collaboration model guide | [Original](linux-x11/light/gpui/settings-model-guide.png) | [Fuju](linux-x11/light/fuju/settings-model-guide.png) | 22.47% | 6.71 |
-| Plugin catalog | [Original](linux-x11/light/gpui/settings-browse-plugins.png) | [Fuju](linux-x11/light/fuju/settings-browse-plugins.png) | 9.62% | 2.93 |
-| Custom ACP harness | [Original](linux-x11/light/gpui/settings-acp-custom.png) | [Fuju](linux-x11/light/fuju/settings-acp-custom.png) | 24.13% | 4.36 |
-| Computer use | [Original](linux-x11/light/gpui/settings-computer-use.png) | [Fuju](linux-x11/light/fuju/settings-computer-use.png) | 15.05% | 4.53 |
-| Preview | [Original](linux-x11/light/gpui/settings-preview.png) | [Fuju](linux-x11/light/fuju/settings-preview.png) | 9.54% | 2.92 |
-| Maintenance | [Original](linux-x11/light/gpui/settings-maintenance.png) | [Fuju](linux-x11/light/fuju/settings-maintenance.png) | 33.49% | 8.80 |
+| General | [Original](linux-x11/light/gpui/settings-general.png) | [Fuju](linux-x11/light/fuju/settings-general.png) | 7.07% | 1.66 |
+| Remote | [Original](linux-x11/light/gpui/settings-remote.png) | [Fuju](linux-x11/light/fuju/settings-remote.png) | 4.72% | 0.78 |
+| Shared spaces | [Original](linux-x11/light/gpui/settings-spaces.png) | [Fuju](linux-x11/light/fuju/settings-spaces.png) | 5.62% | 0.91 |
+| Machine group | [Original](linux-x11/light/gpui/settings-group.png) | [Fuju](linux-x11/light/fuju/settings-group.png) | 5.63% | 0.91 |
+| Traverse | [Original](linux-x11/light/gpui/settings-traverse.png) | [Fuju](linux-x11/light/fuju/settings-traverse.png) | 6.72% | 1.48 |
+| Threads | [Original](linux-x11/light/gpui/settings-threads.png) | [Fuju](linux-x11/light/fuju/settings-threads.png) | 10.98% | 4.07 |
+| Project thread rules | [Original](linux-x11/light/gpui/settings-project-thread-rules.png) | [Fuju](linux-x11/light/fuju/settings-project-thread-rules.png) | 29.70% | 5.24 |
+| Control | [Original](linux-x11/light/gpui/settings-control.png) | [Fuju](linux-x11/light/fuju/settings-control.png) | 8.45% | 2.47 |
+| Collaboration | [Original](linux-x11/light/gpui/settings-collaboration.png) | [Fuju](linux-x11/light/fuju/settings-collaboration.png) | 7.89% | 2.77 |
+| Harnesses | [Original](linux-x11/light/gpui/settings-harnesses.png) | [Fuju](linux-x11/light/fuju/settings-harnesses.png) | 12.05% | 2.53 |
+| Harness installation | [Original](linux-x11/light/gpui/settings-harness-install.png) | [Fuju](linux-x11/light/fuju/settings-harness-install.png) | 20.30% | 3.12 |
+| Harness account | [Original](linux-x11/light/gpui/settings-harness-account.png) | [Fuju](linux-x11/light/fuju/settings-harness-account.png) | 25.99% | 4.49 |
+| ACP marketplace | [Original](linux-x11/light/gpui/settings-acp-marketplace.png) | [Fuju](linux-x11/light/fuju/settings-acp-marketplace.png) | 22.13% | 3.60 |
+| Git platforms | [Original](linux-x11/light/gpui/settings-git-platforms.png) | [Fuju](linux-x11/light/fuju/settings-git-platforms.png) | 7.62% | 2.39 |
+| Connect a Git host | [Original](linux-x11/light/gpui/settings-git-host.png) | [Fuju](linux-x11/light/fuju/settings-git-host.png) | 14.94% | 2.36 |
+| Paused Forgejo host | [Original](linux-x11/light/gpui/settings-host-managed.png) | [Fuju](linux-x11/light/fuju/settings-host-managed.png) | 18.79% | 3.70 |
+| Add Git platform | [Original](linux-x11/light/gpui/settings-add-git-platform.png) | [Fuju](linux-x11/light/fuju/settings-add-git-platform.png) | 17.14% | 2.98 |
+| Usage | [Original](linux-x11/light/gpui/settings-usage.png) | [Fuju](linux-x11/light/fuju/settings-usage.png) | 10.27% | 2.02 |
+| Plugins | [Original](linux-x11/light/gpui/settings-plugins.png) | [Fuju](linux-x11/light/fuju/settings-plugins.png) | 15.15% | 3.26 |
+| Archived threads | [Original](linux-x11/light/gpui/settings-archived.png) | [Fuju](linux-x11/light/fuju/settings-archived.png) | 3.44% | 0.57 |
+| New collaboration | [Original](linux-x11/light/gpui/settings-new-collaboration.png) | [Fuju](linux-x11/light/fuju/settings-new-collaboration.png) | 22.78% | 7.40 |
+| Edit a collaboration | [Original](linux-x11/light/gpui/settings-edit-collaboration.png) | [Fuju](linux-x11/light/fuju/settings-edit-collaboration.png) | 26.50% | 7.39 |
+| Collaboration model guide | [Original](linux-x11/light/gpui/settings-model-guide.png) | [Fuju](linux-x11/light/fuju/settings-model-guide.png) | 19.79% | 5.40 |
+| Plugin catalog | [Original](linux-x11/light/gpui/settings-browse-plugins.png) | [Fuju](linux-x11/light/fuju/settings-browse-plugins.png) | 7.40% | 1.24 |
+| Custom ACP harness | [Original](linux-x11/light/gpui/settings-acp-custom.png) | [Fuju](linux-x11/light/fuju/settings-acp-custom.png) | 23.06% | 3.45 |
+| Computer use | [Original](linux-x11/light/gpui/settings-computer-use.png) | [Fuju](linux-x11/light/fuju/settings-computer-use.png) | 6.81% | 2.01 |
+| Preview | [Original](linux-x11/light/gpui/settings-preview.png) | [Fuju](linux-x11/light/fuju/settings-preview.png) | 5.53% | 1.26 |
+| Maintenance | [Original](linux-x11/light/gpui/settings-maintenance.png) | [Fuju](linux-x11/light/fuju/settings-maintenance.png) | 7.34% | 2.29 |
 
 #### Dialogs
 
@@ -148,10 +148,30 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Legacy migration in progress | [Original](linux-x11/light/gpui/migration-progress.png) | [Fuju](linux-x11/light/fuju/migration-progress.png) | 8.09% | 1.30 |
-| Legacy migration failure | [Original](linux-x11/light/gpui/migration-failure.png) | [Fuju](linux-x11/light/fuju/migration-failure.png) | 8.16% | 1.47 |
-| Archive confirmation | [Original](linux-x11/light/gpui/archive-confirmation.png) | [Fuju](linux-x11/light/fuju/archive-confirmation.png) | 18.33% | 3.44 |
-| Restore defaults confirmation | [Original](linux-x11/light/gpui/settings-restore-confirmation.png) | [Fuju](linux-x11/light/fuju/settings-restore-confirmation.png) | 32.61% | 5.31 |
+| Legacy migration in progress | [Original](linux-x11/light/gpui/migration-progress.png) | [Fuju](linux-x11/light/fuju/migration-progress.png) | 8.07% | 1.26 |
+| Legacy migration failure | [Original](linux-x11/light/gpui/migration-failure.png) | [Fuju](linux-x11/light/fuju/migration-failure.png) | 8.14% | 1.43 |
+| Archive confirmation | [Original](linux-x11/light/gpui/archive-confirmation.png) | [Fuju](linux-x11/light/fuju/archive-confirmation.png) | 9.30% | 2.22 |
+| Restore defaults confirmation | [Original](linux-x11/light/gpui/settings-restore-confirmation.png) | [Fuju](linux-x11/light/fuju/settings-restore-confirmation.png) | 12.60% | 1.74 |
+
+#### Additional states
+
+[![Additional states 1, light, original and Fuju](contact-sheets/linux-x11-light-additional-states-1.jpg)](contact-sheets/linux-x11-light-additional-states-1.jpg)
+
+[![Additional states 2, light, original and Fuju](contact-sheets/linux-x11-light-additional-states-2.jpg)](contact-sheets/linux-x11-light-additional-states-2.jpg)
+
+| State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
+| --- | --- | --- | ---: | ---: |
+| Header git menu | [Original](linux-x11/light/gpui/header-git-menu.png) | [Fuju](linux-x11/light/fuju/header-git-menu.png) | 12.82% | 3.17 |
+| Pane menu | [Original](linux-x11/light/gpui/pane-menu.png) | [Fuju](linux-x11/light/fuju/pane-menu.png) | 15.31% | 3.99 |
+| Project add | [Original](linux-x11/light/gpui/project-add.png) | [Fuju](linux-x11/light/fuju/project-add.png) | 29.28% | 12.76 |
+| Project archive all | [Original](linux-x11/light/gpui/project-archive-all.png) | [Fuju](linux-x11/light/fuju/project-archive-all.png) | 10.74% | 2.79 |
+| Project change path | [Original](linux-x11/light/gpui/project-change-path.png) | [Fuju](linux-x11/light/fuju/project-change-path.png) | 24.90% | 10.71 |
+| Project icon | [Original](linux-x11/light/gpui/project-icon.png) | [Fuju](linux-x11/light/fuju/project-icon.png) | 81.38% | 17.69 |
+| Project remove | [Original](linux-x11/light/gpui/project-remove.png) | [Fuju](linux-x11/light/fuju/project-remove.png) | 11.05% | 2.83 |
+| Thread export | [Original](linux-x11/light/gpui/thread-export.png) | [Fuju](linux-x11/light/fuju/thread-export.png) | 100.00% | 21.11 |
+| Thread menu | [Original](linux-x11/light/gpui/thread-menu.png) | [Fuju](linux-x11/light/fuju/thread-menu.png) | 30.63% | 5.90 |
+| Thread move | [Original](linux-x11/light/gpui/thread-move.png) | [Fuju](linux-x11/light/fuju/thread-move.png) | 14.69% | 4.80 |
+| Thread rename | [Original](linux-x11/light/gpui/thread-rename.png) | [Fuju](linux-x11/light/fuju/thread-rename.png) | 99.99% | 64.40 |
 
 ### Dark
 
@@ -167,29 +187,29 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Populated conversation | [Original](linux-x11/dark/gpui/chat.png) | [Fuju](linux-x11/dark/fuju/chat.png) | 15.30% | 3.28 |
+| Populated conversation | [Original](linux-x11/dark/gpui/chat.png) | [Fuju](linux-x11/dark/fuju/chat.png) | 6.46% | 2.88 |
 | Conversation with linked work | [Original](linux-x11/dark/gpui/chat-linked.png) | [Fuju](linux-x11/dark/fuju/chat-linked.png) | 16.33% | 3.97 |
-| Eight activity cards (1500 × 1000) | [Original](linux-x11/dark/gpui/workspace-activity.png) | [Fuju](linux-x11/dark/fuju/workspace-activity.png) | 25.57% | 6.73 |
-| Existing empty thread | [Original](linux-x11/dark/gpui/empty.png) | [Fuju](linux-x11/dark/fuju/empty.png) | 13.22% | 1.62 |
-| Welcome | [Original](linux-x11/dark/gpui/empty-no-project.png) | [Fuju](linux-x11/dark/fuju/empty-no-project.png) | 13.79% | 2.18 |
-| New thread | [Original](linux-x11/dark/gpui/draft.png) | [Fuju](linux-x11/dark/fuju/draft.png) | 15.13% | 3.67 |
-| Question | [Original](linux-x11/dark/gpui/question.png) | [Fuju](linux-x11/dark/fuju/question.png) | 32.59% | 6.36 |
+| Eight activity cards (1500 × 1000) | [Original](linux-x11/dark/gpui/workspace-activity.png) | [Fuju](linux-x11/dark/fuju/workspace-activity.png) | 17.46% | 5.82 |
+| Existing empty thread | [Original](linux-x11/dark/gpui/empty.png) | [Fuju](linux-x11/dark/fuju/empty.png) | 4.09% | 1.10 |
+| Welcome | [Original](linux-x11/dark/gpui/empty-no-project.png) | [Fuju](linux-x11/dark/fuju/empty-no-project.png) | 13.18% | 2.07 |
+| New thread | [Original](linux-x11/dark/gpui/draft.png) | [Fuju](linux-x11/dark/fuju/draft.png) | 13.24% | 3.28 |
+| Question | [Original](linux-x11/dark/gpui/question.png) | [Fuju](linux-x11/dark/fuju/question.png) | 11.05% | 4.06 |
 | Expanded work log | [Original](linux-x11/dark/gpui/worklog-expanded.png) | [Fuju](linux-x11/dark/fuju/worklog-expanded.png) | 24.67% | 6.53 |
-| Queued messages | [Original](linux-x11/dark/gpui/queue.png) | [Fuju](linux-x11/dark/fuju/queue.png) | 16.74% | 4.37 |
-| Work log | [Original](linux-x11/dark/gpui/worklog.png) | [Fuju](linux-x11/dark/fuju/worklog.png) | 25.50% | 5.86 |
-| Approval | [Original](linux-x11/dark/gpui/approval.png) | [Fuju](linux-x11/dark/fuju/approval.png) | 29.53% | 6.46 |
-| Markdown | [Original](linux-x11/dark/gpui/markdown.png) | [Fuju](linux-x11/dark/fuju/markdown.png) | 19.81% | 5.35 |
-| Command palette | [Original](linux-x11/dark/gpui/palette.png) | [Fuju](linux-x11/dark/fuju/palette.png) | 13.57% | 1.97 |
+| Queued messages | [Original](linux-x11/dark/gpui/queue.png) | [Fuju](linux-x11/dark/fuju/queue.png) | 7.44% | 3.61 |
+| Work log | [Original](linux-x11/dark/gpui/worklog.png) | [Fuju](linux-x11/dark/fuju/worklog.png) | 16.20% | 4.14 |
+| Approval | [Original](linux-x11/dark/gpui/approval.png) | [Fuju](linux-x11/dark/fuju/approval.png) | 14.34% | 5.48 |
+| Markdown | [Original](linux-x11/dark/gpui/markdown.png) | [Fuju](linux-x11/dark/fuju/markdown.png) | 10.82% | 4.95 |
+| Command palette | [Original](linux-x11/dark/gpui/palette.png) | [Fuju](linux-x11/dark/fuju/palette.png) | 7.97% | 1.74 |
 | Grouped sidebar | [Original](linux-x11/dark/gpui/sidebar-grouped.png) | [Fuju](linux-x11/dark/fuju/sidebar-grouped.png) | 15.30% | 3.28 |
 | Flat sidebar | [Original](linux-x11/dark/gpui/sidebar-flat.png) | [Fuju](linux-x11/dark/fuju/sidebar-flat.png) | 10.77% | 3.46 |
 | Collapsed sidebar | [Original](linux-x11/dark/gpui/sidebar-collapsed.png) | [Fuju](linux-x11/dark/fuju/sidebar-collapsed.png) | 9.36% | 2.59 |
 | Settled threads folded | [Original](linux-x11/dark/gpui/sidebar-settled-folded.png) | [Fuju](linux-x11/dark/fuju/sidebar-settled-folded.png) | 10.43% | 3.19 |
 | Project folded | [Original](linux-x11/dark/gpui/sidebar-project-folded.png) | [Fuju](linux-x11/dark/fuju/sidebar-project-folded.png) | 9.96% | 2.99 |
-| Split right | [Original](linux-x11/dark/gpui/panes-columns.png) | [Fuju](linux-x11/dark/fuju/panes-columns.png) | 16.32% | 3.84 |
-| Split down | [Original](linux-x11/dark/gpui/panes-rows.png) | [Fuju](linux-x11/dark/fuju/panes-rows.png) | 22.50% | 3.99 |
-| Model menu | [Original](linux-x11/dark/gpui/composer-models.png) | [Fuju](linux-x11/dark/fuju/composer-models.png) | 12.88% | 2.56 |
-| Permission menu | [Original](linux-x11/dark/gpui/composer-permissions.png) | [Fuju](linux-x11/dark/fuju/composer-permissions.png) | 15.60% | 4.41 |
-| Project menu | [Original](linux-x11/dark/gpui/project-menu.png) | [Fuju](linux-x11/dark/fuju/project-menu.png) | 16.22% | 3.97 |
+| Split right | [Original](linux-x11/dark/gpui/panes-columns.png) | [Fuju](linux-x11/dark/fuju/panes-columns.png) | 7.70% | 3.32 |
+| Split down | [Original](linux-x11/dark/gpui/panes-rows.png) | [Fuju](linux-x11/dark/fuju/panes-rows.png) | 10.29% | 3.41 |
+| Model menu | [Original](linux-x11/dark/gpui/composer-models.png) | [Fuju](linux-x11/dark/fuju/composer-models.png) | 10.47% | 2.13 |
+| Permission menu | [Original](linux-x11/dark/gpui/composer-permissions.png) | [Fuju](linux-x11/dark/fuju/composer-permissions.png) | 12.42% | 3.93 |
+| Project menu | [Original](linux-x11/dark/gpui/project-menu.png) | [Fuju](linux-x11/dark/fuju/project-menu.png) | 17.39% | 3.85 |
 
 #### Machines
 
@@ -197,10 +217,10 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Machines | [Original](linux-x11/dark/gpui/machines.png) | [Fuju](linux-x11/dark/fuju/machines.png) | 9.19% | 1.88 |
-| Pairing form | [Original](linux-x11/dark/gpui/pair.png) | [Fuju](linux-x11/dark/fuju/pair.png) | 8.84% | 2.29 |
-| Saved two-machine group | [Original](linux-x11/dark/gpui/machines-saved-group.png) | [Fuju](linux-x11/dark/fuju/machines-saved-group.png) | 19.01% | 3.41 |
-| Group workspace | [Original](linux-x11/dark/gpui/sidebar-machine-group.png) | [Fuju](linux-x11/dark/fuju/sidebar-machine-group.png) | 7.34% | 0.51 |
+| Machines | [Original](linux-x11/dark/gpui/machines.png) | [Fuju](linux-x11/dark/fuju/machines.png) | 8.84% | 1.59 |
+| Pairing form | [Original](linux-x11/dark/gpui/pair.png) | [Fuju](linux-x11/dark/fuju/pair.png) | 8.52% | 2.07 |
+| Saved two-machine group | [Original](linux-x11/dark/gpui/machines-saved-group.png) | [Fuju](linux-x11/dark/fuju/machines-saved-group.png) | 18.65% | 3.09 |
+| Group workspace | [Original](linux-x11/dark/gpui/sidebar-machine-group.png) | [Fuju](linux-x11/dark/fuju/sidebar-machine-group.png) | 7.32% | 0.46 |
 
 #### Tools
 
@@ -237,34 +257,34 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| General | [Original](linux-x11/dark/gpui/settings-general.png) | [Fuju](linux-x11/dark/fuju/settings-general.png) | 9.83% | 3.79 |
-| Remote | [Original](linux-x11/dark/gpui/settings-remote.png) | [Fuju](linux-x11/dark/fuju/settings-remote.png) | 5.27% | 2.30 |
-| Shared spaces | [Original](linux-x11/dark/gpui/settings-spaces.png) | [Fuju](linux-x11/dark/fuju/settings-spaces.png) | 4.41% | 2.16 |
-| Machine group | [Original](linux-x11/dark/gpui/settings-group.png) | [Fuju](linux-x11/dark/fuju/settings-group.png) | 4.41% | 2.16 |
-| Traverse | [Original](linux-x11/dark/gpui/settings-traverse.png) | [Fuju](linux-x11/dark/fuju/settings-traverse.png) | 6.35% | 2.94 |
-| Threads | [Original](linux-x11/dark/gpui/settings-threads.png) | [Fuju](linux-x11/dark/fuju/settings-threads.png) | 22.47% | 8.75 |
-| Project thread rules | [Original](linux-x11/dark/gpui/settings-project-thread-rules.png) | [Fuju](linux-x11/dark/fuju/settings-project-thread-rules.png) | 31.94% | 4.95 |
-| Control | [Original](linux-x11/dark/gpui/settings-control.png) | [Fuju](linux-x11/dark/fuju/settings-control.png) | 16.81% | 6.06 |
-| Collaboration | [Original](linux-x11/dark/gpui/settings-collaboration.png) | [Fuju](linux-x11/dark/fuju/settings-collaboration.png) | 14.81% | 5.72 |
-| Harnesses | [Original](linux-x11/dark/gpui/settings-harnesses.png) | [Fuju](linux-x11/dark/fuju/settings-harnesses.png) | 9.86% | 3.62 |
-| Harness installation | [Original](linux-x11/dark/gpui/settings-harness-install.png) | [Fuju](linux-x11/dark/fuju/settings-harness-install.png) | 15.84% | 2.88 |
-| Harness account | [Original](linux-x11/dark/gpui/settings-harness-account.png) | [Fuju](linux-x11/dark/fuju/settings-harness-account.png) | 24.05% | 5.17 |
-| ACP marketplace | [Original](linux-x11/dark/gpui/settings-acp-marketplace.png) | [Fuju](linux-x11/dark/fuju/settings-acp-marketplace.png) | 16.35% | 3.54 |
-| Git platforms | [Original](linux-x11/dark/gpui/settings-git-platforms.png) | [Fuju](linux-x11/dark/fuju/settings-git-platforms.png) | 21.22% | 6.52 |
-| Connect a Git host | [Original](linux-x11/dark/gpui/settings-git-host.png) | [Fuju](linux-x11/dark/fuju/settings-git-host.png) | 24.48% | 4.84 |
-| Paused Forgejo host | [Original](linux-x11/dark/gpui/settings-host-managed.png) | [Fuju](linux-x11/dark/fuju/settings-host-managed.png) | 23.13% | 4.35 |
-| Add Git platform | [Original](linux-x11/dark/gpui/settings-add-git-platform.png) | [Fuju](linux-x11/dark/fuju/settings-add-git-platform.png) | 22.15% | 4.32 |
-| Usage | [Original](linux-x11/dark/gpui/settings-usage.png) | [Fuju](linux-x11/dark/fuju/settings-usage.png) | 13.41% | 4.29 |
-| Plugins | [Original](linux-x11/dark/gpui/settings-plugins.png) | [Fuju](linux-x11/dark/fuju/settings-plugins.png) | 42.54% | 8.82 |
-| Archived threads | [Original](linux-x11/dark/gpui/settings-archived.png) | [Fuju](linux-x11/dark/fuju/settings-archived.png) | 3.06% | 2.24 |
-| New collaboration | [Original](linux-x11/dark/gpui/settings-new-collaboration.png) | [Fuju](linux-x11/dark/fuju/settings-new-collaboration.png) | 21.00% | 7.81 |
-| Edit a collaboration | [Original](linux-x11/dark/gpui/settings-edit-collaboration.png) | [Fuju](linux-x11/dark/fuju/settings-edit-collaboration.png) | 23.18% | 6.55 |
-| Collaboration model guide | [Original](linux-x11/dark/gpui/settings-model-guide.png) | [Fuju](linux-x11/dark/fuju/settings-model-guide.png) | 17.05% | 4.42 |
-| Plugin catalog | [Original](linux-x11/dark/gpui/settings-browse-plugins.png) | [Fuju](linux-x11/dark/fuju/settings-browse-plugins.png) | 9.11% | 3.33 |
-| Custom ACP harness | [Original](linux-x11/dark/gpui/settings-acp-custom.png) | [Fuju](linux-x11/dark/fuju/settings-acp-custom.png) | 17.29% | 4.09 |
-| Computer use | [Original](linux-x11/dark/gpui/settings-computer-use.png) | [Fuju](linux-x11/dark/fuju/settings-computer-use.png) | 13.99% | 4.67 |
-| Preview | [Original](linux-x11/dark/gpui/settings-preview.png) | [Fuju](linux-x11/dark/fuju/settings-preview.png) | 6.93% | 2.88 |
-| Maintenance | [Original](linux-x11/dark/gpui/settings-maintenance.png) | [Fuju](linux-x11/dark/fuju/settings-maintenance.png) | 30.11% | 7.92 |
+| General | [Original](linux-x11/dark/gpui/settings-general.png) | [Fuju](linux-x11/dark/fuju/settings-general.png) | 5.12% | 1.56 |
+| Remote | [Original](linux-x11/dark/gpui/settings-remote.png) | [Fuju](linux-x11/dark/fuju/settings-remote.png) | 3.00% | 0.81 |
+| Shared spaces | [Original](linux-x11/dark/gpui/settings-spaces.png) | [Fuju](linux-x11/dark/fuju/settings-spaces.png) | 3.56% | 0.76 |
+| Machine group | [Original](linux-x11/dark/gpui/settings-group.png) | [Fuju](linux-x11/dark/fuju/settings-group.png) | 3.56% | 0.77 |
+| Traverse | [Original](linux-x11/dark/gpui/settings-traverse.png) | [Fuju](linux-x11/dark/fuju/settings-traverse.png) | 4.63% | 1.49 |
+| Threads | [Original](linux-x11/dark/gpui/settings-threads.png) | [Fuju](linux-x11/dark/fuju/settings-threads.png) | 10.09% | 3.75 |
+| Project thread rules | [Original](linux-x11/dark/gpui/settings-project-thread-rules.png) | [Fuju](linux-x11/dark/fuju/settings-project-thread-rules.png) | 26.92% | 3.97 |
+| Control | [Original](linux-x11/dark/gpui/settings-control.png) | [Fuju](linux-x11/dark/fuju/settings-control.png) | 7.33% | 2.26 |
+| Collaboration | [Original](linux-x11/dark/gpui/settings-collaboration.png) | [Fuju](linux-x11/dark/fuju/settings-collaboration.png) | 6.33% | 2.57 |
+| Harnesses | [Original](linux-x11/dark/gpui/settings-harnesses.png) | [Fuju](linux-x11/dark/fuju/settings-harnesses.png) | 8.32% | 2.27 |
+| Harness installation | [Original](linux-x11/dark/gpui/settings-harness-install.png) | [Fuju](linux-x11/dark/fuju/settings-harness-install.png) | 14.30% | 2.23 |
+| Harness account | [Original](linux-x11/dark/gpui/settings-harness-account.png) | [Fuju](linux-x11/dark/fuju/settings-harness-account.png) | 20.55% | 3.38 |
+| ACP marketplace | [Original](linux-x11/dark/gpui/settings-acp-marketplace.png) | [Fuju](linux-x11/dark/fuju/settings-acp-marketplace.png) | 15.10% | 2.81 |
+| Git platforms | [Original](linux-x11/dark/gpui/settings-git-platforms.png) | [Fuju](linux-x11/dark/fuju/settings-git-platforms.png) | 5.68% | 2.04 |
+| Connect a Git host | [Original](linux-x11/dark/gpui/settings-git-host.png) | [Fuju](linux-x11/dark/fuju/settings-git-host.png) | 10.62% | 1.83 |
+| Paused Forgejo host | [Original](linux-x11/dark/gpui/settings-host-managed.png) | [Fuju](linux-x11/dark/fuju/settings-host-managed.png) | 13.69% | 2.78 |
+| Add Git platform | [Original](linux-x11/dark/gpui/settings-add-git-platform.png) | [Fuju](linux-x11/dark/fuju/settings-add-git-platform.png) | 12.47% | 2.15 |
+| Usage | [Original](linux-x11/dark/gpui/settings-usage.png) | [Fuju](linux-x11/dark/fuju/settings-usage.png) | 7.28% | 1.80 |
+| Plugins | [Original](linux-x11/dark/gpui/settings-plugins.png) | [Fuju](linux-x11/dark/fuju/settings-plugins.png) | 9.99% | 3.03 |
+| Archived threads | [Original](linux-x11/dark/gpui/settings-archived.png) | [Fuju](linux-x11/dark/fuju/settings-archived.png) | 1.84% | 0.60 |
+| New collaboration | [Original](linux-x11/dark/gpui/settings-new-collaboration.png) | [Fuju](linux-x11/dark/fuju/settings-new-collaboration.png) | 18.03% | 6.85 |
+| Edit a collaboration | [Original](linux-x11/dark/gpui/settings-edit-collaboration.png) | [Fuju](linux-x11/dark/fuju/settings-edit-collaboration.png) | 20.71% | 5.61 |
+| Collaboration model guide | [Original](linux-x11/dark/gpui/settings-model-guide.png) | [Fuju](linux-x11/dark/fuju/settings-model-guide.png) | 13.70% | 3.35 |
+| Plugin catalog | [Original](linux-x11/dark/gpui/settings-browse-plugins.png) | [Fuju](linux-x11/dark/fuju/settings-browse-plugins.png) | 7.05% | 1.64 |
+| Custom ACP harness | [Original](linux-x11/dark/gpui/settings-acp-custom.png) | [Fuju](linux-x11/dark/fuju/settings-acp-custom.png) | 16.03% | 3.33 |
+| Computer use | [Original](linux-x11/dark/gpui/settings-computer-use.png) | [Fuju](linux-x11/dark/fuju/settings-computer-use.png) | 5.38% | 1.92 |
+| Preview | [Original](linux-x11/dark/gpui/settings-preview.png) | [Fuju](linux-x11/dark/fuju/settings-preview.png) | 3.74% | 1.22 |
+| Maintenance | [Original](linux-x11/dark/gpui/settings-maintenance.png) | [Fuju](linux-x11/dark/fuju/settings-maintenance.png) | 5.36% | 2.03 |
 
 #### Dialogs
 
@@ -272,10 +292,34 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Legacy migration in progress | [Original](linux-x11/dark/gpui/migration-progress.png) | [Fuju](linux-x11/dark/fuju/migration-progress.png) | 2.78% | 0.77 |
-| Legacy migration failure | [Original](linux-x11/dark/gpui/migration-failure.png) | [Fuju](linux-x11/dark/fuju/migration-failure.png) | 2.85% | 0.91 |
-| Archive confirmation | [Original](linux-x11/dark/gpui/archive-confirmation.png) | [Fuju](linux-x11/dark/fuju/archive-confirmation.png) | 11.45% | 2.37 |
-| Restore defaults confirmation | [Original](linux-x11/dark/gpui/settings-restore-confirmation.png) | [Fuju](linux-x11/dark/fuju/settings-restore-confirmation.png) | 26.89% | 3.63 |
+| Legacy migration in progress | [Original](linux-x11/dark/gpui/migration-progress.png) | [Fuju](linux-x11/dark/fuju/migration-progress.png) | 2.76% | 0.74 |
+| Legacy migration failure | [Original](linux-x11/dark/gpui/migration-failure.png) | [Fuju](linux-x11/dark/fuju/migration-failure.png) | 2.83% | 0.87 |
+| Archive confirmation | [Original](linux-x11/dark/gpui/archive-confirmation.png) | [Fuju](linux-x11/dark/fuju/archive-confirmation.png) | 5.39% | 1.71 |
+| Restore defaults confirmation | [Original](linux-x11/dark/gpui/settings-restore-confirmation.png) | [Fuju](linux-x11/dark/fuju/settings-restore-confirmation.png) | 22.55% | 2.54 |
+
+#### Additional states
+
+[![Additional states 1, dark, original and Fuju](contact-sheets/linux-x11-dark-additional-states-1.jpg)](contact-sheets/linux-x11-dark-additional-states-1.jpg)
+
+[![Additional states 2, dark, original and Fuju](contact-sheets/linux-x11-dark-additional-states-2.jpg)](contact-sheets/linux-x11-dark-additional-states-2.jpg)
+
+[![Additional states 3, dark, original and Fuju](contact-sheets/linux-x11-dark-additional-states-3.jpg)](contact-sheets/linux-x11-dark-additional-states-3.jpg)
+
+| State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
+| --- | --- | --- | ---: | ---: |
+| Composer branches | [Original](linux-x11/dark/gpui/composer-branches.png) | [Fuju](linux-x11/dark/fuju/composer-branches.png) | 96.69% | 10.13 |
+| Composer context window | [Original](linux-x11/dark/gpui/composer-context-window.png) | [Fuju](linux-x11/dark/fuju/composer-context-window.png) | 96.44% | 10.83 |
+| Header git menu | [Original](linux-x11/dark/gpui/header-git-menu.png) | [Fuju](linux-x11/dark/fuju/header-git-menu.png) | 10.05% | 3.42 |
+| Pane menu | [Original](linux-x11/dark/gpui/pane-menu.png) | [Fuju](linux-x11/dark/fuju/pane-menu.png) | 12.45% | 4.18 |
+| Project add | [Original](linux-x11/dark/gpui/project-add.png) | [Fuju](linux-x11/dark/fuju/project-add.png) | 21.37% | 5.64 |
+| Project archive all | [Original](linux-x11/dark/gpui/project-archive-all.png) | [Fuju](linux-x11/dark/fuju/project-archive-all.png) | 7.24% | 2.12 |
+| Project change path | [Original](linux-x11/dark/gpui/project-change-path.png) | [Fuju](linux-x11/dark/fuju/project-change-path.png) | 18.39% | 6.35 |
+| Project icon | [Original](linux-x11/dark/gpui/project-icon.png) | [Fuju](linux-x11/dark/fuju/project-icon.png) | 99.97% | 9.91 |
+| Thread delete | [Original](linux-x11/dark/gpui/thread-delete.png) | [Fuju](linux-x11/dark/fuju/thread-delete.png) | 7.59% | 2.43 |
+| Thread export | [Original](linux-x11/dark/gpui/thread-export.png) | [Fuju](linux-x11/dark/fuju/thread-export.png) | 99.98% | 10.21 |
+| Thread menu | [Original](linux-x11/dark/gpui/thread-menu.png) | [Fuju](linux-x11/dark/fuju/thread-menu.png) | 24.11% | 5.76 |
+| Thread move | [Original](linux-x11/dark/gpui/thread-move.png) | [Fuju](linux-x11/dark/fuju/thread-move.png) | 10.71% | 3.01 |
+| Thread rename | [Original](linux-x11/dark/gpui/thread-rename.png) | [Fuju](linux-x11/dark/fuju/thread-rename.png) | 100.00% | 15.96 |
 
 ## Linux compact window
 
@@ -289,18 +333,18 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Machines | [Original](linux-compact/light/gpui/machines.png) | [Fuju](linux-compact/light/fuju/machines.png) | 28.49% | 4.16 |
-| Pair | [Original](linux-compact/light/gpui/pair.png) | [Fuju](linux-compact/light/fuju/pair.png) | 23.63% | 7.21 |
-| Saved machine group | [Original](linux-compact/light/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/light/fuju/compact-machines-saved-group.png) | 23.63% | 5.25 |
-| Machine group workspace | [Original](linux-compact/light/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/light/fuju/compact-sidebar-machine-group.png) | 2.70% | 2.02 |
+| Machines | [Original](linux-compact/light/gpui/machines.png) | [Fuju](linux-compact/light/fuju/machines.png) | 28.33% | 3.81 |
+| Pair | [Original](linux-compact/light/gpui/pair.png) | [Fuju](linux-compact/light/fuju/pair.png) | 23.52% | 7.03 |
+| Saved machine group | [Original](linux-compact/light/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/light/fuju/compact-machines-saved-group.png) | 23.38% | 4.78 |
+| Machine group workspace | [Original](linux-compact/light/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/light/fuju/compact-sidebar-machine-group.png) | 2.67% | 1.93 |
 | Grouped threads | [Original](linux-compact/light/gpui/threads.png) | [Fuju](linux-compact/light/fuju/threads.png) | 3.20% | 1.84 |
 | Flat threads | [Original](linux-compact/light/gpui/threads-flat.png) | [Fuju](linux-compact/light/fuju/threads-flat.png) | 3.62% | 2.13 |
 | Thread | [Original](linux-compact/light/gpui/chat.png) | [Fuju](linux-compact/light/fuju/chat.png) | 38.46% | 10.70 |
 | Panel | [Original](linux-compact/light/gpui/panel.png) | [Fuju](linux-compact/light/fuju/panel.png) | 12.96% | 4.32 |
 | Pull request detail | [Original](linux-compact/light/gpui/pull-request-detail.png) | [Fuju](linux-compact/light/fuju/pull-request-detail.png) | 27.95% | 7.04 |
-| Settings | [Original](linux-compact/light/gpui/settings.png) | [Fuju](linux-compact/light/fuju/settings.png) | 23.65% | 6.11 |
-| Thread context menu | [Original](linux-compact/light/gpui/arrange-menu.png) | [Fuju](linux-compact/light/fuju/arrange-menu.png) | 50.23% | 8.47 |
-| Arrange threads | [Original](linux-compact/light/gpui/arrange.png) | [Fuju](linux-compact/light/fuju/arrange.png) | 3.13% | 1.57 |
+| Settings | [Original](linux-compact/light/gpui/settings.png) | [Fuju](linux-compact/light/fuju/settings.png) | 11.65% | 3.27 |
+| Thread context menu | [Original](linux-compact/light/gpui/arrange-menu.png) | [Fuju](linux-compact/light/fuju/arrange-menu.png) | 46.63% | 8.67 |
+| Arrange threads | [Original](linux-compact/light/gpui/arrange.png) | [Fuju](linux-compact/light/fuju/arrange.png) | 2.89% | 1.02 |
 
 #### Settings
 
@@ -312,21 +356,21 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| General | [Original](linux-compact/light/gpui/settings-general.png) | [Fuju](linux-compact/light/fuju/settings-general.png) | 21.61% | 7.90 |
-| Threads | [Original](linux-compact/light/gpui/settings-threads.png) | [Fuju](linux-compact/light/fuju/settings-threads.png) | 27.41% | 16.16 |
-| Control | [Original](linux-compact/light/gpui/settings-control.png) | [Fuju](linux-compact/light/fuju/settings-control.png) | 28.11% | 13.46 |
-| Collaboration | [Original](linux-compact/light/gpui/settings-collaboration.png) | [Fuju](linux-compact/light/fuju/settings-collaboration.png) | 36.74% | 14.87 |
-| Harnesses | [Original](linux-compact/light/gpui/settings-harnesses.png) | [Fuju](linux-compact/light/fuju/settings-harnesses.png) | 43.64% | 11.13 |
-| Git platforms | [Original](linux-compact/light/gpui/settings-git-platforms.png) | [Fuju](linux-compact/light/fuju/settings-git-platforms.png) | 46.94% | 16.57 |
-| Usage | [Original](linux-compact/light/gpui/settings-usage.png) | [Fuju](linux-compact/light/fuju/settings-usage.png) | 39.77% | 10.84 |
-| Plugins | [Original](linux-compact/light/gpui/settings-plugins.png) | [Fuju](linux-compact/light/fuju/settings-plugins.png) | 16.74% | 4.18 |
-| Archived threads | [Original](linux-compact/light/gpui/settings-archived.png) | [Fuju](linux-compact/light/fuju/settings-archived.png) | 1.71% | 1.52 |
-| Computer use | [Original](linux-compact/light/gpui/settings-computer-use.png) | [Fuju](linux-compact/light/fuju/settings-computer-use.png) | 28.44% | 10.51 |
-| Maintenance | [Original](linux-compact/light/gpui/settings-maintenance.png) | [Fuju](linux-compact/light/fuju/settings-maintenance.png) | 49.88% | 14.79 |
+| General | [Original](linux-compact/light/gpui/settings-general.png) | [Fuju](linux-compact/light/fuju/settings-general.png) | 7.12% | 2.60 |
+| Threads | [Original](linux-compact/light/gpui/settings-threads.png) | [Fuju](linux-compact/light/fuju/settings-threads.png) | 12.81% | 4.31 |
+| Control | [Original](linux-compact/light/gpui/settings-control.png) | [Fuju](linux-compact/light/fuju/settings-control.png) | 10.32% | 3.51 |
+| Collaboration | [Original](linux-compact/light/gpui/settings-collaboration.png) | [Fuju](linux-compact/light/fuju/settings-collaboration.png) | 13.92% | 3.36 |
+| Harnesses | [Original](linux-compact/light/gpui/settings-harnesses.png) | [Fuju](linux-compact/light/fuju/settings-harnesses.png) | 40.53% | 10.73 |
+| Git platforms | [Original](linux-compact/light/gpui/settings-git-platforms.png) | [Fuju](linux-compact/light/fuju/settings-git-platforms.png) | 12.14% | 2.86 |
+| Usage | [Original](linux-compact/light/gpui/settings-usage.png) | [Fuju](linux-compact/light/fuju/settings-usage.png) | 18.38% | 6.13 |
+| Plugins | [Original](linux-compact/light/gpui/settings-plugins.png) | [Fuju](linux-compact/light/fuju/settings-plugins.png) | 6.34% | 1.36 |
+| Archived threads | [Original](linux-compact/light/gpui/settings-archived.png) | [Fuju](linux-compact/light/fuju/settings-archived.png) | 1.23% | 0.73 |
+| Computer use | [Original](linux-compact/light/gpui/settings-computer-use.png) | [Fuju](linux-compact/light/fuju/settings-computer-use.png) | 14.73% | 3.94 |
+| Maintenance | [Original](linux-compact/light/gpui/settings-maintenance.png) | [Fuju](linux-compact/light/fuju/settings-maintenance.png) | 8.99% | 2.60 |
 | Project thread rules | [Original](linux-compact/light/gpui/settings-thread-rules.png) | [Fuju](linux-compact/light/fuju/settings-thread-rules.png) | 19.98% | 5.31 |
 | Git platform | [Original](linux-compact/light/gpui/settings-source-control-host.png) | [Fuju](linux-compact/light/fuju/settings-source-control-host.png) | 28.17% | 10.79 |
 | Harness account | [Original](linux-compact/light/gpui/settings-harness-detail.png) | [Fuju](linux-compact/light/fuju/settings-harness-detail.png) | 38.21% | 11.26 |
-| Claude Code plugin settings | [Original](linux-compact/light/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/light/fuju/settings-plugins-harness.png) | 22.88% | 7.32 |
+| Claude Code plugin settings | [Original](linux-compact/light/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/light/fuju/settings-plugins-harness.png) | 10.31% | 3.40 |
 
 ### Dark
 
@@ -338,18 +382,18 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Machines | [Original](linux-compact/dark/gpui/machines.png) | [Fuju](linux-compact/dark/fuju/machines.png) | 26.63% | 4.99 |
-| Pair | [Original](linux-compact/dark/gpui/pair.png) | [Fuju](linux-compact/dark/fuju/pair.png) | 23.30% | 7.23 |
-| Saved machine group | [Original](linux-compact/dark/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/dark/fuju/compact-machines-saved-group.png) | 20.25% | 5.40 |
-| Machine group workspace | [Original](linux-compact/dark/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/dark/fuju/compact-sidebar-machine-group.png) | 2.70% | 2.00 |
+| Machines | [Original](linux-compact/dark/gpui/machines.png) | [Fuju](linux-compact/dark/fuju/machines.png) | 26.47% | 4.67 |
+| Pair | [Original](linux-compact/dark/gpui/pair.png) | [Fuju](linux-compact/dark/fuju/pair.png) | 23.20% | 7.05 |
+| Saved machine group | [Original](linux-compact/dark/gpui/compact-machines-saved-group.png) | [Fuju](linux-compact/dark/fuju/compact-machines-saved-group.png) | 20.01% | 4.97 |
+| Machine group workspace | [Original](linux-compact/dark/gpui/compact-sidebar-machine-group.png) | [Fuju](linux-compact/dark/fuju/compact-sidebar-machine-group.png) | 2.67% | 1.93 |
 | Grouped threads | [Original](linux-compact/dark/gpui/threads.png) | [Fuju](linux-compact/dark/fuju/threads.png) | 3.20% | 1.78 |
 | Flat threads | [Original](linux-compact/dark/gpui/threads-flat.png) | [Fuju](linux-compact/dark/fuju/threads-flat.png) | 3.62% | 2.04 |
 | Thread | [Original](linux-compact/dark/gpui/chat.png) | [Fuju](linux-compact/dark/fuju/chat.png) | 38.01% | 10.28 |
 | Panel | [Original](linux-compact/dark/gpui/panel.png) | [Fuju](linux-compact/dark/fuju/panel.png) | 12.92% | 4.07 |
 | Pull request detail | [Original](linux-compact/dark/gpui/pull-request-detail.png) | [Fuju](linux-compact/dark/fuju/pull-request-detail.png) | 28.22% | 6.63 |
-| Settings | [Original](linux-compact/dark/gpui/settings.png) | [Fuju](linux-compact/dark/fuju/settings.png) | 19.45% | 5.94 |
-| Thread context menu | [Original](linux-compact/dark/gpui/arrange-menu.png) | [Fuju](linux-compact/dark/fuju/arrange-menu.png) | 50.22% | 6.60 |
-| Arrange threads | [Original](linux-compact/dark/gpui/arrange.png) | [Fuju](linux-compact/dark/fuju/arrange.png) | 3.13% | 1.56 |
+| Settings | [Original](linux-compact/dark/gpui/settings.png) | [Fuju](linux-compact/dark/fuju/settings.png) | 10.74% | 3.34 |
+| Thread context menu | [Original](linux-compact/dark/gpui/arrange-menu.png) | [Fuju](linux-compact/dark/fuju/arrange-menu.png) | 33.76% | 6.54 |
+| Arrange threads | [Original](linux-compact/dark/gpui/arrange.png) | [Fuju](linux-compact/dark/fuju/arrange.png) | 2.90% | 1.05 |
 
 #### Settings
 
@@ -361,21 +405,21 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| General | [Original](linux-compact/dark/gpui/settings-general.png) | [Fuju](linux-compact/dark/fuju/settings-general.png) | 16.63% | 6.61 |
-| Threads | [Original](linux-compact/dark/gpui/settings-threads.png) | [Fuju](linux-compact/dark/fuju/settings-threads.png) | 25.10% | 13.71 |
-| Control | [Original](linux-compact/dark/gpui/settings-control.png) | [Fuju](linux-compact/dark/fuju/settings-control.png) | 23.57% | 11.16 |
-| Collaboration | [Original](linux-compact/dark/gpui/settings-collaboration.png) | [Fuju](linux-compact/dark/fuju/settings-collaboration.png) | 34.70% | 13.38 |
-| Harnesses | [Original](linux-compact/dark/gpui/settings-harnesses.png) | [Fuju](linux-compact/dark/fuju/settings-harnesses.png) | 39.54% | 10.25 |
-| Git platforms | [Original](linux-compact/dark/gpui/settings-git-platforms.png) | [Fuju](linux-compact/dark/fuju/settings-git-platforms.png) | 43.63% | 14.59 |
-| Usage | [Original](linux-compact/dark/gpui/settings-usage.png) | [Fuju](linux-compact/dark/fuju/settings-usage.png) | 35.54% | 10.03 |
-| Plugins | [Original](linux-compact/dark/gpui/settings-plugins.png) | [Fuju](linux-compact/dark/fuju/settings-plugins.png) | 12.22% | 3.51 |
-| Archived threads | [Original](linux-compact/dark/gpui/settings-archived.png) | [Fuju](linux-compact/dark/fuju/settings-archived.png) | 1.71% | 1.54 |
-| Computer use | [Original](linux-compact/dark/gpui/settings-computer-use.png) | [Fuju](linux-compact/dark/fuju/settings-computer-use.png) | 29.53% | 9.75 |
-| Maintenance | [Original](linux-compact/dark/gpui/settings-maintenance.png) | [Fuju](linux-compact/dark/fuju/settings-maintenance.png) | 46.73% | 13.46 |
+| General | [Original](linux-compact/dark/gpui/settings-general.png) | [Fuju](linux-compact/dark/fuju/settings-general.png) | 7.03% | 2.48 |
+| Threads | [Original](linux-compact/dark/gpui/settings-threads.png) | [Fuju](linux-compact/dark/fuju/settings-threads.png) | 14.89% | 4.29 |
+| Control | [Original](linux-compact/dark/gpui/settings-control.png) | [Fuju](linux-compact/dark/fuju/settings-control.png) | 12.65% | 3.33 |
+| Collaboration | [Original](linux-compact/dark/gpui/settings-collaboration.png) | [Fuju](linux-compact/dark/fuju/settings-collaboration.png) | 13.76% | 3.18 |
+| Harnesses | [Original](linux-compact/dark/gpui/settings-harnesses.png) | [Fuju](linux-compact/dark/fuju/settings-harnesses.png) | 37.88% | 9.87 |
+| Git platforms | [Original](linux-compact/dark/gpui/settings-git-platforms.png) | [Fuju](linux-compact/dark/fuju/settings-git-platforms.png) | 12.10% | 2.74 |
+| Usage | [Original](linux-compact/dark/gpui/settings-usage.png) | [Fuju](linux-compact/dark/fuju/settings-usage.png) | 16.38% | 5.03 |
+| Plugins | [Original](linux-compact/dark/gpui/settings-plugins.png) | [Fuju](linux-compact/dark/fuju/settings-plugins.png) | 5.45% | 1.21 |
+| Archived threads | [Original](linux-compact/dark/gpui/settings-archived.png) | [Fuju](linux-compact/dark/fuju/settings-archived.png) | 1.24% | 0.75 |
+| Computer use | [Original](linux-compact/dark/gpui/settings-computer-use.png) | [Fuju](linux-compact/dark/fuju/settings-computer-use.png) | 15.47% | 3.92 |
+| Maintenance | [Original](linux-compact/dark/gpui/settings-maintenance.png) | [Fuju](linux-compact/dark/fuju/settings-maintenance.png) | 8.83% | 2.52 |
 | Project thread rules | [Original](linux-compact/dark/gpui/settings-thread-rules.png) | [Fuju](linux-compact/dark/fuju/settings-thread-rules.png) | 18.27% | 5.34 |
 | Git platform | [Original](linux-compact/dark/gpui/settings-source-control-host.png) | [Fuju](linux-compact/dark/fuju/settings-source-control-host.png) | 27.05% | 9.87 |
 | Harness account | [Original](linux-compact/dark/gpui/settings-harness-detail.png) | [Fuju](linux-compact/dark/fuju/settings-harness-detail.png) | 34.73% | 11.00 |
-| Claude Code plugin settings | [Original](linux-compact/dark/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/dark/fuju/settings-plugins-harness.png) | 20.57% | 6.33 |
+| Claude Code plugin settings | [Original](linux-compact/dark/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/dark/fuju/settings-plugins-harness.png) | 10.13% | 3.11 |
 
 ## Mobile web
 
@@ -390,14 +434,14 @@
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
 | Sign in to the host | [Original](mobile-web/light/gpui/browser-sign-in.png) | [Fuju](mobile-web/light/fuju/browser-sign-in.png) | 0.00% | 0.00 |
-| Workspace | [Original](mobile-web/light/gpui/web-narrow-workspace.png) | [Fuju](mobile-web/light/fuju/web-narrow-workspace.png) | 12.95% | 4.11 |
-| Thread | [Original](mobile-web/light/gpui/web-narrow-thread.png) | [Fuju](mobile-web/light/fuju/web-narrow-thread.png) | 22.32% | 2.58 |
-| Settings | [Original](mobile-web/light/gpui/web-narrow-settings.png) | [Fuju](mobile-web/light/fuju/web-narrow-settings.png) | 24.31% | 5.69 |
-| Command palette | [Original](mobile-web/light/gpui/web-narrow-palette.png) | [Fuju](mobile-web/light/fuju/web-narrow-palette.png) | 28.71% | 4.33 |
-| Changes | [Original](mobile-web/light/gpui/web-narrow-diff.png) | [Fuju](mobile-web/light/fuju/web-narrow-diff.png) | 9.46% | 2.29 |
-| Plan | [Original](mobile-web/light/gpui/web-narrow-plan.png) | [Fuju](mobile-web/light/fuju/web-narrow-plan.png) | 1.75% | 1.23 |
-| Pull requests | [Original](mobile-web/light/gpui/web-narrow-pull-requests.png) | [Fuju](mobile-web/light/fuju/web-narrow-pull-requests.png) | 4.57% | 3.04 |
-| Terminal | [Original](mobile-web/light/gpui/web-narrow-terminal.png) | [Fuju](mobile-web/light/fuju/web-narrow-terminal.png) | 22.98% | 3.49 |
+| Workspace | [Original](mobile-web/light/gpui/web-narrow-workspace.png) | [Fuju](mobile-web/light/fuju/web-narrow-workspace.png) | 8.18% | 2.69 |
+| Thread | [Original](mobile-web/light/gpui/web-narrow-thread.png) | [Fuju](mobile-web/light/fuju/web-narrow-thread.png) | 15.83% | 2.23 |
+| Settings | [Original](mobile-web/light/gpui/web-narrow-settings.png) | [Fuju](mobile-web/light/fuju/web-narrow-settings.png) | 21.83% | 2.02 |
+| Command palette | [Original](mobile-web/light/gpui/web-narrow-palette.png) | [Fuju](mobile-web/light/fuju/web-narrow-palette.png) | 25.71% | 4.17 |
+| Changes | [Original](mobile-web/light/gpui/web-narrow-diff.png) | [Fuju](mobile-web/light/fuju/web-narrow-diff.png) | 9.53% | 2.28 |
+| Plan | [Original](mobile-web/light/gpui/web-narrow-plan.png) | [Fuju](mobile-web/light/fuju/web-narrow-plan.png) | 1.69% | 0.90 |
+| Pull requests | [Original](mobile-web/light/gpui/web-narrow-pull-requests.png) | [Fuju](mobile-web/light/fuju/web-narrow-pull-requests.png) | 4.37% | 2.55 |
+| Terminal | [Original](mobile-web/light/gpui/web-narrow-terminal.png) | [Fuju](mobile-web/light/fuju/web-narrow-terminal.png) | 11.04% | 1.78 |
 
 ### Dark
 
@@ -410,14 +454,14 @@
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
 | Sign in to the host | [Original](mobile-web/dark/gpui/browser-sign-in.png) | [Fuju](mobile-web/dark/fuju/browser-sign-in.png) | 0.00% | 0.00 |
-| Workspace | [Original](mobile-web/dark/gpui/web-narrow-workspace.png) | [Fuju](mobile-web/dark/fuju/web-narrow-workspace.png) | 10.34% | 3.96 |
-| Thread | [Original](mobile-web/dark/gpui/web-narrow-thread.png) | [Fuju](mobile-web/dark/fuju/web-narrow-thread.png) | 18.56% | 1.92 |
-| Settings | [Original](mobile-web/dark/gpui/web-narrow-settings.png) | [Fuju](mobile-web/dark/fuju/web-narrow-settings.png) | 22.72% | 5.35 |
-| Command palette | [Original](mobile-web/dark/gpui/web-narrow-palette.png) | [Fuju](mobile-web/dark/fuju/web-narrow-palette.png) | 13.39% | 3.49 |
-| Changes | [Original](mobile-web/dark/gpui/web-narrow-diff.png) | [Fuju](mobile-web/dark/fuju/web-narrow-diff.png) | 9.46% | 2.10 |
-| Plan | [Original](mobile-web/dark/gpui/web-narrow-plan.png) | [Fuju](mobile-web/dark/fuju/web-narrow-plan.png) | 1.84% | 1.08 |
-| Pull requests | [Original](mobile-web/dark/gpui/web-narrow-pull-requests.png) | [Fuju](mobile-web/dark/fuju/web-narrow-pull-requests.png) | 4.66% | 2.60 |
-| Terminal | [Original](mobile-web/dark/gpui/web-narrow-terminal.png) | [Fuju](mobile-web/dark/fuju/web-narrow-terminal.png) | 21.44% | 3.98 |
+| Workspace | [Original](mobile-web/dark/gpui/web-narrow-workspace.png) | [Fuju](mobile-web/dark/fuju/web-narrow-workspace.png) | 6.73% | 2.81 |
+| Thread | [Original](mobile-web/dark/gpui/web-narrow-thread.png) | [Fuju](mobile-web/dark/fuju/web-narrow-thread.png) | 12.14% | 1.60 |
+| Settings | [Original](mobile-web/dark/gpui/web-narrow-settings.png) | [Fuju](mobile-web/dark/fuju/web-narrow-settings.png) | 21.06% | 1.91 |
+| Command palette | [Original](mobile-web/dark/gpui/web-narrow-palette.png) | [Fuju](mobile-web/dark/fuju/web-narrow-palette.png) | 10.99% | 3.42 |
+| Changes | [Original](mobile-web/dark/gpui/web-narrow-diff.png) | [Fuju](mobile-web/dark/fuju/web-narrow-diff.png) | 9.54% | 1.92 |
+| Plan | [Original](mobile-web/dark/gpui/web-narrow-plan.png) | [Fuju](mobile-web/dark/fuju/web-narrow-plan.png) | 1.70% | 0.76 |
+| Pull requests | [Original](mobile-web/dark/gpui/web-narrow-pull-requests.png) | [Fuju](mobile-web/dark/fuju/web-narrow-pull-requests.png) | 4.39% | 2.21 |
+| Terminal | [Original](mobile-web/dark/gpui/web-narrow-terminal.png) | [Fuju](mobile-web/dark/fuju/web-narrow-terminal.png) | 10.35% | 2.38 |
 
 ## Linux Wayland desktop
 
@@ -429,7 +473,7 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Preview | [Original](linux-wayland/light/gpui/preview.png) | [Fuju](linux-wayland/light/fuju/preview.png) | 13.93% | 4.71 |
+| Preview | [Original](linux-wayland/light/gpui/preview.png) | [Fuju](linux-wayland/light/fuju/preview.png) | 9.79% | 3.27 |
 
 ### Dark
 
@@ -439,4 +483,4 @@
 
 | State | Original | Fuju | Changed pixels | Mean RGB error / 255 |
 | --- | --- | --- | ---: | ---: |
-| Preview | [Original](linux-wayland/dark/gpui/preview.png) | [Fuju](linux-wayland/dark/fuju/preview.png) | 12.07% | 9.99 |
+| Preview | [Original](linux-wayland/dark/gpui/preview.png) | [Fuju](linux-wayland/dark/fuju/preview.png) | 6.76% | 3.66 |
