@@ -75,4 +75,6 @@ python fuju/tests/visual/archive_pair.py --surface linux-x11 --theme light --rou
 python fuju/tests/visual/gallery.py /tmp/tcode-gallery
 ```
 
-For a focused narrow Fuju browser run, replace `--panels` with `--inspectors-only`. It opens the real command palette and the Changes, Plan and Pull requests tabs at 390 × 844. It preserves the complete viewport while using the menu bounds for dark-theme text recognition.
+For a focused narrow browser run, replace `--panels` with `--inspectors-only`. It opens the real command palette and the Changes, Plan and Pull requests tabs at 390 × 844. It preserves the complete viewport while using the menu bounds for dark-theme text recognition.
+
+Use `--terminal-only` to open and close the terminal through the header menu. The check requires the synthetic Bash prompt and both command acknowledgements from the serving machine. Use `--resize-only` to resize the signed-in page across header breakpoints with the Git menu open.

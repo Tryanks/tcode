@@ -25,8 +25,55 @@ public sealed partial class Workspace
             return extent;
         }
 
-        protected override Node Build() =>
-            Dynamic(() =>
+        private HeaderMenuLayout? webMenu;
+        private MenuEntry[] webEntries = [];
+
+        // Fuju draws browser popups in a separate frame host. A breakpoint replaces the
+        // visible header buttons, so keep the open menu's real anchor in the header layout.
+        private sealed class HeaderMenuLayout : Layout
+        {
+            private readonly Node anchor;
+            private Point point;
+
+            internal HeaderMenuLayout(Node content, Node anchor)
+            {
+                this.anchor = anchor;
+                AddChild(content);
+                AddChild(anchor);
+            }
+
+            internal void Open(Node button)
+            {
+                var from = button.BoundsInWindow;
+                var here = BoundsInWindow;
+                point = new Point(from.X - here.X, from.Bottom - here.Y);
+                anchor.SetPosition(point);
+                MenuBehaviour.Of(anchor)!.Open();
+            }
+
+            protected override Size Arrange(LayoutChildren children, Constraints constraints)
+            {
+                var size = children[0].Measure(constraints);
+                children[0].Place(0, 0);
+                children[1].Measure(Constraints.Tight(new Size(1, 1)));
+                children[1].Place(point.X, point.Y);
+                return size;
+            }
+        }
+
+        private Node HeaderMenu(Node button, MenuEntry[] entries)
+        {
+            if (!OperatingSystem.IsBrowser()) return button.MenuFlyout(entries);
+            return button.Semantics(s => s.HasPopup(PopupKind.Menu)).Clickable(() =>
+            {
+                webEntries = entries;
+                webMenu?.Open(button);
+            });
+        }
+
+        protected override Node Build()
+        {
+            var bar = Dynamic(() =>
             {
                 _ = owner.IndexRevision;
                 _ = chat.Revision;
@@ -38,6 +85,10 @@ public sealed partial class Workspace
                 var project = projectId != null ? chat.Common.Projects.GetValueOrDefault(projectId) : null;
                 return Design.Compact ? Compact(title, project) : Desktop(title, draft, project);
             }).Height(52).AlignSelf(Align.Stretch);
+            if (!OperatingSystem.IsBrowser()) return bar;
+            var anchor = Spacer().MenuFlyout(() => webEntries);
+            return webMenu = new HeaderMenuLayout(bar, anchor).Height(52).AlignSelf(Align.Stretch);
+        }
 
         private Node Compact(string title, JsonNode? project)
         {
@@ -121,7 +172,7 @@ public sealed partial class Workspace
             var entries = overflow && session ? ToolMenu().Concat(paneMenu).ToArray() : paneMenu.ToArray();
             slot.FocusTarget = menu;
             // A single empty pane has no actions in the original strip.
-            if (session || owner.PaneList.Count() > 1) bar.Add(menu.MenuFlyout(entries));
+            if (session || owner.PaneList.Count() > 1) bar.Add(HeaderMenu(menu, entries));
             if (owner.PaneList.Count() > 1)
                 bar.Add(Design.IconButton("close", chat.L("panes.close"), () =>
                 {
@@ -169,14 +220,14 @@ public sealed partial class Workspace
                     isEnabled: () => item.Enabled)).ToArray());
         }
 
-        private static Node Segments(string icon, string title, bool labels, bool enabled, Action run, MenuEntry[] alternatives)
+        private Node Segments(string icon, string title, bool labels, bool enabled, Action run, MenuEntry[] alternatives)
         {
             var primary = Row(Design.Icon(icon, 14)).AlignItems(Align.Center).Justify(Justify.Center)
                 .Padding(labels ? 8 : 5, 0).Height(24).Gap(4).Role(SemanticRole.Button)
                 .AccessibleName(title).ToolTip(title).Clickable(run).Enabled(enabled).Hover(s => s.Background(Design.Hover));
             if (labels) primary.Add(Text(title).MaxLines(1).FontSize(14));
             return Row(primary, Stack().Width(1).Height(14).Background(Design.Border),
-                Design.IconButton("chevron-down", title, () => { }, 12, 24).MenuFlyout(alternatives))
+                HeaderMenu(Design.IconButton("chevron-down", title, () => { }, 12, 24), alternatives))
                 .AlignItems(Align.Center).Height(26).Border(1, Design.Border).CornerRadius(10);
         }
     }
