@@ -141,9 +141,21 @@ public sealed partial class Workspace
         open = false;
     }
 
-    private string PrLabel(JsonNode key, string label) => L(label)
-        .Replace("%{pr}", L("pull_requests.merge.pull_request"))
-        .Replace("%{number}", ToolString(key, "number")).Replace("%{host_name}", ToolString(key, "host"));
+    private (string Name, string Noun) PrHost(JsonNode key)
+    {
+        string host = ToolString(key, "host");
+        var git = Settings?["source_control"];
+        string kind = (string?)(git?["hosts"]?[host]?["kind"] ?? git?["status"]?[host]?["kind"])
+            ?? GitKinds.FirstOrDefault(item => GitPublicHost(item) == host) ?? "";
+        return (kind is "" or "forgejo" or "gitea" ? host : GitKindName(kind), kind == "gitlab" ? "gitlab" : "github");
+    }
+
+    private string PrLabel(JsonNode key, string label)
+    {
+        var host = PrHost(key);
+        return L(label).Replace("%{pr}", L("pull_requests.noun." + host.Noun))
+            .Replace("%{number}", ToolString(key, "number")).Replace("%{host_name}", host.Name);
+    }
 
     private IEnumerable<MenuEntry> PrLifecycle(JsonNode key, JsonNode link, JsonNode snapshot, JsonNode state)
     {
@@ -205,13 +217,28 @@ public sealed partial class Workspace
 
         void Add(string type, string labelKey, string? detailKey = null, JsonObject? args = null)
         {
-            string title = PrLabel(key, "pull_requests." + labelKey);
-            string detail = detailKey == null ? $"#{key["number"]} {snapshot["title"]}" : PrLabel(key, "pull_requests." + detailKey)
+            string Translate(string label) => PrLabel(key, "pull_requests." + label)
                 .Replace("%{head}", branch).Replace("%{base}", target);
-            actions.Add(Item(title, async () =>
+            string? question = type switch
+            {
+                "close" => "actions.close_title",
+                "revert" => "actions.revert_title",
+                "update_branch" when ToolBool(args, "rebase") => "actions.rebase_title",
+                _ => null
+            };
+            string menuLabel = type switch
+            {
+                "close" => "actions.close_menu",
+                "revert" => "actions.revert_menu",
+                "update_branch" when ToolBool(args, "rebase") => "actions.update_rebase_menu",
+                _ => labelKey
+            };
+            actions.Add(Item(Translate(menuLabel), async () =>
             {
                 var generation = prGeneration;
-                if (await Form(title, Text(detail).Wrap(), "pull_requests.meta.apply") && PrIsCurrent(key, generation))
+                if (question != null && !await ConfirmAction(this, conversationScope, Unmounted, L("settings.cancel"),
+                        Translate(question), Translate(detailKey!), Translate(labelKey), type == "close")) return;
+                if (PrIsCurrent(key, generation))
                     await ApplyPrAction(key, type, args?.DeepClone() as JsonObject);
             }));
         }
@@ -220,20 +247,7 @@ public sealed partial class Workspace
         {
             var methods = ToolItems(state["merge_methods"]).Select(m => m.ToString()).ToArray();
             if (methods.Length == 0) return;
-            actions.Add(Item(L("pull_requests." + labelKey), async () =>
-            {
-                var generation = prGeneration;
-                var method = new Signal<string>(methods[0]);
-                var remove = new Signal<bool>(false);
-                string title = PrLabel(key, auto ? "pull_requests.merge.title_auto" : "pull_requests.merge.title");
-                var content = Column(Text($"{branch} → {target}"), Text(head).Font(CodeFont).Selectable(),
-                    ComboBox(() => method.Value, v => method.Value = v, () => methods, v => v, v => L("pull_requests.merge.method_" + v))).Gap(4);
-                if (ToolBool(caps, "merge_message"))
-                    content.Add(CheckBox(L("pull_requests.merge.remove_credits"), () => remove.Value, v => remove.Value = v));
-                if (await Form(title, content, "pull_requests.meta.apply") && PrIsCurrent(key, generation))
-                    await ApplyPrAction(key, "merge", new() { ["head"] = head, ["method"] = method.Value,
-                        ["auto"] = auto, ["remove_credits"] = remove.Value });
-            }));
+            actions.Add(Item(L("pull_requests." + labelKey), () => PrMergeDialog(key, snapshot, auto)));
         }
     }
 

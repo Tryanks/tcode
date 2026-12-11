@@ -269,12 +269,7 @@ public sealed partial class Workspace
 
     private Node PrUnavailable(JsonNode key, JsonNode? link, string code)
     {
-        string host = ToolString(key, "host");
-        var git = Settings?["source_control"];
-        string kind = (string?)(git?["hosts"]?[host]?["kind"] ?? git?["status"]?[host]?["kind"])
-            ?? GitKinds.FirstOrDefault(item => GitPublicHost(item) == host) ?? "";
-        string hostName = kind is "" or "forgejo" or "gitea" ? host : GitKindName(kind);
-        string noun = kind == "gitlab" ? "gitlab" : "github";
+        var (hostName, noun) = PrHost(key);
         bool missing = code == "pull_request_not_found";
         var title = missing ? L("pull_requests.detail.unavailable_title")
             .Replace("%{pr_title}", L("pull_requests.noun_title." + noun)).Replace("%{number}", ToolString(key, "number"))
