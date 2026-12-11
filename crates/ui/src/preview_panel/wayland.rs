@@ -87,10 +87,11 @@ fn start(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
                 break;
             };
             match event {
-                Event::Copied(text) => {
+                Event::PointerPressed(_) => {} // Composition surfaces deliver this via GPUI.
+                Event::Copied { text, .. } => {
                     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
                 }
-                Event::Paste(paste) => {
+                Event::Paste { request: paste, .. } => {
                     paste.answer(
                         cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text())),
                     );

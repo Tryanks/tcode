@@ -11673,6 +11673,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tcode-fuju-wayland"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-lite",
+ "gtk",
+ "libloading",
+ "memmap2",
+ "rustix 1.1.6",
+ "wayland-client",
+ "wayland-nest",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "webkit2gtk",
+]
+
+[[package]]
 name = "tcode-headless"
 version = "0.1.0"
 dependencies = [
