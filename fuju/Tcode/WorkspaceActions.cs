@@ -144,9 +144,15 @@ public sealed partial class Workspace
     private string paletteOrigin = "chat";
     private string MainPage => Page == "palette" ? paletteOrigin : Page;
 
-    private void OpenPalette()
+    internal Func<IReadOnlyList<Workspace>>? ProjectPickerHosts { get; init; }
+    private string? paletteProject;
+
+    private void OpenPalette() => OpenPalette(null);
+
+    private void OpenPalette(string? project)
     {
         if (Page == "palette") return;
+        paletteProject = project;
         paletteOrigin = Page;
         Page = "palette";
     }
@@ -154,7 +160,7 @@ public sealed partial class Workspace
     private void DismissPalette() => Page = paletteOrigin;
 
     private sealed record PaletteItem(string Title, string Icon, string Group, Action Select, string? Detail = null,
-        JsonNode? ProjectIcon = null);
+        JsonNode? ProjectIcon = null, string? HostName = null, long? UpdatedAt = null, bool Current = false);
 
     // Match the scoring in crates/core/src/fuzzy.rs, including the bonus for consecutive letters.
     private static int? PaletteScore(string query, string title)
@@ -175,10 +181,52 @@ public sealed partial class Workspace
         return null;
     }
 
+    private List<PaletteItem> DraftProjectMatches(string query)
+    {
+        var attached = ProjectPickerHosts?.Invoke();
+        IReadOnlyList<Workspace> hosts = attached is { Count: > 0 } ? attached : [this];
+        bool several = hosts.Count > 1;
+        var items = new List<PaletteItem>();
+        foreach (var host in hosts)
+        {
+            _ = host.IndexRevision;
+            if (host.ViewOnly || several && !host.Online) continue;
+            string? hostName = several ? host.HostLabel?.Invoke() ?? host.HostId : null;
+            var lastActivity = host.Common.Sessions.Values.Where(InThreadRoster)
+                .GroupBy(row => Field(row, "project_id")).ToDictionary(group => group.Key,
+                    group => group.Max(row => (long?)row["updated_at"]));
+            bool hasQuick = false;
+            void Add(string id, string title, JsonNode? artwork, long? updatedAt)
+            {
+                if (PaletteScore(query, title) == null && !(hostName?.StartsWith(query, StringComparison.CurrentCultureIgnoreCase) ?? false)) return;
+                items.Add(new(title, artwork == null ? "message-square" : "folder", "", () =>
+                {
+                    if (host != this) host.ActivateForNotification?.Invoke();
+                    _ = host.StartProjectThread(id);
+                }, ProjectIcon: artwork, HostName: hostName, UpdatedAt: updatedAt, Current: host == this && paletteProject == id));
+            }
+            foreach (var project in host.Projects)
+            {
+                string id = Field(project, "id");
+                long? last = lastActivity.GetValueOrDefault(id);
+                if (Flag(project, "quick_chat"))
+                {
+                    if (!hasQuick) Add("", L("sidebar.quick_chat"), null, last);
+                    hasQuick = true;
+                }
+                else Add(id, Field(project, "name"), project, last);
+            }
+            if (!hasQuick) Add("", L("sidebar.quick_chat"), null, null);
+        }
+        return items.OrderByDescending(item => item.UpdatedAt).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
     private Node PaletteView()
     {
+        bool picker = paletteProject != null;
         var search = new Signal<string>("");
-        var selected = new Signal<int>(0);
+        int initial = picker ? DraftProjectMatches("").FindIndex(item => item.Current) : 0;
+        var selected = new Signal<int>(Math.Max(0, initial));
         var messageResults = new Signal<JsonNode?>(null);
         int request = 0;
         void SearchFor(string value)
@@ -187,7 +235,7 @@ public sealed partial class Workspace
             selected.Value = 0;
             messageResults.Value = null;
             int generation = ++request;
-            if (value.Trim().Length > 0 && !value.TrimStart().StartsWith('>')) _ = SearchContent(value.Trim(), generation, threadAccessRevision);
+            if (!picker && value.Trim().Length > 0 && !value.TrimStart().StartsWith('>')) _ = SearchContent(value.Trim(), generation, threadAccessRevision);
         }
         async Task SearchContent(string query, int generation, int access)
         {
@@ -202,6 +250,7 @@ public sealed partial class Workspace
         List<PaletteItem> Matches()
         {
             _ = IndexRevision;
+            if (picker) return DraftProjectMatches(search.Value.Trim());
             var entries = new List<PaletteItem>();
             void Command(string key, string icon, Action action) =>
                 entries.Add(new(L(key), icon, L("palette.actions"), action));
@@ -267,8 +316,9 @@ public sealed partial class Workspace
             return matching;
         }
         void Choose(PaletteItem item) { DismissPalette(); item.Select(); }
+        string placeholder = L(picker ? "palette.projects_placeholder" : "palette.placeholder");
         var input = TextField(() => search.Value, SearchFor)
-            .Placeholder(L("palette.placeholder")).AccessibleName(L("palette.placeholder")).Height(38).Grow()
+            .Placeholder(placeholder).AccessibleName(placeholder).TestId("palette-query").Height(38).Grow()
             .Foreground(Design.Ink).Font(Design.Sans).FontSize(14).Background(Color.Transparent).Border(0, Color.Transparent)
             .Hover(s => s.Background(Color.Transparent).BorderWidth(0))
             .Focused(s => s.Background(Color.Transparent).BorderWidth(0));
@@ -276,17 +326,34 @@ public sealed partial class Workspace
         {
             var items = Matches();
             var rows = Column().AlignItems(Align.Stretch).Padding(Design.Compact ? 16 : 8, 8);
+            if (picker) rows.Role(SemanticRole.ListBox).AccessibleName(L("palette.projects_results"));
             if (items.Count == 0) rows.Add(Text(L("palette.no_matches")).Padding(8).Foreground(Design.Muted));
             string? group = null;
             for (int i = 0; i < items.Count; i++)
             {
                 var item = items[i];
-                if (group != item.Group)
+                if (!picker && group != item.Group)
                 {
                     rows.Add(Text(item.Group).FontSize(12).LineHeight(16).FontWeight(500).Foreground(Design.Muted).Padding(8, 4));
                     group = item.Group;
                 }
                 int index = i;
+                if (picker)
+                {
+                    Node art = item.ProjectIcon == null ? Design.Icon(item.Icon, 16).Foreground(Design.Muted) : ProjectArtwork(item.ProjectIcon, 16);
+                    var name = Text(item.Title).MaxLines(1).FontSize(Design.Compact ? 16 : 14).FontWeight(item.Current ? 500 : 400);
+                    var line = Row(art, name).Gap(8).AlignItems(Align.Center);
+                    if (item.HostName != null) line.Add(Text(item.HostName).MaxLines(1).FontSize(12).Color(Design.Muted));
+                    line.Add(Spacer().Grow());
+                    if (item.UpdatedAt.HasValue) line.Add(Text(ThreadAge(item.UpdatedAt.Value)).FontSize(12).Color(Design.Muted));
+                    line.Add(item.Current ? Design.Icon("check", 16).Foreground(Design.Blue) : Stack().Width(16));
+                    rows.Add(Column(line.Height(Design.Compact ? 44 : 32).Padding(Design.Compact ? 12 : 10, 0).CornerRadius(8)
+                        .Background(() => selected.Value == index ? window.Theme.Get(Design.Active) : Color.Transparent)
+                        .Hover(st => st.Background(Design.Hover)).Role(SemanticRole.ListBoxOption)
+                        .AccessibleName(item.HostName == null ? item.Title : item.Title + " · " + item.HostName)
+                        .Semantics(st => st.Selected(selected.Value == index)).Clickable(() => Choose(item))).AlignItems(Align.Stretch).Padding(0, 0, 0, 4));
+                    continue;
+                }
                 var text = Column(Text(item.Title).MaxLines(1)).MinWidth(0).Grow();
                 if (item.Detail is { Length: > 0 })
                     text.Add(Text(item.Detail).MaxLines(1).FontSize(12).Foreground(Design.Muted));
@@ -304,8 +371,12 @@ public sealed partial class Workspace
             results).AlignItems(Align.Stretch).Padding(Design.Compact ? 0 : 1).CornerRadius(14).Background(Design.Popover).Border(1, Design.Border)
             .Elevation(Design.OverlayShadow).Clip().FocusScope(contain: true).TestId("command-palette");
         if (!Design.Compact)
-            card.Add(Row(Text(L("palette.navigate")), Text(L("palette.select")), Text(L("palette.close")))
-                .FontSize(12).Foreground(Design.Muted).Gap(12).Padding(8, 0).Height(28).AlignItems(Align.Center));
+        {
+            var footer = Row(Text(L("palette.navigate")), Text(L("palette.select")), Text(L("palette.close")))
+                .FontSize(12).Foreground(Design.Muted).Gap(12).Padding(8, 0).Height(28).AlignItems(Align.Center);
+            if (picker) { footer.Add(Spacer().Grow()); footer.Add(Text(L("palette.recent_first"))); }
+            card.Add(footer);
+        }
         card.Width(() => Design.Compact ? window.Size.Width : Math.Min(640, Math.Max(120, window.Size.Width - 32)))
             .Height(() => Math.Min(456, Math.Max(100, window.Size.Height - (Design.Compact ? 52 : 112))))
             .OnKeyDown(e =>

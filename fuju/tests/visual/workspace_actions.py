@@ -5,6 +5,10 @@ DRAFT_CHECKOUT = {"composer-workspace-picker", "composer-worktree-base"}
 
 
 def capture_actions(window):
+    from draft_picker_routes import ROUTES as draft_projects, capture_draft_projects
+    if window.targets and window.targets <= draft_projects:
+        capture_draft_projects(window)
+        return
     if window.targets and window.targets <= DRAFT_CHECKOUT:
         capture_draft_checkout(window)
         return

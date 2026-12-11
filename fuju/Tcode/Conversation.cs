@@ -205,8 +205,8 @@ public sealed partial class Workspace
             Show(() => { _ = ConversationControlsRevision; return !Design.Compact && Field(SessionStatus, "git_branch").Length > 0; },
                 () => Dynamic(() => { _ = ConversationControlsRevision; return CheckoutFooter(); })),
             Show(EmptyDesktopDraft, RecentDraftThreads),
-            Show(EmptyDesktopDraft, () => Stack().Grow().MinHeight(48))
-        ).Gap(6).Padding(0, 0, 0, 8).AlignItems(Align.Stretch);
+            Show(EmptyDesktopDraft, () => Stack().Grow())
+        ).Gap(6).Padding(() => new Insets(0, 0, 0, EmptyDesktopDraft() ? 48 : 8)).AlignItems(Align.Stretch);
         var column = new ReadingColumn(content, resize: narrow => window.Post(() => narrowComposer.Value = narrow));
         if (OperatingSystem.IsBrowser()) column.Clip();
         return column.Grow().TestId("conversation").OnPointerMoved(e =>
@@ -224,14 +224,12 @@ public sealed partial class Workspace
         string current = Field(SessionStatus, "project_id");
         var project = Common.Projects.GetValueOrDefault(current);
         bool scratch = project is null || Flag(project, "quick_chat");
-        var menu = Projects.Select(p => MenuFlyoutItem(Field(p, "name"), () => _ = SelectResult(SendCommand("start_draft",
-            new() { ["project_id"] = Field(p, "id"), ["cwd"] = Field(p, "root") })))).ToList();
-        menu.Add(MenuFlyoutItem(L("sidebar.quick_chat"), () => _ = SelectResult(SendCommand("start_scratch_draft"))));
         var projectButton = Row(scratch ? Design.Icon("message-square", 14) : ProjectArtwork(project, 18),
                 Text(scratch ? L("sidebar.quick_chat") : Field(project, "name")).FontSize(scratch ? 14 : 20).FontWeight(scratch ? 400 : 600),
                 Design.Icon("chevron-down", 12)).Gap(6).Padding(8, 2, 8, 2)
             .AlignItems(Align.Center).Border(1, Design.Border).CornerRadius(8)
-            .Hover(s => s.Background(Design.Hover)).Clickable(() => {}).MenuFlyout(menu.ToArray()).AccessibleName(L("chat.choose_project"));
+            .Hover(s => s.Background(Design.Hover)).Clickable(() => (paneOwner ?? this).OpenPalette(scratch ? "" : current))
+            .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(L("chat.choose_project")).TestId("draft-project-picker");
         if (OperatingSystem.IsBrowser()) projectButton.Height(28);
         var hero = Column().Gap(12).Padding(0, 0, 0, 14).AlignItems(Align.Center);
         if (scratch)
