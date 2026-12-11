@@ -77,7 +77,15 @@ def capture_review(page, output, status, fixture, width=1200):
         page.set_viewport_size({'width': width, 'height': 844})
         page.wait_for_timeout(650)
     files()
-    driver.press('Review', (0, 165, width, 340) if narrow else (679, 196, 926, 243), 18)
+    review_bar = (0, 198, width, 241) if narrow else (679, 196, 926, 243)
+    review_at = driver.find('Review', review_bar, 18)
+    for click in ([driver.tap, page.mouse.click] if narrow else [driver.tap]):
+        click(*review_at)
+        try:
+            driver.find('Summarize your review', (0, 12, width, 844), 6)
+            break
+        except LookupError:
+            continue
     record('web-review-summary', ['Submit general feedback', 'Summarize your review'], region=(0, 60, width, 844))
     driver.press('Approve', (0, 60, width, 844), 15)
     record('web-review-approve', ['Give your approval'], region=(0, 60, width, 844))
