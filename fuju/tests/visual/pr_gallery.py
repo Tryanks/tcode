@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import tempfile
 
 from PIL import Image, ImageChops
 
@@ -52,10 +53,19 @@ def render(root):
             top += pair[0].height
         output = root / "pr-images" / surface / f"{route}.webp"
         output.parent.mkdir(exist_ok=True, parents=True)
-        canvas.save(output, lossless=True, method=1)
-        with Image.open(output) as checked:
-            if ImageChops.difference(canvas, checked.convert("RGB")).getbbox():
-                raise ValueError(f"Lossy comparison image: {output}")
+        def same_pixels(file):
+            with Image.open(file) as checked:
+                return checked.size == canvas.size and not ImageChops.difference(canvas, checked.convert("RGB")).getbbox()
+
+        if not output.exists() or not same_pixels(output):
+            # A staged comparison can share immutable files with a previously published gallery.
+            # Replace this path only after its new image has been decoded and compared.
+            with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
+                updated = Path(temporary) / "comparison.webp"
+                canvas.save(updated, lossless=True, method=1)
+                if not same_pixels(updated):
+                    raise ValueError(f"Lossy comparison image: {output}")
+                updated.replace(output)
         path = output.relative_to(root).as_posix()
         index[f"{surface}/{route}"] = {"path": path, "themes": [theme for theme, _ in rows],
                                          "sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
