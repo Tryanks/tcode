@@ -33,7 +33,7 @@ public sealed partial class Workspace
                 var labels = Column(Text(name).FontSize(compact ? 16 : 14).LineHeight(compact ? 24 : 20))
                     .AlignItems(Align.Stretch).MinWidth(0).Gap(2).Grow();
                 if (description.Length > 0)
-                    labels.Add(Design.WrappedLabel(description).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted));
+                    labels.Add(Text(description).MaxLines(1).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted));
                 var action = Row(labels).Gap(8).AlignItems(description.Length > 0 ? Align.Start : Align.Center)
                     .Padding(8, 4).MinHeight(compact ? 44 : 0).CornerRadius(8).Role(SemanticRole.MenuItem).AccessibleName(name)
                     .Semantics(s => s.Selected(value == selected)).Focusable().Hover(style => style.Background(Design.Hover));
@@ -41,7 +41,7 @@ public sealed partial class Workspace
                 rows.Add(action.Clickable(() => { open.Value = false; ProfilePatch(provider, "set_default_permission", value); }));
             }
             return Column(ScrollView(rows).MaxHeight(Math.Min(360, window.Size.Height - 16))).AlignItems(Align.Stretch)
-                .Width(Math.Min(320, window.Size.Width - 16)).CornerRadius(12).Background(Design.Popover)
+                .MinWidth(320).CornerRadius(12).Background(Design.Popover)
                 .Border(1, Design.Border).Elevation(Design.OverlayShadow).Clip().Font(Design.Sans)
                 .Role(SemanticRole.Menu).AccessibleName(title).OnKeyDown(e =>
                 {
@@ -54,7 +54,8 @@ public sealed partial class Workspace
         }
         var popup = ShowPopup(() => open.Value, Menu, new PopupOptions
         {
-            AnchorNode = () => trigger, Gap = 4, Margin = 8, Dismissed = () => open.Value = false
+            AnchorNode = () => trigger, Gap = 4, Margin = 8, Adjustments = Fuju.Platform.PopupAdjustments.Slide,
+            Dismissed = () => open.Value = false
         });
         return Column(trigger, popup).AlignSelf(Align.Start);
     }
