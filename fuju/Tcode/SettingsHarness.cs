@@ -104,7 +104,7 @@ public sealed partial class Workspace
                 else if (rows.Count == 0)
                     rows.Add(SettingsBodyText(owner.L("providers.harness.native_mcp_empty")).Padding(12, 10));
                 return Column(owner.HarnessGroup(owner.L("providers.harness.native_mcp"), rows),
-                    SettingFootnote(owner.L("providers.harness.native_mcp_help").Replace("%{name}", name))).AlignItems(Align.Stretch);
+                    SettingsDetailText(owner.L("providers.harness.native_mcp_help").Replace("%{name}", name)).Padding(12, 8, 0, 0)).AlignItems(Align.Stretch);
             });
         }
         private async Task Read()

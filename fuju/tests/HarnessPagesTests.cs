@@ -21,6 +21,11 @@ public sealed class HarnessPagesTests
             File.WriteAllText(Path.Combine(data.FullName, "settings.json"), new JsonObject
             {
                 ["providers"] = new JsonObject { ["codex"] = new JsonObject { ["binary_path"] = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "where.exe") : "/bin/echo" } },
+                ["acp_agents"] = new JsonObject { ["fixture-local"] = new JsonObject
+                {
+                    ["id"] = "fixture-local", ["name"] = "Notebook helper", ["version"] = "1.0",
+                    ["launch"] = new JsonObject { ["kind"] = "custom", ["command"] = "fixture-command" }, ["enabled"] = false
+                } },
                 ["profiles"] = new JsonObject { ["fixture-notes"] = new JsonObject { ["kind"] = "codex", ["display_name"] = "Field Notes account" } }
             }.ToJsonString());
             using var app = UITest.Mount(() => new Machines(), new Size(1200, 1000));
@@ -54,6 +59,18 @@ public sealed class HarnessPagesTests
                 Assert.AreEqual(0, scope.FindAll<TextNode>().Count(n => n.Content == "MCP servers"));
                 app.Click(scope.FindByRole(SemanticRole.Button, "Codex"));
                 Wait("Default permissions");
+                app.Press(Key.Escape);
+                app.RunUntil(() => app.Host.OverlayRoots.IsEmpty);
+                app.Click(app.FindByLabel("Configure Notebook helper"));
+                Wait("Launch arguments");
+                Wait("Remove Notebook helper");
+                scope = app.Within(app.Host.OverlayRoots[^1]);
+                var arguments = (TextEditorNode)scope.FindByLabel("Launch arguments");
+                app.Fill(arguments, "--example");
+                app.Press(Key.Enter);
+                app.RunUntil(() => File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("--example"));
+                Assert.IsNotNull(scope.FindByText("Environment variables"));
+                Assert.IsFalse(scope.FindAll<TextNode>().Any(n => n.Content == "Field Notes account"));
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

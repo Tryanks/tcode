@@ -63,20 +63,25 @@ public sealed partial class Workspace
                 string id = acp.Key;
                 string name = item["name"]?.ToString() ?? id;
                 if (rows.Count > 0) rows.Add(SettingsDivider());
-                rows.Add(Row(ToggleSwitch(name, () => item["enabled"]?.GetValue<bool>() ?? true, value =>
-                    Command("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject
-                        { ["kind"] = "set_enabled", ["enabled"] = value } })).Grow(),
-                    Button(L("providers.acp.remove"), async ct => await ConfirmSetting(L("providers.acp.remove"),
-                        name, "providers.acp.remove", () => Command("remove_acp_agent", new() { ["id"] = id })))).Gap(8));
+                var descriptor = Entries(Providers?["harnesses"]).FirstOrDefault(h => (string?)h["acp_agent_id"] == id);
+                var heading = Row(Text(name).FontSize(16).LineHeight(24).FontWeight(500)).AlignItems(Align.Center).Gap(8);
+                if ((string?)item["version"] is { Length: > 0 } version)
+                    heading.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).Color(Design.Muted));
+                bool enabled = (bool?)item["enabled"] ?? true;
+                var labels = Column(heading, SettingsDetailText(enabled ? "ACP" : L("providers.status.disabled"))).Grow().Gap(2).AlignItems(Align.Stretch);
+                var open = Row(Design.Icon("box", 14), labels).Grow().Gap(12).AlignItems(Align.Center);
+                if (descriptor?["registry_update"] != null) open.Add(Design.Icon("download", 14).Foreground(Design.Blue));
+                open.Focusable().Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(L("providers.configure").Replace("%{name}", name))
+                    .Enabled(() => descriptor != null).Clickable(() => { if (descriptor != null) OpenHarness("acp", id, descriptor); });
+                rows.Add(Row(open, SettingToggle(name, () => enabled, value =>
+                    Command("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject { ["kind"] = "set_enabled", ["enabled"] = value } })))
+                    .AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 10));
             }
             return rows;
         })),
         SettingGroup("settings.updates_section", SettingSwitch("settings.provider_updates.title",
             "provider_update_checks_disabled", "provider_update_checks_disabled", inverse: true)).Padding(0, 32, 0, 0)
     ).AlignItems(Align.Stretch).Gap(0);
-
-    private static JsonArray Lines(string text) => new(text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-        .Select(value => (JsonNode?)JsonValue.Create(value.TrimEnd('\r'))).ToArray());
 
     private void ProfilePatch(string id, string kind, JsonNode? value) =>
         Command("update_profile_settings", new()
@@ -192,10 +197,15 @@ public sealed partial class Workspace
 
     private Node EnvironmentEditor(string id, string kind, bool builtin, bool shared, JsonNode? endpoint = null, bool account = false)
     {
-        string secretId = shared ? "harness:" + ProviderKey(kind) : id;
+        bool acp = kind == "acp";
+        string secretId = acp ? "acp:" + id : shared ? "harness:" + ProviderKey(kind) : id;
         string field = shared ? "shared_env" : "env";
         string label = L(endpoint == null ? "providers.env.title" : "providers.harness.other_env");
-        JsonNode? Current() => builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
+        JsonNode? Current() => acp ? Settings?["acp_agents"]?[id] : builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
+        Task<JsonNode?> Save(JsonArray entries) => acp
+            ? SendCommand("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject { ["kind"] = "set_env", ["env"] = entries } })
+            : SendCommand("update_profile_settings", new() { ["profile_id"] = id, ["patch"] = new JsonObject
+                { ["kind"] = shared ? "set_shared_env" : "set_env", ["value"] = entries } });
         async Task Edit(string? previous)
         {
             var original = Entries(Current()?[field]).FirstOrDefault(e => (string?)e["name"] == previous);
@@ -216,8 +226,7 @@ public sealed partial class Workspace
             item["name"] = key;
             item["sensitive"] = isSecret.Value;
             item["value"] = isSecret.Value ? "" : raw.Value;
-            var response = await SendCommand("update_profile_settings", new() { ["profile_id"] = id, ["patch"] = new JsonObject
-                { ["kind"] = shared ? "set_shared_env" : "set_env", ["value"] = entries } });
+            var response = await Save(entries);
             if (response == null) return;
             if (isSecret.Value && raw.Value.Length > 0)
                 await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = key, ["value"] = raw.Value });
@@ -241,8 +250,7 @@ public sealed partial class Workspace
                     var current = Entries(entries).FirstOrDefault(e => (string?)e["name"] == key);
                     if (current == null || entries == null) return;
                     entries.Remove(current);
-                    var saved = await SendCommand("update_profile_settings", new() { ["profile_id"] = id,
-                        ["patch"] = new JsonObject { ["kind"] = shared ? "set_shared_env" : "set_env", ["value"] = entries } });
+                    var saved = await Save(entries);
                     if (saved != null && (bool?)current["sensitive"] == true)
                         await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = key, ["value"] = null });
                 })).Gap(6));

@@ -14,7 +14,7 @@ public sealed partial class Workspace
     {
         var page = new Signal<HarnessPage>(HarnessPage.Overview);
         var selected = new Signal<string>(id);
-        var caption = ProviderTitle(kind);
+        var caption = kind == "acp" ? (string?)Settings?["acp_agents"]?[id]?["name"] ?? ProviderTitle(kind) : ProviderTitle(kind);
         JsonNode? Profile(string profileId) => profileId == id ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[profileId];
         void Navigate(HarnessPage next, string? profile = null)
         {
@@ -41,7 +41,7 @@ public sealed partial class Workspace
                 row.Add(Design.Icon(HarnessMark(kind), 16).Foreground(tint == 0 ? window.Theme.Get(Design.Ink) : Color.Hex(tint)));
             }
             row.Add(Text(title).FontSize(16).LineHeight(24).FontWeight(500));
-            return Column(HarnessButton(caption, Back, "chevron-left"), row).AlignItems(Align.Start).Gap(4);
+            return Column(HarnessButton(caption, Back, "chevron-left", textSize: 12), row).AlignItems(Align.Start).Gap(4);
         });
         Node Body(Action close) => Dynamic(() =>
         {
@@ -51,6 +51,7 @@ public sealed partial class Workspace
                 HarnessPage.Profile => HarnessAccount(kind, selected.Value, Profile(selected.Value), harness, Back),
                 HarnessPage.AddAccount or HarnessPage.AddEndpoint => HarnessCreate(kind, harness, page.Value == HarnessPage.AddEndpoint,
                     profile => Navigate(HarnessPage.Profile, profile), Back),
+                HarnessPage.Overview when kind == "acp" => AcpHarnessOverview(id, harness, close),
                 _ => HarnessOverview(kind, id, Profile(id), harness, profile => Navigate(HarnessPage.Profile, profile),
                     endpoint => Navigate(endpoint ? HarnessPage.AddEndpoint : HarnessPage.AddAccount), close)
             };
@@ -74,34 +75,43 @@ public sealed partial class Workspace
     private Node HarnessHeader(string kind, string id, JsonNode harness)
     {
         var snapshot = Providers?["provider_snapshots"]?[id];
-        string? version = (string?)(snapshot?["version"] ?? Providers?["provider_versions"]?[kind]?["installed"]);
+        var agent = kind == "acp" ? Settings?["acp_agents"]?[id] : null;
+        string? version = (string?)(agent?["version"] ?? snapshot?["version"] ?? Providers?["provider_versions"]?[kind]?["installed"]);
         string? path = (string?)(harness["launch_summary"] ?? snapshot?["binary"]);
-        var title = Row(Text(ProviderTitle(kind)).FontSize(16).LineHeight(24).FontWeight(500)).AlignItems(Align.Center).Gap(8);
+        var title = Row(Text((string?)agent?["name"] ?? ProviderTitle(kind)).FontSize(16).LineHeight(24).FontWeight(500)).AlignItems(Align.Center).Gap(8);
         if (!string.IsNullOrEmpty(version))
             title.Add(Text("v" + version.TrimStart('v')).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted));
+        if (kind == "acp") title.Add(Text("ACP").FontSize(12).Padding(6, 0).Background(Design.Secondary).CornerRadius(4));
         var labels = Column(title).AlignItems(Align.Stretch).Gap(2).Grow();
         if (!string.IsNullOrEmpty(path))
             labels.Add(Text(path).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1));
         return Row(Design.Icon(HarnessMark(kind), 16), labels,
-            (snapshot == null || (bool?)snapshot["checking"] == true ? new ComposerSpinner().Width(14).Height(14).AccessibleName(L("providers.status.checking")) : Design.IconButton("rotate-ccw", L("providers.harness.recheck"), () =>
+            (kind != "acp" && (snapshot == null || (bool?)snapshot["checking"] == true) ? new ComposerSpinner().Width(14).Height(14).AccessibleName(L("providers.status.checking")) : Design.IconButton("rotate-ccw", L("providers.harness.recheck"), () =>
             {
                 Command("refresh_provider_status");
                 Command("check_provider_versions");
                 Command("refresh_acp_registry");
-                Command("refresh_models", new() { ["provider"] = kind });
+                if (kind == "acp") Command("refresh_acp_catalog", new() { ["id"] = id });
+                else Command("refresh_models", new() { ["provider"] = kind });
             }, 14, 20))).AlignItems(Align.Center).Gap(12);
     }
 
-    private static Node HarnessButton(string label, Action select, string? icon = null, bool outlined = false)
+    private static Node HarnessButton(string label, Action select, string? icon = null, bool outlined = false, int? textSize = null)
     {
         var row = Row().Gap(4).Height(20).Padding(6, 0).AlignItems(Align.Center).Justify(Justify.Center)
             .CornerRadius(8).Hover(s => s.Background(Design.Hover)).Focusable().Role(SemanticRole.Button)
             .AccessibleName(label).Clickable(select);
         if (outlined) row.Border(1, Design.Border);
         if (icon != null) row.Add(Design.Icon(icon, 12));
-        row.Add(Text(label).FontSize(Design.Compact ? 16 : 14).LineHeight(20).MaxLines(1));
+        row.Add(Text(label).FontSize(textSize ?? (Design.Compact ? 16 : 14)).LineHeight(20).MaxLines(1));
         return row;
     }
+
+    private static Node HarnessPrimary(string label, Action select, bool small = false) =>
+        HarnessButton(label, select).Height(small ? 24 : 20).Padding(small ? 10 : 6, 0).CornerRadius(8)
+            .Background(Design.Blue).Foreground(Color.White);
+
+    private static TextNode HarnessSecondary(string text) => Design.WrappedLabel(text).FontSize(12).LineHeight(16).Color(Design.Muted);
 
     private Node HarnessRow(string title, string? description, Node control, bool field = true)
     {
@@ -126,8 +136,8 @@ public sealed partial class Workspace
     private TextEditorNode HarnessInput(string initial, string placeholder, string name, Action<string> change, bool secret = false)
     {
         var field = secret ? PasswordBox(initial) : TextField(initial);
-        field.Placeholder(placeholder).AccessibleName(name).ClearButton(false).Font(Design.Sans).FontSize(Design.Compact ? 16 : 14)
-            .LineHeight(Design.Compact ? 24 : 20).Padding(10, 0).Height(Design.Compact ? 44 : 32).CornerRadius(8)
+        field.Placeholder(placeholder).AccessibleName(name).ClearButton(false).Font(Design.Sans).FontSize(14)
+            .LineHeight(20).Padding(10, 0).Height(Design.Compact ? 44 : 32).CornerRadius(10)
             .Border(1, Design.Input).Background(window.Theme.Get(Design.Canvas).WithAlpha(1));
         var saved = initial;
         void Commit()
@@ -197,7 +207,7 @@ public sealed partial class Workspace
             var picker = ComboBox(() => (string?)(profile?["default_permission"] ?? harness["permission"]?["recommended"]),
                 value => ProfilePatch(id, "set_default_permission", value), () => Entries(options).Select(o => (string?)o["value"] ?? ""), v => v,
                 v => (string?)Entries(options).FirstOrDefault(o => (string?)o["value"] == v)?["label"] ?? v)
-                .Width(Design.Compact ? 182 : 174).AlignSelf(Align.Start).AccessibleName(L("providers.harness.default_permission"));
+                .FontSize(Design.Compact ? 16 : 14).Width(Design.Compact ? 182 : 174).AlignSelf(Align.Start).AccessibleName(L("providers.harness.default_permission"));
             var controls = Row(picker).AlignItems(Align.Center).Gap(6);
             if (profile?["default_permission"] != null)
                 controls.Add(Design.IconButton("rotate-ccw", L("settings.reset"), () => ProfilePatch(id, "set_default_permission", null), 12, 20));
@@ -214,7 +224,7 @@ public sealed partial class Workspace
         {
             string key = toggle.ToString();
             run.Add(HarnessRow(L("providers.toggle." + key), L("providers.toggle." + key + "_help"), SettingToggle(L("providers.toggle." + key),
-                () => (bool?)profile?["pi"]?[key] == true, value => ProfilePatch(id, "set_toggle", new JsonObject { ["id"] = key, ["enabled"] = value })), false));
+                () => (bool?)profile?["pi_" + key] == true, value => ProfilePatch(id, "set_toggle", new JsonObject { ["id"] = key, ["enabled"] = value })), false));
         }
         run.Add(EnvironmentEditor(id, kind, true, shared).Padding(12, 10));
         sections.Add(HarnessGroup(L("providers.harness.run"), run));

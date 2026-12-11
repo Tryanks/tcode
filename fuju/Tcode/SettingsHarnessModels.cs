@@ -74,6 +74,7 @@ public sealed partial class Workspace
             name.Text = (string?)preset?["name"] ?? "";
             address.Text = (string?)preset?["base_url"] ?? "";
             model.Text = (string?)preset?["model"] ?? "";
+            key.Text = "";
         }
         async Task Create()
         {
@@ -118,10 +119,10 @@ public sealed partial class Workspace
                 }
                 return tabs;
             }));
-            form.Add(Dynamic(() => SettingsDetailText(index.Value >= 0 ?
+            form.Add(Dynamic(() => HarnessSecondary(index.Value >= 0 ?
                 L("providers.harness.preset_help").Replace("%{name}", Field(presets[index.Value], "name")) : L("providers.third_party.custom_help"))));
         }
-        else form.Add(SettingsDetailText(L("providers.harness.add_account_help")));
+        else form.Add(HarnessSecondary(L("providers.harness.add_account_help")));
         var fields = Column().AlignItems(Align.Stretch);
         void Add(Node row) { if (!fields.Children.IsEmpty) fields.Add(SettingsDivider()); fields.Add(row); }
         Add(HarnessRow(L("providers.harness.name"), null, name));
@@ -133,9 +134,14 @@ public sealed partial class Workspace
         }
         Add(SettingToggle("providers.inherit_config", () => inherit.Value, v => inherit.Value = v, includeLabel: true));
         form.Add(SettingsCard(fields));
-        form.Add(Dynamic(() => error.Value.Length == 0 ? Spacer().Height(0) : SettingsDetailText(error.Value).Color(Design.Negative)));
-        form.Add(AccentButton(L(endpoint ? "providers.harness.add" : "providers.login.sign_in"), () => _ = Create())
-            .Enabled(() => !pending.Value).AlignSelf(Align.End));
+        form.Add(Dynamic(() =>
+        {
+            var footer = Column().AlignItems(Align.Stretch).Gap(12);
+            if (error.Value.Length != 0) footer.Add(HarnessSecondary(error.Value).Color(Design.Negative));
+            footer.Add(HarnessPrimary(L(endpoint ? "providers.harness.add" : "providers.login.sign_in"), () => _ = Create(), small: true)
+                .Enabled(() => !pending.Value).AlignSelf(Align.End));
+            return footer;
+        }));
         return form;
     }
 }

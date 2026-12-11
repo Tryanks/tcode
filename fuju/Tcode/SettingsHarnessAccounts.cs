@@ -36,7 +36,7 @@ public sealed partial class Workspace
         }
         panel.Add(HarnessGroup(L("providers.harness.name"), [
             HarnessField(id, profile, "display_name", "set_display_name", L("providers.harness.name"),
-                L("providers.harness.shown_as").Replace("%{name}", name)),
+                L("providers.harness.shown_as").Replace("%{name}", HarnessDisplayName(kind, id, profile, snapshot))),
             HarnessRow(L("providers.accent"), null, colors)]));
         if (!endpoint) panel.Add(HarnessModels(kind, id, profile));
         var advanced = new List<Node>();
@@ -62,6 +62,16 @@ public sealed partial class Workspace
                 { Command("delete_profile", new() { ["profile_id"] = id }); back(); })).Foreground(Design.Negative), false)));
         }
         return panel;
+    }
+
+    private static string HarnessDisplayName(string kind, string id, JsonNode? profile, JsonNode? snapshot)
+    {
+        string product = ProviderTitle(kind);
+        string? name = ((string?)profile?["display_name"])?.Trim();
+        if (string.IsNullOrEmpty(name) && string.Equals((string?)snapshot?["auth"]?["status"], "authenticated", StringComparison.OrdinalIgnoreCase))
+            name = ((string?)snapshot?["auth"]?["email"])?.Split('@')[0].Trim();
+        if (string.IsNullOrEmpty(name)) name = id == BuiltinProfile(kind) ? null : id;
+        return name == null ? product : product + " (" + name + ")";
     }
 
     private Node HarnessEndpoint(string id, JsonNode? profile, JsonNode endpoint)
@@ -94,7 +104,9 @@ public sealed partial class Workspace
     {
         string auth = ((string?)snapshot?["auth"]?["status"] ?? "unknown").ToLowerInvariant();
         if (auth == "unknown" && (bool?)snapshot?["installed"] == true && (bool?)snapshot["checking"] != true) return null;
-        bool manages = (bool?)harness["account_login"] == true;
+        var defaults = Settings?["providers"]?[ProviderKey(kind)];
+        var own = id == BuiltinProfile(kind) ? defaults : Settings?["profiles"]?[id];
+        bool manages = (bool?)harness["account_login"] == true && SupportsUsage(kind, harness["endpoint"], defaults, own);
         var args = new JsonObject { ["profile_id"] = id };
         var rows = new List<Node>();
         if (auth == "authenticated")
@@ -117,10 +129,10 @@ public sealed partial class Workspace
         }
         else
         {
-            var caption = Column(SettingsBodyText(L("providers.harness.signed_out")), SettingsDetailText(manages ? L("providers.harness.sign_in_help")
+            var caption = Column(Text(L("providers.harness.signed_out")).FontSize(14).LineHeight(20), HarnessSecondary(manages ? L("providers.harness.sign_in_help")
                 : snapshot?["status"] != null && (bool?)snapshot["checking"] != true ? HarnessDiagnostic(harness, snapshot) : L("providers.status.checking"))).Grow().Gap(2).AlignItems(Align.Stretch);
             var row = Row(caption).AlignItems(Align.Center).Gap(8).Padding(12, 10);
-            if (manages) row.Add(AccentButton(L("providers.login.sign_in"), () => _ = HarnessLogin(kind, id, (string?)Settings?["profiles"]?[id]?["display_name"] ?? ProviderTitle(kind), true)));
+            if (manages) row.Add(HarnessPrimary(L("providers.login.sign_in"), () => _ = HarnessLogin(kind, id, (string?)Settings?["profiles"]?[id]?["display_name"] ?? ProviderTitle(kind), true)));
             rows.Add(row);
         }
         return HarnessGroup(L("providers.harness.account"), rows);
