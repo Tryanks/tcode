@@ -85,8 +85,9 @@ internal static class SidebarChrome
             else
             {
                 field.Add(Text(label).FontSize(compact ? 15 : 14).Foreground(Design.Muted).Grow());
-                if (!compact) field.Add(Text(OperatingSystem.IsMacOS() ? "⌘K" : "Ctrl+K").FontSize(11)
-                    .Foreground(Design.Muted).Padding(4, 0).Height(16).Background(Design.Secondary).CornerRadius(5));
+                if (!compact) field.Add(Text(OperatingSystem.IsMacOS() ? "⌘K" : "Ctrl+K")
+                    .FontSize(12).LineHeight(12).TextAlign(TextAlignment.Center).MinWidth(20).Padding(4, 2)
+                    .Foreground(Design.Muted).Background(Design.Secondary).CornerRadius(6));
                 field.Clickable(palette!).Role(SemanticRole.Button).AccessibleName(label).TestId("sidebar-search")
                     .ContextMenu(MenuFlyoutItem(inlineLabel, () => editing.Value = true));
             }
