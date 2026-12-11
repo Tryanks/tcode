@@ -169,7 +169,7 @@ def capture_draft_checkout(window):
     # Open the same fresh project draft in both clients. Its checkout row lives below
     # the centered composer and can move vertically with the recent-thread list.
     def open_draft():
-        _, project_y = window.find_text("Field Notes", x_max=245)
+        _, project_y = window.find_text("Field Notes", x_max=245, y_min=120, timeout=60)
         window.input("mousemove", 180, project_y)
         window.click(235, project_y)
         window.find_text("Continue a recent thread", x_min=255, timeout=45)
