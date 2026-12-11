@@ -54,7 +54,7 @@ internal static partial class Design
     internal static readonly ColorToken Negative = Colors["danger.foreground"];
     internal static readonly ColorToken Warning = Colors["warning.foreground"];
     internal static readonly ColorToken Canvas = Colors["background"];
-    internal static readonly ColorToken Scrim = ColorToken.Define(Color.Argb(0x521F2328), Color.Argb(0x80000000));
+    internal static readonly ColorToken Scrim = ColorToken.Define(Color.Hex(0x1F2328).WithAlpha(0.32f), Color.Black.WithAlpha(0.5f));
     private static Elevation OverlayElevation(uint ink) => new(
         new Shadow(1, 3, Color.Argb(0x0F000000 | ink)), new Shadow(16, 60, Color.Argb(0x38000000 | ink)));
     internal static readonly ElevationToken OverlayShadow = ElevationToken.Define(
