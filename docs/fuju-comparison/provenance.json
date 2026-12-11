@@ -1,7 +1,8 @@
 {
   "linux-compact/dark/arrange": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
+      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -10,7 +11,7 @@
         390,
         844
       ],
-      "image_sha256": "dc29b3f314695bdbfa9a11cfeac3fbe7759b56ab1e4ea5ce7a98b8adfe036efe",
+      "image_sha256": "b38dff7e7bf184652e90f042f1b8e8f263b42202427e5e4b9092444bb516ce7b",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
@@ -18,15 +19,15 @@
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Drag a handle to reorder",
       "x11_display": {
-        "application_pid": 701301,
-        "display": ":11960",
+        "application_pid": 819419,
+        "display": ":16406",
         "private_authority": true,
-        "server_pid": 701255,
-        "socket_inode": 655616,
-        "socket_peer_pid": 701255,
+        "server_pid": 819411,
+        "socket_inode": 688298,
+        "socket_peer_pid": 819411,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 701301
+        "window_pid": 819419
       }
     },
     "gpui": {
@@ -48,7 +49,8 @@
   },
   "linux-compact/dark/arrange-menu": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
+      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -57,7 +59,7 @@
         390,
         844
       ],
-      "image_sha256": "6b552fb2f57a327619c00c8069eb943169959d51576643fda1f89e6d0d8ec78b",
+      "image_sha256": "05c933ac3a7a2b4b8c15bd4668bccb22dd205e47125b08dc4abb24b1447562f9",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
@@ -65,15 +67,15 @@
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Arrange threads",
       "x11_display": {
-        "application_pid": 701301,
-        "display": ":11960",
+        "application_pid": 819419,
+        "display": ":16406",
         "private_authority": true,
-        "server_pid": 701255,
-        "socket_inode": 655616,
-        "socket_peer_pid": 701255,
+        "server_pid": 819411,
+        "socket_inode": 688298,
+        "socket_peer_pid": 819411,
         "window": "0x200003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 701301
+        "window_pid": 819419
       }
     },
     "gpui": {
@@ -95,19 +97,32 @@
   },
   "linux-compact/dark/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "4ced8f7fbbfdcb73eed4b34bf305ce89690204e76c2f938cd67afb9411cbe3a7",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "4d2bedaed2bb699cce7d86f4ac8e23c9e185c0234e0db3970307a6bff17613e2",
+      "image_sha256": "a6c0c21fde616dc13d4276ccabb974e33d548c84502f4e60a55dcf959878f6ed",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Extra spaces"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Extra spaces",
+      "x11_display": {
+        "application_pid": 784469,
+        "display": ":12983",
+        "private_authority": true,
+        "server_pid": 784424,
+        "socket_inode": 656698,
+        "socket_peer_pid": 784424,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 784469
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -127,6 +142,7 @@
   "linux-compact/dark/compact-machines-saved-group": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -174,6 +190,7 @@
   "linux-compact/dark/compact-sidebar-machine-group": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -221,6 +238,7 @@
   "linux-compact/dark/machines": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -264,6 +282,7 @@
   "linux-compact/dark/pair": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -306,19 +325,32 @@
   },
   "linux-compact/dark/panel": {
     "fuju": {
-      "Tcode.dll_sha256": "4b23b87de65eec1f110d0ab20180752bbafc40f630a3df647dc149674cc63064",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "3d93d5e77fab8a33278c4473406a1fc64fdea9530caf03f33baea78745a35843",
+      "image_sha256": "2eece8dbaf489af4035608e6580537c9f7821a10f83dadf22e51c9fea841f96b",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Uncommitted changes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Uncommitted changes",
+      "x11_display": {
+        "application_pid": 798369,
+        "display": ":10080",
+        "private_authority": true,
+        "server_pid": 798245,
+        "socket_inode": 655500,
+        "socket_peer_pid": 798245,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 798369
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -337,19 +369,32 @@
   },
   "linux-compact/dark/pull-request-detail": {
     "fuju": {
-      "Tcode.dll_sha256": "4b23b87de65eec1f110d0ab20180752bbafc40f630a3df647dc149674cc63064",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "3c10975e7d2cbe2aeae00671308ba51d5d1b808e7355901c8c09c2dbb860521b",
+      "image_sha256": "ab0db401497e6b8faee944fbe8125349fefe48b50c7822566bdb269274560e32",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Files"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Files",
+      "x11_display": {
+        "application_pid": 798369,
+        "display": ":10080",
+        "private_authority": true,
+        "server_pid": 798245,
+        "socket_inode": 655500,
+        "socket_peer_pid": 798245,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 798369
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -369,6 +414,7 @@
   "linux-compact/dark/settings": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -412,6 +458,7 @@
   "linux-compact/dark/settings-archived": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -455,6 +502,7 @@
   "linux-compact/dark/settings-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -498,6 +546,7 @@
   "linux-compact/dark/settings-computer-use": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -541,6 +590,7 @@
   "linux-compact/dark/settings-control": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -584,6 +634,7 @@
   "linux-compact/dark/settings-general": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -627,6 +678,7 @@
   "linux-compact/dark/settings-git-platforms": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -669,19 +721,32 @@
   },
   "linux-compact/dark/settings-harness-detail": {
     "fuju": {
-      "Tcode.dll_sha256": "4e20eb2c022ab342663438cec23f7b464d1d261dfe26b8a99da4368576c3a87e",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "19137f3ffd1f2a000cecc13bc47439bdbeebc9f884eb274b725bc23366d7c53e",
+      "image_sha256": "cb6a3cf9a74eaf020355437ca2e27fc883b617539abd1eb274892b3e05941146",
       "profile_sha256": "68f5420a17528e6fee09c9d88e8154f82335b298ed1679c8032d1c5d56b0c169",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Field Notes account"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes account",
+      "x11_display": {
+        "application_pid": 767140,
+        "display": ":12603",
+        "private_authority": true,
+        "server_pid": 767131,
+        "socket_inode": 688116,
+        "socket_peer_pid": 767131,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 767140
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -701,6 +766,7 @@
   "linux-compact/dark/settings-harnesses": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -744,6 +810,7 @@
   "linux-compact/dark/settings-maintenance": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -787,6 +854,7 @@
   "linux-compact/dark/settings-plugins": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -830,6 +898,7 @@
   "linux-compact/dark/settings-plugins-harness": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -872,19 +941,32 @@
   },
   "linux-compact/dark/settings-source-control-host": {
     "fuju": {
-      "Tcode.dll_sha256": "9f1403737425c71f7925a0833ef60159ade5fc32864ccface2354f125b5f15a2",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "15a0acc8e5b3930419819e51f5ccd7eb51bc01d2aedca337604cf15a740486c4",
+      "image_sha256": "bf518ce6e5008601bc3fb5384a58489d45cae753c7b0d9299f4ec37199a33a4f",
       "profile_sha256": "68f5420a17528e6fee09c9d88e8154f82335b298ed1679c8032d1c5d56b0c169",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Use this Git platform"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Use this Git platform",
+      "x11_display": {
+        "application_pid": 767140,
+        "display": ":12603",
+        "private_authority": true,
+        "server_pid": 767131,
+        "socket_inode": 688116,
+        "socket_peer_pid": 767131,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 767140
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -903,19 +985,32 @@
   },
   "linux-compact/dark/settings-thread-rules": {
     "fuju": {
-      "Tcode.dll_sha256": "9f1403737425c71f7925a0833ef60159ade5fc32864ccface2354f125b5f15a2",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "f77177cfa8c985f5ff7d1ec7274229d04bfa31d1268bc83fe45c46f38baa2600",
+      "image_sha256": "8adb28773e7d424e7251a2ff79bfdb05c288c4e7047f5bc87c2935cb3f22f539",
       "profile_sha256": "68f5420a17528e6fee09c9d88e8154f82335b298ed1679c8032d1c5d56b0c169",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Use default"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Use default",
+      "x11_display": {
+        "application_pid": 767140,
+        "display": ":12603",
+        "private_authority": true,
+        "server_pid": 767131,
+        "socket_inode": 688116,
+        "socket_peer_pid": 767131,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 767140
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -935,6 +1030,7 @@
   "linux-compact/dark/settings-threads": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -978,6 +1074,7 @@
   "linux-compact/dark/settings-usage": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1020,19 +1117,32 @@
   },
   "linux-compact/dark/threads": {
     "fuju": {
-      "Tcode.dll_sha256": "576098de121d0d4ce73600e2984694cfbec6d392adf03cbd9868f4b722f9c7f4",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "6033d528339f07bb6144614d175eb87af25a752d87507e13e2868bf2246c7e46",
+      "image_sha256": "4e5816ab2d789b87f3de5ce01c9e76829e998ef5b78c8a51af01b231dcc57784",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Draft the release"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Draft the release",
+      "x11_display": {
+        "application_pid": 784469,
+        "display": ":12983",
+        "private_authority": true,
+        "server_pid": 784424,
+        "socket_inode": 656698,
+        "socket_peer_pid": 784424,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 784469
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -1051,19 +1161,32 @@
   },
   "linux-compact/dark/threads-flat": {
     "fuju": {
-      "Tcode.dll_sha256": "576098de121d0d4ce73600e2984694cfbec6d392adf03cbd9868f4b722f9c7f4",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "e87c6806df18fd343f4222e1363f21b7a26f24bc6f9a59cb92c5b46c64927738",
+      "image_sha256": "cf45fdee791e8135c3959c10c9c8c39ab65fe50ae5413c3b24f8485134bffcd0",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Draft the release"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Draft the release",
+      "x11_display": {
+        "application_pid": 784469,
+        "display": ":12983",
+        "private_authority": true,
+        "server_pid": 784424,
+        "socket_inode": 656698,
+        "socket_peer_pid": 784424,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 784469
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -1082,7 +1205,8 @@
   },
   "linux-compact/light/arrange": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
+      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -1091,7 +1215,7 @@
         390,
         844
       ],
-      "image_sha256": "b9a6331ae65d3d74223c6b316197f1a93f2fa76e4c3da8621a49d33469479b0a",
+      "image_sha256": "230eaf1b23f93fa8bb751baad15ee7d5df9201737f24dcc1fe4b78ac6528885b",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
@@ -1099,15 +1223,15 @@
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Drag a handle to reorder",
       "x11_display": {
-        "application_pid": 702253,
-        "display": ":12166",
+        "application_pid": 818850,
+        "display": ":16164",
         "private_authority": true,
-        "server_pid": 702174,
-        "socket_inode": 663512,
-        "socket_peer_pid": 702174,
-        "window": "0x200003",
+        "server_pid": 818843,
+        "socket_inode": 688269,
+        "socket_peer_pid": 818843,
+        "window": "0x400003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 702253
+        "window_pid": 818850
       }
     },
     "gpui": {
@@ -1129,7 +1253,8 @@
   },
   "linux-compact/light/arrange-menu": {
     "fuju": {
-      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "Tcode.dll_sha256": "68b8b1fa229f2b067004a541f22c94168a92747edd07ede1c2259f8ceede8a3f",
+      "application_source_commit": "3374b0fffcb9c6cf19526c26e9f3e8c0048aefe9",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -1138,7 +1263,7 @@
         390,
         844
       ],
-      "image_sha256": "eb10dc50af3811770d94a09ce8ff405dfe05b424afbf83dcf64f3edf85115d29",
+      "image_sha256": "86a2889da940ea094bc6ef20877e0fffb0618fe477466f5551033b6b9882075d",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
@@ -1146,15 +1271,15 @@
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
       "witness": "Arrange threads",
       "x11_display": {
-        "application_pid": 702253,
-        "display": ":12166",
+        "application_pid": 818850,
+        "display": ":16164",
         "private_authority": true,
-        "server_pid": 702174,
-        "socket_inode": 663512,
-        "socket_peer_pid": 702174,
-        "window": "0x200003",
+        "server_pid": 818843,
+        "socket_inode": 688269,
+        "socket_peer_pid": 818843,
+        "window": "0x400003",
         "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
-        "window_pid": 702253
+        "window_pid": 818850
       }
     },
     "gpui": {
@@ -1176,19 +1301,32 @@
   },
   "linux-compact/light/chat": {
     "fuju": {
-      "Tcode.dll_sha256": "4ced8f7fbbfdcb73eed4b34bf305ce89690204e76c2f938cd67afb9411cbe3a7",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "4132c0a38ff25915903655dc1b525f4dfb08e43e306e5d38569f7dc42d92aa95",
+      "image_sha256": "955cddb6d3b8727732c9bb873d76ba2dc48680c2cce39956a3be20b2b10d7a08",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Extra spaces"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Extra spaces",
+      "x11_display": {
+        "application_pid": 785850,
+        "display": ":16501",
+        "private_authority": true,
+        "server_pid": 785832,
+        "socket_inode": 656698,
+        "socket_peer_pid": 785832,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 785850
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -1208,6 +1346,7 @@
   "linux-compact/light/compact-machines-saved-group": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -1255,6 +1394,7 @@
   "linux-compact/light/compact-sidebar-machine-group": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "executed_image_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
@@ -1302,6 +1442,7 @@
   "linux-compact/light/machines": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1345,6 +1486,7 @@
   "linux-compact/light/pair": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1387,19 +1529,32 @@
   },
   "linux-compact/light/panel": {
     "fuju": {
-      "Tcode.dll_sha256": "4b23b87de65eec1f110d0ab20180752bbafc40f630a3df647dc149674cc63064",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "6db9c092fc869f1dd2834a5a2bc18747e6794f1a6425d40af2e3c5052cd023e4",
+      "image_sha256": "cd7190d90c3837d5be730a1a357b0b4eeea9bbcb90a74cddf3f469dd6295a08c",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Uncommitted changes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Uncommitted changes",
+      "x11_display": {
+        "application_pid": 800292,
+        "display": ":3395",
+        "private_authority": true,
+        "server_pid": 800259,
+        "socket_inode": 676796,
+        "socket_peer_pid": 800259,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 800292
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -1418,19 +1573,32 @@
   },
   "linux-compact/light/pull-request-detail": {
     "fuju": {
-      "Tcode.dll_sha256": "4b23b87de65eec1f110d0ab20180752bbafc40f630a3df647dc149674cc63064",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "eddb29e2286ae05e7a5773ca1d466de50fac6657d1592525ff6219cbbe4127d5",
+      "image_sha256": "08ebc478878c00f798c8221d1c08ad93d6df9607cb94d1b0ec42c6ebca1e7a9a",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Files"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Files",
+      "x11_display": {
+        "application_pid": 800292,
+        "display": ":3395",
+        "private_authority": true,
+        "server_pid": 800259,
+        "socket_inode": 676796,
+        "socket_peer_pid": 800259,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 800292
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -1450,6 +1618,7 @@
   "linux-compact/light/settings": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1493,6 +1662,7 @@
   "linux-compact/light/settings-archived": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1536,6 +1706,7 @@
   "linux-compact/light/settings-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1579,6 +1750,7 @@
   "linux-compact/light/settings-computer-use": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1622,6 +1794,7 @@
   "linux-compact/light/settings-control": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1665,6 +1838,7 @@
   "linux-compact/light/settings-general": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1708,6 +1882,7 @@
   "linux-compact/light/settings-git-platforms": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1750,19 +1925,32 @@
   },
   "linux-compact/light/settings-harness-detail": {
     "fuju": {
-      "Tcode.dll_sha256": "4e20eb2c022ab342663438cec23f7b464d1d261dfe26b8a99da4368576c3a87e",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "484ed823dd896c6c775364e946e5c52cfe9ad5492aee73bc1f0bd5602febff8b",
+      "image_sha256": "df6ce6af758ce7e81e01f75b19c9ded6d899c0bc3ecb2ee448922d56b1dd6b0a",
       "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Field Notes account"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes account",
+      "x11_display": {
+        "application_pid": 767235,
+        "display": ":9499",
+        "private_authority": true,
+        "server_pid": 767223,
+        "socket_inode": 656698,
+        "socket_peer_pid": 767223,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 767235
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -1782,6 +1970,7 @@
   "linux-compact/light/settings-harnesses": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1825,6 +2014,7 @@
   "linux-compact/light/settings-maintenance": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1868,6 +2058,7 @@
   "linux-compact/light/settings-plugins": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1911,6 +2102,7 @@
   "linux-compact/light/settings-plugins-harness": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -1953,19 +2145,32 @@
   },
   "linux-compact/light/settings-source-control-host": {
     "fuju": {
-      "Tcode.dll_sha256": "9f1403737425c71f7925a0833ef60159ade5fc32864ccface2354f125b5f15a2",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "2c06ef08df78244d39e667d528cee53ca9af0465655c7d7c32d7b4b460f94703",
+      "image_sha256": "ec3df8e14c4458023a160d335862939aef3095a89df3d824b4c31f589ec018af",
       "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Use this Git platform"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Use this Git platform",
+      "x11_display": {
+        "application_pid": 767235,
+        "display": ":9499",
+        "private_authority": true,
+        "server_pid": 767223,
+        "socket_inode": 656698,
+        "socket_peer_pid": 767223,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 767235
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -1984,19 +2189,32 @@
   },
   "linux-compact/light/settings-thread-rules": {
     "fuju": {
-      "Tcode.dll_sha256": "9f1403737425c71f7925a0833ef60159ade5fc32864ccface2354f125b5f15a2",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "05789db159a80452702027597b01ee34c0d086c6f429e4753f7716a322170eef",
+      "image_sha256": "712788a0a3fb6d22642a351d912d9e094827851e92042d876b7226de79886333",
       "profile_sha256": "07f0aea5f92d496d458e6fca9c4c6debe8b856f1b5f10774d3d5328a57586aaa",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Use default"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Use default",
+      "x11_display": {
+        "application_pid": 767235,
+        "display": ":9499",
+        "private_authority": true,
+        "server_pid": 767223,
+        "socket_inode": 656698,
+        "socket_peer_pid": 767223,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 767235
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -2016,6 +2234,7 @@
   "linux-compact/light/settings-threads": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -2059,6 +2278,7 @@
   "linux-compact/light/settings-usage": {
     "fuju": {
       "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
@@ -2101,19 +2321,32 @@
   },
   "linux-compact/light/threads": {
     "fuju": {
-      "Tcode.dll_sha256": "576098de121d0d4ce73600e2984694cfbec6d392adf03cbd9868f4b722f9c7f4",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "da032bcfe112e6a058c00eeac84be1ce54ee178307f23f640cb3359eb1d06879",
+      "image_sha256": "6a3cd78bf7c868ef335eca847642356bc25e281901e4211585e710251c01b752",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Draft the release"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Draft the release",
+      "x11_display": {
+        "application_pid": 785850,
+        "display": ":16501",
+        "private_authority": true,
+        "server_pid": 785832,
+        "socket_inode": 656698,
+        "socket_peer_pid": 785832,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 785850
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -2132,19 +2365,32 @@
   },
   "linux-compact/light/threads-flat": {
     "fuju": {
-      "Tcode.dll_sha256": "576098de121d0d4ce73600e2984694cfbec6d392adf03cbd9868f4b722f9c7f4",
+      "Tcode.dll_sha256": "64e389ecaa4ec6c6bcee5399329c7b307c5021c996b24c2252f73b1b6440e9f5",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "geometry": [
         390,
         844
       ],
-      "image_sha256": "bcc13b911d7a817a3ec77d33e13a67c1f153af3dd84ec09907803b4381cd0c72",
+      "image_sha256": "51e68d0e5e78615574119129e892caa535f6f44854d2feb1340a33ad775f6a4b",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "compact-layout",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "witness": "Draft the release"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Draft the release",
+      "x11_display": {
+        "application_pid": 785850,
+        "display": ":16501",
+        "private_authority": true,
+        "server_pid": 785832,
+        "socket_inode": 656698,
+        "socket_peer_pid": 785832,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 785850
+      }
     },
     "gpui": {
       "client_sha256": "020766039d45b878c00f60eb7ddfa60fc4f403d5ceba8261a31befc9989b5071",
@@ -2241,7 +2487,8 @@
   },
   "linux-x11/dark/agents": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2249,13 +2496,24 @@
         1200,
         800
       ],
-      "image_sha256": "c9b08065779813d1b5b0aa9cef0e5aca47d9ffc3ceaf75fefa4ba986e4c14ce6",
+      "image_sha256": "c05e486967e56ffc110b70703ad063d001334b256ab2bc1e96d05e7830bb7c41",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Review notebook matching"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Review notebook matching",
+      "x11_display": {
+        "application_pid": 806742,
+        "display": ":11606",
+        "private_authority": true,
+        "server_pid": 806733,
+        "socket_inode": 688262,
+        "socket_peer_pid": 806733,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 806742
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -2276,6 +2534,7 @@
   "linux-x11/dark/approval": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2321,6 +2580,7 @@
   "linux-x11/dark/archive-confirmation": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "geometry": [
@@ -2365,6 +2625,7 @@
   "linux-x11/dark/chat": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2409,7 +2670,8 @@
   },
   "linux-x11/dark/chat-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "a352d6fe057fdb20dc42c777f8daa687170eac79a9ec91e7b1fa3dd829289bc7",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2417,13 +2679,24 @@
         1200,
         800
       ],
-      "image_sha256": "26c047d7811dee627744670afbe5af286d01f7256f2a500c69edfab0589c9eac",
+      "image_sha256": "ad21b5707ff6368214ed17cda45a5c03dabb17c0863ce66c0b97fd7152433a4d",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Extra spaces are ignored"
+      "witness": "Extra spaces are ignored",
+      "x11_display": {
+        "application_pid": 806742,
+        "display": ":11606",
+        "private_authority": true,
+        "server_pid": 806733,
+        "socket_inode": 688262,
+        "socket_peer_pid": 806733,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 806742
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -2516,6 +2789,7 @@
   "linux-x11/dark/composer-models": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2561,6 +2835,7 @@
   "linux-x11/dark/composer-permissions": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2605,7 +2880,8 @@
   },
   "linux-x11/dark/diff": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2613,13 +2889,24 @@
         1200,
         800
       ],
-      "image_sha256": "bd5ab96d16c4d288f497317980e155899e270e98b5d926f112c6af77837f9397",
+      "image_sha256": "909e7908198219c0c01bbf181b22f5cb56e52f6f396b3dfeb3f965815ec02b5a",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "export const"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "export const",
+      "x11_display": {
+        "application_pid": 803151,
+        "display": ":6387",
+        "private_authority": true,
+        "server_pid": 803132,
+        "socket_inode": 675175,
+        "socket_peer_pid": 803132,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 803151
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -2639,7 +2926,8 @@
   },
   "linux-x11/dark/diff-expanded": {
     "fuju": {
-      "Tcode.dll_sha256": "c45292845baec34d66293bf4f2baab47f8a6f8fda6d034e14faf758cf39b78dc",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2647,13 +2935,24 @@
         1200,
         800
       ],
-      "image_sha256": "75535d51a8f897ba3ef734ce40d31e7334944f8b7a1e55c8713f9e4d4e7be1f8",
+      "image_sha256": "d0a9d6b9f432a1489526e45de59af79ba31f64f6e381006c21c423ec64e19aa2",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "export const"
+      "witness": "export const",
+      "x11_display": {
+        "application_pid": 803151,
+        "display": ":6387",
+        "private_authority": true,
+        "server_pid": 803132,
+        "socket_inode": 675175,
+        "socket_peer_pid": 803132,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 803151
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -2673,7 +2972,8 @@
   },
   "linux-x11/dark/diff-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2681,13 +2981,24 @@
         1200,
         800
       ],
-      "image_sha256": "9b3e079537cef15c507750dd7c5b06e048057a6f6d92ae8995f08aebdb11df98",
+      "image_sha256": "5de349f015c0675f55523cb436cb8336a356d79e06a21f5bbe99dedcf18e18bb",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "export const"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "export const",
+      "x11_display": {
+        "application_pid": 806742,
+        "display": ":11606",
+        "private_authority": true,
+        "server_pid": 806733,
+        "socket_inode": 688262,
+        "socket_peer_pid": 806733,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 806742
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -2708,6 +3019,7 @@
   "linux-x11/dark/draft": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2753,6 +3065,7 @@
   "linux-x11/dark/empty": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2798,6 +3111,7 @@
   "linux-x11/dark/empty-no-project": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2842,7 +3156,8 @@
   },
   "linux-x11/dark/git-commit": {
     "fuju": {
-      "Tcode.dll_sha256": "a352d6fe057fdb20dc42c777f8daa687170eac79a9ec91e7b1fa3dd829289bc7",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2850,13 +3165,24 @@
         1200,
         800
       ],
-      "image_sha256": "02c0c2641438087476c35b4d372a76439dde4e56901bc93144d288fef0d2e8a0",
+      "image_sha256": "bdf279f5e737d7b3f893a6868b7f616bdaeea4f07280678c608eb5e6d21760bd",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Commit message"
+      "witness": "Commit message",
+      "x11_display": {
+        "application_pid": 803151,
+        "display": ":6387",
+        "private_authority": true,
+        "server_pid": 803132,
+        "socket_inode": 675175,
+        "socket_peer_pid": 803132,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 803151
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -2910,9 +3236,46 @@
       "witness": "Push"
     }
   },
+  "linux-x11/dark/header-open-menu": {
+    "fuju": {
+      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "bf3315c4a602a7951caac1acd7cd2b8ec12039cdf1a4f6d72bbacb0b586223c9",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Copy path"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "43291adb244f80537109f808812be3d53478883e5913aa9b071716b0ecc08e28",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Copy path"
+    }
+  },
   "linux-x11/dark/machines": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -2958,6 +3321,7 @@
   "linux-x11/dark/machines-saved-group": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3004,6 +3368,7 @@
   "linux-x11/dark/markdown": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3049,6 +3414,7 @@
   "linux-x11/dark/migration-failure": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "geometry": [
         1200,
@@ -3091,6 +3457,7 @@
   "linux-x11/dark/migration-progress": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "geometry": [
         1200,
@@ -3133,6 +3500,7 @@
   "linux-x11/dark/pair": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3178,6 +3546,7 @@
   "linux-x11/dark/palette": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3260,6 +3629,7 @@
   "linux-x11/dark/panes-columns": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3305,6 +3675,7 @@
   "linux-x11/dark/panes-rows": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3349,7 +3720,8 @@
   },
   "linux-x11/dark/plan": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3357,13 +3729,24 @@
         1200,
         800
       ],
-      "image_sha256": "9b065c12a485a4fd9085f658c986869e7629b0aa72d163cbc8e0c2e91d909a41",
+      "image_sha256": "88758aaa2b7686f4fa7dc04faf4036e3fb76d300902a8022c9f736ac230951a6",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "No steps yet"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "No steps yet",
+      "x11_display": {
+        "application_pid": 803151,
+        "display": ":6387",
+        "private_authority": true,
+        "server_pid": 803132,
+        "socket_inode": 675175,
+        "socket_peer_pid": 803132,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 803151
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -3383,7 +3766,8 @@
   },
   "linux-x11/dark/plan-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3391,13 +3775,24 @@
         1200,
         800
       ],
-      "image_sha256": "c32c31724fa90dfe0809a8464b8301817f58baf60de4028b427380335f3080d9",
+      "image_sha256": "0723384b96aa5ce3ce22369994b6c4ef7936bef42c0dfec95bcc81c16d39491d",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "No steps yet"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "No steps yet",
+      "x11_display": {
+        "application_pid": 806742,
+        "display": ":11606",
+        "private_authority": true,
+        "server_pid": 806733,
+        "socket_inode": 688262,
+        "socket_peer_pid": 806733,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 806742
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -3417,7 +3812,8 @@
   },
   "linux-x11/dark/preview": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3425,13 +3821,25 @@
         1200,
         800
       ],
-      "image_sha256": "af5cc858eeb67046e925c95fe5578f281101973f03e815469730dfc87e47cda0",
+      "image_sha256": "2e60119d168dd5910ad1b43202b5bb6231c52b3784ed8b58eb5b38815fbec1bd",
+      "preview_http_request": "GET /",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Notebook preview"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Notebook preview",
+      "x11_display": {
+        "application_pid": 809330,
+        "display": ":16134",
+        "private_authority": true,
+        "server_pid": 809320,
+        "socket_inode": 90,
+        "socket_peer_pid": 809320,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 809330
+      }
     },
     "gpui": {
       "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
@@ -3597,6 +4005,7 @@
   "linux-x11/dark/project-menu": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -3642,9 +4051,46 @@
       "witness": "Thread rules"
     }
   },
+  "linux-x11/dark/project-remove": {
+    "fuju": {
+      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "282524b710df6a71c799077efe03f64c0119939767e5dc2c1d775d79a3a8bbee",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Remove project"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "1185232859eb2e6367ffd9aac26aaa8b588c2fafb7988e8d4aeca920ebc82107",
+      "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Remove project"
+    }
+  },
   "linux-x11/dark/pull-request-detail": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3652,13 +4098,24 @@
         1200,
         800
       ],
-      "image_sha256": "b992b827665195e24f983017974bbc58b108f9c4d80ac22444657c398c74402b",
+      "image_sha256": "ce859b8ec03543d3084f57f998db2679f8c0287b6ec96a5a3439dde6bf385338",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "load the files"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "load the files",
+      "x11_display": {
+        "application_pid": 806742,
+        "display": ":11606",
+        "private_authority": true,
+        "server_pid": 806733,
+        "socket_inode": 688262,
+        "socket_peer_pid": 806733,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 806742
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -3678,7 +4135,8 @@
   },
   "linux-x11/dark/pull-requests": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3686,13 +4144,24 @@
         1200,
         800
       ],
-      "image_sha256": "4a2c2c0120d3dab81e8af7d70ea8fea9f2686e5da3c37047f69bb73345a37ecf",
+      "image_sha256": "381a21dba9ed025afd1028a946c60f61d6c5aa22a4cb6989e03e4b0e64484999",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "No linked pull requests"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "No linked pull requests",
+      "x11_display": {
+        "application_pid": 803151,
+        "display": ":6387",
+        "private_authority": true,
+        "server_pid": 803132,
+        "socket_inode": 675175,
+        "socket_peer_pid": 803132,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 803151
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -3712,7 +4181,8 @@
   },
   "linux-x11/dark/pull-requests-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3720,13 +4190,24 @@
         1200,
         800
       ],
-      "image_sha256": "974f652a3edcc94004fc40e428618303cd6070e39063cf990c353a3112397dd8",
+      "image_sha256": "d6281d5769ba1ba88f0d565734f47e874b6b60515ad4ae901bd0e1e2e930dc91",
       "profile_sha256": "e144c4d69cf29dd81b837b85ee1b2b1af8a396fb179429dd68a0458670a65efd",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Normalize notebook search"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Normalize notebook search",
+      "x11_display": {
+        "application_pid": 806742,
+        "display": ":11606",
+        "private_authority": true,
+        "server_pid": 806733,
+        "socket_inode": 688262,
+        "socket_peer_pid": 806733,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 806742
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -3747,6 +4228,7 @@
   "linux-x11/dark/question": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3792,6 +4274,7 @@
   "linux-x11/dark/queue": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3837,6 +4320,7 @@
   "linux-x11/dark/settings-acp-custom": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3883,6 +4367,7 @@
   "linux-x11/dark/settings-acp-marketplace": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3929,6 +4414,7 @@
   "linux-x11/dark/settings-add-git-platform": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -3975,6 +4461,7 @@
   "linux-x11/dark/settings-archived": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4020,6 +4507,7 @@
   "linux-x11/dark/settings-browse-plugins": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4065,6 +4553,7 @@
   "linux-x11/dark/settings-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4110,6 +4599,7 @@
   "linux-x11/dark/settings-computer-use": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4155,6 +4645,7 @@
   "linux-x11/dark/settings-control": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4200,6 +4691,7 @@
   "linux-x11/dark/settings-edit-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4246,6 +4738,7 @@
   "linux-x11/dark/settings-general": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4291,6 +4784,7 @@
   "linux-x11/dark/settings-git-host": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4337,6 +4831,7 @@
   "linux-x11/dark/settings-git-platforms": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4382,6 +4877,7 @@
   "linux-x11/dark/settings-group": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4427,6 +4923,7 @@
   "linux-x11/dark/settings-harness-account": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4473,6 +4970,7 @@
   "linux-x11/dark/settings-harness-install": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4519,6 +5017,7 @@
   "linux-x11/dark/settings-harnesses": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4564,6 +5063,7 @@
   "linux-x11/dark/settings-host-managed": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -4612,6 +5112,7 @@
   "linux-x11/dark/settings-maintenance": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4657,6 +5158,7 @@
   "linux-x11/dark/settings-model-guide": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4703,6 +5205,7 @@
   "linux-x11/dark/settings-new-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4749,6 +5252,7 @@
   "linux-x11/dark/settings-plugins": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4794,6 +5298,7 @@
   "linux-x11/dark/settings-preview": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4839,6 +5344,7 @@
   "linux-x11/dark/settings-project-thread-rules": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -4887,6 +5393,7 @@
   "linux-x11/dark/settings-remote": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4932,6 +5439,7 @@
   "linux-x11/dark/settings-restore-confirmation": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -4978,6 +5486,7 @@
   "linux-x11/dark/settings-spaces": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5023,6 +5532,7 @@
   "linux-x11/dark/settings-threads": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5068,6 +5578,7 @@
   "linux-x11/dark/settings-traverse": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5113,6 +5624,7 @@
   "linux-x11/dark/settings-usage": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5157,7 +5669,8 @@
   },
   "linux-x11/dark/sidebar-collapsed": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5165,13 +5678,24 @@
         1200,
         800
       ],
-      "image_sha256": "ac09442957f948982c1eb7732201bd9f6526d7751fda9395aaae4da10dba6fe6",
+      "image_sha256": "f9c89e7abfa7073f6bdf02f76503b3673f544ecdcf456d31aee034f3348b4e9f",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 778873,
+        "display": ":16712",
+        "private_authority": true,
+        "server_pid": 778858,
+        "socket_inode": 656698,
+        "socket_peer_pid": 778858,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 778873
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5191,7 +5715,8 @@
   },
   "linux-x11/dark/sidebar-flat": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5199,13 +5724,24 @@
         1200,
         800
       ],
-      "image_sha256": "3bb0a66971657774358c7f34d5171d437c2cbbeb98577aa5a6f0dc28b6a08f05",
+      "image_sha256": "1aa3f0ff1d72de812e2c9b7ea7050786b691a635c9877db3ce162fc095e9e77c",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 778873,
+        "display": ":16712",
+        "private_authority": true,
+        "server_pid": 778858,
+        "socket_inode": 656698,
+        "socket_peer_pid": 778858,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 778873
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5225,7 +5761,8 @@
   },
   "linux-x11/dark/sidebar-grouped": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5233,13 +5770,24 @@
         1200,
         800
       ],
-      "image_sha256": "75b3712b51ca07b22b4695b5e4900d2d98ad4adc4b488cb84ed2654f9eb1f17f",
+      "image_sha256": "7889de00e26ab5fad235e05ff20b169b0b5c743f2c2bfa70c280bda78b716fc6",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 778873,
+        "display": ":16712",
+        "private_authority": true,
+        "server_pid": 778858,
+        "socket_inode": 656698,
+        "socket_peer_pid": 778858,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 778873
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5260,6 +5808,7 @@
   "linux-x11/dark/sidebar-machine-group": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5305,7 +5854,8 @@
   },
   "linux-x11/dark/sidebar-project-folded": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5313,13 +5863,24 @@
         1200,
         800
       ],
-      "image_sha256": "e0597493feb51a3e1f2de32b87dcaa5ce36b38c87d62bb04873b7d757185d38a",
+      "image_sha256": "387595efd8cfda2867abd40bde653c63e3f6550c86106ae04c495c38b417e610",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 778873,
+        "display": ":16712",
+        "private_authority": true,
+        "server_pid": 778858,
+        "socket_inode": 656698,
+        "socket_peer_pid": 778858,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 778873
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5339,7 +5900,8 @@
   },
   "linux-x11/dark/sidebar-settled-folded": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5347,13 +5909,24 @@
         1200,
         800
       ],
-      "image_sha256": "1f3317dcbede4a19c3c2ab57d30a794d61698c38582e59b79a87daf268322090",
+      "image_sha256": "4ad0044806989aff094cfbf78386d0eee7e0f97b33b582678650c6dd9d266b1f",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Settled"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Settled",
+      "x11_display": {
+        "application_pid": 778873,
+        "display": ":16712",
+        "private_authority": true,
+        "server_pid": 778858,
+        "socket_inode": 656698,
+        "socket_peer_pid": 778858,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 778873
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5373,7 +5946,8 @@
   },
   "linux-x11/dark/terminal": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5381,13 +5955,24 @@
         1200,
         800
       ],
-      "image_sha256": "418507781cc848c6cd63d016a277e2bd61bf7dcf43ad19071093276223526439",
+      "image_sha256": "e70e38dd660fd1b8964bd5b34383c344595db6033ca58130250a4c8849c7dfe6",
       "profile_sha256": "bbeb3a7db628ce192b179d3a6334fece96031090058e0cd351133140e793f802",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "tcode visual terminal"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "tcode visual terminal",
+      "x11_display": {
+        "application_pid": 814159,
+        "display": ":9867",
+        "private_authority": true,
+        "server_pid": 814150,
+        "socket_inode": 688510,
+        "socket_peer_pid": 814150,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 814159
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5588,6 +6173,7 @@
   "linux-x11/dark/worklog": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5632,7 +6218,8 @@
   },
   "linux-x11/dark/worklog-expanded": {
     "fuju": {
-      "Tcode.dll_sha256": "b13a4b4194421d143ecbce714df107b04de2fc812c7719a9aad5ae7aa87572ba",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5640,13 +6227,24 @@
         1200,
         800
       ],
-      "image_sha256": "65e172625b93195a9f5f8009b2c788887b8c7ea2e4fde40ef05280777398cdbd",
+      "image_sha256": "4c9a27a682777ff4acf5df6d301bd5a9377c739caec0b928d7e4b2107c6c470c",
       "profile_sha256": "ab052dd635f9824ec0bdcc69f2caf284ad2e79d866d2e06f6c8b98066b7d83df",
       "scale": 1,
       "scene": "worklog",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "git diff"
+      "witness": "Read",
+      "x11_display": {
+        "application_pid": 689878,
+        "display": ":1730",
+        "private_authority": true,
+        "server_pid": 689871,
+        "socket_inode": 663512,
+        "socket_peer_pid": 689871,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 689878
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5667,6 +6265,7 @@
   "linux-x11/dark/workspace-activity": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5712,7 +6311,8 @@
   },
   "linux-x11/light/agents": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5720,13 +6320,24 @@
         1200,
         800
       ],
-      "image_sha256": "ba64bfb6cb83863e3a4d1dc3e904822874f967d84afb820f91281213ee15deef",
+      "image_sha256": "ec3a74ab3fe1fc0f8ed9c28aea1f704f1e1c4fae109499477acafabfef00eb57",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Review notebook matching"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Review notebook matching",
+      "x11_display": {
+        "application_pid": 810333,
+        "display": ":2059",
+        "private_authority": true,
+        "server_pid": 810321,
+        "socket_inode": 688772,
+        "socket_peer_pid": 810321,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 810333
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5747,6 +6358,7 @@
   "linux-x11/light/approval": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5792,6 +6404,7 @@
   "linux-x11/light/archive-confirmation": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "geometry": [
@@ -5836,6 +6449,7 @@
   "linux-x11/light/chat": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5880,7 +6494,8 @@
   },
   "linux-x11/light/chat-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "a352d6fe057fdb20dc42c777f8daa687170eac79a9ec91e7b1fa3dd829289bc7",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5888,13 +6503,24 @@
         1200,
         800
       ],
-      "image_sha256": "99663f642f95a478d8990e12f017f9ac2ee40d5f21c85c0e48addecea31eec63",
+      "image_sha256": "9b64c49f8e8ae20c176e5b1707f3845c6e6d92f7952284313ac72be58f5bc33a",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Extra spaces are ignored"
+      "witness": "Extra spaces are ignored",
+      "x11_display": {
+        "application_pid": 810333,
+        "display": ":2059",
+        "private_authority": true,
+        "server_pid": 810321,
+        "socket_inode": 688772,
+        "socket_peer_pid": 810321,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 810333
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -5915,6 +6541,7 @@
   "linux-x11/light/composer-models": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -5960,6 +6587,7 @@
   "linux-x11/light/composer-permissions": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6004,7 +6632,8 @@
   },
   "linux-x11/light/diff": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6012,13 +6641,24 @@
         1200,
         800
       ],
-      "image_sha256": "8b4e941ac5d47c4f7c522138c969a3f7f43b48fb1fb50e6f521b9a9cae0ba666",
+      "image_sha256": "c8f319f98590e56797313a10b34110eca45acb5a8cf978b3c9a0d6651ad163a5",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "export const"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "export const",
+      "x11_display": {
+        "application_pid": 809106,
+        "display": ":1131",
+        "private_authority": true,
+        "server_pid": 809099,
+        "socket_inode": 688694,
+        "socket_peer_pid": 809099,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 809106
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6038,7 +6678,8 @@
   },
   "linux-x11/light/diff-expanded": {
     "fuju": {
-      "Tcode.dll_sha256": "c45292845baec34d66293bf4f2baab47f8a6f8fda6d034e14faf758cf39b78dc",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6046,13 +6687,24 @@
         1200,
         800
       ],
-      "image_sha256": "b0b676c278ba30f6c104f1401388e231aaeb53252b0617c913b4eca8ad4a4161",
+      "image_sha256": "30a73949b528848803d32f400a7d1b4f53cbc3eb5e315c449cf75f5627f97f17",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "export const"
+      "witness": "export const",
+      "x11_display": {
+        "application_pid": 809106,
+        "display": ":1131",
+        "private_authority": true,
+        "server_pid": 809099,
+        "socket_inode": 688694,
+        "socket_peer_pid": 809099,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 809106
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6072,7 +6724,8 @@
   },
   "linux-x11/light/diff-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6080,13 +6733,24 @@
         1200,
         800
       ],
-      "image_sha256": "e64c3193b6e9fee7e75d61c01325d9f2fab1126fa1a432fd2b2ee406e24231c5",
+      "image_sha256": "4713a3170e6babf83466f496b03cea495db7c6601833f739634ccbcb18e34ad0",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "export const"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "export const",
+      "x11_display": {
+        "application_pid": 810333,
+        "display": ":2059",
+        "private_authority": true,
+        "server_pid": 810321,
+        "socket_inode": 688772,
+        "socket_peer_pid": 810321,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 810333
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6107,6 +6771,7 @@
   "linux-x11/light/draft": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6152,6 +6817,7 @@
   "linux-x11/light/empty": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6196,7 +6862,8 @@
   },
   "linux-x11/light/empty-no-project": {
     "fuju": {
-      "Tcode.dll_sha256": "b13a4b4194421d143ecbce714df107b04de2fc812c7719a9aad5ae7aa87572ba",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6204,13 +6871,24 @@
         1200,
         800
       ],
-      "image_sha256": "61fca8cf2a0eceddc9e4e896040c693535be5591b75acbe6339da5be2a5ef4fd",
+      "image_sha256": "cdda356f7b36639cf15c718632751c5cdc3b0ec2b6474d5c040bfb7760897006",
       "profile_sha256": "554168c84b9aed4082001ab481c11287ead3d79e3ddb2169de2a5a2cc26d8c66",
       "scale": 1,
       "scene": "empty-no-project",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Quick thread"
+      "witness": "Quick thread",
+      "x11_display": {
+        "application_pid": 760434,
+        "display": ":15200",
+        "private_authority": true,
+        "server_pid": 760423,
+        "socket_inode": 656698,
+        "socket_peer_pid": 760423,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 760434
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6230,7 +6908,8 @@
   },
   "linux-x11/light/git-commit": {
     "fuju": {
-      "Tcode.dll_sha256": "a352d6fe057fdb20dc42c777f8daa687170eac79a9ec91e7b1fa3dd829289bc7",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6238,13 +6917,24 @@
         1200,
         800
       ],
-      "image_sha256": "0d3fa265bcc47419854a8512d771bf36bcfb3e96e33db2543e9a33e7c9353b09",
+      "image_sha256": "02bd2ff5769862ec6e2ad7ab9d5e6d64129dba0a3933739b342a65959747d20f",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Commit message"
+      "witness": "Commit message",
+      "x11_display": {
+        "application_pid": 809106,
+        "display": ":1131",
+        "private_authority": true,
+        "server_pid": 809099,
+        "socket_inode": 688694,
+        "socket_peer_pid": 809099,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 809106
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6298,9 +6988,46 @@
       "witness": "Push"
     }
   },
+  "linux-x11/light/header-open-menu": {
+    "fuju": {
+      "Tcode.dll_sha256": "aa166553d6ea14664561aa8e64d6fad68cbb1f7e94f1fc9e4b12605104a65707",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "9e537fe1f597be26628ef0b456b51d2a4243edf79a871cb496716e4737855875",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Copy path"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "86124e31cb118eeb54d1a4303e079ae44753b239e118e900e5eff79e56e8ced7",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Copy path"
+    }
+  },
   "linux-x11/light/machines": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6346,6 +7073,7 @@
   "linux-x11/light/machines-saved-group": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6391,7 +7119,8 @@
   },
   "linux-x11/light/markdown": {
     "fuju": {
-      "Tcode.dll_sha256": "b13a4b4194421d143ecbce714df107b04de2fc812c7719a9aad5ae7aa87572ba",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6399,13 +7128,24 @@
         1200,
         800
       ],
-      "image_sha256": "6cdcf1cb95caceb815ac954d6ecaa5aa9bc3d5e7b7791bae15f0c074eacd5b9d",
+      "image_sha256": "90df366836df352e9570a99904adb405390588b03023c5873989370074e525b1",
       "profile_sha256": "0903f7ae4dec66c27a99f564472fc73a7c2877404a302ee0060a0fb6144bac5d",
       "scale": 1,
       "scene": "markdown",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Normalization helper"
+      "witness": "Normalization helper",
+      "x11_display": {
+        "application_pid": 763031,
+        "display": ":14630",
+        "private_authority": true,
+        "server_pid": 763023,
+        "socket_inode": 656698,
+        "socket_peer_pid": 763023,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 763031
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6426,6 +7166,7 @@
   "linux-x11/light/migration-failure": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "geometry": [
         1200,
@@ -6468,6 +7209,7 @@
   "linux-x11/light/migration-progress": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "geometry": [
         1200,
@@ -6510,6 +7252,7 @@
   "linux-x11/light/pair": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6555,6 +7298,7 @@
   "linux-x11/light/palette": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6636,6 +7380,7 @@
   "linux-x11/light/panes-columns": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6681,6 +7426,7 @@
   "linux-x11/light/panes-rows": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6725,7 +7471,8 @@
   },
   "linux-x11/light/plan": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6733,13 +7480,24 @@
         1200,
         800
       ],
-      "image_sha256": "f3c029cc017f781f48a1863071b132fedce0b38dfa6010eee4073e1639309738",
+      "image_sha256": "17cefcf3aad16cec444bde26232424611cd47762de64f2bb43f2fc112e1744c8",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "No steps yet"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "No steps yet",
+      "x11_display": {
+        "application_pid": 809106,
+        "display": ":1131",
+        "private_authority": true,
+        "server_pid": 809099,
+        "socket_inode": 688694,
+        "socket_peer_pid": 809099,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 809106
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6759,7 +7517,8 @@
   },
   "linux-x11/light/plan-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6767,13 +7526,24 @@
         1200,
         800
       ],
-      "image_sha256": "b3b376e834dc80ace91c52b89ad97ab4a263d2ba9baa9ed6c09ba7c60fb1a207",
+      "image_sha256": "cb476e6202aea32cb33faeafdcf3d0b0790edf146dce2267aa16c6d05bdcf7cf",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "No steps yet"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "No steps yet",
+      "x11_display": {
+        "application_pid": 810333,
+        "display": ":2059",
+        "private_authority": true,
+        "server_pid": 810321,
+        "socket_inode": 688772,
+        "socket_peer_pid": 810321,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 810333
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6791,9 +7561,46 @@
       "witness": "No steps yet"
     }
   },
+  "linux-x11/light/pr-link-dialog": {
+    "fuju": {
+      "Tcode.dll_sha256": "e330cb3997ccc8616f24976296402e467eec36b65a5e5545828cf9f71610b5f0",
+      "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "a6f073291fb548d5a8e92d78c16c5be72aea33ad949fcbed6006f3ee7a164ec5",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Paste a pull request URL"
+    },
+    "gpui": {
+      "client_sha256": "a421623145fb0066c2ecba95f68ef762e14e6a8ed968cc7f64d4e2e7371711ac",
+      "compositor": "xcompmgr -n",
+      "dpi": 96,
+      "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
+      "geometry": [
+        1200,
+        800
+      ],
+      "image_sha256": "5ccdb3968450ce02d22ec2540fa682417b59b68190bfa523e6c41a9a7a12e17c",
+      "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
+      "scale": 1,
+      "scene": "default",
+      "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
+      "witness": "Paste a pull request URL"
+    }
+  },
   "linux-x11/light/preview": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -6801,13 +7608,25 @@
         1200,
         800
       ],
-      "image_sha256": "3d5230ac336b807784b67553043eea46cfaf4cb58f07a2d669c9cc829a718df8",
+      "image_sha256": "adeacc895e3d508d9247385be8f88f7020fd828ec3124231a1f85301b94f0ad5",
+      "preview_http_request": "GET /",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Notebook preview"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Notebook preview",
+      "x11_display": {
+        "application_pid": 812335,
+        "display": ":11074",
+        "private_authority": true,
+        "server_pid": 812300,
+        "socket_inode": 383,
+        "socket_peer_pid": 812300,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 812335
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -6972,6 +7791,7 @@
   "linux-x11/light/project-menu": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -7055,7 +7875,8 @@
   },
   "linux-x11/light/pull-request-detail": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7063,13 +7884,24 @@
         1200,
         800
       ],
-      "image_sha256": "48bdeab1d343b5a0bc6394c9014359d6fab473271f719fd963b0e74bab776bcc",
+      "image_sha256": "d01a1d0513833f6524223f87155496bde0407f90ac4fc97ac43e9adb6575f8e6",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "load the files"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "load the files",
+      "x11_display": {
+        "application_pid": 810333,
+        "display": ":2059",
+        "private_authority": true,
+        "server_pid": 810321,
+        "socket_inode": 688772,
+        "socket_peer_pid": 810321,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 810333
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -7089,7 +7921,8 @@
   },
   "linux-x11/light/pull-requests": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7097,13 +7930,24 @@
         1200,
         800
       ],
-      "image_sha256": "c88708b6f2c22b413b0f9f883cc62724e1decea655ce8071b10d5e2562ac3ac0",
+      "image_sha256": "0948d2db63febcd08029f1eafce6c7b5a3b080b50a983053c4280b143faa9519",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "No linked pull requests"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "No linked pull requests",
+      "x11_display": {
+        "application_pid": 809106,
+        "display": ":1131",
+        "private_authority": true,
+        "server_pid": 809099,
+        "socket_inode": 688694,
+        "socket_peer_pid": 809099,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 809106
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -7123,7 +7967,8 @@
   },
   "linux-x11/light/pull-requests-linked": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7131,13 +7976,24 @@
         1200,
         800
       ],
-      "image_sha256": "61459d13f9520ad5171f27830173d4e48f7d39da7765dd72f3dd2cdba1e19e09",
+      "image_sha256": "596b00ccc23599b8179df3b494454638c492d9ec620f5fd09a4a09cf52b268cf",
       "profile_sha256": "a5d53952b630c1a40af46742062fbdede02d8efa06a5ea475b4f88d926750e16",
       "scale": 1,
       "scene": "tools-linked",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Normalize notebook search"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Normalize notebook search",
+      "x11_display": {
+        "application_pid": 810333,
+        "display": ":2059",
+        "private_authority": true,
+        "server_pid": 810321,
+        "socket_inode": 688772,
+        "socket_peer_pid": 810321,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 810333
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -7157,7 +8013,8 @@
   },
   "linux-x11/light/question": {
     "fuju": {
-      "Tcode.dll_sha256": "b13a4b4194421d143ecbce714df107b04de2fc812c7719a9aad5ae7aa87572ba",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7165,13 +8022,24 @@
         1200,
         800
       ],
-      "image_sha256": "794fe0e33cbac72f41538a5fbd68c2556abd6151ed5dae0fb59d3d41603e76e7",
+      "image_sha256": "64bdec42bfb2c94f62686da780a02fec7540da61d9e0a9306ff4b272108dc073",
       "profile_sha256": "9ede8027ebf2da2d663ce626285fd3e6100f2cb7d54692f3721cbbbdfe7d7e9d",
       "scale": 1,
       "scene": "question",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
       "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
-      "witness": "Recently edited"
+      "witness": "Recently edited",
+      "x11_display": {
+        "application_pid": 759645,
+        "display": ":13523",
+        "private_authority": true,
+        "server_pid": 759636,
+        "socket_inode": 663534,
+        "socket_peer_pid": 759636,
+        "window": "0x400003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 759645
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -7191,7 +8059,8 @@
   },
   "linux-x11/light/queue": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7199,13 +8068,24 @@
         1200,
         800
       ],
-      "image_sha256": "919e97b76799e40cb2530b2997b8e3662e30b47c3110a70c9eda60cf154f83fd",
+      "image_sha256": "73c50f9b5b7c9773d44e2cbf08e0233678f50f2dbbdf02656cd5217fea76c657",
       "profile_sha256": "2bac8b490dc0bd94136f891e4346a145b338a05e2f546f714f8c8ce9356ca0a4",
       "scale": 1,
       "scene": "queue",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Review the notebook filter"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Review the notebook filter",
+      "x11_display": {
+        "application_pid": 763343,
+        "display": ":3679",
+        "private_authority": true,
+        "server_pid": 763297,
+        "socket_inode": 688283,
+        "socket_peer_pid": 763297,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 763343
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -7226,6 +8106,7 @@
   "linux-x11/light/settings-acp-custom": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7272,6 +8153,7 @@
   "linux-x11/light/settings-acp-marketplace": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7318,6 +8200,7 @@
   "linux-x11/light/settings-add-git-platform": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7364,6 +8247,7 @@
   "linux-x11/light/settings-archived": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7409,6 +8293,7 @@
   "linux-x11/light/settings-browse-plugins": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7454,6 +8339,7 @@
   "linux-x11/light/settings-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7499,6 +8385,7 @@
   "linux-x11/light/settings-computer-use": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7544,6 +8431,7 @@
   "linux-x11/light/settings-control": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7589,6 +8477,7 @@
   "linux-x11/light/settings-edit-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7635,6 +8524,7 @@
   "linux-x11/light/settings-general": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7680,6 +8570,7 @@
   "linux-x11/light/settings-git-host": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -7728,6 +8619,7 @@
   "linux-x11/light/settings-git-platforms": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7773,6 +8665,7 @@
   "linux-x11/light/settings-group": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7818,6 +8711,7 @@
   "linux-x11/light/settings-harness-account": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7864,6 +8758,7 @@
   "linux-x11/light/settings-harness-install": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7910,6 +8805,7 @@
   "linux-x11/light/settings-harnesses": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -7955,6 +8851,7 @@
   "linux-x11/light/settings-host-managed": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -8003,6 +8900,7 @@
   "linux-x11/light/settings-maintenance": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8048,6 +8946,7 @@
   "linux-x11/light/settings-model-guide": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8094,6 +8993,7 @@
   "linux-x11/light/settings-new-collaboration": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8140,6 +9040,7 @@
   "linux-x11/light/settings-plugins": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8185,6 +9086,7 @@
   "linux-x11/light/settings-preview": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8230,6 +9132,7 @@
   "linux-x11/light/settings-project-thread-rules": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -8278,6 +9181,7 @@
   "linux-x11/light/settings-remote": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8323,6 +9227,7 @@
   "linux-x11/light/settings-restore-confirmation": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "compositor": "xcompmgr -n",
       "dpi": 96,
@@ -8371,6 +9276,7 @@
   "linux-x11/light/settings-spaces": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8416,6 +9322,7 @@
   "linux-x11/light/settings-threads": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8461,6 +9368,7 @@
   "linux-x11/light/settings-traverse": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8506,6 +9414,7 @@
   "linux-x11/light/settings-usage": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8550,7 +9459,8 @@
   },
   "linux-x11/light/sidebar-collapsed": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8558,13 +9468,24 @@
         1200,
         800
       ],
-      "image_sha256": "229ad193291a3f4aa1d5d031e3c9b07e16965cd2c18959e5735e0f37c508afd4",
+      "image_sha256": "e291783a9d0c5f3886118603961e05270b8d62ffeddb22344d6528bc0205a652",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 779119,
+        "display": ":3711",
+        "private_authority": true,
+        "server_pid": 779090,
+        "socket_inode": 688116,
+        "socket_peer_pid": 779090,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 779119
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -8584,7 +9505,8 @@
   },
   "linux-x11/light/sidebar-flat": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8592,13 +9514,24 @@
         1200,
         800
       ],
-      "image_sha256": "4ff3cae0012bd55b34af0880fcdab5394c0d684437d83e793565c15c2af6eb16",
+      "image_sha256": "5c08155151095f80fd659ec2de216b381a2baf7c956a1d72f6d2a78fc9b00771",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 779119,
+        "display": ":3711",
+        "private_authority": true,
+        "server_pid": 779090,
+        "socket_inode": 688116,
+        "socket_peer_pid": 779090,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 779119
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -8618,7 +9551,8 @@
   },
   "linux-x11/light/sidebar-grouped": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8626,13 +9560,24 @@
         1200,
         800
       ],
-      "image_sha256": "16e6f18eeeb0734831a661f3e47053726a65b4d27a0c8f4e7dd395cada8bf86c",
+      "image_sha256": "4a1bd32ad89a89a76f81d0e1b5d431fd1dbc11329f8d7e6c6bb24c60f32be935",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 779119,
+        "display": ":3711",
+        "private_authority": true,
+        "server_pid": 779090,
+        "socket_inode": 688116,
+        "socket_peer_pid": 779090,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 779119
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -8653,6 +9598,7 @@
   "linux-x11/light/sidebar-machine-group": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8698,7 +9644,8 @@
   },
   "linux-x11/light/sidebar-project-folded": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8706,13 +9653,24 @@
         1200,
         800
       ],
-      "image_sha256": "5193271cd56d1b593e0b840dc966881a65e173d11c072cda29a8a114cf82e91d",
+      "image_sha256": "95336ad580f64b63ffdebeb65f0e9e3e23247172dcce419437a41ad0a3bbf3e8",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Field Notes"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Field Notes",
+      "x11_display": {
+        "application_pid": 779119,
+        "display": ":3711",
+        "private_authority": true,
+        "server_pid": 779090,
+        "socket_inode": 688116,
+        "socket_peer_pid": 779090,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 779119
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -8732,7 +9690,8 @@
   },
   "linux-x11/light/sidebar-settled-folded": {
     "fuju": {
-      "Tcode.dll_sha256": "ac762d7f70cabaa44779782bc7ee93119bdf174050feb7ddb0e21366690108b4",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8740,13 +9699,24 @@
         1200,
         800
       ],
-      "image_sha256": "03e989d106906cf6f03ba7c1f625b02bb8dbf510d9310b264ae8572a4f37f43d",
+      "image_sha256": "0c3dd1f6dcf581972f0defb3998f86228d55b8e9fcef8008436f4835f775200f",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "Settled"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "Settled",
+      "x11_display": {
+        "application_pid": 779119,
+        "display": ":3711",
+        "private_authority": true,
+        "server_pid": 779090,
+        "socket_inode": 688116,
+        "socket_peer_pid": 779090,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 779119
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -8766,7 +9736,8 @@
   },
   "linux-x11/light/terminal": {
     "fuju": {
-      "Tcode.dll_sha256": "6dc336ff0346a82e2613df3cde1d5523a074a8cf2c9c88ee992530c24f9831c2",
+      "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8774,13 +9745,24 @@
         1200,
         800
       ],
-      "image_sha256": "c2a83d82b7bf27e2dfdab166141a2bfd2488897b424c6fd7128247e8180099f4",
+      "image_sha256": "b80fef7660f09fdf57561f6e17a86a681e4300c392fed9adcaba475025eea46d",
       "profile_sha256": "2de3a77673b8577ea7277dfda8e304dd50003e907af8573c5dddf88a749889a9",
       "scale": 1,
       "scene": "default",
       "source_sha256": "db8b4a11edc0cf3e8bb09940edd569d497a94b3e4a66432e21bf5364dcac15f3",
-      "tcode-fuju-host_sha256": "4a7f7ba1cc44346a12e21056a3923bb44de44b12d2d40037d4e10a8758d92867",
-      "witness": "tcode visual terminal"
+      "tcode-fuju-host_sha256": "ff00c139c33cb2712d07368a303f4efbe017938b44b16499a982dfe27bac68d4",
+      "witness": "tcode visual terminal",
+      "x11_display": {
+        "application_pid": 815699,
+        "display": ":11451",
+        "private_authority": true,
+        "server_pid": 815691,
+        "socket_inode": 688298,
+        "socket_peer_pid": 815691,
+        "window": "0x200003",
+        "window_identity": "WM_CLASS(STRING) = \"com.tryanks.tcode\", \"com.tryanks.tcode\"",
+        "window_pid": 815699
+      }
     },
     "gpui": {
       "dpi": 96,
@@ -8945,6 +9927,7 @@
   "linux-x11/light/worklog": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -8991,6 +9974,7 @@
   "linux-x11/light/worklog-expanded": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",
@@ -9037,6 +10021,7 @@
   "linux-x11/light/workspace-activity": {
     "fuju": {
       "Tcode.dll_sha256": "d849ab2ec43ffd72a5878bb06135ddeb5d35b29e6a7c5d0aac8bac0926726ea2",
+      "application_source_commit": "b708ec04936d1ec8bd97323d89a9256bf7b0ab2e",
       "client_sha256": "9c172e27cdf42ed1d4340f0180328de7c9dea27d8e1c7a0bb1ccc08792be6082",
       "dpi": 96,
       "fontconfig_sha256": "55a0a0b4aa4b6745e5c888872897a29aa953ece54dc8f31694cdba4cdb0be178",

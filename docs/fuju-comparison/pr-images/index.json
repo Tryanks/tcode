@@ -1,7 +1,7 @@
 {
   "linux-compact/arrange": {
     "path": "pr-images/linux-compact/arrange.webp",
-    "sha256": "3fd034e61a5bbdf8ae1c0b47cb754d0fcef6440bc745158b4cc53715ff032496",
+    "sha256": "6a0d9e43be87684f302219cc1eedf8dec92013d6952f18b1ee5f60034fb6e5f0",
     "themes": [
       "light",
       "dark"
@@ -9,7 +9,7 @@
   },
   "linux-compact/arrange-menu": {
     "path": "pr-images/linux-compact/arrange-menu.webp",
-    "sha256": "eb4132912e33d2d2f5b6fdd37f39a22eacccffb4a461d3d7c59353680e8c4e2b",
+    "sha256": "66434175b95b1419ae20408b1e84d5b0535b0f6782d82b185302328a580e22eb",
     "themes": [
       "light",
       "dark"
@@ -17,7 +17,7 @@
   },
   "linux-compact/chat": {
     "path": "pr-images/linux-compact/chat.webp",
-    "sha256": "688439a6e1f6fbf7d4631f43e0f418a7000f9c55c2ce2c368971f65c9d4cc68c",
+    "sha256": "fb40ccce36654fc5fc937c417ed9d43541bac9d7c6296cc3cae8aba9ebbd7198",
     "themes": [
       "light",
       "dark"
@@ -57,7 +57,7 @@
   },
   "linux-compact/panel": {
     "path": "pr-images/linux-compact/panel.webp",
-    "sha256": "e4ed5924616246eee25612f45c9c3e46d624375859e494207601e0471ecf15a1",
+    "sha256": "8be86fd77a522be22c0335e9ba04150b1dd350ddf4c000b2bdb3cb85c0320841",
     "themes": [
       "light",
       "dark"
@@ -65,7 +65,7 @@
   },
   "linux-compact/pull-request-detail": {
     "path": "pr-images/linux-compact/pull-request-detail.webp",
-    "sha256": "270e1a16d943e9a0a3a093aec3f383c6cdccc6fbd1d442210a1847115319eeec",
+    "sha256": "dc615ca2784c1c14531eed1e3b28faf5c7ea36d024cd4dc5fbf8f40e9245d150",
     "themes": [
       "light",
       "dark"
@@ -129,7 +129,7 @@
   },
   "linux-compact/settings-harness-detail": {
     "path": "pr-images/linux-compact/settings-harness-detail.webp",
-    "sha256": "aa4ee2ed1ccd32640c38f779a8e7ae03feda5b12aed9e1bd0c096e28d9983b2b",
+    "sha256": "88f15c4baf6e1ba3eacec5b3a653d27c8770209b3c20e3a285b140ea9a1f2ecb",
     "themes": [
       "light",
       "dark"
@@ -169,7 +169,7 @@
   },
   "linux-compact/settings-source-control-host": {
     "path": "pr-images/linux-compact/settings-source-control-host.webp",
-    "sha256": "d8357bbb0ffad035952c752cb0c6e1a8db835aac984f12068fc4e82c946c506e",
+    "sha256": "c440a61245b54e5e534b94fe7036ee4515ac54f02e14d7d48261de0d9ae6cf59",
     "themes": [
       "light",
       "dark"
@@ -177,7 +177,7 @@
   },
   "linux-compact/settings-thread-rules": {
     "path": "pr-images/linux-compact/settings-thread-rules.webp",
-    "sha256": "8537401ea0eef9e43db83e84ef70f3c934ee9de9ac81ae0816ed62e94ebc4020",
+    "sha256": "12391dddef6acd6f003ee4b068f2ea87ed37f25897fbb643d9c01cebbde68caa",
     "themes": [
       "light",
       "dark"
@@ -201,7 +201,7 @@
   },
   "linux-compact/threads": {
     "path": "pr-images/linux-compact/threads.webp",
-    "sha256": "aa5d8270ff1e0bce78eb315ece291cd577d58338d956c6be6283bd9f7cec0601",
+    "sha256": "a8d1e924cbc8bd0f34982a9daf115a8b6ee8abf4a22f8beb751850365b305d10",
     "themes": [
       "light",
       "dark"
@@ -209,7 +209,7 @@
   },
   "linux-compact/threads-flat": {
     "path": "pr-images/linux-compact/threads-flat.webp",
-    "sha256": "aff8c492a72c272710a638ce50c7c123f30c461da69168b8d834b35c539861e3",
+    "sha256": "376cae924b572e3edc6ba9f6fca997123a39607d4d8be370b4ab510b41508367",
     "themes": [
       "light",
       "dark"
@@ -225,7 +225,7 @@
   },
   "linux-x11/agents": {
     "path": "pr-images/linux-x11/agents.webp",
-    "sha256": "69f39381f8baed97c0908ac4e2b6226dd6517705896479c7cd09f4e16e37fa55",
+    "sha256": "3248663cb5112fd0bdea06b925a77461e5b8884e624fc4ddfa5a9c702dea1bed",
     "themes": [
       "light",
       "dark"
@@ -257,7 +257,7 @@
   },
   "linux-x11/chat-linked": {
     "path": "pr-images/linux-x11/chat-linked.webp",
-    "sha256": "14326b87297d55aeed337ea40d5f5da0a986ab21c7faa916b9ef0fb33459a066",
+    "sha256": "4e7b91c3019acd047095f478c1045e8bc9abc7d63f27d29ba2a251622a66436c",
     "themes": [
       "light",
       "dark"
@@ -295,7 +295,7 @@
   },
   "linux-x11/diff": {
     "path": "pr-images/linux-x11/diff.webp",
-    "sha256": "14adeabc22b04a9cdb3c06a5deb66e355d3bf35f1407784cfadbfa19823c18ed",
+    "sha256": "78ac157881757c6ad5eaaaf2a28e68f1846e85b23096627fe890376dc9c0e81c",
     "themes": [
       "light",
       "dark"
@@ -303,7 +303,7 @@
   },
   "linux-x11/diff-expanded": {
     "path": "pr-images/linux-x11/diff-expanded.webp",
-    "sha256": "0cb7bb11cff14a29b4f056eaf4a0c3a22477992fcf9b9873792fbee5700a2403",
+    "sha256": "b31beb7360cfd09575ecdfea57eb1cc491dfaf069bf4ac09743ebe63ac644610",
     "themes": [
       "light",
       "dark"
@@ -311,7 +311,7 @@
   },
   "linux-x11/diff-linked": {
     "path": "pr-images/linux-x11/diff-linked.webp",
-    "sha256": "5ccb5817022e96a6b0051727b6acf69f6dd4b8f9ee8504e5feb0d4effe6f6033",
+    "sha256": "48d0b19847a06fb5cdd27fa787458b482777e51fce6c132b6143582351917a23",
     "themes": [
       "light",
       "dark"
@@ -335,7 +335,7 @@
   },
   "linux-x11/empty-no-project": {
     "path": "pr-images/linux-x11/empty-no-project.webp",
-    "sha256": "396326c03655d1728b10e42cbf9ebd41768b75f4bc66a24aaa25d0f719d9da5b",
+    "sha256": "b11463deb743c83d4aad2f1f8fbf2b42283bfa17276fbf00272fbc9fe821a0c0",
     "themes": [
       "light",
       "dark"
@@ -343,7 +343,7 @@
   },
   "linux-x11/git-commit": {
     "path": "pr-images/linux-x11/git-commit.webp",
-    "sha256": "501212ba7c818c28ac375213ee25760c13c1af171ff56b1e2fce108ae1c01aa9",
+    "sha256": "3f6e357b89ed8015e89f5dbed74f6ae1242fadc9cc1a7a5a8f92a8f6a5009d1a",
     "themes": [
       "light",
       "dark"
@@ -352,6 +352,14 @@
   "linux-x11/header-git-menu": {
     "path": "pr-images/linux-x11/header-git-menu.webp",
     "sha256": "02da4d04362847d6367e03876bd72200feb6dd3d1a6008587947912c93a65864",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
+  "linux-x11/header-open-menu": {
+    "path": "pr-images/linux-x11/header-open-menu.webp",
+    "sha256": "77536adecd4d0c4da3c32c23aac8e5f4584de6bb5d8acc3dcb079fe9776fb710",
     "themes": [
       "light",
       "dark"
@@ -375,7 +383,7 @@
   },
   "linux-x11/markdown": {
     "path": "pr-images/linux-x11/markdown.webp",
-    "sha256": "d7b16bace59561ef1e39249537cebadd7163515874b80dda930740584f4fc25a",
+    "sha256": "39e46323630559eea347d9d25173dbbf67fc63815d4652c7e5ec8e3a07cb2649",
     "themes": [
       "light",
       "dark"
@@ -439,7 +447,7 @@
   },
   "linux-x11/plan": {
     "path": "pr-images/linux-x11/plan.webp",
-    "sha256": "3091736230c6a9a3b384dcdc6d493c93f0960bc9c4cb2100cbf45ce32fd2c27f",
+    "sha256": "7db4f4375a57077816ffda4d5cb1cce5c7470882e99edf4d2275576dfdc675e8",
     "themes": [
       "light",
       "dark"
@@ -447,15 +455,22 @@
   },
   "linux-x11/plan-linked": {
     "path": "pr-images/linux-x11/plan-linked.webp",
-    "sha256": "2dd8faff4bc0745b7efd421e25660518d04c273b6370f806293cf30db905e795",
+    "sha256": "3b560a31e8313d51010bb94562a217e2379e96ef40bdd33cd3fda2de83f3ac16",
     "themes": [
       "light",
       "dark"
     ]
   },
+  "linux-x11/pr-link-dialog": {
+    "path": "pr-images/linux-x11/pr-link-dialog.webp",
+    "sha256": "e23e6be6bd791774cd8c5bdbc5af1d6ade5ba52008af4cc2f901a1f71b411031",
+    "themes": [
+      "light"
+    ]
+  },
   "linux-x11/preview": {
     "path": "pr-images/linux-x11/preview.webp",
-    "sha256": "245fefd1242e2d81c134f6ba38ea39d379441382a3e6063520fe37b506647b2e",
+    "sha256": "29a81c8b8e1a37dad6f18dd83c533817a0ec6c0c1053abb531332138b7fbfd98",
     "themes": [
       "light",
       "dark"
@@ -503,14 +518,15 @@
   },
   "linux-x11/project-remove": {
     "path": "pr-images/linux-x11/project-remove.webp",
-    "sha256": "fb71ca85ab312c47e9d3dc936a5d8e180e6d215e728879b18fff80beabb06e57",
+    "sha256": "5f0ac23622eddeeaf1d07cdcdf6fb2f6b67ec08a47c6062bd1212997cec07e29",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "linux-x11/pull-request-detail": {
     "path": "pr-images/linux-x11/pull-request-detail.webp",
-    "sha256": "8d9b231e5761d32452b4760cb4fc2d380dfe8316cc72f14789547ccbc0a9fc5e",
+    "sha256": "0265414f86d096ca53da643ac37900323542c914f7940295a7f9d617477b78aa",
     "themes": [
       "light",
       "dark"
@@ -518,7 +534,7 @@
   },
   "linux-x11/pull-requests": {
     "path": "pr-images/linux-x11/pull-requests.webp",
-    "sha256": "589dc708a1b2f95278b1a80df5798caffa72270e23b5824bab921c014e396458",
+    "sha256": "954cad79c5666408d620e04068cd8d4ee4a60c3917284b8a441ecf0089074799",
     "themes": [
       "light",
       "dark"
@@ -526,7 +542,7 @@
   },
   "linux-x11/pull-requests-linked": {
     "path": "pr-images/linux-x11/pull-requests-linked.webp",
-    "sha256": "e729dfec6839e0bff00bd4d041f4765d1d9ee5d33fddb972f172fd9e5da642c8",
+    "sha256": "ba5fcb436f61700a2bdb9384a02e78a19e35d7b0bcc9d7d74442cf9824e20fe0",
     "themes": [
       "light",
       "dark"
@@ -534,7 +550,7 @@
   },
   "linux-x11/question": {
     "path": "pr-images/linux-x11/question.webp",
-    "sha256": "fa07f8fa9bd49cc3a98a4869b209ede374cc45ac0fd2994ecc61874d26ee98ab",
+    "sha256": "2c9fdb146cc3425e6bbace8557beeb34bfab462e50d57b3e9fcc899ec18eb4f2",
     "themes": [
       "light",
       "dark"
@@ -542,7 +558,7 @@
   },
   "linux-x11/queue": {
     "path": "pr-images/linux-x11/queue.webp",
-    "sha256": "1952b92646886c2b319209ff9b6224c01af946a2dc646142ac4b893d3fb2b90e",
+    "sha256": "62b3826a5643156a451a26801c4d1d4515dfd28f26b2e2887cfef8872acb4c9d",
     "themes": [
       "light",
       "dark"
@@ -782,7 +798,7 @@
   },
   "linux-x11/sidebar-collapsed": {
     "path": "pr-images/linux-x11/sidebar-collapsed.webp",
-    "sha256": "99854dd43defa2929ea20a71004f1e5ae825ea252f5ad21d615aedec8f116f87",
+    "sha256": "115433879c0a0303d511888313ac960064443be09d5eaee6c0c2921e4ff93604",
     "themes": [
       "light",
       "dark"
@@ -790,7 +806,7 @@
   },
   "linux-x11/sidebar-flat": {
     "path": "pr-images/linux-x11/sidebar-flat.webp",
-    "sha256": "04f31545debf98de155a411ad22f82f9bb3a76642eda6a82a20b961698395066",
+    "sha256": "e70db50919fcac473364cfaa30a6c29a0ae291a7afb17b0bdf0d37241eadc9e2",
     "themes": [
       "light",
       "dark"
@@ -798,7 +814,7 @@
   },
   "linux-x11/sidebar-grouped": {
     "path": "pr-images/linux-x11/sidebar-grouped.webp",
-    "sha256": "878c80dca78a2b2ea8c23aad2ae98d983472d7139acb881ab392dcfff145680b",
+    "sha256": "e4cd47a36b9da4f4a47fd07c9c2c06ebca4cb61e92b71f051618d523f24bd8de",
     "themes": [
       "light",
       "dark"
@@ -814,7 +830,7 @@
   },
   "linux-x11/sidebar-project-folded": {
     "path": "pr-images/linux-x11/sidebar-project-folded.webp",
-    "sha256": "0eea8175b92ba686cc877572b0be781aee1a7a0602bf85ee8d5a4aa174902451",
+    "sha256": "0a0ccf1475712ecb061a8e9db040d0171a6bd3960c38ef209608c44e17345e07",
     "themes": [
       "light",
       "dark"
@@ -822,7 +838,7 @@
   },
   "linux-x11/sidebar-settled-folded": {
     "path": "pr-images/linux-x11/sidebar-settled-folded.webp",
-    "sha256": "73e7db5a02d81700b0a5afacd2d69fa6f5de993ccb32e704f397e7252b57d3e0",
+    "sha256": "647984e22bd8cff4d74e69d568e3f91b41cedf03bc9b44ca2bcf8ee2972fc82a",
     "themes": [
       "light",
       "dark"
@@ -830,7 +846,7 @@
   },
   "linux-x11/terminal": {
     "path": "pr-images/linux-x11/terminal.webp",
-    "sha256": "ca8d70517285135f455ccaa7bcabd93396c2184abb40396c6b70bfcb28668425",
+    "sha256": "2e792accb5c431f317ab986bc152f09fbcdac3bd505bd8d943a385e30da9336b",
     "themes": [
       "light",
       "dark"
@@ -885,7 +901,7 @@
   },
   "linux-x11/worklog-expanded": {
     "path": "pr-images/linux-x11/worklog-expanded.webp",
-    "sha256": "d8b8f68dfbccec7e23373054b956ade4a646bcbae14132c7e7794ee268f987fb",
+    "sha256": "4a15110701fdff769902621f28ad64f0b34510fcf2ed5f0ad6d86be8e18064d0",
     "themes": [
       "light",
       "dark"
