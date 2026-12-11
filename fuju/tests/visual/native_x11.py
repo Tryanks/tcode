@@ -11,10 +11,12 @@ import shutil
 import subprocess
 import time
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
+
+from session_bus import private_bus
 
 
 def run(args, env=None, **kwargs):
@@ -241,6 +243,7 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
                                   stdout=log, stderr=log, pass_fds=(write_fd,))
     os.close(write_fd)
     manager = None
+    resources = ExitStack()
     try:
         with os.fdopen(read_fd) as pipe:
             number = pipe.readline().strip()
@@ -249,6 +252,9 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
         env = {**env, "DISPLAY": ":" + number, "XDG_SESSION_TYPE": "x11", "GDK_BACKEND": "x11",
                "FUJU_DISPLAY_SERVER": "x11", "GDK_SCALE": "1", "QT_SCALE_FACTOR": "1"}
         env.pop("WAYLAND_DISPLAY", None)
+        # GTK and WebKit otherwise autolaunch a detached daemon per temporary profile.
+        # Keep the application as the direct child for the executed-image provenance.
+        env = resources.enter_context(private_bus(env, output / "display.log"))
         run(["xset", "s", "off"], env)
         if compositor:
             manager = subprocess.Popen(["xcompmgr", "-n"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -294,6 +300,7 @@ def launch_client(kind, executable, env, output, width, height, arguments=('--op
                     os.killpg(app.pid, signal.SIGKILL)
                     app.wait()
     finally:
+        resources.close()
         if manager is not None and manager.poll() is None:
             manager.terminate()
             manager.wait(timeout=5)

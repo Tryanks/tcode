@@ -15,10 +15,10 @@ from PIL import Image
 from compare import sha256
 
 
-MATCH = ("source_sha256", "geometry", "fontconfig_sha256", "scale", "dpi", "chromium", "touch", "compositor")
+MATCH = ("source_sha256", "geometry", "fontconfig_sha256", "scale", "dpi", "chromium", "touch", "compositor", "preview_port")
 DIGEST_MAPS = {"profile_sha256": "profile_sha256", "legacy_fixture_sha256": "legacy_input_sha256"}
 METADATA = (*MATCH, "scene", "client_sha256", "executed_image_sha256", "Tcode.dll_sha256",
-            "tcode-fuju-host_sha256")
+            "tcode-fuju-host_sha256", "libtcode_wayland_preview.so_sha256")
 
 
 def read_capture(directory, side, route, theme):
@@ -51,7 +51,7 @@ def main():
     cli.add_argument("--route", required=True)
     cli.add_argument("--name", help="gallery label for a separate scenario using the same route")
     cli.add_argument("--theme", choices=("light", "dark"), required=True)
-    cli.add_argument("--surface", choices=("linux-x11", "linux-compact", "mobile-web"), required=True)
+    cli.add_argument("--surface", choices=("linux-x11", "linux-compact", "mobile-web", "linux-wayland"), required=True)
     args = cli.parse_args()
     name = args.name or args.route
     if not all(re.fullmatch("[a-z0-9-]+", item) for item in (args.route, name)):

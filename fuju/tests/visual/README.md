@@ -1,6 +1,6 @@
 # Native visual comparison
 
-The Linux capture driver uses the clients' normal entry points. It needs Python 3.11+, Pillow 10.1+, Git, Xvfb, xwininfo, xset, xdotool, ImageMagick `import`, fontconfig and English Tesseract. Install the application's system dependencies and put these commands on PATH. Use the same machine, fonts and display server for both clients.
+The Linux capture driver uses the clients' normal entry points. It needs Python 3.11+, Pillow 10.1+, Git, Xvfb, dbus-daemon, xwininfo, xset, xdotool, ImageMagick `import`, fontconfig and English Tesseract. Install the application's system dependencies and put these commands on PATH. Use the same machine, fonts and display server for both clients. Each X11 capture starts a private D-Bus session in the fixture’s runtime directory and stops it when the client closes.
 
 From the repository root, set GPUI_CLIENT, FUJU_CLIENT and FUJU_HOST to the absolute paths of the verified original Linux executable or its launcher, the built Fuju desktop executable, and its Rust host respectively. The Fuju installation includes the host beside the client. Keep the fixture and its small Git checkout at the same path during the comparison.
 
@@ -53,6 +53,23 @@ python fuju/tests/visual/compact.py --kind fuju --client "$FUJU_PHONE" \
   --seed "$SEED" --output "$CAPTURES/compact/fuju"
 ```
 
+Use `--groups settings-sections` on both compact clients for the ten shared machine settings sections. The checks open each section from the index and require text from its content. Use `--groups settings-details` for nested navigation.
+
+### Native Wayland Preview
+
+The Wayland driver creates a private 1200 × 800 headless Sway compositor for each client, navigates its Preview to a loopback HTTP page, and uses the rendered “Notebook preview” heading as its capture witness. Install Sway, grim, wtype, wayland-scanner, a C compiler, pkg-config, Wayland client development headers and the wlr-protocols XML in addition to the native client dependencies, including WebKitGTK. Run it as a normal user with a working WebKit sandbox and a GPUI-compatible Vulkan device or software driver.
+
+```sh
+python fuju/tests/visual/wayland_preview.py --kind gpui --client "$GPUI_CLIENT" \
+  --seed "$SEED" --port 43829 --output "$CAPTURES/wayland/gpui"
+python fuju/tests/visual/wayland_preview.py --kind fuju --client "$FUJU_CLIENT" \
+  --seed "$SEED" --port 43829 --output "$CAPTURES/wayland/fuju"
+```
+
+The driver finds the virtual pointer protocol under the standard XDG data directories. Supply `--pointer-protocol /path/to/wlr-virtual-pointer-unstable-v1.xml` when the protocol is installed elsewhere. When the original needs a loader wrapper, pass the wrapper as `--client` and its original executable as `--source-binary`. Use the same port and theme on both clients and an unused output directory for each run. The gallery accepts the matched route under `--surface linux-wayland --route preview`.
+
+### Narrow browser
+
 For the narrow web comparison, install the Python Playwright package and Chromium. Each `--client` is a headless server built with its production web bundle enabled. The driver runs the server on loopback with discovery disabled, signs into a fresh profile and captures the shipped canvas with touch emulation. It uses desktop toolbars to select clipped controls before taking inspector screenshots at 390×844. The original browser build excludes the native preview panel.
 
 ```sh
@@ -76,5 +93,7 @@ python fuju/tests/visual/gallery.py /tmp/tcode-gallery
 ```
 
 For a focused narrow browser run, replace `--panels` with `--inspectors-only`. It opens the real command palette and the Changes, Plan and Pull requests tabs at 390 × 844. It preserves the complete viewport while using the menu bounds for dark-theme text recognition.
+
+Use `--dock-boundaries` with each headless client to open the Pull requests inspector and resize the connected browser to 640, 647, 648 and 649 pixels. The check measures the surface colors in the saved frames to verify where the inspector changes from covering the viewport to docking beside the conversation.
 
 Use `--terminal-only` to open and close the terminal through the header menu. The check requires the synthetic Bash prompt and both command acknowledgements from the serving machine. Use `--resize-only` to resize the signed-in page across header breakpoints with the Git menu open.

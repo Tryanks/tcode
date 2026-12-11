@@ -8,15 +8,20 @@ from PIL import Image, ImageOps
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 
 
 @contextmanager
-def preview_page():
+def preview_page(port=43819, required_host=None):
     # Serialize this short route so before/after captures show the same loopback URL.
+    requested = Event()
+
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/" and (required_host is None or
+                    self.headers.get("Host") == f"{required_host}:{self.server.server_port}"):
+                requested.set()
             body = b"""<!doctype html><meta charset="utf-8"><title>Field Notes</title>
             <style>:root{color-scheme:light dark}body{margin:40px;font:16px/1.6 sans-serif}
             h1{font-size:30px}p{max-width:25em}</style>
@@ -33,11 +38,13 @@ def preview_page():
     lock_file = Path(tempfile.gettempdir()) / "tcode-visual-preview.lock"
     with lock_file.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with ThreadingHTTPServer(("127.0.0.1", 43819), Page) as server:
+        with ThreadingHTTPServer(("127.0.0.1", port), Page) as server:
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
-                yield "http://127.0.0.1:43819"
+                yield f"http://127.0.0.1:{server.server_port}", requested
+                if required_host is not None and not requested.is_set():
+                    raise LookupError("The embedded browser did not request the fixture using its numeric loopback address.")
             finally:
                 server.shutdown()
                 worker.join()
@@ -143,12 +150,12 @@ def capture_tools(driver):
 
 
 
-def capture_preview(driver):
+def capture_preview(driver, port=43819, submit_address=None, startup_timeout=40, required_host=None, document_region=None):
     """Use a fresh chat window to verify an actual page inside the native browser."""
     def preview():
-        driver.find_text("Commit", x_min=500, y_max=60, timeout=40)
+        driver.find_text("Commit", x_min=500, y_max=60, timeout=startup_timeout)
         driver.click(driver.width - 76, 26)
-        with preview_page() as address:
+        with preview_page(port, required_host) as (address, requested):
             # The browser fills its own X11 child. OCR its native address bar separately
             # so the first blank page cannot hide the toolbar from full-window OCR.
             def address_text():
@@ -170,19 +177,22 @@ def capture_preview(driver):
                     raise LookupError("The preview address bar was not visible")
             # On first use WebKit may transfer focus while mapping its child window.
             # Retry a complete URL and verify its port in place before navigating.
-            address = address.replace("127.0.0.1", "localhost")
-            port = address.rsplit(":", 1)[1]
-            for _ in range(3):
-                driver.click(855, 20)
-                driver.key("ctrl+a")
-                driver.input("type", "--clearmodifiers", "--delay", "48", address)
-                time.sleep(.5)
-                if port in address_text().replace(" ", ""):
-                    break
+            if submit_address is not None:
+                submit_address(address, requested)
             else:
-                raise LookupError("The preview address bar did not receive its URL")
-            driver.key("Return")
-            driver.capture("preview", "Notebook preview", x_min=600)
+                address = address.replace("127.0.0.1", "localhost")
+                expected_port = address.rsplit(":", 1)[1]
+                for _ in range(3):
+                    driver.click(855, 20)
+                    driver.key("ctrl+a")
+                    driver.input("type", "--clearmodifiers", "--delay", "48", address)
+                    time.sleep(.5)
+                    if expected_port in address_text().replace(" ", ""):
+                        break
+                else:
+                    raise LookupError("The preview address bar did not receive its URL")
+                driver.key("Return")
+            driver.capture("preview", "Notebook preview", x_min=600, region=document_region)
     driver.attempt("preview", preview)
 
 
