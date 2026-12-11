@@ -724,24 +724,24 @@
       1200,
       800
     ],
-    "different_pixels": 254430,
+    "different_pixels": 196445,
     "total_pixels": 960000,
-    "different_percent": 26.5031,
-    "mean_absolute_channel_error": 7.3856,
+    "different_percent": 20.463,
+    "mean_absolute_channel_error": 4.4636,
     "reference_sha256": "cd0063db18b04afa7a6d604dc44dd3e0fb46d9d17295a4d52f0a2611d2ec8319",
-    "actual_sha256": "8588546f1be30db7aa2175fd717a3420ec57a43c65d0745071a8e77ef629cc2b"
+    "actual_sha256": "50b9d0500fee10c01d7c093d748ff21d4232d8698db1a09f944b894b9d388feb"
   },
   "linux-x11/light/settings-model-guide": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 190027,
+    "different_pixels": 147002,
     "total_pixels": 960000,
-    "different_percent": 19.7945,
-    "mean_absolute_channel_error": 5.3989,
+    "different_percent": 15.3127,
+    "mean_absolute_channel_error": 2.1915,
     "reference_sha256": "3eb560fe3e2a77dc55d818c21978afcc202e42a35489bf3e28d1bc3669bbdc63",
-    "actual_sha256": "e6bcc29dfa98ca0b08c704f240e5b1abcd7ac956167d25c61f46080909db1d24"
+    "actual_sha256": "c3d9125d401ad311caba3d598c63d02a16dce480b30dd5e9b91c98ddd84ef28f"
   },
   "linux-x11/light/settings-browse-plugins": {
     "size": [
@@ -863,6 +863,18 @@
     "reference_sha256": "724fb9b2d1d76f6318fa14fec3a9f30cb79ee684cf5ff66176a281d4e8c4f563",
     "actual_sha256": "eebf601d1e4fb1a3008e59598ef2572463716fe4c3548f8a51560b9b8ca04428"
   },
+  "linux-x11/light/composer-context-observed": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 190412,
+    "total_pixels": 960000,
+    "different_percent": 19.8346,
+    "mean_absolute_channel_error": 3.9195,
+    "reference_sha256": "e2321f1052020bfb11f8bb5bb5aa4a37585153028befdd4ac8282a9c01e43138",
+    "actual_sha256": "5ff9309277d9515b33b323f9d17c5f8c5d008600695a2f28e4e057a3cea68745"
+  },
   "linux-x11/light/composer-context-window": {
     "size": [
       1200,
@@ -983,29 +995,77 @@
     "reference_sha256": "5ccdb3968450ce02d22ec2540fa682417b59b68190bfa523e6c41a9a7a12e17c",
     "actual_sha256": "a6f073291fb548d5a8e92d78c16c5be72aea33ad949fcbed6006f3ee7a164ec5"
   },
+  "linux-x11/light/pr-link-empty": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 142602,
+    "total_pixels": 960000,
+    "different_percent": 14.8544,
+    "mean_absolute_channel_error": 3.0292,
+    "reference_sha256": "5ccdb3968450ce02d22ec2540fa682417b59b68190bfa523e6c41a9a7a12e17c",
+    "actual_sha256": "cbe7e45b9e17803361b24b800302bc709382b8f1040df13d8e07bda14d84061f"
+  },
+  "linux-x11/light/pr-link-invalid": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 119117,
+    "total_pixels": 960000,
+    "different_percent": 12.408,
+    "mean_absolute_channel_error": 2.9321,
+    "reference_sha256": "6f30a1a31f82bd32cb32a92a3aa49e5538bb8c691411cb2f19c4f08b208007f8",
+    "actual_sha256": "fb7f6f3a8c606da1c3ab78fa59c09d571790e6df546580c9f5ae254d982307aa"
+  },
   "linux-x11/light/project-add": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 134475,
+    "different_pixels": 115232,
     "total_pixels": 960000,
-    "different_percent": 14.0078,
-    "mean_absolute_channel_error": 1.4608,
+    "different_percent": 12.0033,
+    "mean_absolute_channel_error": 1.0228,
     "reference_sha256": "e08936053c4e4abcc615a5f0b506da324cea3c854aa43bd0cc8a6ce705dc2aa0",
-    "actual_sha256": "3f4e7a44f40e3b4357deac51a957d1e992accd263a38b47c95c458c7254c364a"
+    "actual_sha256": "f5a42a7a22d12f7eaa1cb01c7b69faa99b0e92aa2aaa399cec2bbe412f4644b2"
   },
   "linux-x11/light/project-add-create": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 220216,
+    "different_pixels": 157472,
     "total_pixels": 960000,
-    "different_percent": 22.9392,
-    "mean_absolute_channel_error": 3.249,
+    "different_percent": 16.4033,
+    "mean_absolute_channel_error": 1.4564,
     "reference_sha256": "9f026a2df5c551972348718996a9f149de990f13d7a41af0967560f3c1a7c37a",
-    "actual_sha256": "a9cc902dd229c1dbf440cd143ab4ee3dd34ae82a096286dc08e08a681ae8ab7a"
+    "actual_sha256": "0798edb49aff7eac80463496f324a92b0bb2d8d8e319eb955c900a04a274bb25"
+  },
+  "linux-x11/light/project-add-filter": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 156538,
+    "total_pixels": 960000,
+    "different_percent": 16.306,
+    "mean_absolute_channel_error": 1.3796,
+    "reference_sha256": "69b3c9a481a8ee92b2b3e40c3da9cf734adeb48a4fa76c457797e0e9a17120b1",
+    "actual_sha256": "86534f63f24061470887c5e959b4c160b0a4cd6876c7aa9d74a3c82736839124"
+  },
+  "linux-x11/light/project-add-folder": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 149262,
+    "total_pixels": 960000,
+    "different_percent": 15.5481,
+    "mean_absolute_channel_error": 1.207,
+    "reference_sha256": "0fcbdf642f41cb0a1563485a6d9db7723dc5cf46f69828847daa3c541eae71c7",
+    "actual_sha256": "c3d49719c5ea621481b9ca9cc816144e7c1dbd751ce9290090db27eca7b4cc82"
   },
   "linux-x11/light/project-archive-all": {
     "size": [
@@ -1024,12 +1084,36 @@
       1200,
       800
     ],
-    "different_pixels": 239009,
+    "different_pixels": 132975,
     "total_pixels": 960000,
-    "different_percent": 24.8968,
-    "mean_absolute_channel_error": 10.714,
+    "different_percent": 13.8516,
+    "mean_absolute_channel_error": 2.801,
     "reference_sha256": "6eca15f7db0f4fea20d5c2aec0d2f1444bd62c7e9f3af285712515ba6c4d8ae6",
-    "actual_sha256": "c42b731a0a3c7239b2cab70b178c08645fbef84adc149ff4bebf093e1ab97667"
+    "actual_sha256": "04d7d6034edee4911e5a3449e0ee00efffda52bf4a59831b3960207fbb02c0b9"
+  },
+  "linux-x11/light/project-change-path-invalid": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 161889,
+    "total_pixels": 960000,
+    "different_percent": 16.8634,
+    "mean_absolute_channel_error": 2.8106,
+    "reference_sha256": "9f21aace9fd5595f20d2066ee0926e46f87f7c5ed8e769c46dba6e612e76613f",
+    "actual_sha256": "696d0e3d5f9c81239d98b1b79a9698f4d1d24185eb80f2c774aab04a1c911a53"
+  },
+  "linux-x11/light/project-change-path-move": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 132865,
+    "total_pixels": 960000,
+    "different_percent": 13.8401,
+    "mean_absolute_channel_error": 2.8112,
+    "reference_sha256": "f62cf1dd80ae91fa83641111f62fb8fb089e03bcf55d2cee9e42da9dc5eaeed6",
+    "actual_sha256": "371197911a21c11a0dcc371193fcb722e4122217729c048475d325c90c0c9024"
   },
   "linux-x11/light/project-icon": {
     "size": [
@@ -1067,6 +1151,18 @@
     "reference_sha256": "190a47f09b508da6acb8374cb628c96bbc91b0a65c502d79f3058d7180fc488c",
     "actual_sha256": "2154a68f202fed782645d924bd23df5db8fd3a0117371d3d9863008291b1dab0"
   },
+  "linux-x11/light/settings-harness-acp-installed": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 222672,
+    "total_pixels": 960000,
+    "different_percent": 23.195,
+    "mean_absolute_channel_error": 2.8325,
+    "reference_sha256": "f165ee35d3345629042b31228ff52b299099a5fbea579a69ff9e817299572604",
+    "actual_sha256": "dbeb465c13679f83cf940050758677f8f61e788005c05bfda8d9680d88bd2cf0"
+  },
   "linux-x11/light/settings-harness-add-account": {
     "size": [
       1200,
@@ -1084,12 +1180,24 @@
       1200,
       800
     ],
-    "different_pixels": 282031,
+    "different_pixels": 234814,
     "total_pixels": 960000,
-    "different_percent": 29.3782,
-    "mean_absolute_channel_error": 6.0068,
+    "different_percent": 24.4598,
+    "mean_absolute_channel_error": 4.2414,
     "reference_sha256": "b5f55f5e2aba98d1f1c1510f189ec056c96bb119d393cf4a96bf8c7a9401115b",
-    "actual_sha256": "5b1c65e86a6802469f43bf5e600106c07b68eeeab54ff9811a51d61a0af1814b"
+    "actual_sha256": "23a3998d73dbb7b4c252a968cab38521c260256907b20578b7f907ff94100965"
+  },
+  "linux-x11/light/settings-model-guide-empty": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 275996,
+    "total_pixels": 960000,
+    "different_percent": 28.7496,
+    "mean_absolute_channel_error": 3.6276,
+    "reference_sha256": "008b6c29b17ce1245e820c645de1bb3af183f6ac013613a27a7116f3b7183616",
+    "actual_sha256": "b68557afdaed359e1e0e91699a0d88ea7a444c998549c52c78f45a1b0857564a"
   },
   "linux-x11/light/thread-delete": {
     "size": [
@@ -1900,24 +2008,24 @@
       1200,
       800
     ],
-    "different_pixels": 198834,
+    "different_pixels": 142537,
     "total_pixels": 960000,
-    "different_percent": 20.7119,
-    "mean_absolute_channel_error": 5.6143,
+    "different_percent": 14.8476,
+    "mean_absolute_channel_error": 3.4051,
     "reference_sha256": "5a1416534d215d2769f481b90b2f6e7cf7b488620729a867539ada869316fb5c",
-    "actual_sha256": "6b417d64b9a9fd8fc059ae52078335dc6c0ca634da6bb62cfe34cb07eb789ef7"
+    "actual_sha256": "404cc5ec87dd9a3854fa7289eef967a16df5a0f5974f07a8dabc9321fc75c68c"
   },
   "linux-x11/dark/settings-model-guide": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 131497,
+    "different_pixels": 102808,
     "total_pixels": 960000,
-    "different_percent": 13.6976,
-    "mean_absolute_channel_error": 3.3526,
+    "different_percent": 10.7092,
+    "mean_absolute_channel_error": 1.7015,
     "reference_sha256": "67c8e203b442892cebcd3c6149c5fd93662d6b798c2d7f2cf717e3eda8044e01",
-    "actual_sha256": "4b7a44d4aa8d8a7f4aeb82a55775195397e360037d498de4ef7c3de56ac56200"
+    "actual_sha256": "aacfe7815a50f6afa9203311c5998e084ded8f627fb0a53ff097434c1d47f0e3"
   },
   "linux-x11/dark/settings-browse-plugins": {
     "size": [
@@ -2188,12 +2296,48 @@
       1200,
       800
     ],
-    "different_pixels": 205161,
+    "different_pixels": 75371,
     "total_pixels": 960000,
-    "different_percent": 21.3709,
-    "mean_absolute_channel_error": 5.639,
+    "different_percent": 7.8511,
+    "mean_absolute_channel_error": 0.8342,
     "reference_sha256": "742e83199c78fd26b525f044217811290bf23385e52833f21846ed738395fba9",
-    "actual_sha256": "2d03672113e11c6c2f87a252f977b37475b02aefdea72e24e6bdec9a89db2459"
+    "actual_sha256": "a32fe211874c6c49f0cf68078940e8a7cf2f691500eb30485cb4d3a0e93931aa"
+  },
+  "linux-x11/dark/project-add-create": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 111709,
+    "total_pixels": 960000,
+    "different_percent": 11.6364,
+    "mean_absolute_channel_error": 1.0824,
+    "reference_sha256": "1c404bd589cf594a4d76cd8ba1d3bc168bae6f13fc20520d3c9bd60540ca8fbb",
+    "actual_sha256": "ecfa18f23a99fb5f372e3e7afe597ce21b80964fa59599d3b972a1be9d48fc0e"
+  },
+  "linux-x11/dark/project-add-filter": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 109497,
+    "total_pixels": 960000,
+    "different_percent": 11.4059,
+    "mean_absolute_channel_error": 1.0619,
+    "reference_sha256": "37372a4ef7c76a47fe4ad3b70ec71a95ca4e6ca72d97d07e7f05be4c2b70960c",
+    "actual_sha256": "a2f1d11cee533d02e79a7b7228b9477e0ab57529b2f16c413e55ab333e00b391"
+  },
+  "linux-x11/dark/project-add-folder": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 102346,
+    "total_pixels": 960000,
+    "different_percent": 10.661,
+    "mean_absolute_channel_error": 0.9239,
+    "reference_sha256": "a21b4eaaff55d4662c95a56c5b6e387e83661e3ac21259c7e296e6a4a819160f",
+    "actual_sha256": "7d9ea7dce28cc8fe5e2e4fc7e5d0d55e96d60a6f123e0286e0f214e566f81a38"
   },
   "linux-x11/dark/project-archive-all": {
     "size": [
@@ -2212,36 +2356,36 @@
       1200,
       800
     ],
-    "different_pixels": 106762,
+    "different_pixels": 97546,
     "total_pixels": 960000,
-    "different_percent": 11.121,
-    "mean_absolute_channel_error": 2.9284,
+    "different_percent": 10.161,
+    "mean_absolute_channel_error": 2.2642,
     "reference_sha256": "84ce0a37cf1aad244ea56aba22312184b9d1c84386f7b1859ebee3a502a7d39c",
-    "actual_sha256": "22c82699c5dcf23ab4b4d3c80e76210ce46367696f55a426e4403f4d52b79423"
+    "actual_sha256": "7621b7bbcf9a7cca6e91f099260060f42fc69820f7252cfe7932bb08d7421c07"
   },
   "linux-x11/dark/project-change-path-invalid": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 144709,
+    "different_pixels": 117710,
     "total_pixels": 960000,
-    "different_percent": 15.0739,
-    "mean_absolute_channel_error": 3.0333,
+    "different_percent": 12.2615,
+    "mean_absolute_channel_error": 2.1172,
     "reference_sha256": "cf67e6e2201157f7d6495271603f0bdd0509084e23a0967fa8292411503329f0",
-    "actual_sha256": "e00ad4400eeb03a598ee8aab49c1153298dd030be0e36c1dd134443a6af642e2"
+    "actual_sha256": "a380450d86de364e173180507124b301079c93667322bb92bce759acd95dd2cd"
   },
   "linux-x11/dark/project-change-path-move": {
     "size": [
       1200,
       800
     ],
-    "different_pixels": 106700,
+    "different_pixels": 97436,
     "total_pixels": 960000,
-    "different_percent": 11.1146,
-    "mean_absolute_channel_error": 2.9498,
+    "different_percent": 10.1496,
+    "mean_absolute_channel_error": 2.2711,
     "reference_sha256": "7798a580595c469dbe3157c5f6c5dd9b7a7760c22157ac73aa28a710761127b2",
-    "actual_sha256": "bf56617751886cb5159e812e1e508a0691721be707ecb1a367869ecd2381d290"
+    "actual_sha256": "663c66d7c93b8a4d22de2b50a86a2a50673574dc9dab70b6139ed92b55138cd4"
   },
   "linux-x11/dark/project-icon": {
     "size": [
@@ -2302,6 +2446,18 @@
     "mean_absolute_channel_error": 4.5819,
     "reference_sha256": "e6ee68323edf3785af9e9805f07825d06c3cd58537fb2bc4dc4b82c007be5970",
     "actual_sha256": "ed55f059a24b51db11102c5c8170029de81775d14c5ee6a238ff4f4ba9330490"
+  },
+  "linux-x11/dark/settings-model-guide-empty": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 226729,
+    "total_pixels": 960000,
+    "different_percent": 23.6176,
+    "mean_absolute_channel_error": 2.563,
+    "reference_sha256": "d9b867d51510b08f56d79a5f1e796b98786d220192865fcae9da0c0fe587976c",
+    "actual_sha256": "170dc1a8e56a006fb0047b6520a12619dd831082a86c1c4649c41910368daaa2"
   },
   "linux-x11/dark/thread-delete": {
     "size": [
@@ -3611,6 +3767,18 @@
     "reference_sha256": "8e09443f00cc368e3c0b5673ae095e74562764c0672d8cc75ed4d90ddc17033c",
     "actual_sha256": "01b9ec6b92ce2e558900d25cfffe4282221c5fa0b7d722d15807323b013cc47e"
   },
+  "mobile-web/dark/browser-login": {
+    "size": [
+      390,
+      844
+    ],
+    "different_pixels": 0,
+    "total_pixels": 329160,
+    "different_percent": 0.0,
+    "mean_absolute_channel_error": 0.0,
+    "reference_sha256": "53df98e95e6d1ee00984c1e5fd36ffba9b9bf0a1fc35ee6d53daad7355db63bc",
+    "actual_sha256": "53df98e95e6d1ee00984c1e5fd36ffba9b9bf0a1fc35ee6d53daad7355db63bc"
+  },
   "mobile-web/dark/settings-archived": {
     "size": [
       390,
@@ -3767,6 +3935,90 @@
     "reference_sha256": "f2be0f1a800b42b5b0bd8d7effe069d63c75df2545a16327b77e4f11db6ff145",
     "actual_sha256": "f2be0f1a800b42b5b0bd8d7effe069d63c75df2545a16327b77e4f11db6ff145"
   },
+  "desktop-web/light/settings-acp-custom": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 502258,
+    "total_pixels": 1012800,
+    "different_percent": 49.591,
+    "mean_absolute_channel_error": 3.4377,
+    "reference_sha256": "1f37a462ca408d31cc78aca2dec9cb64977be42b95425a9747f57dd21cdec85b",
+    "actual_sha256": "41b3f2bbef01441eab3d6ff6536a02aa632536ac2ad27374ce8ab6b12d2a3bff"
+  },
+  "desktop-web/light/settings-acp-marketplace": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 473413,
+    "total_pixels": 1012800,
+    "different_percent": 46.743,
+    "mean_absolute_channel_error": 2.4312,
+    "reference_sha256": "76292f9b97c465ffa21de4565d0eba84c283d9d477b13751d6ac2d80f0bfb47b",
+    "actual_sha256": "ea628020048563aff1f1e4d488b5de0d3292db4ac05b88f6c6fb29ff3c4fbc85"
+  },
+  "desktop-web/light/settings-add-git-platform": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 615162,
+    "total_pixels": 1012800,
+    "different_percent": 60.7387,
+    "mean_absolute_channel_error": 3.849,
+    "reference_sha256": "e635e1b5898bb32b6819ff7bbe08286c95afb823ce8f8121c548f4ed4a381473",
+    "actual_sha256": "3229c71f9a9e1276da34efe486a1ee1effe1b82996a39ca76b62b04f72ba8fe0"
+  },
+  "desktop-web/light/settings-archived": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 810708,
+    "total_pixels": 1012800,
+    "different_percent": 80.0462,
+    "mean_absolute_channel_error": 2.4817,
+    "reference_sha256": "8661fbaf8501b8398d1594a304a111cc7833275970925397f4cb3730a7b2c9af",
+    "actual_sha256": "2d43191ba2e5ccb0061e213fdf0531d06e28cb132748418381d5bb6f91efbed0"
+  },
+  "desktop-web/light/settings-collaboration": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 704185,
+    "total_pixels": 1012800,
+    "different_percent": 69.5285,
+    "mean_absolute_channel_error": 4.7857,
+    "reference_sha256": "1d901d02213ec90bc7c052bd35e8b6968f5290c1f7e45a4c94d6421ab9dbd4b0",
+    "actual_sha256": "8d3f4eb6e1ecf19d32d31364f2f7fc533fb9e56ad4a80618e4f661dba932da3f"
+  },
+  "desktop-web/light/settings-computer-use": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 598594,
+    "total_pixels": 1012800,
+    "different_percent": 59.1029,
+    "mean_absolute_channel_error": 3.2776,
+    "reference_sha256": "5041b7f4fae8a30ac2396c68c81330bba3dc5935c200f1e69c693171af19ae8f",
+    "actual_sha256": "58d4502c94513a951256856ac5bbd79e15e1aa49702ba723cd6b42492659b26d"
+  },
+  "desktop-web/light/settings-control": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 296597,
+    "total_pixels": 1012800,
+    "different_percent": 29.2849,
+    "mean_absolute_channel_error": 2.9048,
+    "reference_sha256": "88cce38a522ea865e3702bc843f2b81225377ed8798dd96dd8c4353fef6db08d",
+    "actual_sha256": "0f869301052c48a6bac965e1a1cf7e8c2b88b2ab6d9d00190e2451b401c0604d"
+  },
   "desktop-web/light/settings-edit-collaboration": {
     "size": [
       1200,
@@ -3779,6 +4031,66 @@
     "reference_sha256": "ca0b11e41bd24b4920d72e24dac63f5affd4a9d812f005f7e2600625f0d3d450",
     "actual_sha256": "02917a392fbaf35b938c9c72ceaa724de95115d20d9ef3c34f6caf0ac1bde276"
   },
+  "desktop-web/light/settings-general": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 649541,
+    "total_pixels": 1012800,
+    "different_percent": 64.1332,
+    "mean_absolute_channel_error": 2.6902,
+    "reference_sha256": "3f7e41b63c6b0702920aaa0fb2c1f3631b74760623e04b17db4af1ff8b2c6e8c",
+    "actual_sha256": "7eda100f6d69861bdb9aabb70ca33b70f2cd04cf1cc04a71cd47b8e0542c92f7"
+  },
+  "desktop-web/light/settings-git-host": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 609723,
+    "total_pixels": 1012800,
+    "different_percent": 60.2017,
+    "mean_absolute_channel_error": 3.4644,
+    "reference_sha256": "b6cd490cd2c0eda8848b14f7ddc8fb6cc306fd4a3eefea2a777b05da418b7d93",
+    "actual_sha256": "584267243a04c0cb4830268a076ebef9a1f8a56527c73debe413101d388961e0"
+  },
+  "desktop-web/light/settings-git-platforms": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 608332,
+    "total_pixels": 1012800,
+    "different_percent": 60.0644,
+    "mean_absolute_channel_error": 3.6482,
+    "reference_sha256": "b89a49e4625b89c9bf1de2f409f095fa80f867542cac9cff6fcbdc8d9d95b956",
+    "actual_sha256": "5b6afb2d5bca67b113014a658d84703b693af36170bf7e91184dc1b5f3f2ba80"
+  },
+  "desktop-web/light/settings-harness-install": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 614796,
+    "total_pixels": 1012800,
+    "different_percent": 60.7026,
+    "mean_absolute_channel_error": 4.3257,
+    "reference_sha256": "98f12578e7b782a06fe5b7055a2b1d0da643c49c992fa8486387ee52ae8e840f",
+    "actual_sha256": "c7c6a0f26119284bf83a1a580796ed0df333c2415dc6b8c4d1145ab245425c70"
+  },
+  "desktop-web/light/settings-harnesses": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 568393,
+    "total_pixels": 1012800,
+    "different_percent": 56.121,
+    "mean_absolute_channel_error": 3.5591,
+    "reference_sha256": "9fb7e374cbff4694f7f207dccba999b21e9cbe714c407b5c27d533645911ff54",
+    "actual_sha256": "05221ff4cddffec7992ab07bd54e333736c8211f074448145f17276693461434"
+  },
   "desktop-web/light/settings-model-guide": {
     "size": [
       1200,
@@ -3790,6 +4102,66 @@
     "mean_absolute_channel_error": 5.2906,
     "reference_sha256": "0dc5b30e0507c42acfc298b16702e13c3d7e43e469eddd3c1870f79be9eac564",
     "actual_sha256": "fe384fa263489eb8b1445a1e764de731b2ccb9cc354cbcd8de8c0db2ac69c279"
+  },
+  "desktop-web/light/settings-new-collaboration": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 489117,
+    "total_pixels": 1012800,
+    "different_percent": 48.2935,
+    "mean_absolute_channel_error": 5.7259,
+    "reference_sha256": "a366552cc0a99f1ffc22bdba92ebc639d64b5b00bec7375b3e9233c5d7f11490",
+    "actual_sha256": "60a45666feebb210b8fe60ac83327a75ebb7e32d688c0a25cdee6c8fb52f804e"
+  },
+  "desktop-web/light/settings-plugins": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 656015,
+    "total_pixels": 1012800,
+    "different_percent": 64.7724,
+    "mean_absolute_channel_error": 4.5401,
+    "reference_sha256": "84139b1099a66d18e8638bc974bca7c0092697781bfa8b8a171f7f407ca2b1a5",
+    "actual_sha256": "fb7e05a9fee93395d46bcdfd90d7c74333337f08b2194210e40f8b9704e5ae34"
+  },
+  "desktop-web/light/settings-remote": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 617804,
+    "total_pixels": 1012800,
+    "different_percent": 60.9996,
+    "mean_absolute_channel_error": 5.7598,
+    "reference_sha256": "80eb94b3a6b7fdc5fbc3ee098ed7a49896b7f6f6200a84ada05f822e32235afd",
+    "actual_sha256": "b57b1f89d41b344b4d3aafc0485896884fc7f2803fa3759ae149363e861db211"
+  },
+  "desktop-web/light/settings-threads": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 339773,
+    "total_pixels": 1012800,
+    "different_percent": 33.5479,
+    "mean_absolute_channel_error": 4.6895,
+    "reference_sha256": "6e15acf811d0cd7bb98117562f8386e35af8379e99d850e3baf9641a8abac594",
+    "actual_sha256": "cbfc7c08307c0f3570a3981305a317ad29e402ca0ed96e41cfcf9927fdebc493"
+  },
+  "desktop-web/light/settings-usage": {
+    "size": [
+      1200,
+      844
+    ],
+    "different_pixels": 594540,
+    "total_pixels": 1012800,
+    "different_percent": 58.7026,
+    "mean_absolute_channel_error": 3.2067,
+    "reference_sha256": "1b676d6af6ed373ec68a313524d1ef23b508d9f236eaac936f02d373e61b1f03",
+    "actual_sha256": "b1647295172d8613eecfed07e0951ff7366aa24a569e01a30730462f01135543"
   },
   "desktop-web/dark/browser-sign-in": {
     "size": [
