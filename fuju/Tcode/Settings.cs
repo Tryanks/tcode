@@ -145,9 +145,9 @@ public sealed partial class Workspace
             save(field.Text);
     }
 
-    private async Task ConfirmSetting(string title, string message, string actionKey, Action action)
+    private async Task ConfirmSetting(string title, string message, string actionKey, Action action, bool danger = false)
     {
-        if (await Form(title, Text(message).Color(Design.Muted).Wrap(), actionKey))
+        if (await SettingsAlert(title, message, actionKey, danger))
             action();
     }
 
@@ -293,12 +293,12 @@ public sealed partial class Workspace
         }),
         SettingGroup("settings.performance_section", SettingSwitch("settings.inactive_frame_throttle.title", "inactive_frame_throttle_disabled", "inactive_frame_throttle_disabled", inverse: true)),
         SettingGroup("settings.reset_section", SettingRow("settings.reset_all",
-        Button(L("settings.restore"), async ct => await ConfirmSetting(L("settings.restore_title"),
+        AlertButton(L("settings.restore"), () => _ = ConfirmSetting(L("settings.restore_title"),
             L("settings.restore_description"), "settings.restore", () =>
             {
                 foreach (var key in new[] { "appearance", "language", "device_name", "remote_attachment_limit_mib", "system_notifications" })
                     DevicePreferences.Save(null, key);
                 Command("reset_settings");
-            }))))
+            }, danger: true), danger: true, outline: true)))
     ).AlignItems(Align.Stretch).Gap(20);
 }

@@ -143,13 +143,13 @@ public sealed partial class Workspace
             if ((bool?)status?["token_set"] == true)
                 rows.Add(SubtleButton(L("source_control.remove") + " " + L("source_control.token_field"), async () =>
                     await ConfirmSetting(L("source_control.remove"), host, "source_control.remove", () =>
-                        Command("set_host_token", new() { ["host"] = host, ["token"] = null }))));
+                        Command("set_host_token", new() { ["host"] = host, ["token"] = null }), danger: true)));
             if (configured != null) rows.Add(SubtleButton(L("source_control.remove_host"), async () =>
                 await ConfirmSetting(L("source_control.remove_title").Replace("%{host}", host), host, "source_control.remove", () =>
                 {
                     PatchSetting("remove_source_control_host", new JsonObject { ["host"] = host });
                     done(true);
-                })));
+                }, danger: true)));
             var verify = AccentButton(L("source_control.verify_save"), async () =>
             {
                 if (token.Text.Length > 0) await SaveSourceToken(host, token.Text, null);
@@ -274,10 +274,10 @@ public sealed partial class Workspace
                     .Select(s => (string?)s["type"] == "env" ? (string?)s["name"] : GitSourceLabel(s)));
                 footer.Add(Link("disconnect", () => _ = ConfirmSetting(Label("disconnect_title"),
                     fallback.Length == 0 ? Label("disconnect_desc") : Label("disconnect_desc_fallback").Replace("%{order}", fallback),
-                    "source_control.disconnect_confirm", () => Command("set_host_token", new() { ["host"] = host, ["token"] = null }))));
+                    "source_control.disconnect_confirm", () => Command("set_host_token", new() { ["host"] = host, ["token"] = null }), danger: true)));
             }
             if (Added()) footer.Add(Link("remove_host", () => _ = ConfirmSetting(Label("remove_title"), Label("remove_desc"),
-                "source_control.remove", () => { PatchSetting("remove_source_control_host", new JsonObject { ["host"] = host }); done(true); })));
+                "source_control.remove", () => { PatchSetting("remove_source_control_host", new JsonObject { ["host"] = host }); done(true); }, danger: true)));
             footer.Add(Spacer().Grow());
             if (asks)
             {
