@@ -2,18 +2,24 @@
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
 HARNESSES = {'codex': 'Codex', 'pi': 'Pi', 'opencode': 'OpenCode', 'grok': 'Grok', 'antigravity': 'Antigravity'}
+# PluginManagement.source_install opens the package form instead of the catalog.
+SOURCE_INSTALL = {'pi', 'opencode', 'antigravity'}
 PLUGIN_ROUTES = {}
 for key, title in HARNESSES.items():
     PLUGIN_ROUTES['settings-plugins-' + key] = ('plugins', (title,), (
         'No ' + title + ' account has plugins installed yet', title + ': could not list plugins',
         title + ' keeps its plugins', title + ' shares one'))
-    PLUGIN_ROUTES['settings-browse-plugins-' + key] = ('plugins', (title, 'Browse plugins'), ('Browse ' + title + ' plugins',))
+    if key in SOURCE_INSTALL:
+        PLUGIN_ROUTES['settings-add-plugin-package-' + key] = ('plugins', (title, 'Add package'), ('Add a package', 'npm:name'))
+    else:
+        PLUGIN_ROUTES['settings-browse-plugins-' + key] = ('plugins', (title, 'Browse plugins'), ('Browse ' + title + ' plugins',))
 
 
 def capture_plugin_tabs(driver, targets):
     tab_bar = (255, 62, driver.width, 126)
     for key, title in HARNESSES.items():
-        installed, catalog = 'settings-plugins-' + key, 'settings-browse-plugins-' + key
+        installed = 'settings-plugins-' + key
+        catalog = ('settings-add-plugin-package-' if key in SOURCE_INSTALL else 'settings-browse-plugins-') + key
         if not {installed, catalog} & targets:
             continue
         try:
@@ -39,23 +45,26 @@ def capture_plugin_tabs(driver, targets):
                     finally:
                         cdp.detach()
                     driver.page.wait_for_timeout(350)
-            if installed in targets:
-                driver.capture(installed, PLUGIN_ROUTES[installed][2])
+            if not driver.capture(installed, PLUGIN_ROUTES[installed][2]):
+                raise LookupError('The selected harness page did not show ' + title + ' plugin settings.')
             if catalog not in targets:
                 continue
             for direction in (0, 420, 440, -1600):
                 if direction:
                     driver.wheel(driver.width-38, 540, direction)
                 try:
-                    driver.press('Browse plugins', driver.body, .8)
+                    driver.press(PLUGIN_ROUTES[catalog][1][1], driver.body, .8)
                     break
                 except LookupError:
                     pass
             else:
-                raise LookupError('Browse plugins is missing from the selected ' + title + ' page.')
-            driver.capture(catalog, PLUGIN_ROUTES[catalog][2])
-            driver.wheel(driver.width - 38, 540,-12000)
-            driver.press(title, (255,42,driver.width,150), 3)
+                raise LookupError(PLUGIN_ROUTES[catalog][1][1] + ' is missing from the selected ' + title + ' page.')
+            driver.capture(catalog, PLUGIN_ROUTES[catalog][2], modal=key in SOURCE_INSTALL)
+            if key in SOURCE_INSTALL:
+                driver.page.keyboard.press('Escape')
+            else:
+                driver.wheel(driver.width - 38, 540,-12000)
+                driver.press(title, (255,42,driver.width,150), 3)
         except (LookupError, RuntimeError, BrowserTimeout) as error:
             for name in (installed, catalog):
                 if name in targets and name not in driver.status:
