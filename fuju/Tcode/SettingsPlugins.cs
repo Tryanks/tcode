@@ -93,17 +93,11 @@ public sealed partial class Workspace
         Text(name).FontSize(16).LineHeight(22).Color(Design.Ink),
         Text(detail).FontSize(14).LineHeight(20).Color(Design.Muted).Wrap()).AlignItems(Align.Stretch).Gap(2);
 
-    private Node InstalledPluginSettings() => Column(
+    private Node InstalledPluginSettings() => Design.Compact ? CompactInstalledPluginSettings() : DetailedPluginAccounts();
+
+    private Node DetailedPluginAccounts() => Column(
         DataSettings(() =>
         {
-            if (Design.Compact)
-                return [Row(Design.Icon("chevron-left", 16), Text(L("settings.plugins")).FontSize(16))
-                    .Height(44).AlignItems(Align.Center).AlignSelf(Align.Start).Gap(4).Padding(8, 0)
-                    .Focusable().AccessibleName(L("settings.plugins")).Clickable(() =>
-                    {
-                        SettingsNested = null;
-                        settingsScroll?.ScrollTo(0, 0, animate: false);
-                    })];
             var items = PluginHarnesses().ToArray();
             if (items.Length == 0) return [SettingFootnote(L("providers.plugins.no_providers"))];
             return [Wrap(items.Select(h =>
@@ -204,7 +198,7 @@ public sealed partial class Workspace
             if (rows.Count == 0) rows.Add(Text(L("providers.plugins.no_providers")));
             return rows;
         }),
-        DataSettings(() => Entries(Providers?["harnesses"]).Where(h => !Design.Compact && h["plugins"]?["unmanaged"] != null)
+        DataSettings(() => Entries(Providers?["harnesses"]).Where(h => h["plugins"]?["unmanaged"] != null)
             .Select(h => SettingGroup("providers.plugins.other_harnesses",
                 SettingFootnote(L("providers.plugins.unmanaged.editor_only").Replace("%{name}", ProviderTitle((string)h["provider"]!))).Padding(12))))
         ).AlignItems(Align.Stretch).Gap(12);
