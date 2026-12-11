@@ -20,8 +20,8 @@ public sealed partial class Workspace
             !string.Equals((string?)snapshot["diagnostic"], "unauthenticated", StringComparison.OrdinalIgnoreCase) &&
             HarnessDiagnostic(harness, snapshot) is { Length: > 0 } detail)
         {
-            var tone = window.Theme.Get(Design.Warning);
-            panel.Add(Row(HarnessSecondary(detail).Grow()).AlignItems(Align.Center).Padding(12, 10)
+            var tone = window.Theme.Get(Design.WarningFill);
+            panel.Add(Row(HarnessSecondary(detail).Grow()).AlignItems(Align.Center).Padding(13, 11)
                 .Background(tone.WithAlpha(.12f)).Border(1, tone.WithAlpha(.22f)).CornerRadius(10));
         }
         if (endpoint) panel.Add(HarnessEndpoint(id, profile, harness["endpoint"]!));

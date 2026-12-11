@@ -117,9 +117,9 @@ public sealed partial class Workspace
     {
         var labels = Column(SettingsBodyText(title)).AlignItems(Align.Stretch).Gap(2);
         if (!string.IsNullOrEmpty(description)) labels.Add(SettingsDetailText(description));
-        if (Design.Compact) return Column(labels, control).AlignItems(Align.Stretch).Gap(8).Padding(12, 10);
+        if (Design.Compact) return Column(labels, control).MinHeight(44).AlignItems(Align.Stretch).Gap(8).Padding(12, 10);
         if (field) control.Width(240);
-        return Row(labels.Grow(), control).Padding(12, 10).Gap(12).AlignItems(Align.Center);
+        return Row(labels.Grow(), control).MinHeight(44).Padding(12, 10).Gap(12).AlignItems(Align.Center);
     }
 
     private Node HarnessGroup(string title, IEnumerable<Node> rows)

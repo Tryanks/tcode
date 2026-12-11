@@ -58,7 +58,7 @@ public sealed partial class Workspace
         {
             bool folded = !more.Value && modelIds.Length > 6;
             var rows = (folded ? modelIds.Take(5) : modelIds).Select(Model).ToList();
-            if (folded) rows.Add(HarnessButton(L("providers.harness.more_models").Replace("%{count}", (modelIds.Length - 5).ToString()), () => more.Value = true, "chevron-down"));
+            if (folded) rows.Add(HarnessButton(L("providers.harness.more_models").Replace("%{count}", (modelIds.Length - 5).ToString()), () => more.Value = true, "chevron-down").Height(24));
             rows.Add(Row(add.Grow(), HarnessButton(L("providers.models.add"), Add, "plus", outlined: true)).Padding(12, 10).Gap(8).AlignItems(Align.Center));
             return HarnessGroup(L("providers.models.title"), rows);
         }), Dynamic(() => error.Value.Length == 0 ? Spacer().Height(0) : SettingsDetailText(error.Value).Color(Design.Negative))).AlignItems(Align.Stretch);
