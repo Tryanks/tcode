@@ -28,7 +28,7 @@ def write_settings_fixture(profile: Path, scene: str, provider_cli: Path | None)
     path.write_text(json.dumps(settings))
 
 
-def write_browser_devices(profile, grouped):
+def write_browser_devices(profile, grouped, with_space=False):
     """One disconnected disposable device, plus optionally the fixture host's own group."""
     import secrets
     import subprocess
@@ -48,6 +48,14 @@ def write_browser_devices(profile, grouped):
         host['group'] = {'id':secrets.token_hex(32), 'name':'Notebook team',
                          'machines':[{'id':identity, 'name':'Field Notes', 'entry':entry}],
                          'devices':[{'id':spare['id'], 'name':spare['name'], 'platform':spare['platform'], 'entry':entry}]}
+    if with_space:
+        import base64
+        import uuid
+        # A paused, unused synthetic invitation gives both implementations the same
+        # visible state without exposing even a disposable space access link.
+        host['spaces'] = [{'id':str(uuid.uuid4()), 'name':'Notebook space', 'created_unix':1704067200,
+            'project_ids':[], 'secret':base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip('='),
+            'link_enabled':False, 'link_failures':0}]
     target = profile / 'traverse.json'
     with target.open('x') as stream:
         json.dump(host, stream)

@@ -238,6 +238,11 @@ def capture_settings(page, output, results, width, targets, fixture_scene, profi
 DETAILS = {
     'settings-device-revoke': ('remote', ('Spare tablet',), ('The device is disconnected', 'Remove «Spare tablet»')),
     'settings-group-device-revoke': ('remote', ('Spare tablet',), ('Remove everywhere', 'from every machine')),
+    'settings-hosted-space': ('spaces', ('Notebook space',), ('The link is paused.', 'Delete space')),
+    'settings-rename-space': ('spaces', ('Notebook space', 'Rename'), ('Rename space',)),
+    'settings-delete-space': ('spaces', ('Notebook space', 'Delete space'), ('The link stops working',)),
+    'settings-group-leave': ('group', ('Leave group',), ('The other machines stop admitting devices',)),
+    'settings-group-label': ('group', ('Rename',), ('Everyone in the group sees this label.',)),
     'settings-create-space': ('spaces', ('New space',), ('Space name', 'Members run commands')),
     'settings-create-group': ('group', ('Create group',), ('Create a machine group', 'Group name')),
     'settings-join-group': ('group', ('Join group',), ('Join a machine group', 'IP address')),
@@ -256,7 +261,8 @@ DETAILS = {
     'settings-host-managed': ('git-platforms', ('forgejo.example.invalid',), ('Use this Git platform',)),
 }
 DETAILS.update(PLUGIN_ROUTES)
-CONDITIONAL = set(PLUGIN_ROUTES) | {'settings-device-revoke', 'settings-group-device-revoke', 'settings-edit-collaboration','settings-model-guide','settings-harness-account','settings-host-managed'}
+CONDITIONAL = set(PLUGIN_ROUTES) | {'settings-device-revoke', 'settings-group-device-revoke', 'settings-edit-collaboration','settings-model-guide','settings-harness-account','settings-host-managed',
+    'settings-hosted-space','settings-rename-space','settings-delete-space','settings-group-leave','settings-group-label'}
 
 
 def capture_children(driver, targets, fixture_scene, profile):
@@ -267,6 +273,10 @@ def capture_children(driver, targets, fixture_scene, profile):
             driver.select(section)
             for i, action in enumerate(actions):
                 area = driver.body if i == 0 or action == 'Field Notes' else (0, 16, driver.width, 840)
+                if action == 'Notebook space' and fixture_scene != 'settings-hosted-space':
+                    raise RuntimeError('The separate disposable space fixture is required.')
+                if name in ('settings-group-leave','settings-group-label') and fixture_scene != 'settings-web-group':
+                    raise RuntimeError('The disposable Notebook team group is required.')
                 if action == 'Spare tablet':
                     expected = 'settings-web-group' if name == 'settings-group-device-revoke' else 'settings-web-device'
                     if fixture_scene != expected:
@@ -283,8 +293,8 @@ def capture_children(driver, targets, fixture_scene, profile):
                     'Field Notes': ('Field Notes','Quick Chat','Visual fixture'),
                     'Notebook reviewer': ('Written', 'Notebook reviewer'),
                 }.get(action, (action,))
-                movements = (16000, 900, -700, -16000) if action in ('Add project', 'Restore defaults') else (0, 520, 520, 520, -1900)
-                if driver.width == 390 and action in ('Add project', 'Restore defaults'):
+                movements = (16000, 900, -700, -16000) if action in ('Add project', 'Restore defaults', 'Leave group') else (0, 520, 520, 520, -1900)
+                if driver.width == 390 and action in ('Add project', 'Restore defaults', 'Leave group'):
                     movements = (4000,) * 28
                 previous = None
                 for move in movements:
@@ -297,7 +307,7 @@ def capture_children(driver, targets, fixture_scene, profile):
                         break
                     if visible_narrow_action(driver, section, action):
                         break
-                    if driver.width == 390 and action in ('Add project', 'Restore defaults'):
+                    if driver.width == 390 and action in ('Add project', 'Restore defaults', 'Leave group'):
                         current = driver.page.screenshot(clip={'x':279, 'y':54, 'width':87, 'height':784})
                         if current == previous:
                             raise LookupError(f'{action} remained outside the visible settings column at its lower edge.')
@@ -316,6 +326,8 @@ def capture_children(driver, targets, fixture_scene, profile):
         finally:
             driver.write_results()
             driver.page.keyboard.press('Escape')
+            if name in ('settings-rename-space','settings-delete-space'):
+                driver.page.keyboard.press('Escape')
             driver.page.wait_for_timeout(240)
 
 
