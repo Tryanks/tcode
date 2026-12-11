@@ -33,44 +33,52 @@ class TerminalCommands:
     def wait(self, page, command, timeout=12):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            failed = page.locator('[data-fuju-failed]')
+            if failed.count():
+                raise RuntimeError(failed.inner_text())
             if command in self.accepted:
                 return True
             page.wait_for_timeout(100)
         return False
 
 
-def capture_terminal(page, output, results, commands):
-    observe(page, output, 'web-narrow-workspace', ['Add sample'], timeout=90)
+def capture_terminal(page, output, results, commands, input_method='mouse'):
+    workspace = observe(page, output, 'web-narrow-workspace', ['Add sample'], timeout=90)
+    if not workspace['captured']:
+        raise RuntimeError('The terminal fixture did not hydrate its thread list.')
     page.wait_for_timeout(1500)
     page.touchscreen.tap(90, 199)
     page.wait_for_timeout(850)
     page.touchscreen.tap(275, 26)
     page.wait_for_timeout(450)
-    def select_menu_action():
-        page.touchscreen.tap(369, 26)
-        if not click_label(page, 'Toggle terminal'):
-            return False
-        # A touch can highlight the entry while the freshly mounted menu is
-        # taking focus. Activate the visible row if it is still open.
-        if click_label(page, 'Toggle terminal', timeout=.8, locate_only=True):
-            page.mouse.click(150, 59)
-        return True
+    header = observe(page, output, 'selected-thread', ['Add sample'], timeout=5, region=(48,0,305,53))
+    if not header['captured']:
+        raise RuntimeError('The terminal fixture did not open the selected thread.')
 
-    if not select_menu_action():
-        results['web-narrow-terminal'] = {'captured':False, 'witness':'terminal menu item unavailable'}
-        return
-    if not commands.wait(page, 'toggle_terminal_panel', timeout=1) and click_label(page, 'Toggle terminal', timeout=1, locate_only=True):
-        # Some touch renderers use the first tap to focus a just-opened menu.
-        # Activate the still-visible first row using a primary pointer event.
-        page.mouse.click(150, 59)
-    accepted = commands.wait(page, 'toggle_terminal_panel')
+    def select_menu_action(expected):
+        for open_menu in (page.touchscreen.tap, page.mouse.click, page.touchscreen.tap):
+            open_menu(369, 26)
+            page.wait_for_timeout(300)
+            # The native overflow surface contains several rows. A tooltip (also
+            # implemented as a popup) must never be treated as a menu action.
+            menu = next((box for popup in page.locator('[data-fuju-popup-id]').all()
+                         if (box := popup.bounding_box()) and box['height'] > 120), None)
+            if menu and click_label(page, 'Toggle terminal', timeout=2, mouse=input_method == 'mouse'):
+                if commands.wait(page, expected, timeout=4):
+                    return True
+            page.keyboard.press('Escape')
+            page.mouse.move(90, 400)
+            page.wait_for_timeout(300)
+        return False
+
+    accepted = select_menu_action('toggle_terminal_panel')
     name = 'web-narrow-terminal'
     frame = observe(page, output, name, ['tcode-visual-terminal'], timeout=20, region=(0,595,390,844))
     if not accepted or not frame['captured']:
         results[name] = {'captured':False, 'witness':'terminal command acknowledgement and real PTY prompt'}
-        return
+        raise RuntimeError('Opening the terminal did not produce an acknowledgement and visible PTY prompt.')
     results[name] = {'captured':True, 'witness':'tcode-visual-terminal prompt and acknowledged Toggle terminal command'}
     # Reopen the header menu and close the PTY through it. This different command
     # must pass the same gate even though both menus unmount before IndexedDB replies.
-    if not select_menu_action() or not commands.wait(page, 'close_terminal_panel'):
+    if not select_menu_action('close_terminal_panel'):
         raise RuntimeError('Closing the terminal from the second menu was not acknowledged.')

@@ -279,10 +279,10 @@ public sealed partial class Workspace
         }
         var menus = new List<MenuEntry>
         {
-            MenuFlyoutItem(L("preview.back"), () => owner.GoBack(slot, -1), isEnabled: () => slot.Cursor > 0),
-            MenuFlyoutItem(L("preview.forward"), () => owner.GoBack(slot, 1), isEnabled: () => slot.Cursor + 1 < slot.History.Count)
+            MenuFlyoutItem(L("preview.back"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, -1)), isEnabled: () => slot.Cursor > 0),
+            MenuFlyoutItem(L("preview.forward"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, 1)), isEnabled: () => slot.Cursor + 1 < slot.History.Count)
         };
-        void Add(string key, Action action) => menus.Add(MenuFlyoutItem(L(key), () => { Activate(); action(); }));
+        void Add(string key, Action action) => menus.Add(MenuFlyoutItem(L(key), WindowMenuAnchor.Action(window, () => { Activate(); action(); })));
         if (owner.PaneList.Count() < 6)
         {
             Add("panes.split_right", () => owner.SplitActivePane(false));

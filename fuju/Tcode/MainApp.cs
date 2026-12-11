@@ -18,7 +18,7 @@ public sealed class MainApp : App
 #if TCODE_MACOS
             DesignMacWindow.PositionTrafficLights();
 #endif
-            return machines;
+            return OperatingSystem.IsBrowser() ? new WindowMenuAnchor(machines) : (Node)machines;
         })
         {
             MinSize = minimum,

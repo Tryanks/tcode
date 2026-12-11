@@ -179,6 +179,7 @@ def main():
     cli.add_argument('--dock-boundaries', action='store_true', help='measure covered and docked Web panels around the 648 px breakpoint')
     cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow toolbar and palette')
     cli.add_argument('--terminal-only', action='store_true', help='verify a real shell and commands from dismissed Fuju menus')
+    cli.add_argument('--terminal-input', choices=('mouse', 'touch'), default='mouse')
     cli.add_argument('--resize-only', action='store_true', help='resize the connected Web app with its native header menu open')
     cli.add_argument('--chromium', default=shutil.which('chromium'))
     cli.add_argument('--source-binary', type=Path, help='Underlying executable when --client is a loader wrapper')
@@ -245,7 +246,7 @@ def main():
                     from web_inspectors import verify_responsive_menu
                     verify_responsive_menu(page, output)
                 elif args.terminal_only:
-                    capture_terminal(page, output, status, commands)
+                    capture_terminal(page, output, status, commands, args.terminal_input)
                 elif args.inspectors_only or args.dock_boundaries:
                     from web_inspectors import capture_palette_and_tools
                     capture_palette_and_tools(page, output, status)

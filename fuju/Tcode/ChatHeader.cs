@@ -25,55 +25,9 @@ public sealed partial class Workspace
             return extent;
         }
 
-        private HeaderMenuLayout? webMenu;
-        private MenuEntry[] webEntries = [];
-
-        // Fuju draws browser popups in a separate frame host. A breakpoint replaces the
-        // visible header buttons, so keep the open menu's real anchor in the header layout.
-        private sealed class HeaderMenuLayout : Layout
-        {
-            private readonly Node anchor;
-            private Point point;
-
-            internal HeaderMenuLayout(Node content, Node anchor)
-            {
-                this.anchor = anchor;
-                AddChild(content);
-                AddChild(anchor);
-            }
-
-            internal void Open(Node button)
-            {
-                var from = button.BoundsInWindow;
-                var here = BoundsInWindow;
-                point = new Point(from.X - here.X, from.Bottom - here.Y);
-                anchor.SetPosition(point);
-                MenuBehaviour.Of(anchor)!.Open();
-            }
-
-            protected override Size Arrange(LayoutChildren children, Constraints constraints)
-            {
-                var size = children[0].Measure(constraints);
-                children[0].Place(0, 0);
-                children[1].Measure(Constraints.Tight(new Size(1, 1)));
-                children[1].Place(point.X, point.Y);
-                return size;
-            }
-        }
-
-        private Node HeaderMenu(Node button, MenuEntry[] entries)
-        {
-            if (!OperatingSystem.IsBrowser()) return button.MenuFlyout(entries);
-            return button.Semantics(s => s.HasPopup(PopupKind.Menu)).Clickable(() =>
-            {
-                webEntries = entries;
-                webMenu?.Open(button);
-            });
-        }
-
         protected override Node Build()
         {
-            var bar = Dynamic(() =>
+            return Dynamic(() =>
             {
                 _ = owner.IndexRevision;
                 _ = chat.Revision;
@@ -85,9 +39,6 @@ public sealed partial class Workspace
                 var project = projectId != null ? chat.Common.Projects.GetValueOrDefault(projectId) : null;
                 return Design.Compact ? Compact(title, project) : Desktop(title, draft, project);
             }).Height(52).AlignSelf(Align.Stretch);
-            if (!OperatingSystem.IsBrowser()) return bar;
-            var anchor = Spacer().MenuFlyout(() => webEntries);
-            return webMenu = new HeaderMenuLayout(bar, anchor).Height(52).AlignSelf(Align.Stretch);
         }
 
         private Node Compact(string title, JsonNode? project)
@@ -116,7 +67,7 @@ public sealed partial class Workspace
         }
 
         private IEnumerable<MenuEntry> ToolMenu() => Tools().Select(tool =>
-            MenuFlyoutItem(chat.L(tool.Key), () => chat.OpenTool(tool.Mode)));
+            MenuFlyoutItem(chat.L(tool.Key), WindowMenuAnchor.Action(chat.window, () => chat.OpenTool(tool.Mode))));
 
         private Node Desktop(string title, bool draft, JsonNode? project)
         {
@@ -156,7 +107,7 @@ public sealed partial class Workspace
             {
                 if (chat.CanOpenEditor)
                 {
-                    var entry = MenuFlyoutItem(chat.L("chat.open_zed"), () => _ = chat.OpenEditor());
+                    var entry = MenuFlyoutItem(chat.L("chat.open_zed"), WindowMenuAnchor.Action(chat.window, () => _ = chat.OpenEditor()));
                     bar.Add(Segments("external-link", chat.L("chat.open"), labels, true,
                         () => _ = chat.OpenEditor(), [entry]));
                 }
@@ -172,7 +123,7 @@ public sealed partial class Workspace
             var entries = overflow && session ? ToolMenu().Concat(paneMenu).ToArray() : paneMenu.ToArray();
             slot.FocusTarget = menu;
             // A single empty pane has no actions in the original strip.
-            if (session || owner.PaneList.Count() > 1) bar.Add(HeaderMenu(menu, entries));
+            if (session || owner.PaneList.Count() > 1) bar.Add(WindowMenuAnchor.Attach(menu, entries));
             if (owner.PaneList.Count() > 1)
                 bar.Add(Design.IconButton("close", chat.L("panes.close"), () =>
                 {
@@ -216,7 +167,7 @@ public sealed partial class Workspace
             }
             string icon = quick switch { "Push" or "PublishBranch" => "upload", "Pull" => "download", _ => "git-branch" };
             return Segments(icon, chat.L("git.action." + action.Label), labels, action.Enabled, () => Run(quick),
-                options.Select(item => MenuFlyoutItem(chat.L("git.action." + item.Label), () => Run(item.Id),
+                options.Select(item => MenuFlyoutItem(chat.L("git.action." + item.Label), WindowMenuAnchor.Action(chat.window, () => Run(item.Id)),
                     isEnabled: () => item.Enabled)).ToArray());
         }
 
@@ -227,7 +178,7 @@ public sealed partial class Workspace
                 .AccessibleName(title).ToolTip(title).Clickable(run).Enabled(enabled).Hover(s => s.Background(Design.Hover));
             if (labels) primary.Add(Text(title).MaxLines(1).FontSize(14));
             return Row(primary, Stack().Width(1).Height(14).Background(Design.Border),
-                HeaderMenu(Design.IconButton("chevron-down", title, () => { }, 12, 24), alternatives))
+                WindowMenuAnchor.Attach(Design.IconButton("chevron-down", title, () => { }, 12, 24), alternatives))
                 .AlignItems(Align.Center).Height(26).Border(1, Design.Border).CornerRadius(10);
         }
     }
