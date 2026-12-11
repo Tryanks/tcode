@@ -1,6 +1,7 @@
 """Capture the production browser client against an isolated authenticated loopback host."""
 
 import argparse
+from contextlib import ExitStack
 import csv
 import hashlib
 import io
@@ -20,6 +21,7 @@ from PIL import Image, ImageChops, ImageOps, ImageStat
 from playwright.sync_api import sync_playwright
 
 from capture import digest, fingerprints, isolated_environment
+from session_bus import private_bus
 
 
 def free_port():
@@ -229,7 +231,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     meta = json.loads((seed / 'seed.json').read_text())
     status = {}
-    with tempfile.TemporaryDirectory(prefix='tcode-web-visual-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='tcode-web-visual-') as tmp, ExitStack() as resources:
         base = Path(tmp)
         profile = base / 'profile'
         # SQLite's -shm is a transient WAL index. The database and WAL are fingerprinted.
@@ -237,7 +239,7 @@ def main():
         shutil.copytree(seed / 'profile', profile, ignore=ignore)
         if fingerprints(profile) != meta['profile_sha256']:
             raise RuntimeError('seed has changed')
-        env = isolated_environment(base, profile)
+        env = resources.enter_context(private_bus(isolated_environment(base, profile), output / 'session-bus.log'))
         tcp = free_port()
         origin = f'http://127.0.0.1:{tcp}'
         command = [str(executable), 'serve', '--name', 'Field Notes', '--data-dir', str(profile),
@@ -255,7 +257,10 @@ def main():
             else:
                 raise RuntimeError('headless did not start')
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(executable_path=args.chromium, args=[
+                # Chromium and the host share the private capture bus. Keep the browser's
+                # usual font and OS environment when choosing its renderer.
+                browser_env = {**os.environ, 'DBUS_SESSION_BUS_ADDRESS': env['DBUS_SESSION_BUS_ADDRESS']}
+                browser = pw.chromium.launch(executable_path=args.chromium, env=browser_env, args=[
                     '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-webgpu', '--ignore-gpu-blocklist'])
                 options = dict(viewport={'width':width, 'height':844}, device_scale_factor=1,
                                is_mobile=touch, has_touch=touch, color_scheme=meta['theme'], locale='en-US')
