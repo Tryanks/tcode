@@ -113,6 +113,13 @@ public sealed class SidebarIntegrationTests
                         n.IsMounted && n.IsVisible && n.BoundsInWindow.Width > 0) != null);
                     if (changeAnotherThread)
                     {
+                        var menu = app.FindAccessible(SemanticRole.Menu, "Original title");
+                        var names = menu.DescendantsAndSelf().Where(entry => entry.Role is SemanticRole.MenuItem
+                            or SemanticRole.MenuItemCheckBox).Select(entry => entry.Name).ToList();
+                        Assert.AreEqual("Open in new pane", names[0]);
+                        Assert.IsTrue(names.IndexOf("Link pull request…") > names.IndexOf("Rename thread"));
+                        Assert.IsTrue(names.IndexOf("Copy thread ID") < names.IndexOf("Export as Tcode JSONL"));
+                        Assert.IsFalse(names.Contains("Arrange threads…"));
                         var ack = app.Await(workspace.SendCommand("rename_session", new() { ["session_id"] = "other", ["title"] = "Updated while menu is open" }));
                         Assert.AreEqual("unit", ack?["type"]?.ToString());
                         app.RunUntil(() => workspace.GroupThreads("").Any(thread => thread["title"]?.ToString() == "Updated while menu is open"));

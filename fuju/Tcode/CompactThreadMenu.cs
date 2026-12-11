@@ -53,7 +53,9 @@ public sealed partial class Workspace
             int separators = actions.Count(a => a.Execute == null && a.Label.Length == 0);
             int captions = actions.Count(a => a.Execute == null && a.Label.Length > 0);
             int buttons = actions.Count - separators - captions;
-            float minimum = 10 + buttons * 44 + separators * 8 + captions * 16;
+            bool compact = Design.Compact;
+            int rowHeight = compact ? 44 : 28;
+            float minimum = 10 + buttons * rowHeight + separators * 8 + captions * 16;
             float available = Math.Max(0, window.Size.Height - 16 - minimum);
             float stroke = Math.Clamp(available / Math.Max(1, separators), 0, 1);
             float captionHeight = 16 + Math.Clamp((available - separators * stroke) / Math.Max(1, captions), 0, 12);
@@ -75,8 +77,8 @@ public sealed partial class Workspace
                     continue;
                 }
                 Node icon = action.Checked == true ? Design.Icon("check", 16) : Spacer().Width(16);
-                var row = Row(icon, Text(action.Label).FontSize(16).LineHeight(24).MaxLines(1))
-                    .Height(44).Padding(8, 0).Gap(8).AlignItems(Align.Center).CornerRadius(8)
+                var row = Row(icon, Text(action.Label).FontSize(compact ? 16 : 14).LineHeight(compact ? 24 : 20).MaxLines(1))
+                    .Height(rowHeight).Padding(8, 0).Gap(8).AlignItems(Align.Center).CornerRadius(8)
                     .Foreground(action.Danger ? Design.Negative : action.Enabled ? Design.Ink : Design.Muted)
                     .Role(action.Checked.HasValue ? SemanticRole.MenuItemCheckBox : SemanticRole.MenuItem)
                     .AccessibleName(action.Label);
@@ -88,7 +90,7 @@ public sealed partial class Workspace
                     rows.Add(row);
                 }
                 else row.Semantics(s => s.Disabled());
-                contentHeight += 44;
+                contentHeight += rowHeight;
                 items.Add(row);
             }
             var menu = Column(ScrollView(items).Grow()).Padding(5, 4)
@@ -99,6 +101,7 @@ public sealed partial class Workspace
             layer = placement.Font(Design.Sans).FocusScope(contain: true).OnKeyDown(e =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); return; }
+                if (rows.Count == 0) return;
                 int index = rows.FindIndex(row => row == host.FocusedNode);
                 int next = e.Key == Key.ArrowDown ? (index + 1) % rows.Count :
                     e.Key == Key.ArrowUp ? (index + rows.Count - 1) % rows.Count :
@@ -117,7 +120,7 @@ public sealed partial class Workspace
                 if (Page != sourcePage || access != threadAccessRevision) Close();
             });
             cancel = Unmounted.Register(() => host.AppWindow.Post(Close));
-            rows[0].Focus();
+            if (rows.Count > 0) rows[0].Focus();
         });
         return true;
     }

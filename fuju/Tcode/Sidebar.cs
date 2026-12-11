@@ -365,32 +365,6 @@ public sealed partial class Workspace
         internal MenuEntry MenuEntry() => MenuFlyoutItem(Label, Execute!);
     }
 
-    private List<ThreadAction> ThreadActions(string id, JsonNode meta, string title)
-    {
-        var actions = new List<ThreadAction>
-        {
-            new ThreadAction(L("sidebar.ctx_export_markdown"), () => _ = ExportThread(id, "markdown")),
-            new ThreadAction(L("sidebar.ctx_export_jsonl"), () => _ = ExportThread(id, "jsonl"))
-        };
-        if (!Design.Compact && (PaneList.Any(pane => pane.Thread.SessionId == id) || CanSplitPane(ActivePane, false)))
-            actions.Insert(0, new ThreadAction(L("panes.open_beside"), () => OpenBeside(id)));
-        if (!ViewOnly)
-        {
-            if ((string?)Scope?["type"] == "full")
-                actions.Add(new ThreadAction(L("sidebar.ctx_mark_unread"), () => Command("mark_session_unread", SessionFields(id))));
-            actions.Add(new ThreadAction(L("sidebar.ctx_rename"), () => BeginSidebarRename(id, title)));
-            actions.Add(new ThreadAction(L("sidebar.ctx_fork"), () => _ = SelectResult(SendCommand("fork_thread", new() { ["id"] = id }))));
-            bool pinned = meta["pinned_at"] != null;
-            actions.Add(new ThreadAction(L(pinned ? "sidebar.unpin" : "sidebar.pin"),
-                () => Command(pinned ? "unpin_session" : "pin_session", SessionFields(id))));
-            bool settled = IsRowSettled(meta);
-            actions.Add(new ThreadAction(L(settled ? "sidebar.unsettle" : "sidebar.settle"),
-                () => Command(settled ? "unsettle_session" : "settle_session", SessionFields(id))));
-        }
-        actions.AddRange(ThreadManagementCommands(id));
-        return actions;
-    }
-
     private Node ThreadRow(string id, Action? activate, string? sourceHost = null)
     {
         if (ThreadMeta(id) is not { } initial) return Spacer();
@@ -411,25 +385,16 @@ public sealed partial class Workspace
             .TestId("thread-" + id).Role(SemanticRole.Button)
             .AccessibleName(() => L("sidebar.thread").Replace("%{title}", CurrentTitle()))
             .ToolTip(() => Text(CurrentTitle).Wrap());
-        var desktopMenu = new Signal<Node?>(null);
         bool Open(Point? position, bool pointer = false)
         {
             var bounds = row.BoundsInWindow;
             var point = position ?? new Point(row.IsRightToLeft && !Design.Compact ? bounds.Right : bounds.X, bounds.Bottom);
-            var current = CurrentMeta();
-            if (Design.Compact)
+            List<ThreadAction> Choices()
             {
-                List<ThreadAction> Choices()
-                {
-                    var meta = CurrentMeta();
-                    return CompactThreadActions(id, meta, Title(meta));
-                }
-                return OpenThreadMenu(row, point, Title(current), Choices, pointer);
+                var meta = CurrentMeta();
+                return ThreadContextActions(id, meta, Title(meta));
             }
-            var anchor = Spacer().ContextMenu(ThreadActions(id, current, Title(current)).Select(action => action.MenuEntry()).ToArray());
-            desktopMenu.Value = anchor;
-            MenuBehaviour.Of(anchor)!.OpenAt(point);
-            return true;
+            return OpenThreadMenu(row, point, CurrentTitle(), Choices, pointer);
         }
         row.OnContextRequested(e => e.Handled = Open(e.Position, e.Source == Fuju.Input.ContextRequestSource.Pointer))
             .Semantics(new ThreadMenuSemantics(() => Open(null)));
@@ -441,7 +406,7 @@ public sealed partial class Workspace
             var editing = RenamingThread!;
             return Reactive.Untracked(() => ThreadSurface(id, editing.Value, CurrentMeta(), sourceHost, SidebarRenameInput(editing)));
         });
-        return Column(display, editor, Dynamic(() => desktopMenu.Value ?? Spacer()).Width(0).Height(0)).AlignItems(Align.Stretch);
+        return Column(display, editor).AlignItems(Align.Stretch);
     }
 
     private Task NewThread() => StartProjectThread(ProjectFilter);

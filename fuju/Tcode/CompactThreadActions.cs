@@ -4,7 +4,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private List<ThreadAction> CompactThreadActions(string id, JsonNode meta, string title)
+    private List<ThreadAction> ThreadContextActions(string id, JsonNode meta, string title)
     {
         List<ThreadAction> actions = [];
         void Add(string key, Action execute, bool enabled = true, bool? check = null, bool danger = false) =>
@@ -24,7 +24,14 @@ public sealed partial class Workspace
             Add("sidebar.ctx_export_markdown", () => _ = ExportThread(id, "markdown"));
         }
         bool full = !ViewOnly && (string?)Scope?["type"] == "full";
-        if (meta["draft_text"] != null)
+        bool draft = meta["draft_text"] != null;
+        if (!Design.Compact)
+        {
+            Add("panes.open_beside", () => OpenBeside(id),
+                PaneList.Any(pane => pane.Thread.SessionId == id) || CanSplitPane(ActivePane, false));
+            if (!draft) Separate();
+        }
+        if (draft)
         {
             if (full) Delete();
             return actions;
@@ -77,7 +84,7 @@ public sealed partial class Workspace
                 Add("sidebar.ctx_move_down", () => PlaceArrangedThread(id, ArrangeSection.Pinned, rows[index + 1], true, project), index + 1 < rows.Count);
             }
         }
-        Add("sidebar.ctx_arrange", () => (paneOwner ?? this).OpenArrangeThreads(id));
+        if (Design.Compact) Add("sidebar.ctx_arrange", () => (paneOwner ?? this).OpenArrangeThreads(id));
 
         Separate();
         bool follow = meta["follow_up"] != null, parked = meta["parked_at"] != null;
