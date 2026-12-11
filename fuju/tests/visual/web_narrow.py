@@ -56,7 +56,7 @@ def observe(page, output, name, alternatives, timeout=60, region=None, forbidden
         page.wait_for_timeout(600)
 
 
-def click_label(page, label, timeout=7, locate_only=False):
+def click_label(page, label, timeout=7, locate_only=False, mouse=False):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         image = Image.open(io.BytesIO(page.screenshot())).convert('L')
@@ -79,7 +79,8 @@ def click_label(page, label, timeout=7, locate_only=False):
                     x1 = int(subset[-1]['left']) + int(subset[-1]['width'])
                     y = int(subset[0]['top']) + int(subset[0]['height']) / 2
                     if not locate_only:
-                        page.touchscreen.tap((x0 + x1) / 4, y / 2)
+                        press = page.mouse.click if mouse else page.touchscreen.tap
+                        press((x0 + x1) / 4, y / 2)
                     return True
         page.wait_for_timeout(350)
     return False
@@ -175,6 +176,7 @@ def main():
     for arg in ('client', 'seed', 'output'):
         cli.add_argument('--' + arg, required=True, type=Path)
     cli.add_argument('--panels', action='store_true')
+    cli.add_argument('--dock-boundaries', action='store_true', help='measure covered and docked Web panels around the 648 px breakpoint')
     cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow toolbar and palette')
     cli.add_argument('--terminal-only', action='store_true', help='verify a real shell and commands from dismissed Fuju menus')
     cli.add_argument('--resize-only', action='store_true', help='resize the connected Web app with its native header menu open')
@@ -244,9 +246,12 @@ def main():
                     verify_responsive_menu(page, output)
                 elif args.terminal_only:
                     capture_terminal(page, output, status, commands)
-                elif args.inspectors_only:
+                elif args.inspectors_only or args.dock_boundaries:
                     from web_inspectors import capture_palette_and_tools
                     capture_palette_and_tools(page, output, status)
+                    if args.dock_boundaries:
+                        from web_dock import verify_boundaries
+                        verify_boundaries(page, output, status)
                 else:
                     capture('web-narrow-workspace', ['Add sample','Draft the release'], timeout=150)
                     # Rows can arrive before hydration and role negotiation have finished.

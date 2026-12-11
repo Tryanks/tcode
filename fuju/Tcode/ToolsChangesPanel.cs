@@ -69,7 +69,7 @@ public sealed partial class Workspace
         if (requestedDiff) _ = LoadDiff();
     }
 
-    private Node GitView() => Dynamic(() =>
+    private Node GitView(bool webCover = false) => Dynamic(() =>
     {
         _ = DiffVersion;
         _ = Revision;
@@ -94,8 +94,8 @@ public sealed partial class Workspace
         foreach (var choice in turns.AsEnumerable().Reverse())
             items.Add(MenuFlyoutItem(ScopeLabel(choice), () => ChooseScope(choice.Id)));
         string label = ScopeLabel(turn);
-        var scope = Row(Text(label).FontSize(13).Color(Design.Ink), Design.Icon("chevron-down", 12))
-            .AlignItems(Align.Center).Padding(10, 2).Height(32).Gap(8).CornerRadius(9).Border(1, Design.Border).Hover(s => s.Background(Design.Hover))
+        var scope = Row(Text(label).FontSize(webCover ? 14 : 13).Color(Design.Ink), Design.Icon("chevron-down", 12))
+            .AlignItems(Align.Center).Padding(webCover ? 12 : 10, 2).Height(32).Gap(8).CornerRadius(9).Border(1, Design.Border).Hover(s => s.Background(Design.Hover))
             .MenuFlyout(items.ToArray()).AccessibleName(L("diff.scope_menu")).TestId("diff-scope");
         var bar = Row(scope, Spacer().Grow(),
             Design.IconButton(SplitDiff ? "rows-2" : "columns-2", L(SplitDiff ? "diff.unified_view" : "diff.split_view"), () => SplitDiff = !SplitDiff, 15),

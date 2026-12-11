@@ -40,7 +40,7 @@ public sealed partial class Workspace
         PullRequestVersion++;
     }
 
-    private Node PullRequestsView() => Dynamic(() =>
+    private Node PullRequestsView(bool webCover = false) => Dynamic(() =>
     {
         _ = Revision;
         _ = PullRequestVersion;
@@ -49,6 +49,7 @@ public sealed partial class Workspace
         var linkButton = ViewOnly ? null : Row(Design.Icon("plus", 14), Text(L("pull_requests.link_menu")).FontSize(14))
             .Gap(5).Padding(10, 2).Border(1, Design.Border).CornerRadius(7).AlignItems(Align.Center)
             .Clickable(() => _ = PromptPullRequest()).AccessibleName(L("pull_requests.link_menu"));
+        if (webCover && linkButton != null) linkButton.Height(28).Padding(12, 0).Gap(6);
         Node Inspector() => Show(() => SessionStatus?["injected_tools"] is JsonObject, () =>
         {
             var injected = SessionStatus!["injected_tools"]!;
@@ -66,8 +67,15 @@ public sealed partial class Workspace
                     return ScrollView(body).MaxHeight(220);
                 })).AlignItems(Align.Stretch);
         });
-        if (links.Count == 0) return Column(ToolEmpty("git-pull-request", "pull_requests.empty_title", "pull_requests.empty_desc", linkButton), Inspector())
-            .Grow().AlignItems(Align.Stretch);
+        if (links.Count == 0)
+        {
+            var empty = Column().Grow().AlignItems(Align.Stretch);
+            // The empty PR list keeps its eight-pixel top and bottom padding above the placeholder.
+            if (webCover) empty.Add(Spacer().Height(16));
+            empty.Add(ToolEmpty("git-pull-request", "pull_requests.empty_title", "pull_requests.empty_desc", linkButton, webCover));
+            empty.Add(Inspector());
+            return empty;
+        }
         var list = Column().Gap(4).Padding(8).AlignItems(Align.Stretch);
         foreach (var link in links)
         {

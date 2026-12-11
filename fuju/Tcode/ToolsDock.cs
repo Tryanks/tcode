@@ -97,6 +97,10 @@ public sealed partial class Workspace
 
     private sealed class ConversationTools(Workspace owner, Func<Node>? header) : Component
     {
+        // GPUI reserves 300 px for the overflowing chat header, 28 for the pane
+        // close control, and at least 320 for the drawer before docking on Web.
+        private const int WebChatMinWidth = 328;
+        private const int WebPanelMinWidth = 320;
         private readonly Signal<float> rightWidth = new((int?)DevicePreferences.Read("right_panel_width") ?? 560);
         private readonly Signal<float> terminalHeight = new(0);
         private readonly Signal<Size> extent = new(default);
@@ -112,10 +116,10 @@ public sealed partial class Workspace
             Unmounted.Register(() => { owner.toolsMounted = false; owner.DisconnectTools(); });
             return Show(() => Design.Compact, owner.CompactPanels, () => Show(() => wide.Value || owner.TerminalDockOpen && !owner.SideDockOpen,
                 () => Show(() => owner.SideDockOpen,
-                    () => Show(() => owner.DockExpanded, owner.SideToolPanel,
+                    () => Show(() => owner.DockExpanded, owner.CoveringSidePanel,
                         () => Split(false, ChatWithTerminal(), owner.SideToolPanel())).Grow(), ChatWithTerminal).Grow(),
                 () => Show(() => owner.SelectedTool == (int)ToolPage.Terminal,
-                    owner.TerminalView, owner.SideToolPanel).Grow()).Grow()).Grow();
+                    owner.TerminalView, owner.CoveringSidePanel).Grow()).Grow()).Grow();
         }
 
         private Node Chat()
@@ -147,7 +151,8 @@ public sealed partial class Workspace
             // SplitPanel assigns bounds to its direct layout children. Keep a concrete root
             // around reactive fragments so they receive the pane bounds after switching.
             return SplitPanel(Column(start.Grow()).AlignItems(Align.Stretch), Column(end.Grow()).AlignItems(Align.Stretch), terminal ? Orientation.Vertical : Orientation.Horizontal,
-                terminal ? 160 : 200, terminal ? 110 : 280, Position, Moved)
+                terminal ? 160 : OperatingSystem.IsBrowser() ? WebChatMinWidth - 1 : 200,
+                terminal ? 110 : OperatingSystem.IsBrowser() ? WebPanelMinWidth : 280, Position, Moved)
                 .TestId(terminal ? "conversation-terminal-dock" : "conversation-side-dock").Grow();
         }
 
@@ -174,7 +179,7 @@ public sealed partial class Workspace
                     scheduled = false;
                     if (!IsMounted) return;
                     extent.Value = measured;
-                    wide.Value = measured.Width >= 480;
+                    wide.Value = measured.Width >= (OperatingSystem.IsBrowser() ? WebChatMinWidth + WebPanelMinWidth : 480);
                 });
             }
             return size;

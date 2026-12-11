@@ -6,7 +6,12 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node SideToolPanel() => Column(
+    private Node SideToolPanel() => SideToolPanel(covering: false, webCover: false);
+
+    // GPUI lifts the right drawer to an opaque popover when it covers the chat.
+    private Node CoveringSidePanel() => SideToolPanel(covering: true, webCover: OperatingSystem.IsBrowser());
+
+    private Node SideToolPanel(bool covering, bool webCover) => Column(
         Dynamic(() =>
         {
             _ = LanguageRevision;
@@ -16,12 +21,12 @@ public sealed partial class Workspace
             Node Tab(string key, string icon, ToolPage tab, Func<int>? count = null)
             {
                 var label = L(key);
-                var item = Row(Design.Icon(icon, 15), Text(label).FontSize(14).Color(tab == page ? Design.Ink : Design.Muted))
-                    .Gap(5).Height(39).AlignItems(Align.Center);
+                var item = Row(Design.Icon(icon, webCover ? 16 : 15), Text(label).FontSize(14).Color(tab == page ? Design.Ink : Design.Muted))
+                    .Gap(webCover ? 6 : 5).Height(39).AlignItems(Align.Center);
                 if (count != null) item.Add(Text(() => count().ToString()).FontSize(13).Color(Design.Muted));
                 if (tab == page) item.Border(new Insets(0, 0, 0, 2), Design.Ink);
                 return Column(item)
-                    .AlignItems(Align.Stretch).Padding(8, 0).Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label)
+                    .AlignItems(Align.Stretch).Padding(webCover ? 10 : 8, 0).Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label)
                     .TestId("tool-" + tab.ToString().ToLowerInvariant());
             }
             int Agents()
@@ -48,21 +53,22 @@ public sealed partial class Workspace
         }),
         Dynamic(() => (ToolPage)SideTool switch
         {
-            ToolPage.PullRequests => PullRequestsView(),
+            ToolPage.PullRequests => PullRequestsView(webCover),
             ToolPage.Preview => PreviewView(),
-            ToolPage.Tasks => ToolPlan(),
+            ToolPage.Tasks => ToolPlan(webCover),
             ToolPage.Agents => OriginalAgentsPanel(),
-            _ => GitView(),
+            _ => GitView(webCover),
         }).Grow()
-    ).AlignItems(Align.Stretch).Background(Design.Paper).Grow().TestId("side-tool-panel");
+    ).AlignItems(Align.Stretch).Background(covering ? Design.Popover : Design.Paper)
+        .Border(new Insets(covering ? 1 : 0, 0, 0, 0), Design.Border).Grow().TestId("side-tool-panel");
 
     private IEnumerable<JsonNode> ChildToolSessions() => Common.Sessions.Values.Where(s => ToolString(s, "parent_session_id") == SessionId);
 
-    private Node ToolPlan() => Dynamic(() =>
+    private Node ToolPlan(bool webCover = false) => Dynamic(() =>
     {
         _ = Revision;
         var steps = ToolItems(Plan?["steps"]).ToList();
-        if (steps.Count == 0) return Column(ToolEmpty("list-ordered", "tasks.empty_title", "tasks.empty_desc")).AlignItems(Align.Stretch);
+        if (steps.Count == 0) return Column(ToolEmpty("list-ordered", "tasks.empty_title", "tasks.empty_desc", webCover: webCover)).AlignItems(Align.Stretch);
         var list = Column().AlignItems(Align.Stretch).Gap(6).Padding(12);
         if (ToolString(Plan, "explanation") is { Length: > 0 } note) list.Add(Text(note).Wrap().Color(Design.Muted));
         foreach (var step in steps)
@@ -73,12 +79,23 @@ public sealed partial class Workspace
         return ScrollView(list).Grow();
     });
 
-    private Node ToolEmpty(string icon, string title, string? caption = null, Node? action = null)
+    private Node ToolEmpty(string icon, string title, string? caption = null, Node? action = null, bool webCover = false)
     {
-        var content = Column(Design.Icon(icon, 24), Text(L(title)).FontSize(17).FontWeight(600).Color(Design.Ink).MaxWidth(280).TextAlign(TextAlignment.Center))
-            .AlignItems(Align.Center).Justify(Justify.Center).Gap(8).Padding(24).Grow();
-        if (caption != null) content.Add(Text(L(caption)).FontSize(14).Color(Design.Muted).MaxWidth(280).TextAlign(TextAlignment.Center).Wrap());
-        if (action != null) content.Add(action);
+        var glyph = Design.Icon(icon, 24);
+        var label = Text(L(title)).FontSize(webCover ? 18 : 17).FontWeight(600).Color(Design.Ink).MaxWidth(280).TextAlign(TextAlignment.Center);
+        if (webCover)
+        {
+            glyph.Foreground(Design.Muted);
+            label.LineHeight(28);
+        }
+        var content = Column(glyph, label).AlignItems(Align.Center).Justify(Justify.Center).Gap(8).Padding(24).Grow();
+        if (caption != null)
+        {
+            var body = Text(L(caption)).FontSize(14).Color(Design.Muted).MaxWidth(280).TextAlign(TextAlignment.Center).Wrap();
+            if (webCover) body.LineHeight(20);
+            content.Add(body);
+        }
+        if (action != null) content.Add(webCover ? Column(action).Padding(0, 4, 0, 0) : action);
         return content;
     }
 }
