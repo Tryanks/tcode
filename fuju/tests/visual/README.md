@@ -53,7 +53,7 @@ python fuju/tests/visual/compact.py --kind fuju --client "$FUJU_PHONE" \
   --seed "$SEED" --output "$CAPTURES/compact/fuju"
 ```
 
-Use `--groups settings-sections` on both compact clients for the ten shared machine settings sections. The checks open each section from the index and require text from its content. Use `--groups settings-details` for nested navigation.
+Use `--groups settings-sections` on both compact clients for the ten shared machine settings sections. The checks open each section from the index and require text from its content. Use `--groups settings-details` for nested navigation. Use `--groups plugins` to open the compact plugin list, select Claude Code and verify the return to the harness list.
 
 ### Native Wayland Preview
 

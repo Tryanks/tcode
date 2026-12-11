@@ -53,9 +53,9 @@ def open_panels(driver):
 
 
 def capture_group(driver, group):
-    if group in ('settings-details', 'settings-sections'):
+    if group in ('settings-details', 'settings-sections', 'plugins'):
         from settings_routes import capture_compact_details
-        capture_compact_details(driver, sections=group == "settings-sections")
+        capture_compact_details(driver, sections=group == "settings-sections", plugins=group == "plugins")
         return
     threads(driver)
     if group == 'tools':

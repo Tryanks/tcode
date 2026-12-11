@@ -160,7 +160,7 @@ def capture_settings(driver):
         driver.attempt("settings-model-guide", guide)
 
 
-def capture_compact_details(driver, sections=False):
+def capture_compact_details(driver, sections=False, plugins=False):
     """Follow native phone navigation into a section or its nested settings."""
     def tap(label, *, y_min=48):
         for movement in (0, 5, 5, 5, -18, 4, 4, 4):
@@ -204,6 +204,26 @@ def capture_compact_details(driver, sections=False):
             else:
                 time.sleep(.4)
         raise LookupError('Unable to return to the Settings section list: ' + text[:150])
+
+    if plugins:
+        def overview():
+            menu()
+            tap("Plugins")
+            driver.find_text("Other Harnesses", y_min=52, timeout=8)
+            driver.capture("settings-plugins", expected="Cursor plugins can only be installed")
+
+        def harness():
+            driver.click_text("Claude Code", y_min=52)
+            driver.find_text("Each account keeps its plugins", y_min=52, timeout=10)
+            driver.capture("settings-plugins-harness", expected="Each account keeps its plugins")
+            driver.click_text("Plugins", y_min=53, y_max=147)
+            driver.find_text("Other Harnesses", y_min=52, timeout=8)
+            driver.find_text("Codex", y_min=52)
+
+        driver.attempt("settings-plugins", overview)
+        if driver.results.get("settings-plugins", {}).get("captured"):
+            driver.attempt("settings-plugins-harness", harness)
+        return
 
     if sections:
         # The original phone example runs without optional hosting and preview services.

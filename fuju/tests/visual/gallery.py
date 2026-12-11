@@ -60,6 +60,7 @@ MOBILE_ROUTES = {
         )},
         "settings-thread-rules": "Project thread rules", "settings-source-control-host": "Git platform",
         "settings-harness-detail": "Harness account",
+        "settings-plugins-harness": "Claude Code plugin settings",
     },
 }
 WEB_ROUTES = {"Browser routes": {
