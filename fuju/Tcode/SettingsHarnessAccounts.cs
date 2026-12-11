@@ -19,11 +19,7 @@ public sealed partial class Workspace
         if (((string?)snapshot?["status"])?.ToLowerInvariant() is "warning" or "error" &&
             !string.Equals((string?)snapshot["diagnostic"], "unauthenticated", StringComparison.OrdinalIgnoreCase) &&
             HarnessDiagnostic(harness, snapshot) is { Length: > 0 } detail)
-        {
-            var tone = window.Theme.Get(Design.WarningFill);
-            panel.Add(Row(HarnessSecondary(detail).Grow()).AlignItems(Align.Center).Padding(13, 11)
-                .Background(tone.WithAlpha(.12f)).Border(1, tone.WithAlpha(.22f)).CornerRadius(10));
-        }
+            panel.Add(HarnessNotice(window.Theme.Get(Design.WarningFill), HarnessSecondary(detail)));
         if (endpoint) panel.Add(HarnessEndpoint(id, profile, harness["endpoint"]!));
         else if (HarnessSignIn(kind, id, harness, snapshot) is {} login) panel.Add(login);
         var colors = Row().AlignItems(Align.Center).Gap(8);
@@ -61,9 +57,9 @@ public sealed partial class Workspace
         if (!builtin)
         {
             string key = endpoint ? "providers.harness.delete_endpoint" : "providers.harness.delete_account";
-            panel.Add(SettingsCard(HarnessRow(L(key), L(key + "_body"), HarnessButton(L("providers.harness.delete"), () =>
+            panel.Add(HarnessDangerRow(L(key), L(key + "_body"), L("providers.harness.delete"), () =>
                 _ = ConfirmSetting(L("providers.delete_confirm_title").Replace("%{name}", name), L(key + "_body"), key, () =>
-                { Command("delete_profile", new() { ["profile_id"] = id }); back(); })).Foreground(Design.Negative), false)));
+                { Command("delete_profile", new() { ["profile_id"] = id }); back(); }, danger: true)));
         }
         return panel;
     }
@@ -128,7 +124,7 @@ public sealed partial class Workspace
             if (manages) row.Add(HarnessButton(L("providers.login.sign_out"), () =>
                 _ = ConfirmSetting(L("providers.login.sign_out_confirm_title").Replace("%{name}", ProviderTitle(kind)),
                     L("providers.login.sign_out_confirm_body"), "providers.login.sign_out",
-                    () => Command("logout_provider", args.DeepClone().AsObject()))));
+                    () => Command("logout_provider", args.DeepClone().AsObject()), danger: true)));
             rows.Add(row);
         }
         else

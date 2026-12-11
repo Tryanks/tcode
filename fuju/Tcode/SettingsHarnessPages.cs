@@ -111,6 +111,21 @@ public sealed partial class Workspace
         HarnessButton(label, select).Height(small ? 24 : 20).Padding(small ? 10 : 6, 0).CornerRadius(8)
             .Background(Design.Blue).Foreground(Color.White);
 
+    private static Node HarnessNotice(Color color, Node text, Node? action = null)
+    {
+        var row = Row(text.Grow()).AlignItems(Align.Center).Gap(8).Padding(13, 11)
+            .Background(color.WithAlpha(.12f)).Border(1, color.WithAlpha(.22f)).CornerRadius(10);
+        if (action != null) row.Add(action);
+        return row;
+    }
+
+    private Node HarnessDangerRow(string title, string description, string label, Action action)
+    {
+        var labels = Column(SettingsBodyText(title), SettingsDetailText(description)).Gap(2).Grow().AlignItems(Align.Stretch);
+        var button = AlertButton(label, action, danger: true).Height(20).Padding(6, 0);
+        return SettingsCard(Row(labels, button).Padding(12, 10).MinHeight(44).Gap(12).AlignItems(Align.Center));
+    }
+
     private static TextNode HarnessSecondary(string text) => Design.WrappedLabel(text).FontSize(12).LineHeight(16).Color(Design.Muted);
 
     private Node HarnessRow(string title, string? description, Node control, bool field = true)

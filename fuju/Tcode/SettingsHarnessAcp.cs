@@ -13,13 +13,19 @@ public sealed partial class Workspace
         var sections = Column().AlignItems(Align.Stretch).Gap(24);
         if (agent == null) return sections;
         string name = (string?)agent["name"] ?? id;
+        var banners = Column().Gap(8).AlignItems(Align.Stretch);
+        Node NoticeText(string text) => Design.WrappedLabel(text).FontSize(14).LineHeight(20);
         if ((string?)harness["registry_update"] is { Length: > 0 } latest)
-            sections.Add(SettingsCard(HarnessRow(L("providers.harness.registry_update").Replace("%{version}", latest), null,
-                AccentButton(L("providers.update_now"), () => Command("install_acp_agent", new() { ["id"] = id }))
-                    .Enabled(() => !Entries(Providers?["acp_installing"]).Any(n => n.ToString() == id)), false)));
+            banners.Add(HarnessNotice(window.Theme.Get(Design.InfoFill),
+                NoticeText(L("providers.harness.registry_update").Replace("%{version}", latest)),
+                HarnessPrimary(L("providers.update_now"), () => Command("install_acp_agent", new() { ["id"] = id }))
+                    .Enabled(() => !Entries(Providers?["acp_installing"]).Any(n => n.ToString() == id))));
         if ((bool?)agent["enabled"] == false)
-            sections.Add(SettingsCard(HarnessRow(L("providers.harness.disabled"), null, HarnessButton(L("providers.harness.enable"), () =>
-                Command("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject { ["kind"] = "set_enabled", ["enabled"] = true } })), false)));
+            banners.Add(HarnessNotice(window.Theme.Get(Design.WarningFill), NoticeText(L("providers.harness.disabled")),
+                HarnessButton(L("providers.harness.enable"), () =>
+                    Command("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject { ["kind"] = "set_enabled", ["enabled"] = true } }),
+                    outlined: true, textSize: 16).Background(Design.Canvas)));
+        if (!banners.Children.IsEmpty) sections.Add(banners);
         var rows = new List<Node>();
         if ((bool?)harness["launch_args"] == true)
             rows.Add(HarnessRow(L("providers.launch_args"), null, HarnessInput((string?)agent["launch_args"] ?? "", "", L("providers.launch_args"),
@@ -31,9 +37,9 @@ public sealed partial class Workspace
             sections.Add(HarnessGroup(L("providers.harness.integrations"), [Column(SettingsBodyText(L("providers.harness.mcp")),
                 SettingsDetailText(L("providers.mcp_unavailable"))).AlignItems(Align.Stretch).Gap(2).Padding(12, 10)]));
         string title = L("providers.harness.remove_title").Replace("%{name}", name);
-        sections.Add(SettingsCard(HarnessRow(title, L("providers.harness.remove_body"),
-            HarnessButton(L("providers.harness.remove"), () => _ = ConfirmSetting(title, L("providers.harness.remove_body"), "providers.acp.remove", () =>
-                { Command("remove_acp_agent", new() { ["id"] = id }); close(); })).Foreground(Design.Negative), false)));
+        sections.Add(HarnessDangerRow(title, L("providers.harness.remove_body"), L("providers.harness.remove"), () =>
+            _ = ConfirmSetting(title, L("providers.harness.remove_body"), "providers.acp.remove", () =>
+                { Command("remove_acp_agent", new() { ["id"] = id }); close(); }, danger: true)));
         return sections;
     }
 }

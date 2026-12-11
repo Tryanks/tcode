@@ -81,6 +81,11 @@ public sealed class HarnessPagesTests
                 app.RunUntil(() => File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("--example"));
                 Assert.IsNotNull(scope.FindByText("Environment variables"));
                 Assert.IsFalse(scope.FindAll<TextNode>().Any(n => n.Content == "Field Notes account"));
+                app.Click(scope.FindByRole(SemanticRole.Button, "Remove…"));
+                Wait("Cancel");
+                app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByRole(SemanticRole.Button, "Cancel"));
+                Wait("Launch arguments");
+                Assert.IsTrue(File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("fixture-local"));
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }
