@@ -124,23 +124,74 @@ def capture_compact_machine_group(driver):
     def picker():
         # A restored conversation can finish opening after the initial empty Threads
         # shell. Only act once either the populated list or conversation has loaded.
-        deadline = time.monotonic() + 75
-        while time.monotonic() < deadline:
-            screen = " ".join(word[0].lower() for line in driver.lines() for word in line)
-            if "notebook lab" in screen and "notebook desk" in screen:
+        for _ in range(4):
+            try:
+                driver.find_text("Notebook lab", region=(8, 124, 374, 310), timeout=1)
                 break
-            if "search threads" in screen and "add sample notebooks" in screen:
-                driver.click(30, 26)
-            elif "matching letter case" in screen or "ask anything" in screen:
+            except LookupError:
+                pass
+            try:
+                driver.find_text("Threads", region=(102, 0, 285, 55), timeout=4)
+            except LookupError:
+                driver.find_text("Search notebook titles", y_max=55, timeout=12)
                 driver.click(24, 26)
-            time.sleep(.5)
-        driver.find_text("Notebook lab", timeout=3)
+                driver.find_text("Threads", region=(102, 0, 285, 55), timeout=8)
+            driver.click(30, 26)
+            try:
+                driver.find_text("Notebook lab", timeout=6)
+                break
+            except LookupError:
+                continue
         driver.find_text("Notebook desk", timeout=10)
         driver.find_text("Notebook laptop", timeout=10)
         driver.capture("compact-machines-saved-group", "Notebook lab")
-    driver.attempt("compact-machines-saved-group", picker)
-    if not driver.results["compact-machines-saved-group"]["captured"]:
+
+    targets = driver.targets or set()
+    saved = "compact-machines-saved-group"
+    if targets and saved not in targets:
+        picker()
+    else:
+        driver.attempt(saved, picker)
+    if not driver.results[saved]["captured"]:
         return
+
+    actions = "compact-machine-actions"
+    removal = "compact-machine-remove"
+    invalid = "compact-pair-invalid"
+    if not targets or {actions, removal} & targets:
+        def open_actions():
+            _, y = driver.find_text("Notebook desk", timeout=8)
+            driver.click(driver.width - 51, y)
+            driver.find_text("Remove", timeout=8)
+        if not targets or actions in targets:
+            def inspect_actions():
+                open_actions()
+                driver.capture(actions, "Remove")
+            driver.attempt(actions, inspect_actions)
+        else:
+            open_actions()
+
+        if not targets or removal in targets:
+            def inspect_removal():
+                driver.click_text("Remove", timeout=6)
+                driver.capture(removal, "This device forgets the machine")
+            driver.attempt(removal, inspect_removal)
+            driver.click_text("Cancel", timeout=8)
+        else:
+            driver.key("Escape")
+
+    if not targets or invalid in targets:
+        def inspect_invalid():
+            driver.click_text("Paste an invitation link", timeout=10)
+            driver.find_text("Invitation link", timeout=8)
+            driver.click(70, 183)
+            driver.input("type", "--clearmodifiers", "not-an-invitation")
+            driver.find_text("not-an-invitation", region=(12, 154, 376, 217), timeout=8)
+            driver.capture(invalid, "That is not a", region=(12, 216, 378, 292))
+        driver.attempt(invalid, inspect_invalid)
+        if not targets or "compact-sidebar-machine-group" in targets:
+            driver.click_text("Machines", y_max=52, timeout=8)
+            driver.find_text("Notebook lab", timeout=8)
 
     def group():
         driver.click_text("Notebook lab")
