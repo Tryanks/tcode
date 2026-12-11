@@ -152,6 +152,22 @@ fn device_request(attachment: &Arc<Attachment>, line: &str) -> Reply {
     runtime().spawn(async move {
         let mut transfer = attachment.link.read_original(target);
         let copy = async {
+            let send = |content: Value| {
+                attachment
+                    .send
+                    .send(Ok(json!({"type":"original","content":content})))
+            };
+            match transfer.metadata().await {
+                Ok(metadata) => {
+                    if send(json!({"id":id,"metadata":metadata})).await.is_err() {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    let _ = send(json!({"id":id,"error":error.message})).await;
+                    return;
+                }
+            }
             loop {
                 let content = match transfer.read().await {
                     Ok(Some(bytes)) => json!({"id":id,"block":STANDARD.encode(bytes)}),
@@ -159,13 +175,7 @@ fn device_request(attachment: &Arc<Attachment>, line: &str) -> Reply {
                     Err(error) => json!({"id":id,"error":error.message}),
                 };
                 let done = content["block"].is_null();
-                if attachment
-                    .send
-                    .send(Ok(json!({"type":"original","content":content})))
-                    .await
-                    .is_err()
-                    || done
-                {
+                if send(content).await.is_err() || done {
                     break;
                 }
             }
