@@ -14,7 +14,7 @@ internal static class DesignWindow
     internal static readonly Size Minimum = new(360, 480);
     internal static bool Desktop => !OperatingSystem.IsBrowser() && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
     internal static bool CustomTitle => OperatingSystem.IsMacOS() || OperatingSystem.IsWindows();
-    internal static bool Wayland { private get; set; }
+    internal static bool Wayland { get; set; }
 
     private static bool Glass => OperatingSystem.IsMacOSVersionAtLeast(26) && Environment.GetEnvironmentVariable("TCODE_NO_VIBRANCY") != "1";
     private static bool Tinted => OperatingSystem.IsWindows() || Wayland;

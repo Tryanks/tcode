@@ -54,7 +54,8 @@ internal static class DesktopMain
 #if !TCODE_WINDOWS && !TCODE_MACOS
         DesignWindow.Wayland = platform.Backend == Fuju.Linux.LinuxBackend.Wayland;
 #endif
-        return App.Run(new MainApp(), platform);
+        try { return App.Run(new MainApp(), platform); }
+        finally { if (DesignWindow.Wayland) WaylandPreviewBridge.Leave(); }
     }
 }
 

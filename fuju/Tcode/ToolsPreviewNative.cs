@@ -21,15 +21,20 @@ public sealed partial class Workspace
 
     private sealed class PreviewViewport(Workspace workspace) : Component
     {
+        private WaylandPreviewInput? waylandInput;
+
         protected override Node Build()
         {
             var window = AppWindow.Current;
+            if (OperatingSystem.IsLinux() && DesignWindow.Wayland)
+                waylandInput = new WaylandPreviewInput(window);
             var notice = new Signal<string>("");
             if (workspace.IsLocalHost)
                 Attach(window, null, null, notice);
             else
                 _ = OpenAttached(window, notice);
-            return Dynamic(() => notice.Value.Length > 0 ? Text(notice.Value).Wrap() : Stack().Grow());
+            var body = Dynamic(() => notice.Value.Length > 0 ? Text(notice.Value).Wrap() : Stack().Grow());
+            return waylandInput == null ? body : Stack(body, waylandInput).AlignItems(Align.Stretch);
         }
 
         private async Task OpenAttached(AppWindow window, Signal<string> notice)
@@ -79,6 +84,11 @@ public sealed partial class Workspace
                 notice.Value = workspace.L(proxy == null ? "preview.unavailable_hint" : "preview.remote_isolation_unavailable");
                 return false;
             }
+            if (surface is GtkPreview { Nested: {} nested } && waylandInput != null)
+            {
+                waylandInput.Attach(nested);
+                InvalidatePaint();
+            }
             surface.SetVisible(false);
             workspace.previewSlot = slot;
             workspace.OfferPreview(surface);
@@ -86,6 +96,7 @@ public sealed partial class Workspace
             Unmounted.Register(() =>
             {
                 workspace.WithdrawPreview(surface);
+                waylandInput?.Detach();
                 surface.Dispose();
                 if (workspace.previewSurface == surface)
                 {
@@ -105,7 +116,7 @@ public sealed partial class Workspace
         {
             var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(32));
             Unmounted.Register(timer.Dispose);
-            Rect lastBounds = default;
+            Rect lastBounds = default, lastClip = default;
             float lastScale = 0;
             bool wasVisible = false;
             string? lastUrl = null;
@@ -119,18 +130,32 @@ public sealed partial class Workspace
                     float scale = WindowHost?.Scale ?? 1;
                     bounds = workspace.PreviewBounds(bounds);
                     bool visible = (workspace.paneOwner?.HostIsVisible ?? workspace.HostIsVisible) && bounds.Width > 0 && bounds.Height > 0;
+                    Rect clip = bounds;
+                    if (waylandInput != null && WindowHost is {} host)
+                    {
+                        clip = bounds.Intersect(new Rect(0, 0, window.Size.Width, window.Size.Height));
+                        for (Node? parent = Parent; parent != null; parent = parent.Parent)
+                            if (parent.ClipsContent) clip = clip.Intersect(parent.BoundsInWindow);
+                        visible = visible && IsEffectivelyVisible && host.OverlayRoots.IsEmpty && clip.Width > 0 && clip.Height > 0;
+                    }
                     if (wasVisible != visible)
                     {
+                        waylandInput?.SetPageVisible(visible);
                         surface.SetVisible(visible);
                         wasVisible = visible;
+                        if (waylandInput != null) InvalidatePaint();
                     }
-                    if (visible && bounds.Width > 0 && bounds.Height > 0 && (bounds != lastBounds || scale != lastScale))
+                    if (visible && bounds.Width > 0 && bounds.Height > 0 && (bounds != lastBounds || clip != lastClip || scale != lastScale))
                     {
+                        if (surface is GtkPreview { Nested: not null } gtk) gtk.Clip = clip;
                         surface.Move(bounds, scale, window.Size.Height);
+                        lastClip = clip;
                         lastBounds = bounds;
                         lastScale = scale;
+                        if (waylandInput != null) InvalidatePaint();
                     }
                     surface.Pump();
+                    waylandInput?.Poll();
                     workspace.AdvancePreviewLayout();
                     if (surface is IPreviewScript script && Environment.TickCount64 >= nextInputCheck && inputCheck?.IsCompleted != false)
                     {
@@ -182,8 +207,8 @@ public sealed partial class Workspace
 #endif
                 if (OperatingSystem.IsMacOS() || OperatingSystem.IsIOS())
                     return ApplePreview.Open(parent, proxy, bootstrap);
-                if (OperatingSystem.IsLinux() && (nuint)parent <= uint.MaxValue)
-                    return X11Preview.Open(parent, proxy, bootstrap);
+                if (OperatingSystem.IsLinux())
+                    return GtkPreview.Open(parent, proxy, bootstrap);
             }
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }
@@ -191,12 +216,20 @@ public sealed partial class Workspace
         }
     }
 
-    private sealed partial class X11Preview(nint gtkWindow, nint webview, nint display, nuint xid) : IPreviewSurface, IPreviewScript
+    private sealed partial class GtkPreview(nint gtkWindow, nint webview, nint display, nuint xid, WaylandPreviewBridge? nested) : IPreviewSurface, IPreviewScript
     {
+        internal WaylandPreviewBridge? Nested => nested;
+        internal Rect Clip { get; set; }
+        private Rect allocation;
+        private float deviceScale = 1;
+        private bool shown;
+
         private const string Gtk = "libgtk-3.so.0", Gdk = "libgdk-3.so.0", WebKit = "libwebkit2gtk-4.1.so.0", Xlib = "libX11.so.6";
         [DllImport(Gtk)] private static extern int gtk_init_check(nint argc, nint argv);
         [DllImport(Gdk)] private static extern void gdk_set_allowed_backends([MarshalAs(UnmanagedType.LPUTF8Str)] string backends);
         [DllImport(Gtk)] private static extern nint gtk_window_new(int type);
+        [DllImport(Gtk)] private static extern void gtk_window_set_title(nint window, [MarshalAs(UnmanagedType.LPUTF8Str)] string title);
+        [DllImport(Gtk)] private static extern void gtk_window_set_decorated(nint window, int decorated);
         [DllImport(Gtk)] private static extern void gtk_container_add(nint container, nint widget);
         [DllImport(Gtk)] private static extern void gtk_widget_realize(nint widget);
         [DllImport(Gtk)] private static extern void gtk_widget_show_all(nint widget);
@@ -220,44 +253,76 @@ public sealed partial class Workspace
         [DllImport(WebKit)] private static extern void webkit_web_view_reload(nint view);
         [DllImport(WebKit)] private static extern void webkit_web_view_stop_loading(nint view);
 
-        public static X11Preview? Open(nint parent, Uri? proxy, string bootstrap)
+        public static GtkPreview? Open(nint parent, Uri? proxy, string bootstrap)
         {
-            if (!NativeLibrary.TryLoad(WebKit, out var library))
-                return null;
+            if (!NativeLibrary.TryLoad(WebKit, out var library)) return null;
             NativeLibrary.Free(library);
-            gdk_set_allowed_backends("x11");
-            if (gtk_init_check(0, 0) == 0)
-                return null;
-            var child = gtk_window_new(1);
-            if (child == 0) return null;
-            var view = proxy == null ? webkit_web_view_new() : CreateIsolatedGtkView(proxy);
-            if (view == 0)
+            WaylandPreviewBridge? bridge = null;
+            nint child = 0;
+            bool opened = false;
+            try
             {
-                gtk_widget_destroy(child);
-                return null;
+                if (DesignWindow.Wayland)
+                {
+                    bridge = WaylandPreviewBridge.Open(parent);
+                    if (bridge == null) return null;
+                }
+                else
+                {
+                    gdk_set_allowed_backends("x11");
+                    if (gtk_init_check(0, 0) == 0) return null;
+                }
+                child = gtk_window_new(bridge == null ? 1 : 0);
+                if (child == 0) return null;
+                if (bridge != null)
+                {
+                    gtk_window_set_title(child, "tcode-nest:" + bridge.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    gtk_window_set_decorated(child, 0);
+                }
+
+                // Create the request context before realizing the view. A remote slot always uses
+                // its own in-memory profile and its session's authenticated loopback proxy.
+                var view = proxy == null ? webkit_web_view_new() : CreateIsolatedGtkView(proxy);
+                if (view == 0) return null;
+                AddDocumentAgent(view, bootstrap);
+                gtk_container_add(child, view);
+                gtk_widget_realize(child);
+                nint display = 0;
+                nuint xid = 0;
+                if (bridge == null)
+                {
+                    nint native = gtk_widget_get_window(child);
+                    xid = gdk_x11_window_get_xid(native);
+                    display = gdk_x11_display_get_xdisplay(gdk_window_get_display(native));
+                    if (display == 0 || xid == 0) return null;
+                    XReparentWindow(display, xid, (nuint)parent, 0, 0);
+                }
+                opened = true;
+                return new GtkPreview(child, view, display, xid, bridge);
             }
-            AddDocumentAgent(view, bootstrap);
-            gtk_container_add(child, view);
-            gtk_widget_realize(child);
-            nint window = gtk_widget_get_window(child);
-            nuint xid = gdk_x11_window_get_xid(window);
-            nint display = gdk_x11_display_get_xdisplay(gdk_window_get_display(window));
-            if (display == 0 || xid == 0)
+            finally
             {
-                gtk_widget_destroy(child);
-                return null;
+                if (!opened)
+                {
+                    bridge?.Dispose();
+                    if (child != 0) gtk_widget_destroy(child);
+                }
             }
-            XReparentWindow(display, xid, (nuint)parent, 0, 0);
-            return new(child, view, display, xid);
         }
 
         public void Move(Rect rect, float scale, float windowHeight)
         {
+            allocation = rect;
+            deviceScale = scale;
             int width = Math.Max(1, (int)MathF.Round(rect.Width * scale)), height = Math.Max(1, (int)MathF.Round(rect.Height * scale));
             int gtkScale = Math.Max(1, gtk_widget_get_scale_factor(gtkWindow));
             gtk_window_resize(gtkWindow, Math.Max(1, width / gtkScale), Math.Max(1, height / gtkScale));
-            XMoveResizeWindow(display, xid, (int)MathF.Round(rect.X * scale), (int)MathF.Round(rect.Y * scale), (uint)width, (uint)height);
-            XFlush(display);
+            if (nested != null) nested.Place(rect, Clip, scale, shown);
+            else
+            {
+                XMoveResizeWindow(display, xid, (int)MathF.Round(rect.X * scale), (int)MathF.Round(rect.Y * scale), (uint)width, (uint)height);
+                XFlush(display);
+            }
         }
         public void Pump()
         {
@@ -265,8 +330,10 @@ public sealed partial class Workspace
         }
         public void SetVisible(bool visible)
         {
+            shown = visible;
             if (visible) gtk_widget_show_all(gtkWindow);
-            else gtk_widget_hide(gtkWindow);
+            else if (nested == null) gtk_widget_hide(gtkWindow);
+            nested?.Place(allocation, Clip, deviceScale, visible);
         }
         public void Navigate(string address) => webkit_web_view_load_uri(webview, address);
         public string? Address => Marshal.PtrToStringUTF8(webkit_web_view_get_uri(webview));
@@ -274,7 +341,11 @@ public sealed partial class Workspace
         public void Forward() => webkit_web_view_go_forward(webview);
         public void Reload() => webkit_web_view_reload(webview);
         public void Stop() => webkit_web_view_stop_loading(webview);
-        public void Dispose() => gtk_widget_destroy(gtkWindow);
+        public void Dispose()
+        {
+            nested?.Dispose();
+            gtk_widget_destroy(gtkWindow);
+        }
     }
 
     private sealed partial class ApplePreview(nint view, bool flipped, nint framework) : IPreviewSurface, IPreviewScript

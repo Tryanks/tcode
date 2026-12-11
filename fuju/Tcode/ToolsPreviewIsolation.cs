@@ -4,7 +4,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private sealed partial class X11Preview
+    private sealed partial class GtkPreview
     {
         [DllImport(WebKit)] private static extern nint webkit_web_context_new_ephemeral();
         [DllImport(WebKit)] private static extern nint webkit_network_proxy_settings_new(

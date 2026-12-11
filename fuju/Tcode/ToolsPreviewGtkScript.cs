@@ -5,7 +5,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private sealed partial class X11Preview
+    private sealed partial class GtkPreview
     {
         private const string Glib = "libglib-2.0.so.0", Cairo = "libcairo.so.2";
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
