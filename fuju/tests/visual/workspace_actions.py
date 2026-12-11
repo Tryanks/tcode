@@ -1,11 +1,26 @@
 """Open real workspace actions and record each newly visible dialog or menu without confirming changes."""
 
 
+DRAFT_CHECKOUT = {"composer-workspace-picker", "composer-worktree-base"}
+
+
 def capture_actions(window):
+    if window.targets and window.targets <= DRAFT_CHECKOUT:
+        capture_draft_checkout(window)
+        return
     if window.scene == "move-target":
         window.find_text("Add sample", x_max=255, timeout=35)
     else:
-        window.find_text("Extra spaces are ignored", x_min=255, timeout=35)
+        try:
+            window.find_text("Extra spaces are ignored", x_min=255, timeout=15)
+        except LookupError:
+            _, section = window.find_text("Settled", x_max=255, timeout=60)
+            try:
+                window.find_text("Search notebook", x_max=255, y_min=section, timeout=3)
+            except LookupError:
+                window.click(80, section)
+            window.click_text("Search notebook", x_max=255, y_min=section, timeout=20)
+            window.find_text("Extra spaces are ignored", x_min=255, timeout=30)
 
     if window.scene == "context-edit":
         from context_routes import capture_editable
@@ -146,3 +161,51 @@ def capture_actions(window):
         window.attempt(name, record)
     suggestions("composer-slash-commands", "/go", "goal", window.height - 320)
     suggestions("composer-file-mentions", "@sear", "search", window.height - 265)
+    if not window.targets or DRAFT_CHECKOUT & window.targets:
+        capture_draft_checkout(window)
+
+
+def capture_draft_checkout(window):
+    # Open the same fresh project draft in both clients. Its checkout row lives below
+    # the centered composer and can move vertically with the recent-thread list.
+    def open_draft():
+        _, project_y = window.find_text("Field Notes", x_max=245)
+        window.input("mousemove", 180, project_y)
+        window.click(235, project_y)
+        window.find_text("Continue a recent thread", x_min=255, timeout=45)
+
+    def location():
+        x, y = window.find_text("Project checkout", x_min=255, timeout=20)
+        window.click(x, y)
+        window.input("mousemove", window.width + 15, window.height + 15)
+        new_tree = window.find_text("New worktree", x_min=255, y_max=y-8, timeout=12)
+        return x, y, new_tree
+
+    def menu():
+        open_draft()
+        x, y, _ = location()
+        try:
+            window.capture("composer-workspace-picker", "Workspace", region=(x-80, y-165, x+175, y-7))
+        finally:
+            window.key("Escape")
+
+    def base_branch():
+        try:
+            window.find_text("Continue a recent thread", x_min=255, timeout=2)
+        except LookupError:
+            open_draft()
+        _, y, option = location()
+        window.click(*option)
+        window.find_text("New worktree", x_min=255, y_min=y-10, y_max=y+10, timeout=12)
+        right, row = window.find_text("main", x_min=850, y_min=y-15, y_max=y+15, timeout=12)
+        window.click(right, row)
+        window.input("mousemove", window.width + 15, window.height + 15)
+        try:
+            region = (right-205, row-130, right+46, row-10)
+            window.find_text("main", x_min=right-205, y_min=row-100, y_max=row-16, timeout=12)
+            window.capture("composer-worktree-base", "Base branch", region=region)
+        finally:
+            window.key("Escape")
+
+    window.attempt("composer-workspace-picker", menu)
+    window.attempt("composer-worktree-base", base_branch)

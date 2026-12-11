@@ -67,6 +67,7 @@ public sealed partial class Workspace
                 }
                 else
                 {
+                    rows.Add(Text(L("composer.workspace")).FontSize(12).LineHeight(16).Color(Design.Muted).Padding(8, 4));
                     Option(L("composer.local_checkout"), !worktree, () => SetMode(false, current));
                     Option(L("composer.new_worktree"), worktree, () => SetMode(true, Field(SessionStatus, "git_branch")));
                 }

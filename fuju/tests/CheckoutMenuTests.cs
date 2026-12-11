@@ -64,6 +64,25 @@ public sealed class CheckoutMenuTests
                 app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Branch notes"), TimeSpan.FromSeconds(15));
                 app.Expect("checkout-branches-menu").IsAbsent();
                 Assert.AreEqual("notes", Git("branch", "--show-current"));
+
+                app.Click("new-in-project-p");
+                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "checkout-location" && n.IsMounted && n.BoundsInWindow.Width > 0) != null,
+                    TimeSpan.FromSeconds(20));
+                void Choose(string trigger, string option, string selected)
+                {
+                    app.Click(trigger);
+                    app.RunUntil(() => app.FindAllAccessible(SemanticRole.MenuItem).Any(n => n.Name == option), TimeSpan.FromSeconds(15));
+                    Assert.AreEqual(true, app.FindAccessible(SemanticRole.MenuItem, selected).Selected);
+                    var bounds = app.FindAccessible(SemanticRole.MenuItem, option).Bounds;
+                    app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+                }
+                Choose("checkout-location", "New worktree", "Project checkout");
+                app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Base branch notes"), TimeSpan.FromSeconds(15));
+                Choose("checkout-branch", "main", "notes");
+                app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Base branch main"), TimeSpan.FromSeconds(15));
+                Assert.AreEqual("notes", Git("branch", "--show-current"));
+                Choose("checkout-location", "Project checkout", "New worktree");
+                app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Branch notes"), TimeSpan.FromSeconds(15));
             }
             finally { app.Await(workspace.ShutDownForQuit()); }
         }

@@ -10,7 +10,7 @@ PROJECT_FORMS = {
 }
 WORKSPACE_ACTIONS = {
     "project-icon", "thread-rename", "thread-export", "composer-context-window",
-    "composer-slash-commands", "composer-file-mentions", "composer-branches",
+    "composer-slash-commands", "composer-file-mentions", "composer-branches", "composer-workspace-picker", "composer-worktree-base",
 }
 
 
@@ -26,7 +26,7 @@ def capture_workspace_interactions(driver, project_directory):
                 driver.targets.add("project-add-filter")
             capture_project_forms(driver, project_directory)
         for actions in ({"composer-context-window", "composer-slash-commands", "composer-file-mentions", "composer-branches"},
-                        {"project-icon", "thread-rename", "thread-export"}):
+                        {"project-icon", "thread-rename", "thread-export"}, {"composer-workspace-picker", "composer-worktree-base"}):
             if requested & actions:
                 driver.targets = requested & actions
                 capture_actions(driver)
