@@ -212,6 +212,7 @@ def main():
     cli.add_argument('--review-workspace', action='store_true', help='visit a linked pull request using a local read fixture')
     cli.add_argument('--review-width', type=int, choices=(390, 1200), help='viewport for the linked PR fixture')
     cli.add_argument('--desktop-workspace', action='store_true', help='visit the 1200 × 844 non-touch browser workspace and tools')
+    cli.add_argument('--desktop-draft-picker', action='store_true', help='visit project selection on the wide browser welcome page')
     cli.add_argument('--settings-width', type=int, choices=(390, 1200), help='visit connected browser settings at this viewport width')
     cli.add_argument('--settings-routes', help='optional comma-separated browser settings destinations')
     cli.add_argument('--stable-settings-profile', action='store_true', help='use an exclusive repeatable path for views that display the data directory')
@@ -229,7 +230,7 @@ def main():
         cli.error('--verify-site applies to the Fuju WebAssembly client')
     if args.review_width and not args.review_workspace:
         cli.error("--review-width requires --review-workspace")
-    width = args.review_width or args.settings_width or (1200 if args.desktop_workspace or args.review_workspace else 390)
+    width = args.review_width or args.settings_width or (1200 if args.desktop_workspace or args.desktop_draft_picker or args.review_workspace else 390)
     touch = width == 390
     output, seed, executable = (value.resolve() for value in (args.output, args.seed, args.client))
     output.mkdir(parents=True, exist_ok=True)
@@ -325,7 +326,7 @@ def main():
                             response.dispose()
 
                 evidence = {**meta, 'kind':args.kind, 'geometry':[width,844], 'client_sha256':digest(args.source_binary or executable),
-                            'fixture_scene':meta.get('scene'), 'scene':('browser-authentication' if args.auth_states else 'browser-settings' if args.settings_width else 'browser-review-fixture' if args.review_workspace else 'desktop-web' if args.desktop_workspace else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
+                            'fixture_scene':meta.get('scene'), 'scene':('browser-authentication' if args.auth_states else 'browser-settings' if args.settings_width else 'browser-review-fixture' if args.review_workspace else 'desktop-web' if args.desktop_workspace or args.desktop_draft_picker else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
                 if args.review_workspace:
                     evidence['review_fixture_sha256'] = review_fingerprint()
                 if args.verify_site:
@@ -349,6 +350,9 @@ def main():
                         raise
                     finally:
                         (output / 'review-reads.json').write_text(json.dumps(review.reads, indent=2) + '\n')
+                elif args.desktop_draft_picker:
+                    from web_desktop import capture_draft_project_picker
+                    capture_draft_project_picker(page, output, status)
                 elif args.desktop_workspace:
                     from web_desktop import capture_desktop
                     capture_desktop(page, output, status)

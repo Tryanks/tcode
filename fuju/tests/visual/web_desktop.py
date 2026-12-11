@@ -47,3 +47,35 @@ def capture_desktop(page, output, status):
             ('Pull requests', 'web-desktop-pull-requests', ['No linked pull requests', 'Link pull request'])):
         driver.press(label, toolbar, 15)
         record(name, witnesses, (620, 45, 1200, 800))
+
+
+def capture_draft_project_picker(page, output, status):
+    """Use the wide browser's welcome-page project picker, including its focused search field."""
+    driver = Settings(page, output, status, 1200)
+    sidebar = (8, 120, 243, 285)
+    heading = (390, 130, 1100, 435)
+    palette = (285, 140, 915, 505)
+    try:
+        button = driver.find('Field Notes', heading, 4)
+    except LookupError:
+        _, project_y = driver.find('Field Notes', sidebar, 90)
+        page.mouse.move(175, project_y)
+        page.mouse.click(235, project_y)
+        button = driver.find('Field Notes', heading, 45)
+    page.mouse.click(*button)
+    page.mouse.move(955, 610)
+    driver.find('Recent first', (800, 514, 921, 555), 30)
+
+    def capture(suffix, text, forbidden=()):
+        name = 'web-desktop-draft-project-' + suffix
+        status[name] = observe(page, output, name, [text], timeout=45, region=palette, forbidden=forbidden)
+        driver.write_results()
+
+    capture('picker', 'Field Notes')
+    page.keyboard.press('Control+a')
+    page.keyboard.type('Quick', delay=45)
+    capture('filter', 'Quick thread', forbidden=('Field Notes',))
+    page.keyboard.press('Control+a')
+    page.keyboard.type('NoSuchNotebook', delay=45)
+    capture('no-matches', 'No matches', forbidden=('Quick thread', 'Field Notes'))
+    page.keyboard.press('Escape')
