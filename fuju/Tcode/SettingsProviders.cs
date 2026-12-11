@@ -316,17 +316,25 @@ public sealed partial class Workspace
             if (OptionalValue((string?)usage?["plan"] ?? "") is { } plan)
                 header.Add(Text(char.ToUpperInvariant(plan[0]) + plan[1..]).FontSize(12).LineHeight(16).Color(Design.Muted)
                     .FontWeight(500).Padding(8, 1).CornerRadius(6).Background(Design.Secondary));
-            var rows = Column(header, SettingsDivider()).AlignItems(Align.Stretch);
+            // The group separates its header from the body. Each usage row has its own inset rule.
+            Node Divider() => SettingsDivider().Opacity(.6f);
+            var rows = Column(header, Divider()).AlignItems(Align.Stretch);
             var windows = Entries(usage?["windows"]).ToArray();
             if (usage?["error"] is {} error)
+            {
+                rows.Add(Divider());
                 rows.Add(Column(SettingsDetailText(L("usage.unavailable")), SettingsDetailText(error.ToString()))
                     .AlignItems(Align.Stretch).Padding(12, 10).Gap(8).MinHeight(44));
+            }
             else if (windows.Length == 0)
-                rows.Add(SettingsDetailText(L(checking.Contains(id) ? "usage.checking" : "usage.no_data")).Padding(12, 10).MinHeight(44));
-            for (int i = 0; i < windows.Length; i++)
             {
-                if (i > 0 || usage?["error"] != null) rows.Add(SettingsDivider());
-                rows.Add(UsageWindowRow(windows[i]));
+                rows.Add(Divider());
+                rows.Add(SettingsDetailText(L(checking.Contains(id) ? "usage.checking" : "usage.no_data")).Padding(12, 10).MinHeight(44));
+            }
+            foreach (var entry in windows)
+            {
+                rows.Add(Divider());
+                rows.Add(UsageWindowRow(entry));
             }
             cards.Add(SettingsCard(rows));
         }
