@@ -90,9 +90,19 @@ def capture_palette_and_tools(page, output, results):
         results[name] = observe(page, output, name, words, timeout=timeout, region=region)
         return results[name]["captured"]
 
-    # Start from the loaded, grouped thread list and open the ordinary search field.
-    observe(page, output, "web-narrow-workspace", ["Add sample"], timeout=60)
+    # The GPUI comparison opens Search over this selected thread, with the
+    # sidebar expanded. A welcome screen behind the scrim is a different scene.
+    if not observe(page, output, "web-narrow-workspace", ["Add sample"], timeout=60)['captured']:
+        raise RuntimeError('The inspector fixture did not hydrate its thread list.')
     page.wait_for_timeout(2500)
+    page.touchscreen.tap(90, 199)
+    page.wait_for_timeout(850)
+    page.touchscreen.tap(275, 26)
+    if not observe(page, output, 'palette-thread', ['Add sample'], timeout=5, region=(48, 0, 305, 53))['captured']:
+        raise RuntimeError('The underlying conversation did not open.')
+    page.touchscreen.tap(20, 26)
+    if not observe(page, output, 'palette-sidebar', ['Search'], timeout=5, region=(8, 48, 220, 92))['captured']:
+        raise RuntimeError('The selected thread did not retain the expanded sidebar.')
     for enter in (lambda: page.touchscreen.tap(72, 67),
                   lambda: page.keyboard.press("Control+k"),
                   lambda: page.mouse.click(72, 67)):
