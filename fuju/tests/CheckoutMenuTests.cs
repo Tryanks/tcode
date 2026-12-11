@@ -65,7 +65,13 @@ public sealed class CheckoutMenuTests
                 app.Expect("checkout-branches-menu").IsAbsent();
                 Assert.AreEqual("notes", Git("branch", "--show-current"));
 
-                app.Click("new-in-project-p");
+                // Sidebar grouping is a device preference. Create an actual project draft
+                // with the same command used by the UI, then exercise the checkout controls.
+                var draft = app.Await(workspace.SendCommand("start_draft", new() { ["project_id"] = "p", ["cwd"] = root }));
+                Assert.AreEqual("session_id", (string?)draft?["type"]);
+                string? draftId = (string?)draft?["content"];
+                Assert.IsFalse(string.IsNullOrWhiteSpace(draftId));
+                workspace.RequestThread(draftId!, null);
                 app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "checkout-location" && n.IsMounted && n.BoundsInWindow.Width > 0) != null,
                     TimeSpan.FromSeconds(20));
                 void Choose(string trigger, string option, string selected)
