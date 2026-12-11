@@ -154,11 +154,14 @@ public sealed partial class Workspace
         var snapshot = link?["snapshot"];
         var back = Row(Design.Icon("chevron-left", 13), Text(L("pull_requests.detail.back")).FontSize(16)).AlignItems(Align.Center)
             .Gap(4).Clickable(ClearPullRequests).AccessibleName(L("pull_requests.detail.back_tooltip"));
-        var bar = Row(back, Spacer().Grow(), Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"), () => window.Post(() => _ = ReadPullRequest(key, true)), 14));
+        bool compact = Design.Compact;
+        var primary = PrPrimary(key, link, snapshot);
+        var bar = Row(back, Spacer().Grow());
+        if (!compact && primary != null) bar.Add(primary);
+        bar.Add(Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"), () => window.Post(() => _ = ReadPullRequest(key, true)), 14));
         if (link?["url"] is { } url) bar.Add(Design.IconButton("external-link", L("pull_requests.media.open_in_browser"), () => _ = OpenExternal(url.ToString()), 14));
         if (link != null) bar.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()), () => { }, 14)
             .MenuFlyout(PrLinkMenu(link, key)));
-        bool compact = Design.Compact;
         int secondaryFont = compact ? 14 : 12, secondaryHeight = compact ? 20 : 16;
         var details = Column().AlignItems(Align.Stretch);
         string state = ToolBool(snapshot, "is_draft") ? "draft" : (string?)snapshot?["state"] ?? "unknown";
@@ -204,6 +207,7 @@ public sealed partial class Workspace
         var badges = PrBadges(snapshot, true).ToArray();
         if (state == "open" && badges.Length != 0) header.Add(Row(badges).Gap(8).AlignItems(Align.Center));
         details.Add(header);
+        if (compact && primary != null) details.Add(Column(primary).AlignItems(Align.Stretch).Padding(16, 0, 16, 8));
 
         Node Segment(string label, bool conversation)
         {

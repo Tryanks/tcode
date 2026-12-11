@@ -166,11 +166,7 @@ public sealed partial class Workspace
         var caps = state["capabilities"];
         var actions = new List<MenuEntry>();
         MenuEntry Item(string title, Func<Task> act) => MenuFlyoutItem(title, WindowMenuAnchor.Action(window, () => _ = act()));
-        var stack = ToolItems(SessionMeta?["pull_requests"])
-            .Where(item => ToolString(item, "source") != "dismissed" && ToolString(item["key"], "host") == ToolString(key, "host") &&
-                ToolString(item["key"], "repository") == ToolString(key, "repository"))
-            .Select(item => item["stack"]?["stack"])
-            .FirstOrDefault(s => ToolItems(s?["layers"]).Any(layer => JsonNode.DeepEquals(layer["number"], key["number"])));
+        var stack = PrStackFor(key);
         bool single = stack == null && ToolString(link["stack"], "status") == "none";
         if (ViewOnly) return actions;
         if (stack != null)
@@ -200,8 +196,8 @@ public sealed partial class Workspace
             if (ToolBool(state, "can_update_branch") && ToolBool(caps, "update_branch") && (long?)state["behind_by"] > 0)
             {
                 if (ToolBool(caps, "update_merge"))
-                    Add("update_branch", "actions.update_branch", "actions.update_tooltip", new() { ["head"] = head, ["rebase"] = false });
-                Add("update_branch", "actions.update_rebase", "actions.rebase_desc", new() { ["head"] = head, ["rebase"] = true });
+                    actions.Add(Item(PrLabel(key,"pull_requests.actions.update_branch"), () => UpdatePrBranch(key, snapshot, state, false)));
+                actions.Add(Item(PrLabel(key,"pull_requests.actions.update_rebase_menu"), () => UpdatePrBranch(key, snapshot, state, true)));
             }
             if (state["auto_merge"] != null) Add("disable_auto_merge", "actions.disable_auto_merge");
             if (ToolBool(state, "can_merge") && !ToolBool(snapshot, "is_draft") && !ToolBool(state, "queued"))
@@ -215,7 +211,7 @@ public sealed partial class Workspace
         }
         return actions;
 
-        void Add(string type, string labelKey, string? detailKey = null, JsonObject? args = null)
+        void Add(string type, string labelKey, string? detailKey = null)
         {
             string Translate(string label) => PrLabel(key, "pull_requests." + label)
                 .Replace("%{head}", branch).Replace("%{base}", target);
@@ -223,14 +219,12 @@ public sealed partial class Workspace
             {
                 "close" => "actions.close_title",
                 "revert" => "actions.revert_title",
-                "update_branch" when ToolBool(args, "rebase") => "actions.rebase_title",
                 _ => null
             };
             string menuLabel = type switch
             {
                 "close" => "actions.close_menu",
                 "revert" => "actions.revert_menu",
-                "update_branch" when ToolBool(args, "rebase") => "actions.update_rebase_menu",
                 _ => labelKey
             };
             actions.Add(Item(Translate(menuLabel), async () =>
@@ -239,7 +233,7 @@ public sealed partial class Workspace
                 if (question != null && !await ConfirmAction(this, conversationScope, Unmounted, L("settings.cancel"),
                         Translate(question), Translate(detailKey!), Translate(labelKey), type == "close")) return;
                 if (PrIsCurrent(key, generation))
-                    await ApplyPrAction(key, type, args?.DeepClone() as JsonObject);
+                    await ApplyPrAction(key, type);
             }));
         }
 
