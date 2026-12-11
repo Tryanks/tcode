@@ -60,6 +60,10 @@ internal static partial class Design
     internal static readonly ElevationToken OverlayShadow = ElevationToken.Define(
         OverlayElevation(0x1F2328), OverlayElevation(0), default);
     internal static readonly ColorToken Paper = ColorToken.Define(Color.Argb(0xF2FDFDFB), Color.Argb(0xF01B1E24));
+    // GPUI's lifting_panel blends paper onto the opaque canvas before painting a docked drawer.
+    // Use that resulting sRGB fill on the solid X11 desktop window to avoid alpha rounding twice.
+    private static readonly ColorToken X11DockedPaper = ColorToken.Define(Color.Hex(0xFCFDFB), Color.Hex(0x1B1E24));
+    internal static ColorToken DockedPaper => OperatingSystem.IsLinux() && !DesignWindow.Wayland && !Compact ? X11DockedPaper : Paper;
     internal static readonly FontFamily Sans = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsWindows()
         ? FontFamily.System : FontFamily.FromResource(Assets, "Tcode.Fonts.DMSans");
     internal static readonly FontFamily Mono = OperatingSystem.IsMacOS() ? new FontFamily("Menlo")

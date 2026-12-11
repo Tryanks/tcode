@@ -59,7 +59,7 @@ public sealed partial class Workspace
             ToolPage.Agents => OriginalAgentsPanel(),
             _ => GitView(webCover),
         }).Grow()
-    ).AlignItems(Align.Stretch).Background(covering ? Design.Popover : Design.Paper)
+    ).AlignItems(Align.Stretch).Background(covering ? Design.Popover : Design.DockedPaper)
         .Border(new Insets(covering ? 1 : 0, 0, 0, 0), Design.Border).Grow().TestId("side-tool-panel");
 
     private IEnumerable<JsonNode> ChildToolSessions() => Common.Sessions.Values.Where(s => ToolString(s, "parent_session_id") == SessionId);
