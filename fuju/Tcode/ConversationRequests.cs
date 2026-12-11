@@ -50,8 +50,15 @@ public sealed partial class Workspace
     private static Node RequestSurface(Node body) => Column(body).AlignItems(Align.Stretch).Background(WaitingFill)
         .Border(1, WaitingBorder).Padding(1).CornerRadius(14).Clip();
 
+    private static readonly ColorToken RequestTileFill = ColorToken.Define(
+        Theme.Light.Get(Design.Ink).WithAlpha(.07f), Theme.Dark.Get(Design.Ink).WithAlpha(.07f));
+    private static readonly ColorToken RejectTint = ColorToken.Define(
+        Theme.Light.Get(Design.Negative).WithAlpha(.02f), Theme.Dark.Get(Design.Negative).WithAlpha(.02f));
+    private static readonly ColorToken RequestButtonFill = ColorToken.Define(
+        Theme.Light.Get(Design.Canvas).WithAlpha(1), Theme.Dark.Get(Design.Canvas).WithAlpha(1));
+
     private static Node RequestTile(string icon) => Row(Design.Icon(icon, 17)).Width(32).Height(32)
-        .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(9).Foreground(Design.Muted).Background(Design.Secondary);
+        .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(9).Foreground(Design.Muted).Background(RequestTileFill);
 
     private Node ApprovalPanel(string session, JsonNode request)
     {
@@ -95,7 +102,8 @@ public sealed partial class Workspace
         {
             string label = Field(option, "label"), optionId = Field(option, "id");
             var button = ApprovalButton(label, () => Decide(new JsonObject { ["option"] = optionId }));
-            if (Field(option, "kind").StartsWith("reject", StringComparison.Ordinal)) button.Foreground(Design.Negative);
+            if (Field(option, "kind").StartsWith("reject", StringComparison.Ordinal))
+                button.Foreground(Design.Negative).Border(1, Design.Negative).Background(RejectTint);
             options.Add(button);
         }
         bool reviewed = Field(Scope?["content"]?["policy"], "approval") == "reviewed_only" && Field(kind, "kind") != "plan";
@@ -112,7 +120,7 @@ public sealed partial class Workspace
             .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(6).Foreground(Design.Ink)
             .Hover(style => style.Background(Design.Hover)).Pressed(style => style.Background(Design.Active))
             .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(label).Focusable().Clickable(click);
-        if (!ghost) button.Border(1, Design.Input).Background(Design.Secondary);
+        if (!ghost) button.Border(1, Design.Input).Background(RequestButtonFill);
         return button;
     }
 

@@ -163,9 +163,9 @@ public sealed partial class Workspace
         if (name.Length > 0)
             heading.Add(Text(name).FontSize(14).LineHeight(20).FontWeight(500).Color(Design.Ink).MaxLines(1));
         if (argument.Length > 0)
-            heading.Add(Text(argument).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).MinWidth(0));
+            heading.Add(Text(argument).Font(command ? Design.Mono : Design.Sans).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).MinWidth(0));
         heading.Add(Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)));
-        heading.Padding(4, 0).Gap(8).Height(Design.Compact ? 44 : 26).MinWidth(0)
+        heading.Padding(4, 0).Gap(8).Height(Design.Compact ? 44 : 28).MinWidth(0)
             .AlignItems(Align.Center).CornerRadius(6).Hover(style => style.Background(Design.Hover))
             .Focusable().Role(SemanticRole.Button).AccessibleName(string.Join(" ", new[] { verb, name, argument }.Where(s => s.Length > 0)))
             .Clickable(() => expanded.Value = !expanded.Value);
@@ -178,8 +178,9 @@ public sealed partial class Workspace
         {
             var values = fields.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value).OfType<JsonValue>();
             input = values.FirstOrDefault(value => value.TryGetValue<string>(out string? text) && !string.IsNullOrWhiteSpace(text))
-                ?? values.FirstOrDefault();
+                ?? values.FirstOrDefault(value => value.GetValueKind() == System.Text.Json.JsonValueKind.Number);
         }
+        else if (input?.GetValueKind() != System.Text.Json.JsonValueKind.String) return "";
         return input is JsonValue value ? string.Join(" ", value.ToString().Split((char[]?)null,
             StringSplitOptions.RemoveEmptyEntries)) : "";
     }
