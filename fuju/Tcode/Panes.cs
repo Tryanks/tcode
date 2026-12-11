@@ -196,7 +196,7 @@ public sealed partial class Workspace
             SubtleButton(L("sidebar.expand"), ToggleSidebar).Visible(() => SidebarCollapsed && window.Size.Width >= 900),
             SubtleButton(L("mobile.threads"), () => Page = "threads").Visible(() => window.Size.Width < 900),
             SubtleButton(L("mobile.thread"), () => ShowPanePage("chat")),
-            SubtleButton(L("terminal.title") + " / " + L("diff.title"), () => ShowPanePage("tools")),
+            SubtleButton(L("terminal.title") + " / " + L("diff.title"), () => ShowPanePage("tools")).TestId("open-tools-dock"),
             SubtleButton(L("settings.title"), () => Page = "settings")
                 .Visible(() => window.Size.Width < 900 || SidebarCollapsed || groupSidebar?.Invoke() == true)
         ).Gap(5).Padding(8),
@@ -270,7 +270,7 @@ public sealed partial class Workspace
         slot.FocusTarget = menu;
         return slot.Surface = Column(Row(current, label, menu).Padding(4).Gap(4),
             Show(() => Error.Length > 0 && paneOwner != null, () => Text(() => Error).Wrap()),
-            Dynamic(() => Page == "tools" ? ToolsView() :
+            Dynamic(() => Page == "tools" ? (SessionId.Length == 0 ? ToolsView() : ToolDock()) :
                 SessionId.Length == 0 && owner.PaneList.Count() > 1
                     ? Button(L("chat.choose_project"), () => { Activate(); owner.Page = "threads"; })
                     : Conversation()).Grow()

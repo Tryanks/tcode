@@ -36,15 +36,15 @@ public sealed partial class Workspace
                     Switch("preview.title", ToolPage.Preview)).Gap(4),
                 Dynamic(() => (ToolPage)workspace.SelectedTool switch
                 {
-                    ToolPage.Changes => ScrollView(workspace.GitView()).Grow(),
-                    ToolPage.PullRequests => ScrollView(workspace.PullRequestsView()).Grow(),
+                    ToolPage.Changes => ScrollView(workspace.GitView().AlignSelf(Align.Stretch)).AlignSelf(Align.Stretch).Grow(),
+                    ToolPage.PullRequests => ScrollView(workspace.PullRequestsView().AlignSelf(Align.Stretch)).AlignSelf(Align.Stretch).Grow(),
                     ToolPage.Preview => workspace.PreviewView(),
                     _ => workspace.TerminalView(),
                 }).Grow()).AlignItems(Align.Stretch).Gap(8);
         }
 
         private Node Switch(string key, ToolPage page) =>
-            Button(workspace.L(key), () => workspace.SelectedTool = (int)page);
+            Button(workspace.L(key), () => workspace.SelectTool(page)).TestId("tool-" + page.ToString().ToLowerInvariant());
 
         protected override void OnUnmount()
         {

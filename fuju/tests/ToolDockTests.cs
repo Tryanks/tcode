@@ -1,0 +1,70 @@
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Testing;
+
+namespace Tcode.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class ToolDockTests
+{
+    [TestMethod]
+    public async Task ThreadAndToolsShareWidePanesAndCompactToolsUseTheWholePane()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-dock-");
+        var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            var projectPath = directory.CreateSubdirectory("dock-project").FullName;
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"),
+                """{"language":"en","sidebar_layout":"grouped","right_panel_width":405,"navigation":{"panel":"diff"}}""");
+            string projectId;
+            await using (var host = new Connection())
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await host.StartAsync(null, _ => { }, _ => { });
+                var project = await host.RequestAsync("command", "create_project",
+                    new JsonObject { ["root"] = projectPath }, timeout.Token);
+                projectId = (string)project!["content"]!;
+            }
+
+            using var app = UITest.Mount(() => new Machines(), new Size(1360, 870));
+            var workspace = app.Find<Workspace>();
+            bool Has(string id) => app.FindAll<Node>().Any(node => node.TestIdentifier == id);
+            Node Item(string id) => app.Find(node => node.TestIdentifier == id);
+            try
+            {
+                string create = "new-in-project-" + projectId;
+                app.RunUntil(() => Has(create), TimeSpan.FromSeconds(30));
+                app.Click(create);
+                app.RunUntil(() => Has("message-input") && app.FindAll<Node>().Any(n =>
+                    n.TestIdentifier is { } id && id.StartsWith("thread-") && id != "thread-search"), TimeSpan.FromSeconds(30));
+                app.Click("open-tools-dock");
+                app.RunUntil(() => Has("conversation-side-dock") && Has("tool-changes") && Has("message-input"));
+                var chat = Item("conversation").BoundsInWindow;
+                var switcher = Item("tool-changes").BoundsInWindow;
+                Assert.IsTrue(chat.Width > 300 && chat.X + chat.Width <= switcher.X + 1);
+                var side = (SplitPanelNode)Item("conversation-side-dock");
+                Assert.AreEqual(405, side.Bounds.Width - 1 - side.StartSize, 1);
+                app.Click(side.Divider);
+                app.Press(Key.ArrowLeft);
+                app.RunUntil(() => (int?)DevicePreferences.Read("right_panel_width") > 405);
+                app.Click("tool-terminal");
+                app.RunUntil(() => Has("conversation-terminal-dock") && Has("message-input"));
+                chat = Item("conversation").BoundsInWindow;
+                var terminal = Item("tool-terminal").BoundsInWindow;
+                Assert.IsTrue(chat.Height > 150 && chat.Y + chat.Height <= terminal.Y + 1);
+                app.Window.Resize(new Size(650, 840), 1);
+                app.RunUntil(() => Has("tool-terminal") && !Has("message-input") && !Has("conversation-terminal-dock"));
+                Assert.IsEmpty(workspace.Error);
+            }
+            finally { app.Await(workspace.ShutDownForQuit()); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+}

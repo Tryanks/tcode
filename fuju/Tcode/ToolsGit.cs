@@ -63,7 +63,7 @@ public sealed partial class Workspace
                 }
             else
                 files.Add(Text(L("git.commit.no_changes")));
-            return Column(actions, files).Gap(4);
+            return Column(actions, files).AlignItems(Align.Stretch).Gap(4);
         }),
         TextField(() => CommitSummary, value => CommitSummary = value).Header(L("git.commit.message_label")),
         TextField(() => FeatureBranch, value => FeatureBranch = value).Placeholder(L("git.commit.create_feature_branch")),
@@ -81,7 +81,7 @@ public sealed partial class Workspace
             _ = DiffVersion;
             if (gitDiff is null)
                 return null;
-            var rows = Column().Gap(4);
+            var rows = Column().AlignItems(Align.Stretch).Gap(4);
             var branches = ToolItems(gitDiff["branches"]).Select(b => b.ToString()).ToArray();
             if (BranchDiff && branches.Length > 0)
                 rows.Add(ComboBox(() => DiffBase.Length > 0 ? DiffBase : ToolString(gitDiff, "base"),
@@ -100,7 +100,7 @@ public sealed partial class Workspace
             if (!ToolItems(gitDiff["changes"]).Any())
                 rows.Add(Text(L("diff.empty")));
             return rows;
-        })).Gap(8);
+        })).AlignItems(Align.Stretch).Gap(8);
 
     private bool CanCommit()
     {

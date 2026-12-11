@@ -87,6 +87,7 @@ public sealed partial class Workspace
 
     private Node WithShortcuts(Node node) => node.OnKeyDown(e =>
     {
+        if (MigrationState.Length > 0) return;
         if (e.Matches(new KeyChord('k', KeyModifiers.Primary))) Page = Page == "palette" ? "chat" : "palette";
         else if (e.Matches(new KeyChord(',', KeyModifiers.Primary))) Page = "settings";
         else if (e.Key == Key.Escape && Page is "tools" or "settings" or "palette") OpenConversation();

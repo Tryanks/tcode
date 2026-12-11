@@ -106,6 +106,7 @@ public sealed partial class Workspace
 
     private void PaneShortcut(KeyEventArgs e)
     {
+        if (MigrationState.Length > 0) return;
         if (e.Handled || Page is "settings" or "palette" or "family" or "settled") return;
         var mod = KeyModifiers.Primary;
         var chords = mod | KeyModifiers.Alt;

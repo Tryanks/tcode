@@ -19,7 +19,7 @@
   </Target>
   <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
     <AndroidManifestOverlay Include="$(MSBuildThisFileDirectory)Android/Services.xml" />
-    <AndroidJavaSource Include="$(MSBuildThisFileDirectory)../../crates/android/host/app/src/main/java/com/tryanks/tcode/QrScannerActivity.java" />
+    <AndroidJavaSource Include="$(MSBuildThisFileDirectory)../../crates/android/host/app/src/main/java/com/tryanks/tcode/QrScannerActivity.java" Bind="false" />
     <PackageReference Include="Xamarin.AndroidX.Camera.Camera2" Version="1.6.2" />
     <PackageReference Include="Xamarin.AndroidX.Camera.Lifecycle" Version="1.6.2" />
     <PackageReference Include="Xamarin.AndroidX.Camera.View" Version="1.6.2" />

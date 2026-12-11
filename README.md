@@ -69,8 +69,8 @@ send it as context), an embedded preview browser the agent can drive over MCP,
 and a live plan/task panel.
 
 <div align="center">
-<img src="docs/images/diff.png" width="49%" alt="Working-tree changes for search.ts in Tcode’s Fuju desktop client">
-<img src="docs/images/queue.png" width="49%" alt="A queued follow-up about search tests above the Fuju message composer">
+<img src="docs/images/diff.png" width="840" alt="A notebook search conversation next to the working-tree diff for search.ts in Tcode’s Fuju desktop client">
+<img src="docs/images/queue.png" width="840" alt="A queued follow-up about search tests above the Fuju message composer">
 </div>
 
 ## Supported agents

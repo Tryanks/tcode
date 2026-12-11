@@ -126,7 +126,7 @@ fn the_gui_can_retry_a_failed_legacy_upgrade_and_read_the_imported_thread() {
         "content":{"session_id":"saved","before":1,"limit":1}}}})
     )
     .unwrap();
-    drop(input);
+    input.flush().unwrap();
     let response: Value = output
         .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap())
         .find(|frame| frame["content"]["id"] == 7)
@@ -135,5 +135,6 @@ fn the_gui_can_retry_a_failed_legacy_upgrade_and_read_the_imported_thread() {
         response["content"]["result"]["Ok"]["content"]["records"][0]["event"]["turn_id"],
         "existing"
     );
+    drop(input);
     assert!(child.wait().unwrap().success());
 }
