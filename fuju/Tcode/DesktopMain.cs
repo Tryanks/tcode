@@ -52,14 +52,16 @@ internal static class DesktopMain
         }
 #if TCODE_WINDOWS || TCODE_MACOS
         using var platform = new DesktopPlatform();
+        Fuju.Platform.IPlatform graphics = platform;
 #else
         using var fonts = new Fuju.Linux.Typography.LinuxTextSystem();
-        var text = new BundledTextSystem(fonts);
+        using var text = new LinuxTextSystem(fonts);
         using var platform = new DesktopPlatform(text);
         text.InterfaceFamily = () => platform.Appearance.InterfaceFontFamily;
         DesignWindow.Wayland = platform.Backend == Fuju.Linux.LinuxBackend.Wayland;
+        var graphics = new LinuxTextPlatform(platform, text);
 #endif
-        try { return App.Run(new MainApp(), platform); }
+        try { return App.Run(new MainApp(), graphics); }
         finally { if (DesignWindow.Wayland) WaylandPreviewBridge.Leave(); }
     }
 }

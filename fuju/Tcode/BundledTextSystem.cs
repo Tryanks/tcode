@@ -5,13 +5,11 @@ using Fuju.Typography;
 namespace Tcode;
 
 /// <summary>Matches the bundled interface face the original font database selects on Linux and Web.</summary>
-internal sealed class BundledTextSystem(ITextSystem backend) : ITextSystem
+internal class BundledTextSystem(ITextSystem backend) : ITextSystem
 {
-    // The original FontDB matches faces by their OS/2 weight. Tcode supplies one DM Sans file
-    // with a nominal weight of 400. Applying its wght axis here changes both ink and advances.
     internal Func<string?>? InterfaceFamily { get; set; }
 
-    public FontId ResolveFont(in FontDescriptor descriptor)
+    public virtual FontId ResolveFont(in FontDescriptor descriptor)
     {
         var request = descriptor.Family is "DM Sans" or "DM Sans 9pt"
             ? descriptor with { Weight = 400 } : descriptor;
@@ -22,11 +20,11 @@ internal sealed class BundledTextSystem(ITextSystem backend) : ITextSystem
         return face;
     }
 
-    public void AddFont(ReadOnlySpan<byte> data) => backend.AddFont(data);
+    public virtual void AddFont(ReadOnlySpan<byte> data) => backend.AddFont(data);
     public FontMetrics GetFontMetrics(FontId font, float size) => backend.GetFontMetrics(font, size);
     public void ShapeRun(ReadOnlySpan<char> text, in ShapingRun run, GlyphBuffer output) =>
         backend.ShapeRun(text, run, output);
-    public GlyphBitmap RasterizeGlyph(FontId font, ushort glyph, float size, float scale, float subpixelX) =>
+    public virtual GlyphBitmap RasterizeGlyph(FontId font, ushort glyph, float size, float scale, float subpixelX) =>
         backend.RasterizeGlyph(font, glyph, size, scale, subpixelX);
     public ColorGlyphBitmap RasterizeColorGlyph(FontId font, ushort glyph, float size, float scale, float subpixelX, Color foreground) =>
         backend.RasterizeColorGlyph(font, glyph, size, scale, subpixelX, foreground);

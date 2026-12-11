@@ -11,6 +11,7 @@ members = [
     "crates/fuju-host",
     "crates/fuju-mobile",
     "crates/fuju-wayland",
+    "crates/fuju-text",
     "crates/fuju-markup",
     "crates/web",
     "crates/services",

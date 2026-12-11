@@ -11673,6 +11673,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tcode-fuju-text"
+version = "0.1.0"
+dependencies = [
+ "swash",
+]
+
+[[package]]
 name = "tcode-fuju-wayland"
 version = "0.1.0"
 dependencies = [

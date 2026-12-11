@@ -72,6 +72,7 @@ jobs:
               bin="$RUNNER_TEMP/tcode-install/bin"
               test -x "$bin/Tcode"
               test -s "$bin/libtcode_wayland_preview.so"
+              test -s "$bin/libtcode_fuju_text.so"
               test -s "$RUNNER_TEMP/tcode-install/share/licenses/tcode/Fuju/THIRD-PARTY-NOTICES"
               "$bin/tcode-fuju-host" --help
               ;;

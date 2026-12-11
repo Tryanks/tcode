@@ -24,7 +24,8 @@
     <FujuAppCategory Condition="'$(_TcodeRid)' == 'osx-arm64'">public.app-category.developer-tools</FujuAppCategory>
     <_TcodeHostName>tcode-fuju-host</_TcodeHostName>
     <_TcodeWaylandLibrary Condition="$(_TcodeRid.StartsWith('linux-'))">libtcode_wayland_preview.so</_TcodeWaylandLibrary>
-    <_TcodeWaylandPackage Condition="'$(_TcodeWaylandLibrary)' != ''">-p tcode-fuju-wayland</_TcodeWaylandPackage>
+    <_TcodeLinuxPackages Condition="'$(_TcodeWaylandLibrary)' != ''">-p tcode-fuju-wayland -p tcode-fuju-text</_TcodeLinuxPackages>
+    <_TcodeTextLibrary Condition="$(_TcodeRid.StartsWith('linux-'))">libtcode_fuju_text.so</_TcodeTextLibrary>
     <_TcodeHostName Condition="$(_TcodeRid.StartsWith('win-'))">tcode-fuju-host.exe</_TcodeHostName>
   </PropertyGroup>
 
@@ -35,16 +36,23 @@
              Link="$(_TcodeWaylandLibrary)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(_TcodeTextLibrary)' != ''">
+    <Content Include="$(_TcodeTargetDir)/$(_TcodeCrossDir)$(_TcodeProfile)/$(_TcodeTextLibrary)" Link="$(_TcodeTextLibrary)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="BuildTcodeLinuxText" BeforeTargets="PrepareForBuild" Condition="'$(_TcodeTextLibrary)' != '' and '$(BuildTcodeHost)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="$(_TcodeRoot)" Command="cargo build --locked -p tcode-fuju-text $(_TcodeReleaseFlag) $(_TcodeCrossTarget) --target-dir &quot;$(_TcodeTargetDir)&quot;" />
+  </Target>
   <Import Project="../Directory.Build.targets" />
 
   <Target Name="BuildTcodeRustHost" BeforeTargets="PrepareForBuild"
           Condition="'$(BuildTcodeHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <Error Condition="'$(_TcodeRustTarget)' == ''" Text="The Fuju desktop client does not support the runtime identifier '$(_TcodeRid)'." />
-    <Exec WorkingDirectory="$(_TcodeRoot)" Command="cargo build --locked -p tcode-fuju-host $(_TcodeWaylandPackage) $(_TcodeReleaseFlag) $(_TcodeCrossTarget) --target-dir &quot;$(_TcodeTargetDir)&quot;" />
+    <Exec WorkingDirectory="$(_TcodeRoot)" Command="cargo build --locked -p tcode-fuju-host $(_TcodeLinuxPackages) $(_TcodeReleaseFlag) $(_TcodeCrossTarget) --target-dir &quot;$(_TcodeTargetDir)&quot;" />
   </Target>
 
   <Target Name="PackageTcodeLinuxHost" AfterTargets="_FujuLinuxPackageBinaries">
-    <Copy SourceFiles="$(PublishDir)$(_TcodeHostName);$(PublishDir)$(_TcodeWaylandLibrary)" DestinationFolder="$(_FujuLinuxTree)bin" />
+    <Copy SourceFiles="$(PublishDir)$(_TcodeHostName);$(PublishDir)$(_TcodeWaylandLibrary);$(PublishDir)$(_TcodeTextLibrary)" DestinationFolder="$(_FujuLinuxTree)bin" />
     <Exec Command="chmod 755 &quot;$(_FujuLinuxTree)bin/$(_TcodeHostName)&quot;" />
   </Target>
 

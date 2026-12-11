@@ -484,3 +484,42 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Linux glyph rendering
+
+Fuju 0.1.0-preview.15 is published from eimsound/Fuju commit 98ecbcf56b44323ec6d0a1ee650790cdc0110504 under Apache-2.0. The Linux client uses its public scene, texture and shader APIs.
+https://github.com/eimsound/Fuju/tree/98ecbcf56b44323ec6d0a1ee650790cdc0110504
+
+Official NuGet archives and SHA-256 checksums
+Fuju 357af3f0e84615c21f94c0ff4fc578975e623c36e0af8e103fd8b5cdffbefa2f
+Fuju.Linux 4627d2c8d03a9d96c198241485c37f78be00003e05ce687b4d2ba16098494f15
+https://www.nuget.org/packages/Fuju/0.1.0-preview.15
+https://www.nuget.org/packages/Fuju.Linux/0.1.0-preview.15
+
+Swash 0.2.10, by Chad Brokaw, uses the same source as the original Linux glyph renderer.
+https://github.com/dfrg/swash/tree/7773843df0d63cd468db61a29c152b5e7a99d4ab
+https://static.crates.io/crates/swash/swash-0.2.10.crate
+Archive SHA-256 6c2499c2d826531388872b2268718aed907a39bd785ab0dcfe57fab26283f92e
+
+Swash, Zeno and Yazi (Copyright (c) 2020 Chad Brokaw), Fontations (Copyright (c) 2019 Fontations Developers), once_cell, and bytemuck (Copyright (c) 2019 Daniel "Lokathor" Gee) are distributed under Apache-2.0. Fuju's distribution includes the full Apache-2.0 license in its bundled LICENSE file.
+
+The subpixel contrast and gamma calculation is adapted from Microsoft Terminal, commit 1283c0f5b99a2961673249fa77c6b986efb5086c, src/renderer/atlas/dwrite.hlsl.
+Copyright (c) Microsoft Corporation. Licensed under the MIT license:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

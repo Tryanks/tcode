@@ -58,7 +58,8 @@ internal static class SidebarChrome
 
     internal static Node TitleBar(string brand) =>
         Row(Text(brand).FontWeight(500).FontSize(14).Foreground(Design.SidebarInk))
-            .Height(52).Padding(Math.Max(8, Design.TrafficInset), 0, 8, 0).AlignItems(Align.Center).WindowDrag();
+            .Height(52).Padding(Math.Max(8, Design.TrafficInset), 0, 8, OperatingSystem.IsLinux() ? 2 : 0)
+            .AlignItems(Align.Center).WindowDrag();
 
     internal static Node PhoneTitle(string title, Node machines, Node create, Node settings) =>
         Stack(Text(title).FontSize(16).FontWeight(550).AlignSelf(Align.Center, Align.Center),
@@ -71,7 +72,7 @@ internal static class SidebarChrome
         var editing = new Signal<bool>(palette == null);
         return Dynamic(() =>
         {
-            var field = Row(Design.Icon("search", 16).Foreground(Design.Muted)).AlignItems(Align.Center)
+            var field = Row(Design.Icon("search", compact ? 16 : 14).Foreground(Design.Muted)).AlignItems(Align.Center)
                 .Gap(8).CornerRadius(9).Height(compact ? 44 : 32).Background(Design.Secondary).Padding(10, 0, 10, 0);
             if (editing.Value || value().Length > 0)
             {
