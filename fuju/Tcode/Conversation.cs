@@ -448,7 +448,8 @@ public sealed partial class Workspace
         var extras = new List<MenuEntry>();
         if (options.Length != 0) extras.Add(MenuFlyoutItem(L("composer.more_controls"),
             () => _ = ComposerPanel(L("composer.more_controls"), () => ProviderChoices(options))));
-        extras.Add(MenuFlyoutItem(L("pull_requests.agent_sees"), () => _ = ComposerPanel(L("pull_requests.agent_sees"), SessionActivity)));
+        if (SessionStatus?["injected_tools"] != null)
+            extras.Add(MenuFlyoutItem(L("pull_requests.agent_sees"), () => _ = OpenAgentTools()));
         if (narrow)
             controls.Add(Design.IconButton("ellipsis", L("composer.more_controls"), () => {}, 15, 24).MenuFlyout(extras.ToArray()));
         else controls.ContextMenu(extras.ToArray());

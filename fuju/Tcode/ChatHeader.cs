@@ -43,14 +43,18 @@ public sealed partial class Workspace
 
         private Node Compact(string title, JsonNode? project)
         {
-            var back = Design.IconButton("chevron-left", chat.L("mobile.threads"), () => owner.Page = "threads", 20, 36);
-            var tools = Design.IconButton("panel-right", chat.L("chat.panels"), chat.OpenCompactPanels, 18, 36);
-            var heading = Column(Text(title).FontSize(16).FontWeight(500).MaxLines(1)).AlignItems(Align.Center);
+            var backLabel = chat.L("mobile.threads");
+            var back = Row(Design.Icon("chevron-left", 16), Text(backLabel).FontSize(16).LineHeight(24))
+                .Gap(8).Padding(12, 0).Height(44).AlignItems(Align.Center).CornerRadius(8)
+                .Focusable().Clickable(() => owner.Page = "threads").Role(SemanticRole.Button).AccessibleName(backLabel);
+            var tools = Design.IconButton("panel-right", chat.L("chat.panels"), chat.OpenCompactPanels, 16, 44);
+            var heading = Column(Text(title).FontSize(16).LineHeight(24).FontWeight(500).MaxLines(1)).MinWidth(0).AlignItems(Align.Center);
             if ((string?)project?["name"] is { } projectName)
-                heading.Add(Text(projectName).FontSize(12).Foreground(Design.Muted).MaxLines(1));
-            return Row(Row(back).Grow(), heading,
-                Row(Design.IconButton("search", chat.L("palette.actions"), owner.OpenPalette, 18, 36), tools)
-                    .Grow().Justify(Justify.End)).Padding(8, 0).AlignItems(Align.Center).Height(52);
+                heading.Add(Text(projectName).FontSize(14).LineHeight(20).Foreground(Design.Muted).MaxLines(1));
+            return Column(Row(Row(back).MinWidth(104).Grow(), heading,
+                    Row(Design.IconButton("search", chat.L("palette.actions"), owner.OpenPalette, 16, 44), tools)
+                        .MinWidth(104).Grow().Gap(4).Justify(Justify.End)).Padding(8, 0).AlignItems(Align.Center).Grow(),
+                Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch).Height(52);
         }
 
         private IEnumerable<(string Mode, string Icon, string Key)> Tools()
@@ -68,6 +72,48 @@ public sealed partial class Workspace
 
         private IEnumerable<MenuEntry> ToolMenu() => Tools().Select(tool =>
             MenuFlyoutItem(chat.L(tool.Key), WindowMenuAnchor.Action(chat.window, () => chat.OpenTool(tool.Mode))));
+
+        private MenuEntry[] TitleMenu(string title, bool draft)
+        {
+            string session = chat.SessionId;
+            var items = new List<MenuEntry>();
+            bool CanChangeThread() => !chat.ViewOnly && chat.SessionId == session &&
+                !Entries((chat.paneOwner ?? chat).projectMoves?["moving"]).Any(move =>
+                    (string?)move["project_id"] == (string?)chat.SessionMeta?["project_id"]);
+            void Add(string key, Action select, Func<bool>? enabled = null) => items.Add(MenuFlyoutItem(chat.L(key),
+                WindowMenuAnchor.Action(chat.window, select), isEnabled: enabled));
+            void Copy(string text)
+            {
+                if (chat.window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(text);
+            }
+            if (!string.IsNullOrEmpty(title)) Add("chat.copy_title", () => Copy(title));
+            var meta = chat.SessionMeta;
+            if (!chat.ViewOnly || chat.SessionStatus?["injected_tools"] != null)
+            {
+                if (items.Count != 0) items.Add(MenuFlyoutSeparator());
+                if (!chat.ViewOnly)
+                {
+                    Add("pull_requests.link_menu", () => _ = chat.PromptPullRequest(session), CanChangeThread);
+                    if (!draft && meta != null && meta["worktree"] == null)
+                        Add("sidebar.ctx_move_thread", () => _ = chat.MoveThread(meta), CanChangeThread);
+                    if (chat.SessionStatus?["control"]?["self_settle"] != null)
+                        Add("control.self_settle.revoke", () => chat.Command("revoke_self_settle", SessionFields(session)), CanChangeThread);
+                }
+                if (chat.SessionStatus?["injected_tools"] != null)
+                    Add("pull_requests.agent_sees", () => _ = chat.OpenAgentTools());
+            }
+            if (chat.EditorDirectory is { } path)
+            {
+                if (items.Count != 0) items.Add(MenuFlyoutSeparator());
+                if (chat.IsLocalHost) Add("chat.open", () => chat.RevealProject(path));
+                if (chat.CanOpenEditor)
+                    Add(chat.IsLocalHost ? "chat.open_zed" : "chat.open_zed_remote", () => _ = chat.OpenEditor());
+                if (chat.IsLocalHost) Add("chat.reveal_in_file_manager", () => chat.RevealProject(path));
+                if (chat.IsLocalHost || chat.CanOpenEditor) items.Add(MenuFlyoutSeparator());
+                Add("chat.copy_path", () => Copy(path));
+            }
+            return items.ToArray();
+        }
 
         private Node Desktop(string title, bool draft, JsonNode? project)
         {
@@ -91,10 +137,10 @@ public sealed partial class Workspace
                 path.Add(Text((bool?)project["quick_chat"] == true ? chat.L("sidebar.quick_chat") : name).FontSize(16).FontWeight(500).MaxLines(1).MaxWidth(200));
                 path.Add(Text("/").FontSize(16).Foreground(Design.Muted));
             }
-            var label = Text(title).MaxLines(1).FontSize(16).FontWeight(500)
+            var label = Text(title).TestId("header-thread-title").MaxLines(1).FontSize(16).FontWeight(500)
                 .Foreground(draft || !session ? Design.Muted : Design.Ink).MinWidth(0);
             if (session)
-                label.ContextMenu(chat.ThreadManagementActions(chat.SessionId).ToArray());
+                label.ContextMenu(TitleMenu(title, draft));
             path.Add(label);
             bar.Add(path);
 

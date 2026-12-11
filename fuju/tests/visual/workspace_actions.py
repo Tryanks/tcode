@@ -63,6 +63,12 @@ def capture_actions(window):
         window.key("BackSpace")
     visit("header-open-menu", lambda: arrow("Open", 40), "Copy path", verify=copy_directory)
     visit("pane-menu", lambda: window.click(window.width - 20, 26), "Split", region=(window.width - 410, 44, window.width, 440))
+    def title_menu():
+        menu_at("Search notebook titles", x_min=260, y_max=48)
+
+    visit("header-title-menu", title_menu, "Copy title", region=(255, 35, window.width, 470))
+    visit("header-agent-tools", lambda: choose(title_menu, "What the model sees"), "Tools",
+          region=(300, 80, 900, 580))
     visit("thread-menu", thread, "Rename thread")
     visit("project-add", lambda: window.click(237, 138), "Add project", region=(257, 30, window.width, window.height))
     visit("project-icon", lambda: choose(project, "Change project icon"), "Change project icon", region=(260, 35, 1060, 700))

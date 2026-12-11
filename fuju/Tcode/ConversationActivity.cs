@@ -13,16 +13,7 @@ public sealed partial class Workspace
         string id = SessionId;
         var panel = Column().Gap(4).AlignItems(Align.Stretch);
         if (SessionStatus?["injected_tools"] is { } injected)
-            panel.Add(Expander(L("pull_requests.agent_sees"), () =>
-            {
-                var details = Column().Gap(4);
-                if (!Flag(injected, "attached")) details.Add(Text(L("pull_requests.agent_not_attached")).Wrap());
-                foreach (var tool in Elements(injected["tools"]).OfType<JsonArray>().Where(t => t.Count == 2))
-                    details.Add(Text(tool[0]?.ToString() + " · " + tool[1]?.ToString()).Wrap().Selectable());
-                foreach (var instruction in Elements(injected["instructions"]))
-                    details.Add(Text(Field(instruction, "text")).Wrap().Selectable());
-                return details;
-            }));
+            panel.Add(Expander(L("pull_requests.agent_sees"), () => AgentToolsBody(injected)));
         if (SessionStatus?["goal"] is { } goal)
             panel.Add(Text(L("composer.goal_header").Replace("%{status}", L("composer.goal_" + Field(goal, "status"))) + " · " + Field(goal, "objective")).Wrap());
         if (SessionStatus?["turn_retry"] is { } retry)

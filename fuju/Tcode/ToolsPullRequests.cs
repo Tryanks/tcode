@@ -13,8 +13,7 @@ public sealed partial class Workspace
 
     [State] private partial bool PrShowConversation { get; set; }
     [State] private partial bool PrShowsTools { get; set; }
-    private static readonly ColorToken PrFailureBorder = ColorToken.Define(Color.Argb(0x47FF3B30), Color.Argb(0x47FF453A));
-    private readonly Dictionary<string, string> prReadErrors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? Code, string Message)> prReadErrors = new(StringComparer.Ordinal);
     private JsonNode? selectedPrKey;
     private JsonNode? prConversation;
     private JsonNode? prActionState;
@@ -56,15 +55,8 @@ public sealed partial class Workspace
             return Column(Row(Design.Icon("bot", 13), Text(label).FontSize(12).Color(Design.Muted))
                 .AlignItems(Align.Center).Gap(5).Padding(12, 0).Height(32)
                 .Clickable(() => PrShowsTools = !PrShowsTools).AccessibleName(label),
-                Show(() => PrShowsTools, () =>
-                {
-                    var body = Column().Gap(4).AlignItems(Align.Stretch).Padding(12, 4);
-                    foreach (var tool in ToolItems(injected["tools"]).OfType<JsonArray>().Where(t => t.Count == 2))
-                        body.Add(Column(Text(tool[0]?.ToString() ?? "").Font(Design.Mono), Text(tool[1]?.ToString() ?? "").Wrap().Color(Design.Muted)));
-                    if (!ToolBool(injected, "attached")) body.Add(Text(L("pull_requests.agent_not_attached")).Wrap().Color(Design.Muted));
-                    foreach (var instruction in ToolItems(injected["instructions"])) body.Add(Text(ToolString(instruction, "text")).Wrap().Selectable());
-                    return ScrollView(body).MaxHeight(220);
-                })).AlignItems(Align.Stretch);
+                Show(() => PrShowsTools, () => ScrollView(AgentToolsBody(injected).Padding(12, 4))
+                    .Grow())).AlignItems(Align.Stretch).Grow(() => PrShowsTools && !Design.Compact ? 1 : 0);
         });
         if (links.Count == 0)
         {
@@ -142,7 +134,7 @@ public sealed partial class Workspace
             string label = L("pull_requests." + prefix + state);
             var tone = state is "passing" or "approved" ? Design.Positive : state is "failing" or "changes_requested" ? Design.Negative : Design.Warning;
             var row = Row(Design.Icon(icon, 14).Foreground(tone)).AlignItems(Align.Center).Gap(4).ToolTip(label);
-            if (labels) row.Add(Text(label).FontSize(12));
+            if (labels) row.Add(Text(label).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16));
             yield return row;
         }
     }
@@ -157,37 +149,76 @@ public sealed partial class Workspace
         if (link?["url"] is { } url) bar.Add(Design.IconButton("external-link", L("pull_requests.media.open_in_browser"), () => _ = OpenExternal(url.ToString()), 14));
         if (link != null) bar.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()), () => { }, 14)
             .MenuFlyout(PrLinkMenu(link, key)));
-        var details = Column().Gap(8).Padding(8).AlignItems(Align.Stretch);
-        details.Add(Row(Design.Icon("git-pull-request", 15).Foreground(Design.Positive), Text(ToolString(snapshot, "title")).FontSize(16).Wrap().Grow())
-            .Gap(7).AlignItems(Align.Center));
-        details.Add(Row(Text("#" + key["number"]).Font(Design.Mono).FontSize(12),
-            Text(L("pull_requests.state_" + (ToolBool(snapshot, "is_draft") ? "draft" : (string?)snapshot?["state"] ?? "unknown"))).FontSize(12)
-                .Color(Design.Positive).Padding(7, 1).CornerRadius(6).Background(AddedBand),
-            Text(ToolString(snapshot?["author"], "login")).FontSize(12).Color(Design.Muted),
-            Text(ToolString(snapshot, "base_branch") + " ← " + ToolString(snapshot, "head_branch")).Font(Design.Mono).FontSize(12).Color(Design.Muted))
-            .Gap(6).AlignItems(Align.Center));
-        var badges = Row().Gap(8);
-        foreach (var badge in PrBadges(snapshot, true)) badges.Add(badge);
-        details.Add(badges);
+        bool compact = Design.Compact;
+        int secondaryFont = compact ? 14 : 12, secondaryHeight = compact ? 20 : 16;
+        var details = Column().AlignItems(Align.Stretch);
+        string state = ToolBool(snapshot, "is_draft") ? "draft" : (string?)snapshot?["state"] ?? "unknown";
+        var (icon, tone) = state switch
+        {
+            "open" => ("git-pull-request", Design.Positive),
+            "merged" => ("git-merge", Design.Merged),
+            "closed" => ("git-pull-request-closed", Design.Danger),
+            "draft" => ("git-pull-request-draft", Design.Muted),
+            _ => ("git-pull-request", Design.Muted),
+        };
+        var heading = Row(Design.Icon(icon, 16).Foreground(tone),
+            Text((string?)snapshot?["title"] ?? ToolString(key, "repository")).FontSize(16).LineHeight(24)
+                .FontWeight(500).Wrap().Grow()).Gap(8).AlignItems(Align.Center);
+        var metadata = Wrap(Text("#" + key["number"]).Font(Design.Mono).FontSize(secondaryFont)
+                .LineHeight(secondaryHeight).Color(Design.Muted),
+            Text(L("pull_requests.state_" + state)).FontSize(12).LineHeight(16).FontWeight(500)
+                .Color(tone).Padding(8, 1).CornerRadius(6).Background(window.Theme.Get(tone).WithAlpha(.1f)))
+            .Gap(8, 2).AlignItems(Align.Center);
+        if ((string?)snapshot?["author"]?["login"] is { Length: > 0 } author)
+        {
+            string initial = System.Globalization.StringInfo.GetNextTextElement(author).ToUpperInvariant();
+            var avatar = Row(Text(initial).FontSize(8).FontWeight(500).Color(Design.Muted)).Width(16).Height(16)
+                .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(8).Background(Design.MutedSurface);
+            metadata.Add(Row(avatar, Text(author).FontSize(secondaryFont).LineHeight(secondaryHeight).Color(Design.Muted))
+                .Gap(4).AlignItems(Align.Center));
+        }
+        if (snapshot != null)
+            metadata.Add(Text(ToolString(snapshot, "base_branch") + " ← " + ToolString(snapshot, "head_branch"))
+                .Font(Design.Mono).FontSize(secondaryFont).LineHeight(secondaryHeight).MaxWidth(320).MaxLines(1).Color(Design.Muted));
+        var header = Column(heading, metadata).AlignItems(Align.Stretch).Gap(4).Padding(compact ? 16 : 8, 8);
+        var badges = PrBadges(snapshot, true).ToArray();
+        if (state == "open" && badges.Length != 0) header.Add(Row(badges).Gap(8).AlignItems(Align.Center));
+        details.Add(header);
+
         Node Segment(string label, bool conversation)
         {
-            var node = Row(Text(label).FontSize(14)).Height(30).Grow().AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(7);
-            if (PrShowConversation == conversation) node.Background(Design.Popover);
+            bool selected = PrShowConversation == conversation;
+            var node = Row(Text(label).FontSize(compact ? 16 : 14).Color(selected ? Design.Ink : Design.Muted))
+                .Height(compact ? 44 : 28).Grow().AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(7);
+            if (selected) node.Background(Design.Popover);
             return node.Clickable(() => PrShowConversation = conversation).AccessibleName(label);
         }
         string fileLabel = snapshot?["changed_files"] is { } n ? L("pull_requests.detail.files_count").Replace("%{count}", n.ToString()) : L("pull_requests.detail.files");
         var tabs = Row(Row(Segment(fileLabel, false), Segment(L("pull_requests.detail.conversation"), true)).Padding(2).CornerRadius(8)
-            .Background(Design.Secondary).Grow()).AlignItems(Align.Center).Gap(5);
-        if (snapshot?["additions"] != null) tabs.Add(Text("+" + snapshot["additions"]).FontSize(12).Color(Design.Positive));
-        if (snapshot?["deletions"] != null) tabs.Add(Text("−" + snapshot["deletions"]).FontSize(12).Color(Design.Negative));
+            .Background(Design.Secondary).Grow()).AlignItems(Align.Center).Gap(compact ? 8 : 4)
+            .Padding(compact ? 16 : 8, compact ? 8 : 4);
+        if (snapshot?["additions"] != null && snapshot["deletions"] != null)
+            tabs.Add(Row(Text("+" + snapshot["additions"]).FontSize(secondaryFont).Color(Design.Positive),
+                Text("−" + snapshot["deletions"]).FontSize(secondaryFont).Color(Design.Negative)).Gap(4));
         details.Add(tabs);
         string section = PrShowConversation ? "conversation" : "files";
-        if (prReadErrors.TryGetValue(section, out var why))
-            details.Add(Column(Text(L("pull_requests." + section + ".load_failed")).FontSize(16),
-                Text(why).FontSize(13).Color(Design.Muted).Wrap(),
-                Row(Text(L("pull_requests.detail.retry"))).Padding(6, 0).CornerRadius(7).Border(1, Design.Border)
-                    .Clickable(() => _ = ReadPullRequest(key)).AlignSelf(Align.Start)).Gap(6).Padding(12)
-                .Background(RemovedBand).CornerRadius(9).Border(1, PrFailureBorder));
+        if (prReadErrors.TryGetValue(section, out var failure) && failure.Code is
+            "pull_request_no_credential" or "pull_request_host_disabled" or "pull_request_not_found")
+        {
+            details.Add(PrUnavailable(key, link, failure.Code));
+        }
+        else if (failure.Message != null)
+        {
+            var danger = window.Theme.Get(Design.Danger);
+            var retry = Row(Text(L("pull_requests.detail.retry")).FontSize(16)).Padding(6, 0)
+                .Height(20).AlignItems(Align.Center).CornerRadius(7).Border(1, Design.Border)
+                .Clickable(() => _ = ReadPullRequest(key)).AlignSelf(Align.Start);
+            var notice = Column(Text(L("pull_requests." + section + ".load_failed")).FontSize(16).LineHeight(24).FontWeight(500),
+                Text(failure.Message).FontSize(secondaryFont).LineHeight(secondaryHeight).Color(Design.Muted).Wrap(), retry)
+                .AlignItems(Align.Stretch).Gap(8).Padding(12, 10).CornerRadius(9)
+                .Background(danger.WithAlpha(.12f)).Border(1, danger.WithAlpha(.22f));
+            details.Add(Column(notice).AlignItems(Align.Stretch).Padding(12));
+        }
         if (PrShowConversation && prConversation != null) details.Add(PrDiscussion(key, prConversation));
         if (PrShowConversation && prActionState != null) details.Add(PrActions(key, prActionState, prConversation?["permissions"]));
         if (!PrShowConversation && prFiles.Count > 0)
@@ -222,6 +253,36 @@ public sealed partial class Workspace
                 ScrollView(details).Grow()).AlignItems(Align.Stretch).Grow();
         }
         return Column(bar.AlignItems(Align.Center).Height(39).Padding(8, 0), Spacer().Height(1).Background(Design.Border), details).AlignItems(Align.Stretch);
+    }
+
+    private Node PrUnavailable(JsonNode key, JsonNode? link, string code)
+    {
+        string host = ToolString(key, "host");
+        var git = Settings?["source_control"];
+        string kind = (string?)(git?["hosts"]?[host]?["kind"] ?? git?["status"]?[host]?["kind"])
+            ?? GitKinds.FirstOrDefault(item => GitPublicHost(item) == host) ?? "";
+        string hostName = kind is "" or "forgejo" or "gitea" ? host : GitKindName(kind);
+        string noun = kind == "gitlab" ? "gitlab" : "github";
+        bool missing = code == "pull_request_not_found";
+        var title = missing ? L("pull_requests.detail.unavailable_title")
+            .Replace("%{pr_title}", L("pull_requests.noun_title." + noun)).Replace("%{number}", ToolString(key, "number"))
+            : L("pull_requests.detail.no_credential_title").Replace("%{host_name}", hostName)
+                .Replace("%{pr}", L("pull_requests.noun." + noun));
+        var message = Column(Design.Icon(missing ? "git-pull-request" : "lock", 24).Foreground(Design.Muted),
+            Text(title).FontSize(18).LineHeight(28).FontWeight(600).Wrap().MaxWidth(280).TextAlign(TextAlignment.Center))
+            .Padding(24).Gap(8).Grow().Justify(Justify.Center).AlignItems(Align.Center);
+        if (missing)
+        {
+            message.Add(Text(L("pull_requests.detail.unavailable_desc")).FontSize(14).LineHeight(20).Color(Design.Muted)
+                .Wrap().MaxWidth(280).TextAlign(TextAlignment.Center));
+            var actions = Row(AlertButton(L("pull_requests.detail.retry"), () => _ = ReadPullRequest(key), outline: true)).Gap(8);
+            if ((string?)link?["url"] is { Length: > 0 } url)
+                actions.Add(Row(Text(L("pull_requests.open_on_host").Replace("%{host_name}", hostName)).FontSize(14))
+                    .AlignItems(Align.Center).Height(24).Padding(8, 0).CornerRadius(6)
+                    .Hover(style => style.Background(Design.Hover)).Clickable(() => _ = OpenExternal(url)));
+            message.Add(actions);
+        }
+        return message;
     }
 
     private JsonObject PrTarget(JsonNode key) =>
@@ -322,7 +383,7 @@ public sealed partial class Workspace
                 if (generation != prGeneration || !Current(current)) return;
                 if (type is "files" or "conversation" or "action_state" or "viewed_files")
                 {
-                    prReadErrors[type] = ex.Message;
+                    prReadErrors[type] = ((ex as Connection.Rejected)?.Code, ex.Message);
                     PullRequestVersion++;
                 }
                 else Error = ex.Message;

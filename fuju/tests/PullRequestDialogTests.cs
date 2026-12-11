@@ -30,14 +30,19 @@ public sealed class PullRequestDialogTests
             using var app = UITest.Mount(() => workspace, new Size(1200, 800));
             bool Shows(string text) => app.FindAllContainingText(text).Any(n => n.Content == text);
             void WaitFor(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));
+            void Click(Node node)
+            {
+                var box = node.BoundsInWindow;
+                app.Window.Click(new Point(box.X + box.Width / 2, box.Y + box.Height / 2));
+            }
             try
             {
                 WaitFor(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "open-tools-dock"));
-                app.Click(app.FindByTestId("open-tools-dock"));
+                Click(app.FindByTestId("open-tools-dock"));
                 WaitFor(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "tool-pullrequests"));
-                app.Click(app.FindByTestId("tool-pullrequests"));
+                Click(app.FindByTestId("tool-pullrequests"));
                 WaitFor(() => Shows("Link pull request…"));
-                app.Click(app.FindByText("Link pull request…"));
+                Click(app.FindByText("Link pull request…"));
                 WaitFor(() => Shows("Paste a pull request URL."));
                 app.Press(Key.Enter);
                 WaitFor(() => Shows("Paste a pull request URL, or enter 123 or #123."));
@@ -49,6 +54,16 @@ public sealed class PullRequestDialogTests
                 Assert.IsEmpty(workspace.Error);
                 app.Press(Key.Escape);
                 WaitFor(() => !Shows("Paste a pull request URL."));
+                app.RightClick(app.FindByTestId("header-thread-title"));
+                WaitFor(() => Shows("Copy title"));
+                app.Click(app.FindByText("Copy title"));
+                WaitFor(() => app.Platform.TestClipboard.Text == "Review notes");
+                app.RightClick(app.FindByTestId("header-thread-title"));
+                var dockLabel = app.Within("side-tool-panel").FindByText("What the model sees");
+                app.Click(app.FindAllContainingText("What the model sees").Single(n =>
+                    n.Content == "What the model sees" && n != dockLabel));
+                WaitFor(() => Shows("Tools"));
+                app.Press(Key.Escape);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

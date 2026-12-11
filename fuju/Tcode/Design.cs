@@ -46,10 +46,12 @@ internal static partial class Design
     internal static readonly ColorToken Blue = Colors["primary.background"];
     internal static readonly ColorToken Active = Colors["list.active.background"];
     internal static readonly ColorToken Hover = Colors["list.hover.background"];
+    internal static readonly ColorToken MutedSurface = Colors["muted.background"];
     internal static readonly ColorToken Secondary = Colors["secondary.background"];
     internal static readonly ColorToken Popover = Colors["popover.background"];
     internal static readonly ColorToken Sidebar = Colors["sidebar.background"];
     internal static readonly ColorToken SidebarInk = Colors["sidebar.foreground"];
+    internal static readonly ColorToken Merged = Colors["merged"];
     internal static readonly ColorToken Positive = Colors["success.foreground"];
     internal static readonly ColorToken Negative = Colors["danger.foreground"];
     internal static readonly ColorToken Warning = Colors["warning.foreground"];
