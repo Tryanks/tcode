@@ -117,7 +117,7 @@ public sealed partial class Workspace
         if (!CanManageHosting || Hosting == null)
             return [SettingGroup("spaces.section", SettingFootnote(L("remote.hosting_off")).Padding(12))];
         var rows = Entries(Hosting["spaces"]).Select(SpaceCard).ToList();
-        rows.Add(Row(HostingActionButton("spaces.new", () => _ = OpenHostingForm(HostingForm.CreateSpace), "plus"))
+        rows.Add(Row(HostingActionButton("spaces.new", () => OpenHostingForm(HostingForm.CreateSpace), "plus"))
             .Padding(12, 10));
         return [SettingGroup("spaces.section", rows.ToArray()), HostingFootnote("spaces.intro", "shared-spaces")];
     });

@@ -46,9 +46,18 @@ public sealed class HostingFormsTests
 
                 Click("Shared spaces");
                 WaitFor(() => Shows("New space"));
-                Click("New space");
-                WaitFor(() => Shows("Members run commands with Field Notes"));
+                var openSpace = app.FindByLabel("New space");
+                app.Click(openSpace);
+                WaitFor(() => app.FindByLabel("Space name").IsFocused && Shows("Members run commands with Field Notes"));
                 app.Type("Notebook Space");
+                // A host preference update can rebuild the settings row while its modal is open.
+                var updated = app.Await(workspace.SendCommand("patch_settings", new()
+                {
+                    ["patch"] = new System.Text.Json.Nodes.JsonObject { ["type"] = "remote_host_name", ["content"] = "Renamed notebook" }
+                }));
+                Assert.AreEqual("unit", updated?["type"]?.ToString());
+                WaitFor(() => !openSpace.IsMounted);
+                Assert.AreEqual("Notebook Space", ((TextEditorNode)app.FindByLabel("Space name")).Text);
                 app.Press(Key.Enter);
                 WaitFor(() => Shows("Delete space") && Shows("Notebook Space"));
                 Click("Done");

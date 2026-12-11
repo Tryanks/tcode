@@ -38,8 +38,8 @@ public sealed partial class Workspace
         HostingWarning(Row(Design.Icon("triangle-alert", 16).Foreground(Design.Warning),
             SettingsBodyText(L("group.risk")).Wrap().Grow()).AlignItems(Align.Center).Gap(8)),
         Column(SettingGroup("group.section", Wrap(
-                HostingActionButton("group.create.action", () => _ = OpenHostingForm(HostingForm.CreateGroup), "plus", outline: true),
-                HostingActionButton("group.join.action", () => _ = OpenHostingForm(HostingForm.JoinGroup), outline: true))
+                HostingActionButton("group.create.action", () => OpenHostingForm(HostingForm.CreateGroup), "plus", outline: true),
+                HostingActionButton("group.join.action", () => OpenHostingForm(HostingForm.JoinGroup), outline: true))
             .Gap(8).Padding(12, 10)), HostingFootnote("group.intro", "machine-groups")).AlignItems(Align.Stretch))
         .AlignItems(Align.Stretch).Gap(24);
 
@@ -55,7 +55,15 @@ public sealed partial class Workspace
         return HostingWarning(list);
     }
 
-    private async Task OpenHostingForm(HostingForm form)
+    private void OpenHostingForm(HostingForm form)
+    {
+        // A host snapshot replaces the settings row that launched the modal.
+        // Keep its submission and the follow-up detail view alive with the workspace.
+        if (conversationScope is { IsDisposed: false } owner)
+            owner.Run(() => _ = EditHostingForm(form));
+    }
+
+    private async Task EditHostingForm(HostingForm form)
     {
         bool space = form == HostingForm.CreateSpace, join = form == HostingForm.JoinGroup;
         string prefix = space ? "spaces.create." : join ? "group.join." : "group.create.";
@@ -102,7 +110,7 @@ public sealed partial class Workspace
         if (client == null) return;
         try
         {
-            var result = await client.RequestAsync("query", "hosting", new JsonObject { ["action"] = command }, Unmounted);
+            var result = await client.RequestAsync("query", "hosting", new JsonObject { ["action"] = command }, Unmounted).ConfigureAwait(false);
             window.Post(() =>
             {
                 if (!Current(client)) return;
