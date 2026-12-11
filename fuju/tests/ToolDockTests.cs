@@ -130,8 +130,9 @@ public sealed class ToolDockTests
                 app.Click("close-side-tool");
                 app.RunUntil(() => !Visible("tool-activity-shortcuts"));
                 app.Window.Resize(new Size(390, 844), 1);
-                if (Design.CompactFor(app.Host.AppWindow))
+                if (DesignWindow.MobileLayout)
                 {
+                    app.RunUntil(() => Design.CompactFor(app.Host.AppWindow));
                     workspace.RequestThread("lead", null);
                     foreach (var shortcut in new[] { "activity-agents", "activity-pull-requests" })
                     {

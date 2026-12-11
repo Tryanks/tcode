@@ -193,6 +193,7 @@ public sealed partial class Workspace
             "failed" => Design.DangerFill, _ => Design.Muted,
         };
         bool compact = Design.Compact;
+        Node? compactActions = null;
         var row = Column().AlignItems(Align.Stretch).Justify(Justify.Center).Gap(2)
             .Padding(compact ? 16 : 12, 8).MinHeight(compact ? 56 : 52).CornerRadius(compact ? 0 : 10)
             .Hover(style => style.Background(Design.Hover)).Clickable(() => SelectSession(id)).AccessibleName(title);
@@ -240,8 +241,8 @@ public sealed partial class Workspace
             if (menu.Count > 0)
             {
                 if (compact)
-                    heading.Add(Design.IconButton("ellipsis", L("mobile.more_actions"), () => { }, 16, 44)
-                        .MenuFlyout(menu.ToArray()));
+                    compactActions = Design.IconButton("ellipsis", L("mobile.more_actions"), () => { }, 16, 44)
+                        .MenuFlyout(menu.ToArray());
                 else heading.Add(tools.InteractionStateFrom(row).Opacity(() => hasFocus.Value ? 1 : 0)
                     .Hover(style => style.Opacity(1)).FocusVisible(style => style.Opacity(1)));
             }
@@ -265,8 +266,14 @@ public sealed partial class Workspace
             if (text.Length > 0) details.Add(Text("·").FontSize(12).Color(Design.Muted));
             details.Add(Text(L("agents.state_" + execution)).FontSize(compact ? 14 : 12).Color(tone));
         }
-        row.Add(heading);
-        row.Add(details);
+        if (compactActions != null)
+            row.Add(Row(Column(heading, details).Gap(2).AlignItems(Align.Stretch).MinWidth(0).Grow(), compactActions)
+                .Gap(12).AlignItems(Align.Center));
+        else
+        {
+            row.Add(heading);
+            row.Add(details);
+        }
         menu.AddRange(ThreadManagementActions(id));
         return row.ContextMenu(menu.ToArray());
     }
@@ -342,7 +349,8 @@ public sealed partial class Workspace
         if (childRows.Count + native.Count + remotes.Count == 0) return ToolEmpty("users", "agents.empty_title");
         bool compact = Design.Compact;
         int inset = compact ? 16 : 12;
-        var content = Column().AlignItems(Align.Stretch).Padding(compact ? 0 : 8, 0, compact ? 0 : 8, 12);
+        var content = Column().AlignItems(Align.Stretch).Gap(compact ? 2 : 0)
+            .Padding(compact ? 0 : 8, 0, compact ? 0 : 8, compact ? 14 : 12);
         string? Delivery(JsonNode row) => (string?)BrowserActivity(row)?["agent"]?["delivery"];
         var settled = childRows.Where(row => Delivery(row) == "settled").ToHashSet();
         var active = childRows.Where(row => !settled.Contains(row)).ToArray();
