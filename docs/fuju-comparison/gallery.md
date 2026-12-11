@@ -1,6 +1,6 @@
 # Screenshot gallery
 
-385 state/theme pairs have both full-size frames. 0 entries in this gallery’s capture list lack one or both frames. Additional dialogs and conditional views are tracked in the [interaction inventory](interaction-coverage.md). Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
+391 state/theme pairs have both full-size frames. 0 entries in this gallery’s capture list lack one or both frames. Additional dialogs and conditional views are tracked in the [interaction inventory](interaction-coverage.md). Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
 
 6 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 80.05%.
 
@@ -8,8 +8,8 @@
 
 | Surface | Theme | Paired states | Awaiting one or both images |
 | --- | --- | ---: | ---: |
-| Linux desktop | light | 110 | 0 |
-| Linux desktop | dark | 108 | 0 |
+| Linux desktop | light | 113 | 0 |
+| Linux desktop | dark | 111 | 0 |
 | Linux compact window | light | 40 | 0 |
 | Linux compact window | dark | 42 | 0 |
 | Mobile web | light | 22 | 0 |
@@ -49,8 +49,8 @@
 | Conversation with linked work | [Original](linux-x11/light/gpui/chat-linked.png) | [Fuju](linux-x11/light/fuju/chat-linked.png) | 11.27% | 3.66 |
 | Eight activity cards (1500 × 1000) | [Original](linux-x11/light/gpui/workspace-activity.png) | [Fuju](linux-x11/light/fuju/workspace-activity.png) | 12.21% | 3.85 |
 | Existing empty thread | [Original](linux-x11/light/gpui/empty.png) | [Fuju](linux-x11/light/fuju/empty.png) | 6.12% | 1.13 |
-| Welcome | [Original](linux-x11/light/gpui/empty-no-project.png) | [Fuju](linux-x11/light/fuju/empty-no-project.png) | 18.48% | 2.36 |
-| New thread | [Original](linux-x11/light/gpui/draft.png) | [Fuju](linux-x11/light/fuju/draft.png) | 18.31% | 3.43 |
+| Welcome | [Original](linux-x11/light/gpui/empty-no-project.png) | [Fuju](linux-x11/light/fuju/empty-no-project.png) | 12.18% | 1.36 |
+| New thread | [Original](linux-x11/light/gpui/draft.png) | [Fuju](linux-x11/light/fuju/draft.png) | 14.49% | 2.34 |
 | Question | [Original](linux-x11/light/gpui/question.png) | [Fuju](linux-x11/light/fuju/question.png) | 12.93% | 3.88 |
 | Expanded work log | [Original](linux-x11/light/gpui/worklog-expanded.png) | [Fuju](linux-x11/light/fuju/worklog-expanded.png) | 5.96% | 1.41 |
 | Queued messages | [Original](linux-x11/light/gpui/queue.png) | [Fuju](linux-x11/light/fuju/queue.png) | 9.42% | 3.39 |
@@ -126,7 +126,7 @@
 | Collaboration | [Original](linux-x11/light/gpui/settings-collaboration.png) | [Fuju](linux-x11/light/fuju/settings-collaboration.png) | 7.89% | 2.77 |
 | Harnesses | [Original](linux-x11/light/gpui/settings-harnesses.png) | [Fuju](linux-x11/light/fuju/settings-harnesses.png) | 12.05% | 2.53 |
 | Harness installation | [Original](linux-x11/light/gpui/settings-harness-install.png) | [Fuju](linux-x11/light/fuju/settings-harness-install.png) | 20.30% | 3.12 |
-| Harness account | [Original](linux-x11/light/gpui/settings-harness-account.png) | [Fuju](linux-x11/light/fuju/settings-harness-account.png) | 19.85% | 3.05 |
+| Harness account | [Original](linux-x11/light/gpui/settings-harness-account.png) | [Fuju](linux-x11/light/fuju/settings-harness-account.png) | 19.81% | 3.05 |
 | ACP marketplace | [Original](linux-x11/light/gpui/settings-acp-marketplace.png) | [Fuju](linux-x11/light/fuju/settings-acp-marketplace.png) | 15.36% | 1.25 |
 | Git platforms | [Original](linux-x11/light/gpui/settings-git-platforms.png) | [Fuju](linux-x11/light/fuju/settings-git-platforms.png) | 7.62% | 2.39 |
 | Connect a Git host | [Original](linux-x11/light/gpui/settings-git-host.png) | [Fuju](linux-x11/light/fuju/settings-git-host.png) | 14.94% | 2.36 |
@@ -178,8 +178,11 @@
 | Composer context window | [Original](linux-x11/light/gpui/composer-context-window.png) | [Fuju](linux-x11/light/fuju/composer-context-window.png) | 17.53% | 4.46 |
 | Composer file mentions | [Original](linux-x11/light/gpui/composer-file-mentions.png) | [Fuju](linux-x11/light/fuju/composer-file-mentions.png) | 17.44% | 4.43 |
 | Composer slash commands | [Original](linux-x11/light/gpui/composer-slash-commands.png) | [Fuju](linux-x11/light/fuju/composer-slash-commands.png) | 18.61% | 4.98 |
-| Composer workspace picker | [Original](linux-x11/light/gpui/composer-workspace-picker.png) | [Fuju](linux-x11/light/fuju/composer-workspace-picker.png) | 13.55% | 2.96 |
-| Composer worktree base | [Original](linux-x11/light/gpui/composer-worktree-base.png) | [Fuju](linux-x11/light/fuju/composer-worktree-base.png) | 13.58% | 2.99 |
+| Composer workspace picker | [Original](linux-x11/light/gpui/composer-workspace-picker.png) | [Fuju](linux-x11/light/fuju/composer-workspace-picker.png) | 9.35% | 1.96 |
+| Composer worktree base | [Original](linux-x11/light/gpui/composer-worktree-base.png) | [Fuju](linux-x11/light/fuju/composer-worktree-base.png) | 9.62% | 2.01 |
+| Draft project filter | [Original](linux-x11/light/gpui/draft-project-filter.png) | [Fuju](linux-x11/light/fuju/draft-project-filter.png) | 21.06% | 0.70 |
+| Draft project no matches | [Original](linux-x11/light/gpui/draft-project-no-matches.png) | [Fuju](linux-x11/light/fuju/draft-project-no-matches.png) | 21.10% | 0.74 |
+| Draft project picker | [Original](linux-x11/light/gpui/draft-project-picker.png) | [Fuju](linux-x11/light/fuju/draft-project-picker.png) | 21.14% | 0.72 |
 | Header agent tools | [Original](linux-x11/light/gpui/header-agent-tools.png) | [Fuju](linux-x11/light/fuju/header-agent-tools.png) | 10.89% | 0.84 |
 | Header git menu | [Original](linux-x11/light/gpui/header-git-menu.png) | [Fuju](linux-x11/light/fuju/header-git-menu.png) | 12.82% | 3.17 |
 | Header open menu | [Original](linux-x11/light/gpui/header-open-menu.png) | [Fuju](linux-x11/light/fuju/header-open-menu.png) | 11.16% | 3.23 |
@@ -202,7 +205,7 @@
 | Settings acp custom arguments | [Original](linux-x11/light/gpui/settings-acp-custom-arguments.png) | [Fuju](linux-x11/light/fuju/settings-acp-custom-arguments.png) | 15.35% | 1.34 |
 | Settings harness acp installed | [Original](linux-x11/light/gpui/settings-harness-acp-installed.png) | [Fuju](linux-x11/light/fuju/settings-harness-acp-installed.png) | 23.20% | 2.83 |
 | Settings harness add account | [Original](linux-x11/light/gpui/settings-harness-add-account.png) | [Fuju](linux-x11/light/fuju/settings-harness-add-account.png) | 17.73% | 1.72 |
-| Settings harness permissions | [Original](linux-x11/light/gpui/settings-harness-permissions.png) | [Fuju](linux-x11/light/fuju/settings-harness-permissions.png) | 29.99% | 4.54 |
+| Settings harness permissions | [Original](linux-x11/light/gpui/settings-harness-permissions.png) | [Fuju](linux-x11/light/fuju/settings-harness-permissions.png) | 29.12% | 3.86 |
 | Settings harness profile | [Original](linux-x11/light/gpui/settings-harness-profile.png) | [Fuju](linux-x11/light/fuju/settings-harness-profile.png) | 14.95% | 2.21 |
 | Settings model guide empty | [Original](linux-x11/light/gpui/settings-model-guide-empty.png) | [Fuju](linux-x11/light/fuju/settings-model-guide-empty.png) | 28.75% | 3.63 |
 | Thread delete | [Original](linux-x11/light/gpui/thread-delete.png) | [Fuju](linux-x11/light/fuju/thread-delete.png) | 11.03% | 3.00 |
@@ -231,8 +234,8 @@
 | Conversation with linked work | [Original](linux-x11/dark/gpui/chat-linked.png) | [Fuju](linux-x11/dark/fuju/chat-linked.png) | 9.01% | 3.86 |
 | Eight activity cards (1500 × 1000) | [Original](linux-x11/dark/gpui/workspace-activity.png) | [Fuju](linux-x11/dark/fuju/workspace-activity.png) | 14.31% | 4.17 |
 | Existing empty thread | [Original](linux-x11/dark/gpui/empty.png) | [Fuju](linux-x11/dark/fuju/empty.png) | 4.09% | 1.10 |
-| Welcome | [Original](linux-x11/dark/gpui/empty-no-project.png) | [Fuju](linux-x11/dark/fuju/empty-no-project.png) | 13.18% | 2.07 |
-| New thread | [Original](linux-x11/dark/gpui/draft.png) | [Fuju](linux-x11/dark/fuju/draft.png) | 13.24% | 3.28 |
+| Welcome | [Original](linux-x11/dark/gpui/empty-no-project.png) | [Fuju](linux-x11/dark/fuju/empty-no-project.png) | 9.17% | 1.29 |
+| New thread | [Original](linux-x11/dark/gpui/draft.png) | [Fuju](linux-x11/dark/fuju/draft.png) | 11.04% | 2.04 |
 | Question | [Original](linux-x11/dark/gpui/question.png) | [Fuju](linux-x11/dark/fuju/question.png) | 11.05% | 4.06 |
 | Expanded work log | [Original](linux-x11/dark/gpui/worklog-expanded.png) | [Fuju](linux-x11/dark/fuju/worklog-expanded.png) | 11.64% | 1.39 |
 | Queued messages | [Original](linux-x11/dark/gpui/queue.png) | [Fuju](linux-x11/dark/fuju/queue.png) | 7.44% | 3.61 |
@@ -308,7 +311,7 @@
 | Collaboration | [Original](linux-x11/dark/gpui/settings-collaboration.png) | [Fuju](linux-x11/dark/fuju/settings-collaboration.png) | 6.33% | 2.57 |
 | Harnesses | [Original](linux-x11/dark/gpui/settings-harnesses.png) | [Fuju](linux-x11/dark/fuju/settings-harnesses.png) | 8.32% | 2.27 |
 | Harness installation | [Original](linux-x11/dark/gpui/settings-harness-install.png) | [Fuju](linux-x11/dark/fuju/settings-harness-install.png) | 14.30% | 2.23 |
-| Harness account | [Original](linux-x11/dark/gpui/settings-harness-account.png) | [Fuju](linux-x11/dark/fuju/settings-harness-account.png) | 15.18% | 2.14 |
+| Harness account | [Original](linux-x11/dark/gpui/settings-harness-account.png) | [Fuju](linux-x11/dark/fuju/settings-harness-account.png) | 14.72% | 2.08 |
 | ACP marketplace | [Original](linux-x11/dark/gpui/settings-acp-marketplace.png) | [Fuju](linux-x11/dark/fuju/settings-acp-marketplace.png) | 10.28% | 0.82 |
 | Git platforms | [Original](linux-x11/dark/gpui/settings-git-platforms.png) | [Fuju](linux-x11/dark/fuju/settings-git-platforms.png) | 5.68% | 2.04 |
 | Connect a Git host | [Original](linux-x11/dark/gpui/settings-git-host.png) | [Fuju](linux-x11/dark/fuju/settings-git-host.png) | 10.62% | 1.83 |
@@ -360,8 +363,11 @@
 | Composer context observed | [Original](linux-x11/dark/gpui/composer-context-observed.png) | [Fuju](linux-x11/dark/fuju/composer-context-observed.png) | 15.28% | 4.20 |
 | Composer context window | [Original](linux-x11/dark/gpui/composer-context-window.png) | [Fuju](linux-x11/dark/fuju/composer-context-window.png) | 8.66% | 2.65 |
 | Composer file mentions | [Original](linux-x11/dark/gpui/composer-file-mentions.png) | [Fuju](linux-x11/dark/fuju/composer-file-mentions.png) | 9.53% | 2.90 |
-| Composer workspace picker | [Original](linux-x11/dark/gpui/composer-workspace-picker.png) | [Fuju](linux-x11/dark/fuju/composer-workspace-picker.png) | 9.64% | 3.11 |
-| Composer worktree base | [Original](linux-x11/dark/gpui/composer-worktree-base.png) | [Fuju](linux-x11/dark/fuju/composer-worktree-base.png) | 9.91% | 3.16 |
+| Composer workspace picker | [Original](linux-x11/dark/gpui/composer-workspace-picker.png) | [Fuju](linux-x11/dark/fuju/composer-workspace-picker.png) | 6.34% | 1.96 |
+| Composer worktree base | [Original](linux-x11/dark/gpui/composer-worktree-base.png) | [Fuju](linux-x11/dark/fuju/composer-worktree-base.png) | 6.44% | 2.00 |
+| Draft project filter | [Original](linux-x11/dark/gpui/draft-project-filter.png) | [Fuju](linux-x11/dark/fuju/draft-project-filter.png) | 5.04% | 0.32 |
+| Draft project no matches | [Original](linux-x11/dark/gpui/draft-project-no-matches.png) | [Fuju](linux-x11/dark/fuju/draft-project-no-matches.png) | 5.10% | 0.35 |
+| Draft project picker | [Original](linux-x11/dark/gpui/draft-project-picker.png) | [Fuju](linux-x11/dark/fuju/draft-project-picker.png) | 5.15% | 0.34 |
 | Header agent tools | [Original](linux-x11/dark/gpui/header-agent-tools.png) | [Fuju](linux-x11/dark/fuju/header-agent-tools.png) | 7.75% | 0.66 |
 | Header git menu | [Original](linux-x11/dark/gpui/header-git-menu.png) | [Fuju](linux-x11/dark/fuju/header-git-menu.png) | 10.05% | 3.42 |
 | Header open menu | [Original](linux-x11/dark/gpui/header-open-menu.png) | [Fuju](linux-x11/dark/fuju/header-open-menu.png) | 8.60% | 3.35 |
@@ -382,8 +388,8 @@
 | Project remove | [Original](linux-x11/dark/gpui/project-remove.png) | [Fuju](linux-x11/dark/fuju/project-remove.png) | 8.03% | 2.22 |
 | Settings acp custom arguments | [Original](linux-x11/dark/gpui/settings-acp-custom-arguments.png) | [Fuju](linux-x11/dark/fuju/settings-acp-custom-arguments.png) | 10.35% | 0.94 |
 | Settings harness add account | [Original](linux-x11/dark/gpui/settings-harness-add-account.png) | [Fuju](linux-x11/dark/fuju/settings-harness-add-account.png) | 11.79% | 1.07 |
-| Settings harness permissions | [Original](linux-x11/dark/gpui/settings-harness-permissions.png) | [Fuju](linux-x11/dark/fuju/settings-harness-permissions.png) | 21.11% | 3.09 |
-| Settings harness profile | [Original](linux-x11/dark/gpui/settings-harness-profile.png) | [Fuju](linux-x11/dark/fuju/settings-harness-profile.png) | 18.91% | 2.92 |
+| Settings harness permissions | [Original](linux-x11/dark/gpui/settings-harness-permissions.png) | [Fuju](linux-x11/dark/fuju/settings-harness-permissions.png) | 20.22% | 2.59 |
+| Settings harness profile | [Original](linux-x11/dark/gpui/settings-harness-profile.png) | [Fuju](linux-x11/dark/fuju/settings-harness-profile.png) | 11.02% | 1.32 |
 | Settings model guide empty | [Original](linux-x11/dark/gpui/settings-model-guide-empty.png) | [Fuju](linux-x11/dark/fuju/settings-model-guide-empty.png) | 23.62% | 2.56 |
 | Thread delete | [Original](linux-x11/dark/gpui/thread-delete.png) | [Fuju](linux-x11/dark/fuju/thread-delete.png) | 7.59% | 2.43 |
 | Thread export | [Original](linux-x11/dark/gpui/thread-export.png) | [Fuju](linux-x11/dark/fuju/thread-export.png) | 6.84% | 1.24 |
@@ -465,7 +471,7 @@
 | Composer context window | [Original](linux-compact/light/gpui/composer-context-window.png) | [Fuju](linux-compact/light/fuju/composer-context-window.png) | 7.12% | 1.18 |
 | Image viewer | [Original](linux-compact/light/gpui/image-viewer.png) | [Fuju](linux-compact/light/fuju/image-viewer.png) | 3.35% | 0.48 |
 | Settings harness add account | [Original](linux-compact/light/gpui/settings-harness-add-account.png) | [Fuju](linux-compact/light/fuju/settings-harness-add-account.png) | 3.30% | 1.53 |
-| Settings harness permissions | [Original](linux-compact/light/gpui/settings-harness-permissions.png) | [Fuju](linux-compact/light/fuju/settings-harness-permissions.png) | 28.27% | 5.88 |
+| Settings harness permissions | [Original](linux-compact/light/gpui/settings-harness-permissions.png) | [Fuju](linux-compact/light/fuju/settings-harness-permissions.png) | 26.71% | 4.73 |
 | Settings harness profile | [Original](linux-compact/light/gpui/settings-harness-profile.png) | [Fuju](linux-compact/light/fuju/settings-harness-profile.png) | 5.19% | 1.90 |
 
 ### Dark
@@ -514,7 +520,7 @@
 | Maintenance | [Original](linux-compact/dark/gpui/settings-maintenance.png) | [Fuju](linux-compact/dark/fuju/settings-maintenance.png) | 8.83% | 2.52 |
 | Project thread rules | [Original](linux-compact/dark/gpui/settings-thread-rules.png) | [Fuju](linux-compact/dark/fuju/settings-thread-rules.png) | 6.84% | 2.68 |
 | Git platform | [Original](linux-compact/dark/gpui/settings-source-control-host.png) | [Fuju](linux-compact/dark/fuju/settings-source-control-host.png) | 15.53% | 4.72 |
-| Harness account | [Original](linux-compact/dark/gpui/settings-harness-detail.png) | [Fuju](linux-compact/dark/fuju/settings-harness-detail.png) | 7.79% | 2.73 |
+| Harness account | [Original](linux-compact/dark/gpui/settings-harness-detail.png) | [Fuju](linux-compact/dark/fuju/settings-harness-detail.png) | 6.39% | 2.62 |
 | Claude Code plugin settings | [Original](linux-compact/dark/gpui/settings-plugins-harness.png) | [Fuju](linux-compact/dark/fuju/settings-plugins-harness.png) | 10.13% | 3.11 |
 
 #### Additional states
@@ -540,7 +546,7 @@
 | Composer context window | [Original](linux-compact/dark/gpui/composer-context-window.png) | [Fuju](linux-compact/dark/fuju/composer-context-window.png) | 5.29% | 0.95 |
 | Image viewer | [Original](linux-compact/dark/gpui/image-viewer.png) | [Fuju](linux-compact/dark/fuju/image-viewer.png) | 2.13% | 0.43 |
 | Settings harness add account | [Original](linux-compact/dark/gpui/settings-harness-add-account.png) | [Fuju](linux-compact/dark/fuju/settings-harness-add-account.png) | 3.37% | 1.55 |
-| Settings harness permissions | [Original](linux-compact/dark/gpui/settings-harness-permissions.png) | [Fuju](linux-compact/dark/fuju/settings-harness-permissions.png) | 21.12% | 4.88 |
+| Settings harness permissions | [Original](linux-compact/dark/gpui/settings-harness-permissions.png) | [Fuju](linux-compact/dark/fuju/settings-harness-permissions.png) | 19.68% | 3.87 |
 | Settings harness profile | [Original](linux-compact/dark/gpui/settings-harness-profile.png) | [Fuju](linux-compact/dark/fuju/settings-harness-profile.png) | 5.30% | 1.93 |
 
 ## Mobile web
