@@ -154,9 +154,9 @@ public sealed partial class Workspace
                 ProjectSectionsRevision++;
                 if (!isOpen) _ = FetchSidebarSettled(scope);
             }
-            return Row(Design.Icon(isOpen ? "chevron-down" : "chevron-right", 10).Foreground(Design.Muted),
-                    Text(L("sidebar.settled")).FontSize(11).Foreground(Design.Muted),
-                    Text(entry.Title).FontSize(11).Foreground(Design.Muted))
+            return Row(Design.Icon(isOpen ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted),
+                    Text(L("sidebar.settled")).FontSize(12).Foreground(Design.Muted),
+                    Text(entry.Title).FontSize(12).Foreground(Design.Muted))
                 .Gap(8).Padding(Design.Compact ? 16 : 8, 0).Height(Design.Compact ? 36 : 28).AlignItems(Align.Center)
                 .CornerRadius(6).Hover(s => s.Background(Design.Hover)).Clickable(ToggleSettled)
                 .Role(SemanticRole.Button).AccessibleName(L("sidebar.settled") + " " + entry.Title);
@@ -179,7 +179,7 @@ public sealed partial class Workspace
         var line = Row(Design.Icon(folded ? "chevron-right" : "chevron-down", 12).Foreground(Design.Muted),
                 ProjectArtwork(project, 16),
                 Text(caption).FontSize(14).FontWeight(500).MaxLines(1).MinWidth(0).Grow())
-            .AlignItems(Align.Center).Gap(5).Padding(8, 0, 0, 0).Height(Design.Compact ? 44 : 32)
+            .AlignItems(Align.Center).Gap(Design.Compact ? 5 : 6).Padding(Design.Compact ? 8 : 10, 0, 0, 0).Height(Design.Compact ? 44 : 32)
             .Hover(v => v.Background(Design.Hover)).CornerRadius(7).Grow()
             .Role(SemanticRole.Button).Clickable(Toggle).AccessibleName(title).ToolTip(title);
         if (project != null && (bool?)project["quick_chat"] != true)
@@ -224,14 +224,14 @@ public sealed partial class Workspace
         var controls = new List<Node>();
         if (GroupedSidebar)
             controls.Add(Design.IconButton("chevrons-up-down", L("sidebar.sort").Replace("%{mode}", mode),
-                () => Command("cycle_project_sort"), 14, 24).Enabled(canAdd).ContextMenu(entries.ToArray()));
+                () => Command("cycle_project_sort"), 12, 20).Enabled(canAdd).ContextMenu(entries.ToArray()));
         else
             controls.Add(Design.IconButton("folder", L("sidebar.filter_project"), () => { }, 14, 24)
                 .TestId("project-filter").MenuFlyout(entries.ToArray()));
         controls.Add(Design.IconButton("layout-dashboard", layout, ToggleLayout, 14, 24));
-        controls.Add(Design.IconButton("plus", L("sidebar.quick_chat"), () => _ = StartProjectThread(""), 15, 24)
+        controls.Add(Design.IconButton("plus", L("sidebar.quick_chat"), () => _ = StartProjectThread(""), 12, 20)
             .Enabled(!ViewOnly).TestId("new-thread"));
-        if (canAdd) controls.Add(Design.IconButton("folder-plus", L("sidebar.add_project"), () => _ = AddProject(), 15, 24));
+        if (canAdd) controls.Add(Design.IconButton("folder-plus", L("sidebar.add_project"), () => _ = AddProject(), 12, 20));
         return SidebarChrome.Section(L(GroupedSidebar ? "sidebar.by_project" : "sidebar.recent"), controls.ToArray());
     }
 

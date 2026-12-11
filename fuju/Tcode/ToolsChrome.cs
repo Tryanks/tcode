@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
+using Fuju.Graphics;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -11,23 +13,116 @@ public sealed partial class Workspace
     // GPUI lifts the right drawer to an opaque popover when it covers the chat.
     private Node CoveringSidePanel() => SideToolPanel(covering: true, webCover: OperatingSystem.IsBrowser());
 
+    // GPUI measures the labelled tabs against the space left by the window and drawer buttons.
+    // Measure the full row even when collapsed so a resize, translation or new count can restore it.
+    private sealed class FittedToolTabs : Node
+    {
+        private readonly ToolTab[] tabs;
+
+        internal FittedToolTabs(params ToolTab[] tabs)
+        {
+            this.tabs = tabs;
+            foreach (var tab in tabs) AddChild(tab);
+        }
+
+        protected override Size MeasureContent(LayoutPass pass, in Constraints constraints, in Edges padding)
+        {
+            float full = -4;
+            foreach (var tab in tabs)
+                if (tab.IsVisible) full += 4 + tab.LabelWidth(pass);
+            bool iconsOnly = full > constraints.MaxWidth;
+            float x = 0;
+            foreach (var tab in tabs)
+            {
+                if (!tab.IsVisible) continue;
+                tab.UseIcons(iconsOnly);
+                var size = tab.Measure(pass, Constraints.Unbounded);
+                float left = pass.IsRightToLeft ? constraints.Constrain(new Size(full, 40)).Width - x - size.Width : x;
+                tab.SetPosition(new Point(padding.Left + left, padding.Top));
+                x += size.Width + 4;
+            }
+            return constraints.Constrain(new Size(Math.Max(0, x - 4), 40));
+        }
+    }
+
+    // Keep the keyboard target, pointer handler and accessibility identity on the tab
+    // while a resize switches between its labelled and icon-only presentations.
+    private sealed class ToolTab : Node
+    {
+        private readonly Node label, icon;
+        private Size labelSize;
+
+        internal ToolTab(Node label, Node icon)
+        {
+            this.label = label;
+            this.icon = icon;
+            icon.IsVisible = false;
+            AddChild(label);
+            AddChild(icon);
+        }
+
+        internal float LabelWidth(LayoutPass pass)
+        {
+            labelSize = label.Measure(pass, Constraints.Unbounded);
+            return labelSize.Width;
+        }
+
+        internal void UseIcons(bool value)
+        {
+            icon.IsVisible = value;
+            label.IsVisible = !value;
+        }
+
+        protected override Size MeasureContent(LayoutPass pass, in Constraints constraints, in Edges padding)
+        {
+            var face = icon.IsVisible ? icon : label;
+            var size = icon.IsVisible ? icon.Measure(pass, constraints) : labelSize;
+            face.SetPosition(new Point(padding.Left, padding.Top));
+            return size;
+        }
+    }
+
+    private sealed class ToolTabFace : Node
+    {
+        private readonly bool selected;
+
+        internal ToolTabFace(Node content, bool selected)
+        {
+            this.selected = selected;
+            AddChild(content);
+        }
+
+        protected override void PaintContent(PaintContext context)
+        {
+            if (selected && WindowHost is { } host)
+                context.FillQuad(new Rect(0, Bounds.Height - 2, Bounds.Width, 2), host.Theme.Get(Design.Ink), default, default, new CornerRadii(1));
+        }
+    }
+
     private Node SideToolPanel(bool covering, bool webCover) => Column(
         Dynamic(() =>
         {
             _ = LanguageRevision;
             var page = (ToolPage)SideTool;
             if (page == ToolPage.Preview) return null;
-            var strip = Row().AlignItems(Align.Center).Gap(4).Height(39).Padding(8, 0);
-            Node Tab(string key, string icon, ToolPage tab, Func<int>? count = null)
+            ToolTab Tab(string key, string icon, ToolPage tab, Func<int>? count = null)
             {
-                var label = L(key);
-                var item = Row(Design.Icon(icon, webCover ? 16 : 15), Text(label).FontSize(14).Color(tab == page ? Design.Ink : Design.Muted))
-                    .Gap(webCover ? 6 : 5).Height(39).AlignItems(Align.Center);
-                if (count != null) item.Add(Text(() => count().ToString()).FontSize(13).Color(Design.Muted));
-                if (tab == page) item.Border(new Insets(0, 0, 0, 2), Design.Ink);
-                return Column(item)
-                    .AlignItems(Align.Stretch).Padding(webCover ? 10 : 8, 0).Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label)
-                    .TestId("tool-" + tab.ToString().ToLowerInvariant());
+                string label = L(key);
+                var foreground = tab == page ? Design.Ink : Design.Muted;
+                Node Face(bool iconsOnly)
+                {
+                    var item = Row(Design.Icon(icon, 16)).Foreground(foreground).AlignItems(Align.Center).Gap(6);
+                    if (!iconsOnly)
+                    {
+                        item.Add(Text(label).FontSize(14).FontWeight(500).MaxLines(1));
+                        if (count != null) item.Add(Text(() => count().ToString()).FontSize(14).FontWeight(500).Color(Design.Muted));
+                    }
+                    var cell = new ToolTabFace(item.Height(40), tab == page).Height(40);
+                    if (iconsOnly) cell.Width(16);
+                    return Row(cell).Padding(iconsOnly ? 6 : 10, 0).AlignItems(Align.Center).Height(40);
+                }
+                return new ToolTab(Face(false), Face(true)).Role(SemanticRole.Tab)
+                    .Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label).TestId("tool-" + tab.ToString().ToLowerInvariant());
             }
             int Agents()
             {
@@ -39,17 +134,19 @@ public sealed partial class Workspace
                 _ = Revision;
                 return ToolItems(SessionMeta?["pull_requests"]).Count(p => ToolString(p, "source") != "dismissed");
             }
-            strip.Add(Tab("diff.title", "file", ToolPage.Changes));
-            strip.Add(Tab("tasks.tab", "map", ToolPage.Tasks));
-            strip.Add(Show(() => page == ToolPage.Agents || Agents() > 0,
-                () => Tab("agents.title", "bot", ToolPage.Agents, Agents)));
-            strip.Add(Tab("pull_requests.title", "git-pull-request", ToolPage.PullRequests, PullRequests));
-            strip.Add(Spacer().Grow());
-            strip.Add(Design.IconButton(DockExpanded ? "minimize-2" : "maximize-2",
-                L(DockExpanded ? "diff.restore_width" : "diff.expand_width"), () => DockExpanded = !DockExpanded, 14));
-            strip.Add(Design.IconButton("close", L("diff.close"), () => CloseTool(), 14).TestId("close-side-tool"));
-            strip.Add(Design.Caption());
-            return Column(strip, Stack().Height(1).Background(Design.Border)).AlignItems(Align.Stretch);
+            var tabs = new FittedToolTabs(Tab("diff.title", "file", ToolPage.Changes),
+                    Tab("tasks.tab", "map", ToolPage.Tasks),
+                    Tab("agents.title", "bot", ToolPage.Agents, Agents).Visible(() => page == ToolPage.Agents || Agents() > 0),
+                    Tab("pull_requests.title", "git-pull-request", ToolPage.PullRequests, PullRequests))
+                .Grow().MinWidth(0).Clip().Role(SemanticRole.TabList);
+            var strip = Row(tabs, Spacer().Width(8),
+                Design.IconButton(DockExpanded ? "minimize" : "maximize",
+                    L(DockExpanded ? "diff.restore_width" : "diff.expand_width"), () => DockExpanded = !DockExpanded, 14, 24),
+                Design.IconButton("close", L("diff.close"), () => CloseTool(), 14, 24).TestId("close-side-tool"))
+                .AlignItems(Align.Center).Gap(4).Height(40).Padding(8, 0);
+            if (OperatingSystem.IsWindows()) strip.Add(Design.Caption());
+            return Stack(Spacer().Height(1).Background(Design.Border).AlignSelf(Align.Stretch, Align.End),
+                strip.AlignSelf(Align.Stretch, Align.Stretch)).Height(40);
         }),
         Dynamic(() => (ToolPage)SideTool switch
         {

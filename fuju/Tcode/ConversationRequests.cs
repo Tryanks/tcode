@@ -31,7 +31,7 @@ public sealed partial class Workspace
     }
 
     private static readonly ColorToken WaitingBorder = ColorToken.Define(Fuju.Color.Argb(0x661447e6), Fuju.Color.Argb(0x66155dfc));
-    private static readonly ColorToken WaitingFill = ColorToken.Define(Fuju.Color.Hex(0xf1f4fe), Fuju.Color.Hex(0x20252f));
+    private static readonly ColorToken WaitingFill = ColorToken.Define(Fuju.Color.Hex(0xf1f4fd), Fuju.Color.Hex(0x21293a));
     private readonly Dictionary<(string Host, string Session, string Request), QuestionPage> requestPages = [];
 
     private sealed class QuestionPage
@@ -48,7 +48,7 @@ public sealed partial class Workspace
     }
 
     private static Node RequestSurface(Node body) => Column(body).AlignItems(Align.Stretch).Background(WaitingFill)
-        .Border(1, WaitingBorder).CornerRadius(14).Clip();
+        .Border(1, WaitingBorder).Padding(1).CornerRadius(14).Clip();
 
     private static Node RequestTile(string icon) => Row(Design.Icon(icon, 17)).Width(32).Height(32)
         .AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(9).Foreground(Design.Muted).Background(Design.Secondary);
@@ -151,7 +151,7 @@ public sealed partial class Workspace
             string title = Field(question, "header");
             if (title.Length == 0) title = L("userinput.async_header");
             var header = Row(RequestTile("circle-question-mark"), Text(title).FontSize(14).FontWeight(500).Grow().MinWidth(0))
-                .Gap(10).Padding(14, 9, 14, 9).AlignItems(Align.Center);
+                .Gap(10).Padding(12, 9).AlignItems(Align.Center);
             if (questions.Length > 1)
             {
                 header.Add(Design.IconButton("chevron-left", L("userinput.previous"), () => page.Index.Value = i - 1, 14, 24).Enabled(i > 0));
@@ -161,19 +161,24 @@ public sealed partial class Workspace
             header.Add(Design.IconButton(page.Expanded.Value ? "chevron-down" : "chevron-up", L("userinput.collapse"), () => page.Expanded.Value = !page.Expanded.Value));
             var panel = Column(header).AlignItems(Align.Stretch);
             if (!page.Expanded.Value) return panel;
-            var body = Column(Text(Field(question, "question")).FontSize(14).Wrap().Selectable())
-                .Gap(6).Padding(14, 0, 14, 10).AlignItems(Align.Stretch);
+            panel.Add(Stack().Height(1).Background(Design.Border));
+            var optionRows = Column().Gap(4).AlignItems(Align.Stretch);
+            var body = Column(Text(Field(question, "question")).FontSize(14).LineHeight(20).Wrap().Selectable(), optionRows)
+                .Gap(8).Padding(12, 11).AlignItems(Align.Stretch);
             var options = Elements(question["options"]).ToArray();
             for (int at = 0; at < options.Length; at++)
             {
                 string label = Field(options[at], "label"), hint = Field(options[at], "description");
                 int number = at + 1;
-                var labels = Column(Text((blocking ? number + "   " : "") + label).FontSize(14).Wrap()).Gap(2).MinWidth(0).Grow();
-                if (hint.Length > 0) labels.Add(Text(hint).Color(Design.Muted).FontSize(12).Wrap());
+                var labelRow = Row().Gap(6).AlignItems(Align.Center);
+                if (blocking) labelRow.Add(Text(number.ToString()).FontSize(14).Foreground(Design.Muted));
+                labelRow.Add(Text(label).FontSize(14).LineHeight(20).Wrap().MinWidth(0));
+                var labels = Column(labelRow).Gap(2).MinWidth(0).Grow();
+                if (hint.Length > 0) labels.Add(Text(hint).Color(Design.Muted).FontSize(12).LineHeight(16).Wrap());
                 var mark = Stack().Width(16).Height(16).CornerRadius(multi ? 5 : 8).Border(1, Design.Muted);
                 var markView = Stack(mark, Show(() => answer.Choices.Value.Contains(label),
                         () => Stack().Width(8).Height(8).CornerRadius(4).Background(Design.Blue))).AlignItems(Align.Center);
-                body.Add(Row(markView, labels).Gap(10).Padding(8, 4, 8, 4).AlignItems(Align.Start).CornerRadius(6)
+                optionRows.Add(Row(Column(markView).Padding(0, 2, 0, 0), labels).Gap(8).Padding(8, 4).AlignItems(Align.Start).CornerRadius(8)
                     .Hover(s => s.Background(Design.Hover)).Role(Fuju.Accessibility.SemanticRole.Button)
                     .AccessibleName(label).AccessibleDescription(hint).Clickable(() =>
                     {
@@ -187,9 +192,12 @@ public sealed partial class Workspace
                 answer.FreeText.Value = text;
                 if (!multi && text.Length > 0) answer.Choices.Value = [];
             }).Placeholder(L("userinput.custom_placeholder")).AccessibleName(Field(question, "question")).Grow().MinWidth(0)
+                .Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent).Padding(10, 4).FontSize(14)
+                .Hover(style => style.Background(Fuju.Color.Transparent)).Focused(style => style.Background(Fuju.Color.Transparent))
                 .OnKeyDown(e => { if (e.Key == Key.Enter && Answered(i)) { e.Handled = true; Advance(i); } });
-            body.Add(Row(input, Design.IconButton("arrow-up", L("userinput.submit_custom"), () => Advance(i), 14, 26)
-                    .Enabled(() => Answered(i))).AlignItems(Align.Center).Gap(6));
+            body.Add(Row(input, Design.IconButton("arrow-up", L("userinput.submit_custom"), () => Advance(i), 12, Design.Compact ? 44 : 20)
+                    .Enabled(() => Answered(i)).AlignSelf(Align.End)).MinHeight(38).AlignItems(Align.Center)
+                .Padding(8, 0, 0, 0).Gap(8).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(10));
             if (multi) body.Add(Row(Text(L("userinput.multi_hint")).Color(Design.Muted).FontSize(12).Grow(),
                 ChatAction("", L(i == questions.Length - 1 ? "userinput.done" : "userinput.next_question"), () => Advance(i))
                     .Enabled(() => Answered(i))).Gap(8).AlignItems(Align.Center));

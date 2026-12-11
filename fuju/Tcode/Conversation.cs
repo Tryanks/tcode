@@ -196,7 +196,7 @@ public sealed partial class Workspace
             Show(() =>
             {
                 _ = ConversationControlsRevision; _ = SessionId;
-                return Elements(Plan?["steps"]).Any() || Elements(SessionStatus?["queued_messages"]).Any() ||
+                return SessionStatus?["goal"] != null || Elements(SessionStatus?["queued_messages"]).Any() ||
                     Elements(SessionStatus?["terminal_contexts"]).Any();
             }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
             Dynamic(() => SessionId.Length == 0 ? Text(L("composer.no_session")) :
@@ -205,7 +205,7 @@ public sealed partial class Workspace
                 () => Dynamic(() => { _ = ConversationControlsRevision; return CheckoutFooter(); })),
             Show(EmptyDesktopDraft, RecentDraftThreads),
             Show(EmptyDesktopDraft, () => Stack().Grow().MinHeight(48))
-        ).Gap(6).Padding(0, 0, 0, Design.Compact ? 8 : 14).AlignItems(Align.Stretch);
+        ).Gap(6).Padding(0, 0, 0, 8).AlignItems(Align.Stretch);
         return new ReadingColumn(content, resize: narrow => window.Post(() => narrowComposer.Value = narrow)).Grow().TestId("conversation")
             .OnPointerMoved(e =>
             {
@@ -230,6 +230,7 @@ public sealed partial class Workspace
                 Design.Icon("chevron-down", 12)).Gap(6).Padding(8, 2, 8, 2)
             .AlignItems(Align.Center).Border(1, Design.Border).CornerRadius(8)
             .Hover(s => s.Background(Design.Hover)).Clickable(() => {}).MenuFlyout(menu.ToArray()).AccessibleName(L("chat.choose_project"));
+        if (OperatingSystem.IsBrowser()) projectButton.Height(28);
         var hero = Column().Gap(12).Padding(0, 0, 0, 14).AlignItems(Align.Center);
         if (scratch)
         {
@@ -239,11 +240,12 @@ public sealed partial class Workspace
         else
         {
             var words = L("chat.slogan_project.1").Split("%{project}", 2);
-            var title = Wrap().Gap(8).AlignItems(Align.Center).Justify(Justify.Center);
-            if (words[0].Trim().Length > 0) title.Add(Text(words[0].Trim()).FontSize(20).FontWeight(600));
-            title.Add(projectButton);
-            if (words.Length == 2 && words[1].Trim().Length > 0) title.Add(Text(words[1].Trim()).FontSize(20).FontWeight(600));
-            hero.Add(title);
+            var parts = new List<Node>();
+            if (words[0].Trim().Length > 0) parts.Add(Text(words[0].Trim()).FontSize(20).FontWeight(600));
+            parts.Add(projectButton);
+            if (words.Length == 2 && words[1].Trim().Length > 0) parts.Add(Text(words[1].Trim()).FontSize(20).FontWeight(600));
+            hero.Add(OperatingSystem.IsBrowser() ? new DraftHeading(parts) :
+                Wrap(parts.ToArray()).Gap(8).AlignItems(Align.Center).Justify(Justify.Center));
         }
         return hero;
     }
@@ -257,14 +259,18 @@ public sealed partial class Workspace
                 s["parent_session_id"] == null && s["native_subagent"] == null && (string?)s["draft_text"] != "")
             .OrderByDescending(s => (long?)s["updated_at"] ?? 0).Take(3).ToArray();
         if (recent.Length == 0) return Stack();
-        var rows = Column(Text(L("chat.continue_recent")).FontSize(12).Color(Design.Muted).Padding(10, 0, 10, 4))
-            .Gap(2).AlignItems(Align.Stretch).Padding(0, 8, 0, 0);
+        string caption = L("chat.continue_recent");
+        var heading = OperatingSystem.IsBrowser()
+            ? Row(SidebarChrome.FadingLabel(caption, 12, 500, Design.Muted).Height(16))
+            : (Node)Text(caption).FontSize(12).Color(Design.Muted);
+        var rows = Column(heading.Padding(10, 0, 10, 4)).Gap(2).AlignItems(Align.Stretch).Padding(0, 8, 0, 0);
         foreach (var session in recent)
         {
             string title = Field(session, "title"), id = Field(session, "id");
             var age = ThreadAge((long?)session["updated_at"] ?? 0);
-            rows.Add(Row(Text(title).Grow().MinWidth(0).MaxLines(1).FontSize(14),
-                    Text(age).FontSize(12).Color(Design.Muted)).Gap(12).Padding(10, 6, 10, 6)
+            var label = OperatingSystem.IsBrowser() ? SidebarChrome.FadingLabel(title, 14, 400, Design.Ink)
+                : Text(title).Grow().MinWidth(0).MaxLines(1).FontSize(14);
+            rows.Add(Row(label, Text(age).FontSize(12).Color(Design.Muted)).Gap(12).Padding(10, 6, 10, 6)
                 .AlignItems(Align.Center).CornerRadius(6).Hover(s => s.Background(Design.Hover))
                 .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(title).Clickable(() => SelectSession(id)));
         }
@@ -291,6 +297,7 @@ public sealed partial class Workspace
 
     private Node MessageComposer(string host, string id, MessageDraft draft)
     {
+        var surface = new ComposerSurface(Design.Compact);
         var completions = new ComposerSuggestions(this, host, id, draft);
         var editor = TextArea(() => draft.Text.Value, value =>
             {
@@ -298,7 +305,7 @@ public sealed partial class Workspace
                 completions.Edited(value);
             })
             .Placeholder(L(Design.Compact ? "mobile.message" : "composer.placeholder"))
-            .AccessibleName(L("mobile.message")).MinWidth(0).MinHeight(36).MaxHeight(118).FontSize(15).LineHeight(22).Padding(8, 4, 8, 4)
+            .AccessibleName(L("mobile.message")).MinWidth(0).MinHeight(36).MaxHeight(118).FontSize(15).LineHeight(22).Padding(Design.Compact ? 8 : 10, 4)
             .Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent)
             .Hover(s => s.Background(Fuju.Color.Transparent))
             .Focused(s => s.Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent))
@@ -314,6 +321,7 @@ public sealed partial class Workspace
                 if (!CanSend(draft)) return;
                 _ = SubmitMessage(host, id, draft, steer);
             }).TestId("message-input");
+        editor.OnFocusChanged(surface.SetFocus);
         completions.Editor = editor;
         draft.Editor = editor;
         if (focusRequestedFor != (host, id) && !Design.Compact)
@@ -339,7 +347,7 @@ public sealed partial class Workspace
             });
         }
 
-        return Column(
+        var form = Column(
             Dynamic(() =>
             {
                 _ = draft.Changes.Value;
@@ -353,7 +361,7 @@ public sealed partial class Workspace
             editor,
             Row(
                 Row(
-                    Design.IconButton("plus", L("attach.attach_files"), () => {}, 16, 26).AccessibleName(L("attach.attach_files")).ToolTip(L("attach.attach_files"))
+                    Design.IconButton("plus", L("attach.attach_files"), () => {}, 16, Design.Compact ? 26 : 32).AccessibleName(L("attach.attach_files")).ToolTip(L("attach.attach_files"))
                         .MenuFlyout(MenuFlyoutItem(L("attach.attach_files"), () => _ = ChooseFiles(host, id, draft)),
                             MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll))
                         .MinWidth(26).Enabled(() => !draft.Busy.Value),
@@ -362,10 +370,10 @@ public sealed partial class Workspace
                 ).Gap(4).AlignItems(Align.Center).Grow().MinWidth(0),
                 Dynamic(() => { _ = ConversationControlsRevision; return SendControls(host, id, draft); })
             ).Gap(4).AlignItems(Align.Center))
-            .Gap(4).Padding(Design.Compact ? 12 : 14, Design.Compact ? 10 : 12, Design.Compact ? 12 : 14, Design.Compact ? 10 : 12)
-            .Background(Design.Popover).Elevation(ComposerElevation)
-            .Border(1, Design.Border).CornerRadius(Design.Compact ? 22 : 20).AlignItems(Align.Stretch)
-            .Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
+            .Gap(4).Padding(Design.Compact ? 12 : 15, Design.Compact ? 10 : 11)
+            .Border(1, Fuju.Color.Transparent).AlignItems(Align.Stretch);
+        surface.SetForm(form);
+        return surface.Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
     }
 
     private Node ComposerModelControls()
@@ -384,7 +392,7 @@ public sealed partial class Workspace
         }
         bool narrow = narrowComposer.Value || Design.Compact;
         var (providerIcon, brandColor) = ModelBrand(Field(SessionStatus, "provider"));
-        var modelControl = ChatAction(providerIcon, model, () => _ = ChooseConversationModel(), chevron: true);
+        var modelControl = ChatAction(providerIcon, model, () => _ = ChooseConversationModel(), chevron: true, chip: true);
         modelPickerAnchor = modelControl;
         if (modelControl.Children.Length > 0 && modelControl.Children[0] is ImageNode mark) mark.Foreground(Fuju.Color.Hex(brandColor));
         var controls = Row(modelControl
@@ -418,7 +426,7 @@ public sealed partial class Workspace
         var meter = Canvas(context =>
         {
             var center = new Point(8, 8);
-            context.StrokePath(context.NewPath().AddCircle(center, 7), context.Resolve(Design.Input), 2);
+            context.StrokePath(context.NewPath().AddCircle(center, 7), context.Resolve(Design.Muted).WithAlpha(.35f), 2.5f);
             if (used <= 0 || capacity <= 0) return;
             int ticks = Math.Clamp((int)Math.Round(64d * used / capacity), 1, 64);
             Point At(int tick)
@@ -442,6 +450,7 @@ public sealed partial class Workspace
     private Node SendControls(string host, string id, MessageDraft draft)
     {
         bool running = SessionStatus?["running_turn"] != null, relay = SessionStatus?["relay_confirmation"] != null;
+        if (!Design.Compact) return DesktopPrimaryAction(host, id, draft, running, relay);
         var actions = Wrap().Gap(3);
         if (running && Flag(SessionStatus, "supports_steering"))
             actions.Add(SubtleButton(L("mobile.steer"), async () => await SubmitMessage(host, id, draft, true))
@@ -548,11 +557,7 @@ public sealed partial class Workspace
     private Node ActionsAboveComposer()
     {
         var rows = Column().Gap(4).AlignItems(Align.Stretch);
-        if (Plan?["steps"] is JsonArray { Count: > 0 } steps)
-            rows.Add(Expander(L("chat.plan_title"), () => Column(
-                Text(Field(Plan, "explanation")).Wrap(),
-                Column(Elements(steps).Select(step => (Node)Text(
-                    (Field(step, "status") switch { "completed" => "✓ ", "inProgress" => "● ", _ => "○ " }) + Field(step, "step")).Wrap()).ToArray()))));
+        if (SessionStatus?["goal"] is { } goal) rows.Add(ComposerGoal(goal));
         string id = SessionId;
         var queue = Elements(SessionStatus?["queued_messages"]).ToArray();
         if (queue.Length > 0) rows.Add(QueueStrip(queue));

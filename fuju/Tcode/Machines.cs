@@ -267,6 +267,10 @@ public sealed partial class Machines : Component
     private JsonNode? LookupHost(string id) => paired.FirstOrDefault(host => (string?)host["host_id"] == id);
     private string HostName(string id)
     {
+#if TCODE_BROWSER
+        // The empty workspace key identifies the authenticated serving host on Web.
+        if (id.Length == 0 && Connection.ServingHostName is { Length: > 0 } name) return name;
+#endif
         var host = LookupHost(id);
         return id.Length == 0 ? locale.Get("hosts.this_computer") :
             (string?)host?["label"] ?? (string?)host?["space_name"] ?? (string?)host?["name"] ?? id;

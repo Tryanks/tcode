@@ -289,6 +289,9 @@ public sealed partial class Workspace
         }
     }
 
+    private static readonly ColorToken EventFill = ColorToken.Define(Fuju.Color.Hex(0x1f2328).WithAlpha(.03f), Fuju.Color.Hex(0xeceef1).WithAlpha(.03f));
+    private static readonly ColorToken FileAdd = ColorToken.Define(Fuju.Color.Hex(0x34c759), Fuju.Color.Hex(0x30d158));
+
     private Node ChangedFiles(JsonNode? changes, string turn = "", bool partial = false)
     {
         var data = Elements(changes).Select(change =>
@@ -302,30 +305,30 @@ public sealed partial class Workspace
         if (data.Length == 0) return Stack();
         void Diff() { OpenTool("diff"); if (turn.Length > 0) ChooseScope(turn); }
         static Node Counts(int plus, int minus) => Row(
-            Text("+" + plus).Font(CodeFont).FontSize(12).Color(Design.Positive),
-            Text("−" + minus).Font(CodeFont).FontSize(12).Color(Design.Negative)).Gap(4).AlignItems(Align.Center);
+            Text("+" + plus).Font(CodeFont).FontSize(12).Color(FileAdd),
+            Text("−" + minus).Font(CodeFont).FontSize(12).Color(StopInk)).Gap(4).AlignItems(Align.Center);
         string title = L("chat.changed_files").Replace("%{count}", data.Length.ToString());
         if (partial) title += " " + L("chat.changed_files_partial");
-        var header = Wrap(Design.Icon("files", 16), Text(title).FontSize(14).FontWeight(600),
+        var header = Row(RequestTile("files"), Text(title).FontSize(14).MaxLines(1).MinWidth(0).Grow(),
                 Counts(data.Sum(f => f.Added), data.Sum(f => f.Removed)),
-                ChatAction("", L("chat.view_diff"), Diff, height: 24).Border(1, Design.Border).ToolTip(L("chat.view_diff_tooltip")))
-            .Gap(10).Padding(12, 9, 12, 9).AlignItems(Align.Center);
+                ChatAction("", L("chat.view_diff"), Diff, secondary: true, height: 24).Padding(10, 0).ToolTip(L("chat.view_diff_tooltip")))
+            .Gap(10).Padding(12, 9).AlignItems(Align.Center);
         var all = new Signal<bool>(false);
         return Column(header, Separator(), Dynamic(() =>
         {
-            var chips = Wrap().Gap(6).Padding(12, 10, 12, 10).AlignItems(Align.Center);
+            var chips = Wrap().Gap(6).Padding(12, 11).AlignItems(Align.Center);
             foreach (var file in data.Take(all.Value ? data.Length : 3))
             {
-                var chip = Row(Design.Icon("file", 14), Text(Path.GetFileName(file.Path.Replace('\\','/')))
-                    .Font(CodeFont).FontSize(12)).Gap(5).Padding(8, 4, 8, 4).AlignItems(Align.Center);
+                var chip = Row(Text(Path.GetFileName(file.Path.Replace('\\','/')))
+                    .Font(CodeFont).FontSize(12)).Gap(6).Height(28).Padding(8, 0).AlignItems(Align.Center);
                 if (file.Counted) chip.Add(Counts(file.Added, file.Removed));
-                chips.Add(chip.Background(Design.Secondary).CornerRadius(6).Hover(s => s.Background(Design.Hover))
+                chips.Add(chip.Border(1, Design.Border).CornerRadius(6).Hover(s => s.Background(Design.Hover))
                     .Clickable(Diff).AccessibleName(file.Path).ToolTip(file.Path));
             }
             if (data.Length > 3) chips.Add(ChatAction("", all.Value ? L("chat.show_fewer_files") :
                 L("chat.more_files").Replace("%{count}", (data.Length - 3).ToString()), () => all.Value = !all.Value, height: 24));
             return chips;
-        })).CornerRadius(12).Border(1, Design.Border).Background(Design.Secondary).AlignItems(Align.Stretch);
+        })).Padding(1).CornerRadius(14).Border(1, Design.Border).Background(EventFill).AlignItems(Align.Stretch);
     }
 
     private static async Task<JsonNode?> ReadOriginalRecord(Connection machine, JsonObject target, CancellationToken token)

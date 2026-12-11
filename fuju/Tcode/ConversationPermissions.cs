@@ -48,7 +48,7 @@ public sealed partial class Workspace
         var selected = Elements(descriptor["options"]).FirstOrDefault(row => JsonNode.DeepEquals(row["value"], pending ?? current));
         Node? chip = null;
         chip = ChatAction("lock", selected == null ? label : PermissionText(id, selected).Label,
-            () => OpenConversationPermissions(chip!, descriptor, current, pending, label), chevron: true, secondary: true)
+            () => OpenConversationPermissions(chip!, descriptor, current, pending, label), chevron: true, secondary: true, chip: true)
             .MaxWidth(148).AccessibleName(label).ToolTip(label).TestId("composer-permissions");
         return chip;
     }

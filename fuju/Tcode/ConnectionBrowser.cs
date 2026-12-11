@@ -21,6 +21,8 @@ internal sealed partial class Connection
     [JSImport("globalThis.tcodeBrowser.context")]
     private static partial string BrowserContext();
 
+    internal static string? ServingHostName { get; } = (string?)JsonNode.Parse(BrowserContext())?["name"];
+
     [JSImport("globalThis.tcodeBrowser.outbox")]
     private static partial Task<string> BrowserOutbox(string request);
 

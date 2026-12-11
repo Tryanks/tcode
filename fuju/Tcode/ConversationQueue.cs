@@ -109,9 +109,18 @@ public sealed partial class Workspace
         string title = L(tree != null || creatingTree ? "composer.new_worktree" : "composer.local_checkout");
         void SetMode(bool worktree, string name) => Command("set_draft_workspace", new() { ["session_id"] = session,
             ["mode"] = worktree ? new JsonObject { ["kind"] = "new_worktree", ["base"] = name } : new JsonObject { ["kind"] = "local_checkout" } });
-        var location = ChatAction(tree != null || creatingTree ? "git-branch" : "folder", title, chevron: draft && enabled, secondary: true, height: 26);
-        if (draft && enabled) location.Border(1, Design.Border).CornerRadius(8).MenuFlyout(MenuFlyoutItem(L("composer.local_checkout"), () => SetMode(false, selected)),
-            MenuFlyoutItem(L("composer.new_worktree"), () => SetMode(true, selected)));
+        Node Chip(string icon, string label, bool chevron)
+        {
+            var line = Row(Design.Icon(icon, 12), Text(label).FontSize(12).MaxLines(1))
+                .Gap(6).AlignItems(Align.Center).Foreground(Design.Muted);
+            if (chevron) line.Add(Design.Icon("chevron-down", 12));
+            return line;
+        }
+        var location = Chip("folder-closed", title, draft && enabled);
+        if (draft && enabled) location.Padding(10, 0).Height(32).Border(1, Design.Border).CornerRadius(10)
+            .Hover(style => style.Background(Design.Hover)).Clickable(() => {}).AccessibleName(title)
+            .Role(Fuju.Accessibility.SemanticRole.Button).MenuFlyout(MenuFlyoutItem(L("composer.local_checkout"), () => SetMode(false, selected)),
+                MenuFlyoutItem(L("composer.new_worktree"), () => SetMode(true, selected)));
         async void ChooseBranch()
         {
             Command("load_branches", new() { ["session_id"] = session });
@@ -127,7 +136,9 @@ public sealed partial class Workspace
                 return rows;
             });
         }
-        var picker = ChatAction("git-branch", selected, ChooseBranch, chevron: enabled, secondary: true, height: 26).Border(1, Design.Border).CornerRadius(8).Enabled(enabled);
+        var picker = Chip("git-branch", selected, enabled).Height(32).Padding(10, 0)
+            .Border(1, Design.Border).CornerRadius(10).Hover(style => style.Background(Design.Hover))
+            .Clickable(ChooseBranch).Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(selected).Enabled(enabled);
         return Row(location, Spacer().Grow(), picker).Gap(8).AlignItems(Align.Center).Padding(8, 2, 8, 0);
     }
 }

@@ -49,7 +49,8 @@ public sealed partial class Workspace
                 resize(narrow);
             }
             var panel = children[0].Measure(new Constraints(width, width, constraints.MinHeight, constraints.MaxHeight));
-            children[0].Place((available - width) / 2f, 0);
+            float scale = WindowHost?.Scale ?? 1;
+            children[0].Place(MathF.Floor((available - width) / 2f * scale) / scale, 0);
             return new Size(available, panel.Height);
         }
     }
@@ -117,13 +118,13 @@ public sealed partial class Workspace
     }
 
     private static Node ChatAction(string icon, string label, Action? invoke = null, bool chevron = false,
-        bool secondary = false, float height = 26)
+        bool secondary = false, float height = 26, bool chip = false)
     {
-        var content = Row().Gap(5).AlignItems(Align.Center).Justify(Justify.Center);
+        var content = Row().Gap(chip ? 6 : 5).AlignItems(Align.Center).Justify(Justify.Center);
         if (icon.Length > 0) content.Add(Design.Icon(icon, height <= 24 ? 12 : 14));
         if (label.Length > 0) content.Add(Text(label).FontSize(height <= 24 ? 12 : 14).MaxLines(1));
         if (chevron) content.Add(Design.Icon("chevron-down", 12));
-        return content.Padding(5, 0, 5, 0).MinWidth(0).Height(height).CornerRadius(6)
+        return content.Padding(chip ? 8 : 5, 0).MinWidth(0).Height(height).CornerRadius(6)
             .Foreground(secondary ? Design.Muted : Design.Ink).Hover(s => s.Background(Design.Hover))
             .Pressed(s => s.Background(Design.Active)).Role(SemanticRole.Button).Clickable(invoke ?? (() => {})).AccessibleName(label);
     }

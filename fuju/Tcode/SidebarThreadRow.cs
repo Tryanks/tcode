@@ -7,6 +7,8 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private static readonly ColorToken WaitingDot = ColorToken.Define(Color.Hex(0xFF9500), Color.Hex(0xFF9F0A));
+
     private string ThreadAge(long timestamp)
     {
         var seconds = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - timestamp);
@@ -33,13 +35,13 @@ public sealed partial class Workspace
             ? !settled && meta["draft_text"] == null && (long?)meta["updated_at"] > LastRead(id)
             : (bool?)status?["unread"] == true;
         (string? verb, ColorToken color) =
-            (bool?)status?["waiting_for_approval"] == true ? ("waiting_approval", Design.Warning) :
-            (bool?)status?["waiting_for_input"] == true ? ("waiting_input", Design.Warning) :
+            (bool?)status?["waiting_for_approval"] == true ? ("waiting_approval", WaitingDot) :
+            (bool?)status?["waiting_for_input"] == true ? ("waiting_input", WaitingDot) :
             (bool?)status?["failed"] == true ? ("failed", Design.Negative) :
             (bool?)status?["working"] == true ? ("working", Design.Blue) :
             meta["draft_text"] != null ? ("draft", Design.Muted) : (null, Design.Muted);
 
-        Node Lamp() => Spacer().Width(6).Height(6).CornerRadius(3).Background(verb == null ? Design.Blue : color);
+        Node Lamp() => Spacer().Width(6).Height(6).CornerRadius(3).Background(unread || verb == null ? Design.Blue : color);
         var titleText = Text(title).FontSize(compact ? 15 : singleLine ? 14 : 13).FontWeight(unread ? 600 : 500)
             .MaxLines(1).MinWidth(0).Foreground(settled ? Design.Muted : Design.SidebarInk);
         var time = Text(ThreadAge((long?)meta["updated_at"] ?? 0)).FontSize(compact || singleLine ? 12 : 11)
@@ -53,8 +55,9 @@ public sealed partial class Workspace
             if (unread || verb != null) line.Add(Lamp());
             if (pinned) line.Add(Design.Icon("pin", 12).Foreground(Design.Muted));
             if (meta["worktree"] != null) line.Add(Design.Icon("git-branch", 12).Foreground(Design.Muted));
-            line.Add(titleText.Grow());
-            if (verb != "working") line.Add(time);
+            line.Add(SidebarChrome.ThreadLabel(title, settled ? Design.Muted : Design.SidebarInk,
+                verb == null ? null : L("sidebar." + verb), color));
+            if ((bool?)status?["working"] != true) line.Add(time);
             row.Add(line);
             return row.Height(32).Padding(30, 0, 10, 0);
         }
