@@ -23,11 +23,10 @@ internal static class DesignWindow
 
     // A supported backdrop supplies the material under the whole workspace. The chat sits over that same canvas.
     internal static ColorToken Canvas => AppWindow.Current.State == WindowState.FullScreen ? Opaque : Glass ? Clear : Tinted ? Design.Canvas : Opaque;
-    // GPUI composites a page on the transparent native window. X11's solid Fuju window
-    // uses the resulting sRGB fill for this surface (the dock has its own material).
+    // The browser canvas and solid X11 window use GPUI's composited sRGB page fill.
     private static readonly ColorToken SolidPage = ColorToken.Define(Color.Hex(0xFAFAF8), Color.Hex(0x1A1D23));
     internal static readonly ColorToken CompactPageSurface = ColorToken.Define(Color.Hex(0xFDFDFB), Color.Hex(0x1B1E24));
-    internal static ColorToken PageSurface => OperatingSystem.IsLinux() && !Wayland ? SolidPage : Design.Paper;
+    internal static ColorToken PageSurface => OperatingSystem.IsBrowser() || (OperatingSystem.IsLinux() && !Wayland) ? SolidPage : Design.Paper;
     internal static ColorToken ChatCanvas => Design.Compact ? CompactPageSurface : Clear;
 
     internal static Backdrop Material => OperatingSystem.IsWindows() ? new() { Windows = WindowsBackdrop.Acrylic } :
