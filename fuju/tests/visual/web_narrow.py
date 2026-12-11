@@ -207,6 +207,7 @@ def main():
     for arg in ('client', 'seed', 'output'):
         cli.add_argument('--' + arg, required=True, type=Path)
     cli.add_argument('--panels', action='store_true')
+    cli.add_argument('--auth-states', action='store_true', help='record login to an already configured disposable host')
     cli.add_argument('--desktop-workspace', action='store_true', help='visit the 1200 × 844 non-touch browser workspace and tools')
     cli.add_argument('--settings-width', type=int, choices=(390, 1200), help='visit connected browser settings at this viewport width')
     cli.add_argument('--settings-routes', help='optional comma-separated browser settings destinations')
@@ -256,8 +257,9 @@ def main():
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=args.chromium, args=[
                     '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-webgpu', '--ignore-gpu-blocklist'])
-                context = browser.new_context(viewport={'width':width, 'height':844}, device_scale_factor=1,
-                                              is_mobile=touch, has_touch=touch, color_scheme=meta['theme'], locale='en-US')
+                options = dict(viewport={'width':width, 'height':844}, device_scale_factor=1,
+                               is_mobile=touch, has_touch=touch, color_scheme=meta['theme'], locale='en-US')
+                context = browser.new_context(**options)
                 # GPUI supports both WebGPU and WebGL2. Select its software-supported renderer in CI.
                 context.add_init_script("Object.defineProperty(navigator,'gpu',{get:()=>undefined})")
                 preferences = json.dumps({'appearance':meta['theme'], 'language':'en', 'sidebar_layout':'grouped'})
@@ -311,7 +313,7 @@ def main():
                             response.dispose()
 
                 evidence = {**meta, 'kind':args.kind, 'geometry':[width,844], 'client_sha256':digest(args.source_binary or executable),
-                            'fixture_scene':meta.get('scene'), 'scene':('browser-settings' if args.settings_width else 'desktop-web' if args.desktop_workspace else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
+                            'fixture_scene':meta.get('scene'), 'scene':('browser-authentication' if args.auth_states else 'browser-settings' if args.settings_width else 'desktop-web' if args.desktop_workspace else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
                 if args.verify_site:
                     evidence['web_modules_sha256'] = module_hashes
                 (output / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
@@ -319,7 +321,10 @@ def main():
                 def capture(name, words, **options):
                     status[name] = observe(page, output, name, words, **options)
 
-                if args.desktop_workspace:
+                if args.auth_states:
+                    from web_auth import capture_auth
+                    capture_auth(browser, origin, options, output, status)
+                elif args.desktop_workspace:
                     from web_desktop import capture_desktop
                     capture_desktop(page, output, status)
                 elif args.settings_width:
