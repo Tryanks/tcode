@@ -32,9 +32,7 @@ public sealed partial class Workspace
 
     private readonly Dictionary<string, List<string>> sidebarSettledPages = new(StringComparer.Ordinal);
 
-    private static bool VisibleSettled(JsonNode row) => row["archived_at"] == null && row["parent_session_id"] == null &&
-        row["native_subagent"] == null && (string?)row["draft_text"] != "" &&
-        ((string?)row["settled_override"] == "settled" || row["settled_override"] == null && row["settled_at"] != null);
+    private static bool VisibleSettled(JsonNode row) => InThreadRoster(row) && IsRowSettled(row);
 
     private IEnumerable<JsonNode> SidebarSettled(string? project)
     {

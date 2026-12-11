@@ -180,11 +180,11 @@ internal sealed partial class Connection
         => JsonNode.Parse(await OneShotAsync(request.ToJsonString(), "--outbox", host).ConfigureAwait(false));
 
     internal static async Task<string> PairAsync(string invitation, string? address = null)
-        => (string?)(JsonNode.Parse(await OneShotAsync(invitation, address == null ? ["--pair"] : ["--pair", "--address", address]))?["host_id"])
+        => (string?)(JsonNode.Parse(await OneShotAsync(invitation, address == null ? ["--pair"] : ["--pair", "--address", address]).ConfigureAwait(false))?["host_id"])
            ?? throw new InvalidDataException("Missing paired machine ID.");
 
-    internal static async Task ForgetAsync(string id) => await OneShotAsync(null, "--forget", id);
+    internal static Task ForgetAsync(string id) => OneShotAsync(null, "--forget", id);
 
-    internal static async Task<JsonArray> ListHostsAsync() => JsonNode.Parse(await OneShotAsync(null, "--list-hosts"))?.AsArray() ?? throw new InvalidDataException("Missing machine list.");
+    internal static async Task<JsonArray> ListHostsAsync() => JsonNode.Parse(await OneShotAsync(null, "--list-hosts").ConfigureAwait(false))?.AsArray() ?? throw new InvalidDataException("Missing machine list.");
 }
 #endif

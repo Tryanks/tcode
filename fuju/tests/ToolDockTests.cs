@@ -9,7 +9,7 @@ namespace Tcode.Tests;
 public sealed class ToolDockTests
 {
     [TestMethod]
-    public async Task ThreadAndToolsShareWidePanesAndCompactToolsUseTheWholePane()
+    public async Task DesktopThreadSharesWidePanesAndRetainsTheTerminalAfterNarrowing()
     {
         var directory = Directory.CreateTempSubdirectory("tcode-dock-");
         var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
@@ -48,8 +48,7 @@ public sealed class ToolDockTests
                 string create = "new-in-project-" + projectId;
                 WaitFor(() => Has(create), TimeSpan.FromSeconds(30));
                 app.Click(create);
-                WaitFor(() => Has("message-input") && app.FindAll<Node>().Any(n =>
-                    n.TestIdentifier is { } id && id.StartsWith("thread-") && id != "thread-search"), TimeSpan.FromSeconds(30));
+                WaitFor(() => Has("message-input"), TimeSpan.FromSeconds(30));
                 WaitFor(() => Has("open-tools-dock"));
                 app.Click("open-tools-dock");
                 WaitFor(() => Has("conversation-side-dock") && Has("tool-changes") && Has("message-input"));
@@ -69,7 +68,12 @@ public sealed class ToolDockTests
                 app.Click("close-side-tool");
                 WaitFor(() => !Has("conversation-side-dock") && Has("conversation-terminal-dock"));
                 app.Window.Resize(new Size(470, 840), 1);
-                WaitFor(() => Has("tool-terminal") && !Has("message-input") && !Has("conversation-terminal-dock"));
+                WaitFor(() => Has("tool-terminal") && Has("message-input") && Has("conversation-terminal-dock")
+                    && Item("conversation-terminal-dock").BoundsInWindow.Width <= 470);
+                chat = Item("conversation").BoundsInWindow;
+                terminal = Item("tool-terminal").BoundsInWindow;
+                Assert.IsTrue(chat.Width > 0 && terminal.Width > 0 && chat.Height > 0 && terminal.Height > 0);
+                Assert.IsTrue(chat.Y + chat.Height <= terminal.Y + 1);
                 Assert.IsEmpty(workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }

@@ -27,9 +27,12 @@ public sealed class ArchiveIntegrationTests
             try
             {
                 app.RunUntil(() => workspace.Online, TimeSpan.FromSeconds(20));
-                workspace.Page = "settings";
+                app.Click(app.FindByLabel("Settings"));
                 app.RunUntil(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "settings-nav-archived"));
-                app.Click("settings-nav-archived");
+                // Provider/index snapshots may replace navigation rows between two pumped frames.
+                // A real pointer dispatches to the live row under this viewport position.
+                var bounds = app.FindByTestId("settings-nav-archived").BoundsInWindow;
+                app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
                 try
                 {
                     app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "No archived threads"), TimeSpan.FromSeconds(12));

@@ -23,25 +23,33 @@ public sealed partial class Workspace
         expandedGaps.Clear();
     }
 
-    private sealed record TurnPatch(string Id, int Number, JsonArray Files);
+    private sealed record TurnPatch(string Id, int Number, JsonArray Files, bool Partial, long? Ended = null);
 
     private List<TurnPatch> ToolTurns()
     {
         var turns = new List<TurnPatch>();
         var ids = new List<string>();
+        var ended = new Dictionary<string, long>();
         foreach (var row in Records)
         {
             var entry = row["event"];
             string id = ToolString(entry, "turn_id");
             if (id.Length == 0) continue;
             var kind = ToolString(entry, "type");
+            if (kind == "turn_completed")
+            {
+                if ((long?)row["ts"] is long time) ended[id] = time;
+                continue;
+            }
             if (kind is not ("turn_started" or "turn_changes_updated")) continue;
             if (!ids.Contains(id)) ids.Add(id);
             if (kind != "turn_changes_updated" || entry?["changes"] is not JsonArray files || files.Count == 0) continue;
-            var changed = new TurnPatch(id, ids.IndexOf(id) + 1, files);
+            var changed = new TurnPatch(id, ids.IndexOf(id) + 1, files, ToolString(entry, "completeness") == "partial");
             int index = turns.FindIndex(t => t.Id == id);
             if (index < 0) turns.Add(changed); else turns[index] = changed;
         }
+        for (int i = 0; i < turns.Count; i++)
+            if (ended.TryGetValue(turns[i].Id, out long time)) turns[i] = turns[i] with { Ended = time };
         return turns;
     }
 
@@ -167,8 +175,9 @@ public sealed partial class Workspace
                         newLine += count;
                     }
                 }
-                if (SplitDiff && line.Old.HasValue != line.New.HasValue)
+                if (line.Old.HasValue != line.New.HasValue)
                 {
+                    int start = i;
                     var removed = new List<UnifiedDiff.Line>();
                     var added = new List<UnifiedDiff.Line>();
                     while (i < code.Count && code[i].Hunk == hunk && code[i].Old.HasValue != code[i].New.HasValue)
@@ -177,8 +186,21 @@ public sealed partial class Workspace
                         if (item.Old is int previous) { removed.Add(item); oldLine = previous; }
                         if (item.New is int next) { added.Add(item); newLine = next; }
                     }
-                    for (int n = 0; n < Math.Max(removed.Count, added.Count); n++)
-                        result.Add(new(RowKey(), "line", file, name, n < removed.Count ? removed[n] : null, n < added.Count ? added[n] : null));
+                    for (int n = 0; n < Math.Min(removed.Count, added.Count); n++)
+                    {
+                        removed[n].Counterpart = added[n].Text;
+                        added[n].Counterpart = removed[n].Text;
+                    }
+                    if (SplitDiff)
+                    {
+                        for (int n = 0; n < Math.Max(removed.Count, added.Count); n++)
+                            result.Add(new(RowKey(), "line", file, name, n < removed.Count ? removed[n] : null, n < added.Count ? added[n] : null));
+                    }
+                    else
+                    {
+                        for (int n = start; n < i; n++)
+                            result.Add(new(RowKey(), "line", file, name, code[n], code[n]));
+                    }
                 }
                 else
                 {

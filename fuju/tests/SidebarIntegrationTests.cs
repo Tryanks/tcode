@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Testing;
+using Fuju.Platform;
 
 namespace Tcode.Tests;
 
@@ -35,6 +36,10 @@ public sealed class SidebarIntegrationTests
                 app.RunUntil(() => app.FindAll<Node>().Any(n => n.TestIdentifier == create), TimeSpan.FromSeconds(30));
                 app.Click(create);
                 bool ThreadRow(Node n) => n.TestIdentifier is { } key && key.StartsWith("thread-", StringComparison.Ordinal) && key != "thread-search";
+                app.RunUntil(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "message-input"), TimeSpan.FromSeconds(30));
+                Assert.IsFalse(app.FindAll<Node>().Any(ThreadRow));
+                app.Click("message-input");
+                app.Type("Review the release notes");
                 app.RunUntil(() => app.FindAll<Node>().Any(ThreadRow), TimeSpan.FromSeconds(30));
                 string thread = app.FindAll<Node>().Single(ThreadRow).TestIdentifier!;
                 app.Click("sidebar-search");
@@ -52,10 +57,103 @@ public sealed class SidebarIntegrationTests
                 app.RunUntil(() => (bool?)DevicePreferences.Read("sidebar_collapsed") == true);
                 app.Click(app.FindByLabel("Expand sidebar"));
                 app.RunUntil(() => (bool?)DevicePreferences.Read("sidebar_collapsed") == false);
+                app.Window.Resize(new Size(390, 844), 1);
+                app.RunUntil(() => app.Find(n => n.TestIdentifier == "conversation").BoundsInWindow.Width < 150);
+                conversation = app.Find(n => n.TestIdentifier == "conversation").BoundsInWindow;
+                Assert.AreEqual(256f, conversation.X, 1f);
+                Assert.AreEqual(134f, conversation.Width, 1f);
                 Assert.AreEqual(17, (int?)DevicePreferences.Read("future_option"));
                 Assert.IsEmpty(workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit()); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void HoldingAThreadOpensItsActionsWithoutSelectingIt()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-touch-actions-");
+        var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            var project = directory.CreateSubdirectory("notes").FullName;
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"),
+                """{"language":"en","sidebar_layout":"grouped"}""");
+            var index = new
+            {
+                projects = new[] { new { id = "notes", name = "Notes", root = project, created_at = 100 } },
+                sessions = new[] { new { id = "hold", project_id = "notes", title = "Review notes",
+                    provider = "codex", cwd = project, created_at = 101, updated_at = 102 } }
+            };
+            File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), System.Text.Json.JsonSerializer.Serialize(index));
+
+            var workspace = new Workspace("", () => { });
+            workspace.RequestThread("hold", null);
+            using var app = UITest.Mount(() => workspace, new Size(390, 844));
+            try
+            {
+                app.RunUntil(() => workspace.Page == "chat", TimeSpan.FromSeconds(30));
+                workspace.Page = "threads";
+                app.RunUntil(() => app.FindAll<Node>().Any(n => n.TestIdentifier == "thread-hold"), TimeSpan.FromSeconds(30));
+                var bounds = app.Find(n => n.TestIdentifier == "thread-hold").BoundsInWindow;
+                var point = new Point(bounds.X + 20, bounds.Y + bounds.Height / 2);
+                var press = new PointerEvent(PointerEventKind.Down, point, PointerButton.Primary)
+                    { PointerType = PointerType.Touch, PointerId = 1 };
+                app.Window.Pointer(press);
+                app.AdvanceTime(TimeSpan.FromSeconds(1));
+                app.Window.Pointer(press with { Kind = PointerEventKind.Up });
+                app.RunUntilIdle();
+                Assert.AreEqual(1, app.Window.LongPressFeedbacks);
+                Assert.AreEqual("threads", workspace.Page);
+                if (DesignWindow.MobileLayout)
+                {
+                    Assert.IsNotNull(app.FindByText("Rename thread"));
+                    app.Click(app.FindByText("Arrange threads…"));
+                    app.RunUntil(() => workspace.Page == "arrange");
+                    app.Click("arrange-done");
+                    app.RunUntil(() => workspace.Page == "threads");
+                }
+            }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+
+    }
+
+    [TestMethod]
+    public void OpeningMachinesLoadsSavedGroupsAfterItsThreadButtonUnmounts()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-machine-list-");
+        var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"), """{"language":"en"}""");
+            File.WriteAllText(Path.Combine(directory.FullName, "hosts.json"), """
+                [{"host_id":"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+                  "name":"Notebook desk","group_id":"lab","group_name":"Notebook lab",
+                  "traverse":["https://127.0.0.1:9/fixture-manifest"],"addrs":["127.0.0.1:9"]}]
+                """);
+            using var app = UITest.Mount(() => new Machines(), new Size(390, 844));
+            var workspace = app.Find<Workspace>();
+            try
+            {
+                app.RunUntil(() => workspace.Online, TimeSpan.FromSeconds(30));
+                app.Click(app.FindByLabel("Machines"));
+                app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Notebook lab"), TimeSpan.FromSeconds(15));
+                Assert.IsNotNull(app.FindByText("Notebook desk"));
+            }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }
         finally
         {

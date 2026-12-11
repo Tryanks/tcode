@@ -248,7 +248,11 @@ public sealed partial class Workspace
         else if (e.Key == Key.Escape && Page == "settings") SettingsBack();
         else if (e.Key == Key.Escape && Page == "hosts") CloseMachinePicker?.Invoke();
         else if (e.Key == Key.Escape && Page == "palette") DismissPalette();
-        else if (e.Key == Key.Escape && Page == "tools") OpenConversation();
+        else if (e.Key == Key.Escape && Page == "tools")
+        {
+            if (Design.Compact && selectedPrKey != null) ClearPullRequests();
+            else OpenConversation();
+        }
         else
         {
             for (int i = 1; i <= 9; i++)

@@ -12,7 +12,8 @@ namespace Tcode;
 internal static partial class Design
 {
     internal const float SidebarWidth = 255;
-    internal static bool Compact => DesignWindow.MobileLayout && AppWindow.Current.Size.Width < 900;
+    internal static bool Compact => DesignWindow.MobileLayout && CompactFor(AppWindow.Current);
+    internal static bool CompactFor(AppWindow window) => DesignWindow.MobileLayout && window.Size.Width < 900;
 
     internal static float TrafficInset => OperatingSystem.IsMacOS() && AppWindow.Current.State != WindowState.FullScreen ? 80 : 0;
 

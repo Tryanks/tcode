@@ -20,6 +20,7 @@ public sealed partial class Workspace
 
     private bool CanManageHosting => Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
 
+    internal void OpenHostSearch() => OpenPalette();
     internal Func<Node>? MachinePicker { get; set; }
     internal Action? CloseMachinePicker { get; set; }
 

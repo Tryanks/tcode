@@ -45,8 +45,9 @@ public sealed partial class Workspace
             if (mark == "in_progress") running++;
             if (mark == "failed") failed++;
             total++;
-            rows.Add(Row(Design.Icon(mark switch { "in_progress" => "circle-dot", "failed" => "circle-x", _ => "circle-check" }, 13),
-                Text(command.Replace('\n', ' ')).Font(Design.Mono).MaxLines(1).FontSize(12).Grow())
+            var icon = Design.Icon(mark switch { "in_progress" => "circle-dot", "failed" => "circle-x", _ => "circle-check" }, 13)
+                .Foreground(mark switch { "in_progress" => Design.Warning, "failed" => Design.Negative, _ => Design.Positive });
+            rows.Add(Row(Text(command.Replace('\n', ' ')).Font(Design.Mono).MaxLines(1).FontSize(12).Grow(), icon)
                 .Gap(5).AlignItems(Align.Center).Padding(2, 3).ToolTip(command).Clickable(() => JumpToRailItem(entry.ItemId)));
         }
         string Count(string key, int count) => L("rail." + key).Replace("%{count}", count.ToString());
@@ -114,11 +115,16 @@ public sealed partial class Workspace
         if (at < 0) at = shots.Count - 1;
         var shot = shots[at];
         var key = (session, shot.Item, shot.Index);
-        if (requestedRailShot != key)
+        if (Online && requestedRailShot != key)
         {
             requestedRailShot = key;
             railShotSource.Value = null;
-            _ = Load();
+            // Session events can rebuild the rail while its thumbnail is loading.
+            // Keep the host request on the window instead of the transient card.
+            window.Post(() =>
+            {
+                if (!Unmounted.IsCancellationRequested && requestedRailShot == key) _ = Load();
+            });
         }
         var preview = Dynamic(() => railShotSource.Value is { } image
             ? Image(image).Height(126).AccessibleName(L("chat.rail_screen")).Clickable(() => _ = Full())
@@ -145,9 +151,14 @@ public sealed partial class Workspace
             var args = Fields();
             args["width"] = 544;
             args["height"] = 320;
-            var image = await Query("read_item_image_preview", args);
-            if (SessionId == session && requestedRailShot == key && image?["content"] is JsonValue encoded)
-                railShotSource.Value = ImageSource.FromBytes(Convert.FromBase64String(encoded.ToString()));
+            var image = await Query("read_item_image_preview", args).ConfigureAwait(false);
+            if (image?["content"] is not JsonValue encoded) return;
+            byte[] bytes = Convert.FromBase64String(encoded.ToString());
+            window.Post(() =>
+            {
+                if (!Unmounted.IsCancellationRequested && SessionId == session && requestedRailShot == key)
+                    railShotSource.Value = ImageSource.FromBytes(bytes);
+            });
         }
         async Task Full()
         {

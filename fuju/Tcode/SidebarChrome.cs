@@ -10,6 +10,11 @@ internal static class SidebarChrome
         Row(Text(brand).FontWeight(500).FontSize(14).Foreground(Design.SidebarInk))
             .Height(52).Padding(Math.Max(8, Design.TrafficInset), 0, 8, 0).AlignItems(Align.Center).WindowDrag();
 
+    internal static Node PhoneTitle(string title, Node machines, Node create, Node settings) =>
+        Stack(Text(title).FontSize(16).FontWeight(550).AlignSelf(Align.Center, Align.Center),
+            Row(machines, Spacer().Grow(), create, settings).Gap(4).Padding(8, 0).AlignItems(Align.Center)
+                .AlignSelf(Align.Stretch, Align.Center)).Height(52);
+
     internal static Node Search(string label, Func<string> value, Action<string> changed, Action? palette, string inlineLabel)
     {
         bool compact = Design.Compact;

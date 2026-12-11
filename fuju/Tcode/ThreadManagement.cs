@@ -73,6 +73,8 @@ public sealed partial class Workspace
 
     private async Task MoveThread(JsonNode meta)
     {
+        PopupNode.Current?.Close();
+        await Task.Yield();
         var id = (string)meta["id"]!;
         var targets = Projects.Where(p => (string?)p["id"] != (string?)meta["project_id"]).ToArray();
         if (targets.Length == 0) { Error = L("sidebar.move_thread_empty"); return; }
@@ -88,6 +90,8 @@ public sealed partial class Workspace
 
     private async Task ArchiveThread(JsonNode meta)
     {
+        PopupNode.Current?.Close();
+        await Task.Yield();
         string id = (string)meta["id"]!;
         if (await Form(L("sidebar.archive_title"), Text(L("sidebar.archive_description")
                 .Replace("%{title}", (string?)meta["title"] ?? id)).Wrap(), "sidebar.archive_action") && !ViewOnly)
@@ -107,6 +111,8 @@ public sealed partial class Workspace
 
     private async Task DeleteThread(JsonNode meta)
     {
+        PopupNode.Current?.Close();
+        await Task.Yield();
         if (ViewOnly || (string?)Scope?["type"] != "full") return;
         string id = (string)meta["id"]!;
         int access = threadAccessRevision;

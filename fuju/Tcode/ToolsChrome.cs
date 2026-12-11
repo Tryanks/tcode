@@ -17,11 +17,10 @@ public sealed partial class Workspace
             {
                 var label = L(key);
                 var item = Row(Design.Icon(icon, 15), Text(label).FontSize(14).Color(tab == page ? Design.Ink : Design.Muted))
-                    .Gap(5).Height(37).AlignItems(Align.Center);
+                    .Gap(5).Height(39).AlignItems(Align.Center);
                 if (count != null) item.Add(Text(() => count().ToString()).FontSize(13).Color(Design.Muted));
-                var underline = Stack().Height(2);
-                if (tab == page) underline.Background(Design.Ink);
-                return Column(item, underline)
+                if (tab == page) item.Border(new Insets(0, 0, 0, 2), Design.Ink);
+                return Column(item)
                     .AlignItems(Align.Stretch).Padding(8, 0).Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label)
                     .TestId("tool-" + tab.ToString().ToLowerInvariant());
             }

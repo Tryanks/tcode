@@ -64,6 +64,8 @@ public sealed partial class Workspace
     }
 
     private Node? modelPickerAnchor;
+    // Provider/status events rebuild their composer chip while an open menu still owns images and focus.
+    private Fuju.Scope? conversationScope;
 
     private static (string Asset, uint Color) ModelBrand(string provider) => provider switch
     {
@@ -73,9 +75,15 @@ public sealed partial class Workspace
         "collaboration" => ("users", 0x64748B), _ => ("box", 0x71717A)
     };
 
-    private async Task ChooseConversationModel(string initialSearch = "")
+    private Task ChooseConversationModel(string initialSearch = "")
     {
-        if (SessionStatus is null || ViewOnly || WindowHost is not { } host) return;
+        if (SessionStatus is null || ViewOnly || WindowHost is not { } host || conversationScope is not { IsDisposed: false }) return Task.CompletedTask;
+        var lifetime = new Fuju.Scope(conversationScope, this);
+        return lifetime.Run(() => BuildConversationModelPicker(host, lifetime, initialSearch));
+    }
+
+    private Task BuildConversationModelPicker(WindowHost host, Fuju.Scope lifetime, string initialSearch)
+    {
         string session = SessionId;
         bool limited = Field(Scope, "type") == "space";
         var filter = new Signal<string>(initialSearch);
@@ -92,6 +100,7 @@ public sealed partial class Workspace
             if (completion.Task.IsCompleted || layer == null) return;
             host.RemoveOverlay(layer);
             cancelled.Dispose();
+            lifetime.Dispose();
             completion.TrySetResult();
         }
         void RefreshGroup(string group)
@@ -176,6 +185,6 @@ public sealed partial class Workspace
         host.ShowOverlay(layer, modal: true);
         input.Focus();
         RefreshGroup(selectedGroup.Value);
-        await completion.Task;
+        return completion.Task;
     }
 }

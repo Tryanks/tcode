@@ -8,7 +8,10 @@ namespace Tcode;
 
 internal sealed class UnifiedDiff
 {
-    internal sealed record Line(string Text, char Marker, int? Old, int? New, int Hunk);
+    internal sealed record Line(string Text, char Marker, int? Old, int? New, int Hunk)
+    {
+        public string? Counterpart { get; set; }
+    }
     public List<Line> Lines { get; } = [];
 
     public UnifiedDiff(string patch)

@@ -65,7 +65,7 @@ public sealed partial class Workspace
         internal const int CellWidth = 8, CellHeight = 18;
         public void Paint(CanvasContext ctx)
         {
-            Color fg = ctx.Foreground, bg = ctx.Resolve(ThemeColors.WindowBackground);
+            Color fg = ctx.Foreground, bg = ctx.Resolve(Design.Popover);
             ctx.FillRect(new Rect(0, 0, ctx.Size.Width, ctx.Size.Height), bg);
             int cursorRow = (int?)cursor?["row"] ?? -1, cursorCol = (int?)cursor?["col"] ?? -1;
             string shape = ToolString(cursor, "shape");

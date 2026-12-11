@@ -62,9 +62,14 @@ public sealed partial class Workspace
         string? projectId = (string?)meta["project_id"];
         var project = projectId == null ? null : replica.Projects.GetValueOrDefault(projectId);
         string name = (bool?)project?["quick_chat"] == true || project == null ? L("sidebar.quick_chats") : (string?)project["name"] ?? projectId!;
-        var top = Row(ProjectArtwork(project, compact ? 18 : 16),
-            Text(host == null ? name : name + " · " + host).FontSize(compact ? 12 : 11).MaxLines(1).MinWidth(0).Grow()
-                .Foreground(Design.Muted)).AlignItems(Align.Center).Gap(4).Height(compact ? 22 : 20);
+        var top = Row().AlignItems(Align.Center).Gap(4).Height(compact ? 22 : 20);
+        if (compact && GroupedSidebar && host == null) top.Add(Spacer().Grow());
+        else
+        {
+            top.Add(ProjectArtwork(project, compact ? 18 : 16));
+            top.Add(Text(host == null ? name : name + " · " + host).FontSize(compact ? 12 : 11).MaxLines(1).MinWidth(0).Grow()
+                .Foreground(Design.Muted));
+        }
         if (pinned) top.Add(Design.Icon("pin", 12).Foreground(Design.Muted));
         if (meta["worktree"] != null) top.Add(Design.Icon("git-branch", 12).Foreground(Design.Muted));
         top.Add(time);
@@ -83,13 +88,27 @@ public sealed partial class Workspace
             "antigravity" => ("antigravity", "Antigravity"),
             _ => ("square-terminal", provider)
         };
-        details.Add(Design.Icon(icon, compact ? 14 : 12).Foreground(Design.Muted));
+        var harness = Design.Icon(icon, compact ? 14 : 12).Foreground(Design.Muted);
+        if (compact)
+        {
+            uint providerColor = provider switch
+            {
+                "codex" => 0x8B5CF6, "claude" or "claude_code" => 0xD97757, "pi" => 0x4D9ABF,
+                "opencode" => 0x22A06B, "cursor" => 0x9CA3AF, "grok" => 0x71717A, "antigravity" => 0x4285F4, _ => 0
+            };
+            if (providerColor != 0) harness.Foreground(Color.Hex(providerColor));
+        }
+        details.Add(harness);
         details.Add(Text((string?)meta["model"] ?? providerName).FontSize(compact ? 12 : 11)
             .MaxLines(1).MinWidth(0).Grow().Foreground(Design.Muted));
         row.Add(top);
         row.Add(titleText);
         row.Add(details);
-        return row.Height(compact ? 84 : 74).Padding(compact ? 20 : 10, 4, compact ? 20 : 10, 4)
+        row.Height(compact ? 84 : 74).Padding(compact ? 20 : 10, 4, compact ? 20 : 10, 4)
             .Gap(compact ? 4 : 3).Justify(Justify.Center);
+        if (!compact) return row;
+        return Stack(row.AlignSelf(Align.Stretch, Align.Stretch),
+            Column(Spacer().Height(1).Background(Design.Border).Opacity(.45f)).Padding(20, 0).AlignItems(Align.Stretch).AlignSelf(Align.Stretch, Align.End))
+            .Height(84);
     }
 }

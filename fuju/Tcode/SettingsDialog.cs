@@ -24,13 +24,13 @@ public sealed partial class Workspace
         var close = Design.IconButton("close", L("settings.cancel"), () => Close(false), 14, 26);
         var heading = Row(Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).Grow(), close)
             .AlignItems(Align.Center);
+        float inset = Design.Compact ? 12 : 24;
         var card = Column(heading, body(Close)).AlignItems(Align.Stretch).Gap(8).Padding(16)
-            .Width(wide ? 640 : 448).Background(Design.Popover).Border(1, Design.Border)
+            .Width(Math.Min(wide ? 640 : 448, Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)
             .CornerRadius(14).Elevation(Fuju.Theming.ThemeElevation.Popup).Clip().Role(SemanticRole.Dialog).AccessibleName(title);
         var scrim = Spacer().AlignSelf(Align.Stretch, Align.Stretch)
             .Background(() => window.Theme.IsDark ? Color.Argb(0x80000000) : window.Theme.Get(Design.Ink).WithAlpha(.32f))
             .OnPointerPressed(e => { e.Handled = true; Close(false); });
-        float inset = Design.Compact ? 12 : 24;
         float top = window.Size.Height / 10 + 16 * host.OverlayRoots.Length;
         layer = Stack(scrim, Column(card).AlignItems(Align.Center)
             .Padding(inset, top, inset, inset)).AlignItems(Align.Stretch).Focusable().FocusScope(contain: true)

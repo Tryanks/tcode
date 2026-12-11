@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Theming;
@@ -33,6 +34,16 @@ public sealed partial class Workspace
             children[1].Place(room ? width - rail - 16 : width, 0);
             return new Size(width, height);
         }
+    }
+
+    private sealed record RailFileTotals(bool Counted, int Added, int Removed);
+    private readonly ConditionalWeakTable<JsonNode, RailFileTotals> railFileTotals = new();
+
+    private static RailFileTotals ReadRailFileTotals(JsonNode file)
+    {
+        if ((string?)file["diff"] is not { } patch) return new(false, 0, 0);
+        var lines = new UnifiedDiff(patch).Lines;
+        return new(true, lines.Count(l => l.Old == null && l.New != null), lines.Count(l => l.Old != null && l.New == null));
     }
 
     private Node? ToolRailCards()
@@ -76,11 +87,25 @@ public sealed partial class Workspace
             Card("circle-dot", "chat.rail_goal", null, objective, string.Join(" · ", labels));
         }
 
-        var steps = ToolItems(Plan?["steps"]).Select(step => (Node)Row(
-            Design.Icon(ToolString(step, "status") == "completed" ? "circle-check" : "circle", 13),
-            Text(ToolString(step, "step")).FontSize(13).MaxLines(2).Grow()).AlignItems(Align.Center).Gap(6)
-            .Clickable(() => OpenTool("tasks"))).ToList();
-        Card("map", "tasks.tab", "tasks", steps);
+        var steps = ToolItems(Plan?["steps"]).ToList();
+        var planRows = new List<Node>();
+        string? progress = null;
+        if (ToolString(Plan, "explanation") is { Length: > 0 } explanation)
+            planRows.Add(Text(explanation).FontSize(13).MaxLines(3).Wrap().Color(Design.Muted));
+        if (steps.Count > 0)
+        {
+            progress = L("tasks.progress").Replace("%{done}", steps.Count(step => ToolString(step, "status") == "completed").ToString())
+                .Replace("%{total}", steps.Count.ToString());
+            if (steps.FirstOrDefault(step => ToolString(step, "status") == "in_progress") is { } current)
+                progress += " · " + ToolString(current, "step");
+        }
+        foreach (var step in steps)
+        {
+            bool done = ToolString(step, "status") == "completed";
+            planRows.Add(Text(Span(ToolString(step, "step")).Strikethrough(done)).FontSize(13).MaxLines(2).Wrap()
+                .Color(done ? Design.Muted : Design.Ink).Padding(2, 4).Clickable(() => OpenTool("tasks")));
+        }
+        Card("map", "chat.rail_plan", "tasks", planRows, progress);
 
         var agents = new List<Node>();
         int awaiting = 0;
@@ -107,11 +132,37 @@ public sealed partial class Workspace
         Card("square-terminal", "chat.rail_commands", null, commands, commandSummary);
         Card("monitor", "chat.rail_screen", null, RailScreens(entries));
 
-        var files = ToolTurns().LastOrDefault();
-        if (files != null)
-            Card("file", "diff.title", "diff", files.Files.OfType<JsonObject>().Select(file =>
-                (Node)Text(ToolString(file, "path").Replace('\\', '/').Split('/').Last()).MaxLines(1).FontSize(13)
-                .Clickable(() => OpenTool("diff"))).ToList());
+        if (ToolTurns().LastOrDefault(t => t.Ended.HasValue) is { } changes)
+        {
+            var fileRows = new List<Node>();
+            int added = 0, removed = 0, uncounted = 0;
+            foreach (var file in ToolItems(changes.Files))
+            {
+                string path = ToolString(file, "path").Replace('\\', '/');
+                var row = Row(Text(path.Split('/').Last()).Font(Design.Mono).MaxLines(1).FontSize(12).Grow())
+                    .Gap(3).Padding(2, 4).AlignItems(Align.Center).ToolTip(path).Clickable(() =>
+                    {
+                        ChooseScope(changes.Id);
+                        OpenTool("diff");
+                    });
+                var totals = railFileTotals.GetValue(file, ReadRailFileTotals);
+                if (totals.Counted)
+                {
+                    added += totals.Added;
+                    removed += totals.Removed;
+                    row.Add(Text("+" + totals.Added).FontSize(12).Color(Design.Positive));
+                    row.Add(Text("−" + totals.Removed).FontSize(12).Color(Design.Negative));
+                }
+                else uncounted++;
+                fileRows.Add(row);
+            }
+            string files = L(fileRows.Count == 1 ? "diff.files_changed_one" : "diff.files_changed")
+                .Replace("%{count}", fileRows.Count.ToString());
+            if (changes.Partial) files += " " + L("chat.changed_files_partial");
+            var summary = string.Join(" · ", ScopeLabel(changes), ThreadAge(changes.Ended!.Value / 1000), files, $"+{added} −{removed}");
+            if (uncounted > 0) summary += " · " + L("chat.changed_files_uncounted").Replace("%{count}", uncounted.ToString());
+            Card("file", "chat.rail_changes", "diff", fileRows, summary);
+        }
 
         var prs = new List<Node>();
         foreach (var link in ToolItems(SessionMeta?["pull_requests"]))

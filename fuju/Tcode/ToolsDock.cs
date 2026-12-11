@@ -26,7 +26,12 @@ public sealed partial class Workspace
     internal void OpenTool(string mode)
     {
         var tool = ToolMode(mode);
-        if (IsToolOpen(mode)) { CloseTool(tool == ToolPage.Terminal); return; }
+        if (Design.Compact)
+        {
+            SideDockOpen = tool != ToolPage.Terminal;
+            TerminalDockOpen = tool == ToolPage.Terminal;
+        }
+        else if (IsToolOpen(mode)) { CloseTool(tool == ToolPage.Terminal); return; }
         if (tool == ToolPage.Terminal)
         {
             TerminalDockOpen = true;
@@ -82,6 +87,7 @@ public sealed partial class Workspace
         if (!SideDockOpen && !TerminalDockOpen)
         {
             var tool = ToolMode(DevicePreferences.Read("navigation", "panel")?.ToString() ?? "terminal");
+            if (tool == ToolPage.Preview && !PreviewEnabled) tool = ToolPage.Changes;
             SelectedTool = (int)tool;
             if (tool == ToolPage.Terminal) TerminalDockOpen = true;
             else { SideTool = (int)tool; SideDockOpen = true; }
@@ -104,12 +110,12 @@ public sealed partial class Workspace
             owner.toolsMounted = true;
             owner.ConnectTools(owner.SessionId);
             Unmounted.Register(() => { owner.toolsMounted = false; owner.DisconnectTools(); });
-            return Show(() => wide.Value && !Design.Compact,
+            return Show(() => Design.Compact, owner.CompactPanels, () => Show(() => wide.Value || owner.TerminalDockOpen && !owner.SideDockOpen,
                 () => Show(() => owner.SideDockOpen,
                     () => Show(() => owner.DockExpanded, owner.SideToolPanel,
                         () => Split(false, ChatWithTerminal(), owner.SideToolPanel())).Grow(), ChatWithTerminal).Grow(),
                 () => Show(() => owner.SelectedTool == (int)ToolPage.Terminal,
-                    owner.TerminalView, owner.SideToolPanel).Grow()).Grow();
+                    owner.TerminalView, owner.SideToolPanel).Grow()).Grow()).Grow();
         }
 
         private Node Chat()

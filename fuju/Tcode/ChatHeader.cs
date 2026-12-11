@@ -42,8 +42,7 @@ public sealed partial class Workspace
         private Node Compact(string title, JsonNode? project)
         {
             var back = Design.IconButton("chevron-left", chat.L("mobile.threads"), () => owner.Page = "threads", 20, 36);
-            var tools = Design.IconButton("panel-right", chat.L("chat.panels"), () => { }, 18, 36)
-                .MenuFlyout(ToolMenu().ToArray());
+            var tools = Design.IconButton("panel-right", chat.L("chat.panels"), chat.OpenCompactPanels, 18, 36);
             var heading = Column(Text(title).FontSize(16).FontWeight(500).MaxLines(1)).AlignItems(Align.Center);
             if ((string?)project?["name"] is { } projectName)
                 heading.Add(Text(projectName).FontSize(12).Foreground(Design.Muted).MaxLines(1));

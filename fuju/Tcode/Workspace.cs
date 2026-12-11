@@ -66,7 +66,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     {
         _ = IndexRevision;
         if (!Online || (string?)Scope?["type"] != "full") return [];
-        return replica.Sessions.Values.Where(s => s["archived_at"] == null &&
+        return replica.Sessions.Values.Where(s => InThreadRoster(s) &&
             ((string?)s["title"] ?? "").Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase));
     }
     internal Node GroupThreadRow(JsonNode thread, string name, Action activate) => ThreadRow(thread, activate, name);
@@ -93,7 +93,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         }),
             Show(() => !Online && Error.Length > 0, () => Text(() => Error).FontSize(12).Foreground(Design.Muted).Padding(8).Wrap()),
             Show(() => { _ = IndexRevision; return expanded.Value && Online && (string?)Scope?["type"] == "full"; }, () =>
-                Column(For(SidebarEntries, row => row.Key, row => SidebarItem(row, activate))).AlignItems(Align.Stretch)))
+                Column(For(() => SidebarEntries(sectioned: true), row => row.Key, row => SidebarItem(row, activate))).AlignItems(Align.Stretch)))
             .AlignItems(Align.Stretch);
     }
     private void Refresh() => Revision++;
@@ -106,6 +106,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     protected override Node Build()
     {
         window = AppWindow.Current;
+        conversationScope = Fuju.Scope.CurrentScope;
         focus = WindowHost.Current?.GetOrCreateExtension(FocusSlot, host => new WindowFocus(host.IsFocused));
         Effect.Start(AcknowledgeVisibleThread);
         if (paneOwner != null) return BuildChildPane();
@@ -194,7 +195,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 RestoreDeviceNavigation();
                 OpenRequestedThread();
                 if (!initialSelectionStarted && requestedThread == null && ActivePane.Thread.SessionId.Length == 0 &&
-                    (openLatest || (!Design.Compact && HostIsVisible && Page == "threads")))
+                    (openLatest || (!Design.CompactFor(window) && HostIsVisible && Page == "threads")))
                 {
                     initialSelectionStarted = true;
                     _ = OpenInitialThread(openLatest);

@@ -58,10 +58,17 @@ public sealed partial class Workspace
         var days = new Signal<double>((double?)saved?["auto_settle_after_days"] ?? (double?)ReadSetting("auto_settle_after_days") ?? 3);
         var mergeMode = new Signal<int>((bool?)saved?["auto_settle_on_merge"] switch { null => 0, true => 1, _ => 2 });
         string Default(string text) => L("settings.auto_settle.use_default").Replace("%{value}", text);
-        Node Choice(Signal<int> value, params string[] labels) => Wrap(labels.Select((label, index) =>
-            (Node)Text(label).FontSize(14).Padding(10, 6).CornerRadius(6).Border(1, Design.Border)
+        Node Choice(Signal<int> value, params string[] labels)
+        {
+            if (Design.Compact)
+                return SettingsCard(Column(labels.Select((label, index) => (Node)Row(Text(label).FontSize(16).Grow(),
+                        Show(() => value.Value == index, () => Design.Icon("check", 16).Foreground(Design.Blue)))
+                    .Gap(8).AlignItems(Align.Center).Padding(12, 0).Height(44).AccessibleName(label)
+                    .Clickable(() => value.Value = index)).ToArray()).AlignItems(Align.Stretch));
+            return Wrap(labels.Select((label, index) => (Node)Text(label).FontSize(14).Padding(10, 6).CornerRadius(6).Border(1, Design.Border)
                 .Background(() => window.Theme.Get(value.Value == index ? Design.Active : Design.Popover))
                 .AccessibleName(label).Clickable(() => value.Value = index)).ToArray()).Gap(4);
+        }
         Node Body() => Column(Text(L("settings.auto_settle.title")).FontSize(14),
             Choice(daysMode, Default(DaysLabel((double?)ReadSetting("auto_settle_after_days"))),
                 L("settings.auto_settle.never"), L("settings.auto_settle.after_days")),
@@ -84,9 +91,9 @@ public sealed partial class Workspace
         {
             Page = "settings";
             SetSettingsSection("settings.threads");
-            SettingsNestedTitle = title;
-            SettingsNested = () => Column(Body(), Row(AccentButton(L("settings.auto_settle.save"), () => { Save(); SettingsNested = null; }))
-                .Justify(Justify.End)).AlignItems(Align.Stretch).Gap(16);
+            SettingsNestedTitle = (string)project["name"]!;
+            SettingsNested = () => Column(Body(), Button(L("settings.auto_settle.save"), () => { Save(); SettingsNested = null; })
+                .Height(32).AlignSelf(Align.Stretch)).AlignItems(Align.Stretch).Gap(12);
         }
         else if (await Form(title, Body())) Save();
     }

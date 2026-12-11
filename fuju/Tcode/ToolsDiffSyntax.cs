@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Theming;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -21,6 +22,18 @@ public sealed partial class Workspace
             public readonly Signal<Run[]> Runs = new([]);
         }
         private readonly Dictionary<(bool, bool), Side> sides = [];
+        private readonly Dictionary<(string Old, string New), DiffWords.Changes> replacements = [];
+        private static readonly ColorToken AddedWord = ColorToken.Define(Color.Argb(0x4D34C759), Color.Argb(0x4D30D158));
+        private static readonly ColorToken RemovedWord = ColorToken.Define(Color.Argb(0x47FF3B30), Color.Argb(0x47FF453A));
+
+        private List<DiffWords.Segment>? WordChanges(UnifiedDiff.Line line, string text, bool old)
+        {
+            if (line.Counterpart is not { Length: > 0 } other) return null;
+            var pair = old ? (text, other[1..]) : (other[1..], text);
+            if (!replacements.TryGetValue(pair, out var changes))
+                replacements[pair] = changes = DiffWords.Compare(pair.Item1, pair.Item2);
+            return old ? changes.Removed : changes.Added;
+        }
 
         internal Node Line(string name, UnifiedDiff.Line line, bool old, bool wrap, bool invisibles, CancellationToken cancel)
         {
@@ -38,21 +51,34 @@ public sealed partial class Workspace
                 }
                 var runs = side.Runs.Value;
                 var spans = new List<TextSpan>();
-                if ((old ? line.Old : line.New) is int number && side.Offsets.TryGetValue(number, out int start) && runs.Length > 0)
+                var changes = WordChanges(line, value, old);
+                int start = 0;
+                bool hasStyles = (old ? line.Old : line.New) is int number && side.Offsets.TryGetValue(number, out start) && runs.Length > 0;
+                if (hasStyles || changes is { Count: > 0 })
                 {
-                    int end = start + value.Length;
-                    int index = Array.BinarySearch(runs, new Run(start + 1, null, false, null), RunOrder);
-                    if (index < 0) index = ~index;
-                    for (int pos = start; pos < end && index < runs.Length; index++)
+                    int style = hasStyles ? Array.BinarySearch(runs, new Run(start + 1, null, false, null), RunOrder) : runs.Length;
+                    if (style < 0) style = ~style;
+                    int changed = 0;
+                    for (int pos = 0; pos < value.Length;)
                     {
-                        var run = runs[index];
-                        int next = Math.Min(run.End, end);
-                        var span = Span(Display(value[(pos - start)..(next - start)])).Font(Design.Mono);
-                        if (run.Color is uint color) span.Color(Color.Hex(color));
-                        if (run.Italic) span.Italic();
-                        if (run.Weight is int weight) span.FontWeight(weight);
+                        var run = style < runs.Length ? runs[style] : null;
+                        int end = run is null ? value.Length : Math.Min(run.End - start, value.Length);
+                        bool marked = false;
+                        if (changes != null && changed < changes.Count)
+                        {
+                            var range = changes[changed];
+                            marked = pos >= range.Start;
+                            end = Math.Min(end, marked ? range.End : range.Start);
+                        }
+                        var span = Span(Display(value[pos..end])).Font(Design.Mono);
+                        if (run?.Color is uint color) span.Color(Color.Hex(color));
+                        if (run?.Italic == true) span.Italic();
+                        if (run?.Weight is int weight) span.FontWeight(weight);
+                        if (marked) span.Background(old ? RemovedWord : AddedWord);
                         spans.Add(span);
-                        pos = next;
+                        pos = end;
+                        if (run != null && pos == run.End - start) style++;
+                        if (changes != null && changed < changes.Count && pos == changes[changed].End) changed++;
                     }
                 }
                 var text = (spans.Count > 0 ? Text(spans.ToArray()) : Text(Display(value))).Font(Design.Mono)

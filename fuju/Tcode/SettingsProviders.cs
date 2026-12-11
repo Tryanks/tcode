@@ -39,7 +39,7 @@ public sealed partial class Workspace
                 .Clickable(async () => await OpenMarketplace()).AccessibleName(L("providers.acp.add_agent")),
             Design.IconButton("rotate-ccw", L("providers.refresh"), () =>
                 { Command("refresh_provider_status"); Command("check_provider_versions"); }, 14, 26))
-            .AlignItems(Align.Center).Gap(8),
+            .AlignItems(Align.Center).Gap(8).Padding(0, 0, 0, 7),
         DataSettings(() => Providers?["update_run"] is { } run ? new Node[]
         {
             Text($"{run["current"]}   {run["completed"]} / {run["total"]}"),
@@ -68,9 +68,9 @@ public sealed partial class Workspace
                         name, "providers.acp.remove", () => Command("remove_acp_agent", new() { ["id"] = id })))).Gap(8));
             }
             return rows;
-        })),
+        }, 1)),
         SettingGroup("settings.updates_section", SettingSwitch("settings.provider_updates.title",
-            "provider_update_checks_disabled", "provider_update_checks_disabled", inverse: true)).Padding(0, 24, 0, 0)
+            "provider_update_checks_disabled", "provider_update_checks_disabled", inverse: true)).Padding(0, 32, 0, 0)
     ).AlignItems(Align.Stretch).Gap(0);
 
     private async Task OpenMarketplace()
@@ -182,7 +182,7 @@ public sealed partial class Workspace
         open.Clickable(() => OpenProfile()).AccessibleName(L("providers.configure").Replace("%{name}", name));
         var toggle = SettingToggle(name, () => profile?["enabled"]?.GetValue<bool>() ?? true, enabled =>
             ProfilePatch(id, builtin && overview ? "set_harness_enabled" : "set_enabled", new JsonObject { ["enabled"] = enabled }));
-        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 8, 12, 8);
+        var row = Row(open, toggle).AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 8, 14, 8);
         void OpenProfile()
         {
             SelectedProfile = id;
@@ -199,7 +199,13 @@ public sealed partial class Workspace
             await SettingsDialog(title, done =>
             {
                 close = () => done(false);
-                return ScrollView(FreshDetails()).MaxHeight(Math.Max(120, window.Size.Height * .88f - 64));
+                return Dynamic(() =>
+                {
+                    _ = SettingsRevision;
+                    var details = FreshDetails();
+                    return (bool?)Providers?["provider_snapshots"]?[id]?["installed"] == false && window.Size.Height >= 430
+                        ? details : ScrollView(details).MaxHeight(Math.Max(120, window.Size.Height * .88f - 64));
+                });
             }, wide: true);
             SelectedProfile = null;
         }
@@ -214,24 +220,29 @@ public sealed partial class Workspace
             if ((bool?)snapshot?["installed"] == false && (bool?)snapshot?["checking"] != true &&
                 snapshot?["status"] != null && builtin && (string?)harness["binary_name"] is {} binary)
             {
-                var path = TextField((string?)profile?["binary_path"] ?? "").Placeholder(L("providers.harness.binary_path"));
+                var path = TextField((string?)profile?["binary_path"] ?? "").Placeholder(L("providers.harness.binary_path"))
+                    .AccessibleName(L("providers.harness.binary_path")).ClearButton(false).Width(118).Height(32);
                 var missing = Column(Text(L("providers.harness.not_found").Replace("%{binary}", binary)).Wrap().FontSize(14))
                     .AlignItems(Align.Stretch).Gap(12);
                 if ((string?)harness["install_command"] is {} install)
                 {
-                    missing.Add(SettingsCaption(L("providers.harness.install")));
+                    missing.Add(Text(L("providers.harness.install")).Color(Design.Muted).FontSize(12));
                     missing.Add(Row(Text(install).Font(Design.Mono).FontSize(13).Wrap().Grow(),
                         Design.IconButton("copy", L("chat.copy"), () =>
-                        { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(install); })).Gap(8).Padding(8)
+                        { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(install); }, 14, 24)).Gap(8).Padding(8, 0)
                         .Background(Design.Secondary).CornerRadius(8));
-                    missing.Add(SettingFootnote(L("providers.harness.install_help")));
+                    missing.Add(Text(L("providers.harness.install_help")).Wrap().FontSize(12).Color(Design.Muted));
                 }
-                missing.Add(SettingsCard(Column(Text(L("providers.harness.elsewhere")).FontSize(14),
-                    Row(path.Grow(), Button(L("providers.harness.recheck"), () =>
+                var check = Button(L("providers.harness.recheck"), () =>
                     {
                         if (path.Text != ((string?)profile?["binary_path"] ?? "")) ProfilePatch(id, "set_binary_path", OptionalValue(path.Text));
                         Command("refresh_provider_status");
-                    })).Gap(8)).AlignItems(Align.Stretch).Gap(6).Padding(12)));
+                    }).Height(26);
+                var where = Text(L("providers.harness.elsewhere")).FontSize(14);
+                var controls = Row(path, check).Gap(8).AlignItems(Align.Center);
+                Node location = Design.Compact ? Column(where, controls).AlignItems(Align.Stretch).Gap(6)
+                    : Row(where.Grow(), controls).AlignItems(Align.Center);
+                missing.Add(SettingsCard(location.Padding(12)));
                 return missing;
             }
             if (builtin && overview && (bool?)harness["account_login"] == true && snapshot != null)

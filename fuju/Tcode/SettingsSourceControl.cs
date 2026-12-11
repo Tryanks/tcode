@@ -125,10 +125,21 @@ public sealed partial class Workspace
                     PatchSetting("remove_source_control_host", new JsonObject { ["host"] = host });
                     done(true);
                 })));
-            rows.Add(Row(SubtleButton(L("settings.cancel"), () => done(false)), AccentButton(L("source_control.verify_save"), async () =>
+            var verify = AccentButton(L("source_control.verify_save"), async () =>
             {
                 if (token.Text.Length > 0) await SaveSourceToken(host, token.Text, null);
-            }).Enabled(() => token.Text.Length > 0)).Justify(Justify.End).Gap(8));
+            }).Enabled(() => token.Text.Length > 0);
+            if (Design.Compact)
+            {
+                rows.RemoveAt(0);
+                rows[0] = Row(Text(L("source_control.field_status")).FontSize(14).Color(Design.Muted), Text(state).FontSize(16))
+                    .Gap(24).Padding(0, 4).AlignItems(Align.Center);
+                var remove = configured == null ? null : rows[^1];
+                if (remove != null) rows.RemoveAt(rows.Count - 1);
+                rows.Add(verify.Height(44).AlignSelf(Align.Stretch));
+                if (remove != null) rows.Add(SettingsCard(remove.Height(52).AlignSelf(Align.Stretch).Foreground(Design.Negative)));
+            }
+            else rows.Add(Row(SubtleButton(L("settings.cancel"), () => done(false)), verify).Justify(Justify.End).Gap(8));
             return rows;
         }, 10);
         if (Design.Compact)

@@ -29,9 +29,9 @@ public sealed partial class Workspace
 
     private Node ArrangeThreadsView()
     {
-        var done = Row(Text(L("sidebar.arrange_done")).FontSize(16)).AlignItems(Align.Center).Padding(16, 0).Height(44)
+        var done = Row(Text(L("sidebar.arrange_done")).FontSize(14)).AlignItems(Align.Center).Padding(12, 0).Height(44)
             .Role(SemanticRole.Button).Clickable(() => Page = arrangeOrigin).TestId("arrange-done");
-        var header = Row(Spacer().Grow(), done).Height(52).AlignItems(Align.Center);
+        var header = CompactNavigationBar(() => "", () => "", () => { }, () => false, () => done);
         var title = Text(L("sidebar.arrange_title")).FontSize(24).FontWeight(600).Padding(16, 8, 16, 0);
         var hint = Text(L("sidebar.arrange_hint")).FontSize(14).Foreground(Design.Muted).Wrap().Padding(16, 8);
         return Column(header, title, hint, ScrollView(Dynamic(ArrangeRows)).Grow()).AlignItems(Align.Stretch)
@@ -44,11 +44,9 @@ public sealed partial class Workspace
         _ = ThreadBrowserRevision;
         _ = ProjectSectionsRevision;
         var all = Common.Sessions.Values.Concat(SidebarSettled(arrangeProject)).DistinctBy(t => (string?)t["id"])
-            .Where(t => t["archived_at"] == null && t["parent_session_id"] == null && t["native_subagent"] == null &&
-                (arrangeProject == null || (string?)t["project_id"] == arrangeProject)).ToList();
+            .Where(t => InThreadRoster(t) && (arrangeProject == null || (string?)t["project_id"] == arrangeProject)).ToList();
         var pinned = OrderedPinned(all.Where(t => !IsRowSettled(t))).ToList();
-        var active = all.Where(t => t["pinned_at"] == null && !IsRowSettled(t))
-            .OrderByDescending(t => (long?)t["updated_at"]).ToList();
+        var active = OrderActiveThreads(all.Where(t => t["pinned_at"] == null && !IsRowSettled(t))).ToList();
         var settled = all.Where(IsRowSettled)
             .OrderByDescending(t => (long?)(t["settled_at"] ?? t["updated_at"])).ToList();
         var rows = Column().AlignItems(Align.Stretch);
@@ -62,7 +60,7 @@ public sealed partial class Workspace
                     .AlignItems(Align.Center).Role(SemanticRole.Button).Clickable(() => ArrangeSettledOpen = !ArrangeSettledOpen);
             rows.Add(Target(caption, section));
             if (section == ArrangeSection.Pinned && items.Count == 0)
-                rows.Add(Target(Text(L("sidebar.arrange_pinned_empty")).FontSize(14).Foreground(Design.Muted).Padding(16).Wrap(), section));
+                rows.Add(Target(Text(L("sidebar.arrange_pinned_empty")).FontSize(12).Foreground(Design.Muted).Padding(12, 16).Wrap(), section));
             if (section == ArrangeSection.Settled && !ArrangeSettledOpen) return;
             foreach (var row in items)
             {
@@ -77,7 +75,7 @@ public sealed partial class Workspace
                     .Foreground(section == ArrangeSection.Settled ? Design.Muted : Design.Ink)).Gap(2).MinWidth(0).Grow();
                 if (Common.Projects.GetValueOrDefault((string?)row["project_id"] ?? "") is { } project)
                     text.Add(Text((string?)project["name"] ?? "").FontSize(14).Foreground(Design.Muted).MaxLines(1));
-                rows.Add(Target(Row(text, handle).Padding(16, 4, 4, 4).MinHeight(56).AlignItems(Align.Center), section, id));
+                rows.Add(Target(Row(text, handle).Padding(16, 8, 4, 8).Gap(12).MinHeight(56).AlignItems(Align.Center), section, id));
             }
         }
         Node Target(Node node, ArrangeSection section, string? at = null) =>
@@ -97,7 +95,7 @@ public sealed partial class Workspace
     private static IOrderedEnumerable<JsonNode> OrderedPinned(IEnumerable<JsonNode> rows) => rows
         .Where(row => row["pinned_at"] != null).OrderBy(row => row["pin_order"] == null)
         .ThenBy(row => (string?)row["pin_order"], StringComparer.Ordinal)
-        .ThenByDescending(row => (long?)row["pinned_at"]).ThenBy(row => (string?)row["id"], StringComparer.Ordinal);
+        .ThenByDescending(row => (long?)row["created_at"]).ThenBy(row => (string?)row["id"], StringComparer.Ordinal);
 
     private void PlaceArrangedThread(string id, ArrangeSection to, string? at, bool after)
     {
@@ -105,7 +103,8 @@ public sealed partial class Workspace
         bool wasPinned = moved["pinned_at"] != null;
         if (to == ArrangeSection.Settled)
         {
-            if (!IsRowSettled(moved)) Command("settle_session", SessionFields(id));
+            if (!IsRowSettled(moved) && (bool?)Common.Activity?[id]?["settle_blocked"] != true)
+                Command("settle_session", SessionFields(id));
             return;
         }
         if (to == ArrangeSection.Active)

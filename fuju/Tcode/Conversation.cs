@@ -369,8 +369,15 @@ public sealed partial class Workspace
         if (SessionStatus == null) return Row();
         string model = Field(SessionStatus, "requested_model");
         if (model.Length == 0) model = Field(SessionStatus, "running_model");
-        if (model.Length == 0) model = ProviderTitle(Field(SessionStatus, "provider"));
-        if (model.Length == 0) model = L("mobile.model");
+        if (model.Length == 0) model = L("composer.default_model");
+        else
+        {
+            string provider = Field(SessionStatus, "provider");
+            var catalog = Field(SessionStatus, "acp_agent_id") is { Length: > 0 } acp
+                ? Providers?["acp_models"]?[acp] : Providers?["model_catalogs"]?[provider];
+            var entry = Elements(catalog).FirstOrDefault(m => Field(m, "id") == model);
+            if (Field(entry, "display_name") is { Length: > 0 } label) model = label;
+        }
         bool narrow = narrowComposer.Value || Design.Compact;
         var (providerIcon, brandColor) = ModelBrand(Field(SessionStatus, "provider"));
         var modelControl = ChatAction(providerIcon, model, () => _ = ChooseConversationModel(), chevron: true);
@@ -380,22 +387,12 @@ public sealed partial class Workspace
             .MaxWidth(narrow ? 116 : 180).AccessibleName(L("mobile.model") + " · " + model).ToolTip(model))
             .Gap(4).AlignItems(Align.Center).MinWidth(0);
         var options = Elements(SessionStatus["provider_option_descriptors"]).ToArray();
-        var selected = Elements(SessionStatus["provider_option_selections"]).ToArray();
         if (!narrow) controls.Add(Stack().Width(1).Height(16).Background(Design.Border));
         controls.Add(ContextMeter());
         foreach (var descriptor in options.Where(option => Field(option, "role") == "permission"))
         {
             if (narrow) break;
-            string label = Field(descriptor, "label"), key = Field(descriptor, "id");
-            var chosen = selected.FirstOrDefault(s => Field(s, "id") == key)?["value"] ?? descriptor["default_value"];
-            var choices = Elements(descriptor["options"]).Where(AllowedProviderChoice).ToArray();
-            if (choices.Length == 0) continue;
-            string title = Field(choices.FirstOrDefault(choice => JsonNode.DeepEquals(choice["value"], chosen)), "label");
-            var menu = choices.Select(choice => MenuFlyoutItem(
-                (JsonNode.DeepEquals(choice["value"], chosen) ? "✓ " : "") + Field(choice, "label"),
-                () => SetProviderOption(key, choice["value"]), isEnabled: () => choice["unavailable"] == null)).ToArray();
-            controls.Add(ChatAction("lock", title.Length == 0 ? label : title, chevron: true, secondary: true)
-                .MaxWidth(148).MenuFlyout(menu).AccessibleName(label).ToolTip(label));
+            if (Elements(descriptor["options"]).Any()) controls.Add(PermissionChip(descriptor));
             break;
         }
         var extras = new List<MenuEntry>();
@@ -473,14 +470,19 @@ public sealed partial class Workspace
     {
         draft.Text.Value = text;
         int version = ++draft.TextVersion;
-        if (!Flag(SessionStatus, "draft")) return;
+        if (SessionStatus?["draft"]?.GetValue<bool>() == false) return;
+        var cancelled = Unmounted;
         try
         {
-            await Task.Delay(200, Unmounted);
-            if (draft.TextVersion == version && !Unmounted.IsCancellationRequested)
-                Command("set_draft_text", new() { ["session_id"] = id, ["text"] = text });
+            await Task.Delay(200, cancelled).ConfigureAwait(false);
+            window.Post(() =>
+            {
+                if (cancelled.IsCancellationRequested || draft.TextVersion != version) return;
+                if (ThreadMeta(id)?["draft_text"] != null || SessionId == id && Flag(SessionStatus, "draft"))
+                    Command("set_draft_text", new() { ["session_id"] = id, ["text"] = text });
+            });
         }
-        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
     }
 
     private bool CanSend(MessageDraft draft)

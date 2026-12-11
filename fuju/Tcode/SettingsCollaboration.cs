@@ -1,0 +1,250 @@
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Fluent;
+using static Fuju.UI;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+    private static string? CollaborationProfile(JsonNode? model) => model == null ? null :
+        (string?)model["profile_id"] ?? BuiltinProfile((string?)model["provider"] ?? "");
+
+    private static bool SameCollaborationModel(JsonNode? left, JsonNode? right) =>
+        left != null && right != null && CollaborationProfile(left) == CollaborationProfile(right)
+        && (string?)left["model"] == (string?)right["model"];
+
+    private static Node CollaborationMenu(Func<string> label, MenuEntry[] items) =>
+        Row(Text(label).FontSize(14), Design.Icon("chevron-down", 12).Foreground(Design.Muted)).Gap(8)
+            .Padding(10, 0).Height(32).AlignItems(Align.Center).AlignSelf(Align.Start)
+            .Border(1, Design.Border).CornerRadius(8).Hover(s => s.Background(Design.Hover))
+            .Focusable().Clickable(() => {}).MenuFlyout(items).AccessibleName(label());
+
+    private async Task EditCollaboration(JsonNode? existing)
+    {
+        // A click may arrive before the section's initial templates request returns.
+        if (RoleTemplates is not JsonObject templates)
+        {
+            var result = await Query("collaboration_templates").ConfigureAwait(false);
+            window.Post(() =>
+            {
+                if (Unmounted.IsCancellationRequested || !HasHostSettings || Page != "settings") return;
+                if (result?["content"] is JsonObject loaded) { RoleTemplates = loaded; _ = EditCollaboration(existing); }
+            });
+            return;
+        }
+        var models = AvailableModels().Where(m => m.Acp == null).ToArray();
+        MenuEntry[] ModelChoices(Action<SettingsModel> choose, Func<SettingsModel, bool>? enabled = null) =>
+            models.GroupBy(model => model.Profile).Select(group =>
+            {
+                var provider = group.First().Provider;
+                string title = (string?)Settings?["profiles"]?[group.Key]?["display_name"] ?? ProviderTitle(provider);
+                return MenuFlyoutSubItem(title, group.Select(model => MenuFlyoutItem(model.Name,
+                    () => choose(model), isEnabled: () => enabled?.Invoke(model) ?? true)).ToArray());
+            }).ToArray();
+        string ModelName(JsonNode? model) => models.FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), model))?.Name
+            ?? (string?)model?["model"] ?? L("collaborations.lead.pick");
+        JsonNode? EffortOption(JsonNode member)
+        {
+            string provider = (string)member["provider"]!;
+            var catalog = Providers?["model_catalogs"]?[provider];
+            return Entries(Entries(catalog).FirstOrDefault(m => (string?)m["id"] == (string?)member["model"])?["options"])
+                .FirstOrDefault(option => (string?)option["role"] == "effort");
+        }
+
+        var name = TextField((string?)existing?["name"] ?? "").Placeholder(L("collaborations.name_placeholder"))
+            .AccessibleName(L("collaborations.dialog.name")).Height(32).ClearButton(false);
+        var lead = new Signal<JsonNode?>(existing?["lead"]?.DeepClone());
+        string template = (string?)templates["lead"] ?? "";
+        var mandate = TextArea((string?)existing?["lead_mandate"] ?? template)
+            .AccessibleName(L("collaborations.lead.title")).Placeholder(L("collaborations.lead.mandate_placeholder"))
+            .Wrap(true).FontSize(14).Height(158);
+        var members = Entries(existing?["members"]).Select(m => m.DeepClone()).ToList();
+        var memberRevision = new Signal<int>(0);
+        var memberMenu = ModelChoices(model =>
+        {
+            var member = model.ModelRef();
+            if (members.Any(old => SameCollaborationModel(old, member))) return;
+            member["id"] = Guid.NewGuid().ToString();
+            if (EffortOption(member)?["default_value"] is JsonValue option)
+                member["efforts"] = ToStringArray([option.ToString()]);
+            members.Add(member);
+            memberRevision.Value++;
+        }, model => !members.Any(old => SameCollaborationModel(old, model.ModelRef())));
+
+        Node Caption(string label, string hint) => Column(Text(L(label)).FontSize(14).FontWeight(500),
+            Text(L(hint)).FontSize(12).Color(Design.Muted).Wrap()).AlignItems(Align.Stretch).Gap(2);
+        Action? leavePlan = null;
+        Node Member(JsonNode member)
+        {
+            var editor = TextArea(() => (string?)member["mandate"] ?? "", text => member["mandate"] = text)
+                .Placeholder(L("collaborations.members.mandate_placeholder")).Wrap(true).Height(76);
+            void SetMandate(string text) { member["mandate"] = text; editor.Text = text; }
+            var roles = Entries(templates["roles"]).Select(role => (MenuEntry)MenuFlyoutItem((string)role["name"]!,
+                () => SetMandate((string)role["mandate"]!))).Append(MenuFlyoutItem(L("collaborations.members.template_none"),
+                    () => SetMandate(""))).ToArray();
+            var bar = Row(Text(ModelName(member)).FontSize(14).FontWeight(500)).AlignItems(Align.Center).Gap(8);
+            if (EffortOption(member) is {} option)
+            {
+                var options = Entries(option["options"]).Where(o => o["unavailable"] == null).ToArray();
+                var held = Entries(member["efforts"]).Select(e => e.ToString()).ToHashSet();
+                if (held.Count == 0 && (string?)option["default_value"] is {} fallback) held.Add(fallback);
+                var choices = options.Select(o =>
+                {
+                    string value = (string)o["value"]!;
+                    return ToggleMenuFlyoutItem((string)o["label"]!, () => held.Contains(value), on =>
+                    {
+                        if (on) held.Add(value);
+                        else if (held.Count > 1) held.Remove(value);
+                        member["efforts"] = ToStringArray(options.Where(opt => held.Contains((string)opt["value"]!))
+                            .Select(opt => (string)opt["value"]!));
+                        memberRevision.Value++;
+                    });
+                }).ToArray();
+                if (choices.Length != 0)
+                    bar.Add(CollaborationMenu(() => L("collaborations.members.effort").Replace("%{levels}",
+                        string.Join(", ", options.Where(o => held.Contains((string)o["value"]!)).Select(o => (string)o["label"]!))), choices));
+            }
+            bar.Add(Spacer().Grow());
+            bar.Add(CollaborationMenu(() => L("collaborations.members.template"), roles));
+            bar.Add(Design.IconButton("close", L("collaborations.members.remove"), () => { members.Remove(member); memberRevision.Value++; }));
+            return Column(bar, editor, Row(Text(L("collaborations.guide.label")).FontSize(12).Color(Design.Muted), Spacer().Grow(),
+                    SubtleButton(L("collaborations.guide.edit"), async () => await EditCollaborationGuide(member, ModelName(member), lead.Value, leavePlan))))
+                .Gap(8).AlignItems(Align.Stretch).Padding(10).Border(1, Design.Border).CornerRadius(10);
+        }
+
+        var memberList = Dynamic(() =>
+        {
+            _ = memberRevision.Value;
+            return members.Count == 0 ? Text(L("collaborations.members.none")).FontSize(12).Color(Design.Muted)
+                .Wrap().Padding(10).Border(1, Design.Border).CornerRadius(8) : Column(members.Select(Member).ToArray()).Gap(8).AlignItems(Align.Stretch);
+        });
+        var body = Column(
+            Column(Text(L("collaborations.dialog.name")).FontSize(14).FontWeight(500), name).AlignItems(Align.Stretch).Gap(6),
+            Column(Caption("collaborations.lead.title", "collaborations.lead.description"),
+                CollaborationMenu(() => ModelName(lead.Value), ModelChoices(model => lead.Value = model.ModelRef())), mandate,
+                Row(Text(L("collaborations.lead.template_hint")).FontSize(12).Color(Design.Muted).Wrap().Grow(),
+                    SubtleButton(L("collaborations.lead.template_restore"), () => mandate.Text = template)).AlignItems(Align.Center))
+                .AlignItems(Align.Stretch).Gap(8),
+            Column(Row(Caption("collaborations.members.title", "collaborations.members.description").Grow(),
+                    Design.IconButton("plus", L("collaborations.members.add"), () => {}, 12, 22).MenuFlyout(memberMenu))
+                .AlignItems(Align.End).Gap(8), memberList).AlignItems(Align.Stretch).Gap(8)).AlignItems(Align.Stretch).Gap(16);
+
+        bool save = await SettingsDialog(L(existing == null ? "collaborations.dialog.new" : "collaborations.dialog.edit"), close =>
+        {
+            leavePlan = () => { SavePlan(); close(false); };
+            var footer = Row().Gap(8).AlignItems(Align.Center);
+            if (existing != null) footer.Add(SubtleButton(L("collaborations.remove"), () =>
+            {
+                PatchSetting("remove_collaboration", new JsonObject { ["id"] = existing["id"]?.DeepClone() });
+                close(false);
+            }).Foreground(Design.Negative));
+            footer.Add(Spacer().Grow());
+            footer.Add(SubtleButton(L("settings.cancel"), () => close(false)));
+            footer.Add(AccentButton(L(existing == null ? "collaborations.dialog.create" : "collaborations.dialog.save"), () => close(true))
+                    .Enabled(() => lead.Value != null));
+            return Column(ScrollView(body).MaxHeight(Math.Max(140, window.Size.Height * .9f - 122)), footer)
+                .AlignItems(Align.Stretch).Gap(12);
+        }, wide: true);
+        if (save) SavePlan();
+
+        void SavePlan()
+        {
+            if (lead.Value == null) return;
+            JsonObject updated = existing?.DeepClone().AsObject() ?? new JsonObject { ["id"] = Guid.NewGuid().ToString() };
+            updated["name"] = OptionalValue(name.Text) ?? L("collaborations.new_name");
+            updated["lead"] = lead.Value.DeepClone();
+            updated["lead_mandate"] = mandate.Text.Trim();
+            updated["members"] = new JsonArray(members.Select(m => m.DeepClone()).ToArray());
+            PatchSetting("save_collaboration", updated);
+        }
+    }
+
+    private IEnumerable<Node> CollaborationGuideRows()
+    {
+        var collaborations = Entries(Settings?["collaborations"]).ToArray();
+        var stored = Entries(Settings?["model_guides"]).ToArray();
+        var seen = new List<JsonNode>();
+        foreach (var model in collaborations.SelectMany(c => Entries(c["members"])).Concat(stored))
+        {
+            if (seen.Any(m => SameCollaborationModel(m, model))) continue;
+            seen.Add(model);
+            var guide = stored.FirstOrDefault(m => SameCollaborationModel(m, model));
+            var lead = collaborations.FirstOrDefault(c => Entries(c["members"]).Any(m => SameCollaborationModel(m, model)))?["lead"];
+            string name = AvailableModels().FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), model))?.Name
+                ?? (string)model["model"]!;
+            var row = Row(Design.Icon(HarnessMark((string)model["provider"]!), 16), Text(name).FontSize(14).Grow(),
+                Text(GuideState(guide)).FontSize(12).Color(Design.Muted)).AlignItems(Align.Center).Gap(8).Padding(12);
+            if (guide?["thread_id"] is JsonValue thread)
+                row.Add(Design.IconButton("external-link", L("collaborations.guide.open_thread"), () => SelectSession(thread.ToString())));
+            if (lead != null && string.IsNullOrWhiteSpace((string?)guide?["text"]))
+                row.Add(SubtleButton(L("collaborations.guide.research"), async () => await ResearchCollaborationGuide(model, name, lead, null)));
+            row.Add(Design.IconButton("pencil", L("collaborations.guide.edit"), () => _ = EditCollaborationGuide(model, name, lead)));
+            yield return row;
+        }
+        if (seen.Count == 0) yield return SettingFootnote(L("collaborations.guide.empty")).Padding(12);
+    }
+
+    private string GuideState(JsonNode? guide) => guide?["researched_at"] is JsonValue date
+        ? L("collaborations.guide.researched").Replace("%{ago}", TimeLabel(date.GetValue<long>()))
+        : L(string.IsNullOrWhiteSpace((string?)guide?["text"]) ? "collaborations.guide.none" : "collaborations.guide.written");
+
+    private async Task ResearchCollaborationGuide(JsonNode model, string name, JsonNode lead, Action? close)
+    {
+        string provider = (string)model["provider"]!;
+        string account = (string?)Settings?["profiles"]?[CollaborationProfile(model)!]?["display_name"] ?? ProviderTitle(provider);
+        string modelId = (string)model["model"]!;
+        var reference = new JsonObject { ["provider"] = provider, ["profile_id"] = model["profile_id"]?.DeepClone(), ["model"] = modelId };
+        var result = await SendCommand("research_model", new() { ["model"] = reference, ["lead"] = lead.DeepClone() }).ConfigureAwait(false);
+        window.Post(() =>
+        {
+            if (Unmounted.IsCancellationRequested || (string?)result?["content"] is not { Length: > 0 } thread) return;
+            using var source = typeof(Workspace).Assembly.GetManifestResourceStream("Tcode.CollaborationResearch")!;
+            using var reader = new StreamReader(source);
+            string prompt = System.Text.RegularExpressions.Regex.Replace(reader.ReadToEnd().TrimEnd(),
+                @"\{(model_name|model_id|harness|account)\}", part => part.Groups[1].Value switch
+                {
+                    "model_name" => name, "model_id" => modelId, "harness" => ProviderTitle(provider), _ => account
+                });
+            close?.Invoke();
+            SelectSession(thread);
+            if (!messageDrafts.TryGetValue((HostId, thread), out var draft))
+                messageDrafts[(HostId, thread)] = draft = new MessageDraft();
+            draft.Text.Value = prompt;
+            Command("set_draft_text", new() { ["session_id"] = thread, ["text"] = prompt });
+        });
+    }
+
+    private async Task EditCollaborationGuide(JsonNode model, string name, JsonNode? lead = null, Action? leave = null)
+    {
+        var stored = Entries(Settings?["model_guides"]).FirstOrDefault(g => SameCollaborationModel(g, model));
+        var guide = stored?.DeepClone().AsObject() ?? new JsonObject
+        {
+            ["provider"] = model["provider"]?.DeepClone(), ["profile_id"] = model["profile_id"]?.DeepClone(),
+            ["model"] = model["model"]?.DeepClone()
+        };
+        string last = (string?)guide["text"] ?? "";
+        var area = TextArea(() => last, value =>
+        {
+            if (value == last) return;
+            last = value;
+            guide["text"] = value;
+            PatchSetting("model_guide", guide.DeepClone());
+        }).Wrap(true).Height(164).Placeholder(L("collaborations.guide.placeholder"));
+        await SettingsDialog(L("collaborations.guide.dialog").Replace("%{model}", name), close =>
+        {
+            var footer = Row().Gap(8).AlignItems(Align.Center);
+            if (lead != null)
+            {
+                footer.Add(SubtleButton(L(string.IsNullOrWhiteSpace(last) ? "collaborations.guide.research" : "collaborations.guide.research_again"),
+                    async () => await ResearchCollaborationGuide(model, name, lead, () => { close(true); leave?.Invoke(); })));
+                footer.Add(Text(L("collaborations.guide.on_lead").Replace("%{model}", (string?)lead["model"] ?? ""))
+                    .Wrap().FontSize(12).Color(Design.Muted));
+            }
+            footer.Add(Spacer().Grow());
+            footer.Add(AccentButton(L("collaborations.guide.done"), () => close(true)));
+            return Column(Text(L("collaborations.guide.hint")).Wrap().FontSize(12).Color(Design.Muted), area, footer)
+                .AlignItems(Align.Stretch).Gap(10);
+        }, wide: true);
+    }
+}

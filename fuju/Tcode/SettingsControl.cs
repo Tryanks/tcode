@@ -119,8 +119,12 @@ public sealed partial class Workspace
     private async Task LoadRoleTemplates(bool refresh = false)
     {
         if (refresh) await SendCommand("refresh_collaboration_templates");
-        var value = await Query("collaboration_templates");
-        if (HasHostSettings) RoleTemplates = value?["content"];
+        var value = await Query("collaboration_templates").ConfigureAwait(false);
+        window.Post(() =>
+        {
+            if (!Unmounted.IsCancellationRequested && HasHostSettings && value?["content"] is JsonObject templates)
+                RoleTemplates = templates;
+        });
     }
 
     private Node CollaborationSettings() => Column(
@@ -141,16 +145,8 @@ public sealed partial class Workspace
                     .AlignItems(Align.Center).Padding(12, 10).MinHeight(44);
             });
         })), SettingFootnote(L("collaborations.footnote")),
-        SettingGroup("collaborations.guide.section", DataSettings(() =>
-            !Entries(Settings?["model_guides"]).Any()
-            ? [SettingFootnote(L("collaborations.guide.empty")).Padding(12)] : Entries(Settings?["model_guides"]).Select(guide =>
-                Row(Text((string?)guide["model"] ?? "").Grow(), Button(L("settings.auto_settle.edit"), async ct =>
-                    await EditValue(L("collaborations.guide.label"), (string?)guide["text"] ?? "", text =>
-                    {
-                        var updated = guide.DeepClone().AsObject();
-                        updated["text"] = text;
-                        PatchSetting("model_guide", updated);
-                    }))).Padding(12)))), SettingFootnote(L("collaborations.guide.footnote")),
+        SettingGroup("collaborations.guide.section", DataSettings(CollaborationGuideRows)),
+        SettingFootnote(L("collaborations.guide.footnote")),
         SettingGroup("collaborations.templates.section", Row(Column(Text(() => RoleTemplates == null ? L("collaborations.templates.loading") :
                     L("collaborations.templates.count").Replace("%{count}", Entries(RoleTemplates["roles"]).Count().ToString()))
                     .FontSize(14), Text(() => RoleTemplates?["updatedAt"] is {} date
@@ -160,55 +156,4 @@ public sealed partial class Workspace
         SettingFootnote(L("collaborations.templates.footnote"))
     ).AlignItems(Align.Stretch).Gap(8);
 
-    private async Task EditCollaboration(JsonNode? existing)
-    {
-        var models = AvailableModels().Where(m => m.Acp == null).ToList();
-        string? ExistingKey(JsonNode? m) => m == null ? null : (string?)m["profile_id"] ??
-            BuiltinProfile((string?)m["provider"] ?? "");
-        var lead = new Signal<SettingsModel?>(models.FirstOrDefault(m => m.Profile == ExistingKey(existing?["lead"]) &&
-            m.Id == (string?)existing?["lead"]?["model"]) ?? (existing == null ? models.FirstOrDefault() : null));
-        var name = TextField((string?)existing?["name"] ?? "").Header(L("collaborations.dialog.name"));
-        var mandate = TextArea((string?)existing?["lead_mandate"] ?? (string?)RoleTemplates?["lead"] ?? "").Header(L("collaborations.lead.title"));
-        var rows = new List<Node>
-        {
-            name, ComboBox(() => lead.Value, v => lead.Value = v, () => models,
-                m => (m.Profile, m.Id), m => m.Profile + " · " + m.Name,
-                (string?)existing?["lead"]?["model"] ?? L("collaborations.lead.pick")).AccessibleName(L("collaborations.lead.title")), mandate,
-            Text(L("collaborations.members.title"))
-        };
-        var members = Entries(existing?["members"]).Select(m => m.DeepClone()).ToList();
-        foreach (var model in models)
-        {
-            JsonNode? member = members.FirstOrDefault(m => model.Profile == ExistingKey(m) && model.Id == (string?)m["model"]);
-            var selected = new Signal<bool>(member != null);
-            var instructions = new Signal<string>((string?)member?["mandate"] ?? "");
-            rows.Add(CheckBox(model.Profile + " · " + model.Name, () => selected.Value, v =>
-            {
-                selected.Value = v;
-                if (v)
-                {
-                    member ??= model.ModelRef();
-                    member["id"] ??= Guid.NewGuid().ToString("N");
-                    members.Add(member);
-                }
-                else if (member != null) members.Remove(member);
-            }));
-            rows.Add(Show(() => selected.Value, () => TextArea(() => instructions.Value, v =>
-            {
-                instructions.Value = v;
-                if (member != null) member["mandate"] = v;
-            }).Header(L("collaborations.members.mandate_placeholder"))));
-        }
-        if (await Form(L(existing == null ? "collaborations.dialog.new" : "collaborations.dialog.edit"),
-            ScrollView(Column(rows.ToArray()).Gap(6)).Height(340)) && OptionalValue(name.Text) is { } title)
-        {
-            JsonObject collab = existing?.DeepClone().AsObject() ?? new JsonObject { ["id"] = Guid.NewGuid().ToString("N") };
-            if (lead.Value is { } decision) collab["lead"] = decision.ModelRef();
-            if (collab["lead"] == null) { Error = L("collaborations.lead.pick"); return; }
-            collab["name"] = title;
-            collab["lead_mandate"] = mandate.Text;
-            collab["members"] = new JsonArray(members.ToArray());
-            PatchSetting("save_collaboration", collab);
-        }
-    }
 }

@@ -33,7 +33,7 @@ public sealed partial class Workspace
             previewLayout = null;
         }
     }
-    private bool PreviewEnabled => (bool?)Settings?["browser"]?["enabled"] != false;
+    private bool PreviewEnabled => !OperatingSystem.IsBrowser() && (bool?)Settings?["browser"]?["enabled"] != false;
 
     private JsonObject PreviewCanvas() => previewSize is { } size
         ? new() { ["mode"] = "fixed", ["width"] = size.W, ["height"] = size.H }

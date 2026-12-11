@@ -17,10 +17,23 @@ public sealed partial class Workspace
                 .FontSize(14).FontWeight(500).Grow(), SubtleButton("+ " + L("providers.harness.add_account"), async () => await NewProfile(kind, false)))
             .AlignItems(Align.Center);
         if ((bool?)harness["endpoint"]?["profiles"] == true) accountActions.Add(SubtleButton("+ " + L("providers.harness.add_endpoint"), async () => await NewProfile(kind, true)));
-        topics.Add(Column(accountActions, SettingsCard(accounts)).AlignItems(Align.Stretch).Gap(6));
-        Node Setting(string label, string? caption, Node control) => Row(Column(Text(label).FontSize(14),
-            caption != null ? Text(caption).FontSize(12).Color(Design.Muted).Wrap() : Spacer()).AlignItems(Align.Stretch).Grow(),
-            control).Padding(12, 8).Gap(12).AlignItems(Align.Center);
+        if (Design.Compact)
+        {
+            topics.Add(Row(Design.Icon(HarnessMark(kind), 18), Text(ProviderTitle(kind)).FontSize(16)).AlignItems(Align.Center).Gap(8).Height(40));
+            var section = Column(Text(L((bool?)harness["endpoint"]?["profiles"] == true ? "providers.harness.accounts" : "providers.harness.accounts_only"))
+                .FontSize(14).Color(Design.Muted), SettingsCard(accounts), SubtleButton("+ " + L("providers.harness.add_account"), async () => await NewProfile(kind, false)).AlignSelf(Align.Start))
+                .AlignItems(Align.Stretch).Gap(8);
+            if ((bool?)harness["endpoint"]?["profiles"] == true) section.Add(SubtleButton("+ " + L("providers.harness.add_endpoint"), async () => await NewProfile(kind, true)).AlignSelf(Align.Start));
+            topics.Add(section);
+        }
+        else topics.Add(Column(accountActions, SettingsCard(accounts)).AlignItems(Align.Stretch).Gap(6));
+        Node Setting(string label, string? caption, Node control)
+        {
+            var labels = Column(Text(label).FontSize(Design.Compact ? 16 : 14),
+                caption != null ? Text(caption).FontSize(Design.Compact ? 14 : 12).Color(Design.Muted).Wrap() : Spacer()).AlignItems(Align.Stretch);
+            return Design.Compact ? Column(labels, control).Gap(8).AlignItems(Align.Stretch).Padding(12)
+                : Row(labels.Grow(), control).Padding(12, 8).Gap(12).AlignItems(Align.Center);
+        }
         var run = Column().AlignItems(Align.Stretch);
         if (harness["permission"]?["options"] is JsonArray options)
             run.Add(Setting(L("providers.harness.default_permission"), L("providers.harness.default_permission_help"),
@@ -58,7 +71,7 @@ public sealed partial class Workspace
                 SettingsCard(Row(Text(L("settings.plugins")).FontSize(14).Grow(), Design.Icon("chevron-right", 14))
                     .AlignItems(Align.Center).Padding(12).Clickable(() => { close(); PluginHarness = kind; SetSettingsSection("settings.plugins"); })))
                 .AlignItems(Align.Stretch).Gap(6));
-        if (snapshot["binary"] is {} path) topics.Insert(0, Text(path.ToString()).Font(Design.Mono).FontSize(12).Color(Design.Muted));
+        if (!Design.Compact && snapshot["binary"] is {} path) topics.Insert(0, Text(path.ToString()).Font(Design.Mono).FontSize(12).Color(Design.Muted));
         return Column(topics.ToArray()).AlignItems(Align.Stretch).Gap(16);
     }
 

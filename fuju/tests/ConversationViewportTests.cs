@@ -34,6 +34,17 @@ public sealed class ConversationViewportTests
                 ListNode? History() => app.FindAll<ListNode>().FirstOrDefault(l => l.TestIdentifier == "conversation-timeline" && l.Count >= 48);
                 bool AtEnd(ListNode list) => list.MaxScrollOffset.Y - list.ScrollOffset.Y <= 1;
                 app.RunUntil(() => History() is { } list && list.ViewportSize.Height > 0, TimeSpan.FromSeconds(30));
+                app.RunUntil(() => app.TryFind(node => node.TestIdentifier == "composer-permissions") != null);
+                app.Click("composer-permissions");
+                app.ExpectText("★ Recommended").IsVisible();
+                app.ExpectText("Applies from the next turn").IsVisible();
+                app.ExpectText("No sandbox and no prompts.").IsVisible();
+                var trigger = app.FindByTestId("composer-permissions").BoundsInWindow;
+                var menu = app.FindByTestId("permission-options").BoundsInWindow;
+                Assert.AreEqual(290f, menu.Width, 1);
+                Assert.IsTrue(menu.Bottom <= trigger.Y, "Permission descriptions should open above the active composer.");
+                app.Press(Key.Escape);
+                app.Expect("permission-options").IsAbsent();
                 var history = History()!;
                 Assert.IsTrue(AtEnd(history), "Opening the journal should show its tail.");
                 app.Size = new Size(1200, 560);

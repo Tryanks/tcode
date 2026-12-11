@@ -36,7 +36,9 @@ public sealed partial class Workspace
     private void ToggleSidebar() => DevicePreferences.Save(JsonValue.Create(!SidebarCollapsed), "sidebar_collapsed");
 
     private sealed record SidebarEntry(string Key, JsonNode? Thread, string Title);
-    private IEnumerable<SidebarEntry> SidebarEntries()
+    private IEnumerable<SidebarEntry> SidebarEntries() => SidebarEntries(false);
+
+    private IEnumerable<SidebarEntry> SidebarEntries(bool sectioned)
     {
         _ = ProjectSectionsRevision;
         string selectedId = ActivePane.View?.SessionId ?? ActivePane.Thread.SessionId;
@@ -81,12 +83,17 @@ public sealed partial class Workspace
         foreach (var (id, title) in sorted)
         {
             if (!groups[id].Any() && Search.Trim().Length > 0) continue;
-            entries.Add(new("project/" + id, null, title));
-            if (Search.Trim().Length == 0 && ProjectFolded(id)) continue;
+            bool showHeading = !Design.Compact || sectioned || projects.Count > 1 ||
+                (bool?)replica.Projects.GetValueOrDefault(id)?["quick_chat"] == true;
+            if (showHeading) entries.Add(new("project/" + id, null, title));
+            if (showHeading && Search.Trim().Length == 0 && ProjectFolded(id)) continue;
             AppendRows(id, groups[id]);
         }
         return entries;
     }
+
+    private static bool InThreadRoster(JsonNode row) => row["archived_at"] == null && row["parent_session_id"] == null &&
+        row["native_subagent"] == null && (string?)row["draft_text"] != "";
 
     private static bool IsRowSettled(JsonNode row) => (string?)row["settled_override"] switch
     {
@@ -145,7 +152,7 @@ public sealed partial class Workspace
             return Row(Design.Icon(isOpen ? "chevron-down" : "chevron-right", 10).Foreground(Design.Muted),
                     Text(L("sidebar.settled")).FontSize(11).Foreground(Design.Muted),
                     Text(entry.Title).FontSize(11).Foreground(Design.Muted))
-                .Gap(8).Padding(8, 0).Height(Design.Compact ? 36 : 28).AlignItems(Align.Center)
+                .Gap(8).Padding(Design.Compact ? 16 : 8, 0).Height(Design.Compact ? 36 : 28).AlignItems(Align.Center)
                 .CornerRadius(6).Hover(s => s.Background(Design.Hover)).Clickable(ToggleSettled)
                 .Role(SemanticRole.Button).AccessibleName(L("sidebar.settled") + " " + entry.Title);
         }
@@ -189,6 +196,12 @@ public sealed partial class Workspace
     {
         _ = IndexRevision;
         _ = Revision;
+        if (Design.Compact)
+        {
+            return SidebarChrome.Section(L(GroupedSidebar ? "sidebar.by_project" : "sidebar.recent"),
+                Design.IconButton("layout-dashboard", L(GroupedSidebar ? "sidebar.layout_flat" : "sidebar.layout_grouped"),
+                    () => DevicePreferences.Save(JsonValue.Create(GroupedSidebar ? "flat" : "grouped"), "sidebar_layout"), 16, 44));
+        }
         var entries = new List<MenuEntry> { MenuFlyoutItem(L("sidebar.all_projects"), () => ProjectFilter = "") };
         foreach (var project in Projects)
         {
@@ -217,11 +230,23 @@ public sealed partial class Workspace
         return SidebarChrome.Section(L(GroupedSidebar ? "sidebar.by_project" : "sidebar.recent"), controls.ToArray());
     }
 
-    private Node Sidebar()
+    internal Func<Node>? CompactGroupSidebar { get; init; }
+
+    private Node Sidebar() => Design.Compact && CompactGroupSidebar != null
+        ? Show(() => groupSidebar?.Invoke() == true, CompactGroupSidebar, PersonalSidebar).Grow()
+        : PersonalSidebar();
+
+    private Node PersonalSidebar()
     {
         var content = Column().AlignItems(Align.Stretch);
-        if (!Design.Compact) content.Add(SidebarChrome.TitleBar(L("app.name")));
-        content.Add(SidebarChrome.Search(L("sidebar.search"), () => Search, value => { Search = value; MessageHits = null; },
+        if (Design.Compact)
+            content.Add(SidebarChrome.PhoneTitle(L("mobile.threads"),
+                Design.IconButton("monitor", L("hosts.title"), showMachines, 16, 44),
+                Design.IconButton("plus", L("mobile.new_thread"), () => _ = NewThread(), 16, 44)
+                    .TestId("new-thread").Visible(() => { _ = Revision; return !ViewOnly; }),
+                Design.IconButton("settings", L("settings.title"), () => Page = "settings", 16, 44)));
+        else content.Add(SidebarChrome.TitleBar(L("app.name")));
+        content.Add(SidebarChrome.Search(L(Design.Compact ? "mobile.search_threads" : "sidebar.search"), () => Search, value => { Search = value; MessageHits = null; },
             OpenPalette, L("palette.threads")));
         if (!Design.Compact) content.Add(Dynamic(() =>
         {
@@ -237,7 +262,8 @@ public sealed partial class Workspace
                     (Node)SubtleButton((string?)hit["snippet"] ?? "", () => OpenMessageHit(hit))).ToArray()))).Height(140)),
             Column(List(SidebarEntries, entry => entry.Key, entry => SidebarItem(entry)).Grow())
                 .Padding(Design.Compact ? 0 : 8, 0, Design.Compact ? 0 : 8, 0).Grow(),
-            SidebarChrome.Footer(L("settings.title"), () => Page = "settings")).Grow().AlignItems(Align.Stretch));
+            Show(() => !Design.Compact, () => SidebarChrome.Footer(L("settings.title"), () => Page = "settings"))).Grow().AlignItems(Align.Stretch));
+        if (Design.Compact) content.Background(Design.Paper);
         return content;
     }
 
@@ -252,17 +278,39 @@ public sealed partial class Workspace
 
     internal Func<string>? HostLabel { get; init; }
 
+    private IEnumerable<JsonNode> OrderActiveThreads(IEnumerable<JsonNode> rows)
+    {
+        static long Milliseconds(JsonNode? timestamp) => Math.Min((long?)timestamp ?? 0, long.MaxValue / 1000) * 1000;
+        var ranked = rows.Select(row =>
+        {
+            string id = (string)row["id"]!;
+            bool settled = IsRowSettled(row);
+            bool pinned = !settled && row["pinned_at"] != null;
+            string? pin = pinned ? (string?)row["pin_order"] : null;
+            var state = Common.Activity?[id];
+            bool unread = ViewOnly || (string?)Scope?["type"] == "space"
+                ? !settled && row["draft_text"] == null && (long?)row["updated_at"] > LastRead(id)
+                : (bool?)state?["unread"] == true;
+            int attention = pinned || settled ? 0 :
+                (bool?)state?["waiting_for_approval"] == true || (bool?)state?["waiting_for_input"] == true ? 0 :
+                (bool?)state?["working"] == true ? 2 : unread ? 1 : 3;
+            long timestamp = settled ? Milliseconds(row["settled_at"] ?? row["updated_at"]) :
+                pinned ? Milliseconds(row["created_at"]) : Math.Max(Milliseconds(row["unsettled_at"]),
+                    (long?)state?["last_activity_at"] ?? Milliseconds(row["updated_at"]));
+            return (row, id, section: settled ? 2 : pinned ? 0 : 1, pin, attention, timestamp);
+        });
+        return ranked.OrderBy(key => key.section).ThenBy(key => key.pin == null)
+            .ThenBy(key => key.pin, StringComparer.Ordinal).ThenBy(key => key.attention)
+            .ThenByDescending(key => key.timestamp).ThenBy(key => key.id, StringComparer.Ordinal).Select(key => key.row);
+    }
+
     private IEnumerable<JsonNode> FilteredSessions()
     {
         _ = IndexRevision;
         var filter = Search.Trim();
-        return replica.Sessions.Values.Where(s => s["archived_at"] == null &&
+        return OrderActiveThreads(replica.Sessions.Values.Where(s => InThreadRoster(s) &&
             (ProjectFilter.Length == 0 || (string?)s["project_id"] == ProjectFilter) &&
-            ((string?)s["title"] ?? "").Contains(filter, StringComparison.CurrentCultureIgnoreCase))
-            .OrderByDescending(s => s["pinned_at"] != null)
-            .ThenBy(s => (string?)s["pin_order"], StringComparer.Ordinal)
-            .ThenByDescending(s => (long?)s["updated_at"] ?? 0)
-            .ThenBy(s => (string?)s["id"], StringComparer.Ordinal).ToArray();
+            ((string?)s["title"] ?? "").Contains(filter, StringComparison.CurrentCultureIgnoreCase))).ToArray();
     }
 
     private readonly Dictionary<string, long> readThrough = [];
@@ -326,7 +374,7 @@ public sealed partial class Workspace
             };
             if (!ViewOnly)
             {
-                if (Design.Compact)
+                if (Design.Compact && meta["draft_text"] == null)
                     actions.Add(MenuFlyoutItem(L("sidebar.ctx_arrange"), () => (paneOwner ?? this).OpenArrangeThreads(id)));
                 if ((string?)Scope?["type"] == "full")
                     actions.Add(MenuFlyoutItem(L("sidebar.ctx_mark_unread"), () => Command("mark_session_unread", SessionFields(id))));

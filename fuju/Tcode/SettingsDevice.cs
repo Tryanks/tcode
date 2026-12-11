@@ -122,14 +122,25 @@ public sealed partial class Workspace
             : new JsonArray("threads", "thread"), "navigation", "history");
     }
 
-    private Node DeviceChoice(string label, string path, string[] options, string[] labels) => SettingRow(label,
-        ComboBox(() => { _ = SettingsRevision; return DevicePreferences.Read(path)?.ToString() ?? options[0]; },
-            value => DevicePreferences.Save(value, path), () => options, key => key,
-            key => Array.IndexOf(options, key) is int i && i >= 0 ? L(labels[i]) : key).AccessibleName(L(label)).Width(182).Height(32));
+    private Node DeviceChoice(string label, string path, string[] options, string[] labels)
+    {
+        string Selected()
+        {
+            _ = SettingsRevision;
+            int index = Array.IndexOf(options, DevicePreferences.Read(path)?.ToString() ?? options[0]);
+            return L(labels[Math.Max(0, index)]);
+        }
+        var choices = options.Select((option, i) => MenuFlyoutItem(L(labels[i]), () => DevicePreferences.Save(option, path))).ToArray();
+        var selector = Row(Text(Selected).FontSize(14).Grow(), Design.Icon("chevron-down", 12).Foreground(Design.Muted))
+            .Width(182).Height(32).AlignItems(Align.Center).Padding(10, 0).CornerRadius(8).Border(1, Design.Border)
+            .Hover(v => v.Background(Design.Hover)).Clickable(() => {}).Focusable().MenuFlyout(choices).AccessibleName(L(label));
+        return SettingRow(label, selector);
+    }
 
     private Node DeviceField(string key, string current, string placeholder, Action<string> apply, float width)
     {
-        var field = TextField(current).Placeholder(placeholder).AccessibleName(L(key)).Height(32).Width(width);
+        var field = TextField(current).Placeholder(placeholder).AccessibleName(L(key)).ClearButton(false)
+            .Border(0, Color.Transparent).Background(Color.Transparent).Padding(10, 0).FontSize(14).Grow();
         string saved = current;
         void Commit()
         {
@@ -139,7 +150,53 @@ public sealed partial class Workspace
         }
         field.OnFocusChanged(focused => { if (!focused) Commit(); });
         field.OnKeyDown(e => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } });
-        return SettingRow(key, field);
+        var control = Row(field).Width(width).Height(32).AlignItems(Align.Stretch).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(8).Clip();
+        Node? reset = key != "settings.device_name.title" ? null : Show(() => { _ = SettingsRevision; return DevicePreferences.Read("device_name") != null; }, () =>
+            Design.IconButton("undo", L("settings.reset_item"), () =>
+            {
+                DevicePreferences.Save(null, "device_name");
+                field.Text = saved = OperatingSystem.IsBrowser() ? placeholder : Environment.MachineName;
+            }, 12, 16));
+        return SettingRow(key, control, reset);
+    }
+
+    private Node AttachmentLimitField()
+    {
+        const string key = "settings.remote_attachment_limit.title";
+        var field = TextField(DevicePreferences.RemoteAttachmentLimit.ToString()).AccessibleName(L(key)).ClearButton(false)
+            .Background(Color.Transparent).Border(0, Color.Transparent).Padding(10, 0).FontSize(14).Grow();
+        string saved = field.Text;
+        void Commit()
+        {
+            if (field.Text == saved) return;
+            string input = field.Text.Trim();
+            if (input.Length == 0) DevicePreferences.Save(null, "remote_attachment_limit_mib");
+            else if (int.TryParse(input, out var n) && n >= 1) DevicePreferences.Save(n, "remote_attachment_limit_mib");
+            field.Text = saved = DevicePreferences.RemoteAttachmentLimit.ToString();
+        }
+        void Step(int sign)
+        {
+            long current = int.TryParse(field.Text, out var n) ? n : DevicePreferences.RemoteAttachmentLimit;
+            field.Text = Math.Clamp(current + sign, 1, int.MaxValue).ToString();
+            Commit();
+        }
+        field.OnKeyDown(e =>
+        {
+            if (e.Key == Key.Enter) Commit();
+            else if (e.Key.Named == NamedKey.ArrowUp) Step(1);
+            else if (e.Key.Named == NamedKey.ArrowDown) Step(-1);
+            else return;
+            e.Handled = true;
+        });
+        field.OnFocusChanged(focused => { if (!focused) Commit(); });
+        var buttons = Column(Design.IconButton("chevron-up", L(key) + " +", () => Step(1), 11, 14),
+            Design.IconButton("chevron-down", L(key) + " −", () => Step(-1), 11, 14)).Justify(Justify.Center).Width(16);
+        var control = Row(field, buttons).Width(96).Height(32).AlignItems(Align.Stretch).Border(1, Design.Input)
+            .Background(Design.Canvas).CornerRadius(8).Clip();
+        var reset = Show(() => { _ = SettingsRevision; return DevicePreferences.Read("remote_attachment_limit_mib") != null; }, () =>
+            Design.IconButton("undo", L("settings.reset_item"), () => { DevicePreferences.Save(null, "remote_attachment_limit_mib");
+                field.Text = saved = DevicePreferences.RemoteAttachmentLimit.ToString(); }, 12, 16));
+        return SettingRow(key, control, reset);
     }
 
     private Node DeviceSettings() => Column(
@@ -151,16 +208,7 @@ public sealed partial class Workspace
         SettingGroup("settings.device_section",
             DeviceField("settings.device_name.title", (string?)DevicePreferences.Read("device_name") ?? (OperatingSystem.IsBrowser() ? L("settings.device_name.placeholder") : Environment.MachineName),
                 L("settings.device_name.placeholder"), v => DevicePreferences.Save(OptionalValue(v), "device_name"), 240),
-            SettingRow("settings.remote_attachment_limit.title", NumberBox(() =>
-            {
-                _ = SettingsRevision;
-                return DevicePreferences.RemoteAttachmentLimit;
-            }, n =>
-            {
-                if (double.IsNaN(n)) DevicePreferences.Save(null, "remote_attachment_limit_mib");
-                else DevicePreferences.Save((int)n, "remote_attachment_limit_mib");
-            }, minimum: 1, maximum: int.MaxValue, numberFormat: "0").Width(96).Height(32)
-                .AccessibleName(L("settings.remote_attachment_limit.title"))),
+            AttachmentLimitField(),
             Show(() => !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS() && !OperatingSystem.IsBrowser(), () => SettingRow("settings.system_notifications.title",
                 SettingToggle("settings.system_notifications.title", () =>
                 {

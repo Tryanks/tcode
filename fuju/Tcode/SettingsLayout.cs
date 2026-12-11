@@ -50,12 +50,23 @@ public sealed partial class Workspace
 
     private Node SettingsHeader(bool compact)
     {
-        var bar = Row();
-        if (compact) bar.Add(Design.IconButton("arrow-left", L("settings.back"), () => SettingsBack(), 18, 44));
-        bar.Add(Text(() => compact && SettingsNested != null ? SettingsNestedTitle : L(compact && SettingsDetail ? SettingsSection : "settings.title"))
-            .FontSize(16).FontWeight(500).Color(Design.Ink).Grow());
+        if (compact)
+            return CompactNavigationBar(() => SettingsNested != null ? SettingsNestedTitle : L(SettingsDetail ? SettingsSection : "settings.title"),
+                () => L(SettingsDetail ? "settings.title" : "mobile.threads"), () => SettingsBack(), () => true,
+                () => Design.IconButton("search", L("sidebar.search"), OpenPalette, 16, 44));
+        var bar = Row(Text(L("settings.title")).FontSize(16).FontWeight(500).Color(Design.Ink).Grow());
         return Row(Column(bar.AlignItems(Align.Center)).MaxWidth(768).Grow(), Design.Caption())
-            .Justify(Justify.Center).AlignItems(Align.Center).Height(compact ? 48 : 50).Padding(compact ? 12 : 24, 0, compact ? 12 : 24, 0);
+            .Justify(Justify.Center).AlignItems(Align.Center).Height(50).Padding(24, 0);
+    }
+
+    internal static Node CompactNavigationBar(Func<string> title, Func<string> parent, Action back, Func<bool> canGoBack, Func<Node> right)
+    {
+        var leading = Show(canGoBack, () => Row(Design.Icon("chevron-left", 14), Text(parent).FontSize(16))
+            .Height(44).Padding(8, 0).AlignItems(Align.Center).Gap(4).Clickable(back).AccessibleName(parent()));
+        var heading = Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).MaxLines(1)
+            .MaxWidth(Math.Max(92, AppWindow.Current.Size.Width - 174)).AlignSelf(Align.Center, Align.Center);
+        return Column(Stack(heading, Row(leading, Spacer().Grow(), right(), Design.Caption()).Padding(4, 0)
+                .AlignItems(Align.Center)).Height(52), Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch);
     }
 
     private Node SettingsNavigation(bool compact) => ScrollView(Dynamic(() =>
@@ -64,7 +75,8 @@ public sealed partial class Workspace
         var groups = Column().AlignItems(Align.Stretch).Gap(compact ? 24 : 16);
         void AddGroup(string caption, IEnumerable<SettingLink> links)
         {
-            var available = links.Where(link => link.Key == "settings.general" || HasHostSettings).ToArray();
+            var available = links.Where(link => (link.Key == "settings.general" || HasHostSettings)
+                && (link.Key != "settings.browser" || !OperatingSystem.IsBrowser())).ToArray();
             if (available.Length == 0) return;
             var rows = Column().AlignItems(Align.Stretch).Gap(compact ? 0 : 2);
             var advanced = available.Where(it => it.Advanced).ToArray();
@@ -149,15 +161,16 @@ public sealed partial class Workspace
         return Column(SettingsCaption(L(key)), SettingsCard(body)).AlignItems(Align.Stretch);
     }
 
-    private Node SettingRow(string key, Node control)
+    private Node SettingRow(string key, Node control, Node? reset = null)
     {
-        var caption = Text(L(key)).FontSize(Design.Compact ? 16 : 14).FontWeight(400).Color(Design.Ink).Wrap();
-        var labels = Column(caption).AlignItems(Align.Stretch).Gap(2);
+        var caption = Text(L(key)).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 22 : 20).FontWeight(400).Color(Design.Ink).Wrap();
+        Node title = reset == null ? caption : Row(caption, reset).AlignItems(Align.Center).Gap(4);
+        var labels = Column(title).AlignItems(Align.Stretch).Gap(2);
         var descKey = key == "settings.reset_all" ? "settings.restore_description" : key.EndsWith(".title", StringComparison.Ordinal) ? key[..^5] + "description" : key + "_description";
-        if (L(descKey) != descKey) labels.Add(Text(L(descKey)).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).Wrap());
+        if (L(descKey) != descKey) labels.Add(Text(L(descKey)).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Wrap());
         if (Design.Compact)
             return Column(labels, control).AlignItems(Align.Start).Gap(8).Padding(12, 10, 12, 10).MinHeight(44);
-        return Row(labels.Grow(), control).Gap(12).Padding(12, 10, 12, 10).AlignItems(Align.Center).MinHeight(44);
+        return Row(labels.Grow(), control).Gap(12).Padding(12, 9, 14, 9).AlignItems(Align.Center).MinHeight(44);
     }
 
     private Node SettingToggle(string key, Func<bool> value, Action<bool> set)

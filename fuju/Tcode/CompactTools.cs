@@ -1,0 +1,67 @@
+using Fuju;
+using static Fuju.UI;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+    private void OpenCompactPanels()
+    {
+        var mode = DevicePreferences.Read("navigation", "panel")?.ToString() ?? "diff";
+        if (mode == "preview" && (!PreviewEnabled || !ToolAllowed("preview")) ||
+            mode == "terminal" && !ToolAllowed("terminals")) mode = "diff";
+        OpenTool(mode);
+    }
+
+    private Node CompactToolHeader(string title, string backTitle, Action back, params Node[] actions)
+    {
+        var previous = Row(Design.Icon("chevron-left", 16), Text(backTitle).FontSize(14).MaxLines(1)).Gap(3)
+            .AlignItems(Align.Center).Clickable(back).AccessibleName(backTitle);
+        return Column(Row(Row(previous).Grow().MinWidth(64), Text(title).FontSize(16).FontWeight(500).MaxLines(1),
+            Row(actions).Grow().MinWidth(64).Gap(4).Justify(Justify.End).AlignItems(Align.Center))
+            .Height(52).AlignItems(Align.Center).Padding(8, 0), Stack().Height(1).Background(Design.Border))
+            .AlignItems(Align.Stretch);
+    }
+
+    private Node CompactPanels() => Dynamic(() =>
+    {
+        _ = PullRequestVersion;
+        var selected = (ToolPage)SelectedTool;
+        if (selected == ToolPage.PullRequests && selectedPrKey is { } key)
+            return PrDetails(key).Grow();
+
+        var track = Row().AlignItems(Align.Center).Gap(2).Padding(2).CornerRadius(7).Background(Design.Secondary);
+        void Tab(ToolPage page, string mode, string label)
+        {
+            var segment = Row(Text(L(label)).FontSize(12).MaxLines(1))
+                .Justify(Justify.Center).AlignItems(Align.Center).Padding(5, 0).Height(27).Grow()
+                .CornerRadius(5).Clickable(() => { if (selected != page) OpenTool(mode); }).AccessibleName(L(label));
+            if (selected == page) segment.Background(Design.Paper);
+            track.Add(segment);
+        }
+        if (ToolAllowed("terminals")) Tab(ToolPage.Terminal, "terminal", "terminal.title");
+        Tab(ToolPage.Changes, "diff", "diff.title");
+        Tab(ToolPage.Tasks, "tasks", "tasks.tab");
+        if (selected == ToolPage.Agents || ToolItems(SessionStatus?["native_subagents"]).Any() || ChildToolSessions().Any())
+            Tab(ToolPage.Agents, "agents", "agents.title");
+        Tab(ToolPage.PullRequests, "pull_requests", "pull_requests.title");
+        if (PreviewEnabled && ToolAllowed("preview")) Tab(ToolPage.Preview, "preview", "preview.title");
+
+        var page = Column(CompactToolHeader(L("chat.panels"), L("mobile.thread"), () => SetToolScreen("chat")),
+            Column(track).Padding(16, 8).AlignItems(Align.Stretch)).AlignItems(Align.Stretch).Grow();
+        if (!ViewOnly && SessionStatus is { } status && status["git_branch"] != null)
+            page.Add(Column(CheckoutFooter()).Padding(8, 0, 8, 8).AlignItems(Align.Stretch));
+
+        Node body = selected switch
+        {
+            ToolPage.Terminal => TerminalView(),
+            ToolPage.Changes => GitView(),
+            ToolPage.Tasks => ToolPlan(),
+            ToolPage.Agents => OriginalAgentsPanel(),
+            ToolPage.PullRequests => PullRequestsView(),
+            _ => PreviewView(),
+        };
+        page.Add(body.Grow());
+        return page.Background(DesignWindow.PageSurface).Grow();
+    }).Grow();
+}

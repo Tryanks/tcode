@@ -95,8 +95,6 @@ public sealed partial class Machines : Component
             .Visible(() => !Choosing && Selected == id).Grow());
         return Column(
             Show(() => Choosing, () => Column(Dynamic(() => { _ = MachineLanguageRevision; return Picker(); }).Grow()).AlignItems(Align.Stretch).Grow()).Grow(),
-            Show(() => GroupRail() && Design.Compact, () =>
-                Wrap(For(() => members, id => id, id => SubtleButton(HostName(id), () => SelectGroupHost(id)))).Gap(4)),
             Row(Show(() => GroupRail() && !Design.Compact, GroupSidebar),
                 Column(clients).AlignItems(Align.Stretch).Grow()).Visible(() => !Choosing).AlignItems(Align.Stretch).Grow()
         ).Font(Design.Sans).FontSize(14).Foreground(Design.Ink).Background(DesignWindow.Canvas).AlignItems(Align.Stretch).Grow();
@@ -177,15 +175,41 @@ public sealed partial class Machines : Component
         Choosing = false;
     }
 
+    private int machineReadVersion;
+
     private async Task ReadMachines()
     {
+        int version = ++machineReadVersion;
+        var lifetime = Unmounted;
+        Action apply;
         try
         {
-            var hosts = await Connection.ListHostsAsync();
-            paired.Clear();
-            foreach (var host in hosts.OfType<JsonNode>()) paired.Add(host);
+            var hosts = await Connection.ListHostsAsync().ConfigureAwait(false);
+            apply = () =>
+            {
+                paired.Clear();
+                foreach (var host in hosts.OfType<JsonNode>()) paired.Add(host);
+            };
         }
-        catch (Exception ex) { Failure = ex.Message; }
+        catch (Exception ex) { apply = () => Failure = ex.Message; }
+
+        // Opening Machines replaces the compact thread list that initiated this read.
+        if (lifetime.IsCancellationRequested) return;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            window.Post(() =>
+            {
+                try
+                {
+                    if (!lifetime.IsCancellationRequested && version == machineReadVersion) apply();
+                }
+                finally { finished.TrySetResult(); }
+            });
+            await finished.Task.WaitAsync(lifetime).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (InvalidOperationException) when (lifetime.IsCancellationRequested) { }
     }
 
     private void ShowHost(string id)
@@ -205,9 +229,10 @@ public sealed partial class Machines : Component
     {
         if (workspaces.TryGetValue(id, out var existing)) return existing;
         var workspace = new Workspace(id, ShowMachines, () => !Choosing && Selected == id,
-            () => Group.Length > 0 && !Design.Compact)
+            () => Group.Length > 0)
         {
             HostLabel = () => HostName(id),
+            CompactGroupSidebar = GroupSidebar,
             MachinePicker = Picker,
             CloseMachinePicker = () => { if (PairPage) PairPage = false; else ClosePicker(); },
             ActivateRemoteThread = (machine, thread, position) => _ = OpenRemoteThread(machine, thread, position),
@@ -288,18 +313,24 @@ public sealed partial class Machines : Component
 
     private Node GroupSidebar()
     {
-        var toolbar = Dynamic(() =>
+        bool compact = Design.Compact;
+        Node Choose(string icon, string label, Action<Workspace> run, int target = 24) => Dynamic(() =>
         {
             var available = members.Where(id => WorkspaceFor(id).CanCreateGroupThread).ToArray();
-            Node Choose(string icon, string label, Action<Workspace> run) => Design.IconButton(icon, locale.Get(label), () => { }, 14, 24)
+            return Design.IconButton(icon, locale.Get(label), () => { }, compact ? 16 : 14, target)
                 .MenuFlyout(available.Select(id => MenuFlyoutItem(HostName(id), () =>
                 {
                     SelectGroupHost(id);
                     run(WorkspaceFor(id));
                 })).ToArray()).Visible(() => available.Length > 0);
-            return SidebarChrome.Section(locale.Get(GroupByProject ? "sidebar.by_project" : "sidebar.recent"),
-                Design.IconButton("layout-dashboard", locale.Get(GroupByProject ? "sidebar.layout_flat" : "sidebar.layout_grouped"),
-                    () => DevicePreferences.Save(JsonValue.Create(GroupByProject ? "flat" : "grouped"), "sidebar_layout"), 14, 24),
+        });
+        var toolbar = Dynamic(() =>
+        {
+            var layout = Design.IconButton("layout-dashboard", locale.Get(GroupByProject ? "sidebar.layout_flat" : "sidebar.layout_grouped"),
+                () => DevicePreferences.Save(JsonValue.Create(GroupByProject ? "flat" : "grouped"), "sidebar_layout"),
+                compact ? 16 : 14, compact ? 44 : 24);
+            string label = locale.Get(GroupByProject ? "sidebar.by_project" : "sidebar.recent");
+            return compact ? SidebarChrome.Section(label, layout) : SidebarChrome.Section(label, layout,
                 Choose("plus", "sidebar.create_thread", workspace => workspace.StartGroupThread()),
                 Choose("folder-plus", "sidebar.add_project", workspace => workspace.AddGroupProject()));
         });
@@ -312,13 +343,24 @@ public sealed partial class Machines : Component
                 })))).Grow(),
             () => List(GroupThreads, row => row.Host + "/" + row.Thread["id"], row =>
                 WorkspaceFor(row.Host).GroupThreadRow(row.Thread, HostName(row.Host), () => SelectGroupHost(row.Host))).Grow());
-        return Column(SidebarChrome.TitleBar(locale.Get("app.name")),
-            SidebarChrome.Search(locale.Get("sidebar.search"), () => GroupSearch, value => GroupSearch = value, null, locale.Get("palette.threads")),
-            SidebarChrome.Machine(locale.Get("hosts.title"), locale.Get("hosts.title"), ShowMachines, null),
-            toolbar, Show(() => members.Any(id => WorkspaceFor(id).WaitingForGroupIndex), SidebarChrome.Loading,
-                () => Column(Threads().Grow()).Padding(8, 0).AlignItems(Align.Stretch).Grow()).Grow(),
-            SidebarChrome.Footer(locale.Get("settings.title"), () => WorkspaceFor(Selected).Page = "settings"))
-            .Width(Design.SidebarWidth).AlignItems(Align.Stretch);
+        void Settings() => WorkspaceFor(Selected).Page = "settings";
+        var content = Column().AlignItems(Align.Stretch);
+        if (compact)
+            content.Add(SidebarChrome.PhoneTitle((string?)paired.FirstOrDefault(host => (string?)host["group_id"] == Group)?["group_name"]
+                ?? (string?)LocalGroup?["name"] ?? locale.Get("mobile.threads"),
+                Design.IconButton("monitor", locale.Get("hosts.title"), ShowMachines, 16, 44),
+                Choose("plus", "mobile.new_thread", workspace => workspace.StartGroupThread(), 44),
+                Design.IconButton("settings", locale.Get("settings.title"), Settings, 16, 44)));
+        else content.Add(SidebarChrome.TitleBar(locale.Get("app.name")));
+        content.Add(SidebarChrome.Search(locale.Get(compact ? "mobile.search_threads" : "sidebar.search"),
+            () => GroupSearch, value => GroupSearch = value, null, locale.Get("palette.threads")));
+        if (!compact) content.Add(SidebarChrome.Machine(locale.Get("hosts.title"), locale.Get("hosts.title"), ShowMachines, null));
+        content.Add(toolbar);
+        content.Add(Show(() => !compact && members.Any(id => WorkspaceFor(id).WaitingForGroupIndex), SidebarChrome.Loading,
+            () => Column(Threads().Grow()).Padding(compact ? 0 : 8, 0).AlignItems(Align.Stretch).Grow()).Grow());
+        if (compact) return content.Background(Design.Paper).Grow();
+        content.Add(SidebarChrome.Footer(locale.Get("settings.title"), Settings));
+        return content.Width(Design.SidebarWidth);
     }
 
     private Node MachineRows()
@@ -463,13 +505,19 @@ public sealed partial class Machines : Component
             .AlignItems(Align.Stretch);
 
     private Node Picker() => Column(
+        Show(() => Design.Compact, () => Workspace.CompactNavigationBar(
+            () => locale.Get(PairPage ? "hosts.pair.page_title" : "hosts.title"),
+            () => locale.Get(PairPage ? "hosts.title" : previousMachinePage == "chat" ? "mobile.thread" : "mobile.threads"),
+            () => { if (PairPage) PairPage = false; else ClosePicker(); }, () => PairPage || open.Contains(Selected),
+            () => Show(() => !PairPage && open.Contains(Selected), () => Design.IconButton("search", locale.Get("sidebar.search"),
+                () => WorkspaceFor(Selected).OpenHostSearch(), 16, 44))), () =>
         Stack(Row(Row(Show(() => PairPage,
                     () => Design.IconButton("arrow-left", locale.Get("settings.back"), () => PairPage = false)),
                 Text(() => locale.Get(PairPage ? "hosts.pair.page_title" : "hosts.title"))
                     .FontSize(16).FontWeight(500).Grow().Color(Design.Ink)).MaxWidth(768).Grow().AlignItems(Align.Center))
                 .Padding(Design.Compact ? 16 : 24, 0).AlignItems(Align.Center).Justify(Justify.Center),
             Row(Show(() => open.Contains(Selected), () => Design.IconButton("close", locale.Get("hosts.close"), ClosePicker)),
-                Design.Caption()).AlignSelf(Align.End, Align.Center).Padding(0, 0, 8, 0)).Height(52).AlignItems(Align.Stretch),
+                Design.Caption()).AlignSelf(Align.End, Align.Center).Padding(0, 0, 8, 0)).Height(52).AlignItems(Align.Stretch)),
         ScrollView(Row(Column(Show(() => PairPage, PairingPage, MachinesPage),
                     Text(() => Failure).FontSize(14).Color(Design.Negative).Wrap().Visible(() => Failure.Length > 0))
                 .AlignItems(Align.Stretch).MaxWidth(768).Gap(12).Grow())

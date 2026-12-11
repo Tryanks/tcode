@@ -122,12 +122,11 @@ public sealed partial class Workspace
             {
                 ulong id = (ulong)item["id"]!;
                 string title = ToolString(item, "title");
-                var tab = Row(Text(title).FontSize(14).Color(Design.Ink)).AlignItems(Align.Center).Gap(3).Height(37);
+                var tab = Row(Text(title).FontSize(14).Color(Design.Ink)).AlignItems(Align.Center).Gap(3).Height(39);
                 if (!ViewOnly) tab.Add(Design.IconButton("close", L("terminal.close_tab"), () =>
                     Command("close_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id }), 10, 18));
-                var line = Stack().Height(2);
-                if (id == active) line.Background(Design.Ink);
-                bar.Add(Column(tab, line).AlignItems(Align.Stretch).Padding(8, 0).ContextMenu(TerminalMenu(id))
+                if (id == active) tab.Border(new Insets(0, 0, 0, 2), Design.Ink);
+                bar.Add(Column(tab).AlignItems(Align.Stretch).Padding(8, 0).ContextMenu(TerminalMenu(id))
                     .Clickable(() => Command("activate_terminal", new() { ["session_id"] = SessionId, ["terminal_id"] = id })));
             }
             bar.Add(Spacer().Grow());

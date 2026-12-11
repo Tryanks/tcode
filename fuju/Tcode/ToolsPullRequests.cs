@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Theming;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -13,6 +14,7 @@ public sealed partial class Workspace
 
     [State] private partial bool PrShowConversation { get; set; }
     [State] private partial bool PrShowsTools { get; set; }
+    private static readonly ColorToken PrFailureBorder = ColorToken.Define(Color.Argb(0x47FF3B30), Color.Argb(0x47FF453A));
     private readonly Dictionary<string, string> prReadErrors = new(StringComparer.Ordinal);
     private JsonNode? selectedPrKey;
     private JsonNode? prConversation;
@@ -144,7 +146,7 @@ public sealed partial class Workspace
         var snapshot = link?["snapshot"];
         var back = Row(Design.Icon("chevron-left", 13), Text(L("pull_requests.detail.back")).FontSize(16)).AlignItems(Align.Center)
             .Gap(4).Clickable(ClearPullRequests).AccessibleName(L("pull_requests.detail.back_tooltip"));
-        var bar = Row(back, Spacer().Grow(), Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"), () => _ = ReadPullRequest(key, true), 14));
+        var bar = Row(back, Spacer().Grow(), Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"), () => window.Post(() => _ = ReadPullRequest(key, true)), 14));
         if (link?["url"] is { } url) bar.Add(Design.IconButton("external-link", L("pull_requests.media.open_in_browser"), () => _ = OpenExternal(url.ToString()), 14));
         if (link != null) bar.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()), () => { }, 14)
             .MenuFlyout(PrLinkMenu(link, key)));
@@ -178,7 +180,7 @@ public sealed partial class Workspace
                 Text(why).FontSize(13).Color(Design.Muted).Wrap(),
                 Row(Text(L("pull_requests.detail.retry"))).Padding(6, 0).CornerRadius(7).Border(1, Design.Border)
                     .Clickable(() => _ = ReadPullRequest(key)).AlignSelf(Align.Start)).Gap(6).Padding(12)
-                .Background(RemovedBand).CornerRadius(9).Border(1, Design.Negative));
+                .Background(RemovedBand).CornerRadius(9).Border(1, PrFailureBorder));
         if (PrShowConversation && prConversation != null) details.Add(PrDiscussion(key, prConversation));
         if (PrShowConversation && prActionState != null) details.Add(PrActions(key, prActionState, prConversation?["permissions"]));
         if (!PrShowConversation && prFiles.Count > 0)
@@ -201,6 +203,17 @@ public sealed partial class Workspace
         }
         if (!PrShowConversation && prFilesCursor is not null)
             details.Add(Button(L("pull_requests.detail.files"), () => NextPrFiles(key, prGeneration)));
+        if (Design.Compact)
+        {
+            Node refresh = Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"),
+                () => window.Post(() => _ = ReadPullRequest(key, true)), 16);
+            var actions = new List<Node> { refresh };
+            if (link != null)
+                actions.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()),
+                    () => { }, 16).MenuFlyout(PrLinkMenu(link, key)));
+            return Column(CompactToolHeader("#" + key["number"], L("chat.panels"), ClearPullRequests, actions.ToArray()),
+                ScrollView(details).Grow()).AlignItems(Align.Stretch).Grow();
+        }
         return Column(bar.AlignItems(Align.Center).Height(39).Padding(8, 0), Spacer().Height(1).Background(Design.Border), details).AlignItems(Align.Stretch);
     }
 
@@ -241,7 +254,9 @@ public sealed partial class Workspace
         long generation = prGeneration;
         try
         {
-            var response = await current.RequestAsync("query", "pull_request", data, Unmounted);
+            // The clicked row unmounts when the detail view opens. Its Fuju scope
+            // must not own the host reply that will populate the new view.
+            var response = await current.RequestAsync("query", "pull_request", data, Unmounted).ConfigureAwait(false);
             return response?["content"]?["response"]?["content"];
         }
         catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { return null; }
@@ -281,7 +296,7 @@ public sealed partial class Workspace
         var conversation = PrRead(key, "conversation");
         var state = PrRead(key, "action_state");
         var viewed = PrRead(key, "viewed_files");
-        await Task.WhenAll(conversation, state, viewed, NextPrFiles(key, generation));
+        await Task.WhenAll(conversation, state, viewed, NextPrFiles(key, generation)).ConfigureAwait(false);
         var readFiles = await viewed;
         var discussion = await conversation;
         var actions = await state;
@@ -298,7 +313,7 @@ public sealed partial class Workspace
 
     private async Task NextPrFiles(JsonNode key, long generation)
     {
-        var result = await PrRead(key, "files", new() { ["cursor"] = prFilesCursor });
+        var result = await PrRead(key, "files", new() { ["cursor"] = prFilesCursor }).ConfigureAwait(false);
         if (result == null) return;
         window.Post(() =>
         {
