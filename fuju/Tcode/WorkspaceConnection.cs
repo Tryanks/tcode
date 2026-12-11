@@ -126,9 +126,7 @@ public sealed partial class Workspace
         var current = connection;
         try
         {
-#if !IOS && !ANDROID
-            if (kind == "command") return await delivery.Send(hostId, type, content, Unmounted).ConfigureAwait(false);
-#endif
+            if (kind == "command") return await DispatchCommand(current, type, content).ConfigureAwait(false);
             if (current == null || current.Closed) return null;
             if (!Online && kind == "query") return null;
             return await current.RequestAsync(kind, type, content, Unmounted, after).ConfigureAwait(false);
@@ -139,6 +137,15 @@ public sealed partial class Workspace
             window.Post(() => { if (current == null ? !Unmounted.IsCancellationRequested : Current(current)) Error = error.Message; });
             return null;
         }
+    }
+
+    private Task<JsonNode?> DispatchCommand(Connection? current, string type, JsonNode? content)
+    {
+#if IOS || ANDROID
+        return current is { Closed: false } ? current.RequestAsync("command", type, content, Unmounted) : Task.FromResult<JsonNode?>(null);
+#else
+        return delivery.Send(hostId, type, content, Unmounted);
+#endif
     }
 
     private Task<JsonNode?> Query(string type, JsonObject? content = null) => Request("query", type, content);

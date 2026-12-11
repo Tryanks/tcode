@@ -24,7 +24,7 @@ public sealed partial class Workspace
 
     private TextEditorNode CollaborationField(TextEditorNode field, int minimumLines, int maximumLines)
     {
-        var result = field.FontSize(14).LineHeight(20).Padding(10, maximumLines == 1 ? 0 : 8)
+        var result = field.Font(Design.Sans).FontSize(14).LineHeight(20).Padding(10, maximumLines == 1 ? 0 : 8)
             .CornerRadius(8).Border(1, Design.Input).Background(() => window.Theme.Get(Design.Canvas).WithAlpha(1));
         return maximumLines == 1 ? result.Height(32) : result.Wrap(true).MinHeight(minimumLines * 20 + 18).MaxHeight(maximumLines * 20 + 18);
     }
@@ -88,8 +88,8 @@ public sealed partial class Workspace
             memberRevision.Value++;
         }, model => !members.Any(old => SameCollaborationModel(old, model.ModelRef())));
 
-        Node Caption(string label, string hint) => Column(Text(L(label)).FontSize(14).FontWeight(500),
-            Text(L(hint)).FontSize(12).Color(Design.Muted).Wrap()).AlignItems(Align.Stretch).Gap(2);
+        Node Caption(string label, string hint) => Column(Text(L(label)).FontSize(14).LineHeight(20).FontWeight(500),
+            Design.WrappedLabel(L(hint)).FontSize(12).LineHeight(16).Color(Design.Muted)).AlignItems(Align.Stretch).Gap(2);
         Action? leavePlan = null;
         Node Member(JsonNode member)
         {
@@ -135,18 +135,21 @@ public sealed partial class Workspace
         var memberList = Dynamic(() =>
         {
             _ = memberRevision.Value;
-            return members.Count == 0 ? Text(L("collaborations.members.none")).FontSize(12).Color(Design.Muted)
+            return members.Count == 0 ? Text(L("collaborations.members.none")).FontSize(12).LineHeight(16).Color(Design.Muted)
                 .Wrap().Padding(10).Border(1, Design.Border).CornerRadius(8) : Column(members.Select(Member).ToArray()).Gap(8).AlignItems(Align.Stretch);
         });
         var body = Column(
-            Column(Text(L("collaborations.dialog.name")).FontSize(14).FontWeight(500), name).AlignItems(Align.Stretch).Gap(6),
+            Column(Text(L("collaborations.dialog.name")).FontSize(14).LineHeight(20).FontWeight(500), name).AlignItems(Align.Stretch).Gap(4),
             Column(Caption("collaborations.lead.title", "collaborations.lead.description"),
-                CollaborationMenu(() => ModelName(lead.Value), () => ModelChoices(model => lead.Value = model.ModelRef())), mandate,
-                Row(Text(L("collaborations.lead.template_hint")).FontSize(12).Color(Design.Muted).Wrap().Grow(),
-                    SubtleButton(L("collaborations.lead.template_restore"), () => mandate.Text = template)).AlignItems(Align.Center))
+                CollaborationMenu(() => ModelName(lead.Value), () => ModelChoices(model => lead.Value = model.ModelRef())).Width(252), mandate,
+                Row(Design.WrappedLabel(L("collaborations.lead.template_hint")).FontSize(12).LineHeight(16).Color(Design.Muted).Grow(),
+                    Row(Text(L("collaborations.lead.template_restore")).FontSize(16)).Height(20).Padding(6, 0)
+                        .AlignItems(Align.Center).Focusable().Clickable(() => mandate.Text = template)
+                        .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(L("collaborations.lead.template_restore"))).AlignItems(Align.Center))
                 .AlignItems(Align.Stretch).Gap(8),
             Column(Row(Caption("collaborations.members.title", "collaborations.members.description").Grow(),
-                    Design.IconButton("plus", L("collaborations.members.add"), () => {}, 12, 22).MenuFlyout(MemberMenu))
+                    Design.IconButton("plus", L("collaborations.members.add"), () => {}, 12, 20)
+                        .Border(1, Design.Border).CornerRadius(10).MenuFlyout(MemberMenu))
                 .AlignItems(Align.End).Gap(8), memberList).AlignItems(Align.Stretch).Gap(8)).AlignItems(Align.Stretch).Gap(16);
 
         leavePlan = () => { SavePlan(); close(false); };
@@ -157,9 +160,10 @@ public sealed partial class Workspace
             close(false);
         }).Foreground(Design.Negative));
         footer.Add(Spacer().Grow());
-        footer.Add(SubtleButton(L("settings.cancel"), () => close(false)));
-        footer.Add(AccentButton(L(existing == null ? "collaborations.dialog.create" : "collaborations.dialog.save"),
-            () => { SavePlan(); close(true); }).Enabled(() => lead.Value != null));
+        footer.Add(AlertButton(L("settings.cancel"), () => close(false)));
+        footer.Add(AlertButton(L(existing == null ? "collaborations.dialog.create" : "collaborations.dialog.save"),
+            () => { SavePlan(); close(true); }, primary: true).Enabled(() => lead.Value != null)
+            .Opacity(() => lead.Value == null ? .5f : 1f));
         return Column(ScrollView(body).MaxHeight(Math.Max(140, window.Size.Height * .9f - 122)), footer)
             .AlignItems(Align.Stretch).Gap(12);
 

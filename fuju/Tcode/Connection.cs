@@ -72,7 +72,10 @@ internal sealed partial class Connection : IAsyncDisposable
         return await RequestCoreAsync(kind, type, content, cancel, after, null).ConfigureAwait(false);
     }
 
-    private sealed class Rejected(string message) : IOException(message);
+    internal sealed class Rejected(string? code, string message) : IOException(message)
+    {
+        internal string? Code { get; } = code;
+    }
 
     private async Task<JsonNode?> RequestCoreAsync(string kind, string type, JsonNode? content,
         CancellationToken cancel, long? after, string? savedKey)
@@ -167,7 +170,7 @@ internal sealed partial class Connection : IAsyncDisposable
                 if (kind is not ("ack" or "query_result")) continue;
                 if (content["id"] is not { } id || !pending.TryRemove((long)id, out var waiter)) continue;
                 if (content["result"]?["Err"] is { } error)
-                    waiter.TrySetException(new Rejected((string?)error["message"] ?? error.ToString()));
+                    waiter.TrySetException(new Rejected((string?)error["code"], (string?)error["message"] ?? error.ToString()));
                 else if (content["result"] is JsonObject result && result.TryGetPropertyValue("Ok", out var value))
                     waiter.TrySetResult(value);
                 else waiter.TrySetException(new InvalidDataException("Invalid host response."));

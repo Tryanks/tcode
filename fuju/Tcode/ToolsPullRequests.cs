@@ -7,7 +7,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    [State] public partial string PullRequestReference { get; set; } = "";
     [State] public partial string PullRequestComment { get; set; } = "";
     [State] public partial long PullRequestVersion { get; set; }
     [State] public partial string PullRequestFile { get; set; } = "";
@@ -36,7 +35,7 @@ public sealed partial class Workspace
         prViewed.Clear();
         prBase = prHead = "";
         prFilesCursor = null;
-        PullRequestComment = PullRequestReference = PullRequestFile = "";
+        PullRequestComment = PullRequestFile = "";
         PullRequestVersion++;
     }
 
@@ -231,22 +230,71 @@ public sealed partial class Workspace
     private async Task PromptPullRequest(string? target = null)
     {
         string session = target ?? SessionId;
-        var reference = TextField(target == null ? PullRequestReference : "").Placeholder(L("pull_requests.dialog_placeholder"));
-        if (await Form(L("pull_requests.link_menu"), reference, "pull_requests.dialog_link") && (target == null ? session == SessionId : ThreadMeta(session) != null) &&
-            !ViewOnly && !string.IsNullOrWhiteSpace(reference.Text))
+        if (session.Length == 0 || ViewOnly) return;
+        var pending = new Signal<bool>(false);
+        await SettingsDialog(L("pull_requests.dialog_title"), close =>
         {
-            if (target == null) PullRequestReference = reference.Text;
-            await LinkPullRequest(session, reference.Text.Trim(), target == null);
-        }
-    }
+            var reference = new Signal<string>("");
+            var error = new Signal<string>("");
+            var field = CollaborationField(TextField(() => reference.Value, value =>
+            {
+                reference.Value = value;
+                error.Value = "";
+            }).ClearButton(false).Placeholder(L("pull_requests.dialog_placeholder")), 1, 1)
+                .AccessibleName(L("pull_requests.dialog_placeholder")).Enabled(() => !pending.Value);
 
-    private async Task LinkPullRequest(string session, string reference, bool openLinked)
-    {
-        var result = await SendCommand("link_pull_request", new() { ["session_id"] = session, ["reference"] = reference });
-        if (!openLinked || SessionId != session || result?["content"]?["key"] is not JsonNode key)
-            return;
-        PullRequestReference = "";
-        await ReadPullRequest(key);
+            async Task Submit()
+            {
+                if (pending.Value || ViewOnly) return;
+                if (string.IsNullOrWhiteSpace(reference.Value)) { error.Value = L("pull_requests.error_blank"); return; }
+                pending.Value = true;
+                error.Value = "";
+                var current = connection;
+                string? failure = null;
+                try
+                {
+                    var result = await DispatchCommand(current, "link_pull_request",
+                        new JsonObject { ["session_id"] = session, ["reference"] = reference.Value }).ConfigureAwait(false);
+                    if (result == null) failure = L("pull_requests.result.connection_lost");
+                }
+                catch (Connection.Rejected ex)
+                {
+                    failure = ex.Code switch
+                    {
+                        "pull_request_invalid_reference" => L("pull_requests.error_unrecognized"),
+                        "pull_request_no_repository" => L("pull_requests.error_no_repository"),
+                        _ => L("pull_requests.link_failed").Replace("%{reason}", ex.Message)
+                    };
+                }
+                catch (OperationCanceledException) when (Unmounted.IsCancellationRequested) { return; }
+                catch (Exception ex) { failure = L("pull_requests.link_failed").Replace("%{reason}", ex.Message); }
+                window.Post(() =>
+                {
+                    if (!field.IsMounted) return;
+                    pending.Value = false;
+                    if (failure == null) close(true);
+                    else error.Value = failure;
+                });
+            }
+
+            field.OnKeyDown(e => { if (e.Key == Key.Enter) { e.Handled = true; _ = Submit(); } });
+            window.Post(() => { if (field.IsMounted) field.Focus(); });
+            string Description()
+            {
+                _ = ToolRevision;
+                return session == SessionId && (string?)gitStatus?["status"]?["github_repository"] is { Length: > 0 } repository
+                    ? L("pull_requests.dialog_desc_repo").Replace("%{repository}", repository) : L("pull_requests.dialog_desc_url");
+            }
+            bool CanSubmit() => !pending.Value && !string.IsNullOrWhiteSpace(reference.Value);
+            var cancel = AlertButton(L("sidebar.cancel"), () => close(false), outline: true).Enabled(() => !pending.Value);
+            var submit = Dynamic(() => AlertButton(L(pending.Value ? "pull_requests.dialog_linking" : "pull_requests.dialog_link"),
+                    () => _ = Submit(), primary: true).Height(24).Padding(10, 0)
+                .Enabled(CanSubmit).Opacity(() => CanSubmit() ? 1f : .5f));
+            return Column(Text(Description).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20)
+                    .Color(Design.Muted).Wrap(),
+                field, Text(() => error.Value).FontSize(12).LineHeight(16).MinHeight(16).Color(Design.Negative).Wrap(),
+                Row(cancel, submit).Justify(Justify.End).AlignItems(Align.Center).Gap(8)).AlignItems(Align.Stretch).Gap(12);
+        }, locked: () => pending.Value);
     }
 
     private async Task<JsonNode?> PrRead(JsonNode key, string type, JsonObject? args = null)

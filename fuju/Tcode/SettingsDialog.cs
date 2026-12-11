@@ -13,7 +13,8 @@ internal static partial class Design
 public sealed partial class Workspace
 {
     // Fuju's modal layer owns focus containment, input blocking and restoration when dismissed.
-    private async Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true, Func<Node>? titleContent = null, bool alert = false)
+    private async Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null)
     {
         var host = WindowHost;
         if (host == null || conversationScope is not { IsDisposed: false } workspaceScope) return false;
@@ -31,23 +32,30 @@ public sealed partial class Workspace
             completion.TrySetResult(result);
             modal.Dispose();
         }
+        void Dismiss() { if (locked?.Invoke() != true) Close(false); }
         modal.Run(() =>
         {
-            var close = Design.IconButton("close", L("settings.cancel"), () => Close(false), 14, 26);
-            var heading = Row((titleContent?.Invoke() ?? Text(title).FontSize(alert ? 18 : 16).LineHeight(alert ? 28 : 24).FontWeight(alert ? 400 : 500).Color(Design.Ink)).Grow()).AlignItems(titleContent == null ? Align.Center : Align.Start);
-            if (closeButton) heading.Add(close);
+            var heading = titleContent?.Invoke() ?? Text(title).FontSize(18).LineHeight(28)
+                .FontWeight(alert ? 400 : 600).Color(Design.Ink);
+            if (closeButton) heading.Padding(0, 0, 32, 0);
             float inset = Design.Compact ? 12 : 24;
-            var card = Column(heading, body(Close)).AlignItems(Align.Stretch).Gap(8).Padding(17)
+            var surface = Stack(Column(heading, body(Close)).AlignItems(Align.Stretch).Gap(alert ? 8 : 16).Padding(17))
+                .AlignItems(Align.Stretch);
+            if (closeButton)
+                surface.Add(Column(Design.IconButton("close", L("settings.cancel"), Dismiss, 14, 26)
+                        .Enabled(() => locked?.Invoke() != true))
+                    .Padding(8).AlignSelf(Align.End, Align.Start));
+            var card = surface
                 .Width(Math.Min(wide ? 640 : 448, Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)
                 .CornerRadius(14).Elevation(Design.OverlayShadow).Clip().Role(SemanticRole.Dialog).AccessibleName(title);
             var scrim = Spacer().AlignSelf(Align.Stretch, Align.Stretch)
                 .Background(Design.Scrim)
-                .OnPointerPressed(e => { e.Handled = true; if (!alert) Close(false); });
+                .OnPointerPressed(e => { e.Handled = true; if (!alert) Dismiss(); });
             float top = window.Size.Height / 10 + 16 * host.OverlayRoots.Length;
             layer = Stack(scrim, Column(card).AlignItems(Align.Center)
                 .Padding(inset, top, inset, inset)).AlignItems(Align.Stretch).Focusable().FocusScope(contain: true)
                 .Font(Design.Sans)
-                .OnKeyDown(e => { if (e.Key == Key.Escape) { e.Handled = true; Close(false); } });
+                .OnKeyDown(e => { if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); } });
             host.ShowOverlay(layer, modal: true);
             host.MoveFocus();
             cancel = Unmounted.Register(() => host.AppWindow.Post(() => Close(false)));
