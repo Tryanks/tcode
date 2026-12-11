@@ -13,7 +13,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import tempfile
 import time
 from urllib.request import urlopen
 
@@ -22,6 +21,7 @@ from playwright.sync_api import sync_playwright
 
 from capture import digest, fingerprints, isolated_environment
 from session_bus import private_bus
+from web_profile import browser_profile
 
 
 def free_port():
@@ -213,6 +213,7 @@ def main():
     cli.add_argument('--desktop-workspace', action='store_true', help='visit the 1200 × 844 non-touch browser workspace and tools')
     cli.add_argument('--settings-width', type=int, choices=(390, 1200), help='visit connected browser settings at this viewport width')
     cli.add_argument('--settings-routes', help='optional comma-separated browser settings destinations')
+    cli.add_argument('--stable-settings-profile', action='store_true', help='use an exclusive repeatable path for views that display the data directory')
     cli.add_argument('--dock-boundaries', action='store_true', help='measure covered and docked Web panels around the 648 px breakpoint')
     cli.add_argument('--split-boundaries', action='store_true', help='check the real command palette at the original split-pane limits')
     cli.add_argument('--inspectors-only', action='store_true', help='capture the narrow toolbar and palette')
@@ -231,8 +232,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     meta = json.loads((seed / 'seed.json').read_text())
     status = {}
-    with tempfile.TemporaryDirectory(prefix='tcode-web-visual-') as tmp, ExitStack() as resources:
-        base = Path(tmp)
+    with browser_profile(meta, width, args.stable_settings_profile) as base, ExitStack() as resources:
         profile = base / 'profile'
         # SQLite's -shm is a transient WAL index. The database and WAL are fingerprinted.
         ignore = None if any(key.endswith('-shm') for key in meta['profile_sha256']) else shutil.ignore_patterns('*-shm')
@@ -321,6 +321,8 @@ def main():
                             'fixture_scene':meta.get('scene'), 'scene':('browser-authentication' if args.auth_states else 'browser-settings' if args.settings_width else 'desktop-web' if args.desktop_workspace else 'narrow-web'), 'touch':touch, 'scale':1, 'chromium':browser.version}
                 if args.verify_site:
                     evidence['web_modules_sha256'] = module_hashes
+                if args.stable_settings_profile:
+                    evidence['displayed_profile_path'] = str(profile)
                 (output / 'environment.json').write_text(json.dumps(evidence, indent=2) + '\n')
 
                 def capture(name, words, **options):
