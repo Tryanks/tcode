@@ -6,6 +6,7 @@
   <Import Project="../App.props" />
   <PropertyGroup>
     <DefineConstants>$(DefineConstants);TCODE_BROWSER</DefineConstants>
+    <FujuGenerateEntryPoint>false</FujuGenerateEntryPoint>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Tcode/*.cs" Link="%(Filename)%(Extension)" />

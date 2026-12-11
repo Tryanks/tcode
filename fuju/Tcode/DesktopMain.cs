@@ -50,8 +50,13 @@ internal static class DesktopMain
             Console.Error.WriteLine("tcode: " + error.Message);
             return 1;
         }
+#if TCODE_WINDOWS || TCODE_MACOS
         using var platform = new DesktopPlatform();
-#if !TCODE_WINDOWS && !TCODE_MACOS
+#else
+        using var fonts = new Fuju.Linux.Typography.LinuxTextSystem();
+        var text = new BundledTextSystem(fonts);
+        using var platform = new DesktopPlatform(text);
+        text.InterfaceFamily = () => platform.Appearance.InterfaceFontFamily;
         DesignWindow.Wayland = platform.Backend == Fuju.Linux.LinuxBackend.Wayland;
 #endif
         try { return App.Run(new MainApp(), platform); }
