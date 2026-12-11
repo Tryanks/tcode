@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using static Fuju.UI;
+using static Fuju.Fluent.FluentUI;
 
 namespace Tcode;
 
@@ -8,20 +9,54 @@ public sealed partial class Workspace
 {
     private Node PrMetadata(JsonNode key, JsonNode conversation)
     {
-        var row = Wrap().Gap(6);
-        bool labels = !ViewOnly && ToolBool(conversation["permissions"], "label");
-        bool people = !ViewOnly && ToolBool(conversation["permissions"], "request_reviewers");
-        foreach (bool reviewers in new[] { false, true })
+        var panel = Column().AlignItems(Align.Stretch).Gap(4);
+        bool supportsLabels = ToolBool(conversation["capabilities"], "labels");
+        bool editReviewers = !ViewOnly && ToolBool(conversation["permissions"], "request_reviewers");
+        bool editLabels = !ViewOnly && supportsLabels && ToolBool(conversation["permissions"], "label");
+        bool compact = Design.Compact;
+        int font = compact ? 14 : 12;
+        if (!editReviewers && !editLabels && !ToolItems(conversation["reviewers"]).Any() && !ToolItems(conversation["labels"]).Any())
+            return panel;
+
+        void AddRow(bool reviewers, bool editable)
         {
-            var label = L(reviewers ? "pull_requests.meta.reviewers" : "pull_requests.meta.labels");
-            var current = reviewers
-                ? ToolItems(conversation["reviewers"]).Select(r => ToolString(r["reviewer"], "login"))
-                : ToolItems(conversation["labels"]).Select(l => ToolString(l, "name"));
-            var text = label + " · " + string.Join(", ", current);
-            row.Add((reviewers ? people : labels)
-                ? Button(text, () => PickPrMetadata(key, reviewers, label)) : Text(text));
+            var title = L(reviewers ? "pull_requests.meta.reviewers" : "pull_requests.meta.labels");
+            var row = Wrap().AlignItems(Align.Center).Gap(8);
+            row.Add(Row(Design.Icon(reviewers ? "users" : "tag", 14).Foreground(Design.Muted),
+                Text(title).FontSize(font).Color(Design.Muted)).MinWidth(72).Gap(4).AlignItems(Align.Center));
+            var entries = ToolItems(conversation[reviewers ? "reviewers" : "labels"]).ToArray();
+            if (entries.Length == 0)
+                row.Add(Text(L(reviewers ? "pull_requests.meta.no_reviewers" : "pull_requests.meta.no_labels")).FontSize(font).Color(Design.Muted));
+            foreach (var item in entries)
+            {
+                if (reviewers)
+                {
+                    string login = ToolString(item["reviewer"], "login");
+                    string verdict = ToolString(item, "verdict");
+                    var icon = verdict switch { "approved" => "circle-check", "changes_requested" => "circle-alert", _ => "user" };
+                    row.Add(Row(Design.Icon(icon, 13), Text(login).FontSize(font)).AlignItems(Align.Center).Gap(4));
+                }
+                else
+                {
+                    Color tint = uint.TryParse(ToolString(item, "color").TrimStart('#'), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out uint rgb) ? Color.Hex(rgb) : window.Theme.Get(Design.Muted);
+                    row.Add(Row(Spacer().Width(10).Height(10).CornerRadius(5).Background(tint),
+                        Text(ToolString(item, "name")).FontSize(12)).Gap(4).AlignItems(Align.Center).Height(18).Padding(6, 0)
+                        .Background(Design.Secondary).Border(1, Design.Border).CornerRadius(6).ToolTip(ToolString(item, "description")));
+                }
+            }
+            if (editable)
+            {
+                var edit = SubtleButton(L("pull_requests.meta.edit"), () => _ = PickPrMetadata(key, reviewers,
+                    L(reviewers ? "pull_requests.meta.reviewers_title" : "pull_requests.meta.labels_title")));
+                row.Add(edit.AccessibleName(title + " · " + L("pull_requests.meta.edit")));
+            }
+            panel.Add(row);
         }
-        return row;
+        AddRow(true, editReviewers);
+        if (supportsLabels || ToolItems(conversation["labels"]).Any()) AddRow(false, editLabels);
+        panel.Add(Spacer().Height(1).Background(Design.Border));
+        return panel.Padding(0, 8, 0, 0);
     }
 
     private async Task PickPrMetadata(JsonNode key, bool reviewers, string title)
@@ -56,27 +91,29 @@ public sealed partial class Workspace
         .Replace("%{pr}", L("pull_requests.merge.pull_request"))
         .Replace("%{number}", ToolString(key, "number")).Replace("%{host_name}", ToolString(key, "host"));
 
-    private Node PrLifecycle(JsonNode key, JsonNode link, JsonNode snapshot, JsonNode state)
+    private IEnumerable<MenuEntry> PrLifecycle(JsonNode key, JsonNode link, JsonNode snapshot, JsonNode state)
     {
         var head = ToolString(state, "head");
         var branch = ToolString(snapshot, "head_branch");
         var target = ToolString(snapshot, "base_branch");
         var status = ToolString(snapshot, "state");
         var caps = state["capabilities"];
-        var column = Column(Text(L("pull_requests.detail.merging_into").Replace("%{head}", branch).Replace("%{base}", target))).Gap(4);
-        var actions = Wrap().Gap(4);
+        var actions = new List<MenuEntry>();
+        MenuEntry Item(string title, Func<Task> act) => MenuFlyoutItem(title, WindowMenuAnchor.Action(window, () => _ = act()));
         var stack = ToolItems(SessionMeta?["pull_requests"])
             .Where(item => ToolString(item, "source") != "dismissed" && ToolString(item["key"], "host") == ToolString(key, "host") &&
                 ToolString(item["key"], "repository") == ToolString(key, "repository"))
             .Select(item => item["stack"]?["stack"])
             .FirstOrDefault(s => ToolItems(s?["layers"]).Any(layer => JsonNode.DeepEquals(layer["number"], key["number"])));
         bool single = stack == null && ToolString(link["stack"], "status") == "none";
-        if (stack != null) column.Add(PrStack(key, stack));
-        if (ViewOnly) return column;
+        if (ViewOnly) return actions;
+        if (stack != null)
+            actions.Add(Item(L("pull_requests.detail.stack_title"), () => SettingsDialog(L("pull_requests.detail.stack_title"),
+                _ => PrStack(key, stack), compactSheet: true)));
 
         if (ToolBool(state, "can_update"))
         {
-            actions.Add(Button(L("pull_requests.compose.edit_title"), () =>
+            actions.Add(Item(L("pull_requests.compose.edit_title"), () =>
                 PrEditText(key, "pull_requests.compose.edit_title", ToolString(snapshot, "title"),
                     value => ApplyPrAction(key, "edit", new() { ["title"] = value }))));
             if (status == "open")
@@ -110,15 +147,14 @@ public sealed partial class Workspace
                     MergeButton(true, "actions.enable_auto_merge");
             }
         }
-        column.Add(actions);
-        return column;
+        return actions;
 
         void Add(string type, string labelKey, string? detailKey = null, JsonObject? args = null)
         {
             string title = PrLabel(key, "pull_requests." + labelKey);
             string detail = detailKey == null ? $"#{key["number"]} {snapshot["title"]}" : PrLabel(key, "pull_requests." + detailKey)
                 .Replace("%{head}", branch).Replace("%{base}", target);
-            actions.Add(Button(title, async () =>
+            actions.Add(Item(title, async () =>
             {
                 var generation = prGeneration;
                 if (await Form(title, Text(detail).Wrap(), "pull_requests.meta.apply") && PrIsCurrent(key, generation))
@@ -130,7 +166,7 @@ public sealed partial class Workspace
         {
             var methods = ToolItems(state["merge_methods"]).Select(m => m.ToString()).ToArray();
             if (methods.Length == 0) return;
-            actions.Add(Button(L("pull_requests." + labelKey), async () =>
+            actions.Add(Item(L("pull_requests." + labelKey), async () =>
             {
                 var generation = prGeneration;
                 var method = new Signal<string>(methods[0]);

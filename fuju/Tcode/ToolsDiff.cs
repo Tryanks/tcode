@@ -43,6 +43,51 @@ internal sealed class UnifiedDiff
         }
     }
 
+    // Align whitespace-only replacements with their original line numbers on both sides.
+    // Keep the raw patch for review comments, including the host's line anchors.
+    internal static List<Line> WithoutWhitespaceChanges(List<Line> code)
+    {
+        var result = new List<Line>(code.Count);
+        int i = 0;
+        while (i < code.Count)
+        {
+            var line = code[i];
+            if (line.Old.HasValue == line.New.HasValue) { result.Add(line); i++; continue; }
+            var old = new List<Line>();
+            var added = new List<Line>();
+            int hunk = line.Hunk;
+            while (i < code.Count && code[i].Hunk == hunk && code[i].Old.HasValue != code[i].New.HasValue)
+            {
+                var item = code[i++];
+                (item.Old.HasValue ? old : added).Add(item);
+            }
+            var positions = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+            for (int j = 0; j < added.Count; j++)
+            {
+                string normalized = Normalize(added[j]);
+                if (!positions.TryGetValue(normalized, out var matches)) positions.Add(normalized, matches = new());
+                matches.Enqueue(j);
+            }
+            int oldStart = 0, addStart = 0;
+            for (int j = 0; j < old.Count; j++)
+            {
+                if (!positions.TryGetValue(Normalize(old[j]), out var matches)) continue;
+                while (matches.TryPeek(out int index) && index < addStart) matches.Dequeue();
+                if (!matches.TryDequeue(out int matched)) continue;
+                while (oldStart < j) result.Add(old[oldStart++]);
+                while (addStart < matched) result.Add(added[addStart++]);
+                result.Add(new Line(" " + added[matched].Text[1..], ' ', old[j].Old, added[matched].New, hunk));
+                oldStart = j + 1;
+                addStart = matched + 1;
+            }
+            while (oldStart < old.Count) result.Add(old[oldStart++]);
+            while (addStart < added.Count) result.Add(added[addStart++]);
+        }
+        return result;
+
+        static string Normalize(Line line) => string.Concat(line.Text.Skip(1).Where(ch => !char.IsWhiteSpace(ch)));
+    }
+
     public bool Range(bool old, int start, int end, out string excerpt, out int first, out int last)
     {
         excerpt = "";

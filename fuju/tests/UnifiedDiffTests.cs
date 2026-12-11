@@ -18,6 +18,20 @@ public sealed class UnifiedDiffTests
         """;
 
     [TestMethod]
+    public void IgnoringWhitespacePreservesLineAnchorsAcrossOtherEdits()
+    {
+        var diff = new UnifiedDiff("@@ -9,3 +12,4 @@\n-old()\n- a b\n- c\n+replacement()\n+ab\n+extra()\n+c");
+        var code = diff.Lines.Where(line => line.Old.HasValue || line.New.HasValue).ToList();
+        var shown = UnifiedDiff.WithoutWhitespaceChanges(code);
+        CollectionAssert.AreEqual(new[] { "-old()", "+replacement()", " ab", "+extra()", " c" },
+            shown.Select(line => line.Text).ToArray());
+        Assert.AreEqual((10, 13), (shown[2].Old, shown[2].New));
+        Assert.AreEqual((11, 15), (shown[4].Old, shown[4].New));
+        Assert.IsTrue(diff.Range(true, 10, 10, out var original, out _, out _));
+        Assert.AreEqual("- a b", original);
+    }
+
+    [TestMethod]
     public void ReviewSelectionsPreserveTheChosenSideAndCannotBridgeHiddenLines()
     {
         var diff = new UnifiedDiff(Patch);

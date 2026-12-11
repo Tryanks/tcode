@@ -8,6 +8,7 @@ public sealed partial class Workspace
 {
     private readonly HashSet<string> collapsedPrFiles = new(StringComparer.Ordinal);
     private bool prFilesLoaded;
+    [State] private partial bool PrIgnoreWhitespace { get; set; }
     [State] private partial bool PrFileColumn { get; set; } = true;
     [State] private partial string PrFileFilter { get; set; } = "";
 
@@ -22,7 +23,7 @@ public sealed partial class Workspace
     {
         bool compact = Design.Compact;
         bool wide = !compact && window.Size.Width >= 720 && PrFileColumn;
-        var rows = MakeDiffRows(prFiles, null, collapsedPrFiles);
+        var rows = MakeDiffRows(prFiles, null, collapsedPrFiles, PrIgnoreWhitespace);
         var starts = rows.Select((row, index) => (row, index)).Where(r => r.row.Type == "file")
             .ToDictionary(r => r.row.FileName, r => r.index, StringComparer.Ordinal);
         ListNode? patch = null;
@@ -72,13 +73,27 @@ public sealed partial class Workspace
         }
         bar.Add(Text(L("pull_requests.files.viewed_count").Replace("%{viewed}", prViewed.Count.ToString())
             .Replace("%{total}", count.ToString())).FontSize(compact ? 14 : 12).Color(Design.Muted));
-        if (!ViewOnly && prActionState is { } state && ToolItems(prConversation?["permissions"]?["verdicts"]).Any())
-            bar.Add(Row(Design.Icon("message-square", 14), Text(L("pull_requests.review.entry")).FontSize(14)).Gap(4)
-                .Clickable(() => _ = SettingsDialog(L("pull_requests.review.entry"),
-                    _ => PrReview(key, state, prConversation?["permissions"]), compactSheet: true)));
+        if (!ViewOnly && prActionState != null && ToolItems(prConversation?["permissions"]?["verdicts"]).Any())
+        {
+            var draft = ReviewDraft(key);
+            var text = L(draft == null ? "pull_requests.review.entry" : "pull_requests.review.finish");
+            var review = Row(Design.Icon("message-square", 14), Text(text).FontSize(14)).AlignItems(Align.Center).Gap(4);
+            bar.Add(review.Clickable(() => _ = OpenPrReview(key, review.BoundsInWindow)).AccessibleName(text));
+            if (draft != null)
+                bar.Add(Button(L("pull_requests.review.discard"), async () =>
+                {
+                    var count = ToolItems(draft["comments"]).Count();
+                    if (await Form(L("pull_requests.review.discard_title"), Text(PrLabel(key, "pull_requests.review.discard_desc")
+                        .Replace("%{count}", count.ToString())).Wrap(), "pull_requests.review.discard_confirm") &&
+                        JsonNode.DeepEquals(key, selectedPrKey) && !ViewOnly)
+                        await PrDraftEdit(key, "discard");
+                }));
+        }
         bar.Add(Spacer().Grow());
         bar.Add(Design.IconButton(SplitDiff ? "rows-2" : "columns-2", L(SplitDiff ? "diff.unified_view" : "diff.split_view"), () => SplitDiff = !SplitDiff, 14));
         bar.Add(Design.IconButton("menu", L("diff.toggle_wrap"), () => WrapDiff = !WrapDiff, 14));
+        bar.Add(Design.IconButton(PrIgnoreWhitespace ? "eye-off" : "eye", L("diff.toggle_whitespace"),
+            () => PrIgnoreWhitespace = !PrIgnoreWhitespace, 14));
         bar.Add(Design.IconButton("case-sensitive", L("diff.toggle_invisibles"), () => ShowInvisibles = !ShowInvisibles, 14));
         bool folded = collapsedPrFiles.Count >= count;
         bar.Add(Design.IconButton(folded ? "chevrons-up-down" : "chevrons-down-up",

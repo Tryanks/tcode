@@ -124,7 +124,7 @@ public sealed partial class Workspace
         UnifiedDiff.Line? Left = null, UnifiedDiff.Line? Right = null, int Added = 0, int Removed = 0,
         int Count = 0, bool Expandable = false);
 
-    private List<PatchRow> MakeDiffRows(IEnumerable<JsonNode> files, JsonNode? texts, ISet<string>? collapsed = null)
+    private List<PatchRow> MakeDiffRows(IEnumerable<JsonNode> files, JsonNode? texts, ISet<string>? collapsed = null, bool hideWhitespace = false)
     {
         var result = new List<PatchRow>();
         int fileIndex = 0;
@@ -137,6 +137,7 @@ public sealed partial class Workspace
             var diff = new UnifiedDiff(FilePatch(file));
             var code = diff.Lines.Where(l => l.Old.HasValue || l.New.HasValue).ToList();
             result.Add(new(path, "file", file, name, Added: code.Count(l => l.Old == null), Removed: code.Count(l => l.New == null)));
+            if (hideWhitespace) code = UnifiedDiff.WithoutWhitespaceChanges(code);
             var fileText = texts is JsonArray array && fileIndex < array.Count ? array[fileIndex] : null;
             fileIndex++;
             if ((collapsed ?? foldedFiles).Contains(path)) continue;

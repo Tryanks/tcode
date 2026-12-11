@@ -112,6 +112,10 @@ public sealed partial class Workspace
     {
         var actions = new List<MenuEntry>();
         if (link["url"] is JsonNode url) actions.Add(MenuFlyoutItem(L("pull_requests.media.open_in_browser"), () => _ = OpenExternal(url.ToString())));
+        if (JsonNode.DeepEquals(key, selectedPrKey) && link["snapshot"] is { } snapshot && prActionState is { } state)
+        {
+            actions.AddRange(PrLifecycle(key, link, snapshot, state));
+        }
         if (!ViewOnly)
         {
             bool watched = link["watch"] != null;
@@ -229,7 +233,6 @@ public sealed partial class Workspace
             details.Add(Column(notice).AlignItems(Align.Stretch).Padding(12));
         }
         if (PrShowConversation && prConversation != null) details.Add(PrDiscussion(key, prConversation));
-        if (PrShowConversation && prActionState != null) details.Add(PrActions(key, prActionState, prConversation?["permissions"]));
         bool fileList = !PrShowConversation && prFiles.Count > 0;
         if (fileList) details.Add(PrFileList(key));
         else if (!PrShowConversation && prFilesLoaded && !prReadErrors.ContainsKey("files"))
@@ -440,10 +443,10 @@ public sealed partial class Workspace
         });
     }
 
-    private async Task ApplyPrAction(JsonNode key, string type, JsonObject? content = null)
+    private async Task<bool> ApplyPrAction(JsonNode key, string type, JsonObject? content = null)
     {
         if (ViewOnly || prActionPending is { IsCompleted: false } || !JsonNode.DeepEquals(key, selectedPrKey))
-            return;
+            return false;
         var generation = prGeneration;
         var data = PrTarget(key);
         var action = new JsonObject { ["type"] = type };
@@ -453,21 +456,22 @@ public sealed partial class Workspace
         prActionPending = SendCommand("run_pull_request_action", data);
         var response = await prActionPending;
         if (response is null || generation != prGeneration)
-            return;
+            return false;
         var result = response["content"];
         if (ToolString(result, "type") is "rejected" or "partial" or "failed" or "uncertain" or "merge_unconfirmed" or "rebase_stopped")
         {
             Error = result!.ToJsonString();
-            return;
+            return false;
         }
         if (type == "comment")
             PullRequestComment = "";
         await ReadPullRequest(key);
+        return true;
     }
 
     private Node PrDiscussion(JsonNode key, JsonNode discussion)
     {
-        var column = Column().Gap(8);
+        var column = Column(PrMetadata(key, discussion)).AlignItems(Align.Stretch).Gap(0);
         foreach (var item in new[] { discussion["description"] }.Concat(ToolItems(discussion["comments"])))
             if (item is not null)
                 column.Add(PrComment(key, item, ReferenceEquals(item, discussion["description"])));
@@ -507,16 +511,4 @@ public sealed partial class Workspace
         return column;
     }
 
-    private Node PrActions(JsonNode key, JsonNode state, JsonNode? permissions)
-    {
-        var link = ToolItems(SessionMeta?["pull_requests"]).FirstOrDefault(x => JsonNode.DeepEquals(x["key"], key));
-        var form = Column().Gap(6);
-        if (link?["snapshot"] is JsonNode snapshot)
-            form.Add(PrLifecycle(key, link, snapshot, state));
-        if (prConversation != null)
-            form.Add(PrMetadata(key, prConversation));
-        if (!ViewOnly && ToolString(state, "head").Length > 0)
-            form.Add(PrReview(key, state, permissions));
-        return form;
-    }
 }

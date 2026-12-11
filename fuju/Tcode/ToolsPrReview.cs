@@ -217,64 +217,144 @@ public sealed partial class Workspace
         });
     }
 
-    private async Task PrDraftEdit(JsonNode key, string type, JsonObject? content = null)
+    private async Task<bool> PrDraftEdit(JsonNode key, string type, JsonObject? content = null)
     {
         var generation = prGeneration;
-        if (!PrIsCurrent(key, generation)) return;
+        if (!PrIsCurrent(key, generation)) return false;
         var edit = new JsonObject { ["type"] = type };
         if (content != null) edit["content"] = content;
         var command = PrTarget(key);
         command["edit"] = edit;
         if (await SendCommand("edit_pull_request_review_draft", command) != null && PrIsCurrent(key, generation))
+        {
             PullRequestVersion++;
+            return true;
+        }
+        return false;
     }
 
-    private Node PrReview(JsonNode key, JsonNode state, JsonNode? permissions)
+    private JsonNode? ReviewDraft(JsonNode key) => ToolItems(SessionMeta?["pull_request_reviews"])
+        .FirstOrDefault(d => JsonNode.DeepEquals(d["key"], key) && ToolString(d, "account") == ToolString(prConversation, "account"));
+
+    private async Task OpenPrReview(JsonNode key, Rect anchor)
     {
-        return Dynamic(() =>
+        var generation = prGeneration;
+        if (!PrIsCurrent(key, generation)) return;
+        var summary = new Signal<string>(ToolString(ReviewDraft(key), "body"));
+        var verdict = new Signal<string>("comment");
+        var busy = new Signal<bool>(false);
+        string saved = summary.Value;
+        long changes = 0;
+        Task writes = Task.CompletedTask;
+        Task<bool> Save()
         {
-            _ = Revision;
-            var draft = ToolItems(SessionMeta?["pull_request_reviews"]).FirstOrDefault(d => JsonNode.DeepEquals(d["key"], key)
-                && ToolString(d, "account") == ToolString(prConversation, "account"));
-            string head = ToolString(state, "head");
-            var body = ToolString(draft, "body");
-            var panel = Column().Gap(4);
-            foreach (var comment in ToolItems(draft?["comments"]))
+            var previous = writes;
+            string body = summary.Value;
+            var next = Write();
+            writes = next;
+            return next;
+            async Task<bool> Write()
             {
+                await previous;
+                if (!PrIsCurrent(key, generation)) return false;
+                if (body == saved) return true;
+                if (!await PrDraftEdit(key, "set_body", new() { ["body"] = body })) return false;
+                saved = body;
+                return true;
+            }
+        }
+        async Task SaveAfterPause(long revision)
+        {
+            try { await Task.Delay(500, Unmounted); }
+            catch (OperationCanceledException) { return; }
+            if (revision == changes && PrIsCurrent(key, generation)) await Save();
+        }
+        var title = PrLabel(key, "pull_requests.review.sheet_title");
+        await SettingsDialog(title, close =>
+        {
+            var allowed = ToolItems(prConversation?["permissions"]?["verdicts"]).Select(v => v.ToString()).ToHashSet();
+            var comments = () => ToolItems(ReviewDraft(key)?["comments"]).ToArray();
+            bool IsStale() => ToolString(ReviewDraft(key), "head") is { Length: > 0 } previous && prHead != previous;
+            bool CanSubmit()
+            {
+                _ = Revision;
+                return PrIsCurrent(key, generation) && prHead.Length > 0 && !busy.Value && allowed.Contains(verdict.Value)
+                    && !IsStale() && !ToolBool(ReviewDraft(key), "uncertain") && comments().All(c => ToolBool(c, "placed"))
+                    && (verdict.Value == "approve" || !string.IsNullOrWhiteSpace(summary.Value) || comments().Length > 0);
+            }
+            async Task Submit()
+            {
+                if (!CanSubmit()) return;
+                busy.Value = true;
+                changes++;
+                bool applied = await Save() && await ApplyPrAction(key, "submit_review",
+                    new() { ["head"] = prHead, ["verdict"] = verdict.Value });
+                busy.Value = false;
+                if (applied) close(true);
+            }
+            var field = CollaborationField(TextArea(() => summary.Value, value =>
+            {
+                summary.Value = value;
+                _ = SaveAfterPause(++changes);
+            }).Placeholder(L("pull_requests.review.summary_placeholder")).AccessibleName(L("pull_requests.review.summary_label")), 4, 10);
+            field.OnKeyDown(e =>
+            {
+                var submitKey = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+                if (e.Key == Key.Enter && (e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock)) == submitKey)
+                { e.Handled = true; _ = Submit(); }
+            });
+            var segments = Row().AlignItems(Align.Center).Gap(2).Padding(2).CornerRadius(8).Background(Design.Secondary);
+            foreach (var option in new[] { "comment", "approve", "request_changes" })
+            {
+                if (option == "request_changes" && !ToolBool(prConversation?["capabilities"], "request_changes")) continue;
+                string label = L("pull_requests.review.verdict_" + option);
+                var choice = Row(Text(label).FontSize(Design.Compact ? 16 : 14)).AlignItems(Align.Center).Justify(Justify.Center)
+                    .Height(Design.Compact ? 40 : 26).Grow().CornerRadius(6)
+                    .Background(() => option == verdict.Value ? window.Theme.Get(Design.Popover) : Color.Transparent)
+                    .Enabled(() => allowed.Contains(option)).Clickable(() => verdict.Value = option).AccessibleName(label);
+                segments.Add(choice);
+            }
+            var status = Dynamic(() =>
+            {
+                _ = Revision;
+                var draft = ReviewDraft(key);
+                var panel = Column().AlignItems(Align.Stretch).Gap(4);
+                if (IsStale())
+                    panel.Add(Button(L("pull_requests.review.move_to_head"), () => PrDraftEdit(key, "move_to_head")));
+                if (ToolBool(draft, "uncertain")) panel.Add(Text(L("pull_requests.review.uncertain_notice")).Wrap());
+                var pending = comments();
+                if (pending.Length > 0)
+                    panel.Add(Row(Text(L(pending.Length == 1 ? "pull_requests.review.pending_count_one" : "pull_requests.review.pending_count")
+                        .Replace("%{count}", pending.Length.ToString())).Color(Design.Muted),
+                        Button(L("pull_requests.review.show"), () => { close(false); PrShowConversation = false; ShowPendingComments(key); })).Gap(8));
+                return panel;
+            });
+            var caption = Text(() => allowed.Contains("approve") ? L("pull_requests.review.caption_" + verdict.Value)
+                : PrLabel(key, "pull_requests.review.author_only_comment")).FontSize(Design.Compact ? 14 : 12).Color(Design.Muted).Wrap();
+            return Column(status, field, segments, caption, Row(Spacer().Grow(),
+                AccentButton(L("pull_requests.review.submit"), () => _ = Submit()).Enabled(CanSubmit))).Gap(12).AlignItems(Align.Stretch);
+        }, closeButton: false, compactSheet: true, anchor: anchor);
+        changes++;
+        if (PrIsCurrent(key, generation)) await Save();
+    }
+
+    private void ShowPendingComments(JsonNode key)
+    {
+        _ = SettingsDialog(L("pull_requests.review.pending"), _ =>
+        {
+            var panel = Column().Gap(6).AlignItems(Align.Stretch);
+            foreach (var comment in ToolItems(ReviewDraft(key)?["comments"]))
+            {
+                var id = comment["id"];
                 string text = ToolString(comment, "body");
                 panel.Add(Column(Text($"{comment["path"]}:{comment["start_line"]}–{comment["end_line"]}").Font(CodeFont),
-                    Text(text).Wrap().Selectable(), Wrap(
+                    Text(text).Wrap(), Row(
                         Button(L("pull_requests.review.edit_pending"), () => PrEditText(key, "pull_requests.review.edit_pending", text,
-                            v => PrDraftEdit(key, "edit_comment", new() { ["id"] = comment["id"]!.DeepClone(), ["body"] = v }))),
+                            v => PrDraftEdit(key, "edit_comment", new() { ["id"] = id?.DeepClone(), ["body"] = v }))),
                         Button(L("pull_requests.review.remove_pending"), () => PrDraftEdit(key, "remove_comment",
-                            new() { ["id"] = comment["id"]!.DeepClone() }))).Gap(4)));
+                            new() { ["id"] = id?.DeepClone() }))).Gap(4)));
             }
-            if (body.Length > 0) panel.Add(Text(body).Wrap().Selectable());
-            var row = Wrap(Button(L("pull_requests.review.summary_label"), () =>
-                PrEditText(key, "pull_requests.review.summary_placeholder", body,
-                    v => PrDraftEdit(key, "set_body", new() { ["body"] = v }), true))).Gap(4);
-            if (draft != null)
-                row.Add(Button(L("pull_requests.review.discard"), async () =>
-                {
-                    var generation = prGeneration;
-                    if (await Form(L("pull_requests.review.discard_title"), Text(body).Wrap(), "pull_requests.review.discard_confirm")
-                        && PrIsCurrent(key, generation)) await PrDraftEdit(key, "discard");
-                }));
-            if (ToolString(draft, "head") is { Length: > 0 } previous && previous != head)
-                row.Add(Button(L("pull_requests.review.move_to_head"), () => PrDraftEdit(key, "move_to_head")));
-            else foreach (var verdict in ToolItems(permissions?["verdicts"]))
-            {
-                string value = verdict.ToString();
-                row.Add(Button(L("pull_requests.review.verdict_" + value), async () =>
-                {
-                    var generation = prGeneration;
-                    if (await Form(L("pull_requests.review.verdict_" + value), Text(body).Wrap(), "pull_requests.review.submit")
-                        && PrIsCurrent(key, generation))
-                        await ApplyPrAction(key, "submit_review", new() { ["head"] = head, ["verdict"] = value });
-                }));
-            }
-            panel.Add(row);
             return panel;
-        });
+        }, compactSheet: true);
     }
 }

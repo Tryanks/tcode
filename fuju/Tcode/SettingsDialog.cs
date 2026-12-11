@@ -14,12 +14,12 @@ public sealed partial class Workspace
 {
     // Fuju's modal layer owns focus containment, input blocking and restoration when dismissed.
     private Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
-        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false) =>
-        ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked, compactSheet);
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null) =>
+        ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked, compactSheet, anchor);
 
     private static async Task<bool> ShowDialog(Component owner, Fuju.Scope? workspaceScope, CancellationToken lifetime,
         string cancelText, string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
-        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false)
+        Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null)
     {
         var host = owner.WindowHost;
         if (host == null || workspaceScope is not { IsDisposed: false }) return false;
@@ -46,11 +46,11 @@ public sealed partial class Workspace
             if (closeButton) heading.Padding(0, 0, 32, 0);
             const float inset = 16;
             bool bottom = compactSheet && Design.Compact;
-            var contents = Column().AlignItems(Align.Stretch).Gap(alert ? 8 : 16);
+            var contents = Column().AlignItems(Align.Stretch).Gap(alert ? 8 : anchor.HasValue ? 12 : 16);
             if (bottom) contents.Add(ContextSheetHandle(window, Dismiss));
             contents.Add(heading);
             contents.Add(body(Close));
-            var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(17)))
+            var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(anchor.HasValue ? 12 : 17)))
                 .AlignItems(Align.Stretch);
             if (closeButton)
                 surface.Add(Column(Design.IconButton("close", cancelText, Dismiss, 14, 26)
@@ -60,13 +60,19 @@ public sealed partial class Workspace
                 .Width(bottom ? window.Size.Width : Math.Min(wide ? 640 : 448, Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)
                 .CornerRadius(14).Elevation(Design.OverlayShadow).Clip().Role(SemanticRole.Dialog).AccessibleName(title);
             var scrim = Spacer().AlignSelf(Align.Stretch, Align.Stretch)
-                .Background(Design.Scrim)
+                .Background(() => anchor.HasValue && !bottom ? Color.Transparent : window.Theme.Get(Design.Scrim))
                 .OnPointerPressed(e => { e.Handled = true; if (!alert) Dismiss(); });
             float top = window.Size.Height / 10 + 16 * host.OverlayRoots.Length;
-            var placement = bottom ? Column(Spacer().Grow(), card).AlignItems(Align.Stretch)
-                : Column(card).AlignItems(Align.Center).Padding(inset, top, inset, inset);
             if (bottom) card.CornerRadius(new CornerRadii(14, 14, 0, 0));
-            layer = Stack(scrim, placement).AlignItems(Align.Stretch).Focusable().FocusScope(contain: true)
+            if (anchor is { } bounds && !bottom)
+                layer = new ComposerPopoverPlacement(scrim, card, bounds, 440, below: true);
+            else
+            {
+                var placement = bottom ? Column(Spacer().Grow(), card).AlignItems(Align.Stretch)
+                    : Column(card).AlignItems(Align.Center).Padding(inset, top, inset, inset);
+                layer = Stack(scrim, placement).AlignItems(Align.Stretch);
+            }
+            layer.Focusable().FocusScope(contain: true)
                 .Font(Design.Sans)
                 .OnKeyDown(e => { if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); } });
             host.ShowOverlay(layer, modal: true);
