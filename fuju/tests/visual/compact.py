@@ -64,6 +64,20 @@ def capture_group(driver, group):
         driver.find_text('Search notebook titles', y_max=60, timeout=25)
         capture_activity(driver)
         return
+    if group == 'checkout':
+        conversation(driver)
+        driver.find_text('Search notebook titles', y_max=60, timeout=25)
+        open_panels(driver)
+        def open_branches():
+            x, y = driver.find_text('main', x_min=180, y_min=85, y_max=235, timeout=15)
+            driver.click(x, y)
+            driver.input('mousemove', driver.width + 15, driver.height + 15)
+            try:
+                driver.capture('composer-branches', 'main', region=(max(0, x-220), y+18, driver.width, y+120))
+            finally:
+                driver.key('Escape')
+        driver.attempt('composer-branches', open_branches)
+        return
     if group in ('context', 'context-edit'):
         conversation(driver)
         driver.find_text('Search notebook titles', y_max=60, timeout=12)
