@@ -159,6 +159,7 @@ impl ScriptedSpace {
                                     scope: scope.clone(),
                                     host_unix_ms: 0,
                                     view_only: false,
+                                    home: None,
                                 },
                                 (
                                     Topic::SpaceIndex { space_id },
@@ -636,6 +637,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
                     scope: Scope::Full,
                     host_unix_ms: crate::time::now_millis(cx),
                     view_only: false,
+                    home: None,
                 },
             ),
             cx,
@@ -2095,6 +2097,7 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
                     scope: tcode_protocol::Scope::Full,
                     host_unix_ms: crate::time::now_millis(cx),
                     view_only: false,
+                    home: None,
                 },
             ),
             cx,

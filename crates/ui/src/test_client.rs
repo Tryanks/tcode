@@ -701,6 +701,7 @@ pub(crate) fn seed_scope_reply(
             scope: tcode_protocol::Scope::Full,
             host_unix_ms: 0,
             view_only,
+            home: None,
         },
     );
     let link = store.read_with(cx, |store, _| store.host_link());

@@ -1462,6 +1462,7 @@ pub(crate) mod tests {
                     scope: tcode_protocol::Scope::Full,
                     host_unix_ms: 0,
                     view_only: false,
+                    home: None,
                 },
             ),
             (
@@ -1473,8 +1474,12 @@ pub(crate) mod tests {
         ] {
             pipe.sub(topic.clone());
             let mut snapshot = next_event(&pipe.events, |e| e.topic == topic);
-            if let ServerEvent::ScopeSnapshot { host_unix_ms, .. } = &mut snapshot.event {
+            if let ServerEvent::ScopeSnapshot {
+                host_unix_ms, home, ..
+            } = &mut snapshot.event
+            {
                 *host_unix_ms = 0;
+                *home = None;
             }
             assert_eq!(snapshot.event, expected);
             assert!(snapshot.request_id.is_some());

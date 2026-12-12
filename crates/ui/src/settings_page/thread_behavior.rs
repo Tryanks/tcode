@@ -134,9 +134,6 @@ impl SettingsPage {
         let settling = self.settling_rows(&settings, window, cx);
         let panels = self.panel_rows(&settings, cx);
         let can_manage_host = self.store.read(cx).can_manage_host();
-        if can_manage_host {
-            self.fetch_host_home(cx);
-        }
         let projects = self.project_rows(&settings, cx);
         let compact = self.window_state.read(cx).compact;
         kids!(v_flex()
@@ -158,7 +155,11 @@ impl SettingsPage {
     }
 
     fn project_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let home = self.host_home.clone();
+        let home = self
+            .store
+            .read(cx)
+            .host_home()
+            .map(|home| home.to_string_lossy().into_owned());
         let on_host = move |path: &str| -> SharedString {
             crate::add_project_dialog::under_host_home(path, home.as_deref()).into()
         };

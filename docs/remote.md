@@ -1228,7 +1228,8 @@ user's SID, and the proxy refuses a pipe served by another user.
 Zed's `ssh://` links name the folder by the link's path, which a Windows
 machine's Zed server cannot resolve as a drive path, so on a Windows machine
 Tcode opens only folders inside the home of the account Tcode runs as there,
-as `~/...`. Zed from Flatpak cannot use this: its ssh runs inside the sandbox,
+as `~/...`. The machine tells every device and space member attached to it
+where that home is. Zed from Flatpak cannot use this: its ssh runs inside the sandbox,
 where Tcode's executable cannot run.
 
 ## Security

@@ -92,7 +92,7 @@ crate::wire::wire_types! {
     pub enum GitDiffScope @copy @hash @snake { WorkingTree, Branch }
     pub struct GitFileText @default { pub old: Option<String>, pub new: Option<String> }
     pub struct GitDiffResult @default { pub changes: Vec<FileChange>, pub texts: Vec<GitFileText>, pub truncated: bool, pub error: Option<String>, pub branches: Vec<String>, pub base: Option<String> }
-    pub struct DirectoryListing { pub directory: PathBuf, pub parent: Option<PathBuf>, pub home: Option<PathBuf>, pub entries: Vec<String> }
+    pub struct DirectoryListing { pub directory: PathBuf, pub parent: Option<PathBuf>, pub entries: Vec<String> }
     pub struct IconImageEntry { pub path: PathBuf, pub name: String, pub is_dir: bool }
     pub struct WorkspaceListing { pub entries: Vec<PathEntry>, pub truncated: bool, pub unreadable: Vec<String> }
     pub struct PathEntry { pub rel_path: String, pub basename: String, pub parent: String, pub is_dir: bool }

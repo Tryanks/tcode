@@ -1222,6 +1222,7 @@ impl AppState {
                 scope: self.scope_snapshot(principal),
                 host_unix_ms: now_ms,
                 view_only: matches!(principal, tcode_protocol::Principal::Viewer { .. }),
+                home: self.user_directories().home.clone(),
             },
             Topic::SpaceIndex { space_id } => {
                 let ids = self.space_scopes.get(space_id);

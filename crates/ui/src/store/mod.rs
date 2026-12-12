@@ -2,7 +2,7 @@ use crate::motion::Instant;
 use crate::ui_prelude::*;
 use gpui::{EventEmitter, Subscription as GpuiSubscription, Task};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tcode_client::{
     ConnectionState, HostLink,
@@ -302,6 +302,7 @@ pub struct WorkspaceStore {
     group_label: Option<String>,
     connection_state: ConnectionState,
     host_clock_offset_ms: i64,
+    host_home: Option<PathBuf>,
     index_replica: (Vec<SessionMeta>, Vec<Project>),
     index_positions: HashMap<String, usize>,
     index_summary: IndexSummary,
@@ -466,6 +467,7 @@ impl WorkspaceStore {
                 ConnectionState::Connected { path: None }
             },
             host_clock_offset_ms: 0,
+            host_home: None,
             index_replica: (Vec::new(), Vec::new()),
             index_positions: HashMap::new(),
             index_summary: IndexSummary::default(),
@@ -594,6 +596,10 @@ impl WorkspaceStore {
             .as_ref()
             .filter(|live| Some(live.snapshot().host_id.as_str()) == self.remote_host_id())
             .and_then(|live| Some((live.snapshot(), live.tunnels()?)))
+    }
+
+    pub(crate) fn host_home(&self) -> Option<&Path> {
+        self.host_home.as_deref()
     }
 
     pub(crate) fn host_now_millis(&self, cx: &App) -> u64 {

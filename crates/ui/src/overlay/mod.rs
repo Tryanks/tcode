@@ -647,7 +647,6 @@ mod tests {
                         tcode_protocol::DirectoryListing {
                             parent: directory.parent().map(std::path::Path::to_path_buf),
                             directory,
-                            home: Some("/host/home".into()),
                             entries: vec![],
                         },
                     )),

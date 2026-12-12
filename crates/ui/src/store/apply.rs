@@ -43,9 +43,13 @@ impl WorkspaceStore {
             self.thread_list_revision += 1;
         }
         if envelope.topic == Topic::Scope {
-            if let ServerEvent::ScopeSnapshot { host_unix_ms, .. } = &envelope.event {
+            if let ServerEvent::ScopeSnapshot {
+                host_unix_ms, home, ..
+            } = &envelope.event
+            {
                 self.host_clock_offset_ms =
                     *host_unix_ms as i64 - crate::time::now_millis(cx) as i64;
+                self.host_home = home.clone();
             }
             if let ServerEvent::ScopeSnapshot {
                 scope, view_only, ..

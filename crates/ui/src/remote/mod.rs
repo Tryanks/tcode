@@ -170,42 +170,33 @@ pub(crate) fn open_host_path_in_zed(
         return;
     };
     let path = path.to_string_lossy().into_owned();
-    if !windows_drive_path(&path) {
-        let target = tcode_client::host::MachinePath {
-            host_id: machine.host_id.clone(),
-            path,
-            tunnels,
-        };
-        confirm_and_open(editor, target, machine.title().to_owned(), window, cx);
-        return;
-    }
-    use crate::WindowSpawnExt as _;
-    let home = store.update(cx, |store, cx| store.browse_directories(String::new(), cx));
-    window.spawn_then(cx, home, move |home, window, cx| {
-        let relative = home.map(|listing| {
-            listing
-                .home
-                .and_then(|home| home_relative(&path, &home.to_string_lossy()))
-        });
-        match relative {
-            Ok(Some(path)) => {
-                let target = tcode_client::host::MachinePath {
-                    host_id: machine.host_id.clone(),
-                    path,
-                    tunnels,
-                };
-                confirm_and_open(editor, target, machine.title().to_owned(), window, cx);
+    let path = if windows_drive_path(&path) {
+        let home = store
+            .read(cx)
+            .host_home()
+            .map(|home| home.to_string_lossy());
+        match home.and_then(|home| home_relative(&path, &home)) {
+            Some(path) => path,
+            None => {
+                window.notify_error(
+                    tr!(
+                        "editor.zed.open_failed",
+                        error = tr!("editor.zed.windows_outside_home")
+                    ),
+                    cx,
+                );
+                return;
             }
-            Ok(None) => window.notify_error(
-                tr!(
-                    "editor.zed.open_failed",
-                    error = tr!("editor.zed.windows_outside_home")
-                ),
-                cx,
-            ),
-            Err(error) => window.notify_error(tr!("editor.zed.open_failed", error = error), cx),
         }
-    });
+    } else {
+        path
+    };
+    let target = tcode_client::host::MachinePath {
+        host_id: machine.host_id.clone(),
+        path,
+        tunnels,
+    };
+    confirm_and_open(editor, target, machine.title().to_owned(), window, cx);
 }
 
 pub(crate) fn windows_drive_path(path: &str) -> bool {
