@@ -226,44 +226,50 @@
   },
   "desktop-web/web-review-approve": {
     "path": "pr-images/desktop-web/web-review-approve.webp",
-    "sha256": "2d4326c446a904e44d38a0c25d2033829fcba179580ae89614f1980dd3083ee9",
+    "sha256": "37ecc4b1c80669cf4f174d66610dbaa95ef89a54234d574e97d54d2baa4884a2",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "desktop-web/web-review-conversation": {
     "path": "pr-images/desktop-web/web-review-conversation.webp",
-    "sha256": "c16ae5f722d559fb2a022373ccd7851759137a8a50bccede7f1e921f7bb220a0",
+    "sha256": "95028fabdbae071e4f3e1c1cd2049f8bbaacb4a8bc8e63f19ad902fa94619d85",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "desktop-web/web-review-files": {
     "path": "pr-images/desktop-web/web-review-files.webp",
-    "sha256": "1eba5fcd6bf16c6beba9e8df4625202b985d1708754a2ec94d9cde7ec8cae91a",
+    "sha256": "f6b82b944178ba73bfbd0cf260a6394046775c67ac400590b58f350e49ce4cd4",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "desktop-web/web-review-labels": {
     "path": "pr-images/desktop-web/web-review-labels.webp",
-    "sha256": "a969b1c21f161999a3b523e9149f2a7348887fe95e4b64674d4d848df478bdc5",
+    "sha256": "6dc854ade1422617fceec6850f11773c6e5c2ac693cf921ec65e4d21e0168267",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "desktop-web/web-review-reviewers": {
     "path": "pr-images/desktop-web/web-review-reviewers.webp",
-    "sha256": "37d224d7b372b77107b88da89c77af02cf746e19aa8e0acd45dc0da1e27472fb",
+    "sha256": "21498aca0994968bffd130e7338983ed0acd007969f366230136401c370dc7a1",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "desktop-web/web-review-summary": {
     "path": "pr-images/desktop-web/web-review-summary.webp",
-    "sha256": "724354438c1e6442ec5d003c27d1f0d40943a96b0b4550074a2d551be5dfc0dd",
+    "sha256": "0c221b1284650802e46f35202e0d8cacc5db6a176036e6972f682d7797366141",
     "themes": [
-      "light"
+      "light",
+      "dark"
     ]
   },
   "linux-compact/arrange": {
@@ -488,6 +494,20 @@
       "dark"
     ]
   },
+  "linux-compact/settings-harness-acp-installed": {
+    "path": "pr-images/linux-compact/settings-harness-acp-installed.webp",
+    "sha256": "781bd383bfa04d17d32b7721576308f1703c8dd35583dc79e4cb0411db14ed65",
+    "themes": [
+      "light"
+    ]
+  },
+  "linux-compact/settings-harness-acp-remove": {
+    "path": "pr-images/linux-compact/settings-harness-acp-remove.webp",
+    "sha256": "6f5c7099d3d0e3e3e45aecf547017856308903a97091f0406341864bd69f860d",
+    "themes": [
+      "light"
+    ]
+  },
   "linux-compact/settings-harness-add-account": {
     "path": "pr-images/linux-compact/settings-harness-add-account.webp",
     "sha256": "d09dfad3278ac3d110468ccc83fd372d3a37f0494fd71b7a8fba47e792ff366a",
@@ -498,7 +518,7 @@
   },
   "linux-compact/settings-harness-detail": {
     "path": "pr-images/linux-compact/settings-harness-detail.webp",
-    "sha256": "86a40008de3169ee1ed8f13ba168fd103c6cde3617e247f007a4eef039814ff1",
+    "sha256": "72b08d268dd2626fe8be08ccc7daa661497c3974828f246c2564d2b9305f461f",
     "themes": [
       "light",
       "dark"
@@ -578,7 +598,7 @@
   },
   "linux-compact/settings-usage": {
     "path": "pr-images/linux-compact/settings-usage.webp",
-    "sha256": "184c3154496f56fc377d708e6c8bc57155c54d0c9c3c1864bd8123437c320d16",
+    "sha256": "25d70860e0336c3fd9dca7622b54bdae5a85efbfe11a5b7953eebf4f5e5966a1",
     "themes": [
       "light",
       "dark"
@@ -864,7 +884,7 @@
   },
   "linux-x11/markdown": {
     "path": "pr-images/linux-x11/markdown.webp",
-    "sha256": "c403f2ad257b343ffc918751acf1fab15d61b65a91ff4516b0451262ccd7beeb",
+    "sha256": "2939065d80161712b3a1e50811475af89aee488ce63282f76845a901f5884f89",
     "themes": [
       "light",
       "dark"
@@ -1223,7 +1243,14 @@
   },
   "linux-x11/settings-harness-acp-installed": {
     "path": "pr-images/linux-x11/settings-harness-acp-installed.webp",
-    "sha256": "1519602cb7f3f359ee9c3d748b65c526c050c615bed58403fb98de56b8673d74",
+    "sha256": "3e825f55fe41e20c2b4ba9f1e2fa9cd10ae297c49c35b192d40fe95f3a5fdd29",
+    "themes": [
+      "light"
+    ]
+  },
+  "linux-x11/settings-harness-acp-remove": {
+    "path": "pr-images/linux-x11/settings-harness-acp-remove.webp",
+    "sha256": "f1c2c60657007ab726cb96189c04ce41f378a2460d2da738a0cc0feaa942fad6",
     "themes": [
       "light"
     ]
@@ -1326,7 +1353,7 @@
   },
   "linux-x11/settings-project-thread-rules": {
     "path": "pr-images/linux-x11/settings-project-thread-rules.webp",
-    "sha256": "83de86fb51b6cca89a7bf35d138752a204721d926b89943355ea44fae3a71b23",
+    "sha256": "9a3d65d81b0fed308fc67027e821815bf9f6e9112f2e3c1598813a34ee6a49e3",
     "themes": [
       "light",
       "dark"
@@ -1454,7 +1481,7 @@
   },
   "linux-x11/thread-menu": {
     "path": "pr-images/linux-x11/thread-menu.webp",
-    "sha256": "07e0d1c071e0bbb4b886bb3da4e7f617ed91d0d392fde7f3759bc2f13c6a62cc",
+    "sha256": "005316e7e18c6e95fc5e08de64055268f92ddcdeb3460a00e0624333f05ab907",
     "themes": [
       "light",
       "dark"
@@ -1638,7 +1665,7 @@
   },
   "mobile-web/web-narrow-palette": {
     "path": "pr-images/mobile-web/web-narrow-palette.webp",
-    "sha256": "1312ff1507a677e62a4a8cb0617ae81c3fbb1a5a721ee99d47f8b3dbc9045b50",
+    "sha256": "f5b0b12b14f217ff17ecd903271fed38f34e5e1fba6bc4aa6439874b14c64797",
     "themes": [
       "light",
       "dark"
@@ -1662,7 +1689,7 @@
   },
   "mobile-web/web-narrow-settings": {
     "path": "pr-images/mobile-web/web-narrow-settings.webp",
-    "sha256": "9257336b5ef4810e09a4ad12b06fb6e3e62ec7d1986cb80a7aa4352b3b8fa68d",
+    "sha256": "208d2d89320eca99e1ac5b596911dae565ea56a72d777fe7daac9a0a3fc0707d",
     "themes": [
       "light",
       "dark"
@@ -1678,7 +1705,7 @@
   },
   "mobile-web/web-narrow-thread": {
     "path": "pr-images/mobile-web/web-narrow-thread.webp",
-    "sha256": "5115dd5e5d7cbd82206cdcc8e2f0064376cc22d75b1a126f1a3cd5cc231f83c4",
+    "sha256": "efa305882fd61e6d40ed1d1e09c20844a22bcea6677d3c883ef80bb86ed8acd0",
     "themes": [
       "light",
       "dark"
@@ -1686,10 +1713,17 @@
   },
   "mobile-web/web-narrow-workspace": {
     "path": "pr-images/mobile-web/web-narrow-workspace.webp",
-    "sha256": "e77b1a010c002d9e6a47df185742f4fbebc390b80e9b5af800ea01b03337da96",
+    "sha256": "4c34baeb7e9f8d66d3345fb2c060eab8990d909a40d3359891829aa562fd2115",
     "themes": [
       "light",
       "dark"
+    ]
+  },
+  "mobile-web/web-review-files": {
+    "path": "pr-images/mobile-web/web-review-files.webp",
+    "sha256": "3e2675c42641ffd07e2f5639a3692a594ed2bb3576b8bb8a8be0eeccdf088475",
+    "themes": [
+      "light"
     ]
   }
 }
