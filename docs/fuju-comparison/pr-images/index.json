@@ -1195,7 +1195,7 @@
   },
   "linux-x11/settings-decision-models": {
     "path": "pr-images/linux-x11/settings-decision-models.webp",
-    "sha256": "e1f25ea9742814e3778bbf17f92bb8e426d0c2a82ceda23759f432ec335760a0",
+    "sha256": "d878a11a7cb5ddd1cc0496dd95565cd009b478676ba5d1026402f3511da5260d",
     "themes": [
       "light",
       "dark"

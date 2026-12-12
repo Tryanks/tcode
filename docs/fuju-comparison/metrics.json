@@ -1216,12 +1216,12 @@
       1200,
       800
     ],
-    "different_pixels": 264467,
+    "different_pixels": 261650,
     "total_pixels": 960000,
-    "different_percent": 27.5486,
-    "mean_absolute_channel_error": 4.7872,
+    "different_percent": 27.2552,
+    "mean_absolute_channel_error": 4.5091,
     "reference_sha256": "8c3e671381dbce47e4cb4dd4d330c7212173404cd1bfd4b02cdc01e0d8d1632e",
-    "actual_sha256": "7594f4dc947eb06772fe1a2e39f85f73e748b16a025429b62ea14b63c67ab301"
+    "actual_sha256": "741a71dd740bd262151a3ace7ec6de6f6bdc88291442f507f257834d4bb908f0"
   },
   "linux-x11/light/settings-harness-acp-installed": {
     "size": [
@@ -2584,12 +2584,12 @@
       1200,
       800
     ],
-    "different_pixels": 170144,
+    "different_pixels": 167554,
     "total_pixels": 960000,
-    "different_percent": 17.7233,
-    "mean_absolute_channel_error": 4.0166,
+    "different_percent": 17.4535,
+    "mean_absolute_channel_error": 3.6846,
     "reference_sha256": "68bc46b2d0e08c00cf14b76436899a128bb1f21fa64f49687cfcda44de747e92",
-    "actual_sha256": "7492ee8667589b4f66a4773cbe03511b768db0212936128b500a7ba206560d87"
+    "actual_sha256": "6cc12657dd8baf924342869b54beff1ccf28c9bed1fad077713509fdbde30184"
   },
   "linux-x11/dark/settings-harness-add-account": {
     "size": [
