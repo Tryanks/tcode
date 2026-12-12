@@ -16,7 +16,7 @@ jobs:
             rid: osx-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@v5
@@ -24,8 +24,8 @@ jobs:
           dotnet-version: 11.0.x
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
-      - run: dotnet build -c Release -warnaserror
-      - run: dotnet test -c Release --no-build
+      - run: dotnet build tests/Tcode.Tests.csproj -c Release -warnaserror
+      - run: dotnet test --project tests/Tcode.Tests.csproj -c Release --no-build
       - run: dotnet publish src -c Release -r ${{ matrix.rid }} -o artifacts/Tcode
       - uses: actions/upload-artifact@v4
         with:
