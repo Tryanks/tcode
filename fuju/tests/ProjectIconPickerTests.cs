@@ -34,8 +34,10 @@ public sealed class ProjectIconPickerTests
             void WaitFor(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));
             try
             {
-                WaitFor(() => Shows("Field Notes"));
+                WaitFor(() => workspace.Online && app.FindAllContainingText("Field Notes").Any(n =>
+                    n.Content == "Field Notes" && n.BoundsInWindow.X < 250 && n.BoundsInWindow.Width > 0));
                 app.RightClick(app.FindAllContainingText("Field Notes").First(n => n.Content == "Field Notes" && n.BoundsInWindow.X < 250));
+                WaitFor(() => Shows("Change project icon"));
                 app.Click(app.FindByText("Change project icon"));
                 WaitFor(() => Shows("images"));
                 var filter = app.FindByLabel("Filter folders and images…");

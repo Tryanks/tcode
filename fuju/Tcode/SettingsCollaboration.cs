@@ -51,14 +51,6 @@ public sealed partial class Workspace
     private Node CollaborationEditor(JsonNode? existing, JsonObject templates, Action<bool> close)
     {
         IEnumerable<SettingsModel> Models() => AvailableModels().Where(m => m.Acp == null);
-        MenuEntry[] ModelChoices(Action<SettingsModel> choose, Func<SettingsModel, bool>? enabled = null) =>
-            Models().GroupBy(model => model.Profile).Select(group =>
-            {
-                var provider = group.First().Provider;
-                string title = (string?)Settings?["profiles"]?[group.Key]?["display_name"] ?? ProviderTitle(provider);
-                return MenuFlyoutSubItem(title, group.Select(model => MenuFlyoutItem(model.Name,
-                    () => choose(model), isEnabled: () => enabled?.Invoke(model) ?? true)).ToArray());
-            }).ToArray();
         string ModelName(JsonNode? model) => Models().FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), model))?.Name
             ?? (string?)model?["model"] ?? L("collaborations.lead.pick");
         JsonNode? EffortOption(JsonNode member)
@@ -77,7 +69,7 @@ public sealed partial class Workspace
             .AccessibleName(L("collaborations.lead.title")).Placeholder(L("collaborations.lead.mandate_placeholder")), 3, 8);
         var members = Entries(existing?["members"]).Select(m => m.DeepClone()).ToList();
         var memberRevision = new Signal<int>(0);
-        MenuEntry[] MemberMenu() => ModelChoices(model =>
+        void AddMember(SettingsModel model)
         {
             var member = model.ModelRef();
             if (members.Any(old => SameCollaborationModel(old, member))) return;
@@ -86,7 +78,12 @@ public sealed partial class Workspace
                 member["efforts"] = ToStringArray([option.ToString()]);
             members.Add(member);
             memberRevision.Value++;
-        }, model => !members.Any(old => SameCollaborationModel(old, model.ModelRef())));
+        }
+        bool Taken(SettingsModel model)
+        {
+            _ = memberRevision.Value;
+            return members.Any(old => SameCollaborationModel(old, model.ModelRef()));
+        }
 
         Node Caption(string label, string hint) => Column(Text(L(label)).FontSize(14).LineHeight(20).FontWeight(500),
             Design.WrappedLabel(L(hint)).FontSize(12).LineHeight(16).Color(Design.Muted)).AlignItems(Align.Stretch).Gap(2);
@@ -148,15 +145,14 @@ public sealed partial class Workspace
         var body = Column(
             Column(Text(L("collaborations.dialog.name")).FontSize(14).LineHeight(20).FontWeight(500), name).AlignItems(Align.Stretch).Gap(4),
             Column(Caption("collaborations.lead.title", "collaborations.lead.description"),
-                CollaborationMenu(() => ModelName(lead.Value), () => ModelChoices(model => lead.Value = model.ModelRef())).Width(252), mandate,
+                SettingsModelPicker(L("collaborations.lead.pick"), () => lead.Value, model => lead.Value = model.ModelRef()), mandate,
                 Row(Design.WrappedLabel(L("collaborations.lead.template_hint")).FontSize(12).LineHeight(16).Color(Design.Muted).Grow(),
                     Row(Text(L("collaborations.lead.template_restore")).FontSize(16)).Height(20).Padding(6, 0)
                         .AlignItems(Align.Center).Focusable().Clickable(() => mandate.Text = template)
                         .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(L("collaborations.lead.template_restore"))).AlignItems(Align.Center))
                 .AlignItems(Align.Stretch).Gap(8),
             Column(Row(Caption("collaborations.members.title", "collaborations.members.description").Grow(),
-                    Design.IconButton("plus", L("collaborations.members.add"), () => {}, 12, 20)
-                        .Border(1, Design.Border).CornerRadius(10).MenuFlyout(MemberMenu))
+                    SettingsModelPicker(L("collaborations.members.add"), () => null, AddMember, Taken))
                 .AlignItems(Align.End).Gap(8), memberList).AlignItems(Align.Stretch).Gap(8)).AlignItems(Align.Stretch).Gap(16);
 
         var footer = Row().Gap(8).AlignItems(Align.Center);

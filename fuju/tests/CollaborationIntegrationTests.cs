@@ -40,7 +40,7 @@ public sealed class CollaborationIntegrationTests
                 app.Fill(app.FindByLabel("Name"), "Release review");
                 app.Click(app.FindByText("Choose the decision model"));
                 app.Click(app.FindByText("Codex"));
-                app.Click(app.FindByText("fixture-review-model"));
+                app.Click(app.FindByLabel("fixture-review-model"));
                 app.Click(app.FindByText("Create"));
                 app.RunUntil(() => app.FindAllContainingText("Release review").Any(n => n.Content == "Release review"),
                     TimeSpan.FromSeconds(12));

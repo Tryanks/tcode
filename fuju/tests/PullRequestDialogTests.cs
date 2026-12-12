@@ -53,7 +53,7 @@ public sealed class PullRequestDialogTests
                 WaitFor(() => Shows("That isn't a pull request URL or number."));
                 Assert.IsEmpty(workspace.Error);
                 app.Press(Key.Escape);
-                WaitFor(() => !Shows("Paste a pull request URL."));
+                WaitFor(() => !field.IsMounted);
                 app.RightClick(app.FindByTestId("header-thread-title"));
                 WaitFor(() => Shows("Copy title"));
                 app.Click(app.FindByText("Copy title"));

@@ -113,6 +113,19 @@ def capture_settings(driver):
     ):
         driver.attempt(slug, lambda section=section, choices=choices, slug=slug, witness=witness:
                        detail(section, choices, slug, witness))
+    def decision_models():
+        navigate("Collaboration")
+        driver.click_text("New", x_min=255, y_max=160, timeout=8)
+        driver.click_text("Choose the decision model", timeout=8)
+        try:
+            driver.capture("settings-decision-models", "claude-opus-5-5", region=(264, 40, 1000, 760))
+        finally:
+            driver.key("Escape")
+            driver.key("Escape")
+
+    if driver.targets and "settings-decision-models" in driver.targets:
+        driver.attempt("settings-decision-models", decision_models)
+
     def browse_plugins():
         navigate("Plugins")
         try:

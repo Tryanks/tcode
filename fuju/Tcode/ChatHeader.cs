@@ -25,9 +25,14 @@ public sealed partial class Workspace
             return extent;
         }
 
+        private Node titleAnchor = null!;
+        private MenuEntry[] titleActions = [];
+
         protected override Node Build()
         {
-            return Dynamic(() =>
+            // Host refreshes rebuild the responsive header while its context menu is open.
+            titleAnchor = Spacer().MenuFlyout(() => titleActions).Width(0).Height(0);
+            var header = Dynamic(() =>
             {
                 _ = owner.IndexRevision;
                 _ = chat.Revision;
@@ -39,6 +44,7 @@ public sealed partial class Workspace
                 var project = projectId != null ? chat.Common.Projects.GetValueOrDefault(projectId) : null;
                 return Design.Compact ? Compact(title, project) : Desktop(title, draft, project);
             }).Height(52).AlignSelf(Align.Stretch);
+            return Column(header, titleAnchor).Height(52).AlignSelf(Align.Stretch);
         }
 
         private Node Compact(string title, JsonNode? project)
@@ -140,7 +146,13 @@ public sealed partial class Workspace
             var label = Text(title).TestId("header-thread-title").MaxLines(1).FontSize(16).FontWeight(500)
                 .Foreground(draft || !session ? Design.Muted : Design.Ink).MinWidth(0);
             if (session)
-                label.ContextMenu(TitleMenu(title, draft));
+                label.OnContextRequested(e =>
+                {
+                    titleActions = TitleMenu(title, draft);
+                    var bounds = label.BoundsInWindow;
+                    MenuBehaviour.Of(titleAnchor)!.OpenAt(e.Position ?? new Point(bounds.X, bounds.Bottom));
+                    e.Handled = true;
+                });
             path.Add(label);
             bar.Add(path);
 
