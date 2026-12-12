@@ -43,7 +43,7 @@ public sealed partial class Workspace
             foreach (var profile in profiles)
             {
                 var tab = Row(Glyph(profile.Kind, profile.Id), Text(profile.Title).MaxLines(1).FontSize(14).MinWidth(0))
-                    .Gap(4).Padding(8, 0).Height(28).AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(6)
+                    .Gap(6).Padding(12, 0).Height(28).AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(6)
                     .AccessibleName(profile.Title).Focusable().Clickable(() => current.Value = profile.Id);
                 if (profile == active) tab.Background(Design.Popover);
                 tabs.Add(tab);
@@ -63,7 +63,7 @@ public sealed partial class Workspace
                 if (!Allowed(active.Id, item.Id) || taken?.Invoke(model) == true) continue;
                 var row = Row(Glyph(active.Kind, active.Id), Column(Text(item.Label).FontSize(14).MaxLines(1),
                     Text(item.Id).Font(Design.Mono).FontSize(12).Color(Design.Muted).MaxLines(1)).Grow().MinWidth(0))
-                    .AlignItems(Align.Center).Padding(8, 4).Gap(8).CornerRadius(8).Hover(s => s.Background(Design.Hover))
+                    .AlignItems(Align.Center).Padding(8, 2).Gap(8).CornerRadius(8).Hover(s => s.Background(Design.Hover))
                     .Role(SemanticRole.MenuItem).AccessibleName(item.Label).Focusable().Clickable(() =>
                     {
                         if (taken?.Invoke(model) == true || !Allowed(model.Profile, model.Id)) return;
@@ -97,13 +97,14 @@ public sealed partial class Workspace
             {
                 var value = selected();
                 var model = AvailableModels().FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), value));
-                var row = Row().Gap(8).AlignItems(Align.Center);
+                var row = Row().Gap(8).AlignItems(Align.Center).Width(230);
                 if (model != null) row.Add(Glyph(model.Provider, model.Profile));
                 row.Add(Text(model?.Name ?? (string?)value?["model"] ?? placeholder).FontSize(14).Grow().MaxLines(1));
                 row.Add(Design.Icon("chevron-down", 14).Foreground(Design.Muted));
                 return row;
             }).Grow()).Width(252).Height(32).Padding(10, 0).AlignItems(Align.Center).AlignSelf(Align.Start)
                 .Border(1, Design.Border).CornerRadius(8).Hover(s => s.Background(Design.Hover))
+                .Focused(s => s.Border(1, Design.Blue).Background(Design.Hover))
                 .Role(SemanticRole.Button).AccessibleName(placeholder).Focusable().Clickable(Open);
         return trigger;
     }
