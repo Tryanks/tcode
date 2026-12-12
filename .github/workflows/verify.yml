@@ -1,0 +1,36 @@
+name: Verify Tcode
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: windows-latest
+            rid: win-x64
+          - os: macos-latest
+            rid: osx-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - run: dotnet build -c Release -warnaserror
+      - run: dotnet test -c Release --no-build
+      - run: dotnet publish src -c Release -r ${{ matrix.rid }} -o artifacts/Tcode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tcode-${{ matrix.rid }}
+          path: |
+            artifacts/Tcode/
+            !artifacts/Tcode/*.dbg
+            !artifacts/Tcode/*.pdb
