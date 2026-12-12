@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Tcode.csproj" />
+  <Project Path="tests/Tcode.Tests.csproj" />
+</Solution>
