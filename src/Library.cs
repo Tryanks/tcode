@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -28,6 +29,24 @@ internal sealed record Conversation(Guid Id, string Directory, string Title, Pro
         Messages = [.. Messages, new Message(Guid.NewGuid(), role, text)]
     };
 
+    public string Markdown()
+    {
+        var text = new StringBuilder().Append("# ").AppendLine(Title);
+        foreach (var message in Messages)
+        {
+            text.AppendLine().Append("## ").AppendLine(message.Role switch
+            {
+                "assistant" => Profile.Name(Agent.Provider),
+                "user" => "You",
+                _ => message.Role
+            }).AppendLine().AppendLine(message.Text);
+            foreach (var image in message.Images ?? [])
+                text.AppendLine().Append("![").Append(image.Name.Replace("]", "\\]")).Append("](data:")
+                    .Append(image.MediaType).Append(";base64,").Append(Convert.ToBase64String(image.Data)).AppendLine(")");
+        }
+        return text.ToString();
+    }
+
     public Conversation Append(AgentEvent item)
     {
         if (item.Kind == EventKind.Session) return this with { Session = item.Content };
@@ -55,13 +74,18 @@ internal sealed record Library
         this with { Threads = Threads.Select(t => t.Id == thread.Id ? thread : t).ToArray() };
 }
 
-[JsonSourceGenerationOptions(UseStringEnumConverter = true)]
+[JsonSourceGenerationOptions(UseStringEnumConverter = true, GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(Library))]
 [JsonSerializable(typeof(string[]))]
 internal sealed partial class WorkspaceJson : JsonSerializerContext;
 
 internal sealed class LibraryStore(string path)
 {
+    private readonly WorkspaceJson json = new(new JsonSerializerOptions
+    {
+        Converters = { new JsonStringEnumConverter<Harness>(), new ImageArchive(Path.GetFullPath(path) + ".images") }
+    });
+
     public static string DefaultPath()
     {
         var home = Environment.GetEnvironmentVariable("TCODE_HOME");
@@ -87,7 +111,7 @@ internal sealed class LibraryStore(string path)
     {
         if (!File.Exists(path)) return new();
         using var input = File.OpenRead(path);
-        var library = JsonSerializer.Deserialize(input, WorkspaceJson.Default.Library) ?? throw new InvalidDataException(path);
+        var library = JsonSerializer.Deserialize(input, json.Library) ?? throw new InvalidDataException(path);
         return library with
         {
             Threads = library.Threads.Select(t => t.Interrupted
@@ -99,13 +123,13 @@ internal sealed class LibraryStore(string path)
     public void Write(Library library)
     {
         EnsureDirectory();
-        var temporary = path + ".new";
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                JsonSerializer.Serialize(file, library, WorkspaceJson.Default.Library);
+                JsonSerializer.Serialize(file, library, json.Library);
                 file.Flush(true);
             }
             File.Move(temporary, path, true);

@@ -5,7 +5,7 @@ namespace Tcode;
 
 internal static class Attachments
 {
-    private const int Limit = 5 * 1024 * 1024;
+    internal const int Limit = 5 * 1024 * 1024;
 
     public static async Task<AgentImage> Load(FileItem file, CancellationToken token)
     {

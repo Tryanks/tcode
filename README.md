@@ -1,6 +1,6 @@
 # Tcode
 
-A C# workspace for terminal coding agents. Use the desktop window or open a browser on the same running application. Each window has its own navigation and draft. Projects, saved conversations, running turns and approval decisions are shared.
+A .NET 11 and Fuju workspace for terminal coding agents. Use the desktop window or open a browser on the same running application. Each window has its own navigation and draft. Projects, saved conversations, running turns and approval decisions are shared.
 
 ## Start
 
@@ -40,11 +40,12 @@ Both commands print the private URL. Keep the entire query string. By default th
 
 ## Workspace
 
-- Stream responses with incremental [Fuju.Markdown](https://github.com/eimsound/Fuju.Toolkit), expand tool output, view images, queue follow-ups and decide pending approvals. Search, rename, pin or archive threads. Selecting an archived entry restores it.
+- Stream responses with incremental [Fuju.Markdown](https://github.com/eimsound/Fuju.Toolkit), expand tool output, view images, queue follow-ups and decide pending approvals. Search, rename, pin or archive threads. Selecting an archived entry restores it. Use **More → Export Markdown** for a portable transcript including its images.
+- **Collaboration** sends the same visible prompt to multiple agents in separate threads after you confirm they share a working tree. Compare their answers and optionally edit the exact synthesis prompt before sending it. The comparison lives in this window. Its threads remain in the library.
 - Browse and edit UTF-8 files up to 512 KiB. Open the repository root for Git. Inspect changes, stage files, commit, switch branches and manage worktrees. The terminal keeps running when you switch pages in the same window.
 - Use **Pull requests** with a signed-in GitHub CLI to inspect patches and discussion, create a PR or submit a review. Network writes require confirmation.
 - View recent activity and agent-reported token totals. Open a preview with [Fuju.WebView](https://github.com/eimsound/Fuju.WebView) when a desktop engine is available. Browser users open a new tab on their device.
-- Data lives in `Tcode/library.json` under the OS local application data directory. Set `TCODE_HOME` to choose another directory. It contains plaintext prompts, images, outputs, session IDs and agent options. Keep it private. Only one process may use a directory. Interrupted turns do not restart automatically.
+- Data lives in `Tcode/library.json` and the adjacent `library.json.images` directory under the OS local application data directory. Set `TCODE_HOME` to choose another directory. Together these contain plaintext prompts, images, outputs, session IDs and agent options. Keep it private. Only one process may use a directory. Interrupted turns do not restart automatically.
 
 ## Build and publish
 

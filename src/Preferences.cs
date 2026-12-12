@@ -60,7 +60,7 @@ internal sealed partial class Shell
             SettingsCard("Theme", icon: FluentIcons.Color20Regular, content:
                 ComboBox(() => app.Appearance.Value.ToString(), value =>
                 {
-                    AppTheme.Mode = app.Appearance.Value = Enum.Parse<ThemeMode>(value);
+                    app.SetTheme(Enum.Parse<ThemeMode>(value));
                 }, themes.Select(t => t.ToString()).ToArray()).AccessibleName("Theme")),
             Text("Browser access").TextStyle(FluentTextStyles.Subtitle).Padding(0, 6),
             Dynamic(WebOptions),

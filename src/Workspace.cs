@@ -10,6 +10,7 @@ internal sealed class Workspace : IDisposable
     private sealed class Run
     {
         public CancellationTokenSource Stop { get; } = new();
+        public Task Worker { get; set; } = Task.CompletedTask;
         public Permission? Permission;
         public TaskCompletionSource<bool>? Reply;
     }
@@ -198,7 +199,7 @@ internal sealed class Workspace : IDisposable
         var run = new Run();
         running.Add(thread.Id, run);
         data = data.Replace(thread with { Messages = [.. thread.Messages, prompt], Interrupted = true, Updated = DateTimeOffset.UtcNow });
-        _ = Task.Run(() => Execute(thread, prompt, run));
+        run.Worker = Task.Run(() => Execute(thread, prompt, run));
     }
 
     private async Task Execute(Conversation thread, Message prompt, Run run)
@@ -244,14 +245,20 @@ internal sealed class Workspace : IDisposable
 
     public void Dispose()
     {
+        Task[] pending;
         lock (gate)
         {
             if (disposed) return;
             disposed = true;
+            pending = running.Values.Select(run => run.Worker).ToArray();
             foreach (var run in running.Values) _ = run.Stop.CancelAsync();
             writes.Writer.TryComplete();
         }
-        writer.GetAwaiter().GetResult();
-        lease.Dispose();
+        try
+        {
+            Task.WaitAll(pending, TimeSpan.FromSeconds(3));
+            writer.GetAwaiter().GetResult();
+        }
+        finally { lease.Dispose(); }
     }
 }

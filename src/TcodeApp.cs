@@ -44,7 +44,14 @@ internal sealed class TcodeApp(Workspace workspace, Launch launch) : App
     public Signal<RemoteBrowserServer?> Server { get; } = new(null);
     public Signal<string> Notice { get; } = new("");
     public AppWindow? Desktop { get; private set; }
+    private readonly Setting<string> theme = AppSettings.String("appearance", "System");
     public Signal<ThemeMode> Appearance { get; } = new(AppTheme.Mode);
+
+    public void SetTheme(ThemeMode value)
+    {
+        AppTheme.Mode = Appearance.Value = value;
+        theme.Value = value.ToString();
+    }
 
     [STAThread]
     private static int Main(string[] args)
@@ -76,6 +83,8 @@ internal sealed class TcodeApp(Workspace workspace, Launch launch) : App
 
     protected override void OnStarted()
     {
+        if (Enum.TryParse<ThemeMode>(theme.Value, out var saved) && Enum.IsDefined(saved))
+            AppTheme.Mode = Appearance.Value = saved;
         if (launch.BrowserOnly) return;
         Desktop = AppWindow.Current;
         if (launch.Web)

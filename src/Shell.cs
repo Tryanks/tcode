@@ -8,7 +8,7 @@ namespace Tcode;
 
 internal sealed partial class Shell(TcodeApp app, Workspace workspace) : Component
 {
-    private enum Page { Chat, Files, Terminal, Reviews, Project, Settings, Activity, Preview }
+    private enum Page { Chat, Files, Terminal, Reviews, Project, Settings, Activity, Preview, Collaboration }
     private readonly Signal<Page> page = new(Page.Chat);
     private readonly Signal<bool> narrow = new(false);
     private readonly Signal<bool> sidebar = new(true);
@@ -25,6 +25,7 @@ internal sealed partial class Shell(TcodeApp app, Workspace workspace) : Compone
     private readonly Signal<Profile> profile = new(new(Harness.Codex));
     private readonly Signal<int> libraryVersion = new(0);
     private readonly Dictionary<(string, Guid), (string Text, AgentImage[] Images)> drafts = [];
+    private readonly Dictionary<string, CollaborationPage> teams = [];
     private readonly Dictionary<string, WorkspaceTools> tools = [];
     private readonly Dictionary<string, WorkspaceTerminal> terminals = [];
     private readonly Dictionary<string, PullRequests> reviews = [];
@@ -75,7 +76,7 @@ internal sealed partial class Shell(TcodeApp app, Workspace workspace) : Compone
         narrow.Value = window.Size.Width < 820;
         sidebar.Value = !narrow.Value;
         if (project.Value.Length == 0) page.Value = Page.Project;
-        else Select(project.Value, state.Data.Threads.FirstOrDefault(t => t.Directory == project.Value && !t.Archived)?.Id ?? Guid.Empty);
+        else Select(project.Value, state.Data.Threads.Where(t => t.Directory == project.Value && !t.Archived).MaxBy(t => t.Updated)?.Id ?? Guid.Empty);
     }
 
     private void ScheduleRefresh()
@@ -104,6 +105,8 @@ internal sealed partial class Shell(TcodeApp app, Workspace workspace) : Compone
             Select(project.Peek(), Guid.Empty);
             return;
         }
+        if (before.Data.Profiles != state.Data.Profiles && id == Guid.Empty)
+            profile.Value = state.Data.Resolve(profile.Peek().Provider);
         if (before.Data.Projects != state.Data.Projects || before.Active.Count != state.Active.Count ||
             before.Data.Threads.Length != state.Data.Threads.Length ||
             !before.Data.Threads.Zip(state.Data.Threads).All(pair =>
@@ -177,6 +180,7 @@ internal sealed partial class Shell(TcodeApp app, Workspace workspace) : Compone
             ScrollView(Dynamic(ThreadList)).Grow().MinHeight(0),
             Line(),
             Dynamic(() => Column(
+                Item(FluentIcons.PeopleTeam20Regular, "Collaboration", () => Navigate(Page.Collaboration), page.Value == Page.Collaboration),
                 Item(FluentIcons.AppFolder20Regular, "Files & Git", () => Navigate(Page.Files), page.Value == Page.Files),
                 Item(FluentIcons.WindowConsole20Regular, "Terminal", () => Navigate(Page.Terminal), page.Value == Page.Terminal),
                 Item(FluentIcons.BranchRequest20Regular, "Pull requests", () => Navigate(Page.Reviews), page.Value == Page.Reviews),
@@ -252,10 +256,23 @@ internal sealed partial class Shell(TcodeApp app, Workspace workspace) : Compone
                     return SubtleButton("More").MenuFlyout(
                         MenuFlyoutItem("Rename", () => rename.Value = true, FluentIcons.Edit20Regular),
                         MenuFlyoutItem(thread.Pinned ? "Unpin" : "Pin", () => workspace.Pin(thread.Id), FluentIcons.Pin20Regular),
+                        MenuFlyoutItem("Export Markdown", () => _ = ExportThread(thread.Id), FluentIcons.Document20Regular),
                         MenuFlyoutItem("Archive", () => workspace.Archive(thread.Id, true), FluentIcons.Archive20Regular, isEnabled: () => !busy.Value));
                 })))
             .Padding(12, 10).Gap(10).AlignItems(Align.Center),
         Line()).AlignItems(Align.Stretch);
+
+    private async Task ExportThread(Guid id)
+    {
+        if (workspace.Snapshot().Data.Find(id) is not { } thread) return;
+        try
+        {
+            await FilePicker.Save(new SaveFileOptions { SuggestedName = $"Tcode-{id:N}.md" },
+                thread.Markdown(), Unmounted);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { error.Value = ex.Message; }
+    }
 
     private Node Content()
     {
@@ -270,6 +287,9 @@ internal sealed partial class Shell(TcodeApp app, Workspace workspace) : Compone
                 preview ??= new(window == app.Desktop);
                 content = preview.Build();
                 break;
+            case Page.Collaboration:
+                if (!teams.TryGetValue(path, out var team)) teams[path] = team = new(workspace, path, Select);
+                return team.Build();
             case Page.Files:
                 if (!tools.TryGetValue(path, out var files)) tools[path] = files = new(path, ChooseProject);
                 content = files.Build();
