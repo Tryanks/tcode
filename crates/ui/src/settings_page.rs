@@ -404,8 +404,6 @@ pub struct SettingsPage {
     home_url_input: SettingsInput,
     new_project_dir_input: SettingsInput,
     project_start_custom_input: SettingsInput,
-    host_home: Option<SharedString>,
-    host_home_requested: bool,
     auto_settle_input: SettingsInput,
     project_rules_editor: Option<Entity<thread_behavior::ProjectRulesEditor>>,
     project_rules_subscription: Option<Subscription>,
@@ -651,8 +649,6 @@ impl SettingsPage {
             home_url_input: SettingsInput::new(home_url_input.clone()),
             new_project_dir_input: SettingsInput::new(new_project_dir_input.clone()),
             project_start_custom_input: SettingsInput::new(project_start_custom_input.clone()),
-            host_home: None,
-            host_home_requested: false,
             auto_settle_input: SettingsInput::new(auto_settle_input.clone()),
             project_rules_editor: None,
             project_rules_subscription: None,
@@ -797,32 +793,6 @@ impl SettingsPage {
             let value = settings.project_start_custom.clone().unwrap_or_default();
             self.project_start_custom_input.push(value, window, cx);
         }
-    }
-
-    pub(super) fn fetch_host_home(&mut self, cx: &mut Context<Self>) {
-        if self.host_home_requested || !self.store.read(cx).can_manage_host() {
-            return;
-        }
-        self.host_home_requested = true;
-        let listing = self
-            .store
-            .update(cx, |store, cx| store.browse_directories("~".into(), cx));
-        cx.spawn_then(listing, move |page, listing, cx| match listing {
-            Ok(listing) => {
-                page.host_home = listing
-                    .home
-                    .map(|home| home.to_string_lossy().into_owned().into());
-                cx.notify();
-            }
-            Err(error) => page.store.update(cx, |_, cx| {
-                cx.emit(tcode_protocol::RuntimeNotification::Error(
-                    tcode_protocol::RuntimeError::External(tr_s!(
-                        "sidebar.folders_failed",
-                        reason = error
-                    )),
-                ))
-            }),
-        });
     }
 
     fn commit_home_url(&self, cx: &mut Context<Self>) {

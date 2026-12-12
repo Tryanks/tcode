@@ -17,6 +17,7 @@ struct SpaceFixture {
     pipe: PipeHost,
     a: Project,
     b: Project,
+    home: PathBuf,
     provider: crate::app::ScriptedProvider,
 }
 
@@ -29,7 +30,7 @@ impl SpaceFixture {
                 Project::from_root(root.join("A")),
                 Project::from_root(root.join("B")),
             );
-            projects = Some((a.clone(), b.clone()));
+            projects = Some((a.clone(), b.clone(), root.join("home")));
             std::fs::create_dir_all(&a.root).unwrap();
             std::fs::create_dir_all(&b.root).unwrap();
             std::fs::write(a.root.join("visible.txt"), b"A").unwrap();
@@ -99,14 +100,19 @@ impl SpaceFixture {
             let services = HostServices {
                 ai_title_generation: false,
                 provider_launcher: provider.launcher.clone(),
+                user_directories: tcode_services::user_files::UserDirectories {
+                    home: Some(root.join("home")),
+                    documents: None,
+                },
                 ..HostServices::default()
             };
             (store, services)
         });
-        let (a, b) = projects.unwrap();
+        let (a, b, home) = projects.unwrap();
         Self {
             a,
             b,
+            home,
             pipe,
             provider,
         }
@@ -186,6 +192,23 @@ fn refused_by_policy<T: std::fmt::Debug>(reply: Result<T, ProtocolError>) {
             .code,
         "space_policy"
     );
+}
+
+#[test]
+fn a_space_members_scope_carries_the_hosts_home() {
+    let host = SpaceFixture::new();
+    let (member_link, member_events) = host.pipe.attach(host.member("one"));
+    member_link
+        .subscribe(Subscription::new(Topic::Scope))
+        .unwrap();
+    let scope = next_event(&member_events, |e| {
+        e.topic == Topic::Scope && e.request_id.is_some()
+    });
+    let home = crate::app::extract!(
+        scope.event,
+        ServerEvent::ScopeSnapshot { scope: Scope::Space { .. }, home, .. } => home
+    );
+    assert_eq!(home, Some(host.home));
 }
 
 #[test]

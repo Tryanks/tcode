@@ -61,7 +61,7 @@ crate::wire::wire_types! {
         SessionSnapshot { from: u64, end: u64, records: Vec<StoredEvent>, total: u64, total_turns: u64, truncated: bool },
         SessionHistoryError(crate::ProtocolError),
         IndexSnapshot(IndexSnapshot),
-        ScopeSnapshot { scope: Scope, host_unix_ms: u64, ! view_only: bool },
+        ScopeSnapshot { scope: Scope, host_unix_ms: u64, ! view_only: bool, ? home: PathBuf },
         SettingsSnapshot(Settings),
         ExternalImportStatusReplaced { project_id: String, status: Option<ExternalImportStatus> },
         StorageMigrationReplaced(Option<StorageMigration>),

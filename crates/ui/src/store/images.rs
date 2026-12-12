@@ -1169,6 +1169,7 @@ mod tests {
                                     scope: tcode_protocol::Scope::Full,
                                     host_unix_ms: crate::time::now_millis(cx),
                                     view_only: false,
+                                    home: None,
                                 },
                             },
                             cx,

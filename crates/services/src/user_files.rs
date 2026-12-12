@@ -117,7 +117,6 @@ impl UserDirectories {
         Ok(tcode_protocol::DirectoryListing {
             parent: directory.parent().map(Path::to_path_buf),
             directory,
-            home: self.home.clone(),
             entries,
         })
     }
@@ -291,7 +290,6 @@ mod tests {
         let listing = directories.browse_directories("~/dev/beta/../").unwrap();
         assert_eq!(listing.directory, home.join("dev"));
         assert_eq!(listing.parent.as_deref(), Some(home.as_path()));
-        assert_eq!(listing.home.as_deref(), Some(home.as_path()));
         let mut expected = vec![".hidden", "Alpha", "beta"];
         if cfg!(unix) {
             expected.push("linked");

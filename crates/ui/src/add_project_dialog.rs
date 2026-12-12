@@ -1270,7 +1270,6 @@ mod tests {
                 Ok(QueryResponse::Directories(DirectoryListing {
                     parent: directory.parent().map(std::path::Path::to_path_buf),
                     directory,
-                    home: Some(HOME.into()),
                     entries: entries.iter().map(|e| e.to_string()).collect(),
                 })),
             );
