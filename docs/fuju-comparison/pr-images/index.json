@@ -1193,6 +1193,14 @@
       "dark"
     ]
   },
+  "linux-x11/settings-decision-models": {
+    "path": "pr-images/linux-x11/settings-decision-models.webp",
+    "sha256": "e1f25ea9742814e3778bbf17f92bb8e426d0c2a82ceda23759f432ec335760a0",
+    "themes": [
+      "light",
+      "dark"
+    ]
+  },
   "linux-x11/settings-edit-collaboration": {
     "path": "pr-images/linux-x11/settings-edit-collaboration.webp",
     "sha256": "7c7260794d9b5b3495019e31fd47eb1051d22d3c1bb5c53cdaaf0c42ca0ea12b",

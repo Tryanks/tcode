@@ -1,6 +1,6 @@
 # Screenshot gallery
 
-401 state/theme pairs have both full-size frames. 0 entries in this gallery’s capture list lack one or both frames. Additional dialogs and conditional views are tracked in the [interaction inventory](interaction-coverage.md). Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
+403 state/theme pairs have both full-size frames. 0 entries in this gallery’s capture list lack one or both frames. Additional dialogs and conditional views are tracked in the [interaction inventory](interaction-coverage.md). Changed pixels and mean absolute per-channel error compare the original and Fuju PNGs at their captured size.
 
 6 pairs have identical RGB pixels. Across the captured pairs, the fraction of pixel locations that differ ranges from 0.00% to 80.05%.
 
@@ -8,8 +8,8 @@
 
 | Surface | Theme | Paired states | Awaiting one or both images |
 | --- | --- | ---: | ---: |
-| Linux desktop | light | 114 | 0 |
-| Linux desktop | dark | 111 | 0 |
+| Linux desktop | light | 115 | 0 |
+| Linux desktop | dark | 112 | 0 |
 | Linux compact window | light | 42 | 0 |
 | Linux compact window | dark | 42 | 0 |
 | Mobile web | light | 23 | 0 |
@@ -205,6 +205,7 @@
 | Project icon | [Original](linux-x11/light/gpui/project-icon.png) | [Fuju](linux-x11/light/fuju/project-icon.png) | 12.93% | 1.20 |
 | Project remove | [Original](linux-x11/light/gpui/project-remove.png) | [Fuju](linux-x11/light/fuju/project-remove.png) | 11.05% | 2.83 |
 | Settings acp custom arguments | [Original](linux-x11/light/gpui/settings-acp-custom-arguments.png) | [Fuju](linux-x11/light/fuju/settings-acp-custom-arguments.png) | 15.35% | 1.34 |
+| Settings decision models | [Original](linux-x11/light/gpui/settings-decision-models.png) | [Fuju](linux-x11/light/fuju/settings-decision-models.png) | 27.55% | 4.79 |
 | Settings harness acp installed | [Original](linux-x11/light/gpui/settings-harness-acp-installed.png) | [Fuju](linux-x11/light/fuju/settings-harness-acp-installed.png) | 19.75% | 2.31 |
 | Settings harness acp remove | [Original](linux-x11/light/gpui/settings-harness-acp-remove.png) | [Fuju](linux-x11/light/fuju/settings-harness-acp-remove.png) | 22.57% | 1.65 |
 | Settings harness add account | [Original](linux-x11/light/gpui/settings-harness-add-account.png) | [Fuju](linux-x11/light/fuju/settings-harness-add-account.png) | 17.73% | 1.72 |
@@ -390,6 +391,7 @@
 | Project icon | [Original](linux-x11/dark/gpui/project-icon.png) | [Fuju](linux-x11/dark/fuju/project-icon.png) | 9.20% | 0.92 |
 | Project remove | [Original](linux-x11/dark/gpui/project-remove.png) | [Fuju](linux-x11/dark/fuju/project-remove.png) | 8.03% | 2.22 |
 | Settings acp custom arguments | [Original](linux-x11/dark/gpui/settings-acp-custom-arguments.png) | [Fuju](linux-x11/dark/fuju/settings-acp-custom-arguments.png) | 10.35% | 0.94 |
+| Settings decision models | [Original](linux-x11/dark/gpui/settings-decision-models.png) | [Fuju](linux-x11/dark/fuju/settings-decision-models.png) | 17.72% | 4.02 |
 | Settings harness add account | [Original](linux-x11/dark/gpui/settings-harness-add-account.png) | [Fuju](linux-x11/dark/fuju/settings-harness-add-account.png) | 11.79% | 1.07 |
 | Settings harness permissions | [Original](linux-x11/dark/gpui/settings-harness-permissions.png) | [Fuju](linux-x11/dark/fuju/settings-harness-permissions.png) | 20.22% | 2.59 |
 | Settings harness profile | [Original](linux-x11/dark/gpui/settings-harness-profile.png) | [Fuju](linux-x11/dark/fuju/settings-harness-profile.png) | 11.02% | 1.32 |

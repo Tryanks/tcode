@@ -1211,6 +1211,18 @@
     "reference_sha256": "190a47f09b508da6acb8374cb628c96bbc91b0a65c502d79f3058d7180fc488c",
     "actual_sha256": "2154a68f202fed782645d924bd23df5db8fd3a0117371d3d9863008291b1dab0"
   },
+  "linux-x11/light/settings-decision-models": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 264467,
+    "total_pixels": 960000,
+    "different_percent": 27.5486,
+    "mean_absolute_channel_error": 4.7872,
+    "reference_sha256": "8c3e671381dbce47e4cb4dd4d330c7212173404cd1bfd4b02cdc01e0d8d1632e",
+    "actual_sha256": "7594f4dc947eb06772fe1a2e39f85f73e748b16a025429b62ea14b63c67ab301"
+  },
   "linux-x11/light/settings-harness-acp-installed": {
     "size": [
       1200,
@@ -2566,6 +2578,18 @@
     "mean_absolute_channel_error": 0.941,
     "reference_sha256": "417f3438c0694f8a0105561448df7eeeffcd0c1434434375611bffc3033fd4ff",
     "actual_sha256": "e3276177b7c6a4aeb8f2e842b322fedeee105df594d63339354297b757b0525b"
+  },
+  "linux-x11/dark/settings-decision-models": {
+    "size": [
+      1200,
+      800
+    ],
+    "different_pixels": 170144,
+    "total_pixels": 960000,
+    "different_percent": 17.7233,
+    "mean_absolute_channel_error": 4.0166,
+    "reference_sha256": "68bc46b2d0e08c00cf14b76436899a128bb1f21fa64f49687cfcda44de747e92",
+    "actual_sha256": "7492ee8667589b4f66a4773cbe03511b768db0212936128b500a7ba206560d87"
   },
   "linux-x11/dark/settings-harness-add-account": {
     "size": [
