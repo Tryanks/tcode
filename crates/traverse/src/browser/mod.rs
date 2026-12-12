@@ -255,7 +255,12 @@ where
             json_response(
                 stream,
                 "200 OK",
-                &serde_json::json!({"mode": "password", "configured": configured}),
+                &serde_json::json!({"mode": "password", "configured": configured, "outbox": {
+                    "transient": tcode_protocol::Command::TRANSIENT_COMMANDS,
+                    "secret": tcode_protocol::Command::SECRET_COMMANDS,
+                    "max_items": tcode_client::outbox::MAX_ITEMS,
+                    "max_bytes": tcode_client::outbox::MAX_BYTES
+                }}),
             )
             .await
         }

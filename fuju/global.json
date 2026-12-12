@@ -1,0 +1,13 @@
+{
+  "sdk": {
+    "version": "11.0.100",
+    "rollForward": "latestFeature"
+  },
+  "msbuild-sdks": {
+    "Fuju.Sdk": "0.1.0-preview.15",
+    "MSTest.Sdk": "4.5.3"
+  },
+  "test": {
+    "runner": "Microsoft.Testing.Platform"
+  }
+}

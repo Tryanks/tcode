@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
@@ -6,7 +8,7 @@ use gtk::prelude::*;
 use wayland_nest::{Crop, Event, Nest, Placement, ViewId, evdev_key, modifier, run_gtk};
 use webkit2gtk::WebViewExt as _;
 
-use super::{HEIGHT, Session, WIDTH};
+use super::common::{HEIGHT, Session, WIDTH};
 
 pub const VIEW: ViewId = ViewId(0);
 pub const BACKGROUND: [u8; 3] = [0, 128, 0];
@@ -127,7 +129,7 @@ impl Page {
 
     pub fn next_copy(&mut self) -> String {
         loop {
-            if let Some(Event::Copied(text)) = self.turn("a copy") {
+            if let Some(Event::Copied { text, .. }) = self.turn("a copy") {
                 return text;
             }
         }
@@ -160,13 +162,13 @@ impl Page {
         });
         match woke {
             None => None,
-            Some(Ok(Event::Paste(paste))) => {
+            Some(Ok(Event::Paste { request: paste, .. })) => {
                 paste.answer(self.clipboard.clone());
                 None
             }
-            Some(Ok(Event::Copied(text))) => {
+            Some(Ok(Event::Copied { view, text })) => {
                 self.clipboard = Some(text.clone());
-                Some(Event::Copied(text))
+                Some(Event::Copied { view, text })
             }
             Some(Ok(event)) => Some(event),
             Some(Err(_)) => panic!("the nest stopped before {what}: {}", self.state()),

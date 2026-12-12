@@ -1,4 +1,6 @@
 pub mod attachment;
+#[cfg(feature = "diagrams")]
+pub mod diagram;
 pub mod heartbeat;
 pub mod host;
 pub mod machines;
@@ -38,6 +40,20 @@ pub enum ConnectionState {
 }
 
 impl ConnectionState {
+    pub fn transfer_path(&self) -> Option<&'static str> {
+        use tcode_protocol::PathKind;
+        match self {
+            Self::Connected { path: Some(path) } | Self::Syncing { path: Some(path) } => {
+                Some(match path.kind() {
+                    PathKind::Lan => "lan",
+                    PathKind::Tunnel => "direct",
+                    PathKind::Relay { .. } => "relay",
+                })
+            }
+            _ => None,
+        }
+    }
+
     pub fn is_connected(&self) -> bool {
         matches!(self, Self::Connected { .. })
     }

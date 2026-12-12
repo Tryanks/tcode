@@ -11528,28 +11528,22 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "computer-use-mcp",
- "core-foundation 0.10.1",
  "embed-resource",
  "env_logger",
- "futures-lite",
  "gpui-fast",
  "gpui-fast-platform",
- "jsonc-parser",
- "libc",
  "log",
- "serde_json",
  "smol",
  "tcode-client",
+ "tcode-editor",
  "tcode-protocol",
  "tcode-runtime",
  "tcode-services",
  "tcode-traverse",
  "tcode-ui",
- "url",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",
- "windows 0.101.0",
 ]
 
 [[package]]
@@ -11581,6 +11575,7 @@ dependencies = [
  "icu_segmenter",
  "js-sys",
  "log",
+ "mermaid-rs-renderer",
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-foundation 0.3.2",
@@ -11608,6 +11603,97 @@ dependencies = [
  "serde_json",
  "shell-words",
  "uuid",
+]
+
+[[package]]
+name = "tcode-editor"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.1",
+ "futures-lite",
+ "jsonc-parser",
+ "libc",
+ "log",
+ "rust-i18n",
+ "serde_json",
+ "smol",
+ "sys-locale",
+ "tcode-client",
+ "tcode-services",
+ "tcode-traverse",
+ "url",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "tcode-fuju-host"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64 0.23.1",
+ "computer-use-mcp",
+ "env_logger",
+ "serde",
+ "serde_json",
+ "smol",
+ "tcode-client",
+ "tcode-core",
+ "tcode-editor",
+ "tcode-fuju-markup",
+ "tcode-protocol",
+ "tcode-runtime",
+ "tcode-services",
+ "tcode-traverse",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "tcode-fuju-markup"
+version = "0.1.0"
+dependencies = [
+ "latex-rust",
+ "qrcode",
+ "serde_json",
+ "syntect",
+]
+
+[[package]]
+name = "tcode-fuju-mobile"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64 0.23.1",
+ "futures-lite",
+ "serde_json",
+ "tcode-client",
+ "tcode-fuju-markup",
+ "tcode-protocol",
+ "tcode-traverse",
+]
+
+[[package]]
+name = "tcode-fuju-text"
+version = "0.1.0"
+dependencies = [
+ "swash",
+]
+
+[[package]]
+name = "tcode-fuju-wayland"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-lite",
+ "gtk",
+ "libloading",
+ "memmap2",
+ "rustix 1.1.6",
+ "wayland-client",
+ "wayland-nest",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "webkit2gtk",
 ]
 
 [[package]]
@@ -11665,6 +11751,7 @@ dependencies = [
  "chrono",
  "computer-use-mcp",
  "control-mcp",
+ "image",
  "libc",
  "log",
  "mcp-host",

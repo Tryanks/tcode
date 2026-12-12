@@ -4,6 +4,7 @@ app:
 attention:
   waiting: "%{harness} 正在等待你的决定。"
 chat:
+  remote_thread_native: "请在桌面或移动应用中打开此链接，查看另一台机器上的会话。"
   sending: "正在发送…"
   waiting_connection: "等待连接…"
   retry_delivery: "重试"
@@ -495,6 +496,7 @@ migration:
   importing: "正在复制线程：%{done}/%{total} · %{bytes}/%{total_bytes}"
   publishing: "即将完成…"
   archiving: "正在删除原始文件…"
+  cancelled: "升级已安全停止，可随时重试。"
   quitting: "正在停止。数据不会丢失，下次启动 Tcode 时会继续升级。"
   failed: "升级未能完成：%{reason}"
 settings:
@@ -1503,6 +1505,7 @@ editor:
     pipe_not_connected: "Tcode 未连接到 %{machine}。请在 Tcode 中打开它后重试。"
     pipe_failed: "%{machine} 未打开连接：%{reason}"
     proxy_no_app: "Tcode 未在运行。请启动 Tcode 并在其中选择“在 Zed 中打开”。"
+    proxy_update: "请在 Tcode 中选择“在 Zed 中打开”，以更新这台机器的 SSH 配置。"
     proxy_not_ours: "本机上另一用户的程序占用了 Tcode 的管道；Tcode 不会通过它连接。"
 notice:
   switched_branch: "已切换到 %{branch}"
@@ -1556,6 +1559,7 @@ image_viewer:
   close: "关闭"
   load_failed: "无法加载此图片。"
 preview:
+  remote_isolation_unavailable: "此平台无法为这台配对机器隔离浏览器数据和网络连接。"
   external_unavailable: "请先在预览中打开远程页面。转发后的浏览器链接仅在此预览保持打开时有效。"
   remote_forwarding: "远程回环地址通过转发访问，其他地址从本设备直接访问。"
   load_error: "无法加载 %{url}：%{message}（%{code}）"
@@ -1780,6 +1784,7 @@ device:
   failure:
     unsupported: "此设备无法这样做"
     no_camera: "此设备没有可用的相机"
+    local_network_denied: "请在系统设置中允许访问本地网络，以配对此网络上的设备。"
     camera_denied: "相机权限被拒绝，请改用粘贴邀请"
     busy: "另一个扫描或选择仍在进行"
     cannot_open: "无法显示扫描或选择界面"

@@ -1,7 +1,5 @@
 #![allow(dead_code)]
 
-pub mod page;
-
 use std::ffi::c_void;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::UnixStream;
@@ -115,6 +113,34 @@ impl Session {
 
     pub fn surface(&self) -> NonNull<c_void> {
         NonNull::new(self.surface.id().as_ptr().cast()).expect("a surface")
+    }
+
+    /// Map the outer window like a toolkit would before attaching any child surfaces.
+    pub fn map_parent(&self) {
+        let (globals, _) = registry_queue_init::<Client>(&self.connection).expect("registry");
+        let queue = self._queue.handle();
+        let shm: WlShm = globals.bind(&queue, 1..=1, ()).expect("wl_shm");
+        let length = (WIDTH * HEIGHT * 4) as i32;
+        let fd = rustix::fs::memfd_create("nest-parent", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        rustix::fs::ftruncate(&fd, length as u64).unwrap();
+        let pool = shm.create_pool(fd.as_fd(), length, &queue, ());
+        let buffer = pool.create_buffer(
+            0,
+            WIDTH as i32,
+            HEIGHT as i32,
+            (WIDTH * 4) as i32,
+            wl_shm::Format::Xrgb8888,
+            &queue,
+            (),
+        );
+        self.surface.attach(Some(&buffer), 0, 0);
+        self.commit_parent();
+        pool.destroy();
+    }
+
+    pub fn commit_parent(&self) {
+        self.surface.commit();
+        self.connection.flush().expect("commit parent");
     }
 
     pub fn click(&self, x: u32, y: u32) {

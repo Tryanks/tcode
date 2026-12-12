@@ -17,13 +17,13 @@ pub(crate) type HostFn = Box<dyn FnOnce(&mut AppState, &mut HostCx) + Send + 'st
 
 pub type HostTask<T> = smol::Task<T>;
 
-type CompletedCommands = std::collections::HashMap<
-    String,
-    std::collections::VecDeque<(
-        String,
-        Result<tcode_protocol::CommandResponse, tcode_protocol::ProtocolError>,
-    )>,
->;
+type CommandResult = Result<tcode_protocol::CommandResponse, tcode_protocol::ProtocolError>;
+
+#[derive(Default)]
+struct DeviceCommands {
+    completed: std::collections::VecDeque<(String, CommandResult)>,
+    waiting: std::collections::HashMap<String, Vec<u64>>,
+}
 
 #[derive(Clone)]
 pub struct HostCx {
@@ -34,7 +34,7 @@ pub struct HostCx {
     pub(crate) space: Option<String>,
     pub(crate) origin: Option<tcode_core::session::MessageOrigin>,
     pub(crate) delivery_key: Option<String>,
-    pub(crate) completed: std::sync::Arc<std::sync::Mutex<CompletedCommands>>,
+    commands: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, DeviceCommands>>>,
     clock: crate::clock::HostClock,
 }
 
@@ -48,13 +48,77 @@ impl HostCx {
             mailbox,
             events,
             clock,
-            completed: Default::default(),
+            commands: Default::default(),
             delivery_key: None,
             principal: Principal::Full,
             author: None,
             space: None,
             origin: None,
         }
+    }
+
+    pub(crate) fn command_already_started(&self, device: &str, key: &str, id: u64) -> bool {
+        use std::collections::hash_map::Entry;
+        let mut commands = self.commands.lock().unwrap();
+        let device = commands.entry(device.to_owned()).or_default();
+        if let Some(index) = device
+            .completed
+            .iter()
+            .position(|(cached, _)| cached == key)
+        {
+            let cached = device.completed.remove(index).unwrap();
+            let result = cached.1.clone();
+            device.completed.push_back(cached);
+            drop(commands);
+            self.send_message(HostMessage::Ack { id, result });
+            return true;
+        }
+        match device.waiting.entry(key.to_owned()) {
+            Entry::Vacant(entry) => {
+                entry.insert(Vec::new());
+                false
+            }
+            Entry::Occupied(mut entry) => {
+                if entry.get().len() < 512 {
+                    entry.get_mut().push(id);
+                } else {
+                    drop(commands);
+                    self.send_message(HostMessage::Ack {
+                        id,
+                        result: Err(tcode_protocol::ProtocolError::new(
+                            "queue_full",
+                            "Too many requests waiting for this command",
+                        )),
+                    });
+                }
+                true
+            }
+        }
+    }
+
+    pub(crate) fn complete_command(
+        &self,
+        id: u64,
+        key: Option<(String, String)>,
+        result: CommandResult,
+    ) {
+        if let Some((device_id, key)) = key {
+            let mut commands = self.commands.lock().unwrap();
+            let device = commands.entry(device_id).or_default();
+            let waiting = device.waiting.remove(&key).unwrap_or_default();
+            device.completed.push_back((key, result.clone()));
+            while device.completed.len() > 512 {
+                device.completed.pop_front();
+            }
+            drop(commands);
+            for retry in waiting {
+                self.send_message(HostMessage::Ack {
+                    id: retry,
+                    result: result.clone(),
+                });
+            }
+        }
+        self.send_message(HostMessage::Ack { id, result });
     }
 
     pub fn clock(&self) -> &crate::clock::HostClock {

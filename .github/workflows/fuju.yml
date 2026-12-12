@@ -1,0 +1,178 @@
+name: Fuju clients
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuju-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: fuju
+
+env:
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_DEV_DEBUG: 0
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
+jobs:
+  desktop:
+    name: Desktop / ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64 }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
+          - { os: xcode-27, rid: osx-arm64 }
+          - { os: windows-2025, rid: win-x64 }
+          - { os: windows-11-arm, rid: win-arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - &dotnet
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: fuju/global.json
+      - &linux-tools
+        name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld cmake pkg-config libssl-dev libzstd-dev zlib1g-dev
+      - name: Install Linux embedded preview build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libgtk-3-dev libwayland-dev libxkbcommon-dev
+      - name: Install Metal compiler
+        if: runner.os == 'macOS'
+        run: xcodebuild -downloadComponent MetalToolchain
+      - name: Test the client
+        run: dotnet test --project tests/Tcode.Tests.csproj
+      - name: Package desktop app with its host
+        run: dotnet publish Tcode/Tcode.csproj -r ${{ matrix.rid }} -c Release -p:FujuPackage=true -p:FujuFlatpak=false
+      - name: Check packaged executables
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          pkg="Tcode/bin/Release/net11.0/$RID/package"
+          case "$RID" in
+            linux-*)
+              mkdir "$RUNNER_TEMP/tcode-install"
+              tar -xf "$pkg"/*.tar.gz -C "$RUNNER_TEMP/tcode-install"
+              bin="$RUNNER_TEMP/tcode-install/bin"
+              test -x "$bin/Tcode"
+              test -s "$bin/libtcode_wayland_preview.so"
+              test -s "$bin/libtcode_fuju_text.so"
+              test -s "$RUNNER_TEMP/tcode-install/share/licenses/tcode/Fuju/THIRD-PARTY-NOTICES"
+              "$bin/tcode-fuju-host" --help
+              ;;
+            osx-arm64)
+              ditto -x -k "$pkg"/*.zip "$RUNNER_TEMP/tcode-install"
+              app="$RUNNER_TEMP/tcode-install/Tcode.app"
+              test -s "$app/Contents/Resources/licenses/Fuju/THIRD-PARTY-NOTICES"
+              plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
+              plutil -extract NSSpeechRecognitionUsageDescription raw "$app/Contents/Info.plist"
+              codesign --verify --deep --strict "$app"
+              "$app/Contents/MacOS/tcode-fuju-host" --help
+              ;;
+            win-*)
+              unzip -q "$pkg"/*.zip -d "$RUNNER_TEMP/tcode-install"
+              test -f "$RUNNER_TEMP/tcode-install/Tcode.exe"
+              test -f "$RUNNER_TEMP/tcode-install/WebView2Loader.dll"
+              test -s "$RUNNER_TEMP/tcode-install/licenses/Fuju/THIRD-PARTY-NOTICES"
+              "$RUNNER_TEMP/tcode-install/tcode-fuju-host.exe" --help
+              ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tcode-fuju-${{ matrix.rid }}
+          path: |
+            fuju/Tcode/bin/Release/net11.0/${{ matrix.rid }}/package/*.tar.gz
+            fuju/Tcode/bin/Release/net11.0/${{ matrix.rid }}/package/*.zip
+          if-no-files-found: error
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - *dotnet
+      - *linux-tools
+      - run: dotnet workload install wasm-tools
+      - run: ../crates/web/build.sh
+      - run: test -s ../target/fuju-web/wwwroot/licenses/Fuju/THIRD-PARTY-NOTICES
+      - name: Check the embedded browser host
+        run: cargo clippy --locked -p tcode-headless --features web --all-targets -- -D warnings
+      - name: Build headless host with the published site
+        run: cargo build --locked -p tcode-headless --features web
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - *dotnet
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: cargo-ndk
+      - run: |
+          sdkmanager 'platforms;android-37.0' 'ndk;27.1.12297006'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+          dotnet workload install android
+      - name: Publish and check the APK
+        run: |
+          dotnet publish Mobile/Mobile.csproj -f net11.0-android -r android-arm64 -c Release -p:AndroidPackageFormat=apk
+          apk=(Mobile/bin/Release/net11.0-android/android-arm64/publish/*-Signed.apk)
+          unzip -Z1 "${apk[0]}" | grep -Fx 'lib/arm64-v8a/libtcode_fuju_mobile.so'
+          unzip -p "${apk[0]}" assets/licenses/Fuju/NOTICE | grep -F Fuju
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tcode-fuju-android-arm64
+          path: fuju/Mobile/bin/Release/net11.0-android/android-arm64/publish/*-Signed.apk
+          if-no-files-found: error
+
+  ios:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - *dotnet
+      - run: dotnet workload install ios
+      - run: xcodebuild -downloadComponent MetalToolchain
+      - name: Build unsigned device IPA
+        run: |
+          dotnet build Mobile/Mobile.csproj -f net11.0-ios -r ios-arm64 -c Release -p:_IsPublishing=true -p:EnableCodeSigning=false
+          mkdir "$RUNNER_TEMP/Payload"
+          ditto Mobile/bin/Release/net11.0-ios/ios-arm64/Tcode.app "$RUNNER_TEMP/Payload/Tcode.app"
+          test -s "$RUNNER_TEMP/Payload/Tcode.app/licenses/Fuju/THIRD-PARTY-NOTICES"
+          cd "$RUNNER_TEMP"
+          zip -qry "$GITHUB_WORKSPACE/tcode-fuju-ios-arm64-unsigned.ipa" Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tcode-fuju-ios-arm64
+          path: tcode-fuju-ios-arm64-unsigned.ipa
+          if-no-files-found: error

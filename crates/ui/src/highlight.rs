@@ -8,6 +8,10 @@ use std::{
     sync::{Arc, LazyLock, Mutex, PoisonError},
 };
 
+#[path = "../assets/highlight_theme.rs"]
+mod theme_data;
+use theme_data::{SCOPE_TO_THEME_KEY, STYLES, StyleValue, scope_matches};
+
 use gpui::{FontStyle, FontWeight, HighlightStyle, Hsla, Rgba, SharedString};
 use syntect::{
     easy::ScopeRangeIterator,
@@ -85,17 +89,17 @@ impl HighlightTheme {
                         ..Default::default()
                     },
                     StyleValue::Weight(w) => ThemeStyle {
-                        font_weight: Some(w),
+                        font_weight: Some(FontWeight(f32::from(w))),
                         ..Default::default()
                     },
-                    StyleValue::ColorWithStyle(c, s) => ThemeStyle {
+                    StyleValue::ColorItalic(c) => ThemeStyle {
                         color: Some(ThemeStyle::color(c)),
-                        font_style: Some(s),
+                        font_style: Some(FontStyle::Italic),
                         ..Default::default()
                     },
                     StyleValue::ColorWithWeight(c, w) => ThemeStyle {
                         color: Some(ThemeStyle::color(c)),
-                        font_weight: Some(w),
+                        font_weight: Some(FontWeight(f32::from(w))),
                         ..Default::default()
                     },
                 };
@@ -111,64 +115,6 @@ impl gpui_base::input::HighlightStyleResolver for HighlightTheme {
         self.style(name)
     }
 }
-
-#[derive(Clone, Copy)]
-enum StyleValue {
-    Color(&'static str),
-    Foreground,
-    Italic,
-    Weight(FontWeight),
-    ColorWithStyle(&'static str, FontStyle),
-    ColorWithWeight(&'static str, FontWeight),
-}
-
-use StyleValue::{Color, ColorWithStyle, ColorWithWeight, Foreground, Italic, Weight};
-
-const STYLES: &[(&str, StyleValue, StyleValue)] = &[
-    ("attribute", Color("#986801"), Color("#D19A66")),
-    ("boolean", Color("#986801"), Color("#D19A66")),
-    (
-        "comment",
-        ColorWithStyle("#A0A1A7", FontStyle::Italic),
-        ColorWithStyle("#7F848E", FontStyle::Italic),
-    ),
-    (
-        "comment.doc",
-        ColorWithStyle("#A0A1A7", FontStyle::Italic),
-        ColorWithStyle("#7F848E", FontStyle::Italic),
-    ),
-    ("constant", Color("#986801"), Color("#D19A66")),
-    ("constructor", Color("#C18401"), Color("#E5C07B")),
-    ("embedded", Foreground, Foreground),
-    ("emphasis", Italic, Italic),
-    (
-        "emphasis.strong",
-        Weight(FontWeight::BOLD),
-        Weight(FontWeight::BOLD),
-    ),
-    ("function", Color("#4078F2"), Color("#61AFEF")),
-    ("keyword", Color("#A626A4"), Color("#C678DD")),
-    ("link_text", Color("#4078F2"), Color("#61AFEF")),
-    ("link_uri", Color("#0184BC"), Color("#56B6C2")),
-    ("number", Color("#986801"), Color("#D19A66")),
-    ("property", Color("#E45649"), Color("#E06C75")),
-    ("string", Color("#50A14F"), Color("#98C379")),
-    ("string.escape", Color("#50A14F"), Color("#98C379")),
-    ("string.regex", Color("#50A14F"), Color("#98C379")),
-    ("string.special", Color("#0184BC"), Color("#56B6C2")),
-    ("string.special.symbol", Color("#0184BC"), Color("#56B6C2")),
-    ("tag", Color("#E45649"), Color("#E06C75")),
-    ("text.code.span", Color("#A626A4"), Color("#C678DD")),
-    ("text.literal", Color("#A626A4"), Color("#C678DD")),
-    (
-        "title",
-        ColorWithWeight("#4078F2", FontWeight::SEMIBOLD),
-        ColorWithWeight("#61AFEF", FontWeight::SEMIBOLD),
-    ),
-    ("type", Color("#C18401"), Color("#E5C07B")),
-    ("variable", Foreground, Foreground),
-    ("variable.special", Color("#E45649"), Color("#E06C75")),
-];
 
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
     syntect::dumps::from_uncompressed_data(include_bytes!("../assets/syntaxes.bin"))
@@ -198,62 +144,6 @@ pub(crate) fn syntax_for_name_or_extension(name: &str) -> Option<&'static Syntax
     SYNTAX_SET
         .find_syntax_by_token(token)
         .or_else(|| SYNTAX_SET.find_syntax_by_extension(token))
-}
-
-const SCOPE_TO_THEME_KEY: &[(&str, &str)] = &[
-    ("comment.documentation", "comment.doc"),
-    ("constant.character.escape", "string.escape"),
-    ("constant.character", "string"),
-    ("string.regexp", "string.regex"),
-    ("string.quoted", "string"),
-    ("string.unquoted", "string"),
-    ("punctuation.section.brackets", "punctuation.bracket"),
-    ("punctuation.section.braces", "punctuation.bracket"),
-    ("punctuation.section.parens", "punctuation.bracket"),
-    ("punctuation.separator", "punctuation.delimiter"),
-    ("punctuation.terminator", "punctuation.delimiter"),
-    ("variable.other.member", "property"),
-    ("variable.other.property", "property"),
-    ("entity.other.attribute-name", "attribute"),
-    ("keyword.control.preprocessor", "preproc"),
-    ("keyword.control.import", "keyword"),
-    ("keyword.control", "keyword"),
-    ("keyword.operator", "operator"),
-    ("storage.modifier", "keyword"),
-    ("storage.type.function", "keyword"),
-    ("storage.type", "type"),
-    ("entity.name.function", "function"),
-    ("support.function", "function"),
-    ("entity.name.type", "type"),
-    ("entity.name.class", "type"),
-    ("entity.name.struct", "type"),
-    ("entity.name.enum", "type"),
-    ("support.type", "type"),
-    ("entity.name.tag", "tag"),
-    ("entity.name.section", "title"),
-    ("markup.heading", "title"),
-    ("markup.bold", "emphasis.strong"),
-    ("markup.italic", "emphasis"),
-    ("markup.raw", "text.literal"),
-    ("entity.name.label", "label"),
-    ("support.class", "constructor"),
-    ("support.constant", "constructor"),
-    ("meta.preprocessor", "preproc"),
-    ("constant.numeric", "number"),
-    ("constant.language", "boolean"),
-    ("constant", "constant"),
-    ("variable", "variable"),
-    ("keyword", "keyword"),
-    ("comment", "comment"),
-    ("string", "string"),
-    ("punctuation", "punctuation"),
-];
-
-fn scope_matches(scope: &str, selector: &str) -> bool {
-    scope == selector
-        || scope
-            .strip_prefix(selector)
-            .is_some_and(|suffix| suffix.starts_with('.'))
 }
 
 fn style_for_stack(stack: &ScopeStack, theme: &HighlightTheme) -> HighlightStyle {

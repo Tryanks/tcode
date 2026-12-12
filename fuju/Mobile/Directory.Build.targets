@@ -1,0 +1,41 @@
+<Project>
+  <PropertyGroup>
+    <_TcodeRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</_TcodeRoot>
+    <_TcodeTargetDir>$([MSBuild]::NormalizePath('$(_TcodeRoot)', 'target'))</_TcodeTargetDir>
+    <_TcodeTargetDir Condition="'$(CARGO_TARGET_DIR)' != ''">$([MSBuild]::NormalizePath('$(_TcodeRoot)', '$(CARGO_TARGET_DIR)'))</_TcodeTargetDir>
+    <_TcodeProfile>debug</_TcodeProfile>
+    <_TcodeProfile Condition="'$(Configuration)' == 'Release'">release</_TcodeProfile>
+    <_TcodeReleaseFlag Condition="'$(_TcodeProfile)' == 'release'">--release</_TcodeReleaseFlag>
+    <_TcodeIosTarget Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64'">aarch64-apple-ios-sim</_TcodeIosTarget>
+    <_TcodeIosTarget Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">aarch64-apple-ios</_TcodeIosTarget>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+    <_TcodeAndroid Include="aarch64-linux-android" Abi="arm64-v8a"
+                   Condition="'$(RuntimeIdentifier)' == 'android-arm64' or ('$(RuntimeIdentifier)' == '' and ('$(RuntimeIdentifiers)' == '' or $(RuntimeIdentifiers.Contains('android-arm64'))))" />
+    <_TcodeAndroid Include="x86_64-linux-android" Abi="x86_64"
+                   Condition="'$(RuntimeIdentifier)' == 'android-x64' or ('$(RuntimeIdentifier)' == '' and ('$(RuntimeIdentifiers)' == '' or $(RuntimeIdentifiers.Contains('android-x64'))))" />
+    <AndroidNativeLibrary Include="@(_TcodeAndroid->'$(_TcodeTargetDir)/%(Identity)/$(_TcodeProfile)/libtcode_fuju_mobile.so')" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(_TcodeIosTarget)' != ''">
+    <_TcodeIosArchive Include="$(_TcodeTargetDir)/$(_TcodeIosTarget)/$(_TcodeProfile)/libtcode_fuju_mobile.a" />
+    <NativeLibrary Include="@(_TcodeIosArchive)" Condition="'$(PublishAot)' == 'true'" />
+    <LinkerArg Include="-framework Security;-framework Network;-framework SystemConfiguration;-lresolv;-lc++" Condition="'$(PublishAot)' == 'true'" />
+    <DirectPInvoke Include="__Internal" Condition="'$(PublishAot)' == 'true'" />
+    <NativeReference Include="@(_TcodeIosArchive)" Condition="'$(PublishAot)' != 'true'"
+                     Kind="Static" Frameworks="Security Network SystemConfiguration"
+                     LinkerFlags="-Wl,-u,_tcode_mobile_call -Wl,-u,_tcode_mobile_free -lresolv -lc++" />
+  </ItemGroup>
+
+  <Target Name="BuildTcodeMobileTransport" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'@(_TcodeAndroid)' == '' and '$(_TcodeIosTarget)' == ''"
+           Text="Select an Android or iOS runtime: android-arm64, android-x64, ios-arm64, or iossimulator-arm64." />
+    <Exec Condition="'@(_TcodeAndroid)' != ''" WorkingDirectory="$(_TcodeRoot)"
+          Command="cargo ndk --platform 30 --target %(_TcodeAndroid.Abi) build --locked -p tcode-fuju-mobile $(_TcodeReleaseFlag) --target-dir &quot;$(_TcodeTargetDir)&quot;" />
+    <Exec Condition="'$(_TcodeIosTarget)' != ''" WorkingDirectory="$(_TcodeRoot)" EnvironmentVariables="IPHONEOS_DEPLOYMENT_TARGET=27.0"
+          Command="cargo build --locked -p tcode-fuju-mobile --target $(_TcodeIosTarget) $(_TcodeReleaseFlag) --target-dir &quot;$(_TcodeTargetDir)&quot;" />
+  </Target>
+  <Import Project="MobileServices.targets" />
+  <Import Project="../Notices.targets" />
+</Project>

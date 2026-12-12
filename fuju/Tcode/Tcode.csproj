@@ -1,0 +1,16 @@
+<Project Sdk="Fuju.Sdk">
+  <Import Project="../App.props" />
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64' or ('$(RuntimeIdentifier)' == '' and '$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64')">
+    <FujuNativePackage>false</FujuNativePackage>
+  </PropertyGroup>
+  <PropertyGroup>
+    <FujuIcon Condition="$(RuntimeIdentifier.StartsWith('win-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">$(MSBuildThisFileDirectory)../../assets/icons/app/tcode.ico</FujuIcon>
+    <FujuIcon Condition="$(RuntimeIdentifier.StartsWith('osx-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">$(MSBuildThisFileDirectory)../../assets/icons/app/tcode.icns</FujuIcon>
+    <FujuInfoPlist>$(MSBuildThisFileDirectory)ConversationPrivacy.plist</FujuInfoPlist>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tcode.Tests" />
+  </ItemGroup>
+  <Import Project="ToolsPreviewWindows.props" />
+  <Import Project="PairLinks.targets" />
+</Project>

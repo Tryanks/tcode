@@ -1,0 +1,159 @@
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Testing;
+
+namespace Tcode.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class ToolDockTests
+{
+    [TestMethod]
+    public async Task DesktopThreadSharesWidePanesAndRetainsTheTerminalAfterNarrowing()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-dock-");
+        var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            var projectPath = directory.CreateSubdirectory("dock-project").FullName;
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"),
+                """{"language":"en","sidebar_layout":"grouped","right_panel_width":405,"navigation":{"panel":"diff"}}""");
+            string projectId;
+            await using (var host = new Connection())
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await host.StartAsync(null, _ => { }, _ => { });
+                var project = await host.RequestAsync("command", "create_project",
+                    new JsonObject { ["root"] = projectPath }, timeout.Token);
+                projectId = (string)project!["content"]!;
+            }
+
+            using var app = UITest.Mount(() => new Machines(), new Size(1360, 870));
+            var workspace = app.Find<Workspace>();
+            bool Has(string id) => app.FindAll<Node>().Any(node => node.TestIdentifier == id);
+            Node Item(string id) => app.Find(node => node.TestIdentifier == id);
+            void ClickAt(Rect bounds) => app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+            void Click(string id) => ClickAt(Item(id).BoundsInWindow);
+            void WaitFor(Func<bool> ready, TimeSpan? timeout = null,
+                [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(ready))] string? step = null)
+            {
+                try { app.RunUntil(ready, timeout); }
+                catch (UITestException ex)
+                {
+                    var controls = string.Join(", ", app.FindAll<Node>().Select(n => n.TestIdentifier).Where(id => id != null));
+                    Assert.Fail($"{step}: {ex.Message} Page={workspace.Page}, error={workspace.Error}. Controls: {controls}");
+                }
+            }
+            try
+            {
+                string create = "new-in-project-" + projectId;
+                WaitFor(() => Has(create), TimeSpan.FromSeconds(30));
+                Click(create);
+                WaitFor(() => Has("message-input"), TimeSpan.FromSeconds(30));
+                WaitFor(() => Has("open-tools-dock"));
+                Click("open-tools-dock");
+                WaitFor(() => Has("conversation-side-dock") && Has("tool-changes") && Has("message-input"));
+                var chat = Item("conversation").BoundsInWindow;
+                var switcher = Item("tool-changes").BoundsInWindow;
+                Assert.IsTrue(chat.Width > 300 && chat.X + chat.Width <= switcher.X + 1);
+                var side = (SplitPanelNode)Item("conversation-side-dock");
+                Assert.AreEqual(405, side.Bounds.Width - 1 - side.StartSize, 1);
+                ClickAt(side.Divider.BoundsInWindow);
+                app.Press(Key.ArrowLeft);
+                WaitFor(() => (int?)DevicePreferences.Read("right_panel_width") > 405);
+                Click("toggle-terminal-dock");
+                WaitFor(() => Has("conversation-terminal-dock") && Has("conversation-side-dock") && Has("message-input"));
+                chat = Item("conversation").BoundsInWindow;
+                var terminal = Item("tool-terminal").BoundsInWindow;
+                Assert.IsTrue(chat.Height > 150 && chat.Y + chat.Height <= terminal.Y + 1);
+                Click("close-side-tool");
+                WaitFor(() => !Has("conversation-side-dock") && Has("conversation-terminal-dock"));
+                app.Window.Resize(new Size(470, 840), 1);
+                WaitFor(() => Has("tool-terminal") && Has("message-input") && Has("conversation-terminal-dock")
+                    && Item("conversation-terminal-dock").BoundsInWindow.Width <= 470);
+                chat = Item("conversation").BoundsInWindow;
+                terminal = Item("tool-terminal").BoundsInWindow;
+                Assert.IsTrue(chat.Width > 0 && terminal.Width > 0 && chat.Height > 0 && terminal.Height > 0);
+                Assert.IsTrue(chat.Y + chat.Height <= terminal.Y + 1);
+                Assert.IsEmpty(workspace.Error);
+            }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void NarrowConversationKeepsTheOtherToolActivitiesReachable()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-inline-tools-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"),
+                """{"language":"en","sidebar_layout":"grouped","right_panel_width":405,"navigation":{"panel":"diff"}}""");
+            var project = directory.CreateSubdirectory("notes").FullName;
+            File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), System.Text.Json.JsonSerializer.Serialize(new
+            {
+                projects = new[] { new { id = "p", name = "Notes", root = project, created_at = 100 } },
+                sessions = new object[]
+                {
+                    new { id = "lead", title = "Notebook", cwd = project, project_id = "p", provider = "codex", created_at = 100,
+                        updated_at = 101, pull_requests = new[] { new { source = "manual", linked_at = 100,
+                            url = "https://code.example.invalid/notes/project/pull/17",
+                            key = new { host = "code.example.invalid", repository = "notes/project", number = 17 } } } },
+                    new { id = "child", title = "Review notes", parent_session_id = "lead", project_id = "p", cwd = project,
+                        provider = "codex", created_at = 100, updated_at = 101 }
+                }
+            }));
+            var workspace = new Workspace("", () => { });
+            workspace.RequestThread("lead", null);
+            using var app = UITest.Mount(() => workspace, new Size(1360, 800));
+            bool Visible(string id) => app.TryFind(n => n.TestIdentifier == id) is { IsMounted: true, IsVisible: true } n && n.Bounds.Width > 0;
+            try
+            {
+                app.RunUntil(() => workspace.Page == "chat" && Visible("thread-lead") && Visible("open-tools-dock"), TimeSpan.FromSeconds(30));
+                Assert.IsFalse(Visible("tool-activity-shortcuts"));
+                app.Click("open-tools-dock");
+                app.RunUntil(() => Visible("activity-agents") && Visible("activity-pull-requests"));
+                app.Click("activity-agents");
+                app.RunUntil(() => workspace.IsToolOpen("agents") && Visible("activity-pull-requests"));
+                Assert.IsFalse(Visible("activity-agents"));
+                app.Click("activity-pull-requests");
+                app.RunUntil(() => workspace.IsToolOpen("pull_requests") && Visible("activity-agents"));
+                Assert.IsFalse(Visible("activity-pull-requests"));
+                app.Click("close-side-tool");
+                app.RunUntil(() => !Visible("tool-activity-shortcuts"));
+                app.Window.Resize(new Size(390, 844), 1);
+                if (DesignWindow.MobileLayout)
+                {
+                    app.RunUntil(() => Design.CompactFor(app.Host.AppWindow));
+                    workspace.RequestThread("lead", null);
+                    foreach (var shortcut in new[] { "activity-agents", "activity-pull-requests" })
+                    {
+                        app.RunUntil(() => Visible(shortcut));
+                        app.Click(shortcut);
+                        app.RunUntil(() => Visible(shortcut + "-sheet"));
+                        Assert.AreEqual("chat", workspace.Page);
+                        if (shortcut == "activity-pull-requests")
+                            Assert.IsTrue(app.FindByLabel("Link pull request…").BoundsInWindow.Width > 340);
+                        app.Press(Key.Escape);
+                        app.RunUntil(() => !Visible(shortcut + "-sheet") && Visible(shortcut));
+                    }
+                }
+            }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+
+}

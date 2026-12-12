@@ -1,4 +1,7 @@
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_GPUI_COMPARISON").is_none() {
+        return;
+    }
     println!("cargo:rerun-if-changed=Info.plist");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let manifest_dir =
@@ -20,7 +23,7 @@ fn main() {
         }
         embed_resource::compile_for(
             "../../assets/icons/app/tcode.rc",
-            ["tcode"],
+            ["tcode-gpui"],
             embed_resource::NONE,
         )
         .manifest_required()

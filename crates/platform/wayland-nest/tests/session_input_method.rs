@@ -1,8 +1,10 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "common/page.rs"]
+mod page;
 
-use common::page::*;
+use page::*;
 
 #[test]
 fn input_method_text_reaches_the_page_whatever_gtk_im_module_names() {

@@ -143,6 +143,108 @@ fn into_tokio(listener: std::net::TcpListener) -> io::Result<TcpListener> {
     TcpListener::from_std(listener)
 }
 
+pub struct AttachedPreview {
+    live: tcode_client::host::LiveHost,
+    endpoint: PreviewEndpoint,
+    views: HashMap<String, PreviewView>,
+}
+
+struct PreviewView {
+    proxy: NativeProxy,
+    routes: PreviewRoutes,
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct DevicePreviewRequest {
+    preview_proxy: Option<ProxyAction>,
+    preview_url: Option<String>,
+    preview_slot: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", content = "slot", rename_all = "snake_case")]
+enum ProxyAction {
+    Open(String),
+    Close(String),
+}
+
+impl DevicePreviewRequest {
+    pub fn present(&self) -> bool {
+        self.preview_proxy.is_some() || self.preview_url.is_some()
+    }
+
+    pub fn respond(
+        self,
+        attachment: Option<&mut AttachedPreview>,
+    ) -> Result<Option<String>, tcode_protocol::ProtocolError> {
+        let result = attachment
+            .ok_or_else(|| "Remote preview transport unavailable".to_owned())
+            .and_then(|preview| {
+                if let Some(action) = self.preview_proxy {
+                    return preview.proxy(action);
+                }
+                let url = self.preview_url.ok_or("Missing preview URL")?;
+                preview
+                    .navigate(&url, self.preview_slot.as_deref())
+                    .map(Some)
+            });
+        result.map_err(|message| tcode_protocol::ProtocolError::new("preview", message))
+    }
+}
+
+impl AttachedPreview {
+    pub fn new(live: tcode_client::host::LiveHost) -> Option<Self> {
+        let endpoint = PreviewEndpoint::new(&live.snapshot(), live.tunnels()?);
+        Some(Self {
+            live,
+            views: HashMap::new(),
+            endpoint,
+        })
+    }
+
+    fn proxy(&mut self, action: ProxyAction) -> Result<Option<String>, String> {
+        use std::collections::hash_map::Entry;
+        match action {
+            ProxyAction::Open(slot) => {
+                if slot.is_empty() || slot.len() > 128 {
+                    return Err("Invalid preview slot".into());
+                }
+                self.endpoint.update(&self.live.snapshot())?;
+                let view = match self.views.entry(slot) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => entry.insert(PreviewView {
+                        proxy: NativeProxy::new(self.endpoint.clone())?,
+                        routes: PreviewRoutes::new(self.endpoint.clone()),
+                    }),
+                };
+                Ok(Some(view.proxy.origin().to_owned()))
+            }
+            ProxyAction::Close(slot) => {
+                self.views.remove(&slot);
+                Ok(None)
+            }
+        }
+    }
+
+    fn navigate(&mut self, logical: &str, slot: Option<&str>) -> Result<String, String> {
+        let url = Url::parse(logical).map_err(|e| e.to_string())?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("Preview requires an HTTP or HTTPS URL".into());
+        }
+        self.endpoint.update(&self.live.snapshot())?;
+        match slot {
+            Some(slot) => self
+                .views
+                .get_mut(slot)
+                .ok_or("Preview slot closed")?
+                .routes
+                .navigate(logical),
+            None if !loopback(&url) => Ok(logical.to_owned()),
+            None => Err("Open the remote page in Preview first.".to_owned()),
+        }
+    }
+}
+
 struct Route {
     remote: Url,
     port: u16,

@@ -1,0 +1,30 @@
+<Project>
+  <PropertyGroup>
+    <AssemblyName>Tcode</AssemblyName>
+    <RootNamespace>Tcode</RootNamespace>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <FujuAppName>Tcode</FujuAppName>
+    <FujuBundleIdentifier>com.tryanks.tcode</FujuBundleIdentifier>
+    <FujuIcon>$(MSBuildThisFileDirectory)../assets/icons/app/tcode.png</FujuIcon>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/DMSans[wght].ttf" LogicalName="Tcode.Fonts.DMSans" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/lilex/*.ttf" LogicalName="Tcode.Fonts.%(Filename)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../themes/tcode.json" LogicalName="Tcode.Theme" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Tcode/Assets/relay-turns.json" LogicalName="Tcode.RelayTurns" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/collaborations/research.md" LogicalName="Tcode.CollaborationResearch" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/icons/*.svg" LogicalName="Tcode.Icons.%(Filename)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/icons/bundled/*.svg" LogicalName="Tcode.Icons.Bundled.%(Filename)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../crates/preview-mcp/src/page/agent.js" LogicalName="Tcode.PreviewAgent.js" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../locales/*.yml" WithCulture="false" LogicalName="Tcode.Locale.%(Filename)" />
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <PackageReference Include="Markdig" Version="0.44.0" />
+    <PackageReference Include="AngleSharp" Version="1.11.1" />
+    <PackageReference Include="AngleSharp.Css" Version="1.6.0" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,10 @@
+<Project Sdk="Fuju.Sdk">
+  <Import Project="../App.props" />
+  <PropertyGroup>
+    <TargetFramework Condition="'$(TargetFramework)' == 'net11.0'">net11.0-android</TargetFramework>
+    <ApplicationId>com.tryanks.tcode</ApplicationId>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Tcode/*.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

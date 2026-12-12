@@ -16,7 +16,9 @@ on your desktop, your phone, or in a browser.
 [![CI](https://github.com/Tryanks/tcode/actions/workflows/ci.yml/badge.svg)](https://github.com/Tryanks/tcode/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-<img src="docs/images/chat-light.png" width="840" alt="Tcode chat view">
+<img src="docs/images/chat-light.png" width="840" alt="Tcode’s Fuju desktop client showing a notebook search conversation in light mode">
+
+[View the original and Fuju interfaces side by side](docs/fuju-comparison/gallery.md)
 
 </div>
 
@@ -69,8 +71,8 @@ send it as context), an embedded preview browser the agent can drive over MCP,
 and a live plan/task panel.
 
 <div align="center">
-<img src="docs/images/diff.png" width="49%" alt="Diff panel">
-<img src="docs/images/queue.png" width="49%" alt="Queued messages above the composer">
+<img src="docs/images/diff.png" width="49%" alt="A notebook search conversation next to the working-tree diff for search.ts in Tcode’s Fuju desktop client">
+<img src="docs/images/queue.png" width="49%" alt="A queued follow-up about search tests above the Fuju message composer">
 </div>
 
 ## Supported agents
@@ -92,7 +94,7 @@ Install one from **Settings → Harnesses**, or point Tcode at any command that
 speaks ACP.
 
 <div align="center">
-<img src="docs/images/acp-marketplace.png" width="720" alt="ACP agent marketplace in Settings → Harnesses">
+<img src="docs/images/acp-marketplace.png" width="720" alt="The ACP registry in Fuju’s Harnesses settings, with agent descriptions, versions and install buttons">
 </div>
 
 > ACP entries that duplicate a native integration are deliberately hidden from
@@ -174,8 +176,8 @@ guide.
 [Releases](https://github.com/Tryanks/tcode/releases) — macOS 27+ (Apple
 silicon), Windows 11+ (x64 / ARM64), Linux (x64 / ARM64) — and run it. Check the
 release notes for runtime requirements and signing status. Linux needs ALSA,
-Fontconfig, the Wayland/X11 client libraries, libgbm and a Vulkan loader with a
-working Vulkan driver:
+Fontconfig, the Wayland/X11 client libraries, libgbm and a working Vulkan or
+OpenGL ES driver. For example, to install the Vulkan backend:
 
 ```sh
 # Debian / Ubuntu
@@ -198,11 +200,13 @@ sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
 
 For an unsigned macOS build, remove quarantine after installing the app with
 `xattr -dr com.apple.quarantine /Applications/Tcode.app`. The embedded preview
-browser is available on macOS, Windows, Android, iOS and Linux. On a Linux
-Wayland session it runs WebKitGTK on a nested compositor of its own
-(experimental; it needs `XDG_RUNTIME_DIR`), and starting Tcode with
-`WAYLAND_DISPLAY` unset embeds it through XWayland instead. The browser client
-opens dev servers in a new tab instead.
+browser is available on macOS, Windows, Android, iOS and Linux. On Linux,
+WebKitGTK embeds the page on X11 and on native Wayland with libwayland-client
+1.23 or later. Older Wayland installations can open the URL in the system
+browser. Keep the Preview tab open while using its MCP tools. Paired-machine previews require a
+browser engine with per-view storage isolation and proxy support. On Apple
+devices this requires macOS 14 or iOS 17 or later. The browser client opens
+reachable dev servers in a new tab.
 
 Each release uses the native application icon format for its platform: `.icns`
 inside the macOS app bundle, an `.ico` resource embedded directly in the Windows
@@ -232,25 +236,22 @@ lives in `~/.tcode` on every platform. A data directory an earlier version kept
 in your platform's app-data directory moves there on the first start.
 
 <div align="center">
-<img src="docs/images/chat-dark.png" width="840" alt="Tcode in dark mode">
+<img src="docs/images/chat-dark.png" width="840" alt="The same notebook search conversation in Fuju’s dark theme">
 </div>
 
 ## Building from source
 
-Build instructions, platform prerequisites, workspace layout, tests and provider
-probes are in [CONTRIBUTING.md](CONTRIBUTING.md). To review the compact layout
-without a device, open the shared shell at phone geometry:
+Tcode builds its interface with [Fuju](https://github.com/eimsound/Fuju). The Rust host runs the
+agent CLIs and opens the existing Tcode data directory. Install the .NET 11 SDK and a current Rust
+toolchain. From the repository root, run:
 
 ```sh
-cargo run -p tcode-ui --example phone              # 393×852
-cargo run -p tcode-ui --example phone -- --android # 412×915
+cargo run
 ```
 
-The editable macOS 26 source is
-[`assets/icons/app/tcode.icon`](assets/icons/app/tcode.icon). Icon Composer's
-official 16-bit Display P3 render is committed as
-[`assets/icons/app/tcode.png`](assets/icons/app/tcode.png), then converted into
-the native macOS and Windows icon formats used by releases.
+To run the desktop project directly, use `dotnet run --project Tcode/Tcode.csproj` from the `fuju` directory.
+Set `TCODE_DATA_DIR` to a temporary directory to try a separate profile. Platform prerequisites,
+the mobile and browser builds, and test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing
 
@@ -267,8 +268,7 @@ Tcode's interaction model was inspired by **[T3 Code](https://t3.gg)** by
 T3 Tools, and Tcode keeps borrowing good ideas from it: it reads T3 Code's
 `t3.json` project configuration and its Claude model manifest.
 
-Built with [GPUI](https://gpui.rs) and
-[gpui-kit](https://github.com/longbridge/gpui-kit).
+The GUI uses [Fuju](https://github.com/eimsound/Fuju). The earlier interface used [GPUI](https://gpui.rs) and [gpui-kit](https://github.com/longbridge/gpui-kit).
 
 ## License
 

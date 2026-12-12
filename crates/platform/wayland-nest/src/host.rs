@@ -36,6 +36,7 @@ unsafe impl Send for HostPtr {}
 pub(crate) struct Host {
     connection: Connection,
     qh: QueueHandle<State>,
+    children: Option<crate::child::Globals>,
     source: RegistrationToken,
     shm: WlShm,
     pointer: Option<WlPointer>,
@@ -71,7 +72,9 @@ impl Host {
         let source = WaylandSource::new(connection.clone(), queue)
             .insert(handle.clone())
             .map_err(|error| io::Error::other(error.error))?;
+        let children = crate::child::Globals::bind(&globals, &qh);
         Ok(Self {
+            children,
             connection,
             qh,
             source,
@@ -105,12 +108,40 @@ impl Host {
             view,
             Target {
                 surface,
+                child: None,
                 buffers: Vec::new(),
                 placement: None,
                 frame: None,
                 stale: false,
             },
         );
+        Ok(())
+    }
+
+    /// # Safety
+    /// The caller owns a live parent surface on this host display until detach.
+    pub(crate) unsafe fn attach_child(&mut self, view: ViewId, parent: HostPtr) -> io::Result<()> {
+        let globals = self
+            .children
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Wayland subsurfaces unavailable"))?;
+        // SAFETY: the parent belongs to this display and outlives the child.
+        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), parent.0.as_ptr().cast()) }
+            .map_err(io::Error::other)?;
+        let parent = WlSurface::from_id(&self.connection, id).map_err(io::Error::other)?;
+        let child = globals.create(&parent, &self.qh);
+        self.targets.insert(
+            view,
+            Target {
+                surface: child.surface.clone(),
+                child: Some(child),
+                buffers: Vec::new(),
+                placement: None,
+                frame: None,
+                stale: false,
+            },
+        );
+        self.flush();
         Ok(())
     }
 
@@ -140,6 +171,7 @@ impl Host {
 
 pub(crate) struct Target {
     surface: WlSurface,
+    pub(crate) child: Option<crate::child::Child>,
     buffers: Vec<ShmBuffer>,
     pub placement: Option<Placement>,
     frame: Option<WlCallback>,
@@ -213,15 +245,20 @@ struct ShmBuffer {
 
 impl ShmBuffer {
     fn new(host: &Host, width: i32, height: i32) -> io::Result<Self> {
-        let stride = width * 4;
-        let len = stride as usize * height as usize;
+        let stride = width.checked_mul(4).filter(|stride| *stride > 0);
+        let length = stride.and_then(|stride| stride.checked_mul(height));
+        let (Some(stride), Some(length)) = (stride, length.filter(|length| *length > 0)) else {
+            return Err(io::Error::other(
+                "preview buffer exceeds Wayland shm pool limits",
+            ));
+        };
         let fd = rustix::fs::memfd_create("tcode-nest", rustix::fs::MemfdFlags::CLOEXEC)?;
-        rustix::fs::ftruncate(&fd, len as u64)?;
+        rustix::fs::ftruncate(&fd, length as u64)?;
         let file = std::fs::File::from(fd);
         // SAFETY: the memfd is private to this buffer and the session's
         // compositor, which only reads it.
         let map = unsafe { MmapMut::map_mut(&file) }?;
-        let pool = host.shm.create_pool(file.as_fd(), len as i32, &host.qh, ());
+        let pool = host.shm.create_pool(file.as_fd(), length, &host.qh, ());
         let busy = Arc::new(AtomicBool::new(false));
         let buffer = pool.create_buffer(
             0,
@@ -372,8 +409,17 @@ impl Dispatch<WlPointer, ()> for State {
                 state: WEnum::Value(pressed),
                 ..
             } => {
-                if host.pointed.is_some() {
-                    state.pointer_button(button, pressed == wl_pointer::ButtonState::Pressed);
+                if let Some(view) = host.pointed {
+                    let down = pressed == wl_pointer::ButtonState::Pressed;
+                    if down
+                        && host
+                            .targets
+                            .get(&view)
+                            .is_some_and(|target| target.child.is_some())
+                    {
+                        state.child_pressed(view);
+                    }
+                    state.pointer_button(button, down);
                 }
             }
             wl_pointer::Event::Axis {

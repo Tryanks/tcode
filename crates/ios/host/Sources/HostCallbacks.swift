@@ -5,16 +5,6 @@ enum GPUIHostBridge {
     static weak var controller: GPUIHostViewController?
 }
 
-func withUTF8(
-    _ string: String,
-    _ body: (UnsafePointer<UInt8>?, Int) -> Void
-) {
-    let bytes = Array(string.utf8)
-    bytes.withUnsafeBufferPointer { buffer in
-        body(buffer.baseAddress, buffer.count)
-    }
-}
-
 func forwardURLToGPUI(_ url: URL) {
     withUTF8(url.absoluteString) { bytes, length in
         gpui_ios_open_url_received(bytes, length)

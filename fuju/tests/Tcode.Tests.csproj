@@ -1,0 +1,12 @@
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <DefineConstants Condition="('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux'))) or $(RuntimeIdentifier.StartsWith('linux-'))">$(DefineConstants);TCODE_LINUX_TEXT_TESTS</DefineConstants>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tcode/Tcode.csproj" />
+    <PackageReference Include="Fuju.Testing" Version="0.1.0-preview.15" GeneratePathProperty="true" />
+  </ItemGroup>
+</Project>

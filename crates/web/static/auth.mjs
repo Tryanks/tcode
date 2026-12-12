@@ -40,7 +40,7 @@ export async function authorizeBrowser() {
   let hosts = JSON.parse(localStorage.getItem('tcode.hosts') ?? '[]');
   const last = localStorage.getItem('tcode.last_host');
   const saved = hosts.find(host => host.host_id === last && host.origin === location.origin);
-  if (saved) return; // The normal hello verifies it; rejection returns to login.
+  if (saved) return state; // The normal hello verifies it; rejection returns to login.
 
   const browserLanguage = navigator.language.toLowerCase();
   const translations = __AUTH_LOCALES__;
@@ -102,4 +102,5 @@ export async function authorizeBrowser() {
       }
     });
   });
+  return state;
 }

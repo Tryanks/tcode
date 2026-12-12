@@ -10,14 +10,14 @@ use common::{Silent, TestDir, device, pair_local, silent_host, start_host, wait_
 use tcode_client::{host::Transport, host::TunnelOpener, pairing::PairedHost};
 use tcode_traverse::{
     TraverseHost,
-    preview::{NativeProxy, PreviewEndpoint, PreviewRoutes},
+    preview::{AttachedPreview, DevicePreviewRequest, NativeProxy, PreviewEndpoint, PreviewRoutes},
 };
 
 struct Machine {
     host: Option<TraverseHost>,
     _backend: Silent,
     paired: PairedHost,
-    _transport: Transport,
+    transport: Transport,
     tunnels: Arc<dyn TunnelOpener>,
     _dirs: [TestDir; 2],
 }
@@ -39,7 +39,7 @@ impl Machine {
             host: Some(host),
             _backend: silent,
             paired,
-            _transport: transport,
+            transport,
             tunnels,
             _dirs: [host_dir, dev_dir],
         }
@@ -83,6 +83,61 @@ fn refusal(port: u16) -> String {
     let err = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
     err.to_string()
+}
+
+#[test]
+fn closing_a_fuju_preview_retires_only_its_proxy_and_external_routes() {
+    use serde_json::json;
+    let machine = Machine::start();
+    let live = machine.transport.current_host.as_ref().unwrap().clone();
+    let mut attachment = AttachedPreview::new(live).unwrap();
+    let mut send = |body| {
+        let request: DevicePreviewRequest = serde_json::from_value(body).unwrap();
+        request.respond(Some(&mut attachment))
+    };
+    let open = |slot| json!({"preview_proxy":{"type":"open","slot":slot}});
+    assert!(send(json!({"preview_url":"http://127.0.0.1:8080/"})).is_err());
+    let first = send(open("first")).unwrap().unwrap();
+    assert_eq!(
+        send(open("first")).unwrap().as_deref(),
+        Some(first.as_str())
+    );
+    let second = send(open("second")).unwrap().unwrap();
+    assert_ne!(first, second);
+    let route = json!({"preview_url":"http://127.0.0.1:8080/", "preview_slot":"first"});
+    let external = send(route.clone()).unwrap().unwrap();
+    let address = |origin: &str| url::Url::parse(origin).unwrap().port().unwrap();
+    let mut browser = socket(&format!("127.0.0.1:{}", address(&first)));
+    browser
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    assert!(
+        send(json!({"preview_proxy":{"type":"close","slot":"first"}}))
+            .unwrap()
+            .is_none()
+    );
+    assert!(send(route).is_err());
+    // Dropping a task schedules cancellation on the native transport runtime.
+    match browser.read(&mut [0]) {
+        Ok(0) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ) => {}
+        result => panic!("closed preview still has an active connection: {result:?}"),
+    }
+    for url in [first, external] {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while TcpStream::connect(("127.0.0.1", address(&url))).is_ok() {
+            assert!(
+                std::time::Instant::now() < until,
+                "preview listener outlived its slot"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    assert!(TcpStream::connect(("127.0.0.1", address(&second))).is_ok());
 }
 
 #[test]

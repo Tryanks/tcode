@@ -1,9 +1,11 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "common/page.rs"]
+mod page;
 
-use common::page::*;
 use common::{HEIGHT, WIDTH};
+use page::*;
 use wayland_nest::modifier;
 
 #[test]

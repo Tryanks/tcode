@@ -30,6 +30,7 @@ visualize-mcp = { path = "../visualize-mcp" }
 
 [dev-dependencies]
 agent = { path = "../agent", features = ["test-support"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 tcode-core = { path = "../core", features = ["test-support"] }
 tcode-protocol = { path = "../protocol", features = ["test-support"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }

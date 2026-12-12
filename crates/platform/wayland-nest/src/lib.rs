@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+mod child;
 mod compose;
 mod host;
 mod keys;
@@ -42,9 +43,19 @@ pub struct Crop {
 }
 
 pub enum Event {
-    Copied(String),
-    Paste(Paste),
-    TextInput { view: ViewId, caret: Option<Caret> },
+    PointerPressed(ViewId),
+    Copied {
+        view: Option<ViewId>,
+        text: String,
+    },
+    Paste {
+        view: Option<ViewId>,
+        request: Paste,
+    },
+    TextInput {
+        view: ViewId,
+        caret: Option<Caret>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -20,7 +20,7 @@ use tcode_ui::{
 };
 use tcode_ui::{assets, settings};
 
-mod editor;
+use tcode_editor as editor;
 mod migration;
 #[cfg(target_os = "linux")]
 mod wayland_blur;
@@ -583,7 +583,7 @@ impl MainWindow {
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("ssh-proxy") {
         let args: Vec<String> = std::env::args().skip(2).collect();
-        std::process::exit(editor::proxy::run(&args));
+        std::process::exit(editor::proxy::run(&args, false));
     }
     env_logger::init();
     tcode_services::process::raise_open_file_limit();

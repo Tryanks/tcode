@@ -4,6 +4,7 @@ app:
 attention:
   waiting: "%{harness} があなたの判断を待っています。"
 chat:
+  remote_thread_native: "別のマシンにあるスレッドを表示するには、このリンクをデスクトップまたはモバイルアプリで開いてください。"
   sending: "送信中…"
   waiting_connection: "接続を待っています…"
   retry_delivery: "再試行"
@@ -495,6 +496,7 @@ migration:
   importing: "スレッドをコピー中：%{done} / %{total} · %{bytes} / %{total_bytes}"
   publishing: "仕上げ中…"
   archiving: "元のファイルを削除中…"
+  cancelled: "アップグレードを安全に停止しました。いつでも再試行できます。"
   quitting: "停止中です。データは失われません。次回 Tcode を起動したときにアップグレードを続行します。"
   failed: "アップグレードを完了できませんでした：%{reason}"
 settings:
@@ -1510,6 +1512,7 @@ editor:
     pipe_not_connected: "Tcode は %{machine} に接続していません。Tcode で開いてからもう一度お試しください。"
     pipe_failed: "%{machine} が接続を開きませんでした: %{reason}"
     proxy_no_app: "Tcode が起動していません。Tcode を起動し、そこで「Zed で開く」を選んでください。"
+    proxy_update: "Tcode で「Zed で開く」を選び、このマシンの SSH 設定を更新してください。"
     proxy_not_ours: "このコンピューターの別のユーザーのプログラムが Tcode のパイプを保持しています。Tcode はそれを経由して接続しません。"
 notice:
   switched_branch: "%{branch} に切り替えました"
@@ -1563,6 +1566,7 @@ image_viewer:
   close: "閉じる"
   load_failed: "この画像を読み込めませんでした。"
 preview:
+  remote_isolation_unavailable: "このプラットフォームでは、ペアリングしたマシンごとにブラウザーデータとネットワーク接続を分離できません。"
   external_unavailable: "先にプレビューでリモートのページを開いてください。転送されたブラウザー用リンクは、このプレビューが開いている間だけ使えます。"
   remote_forwarding: "リモートのループバック URL は転送されます。それ以外のアドレスはこのデバイスから開きます。"
   load_error: "%{url} を読み込めませんでした：%{message}（%{code}）"
@@ -1787,6 +1791,7 @@ device:
   failure:
     unsupported: "このデバイスではできません"
     no_camera: "このデバイスにはカメラがありません"
+    local_network_denied: "このネットワーク上のマシンとペアリングするには、システム設定でローカルネットワークへのアクセスを許可してください。"
     camera_denied: "カメラの使用が許可されていません。招待を貼り付けてください。"
     busy: "別のスキャンまたは選択がまだ開いています"
     cannot_open: "スキャナーまたは選択画面を表示できませんでした"

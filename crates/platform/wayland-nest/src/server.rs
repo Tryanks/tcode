@@ -73,6 +73,19 @@ pub struct Nest {
 }
 
 enum Command {
+    AttachChild {
+        view: ViewId,
+        parent: HostPtr,
+        done: std::sync::mpsc::Sender<io::Result<()>>,
+    },
+    PlaceChild {
+        view: ViewId,
+        pos: (i32, i32),
+        size: (i32, i32),
+        crop: crate::Crop,
+        scale: f32,
+        done: std::sync::mpsc::Sender<()>,
+    },
     Attach {
         view: ViewId,
         surface: HostPtr,
@@ -178,6 +191,47 @@ impl Nest {
             view,
             surface: HostPtr(surface),
         });
+    }
+
+    /// Creates an owned child surface below the caller's window hierarchy.
+    ///
+    /// # Safety
+    /// The parent is a live wl_surface on the display passed to start, until detach finishes.
+    pub unsafe fn attach_child(&self, view: ViewId, parent: NonNull<c_void>) -> io::Result<()> {
+        let (done, ready) = std::sync::mpsc::channel();
+        self.send(Command::AttachChild {
+            view,
+            parent: HostPtr(parent),
+            done,
+        });
+        ready
+            .recv()
+            .map_err(|_| io::Error::other("nested compositor closed"))?
+    }
+
+    pub fn place_child(
+        &self,
+        view: ViewId,
+        pos: (i32, i32),
+        size: (i32, i32),
+        crop: crate::Crop,
+        scale: f32,
+    ) {
+        let (done, received) = std::sync::mpsc::channel();
+        self.send(Command::PlaceChild {
+            view,
+            pos,
+            size,
+            crop,
+            scale,
+            done,
+        });
+        // The toolkit can now commit the parent, applying the queued subsurface position.
+        let _ = received.recv();
+    }
+
+    pub fn offer_clipboard(&self) {
+        self.send(Command::OfferClipboard);
     }
 
     pub fn place(&self, view: ViewId, placement: Option<Placement>) {
@@ -387,7 +441,7 @@ pub(crate) struct State {
     keyboard_view: Option<ViewId>,
     spare: Option<char>,
     text_inputs: text_input::TextInputs,
-    copied: Option<(Seat<State>, &'static str)>,
+    copied: Option<(Seat<State>, &'static str, Option<ViewId>)>,
     commands: Sender<Command>,
     events: async_channel::Sender<Event>,
     epoch: Instant,
@@ -475,12 +529,48 @@ impl State {
         Ok(state)
     }
 
+    pub(crate) fn child_pressed(&self, view: ViewId) {
+        let _ = self.events.try_send(Event::PointerPressed(view));
+    }
+
     pub(crate) fn time(&self) -> u32 {
         self.epoch.elapsed().as_millis() as u32
     }
 
     fn handle(&mut self, command: Command) {
         match command {
+            Command::AttachChild { view, parent, done } => {
+                let result = self
+                    .host
+                    .as_mut()
+                    .ok_or_else(|| io::Error::other("Wayland host closed"))
+                    // SAFETY: the bridge keeps the Fuju parent alive until detach finishes.
+                    .and_then(|host| unsafe { host.attach_child(view, parent) });
+                let _ = done.send(result);
+            }
+            Command::PlaceChild {
+                view,
+                pos,
+                size,
+                crop,
+                scale,
+                done,
+            } => {
+                let Some(host) = self.host.as_mut() else {
+                    return;
+                };
+                let Some(child) = host
+                    .targets
+                    .get_mut(&view)
+                    .and_then(|target| target.child.as_mut())
+                else {
+                    return;
+                };
+                let placement = child.place(pos, size, crop, scale);
+                host.flush();
+                self.handle(Command::Place { view, placement });
+                let _ = done.send(());
+            }
             Command::Attach { view, surface } => {
                 let Some(host) = self.host.as_mut() else {
                     return;
@@ -518,6 +608,9 @@ impl State {
             Command::LeaveHost { done } => {
                 if let Some(host) = self.host.take() {
                     host.leave(&self.handle);
+                }
+                if self.client.is_none() {
+                    self.abandoned = true;
                 }
                 let _ = done.send(());
             }
@@ -846,7 +939,7 @@ impl State {
     }
 
     fn read_selection(&mut self) {
-        let Some((seat, mime_type)) = self.copied.take() else {
+        let Some((seat, mime_type, view)) = self.copied.take() else {
             return;
         };
         let (read, write) = match rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) {
@@ -868,7 +961,7 @@ impl State {
             let mut text = String::new();
             match std::fs::File::from(read).read_to_string(&mut text) {
                 Ok(_) => {
-                    let _ = events.try_send(Event::Copied(text));
+                    let _ = events.try_send(Event::Copied { view, text });
                 }
                 Err(error) => log::error!("wayland nest: reading the client's copy: {error}"),
             }
@@ -1167,7 +1260,7 @@ impl SelectionHandler for State {
                 .find(|mime| offered.iter().any(|offer| offer == *mime))
         });
         match text {
-            Some(mime_type) => self.copied = Some((seat, *mime_type)),
+            Some(mime_type) => self.copied = Some((seat, *mime_type, self.keyboard_view)),
             None => {
                 let _ = self.commands.send(Command::OfferClipboard);
             }
@@ -1182,7 +1275,10 @@ impl SelectionHandler for State {
         _seat: Seat<Self>,
         (): &(),
     ) {
-        let _ = self.events.try_send(Event::Paste(Paste(fd)));
+        let _ = self.events.try_send(Event::Paste {
+            view: self.keyboard_view,
+            request: Paste(fd),
+        });
     }
 }
 
