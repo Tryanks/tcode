@@ -76,7 +76,7 @@ public sealed class ToolDockTests
                 terminal = Item("tool-terminal").BoundsInWindow;
                 Assert.IsTrue(chat.Width > 0 && terminal.Width > 0 && chat.Height > 0 && terminal.Height > 0);
                 Assert.IsTrue(chat.Y + chat.Height <= terminal.Y + 1);
-                Assert.IsEmpty(workspace.Error);
+                Assert.IsEmpty(workspace.Error, workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

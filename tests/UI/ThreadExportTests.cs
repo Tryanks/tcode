@@ -49,7 +49,7 @@ public sealed class ThreadExportTests
                 app.Click(app.FindByText("Copy"));
                 WaitFor(() => Shows("Export copied to the clipboard"));
                 StringAssert.Contains(app.Platform.TestClipboard.Text, "Notebook draft");
-                Assert.IsEmpty(workspace.Error);
+                Assert.IsEmpty(workspace.Error, workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

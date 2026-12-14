@@ -1,0 +1,34 @@
+using Microsoft.Data.Sqlite;
+using System.Text.Json.Nodes;
+
+namespace Tcode.Tests;
+
+internal static class ProfileReadback
+{
+    private static string? Read(DirectoryInfo root, string sql, string? id = null)
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(root.FullName, "managed", "profile.sqlite3"),
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        db.Open();
+        using var select = db.CreateCommand();
+        select.CommandText = sql;
+        if (id != null) select.Parameters.AddWithValue("$id", id);
+        return (string?)select.ExecuteScalar();
+    }
+
+    internal static JsonNode? Preference(DirectoryInfo root, params string[] fields)
+    {
+        var json = Read(root, "SELECT settings FROM profile WHERE id=1");
+        if (json == null) return null;
+        var entry = JsonNode.Parse(json);
+        foreach (var field in fields) entry = entry?[field];
+        return entry;
+    }
+
+    internal static JsonNode? Project(DirectoryInfo root, string id) =>
+        Read(root, "SELECT body FROM projects WHERE id=$id", id) is { } json ? JsonNode.Parse(json) : null;
+}

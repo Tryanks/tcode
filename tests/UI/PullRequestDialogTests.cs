@@ -51,7 +51,7 @@ public sealed class PullRequestDialogTests
                 Assert.IsFalse(Shows("Paste a pull request URL, or enter 123 or #123."));
                 app.Press(Key.Enter);
                 WaitFor(() => Shows("That isn't a pull request URL or number."));
-                Assert.IsEmpty(workspace.Error);
+                Assert.IsEmpty(workspace.Error, workspace.Error);
                 app.Press(Key.Escape);
                 WaitFor(() => !field.IsMounted);
                 app.RightClick(app.FindByTestId("header-thread-title"));

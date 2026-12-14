@@ -65,7 +65,7 @@ public sealed class HarnessPagesTests
                 app.Click(scope.FindByLabel("Default permissions"));
                 Wait("Read Only");
                 app.Click(app.FindByRole(SemanticRole.MenuItem, "Read Only"));
-                app.RunUntil(() => File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("read_only"));
+                app.RunUntil(() => (string?)ProfileReadback.Preference(data, "providers", "codex", "default_permission") == "read_only");
                 Wait("Read Only");
                 scope = app.Within(app.Host.OverlayRoots[^1]);
                 Assert.IsNotNull(scope.FindByText("Read Only"));
@@ -99,18 +99,18 @@ public sealed class HarnessPagesTests
                 Assert.AreSame(arguments, scope.FindByLabel("Launch arguments"));
                 Assert.IsTrue(arguments.IsFocused);
                 app.Press(Key.Enter);
-                app.RunUntil(() => File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("--example"));
+                app.RunUntil(() => (string?)ProfileReadback.Preference(data, "acp_agents", "fixture-local", "launch_args") == "--example");
                 Assert.IsNotNull(scope.FindByText("Environment variables"));
                 Assert.IsFalse(scope.FindAll<TextNode>().Any(n => n.Content == "Field Notes account"));
                 app.Click(scope.FindByRole(SemanticRole.Button, "Remove…"));
                 Wait("Cancel");
                 app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByRole(SemanticRole.Button, "Cancel"));
                 Wait("Launch arguments");
-                Assert.IsTrue(File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("fixture-local"));
+                Assert.IsNotNull(ProfileReadback.Preference(data, "acp_agents", "fixture-local"));
                 app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByRole(SemanticRole.Button, "Remove…"));
                 Wait("Cancel");
                 app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByRole(SemanticRole.Button, "Remove"));
-                app.RunUntil(() => !File.ReadAllText(Path.Combine(data.FullName, "settings.json")).Contains("fixture-local"));
+                app.RunUntil(() => ProfileReadback.Preference(data, "acp_agents", "fixture-local") == null);
                 app.RunUntil(() => app.Host.OverlayRoots.IsEmpty);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }

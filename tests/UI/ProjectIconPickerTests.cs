@@ -50,7 +50,7 @@ public sealed class ProjectIconPickerTests
                 app.Click(app.FindByText("Use image"));
                 WaitFor(() => !Shows("Change project icon"));
                 Assert.AreEqual(1, Directory.GetFiles(Path.Combine(directory.FullName, "project-icons"), "*.png").Length);
-                Assert.IsEmpty(workspace.Error);
+                Assert.IsEmpty(workspace.Error, workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }

@@ -37,6 +37,8 @@ public sealed class SidebarIntegrationTests
                 var project = await host.RequestAsync("command", "create_project", new JsonObject { ["root"] = path }, timeout.Token);
                 projectId = (string)project!["content"]!;
             }
+            Assert.AreEqual(path, (string?)ProfileReadback.Project(directory, projectId)?["root"]);
+            Assert.AreEqual("grouped", (string?)DevicePreferences.Read("sidebar_layout"));
             using var app = UITest.Mount(() => new Machines(), new Size(1200, 800));
             var workspace = app.Find<Workspace>();
             try
