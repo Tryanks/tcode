@@ -8,14 +8,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private readonly Dictionary<(string Host, string Session, string Request, string Question), QuestionAnswer> questionAnswers = [];
-
-    private sealed class QuestionAnswer
-    {
-        public Signal<string> FreeText { get; } = new("");
-        public Signal<string[]> Choices { get; } = new([]);
-    }
-
     private Node PendingDecisions()
     {
         var requests = Column().Gap(6).AlignItems(Align.Stretch);
@@ -34,17 +26,84 @@ public sealed partial class Workspace
     private static readonly ColorToken WaitingFill = ColorToken.Define(Fuju.Color.Hex(0xf1f4fd), Fuju.Color.Hex(0x21293a));
     private readonly Dictionary<(string Host, string Session, string Request), QuestionPage> requestPages = [];
 
-    private sealed class QuestionPage
+    private sealed class QuestionPage(string owner, bool expanded)
     {
-        internal readonly Signal<bool> Expanded = new(true);
-        internal readonly Signal<int> Index = new(0);
+        internal string Owner { get; } = owner;
+        internal readonly Signal<bool> Expanded = new(expanded);
+        internal readonly Signal<bool> Sending = new(false);
+        internal readonly Questionnaire Answers = new();
     }
 
-    private QuestionPage RequestPage(string session, string request)
+    private QuestionPage RequestPage(string session, string request, bool expanded = true)
     {
         var key = (HostId, session, request);
-        if (!requestPages.TryGetValue(key, out var page)) requestPages[key] = page = new();
+        if (!requestPages.TryGetValue(key, out var page)) requestPages[key] = page = new(SessionId, expanded);
         return page;
+    }
+
+    private void DiscardResolvedRequests()
+    {
+        if (requestPages.Count == 0 || SessionStatus == null) return;
+        var pending = new HashSet<(string, string)>();
+        void Add(string session, JsonNode? approvals, JsonNode? input)
+        {
+            foreach (var approval in Elements(approvals)) pending.Add((session, Field(approval, "id")));
+            if (input != null) pending.Add((session, Field(input, "request_id")));
+        }
+        Add(SessionId, SessionStatus["pending_approvals"], SessionStatus["pending_user_input"]);
+        foreach (var child in Elements(SessionStatus["child_requests"]))
+            Add(Field(child, "child_id"), child["approvals"], child["user_input"]);
+        foreach (var (key, page) in requestPages)
+            if (key.Host == HostId && page.Owner == SessionId && !pending.Contains((key.Session, key.Request)))
+                requestPages.Remove(key);
+    }
+
+    private async Task Respond(QuestionPage page, string action, JsonObject message)
+    {
+        if (ViewOnly || page.Sending.Value) return;
+        page.Sending.Value = true;
+        if (await SendCommand(action, message).ConfigureAwait(false) == null)
+            window.Post(() => page.Sending.Value = false);
+    }
+
+    private void AdvanceQuestion(string session, string request, QuestionPage page, JsonNode[] questions, int index)
+    {
+        if (ViewOnly || page.Sending.Value || page.Answers.Advance(questions, index) is not { } response) return;
+        _ = Respond(page, "respond_user_input", new()
+            { ["session_id"] = session, ["request_id"] = request, ["answers"] = response });
+    }
+
+    private JsonNode? BlockingQuestion => SessionStatus?["pending_user_input"] is { } request &&
+        Field(request, "delivery") != "async" ? request : null;
+
+    private bool AnswerFromComposer(JsonNode request, MessageDraft draft, int? option = null)
+    {
+        if (ViewOnly || Flag(SessionStatus, "conversation_read_only")) return false;
+        var questions = Elements(request["questions"]).ToArray();
+        if (questions.Length == 0) return false;
+        string requestId = Field(request, "request_id");
+        var page = RequestPage(SessionId, requestId);
+        if (page.Sending.Value) return false;
+        int i = Math.Clamp(page.Answers.Index.Value, 0, questions.Length - 1);
+        var question = questions[i];
+        var answer = page.Answers.For(question);
+        bool multiple = Flag(question, "multi_select");
+        if (option is { } at)
+        {
+            var choices = Elements(question["options"]).ToArray();
+            if ((uint)at >= choices.Length || draft.Text.Value.Length != 0) return false;
+            answer.Toggle(Field(choices[at], "label"), multiple);
+            if (multiple) return true;
+        }
+        else
+        {
+            var typed = draft.Text.Value.Trim();
+            if (typed.Length == 0) return false;
+            answer.Edit(typed, multiple);
+            UpdateMessageText(SessionId, draft, "");
+        }
+        AdvanceQuestion(SessionId, requestId, page, questions, i);
+        return true;
     }
 
     private static Node RequestSurface(Node body) => Column(body).AlignItems(Align.Stretch).Background(WaitingFill)
@@ -63,7 +122,8 @@ public sealed partial class Workspace
     private Node ApprovalPanel(string session, JsonNode request)
     {
         string id = Field(request, "id");
-        var expanded = RequestPage(session, id).Expanded;
+        var page = RequestPage(session, id);
+        var expanded = page.Expanded;
         var kind = request["kind"];
         var (key, icon) = Field(kind, "kind") switch
         {
@@ -96,7 +156,7 @@ public sealed partial class Workspace
             return Column(Stack().Height(1).Background(Design.Border), ScrollView(details).MaxHeight(240)).AlignItems(Align.Stretch);
         }));
         var options = Wrap().Gap(8).MinWidth(0).Grow();
-        void Decide(JsonNode? decision) => Command("respond_approval", new()
+        void Decide(JsonNode? decision) => _ = Respond(page, "respond_approval", new()
             { ["session_id"] = session, ["request_id"] = id, ["decision"] = decision });
         foreach (var option in Elements(request["options"]))
         {
@@ -110,7 +170,7 @@ public sealed partial class Workspace
         if (reviewed) body.Add(Text(L("approval.space_reviewed_only")).Wrap().Padding(14, 4, 14, 4));
         body.Add(Stack().Height(1).Background(Design.Border));
         body.Add(Row(options, ApprovalButton(L("approval.cancel_turn"), () => Decide(JsonValue.Create("cancel")), ghost: true))
-            .Gap(8).AlignItems(Align.Start).Padding(12, 8).Enabled(!ViewOnly && !reviewed));
+            .Gap(8).AlignItems(Align.Start).Padding(12, 8).Enabled(() => !ViewOnly && !reviewed && !page.Sending.Value));
         return RequestSurface(body);
     }
 
@@ -129,56 +189,28 @@ public sealed partial class Workspace
         var questions = Elements(request["questions"]).ToArray();
         if (questions.Length == 0) return Stack();
         string requestId = Field(request, "request_id");
-        var page = RequestPage(session, requestId);
-        var answers = new List<QuestionAnswer>();
-        foreach (var question in questions)
-        {
-            var key = (HostId, session, requestId, Field(question, "id"));
-            if (!questionAnswers.TryGetValue(key, out var answer))
-            {
-                answer = new QuestionAnswer();
-                answer.FreeText.Value = Field(question, "prefill");
-                questionAnswers[key] = answer;
-            }
-            answers.Add(answer);
-        }
-        bool Answered(int i) => Flag(questions[i], "optional") || answers[i].Choices.Value.Length > 0 ||
-            !string.IsNullOrWhiteSpace(answers[i].FreeText.Value);
-        void Advance(int current)
-        {
-            if (ViewOnly) return;
-            if (Enumerable.Range(0, questions.Length).FirstOrDefault(i => !Answered(i), -1) is >= 0 and var next)
-            {
-                page.Index.Value = next;
-                return;
-            }
-            if (current < questions.Length - 1) { page.Index.Value = current + 1; return; }
-            var response = new JsonObject();
-            for (int i = 0; i < questions.Length; i++)
-            {
-                var values = answers[i].Choices.Value.Concat([answers[i].FreeText.Value.Trim()]).Where(s => s.Length > 0).Distinct().ToArray();
-                response[Field(questions[i], "id")] = Flag(questions[i], "multi_select")
-                    ? new JsonArray(values.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray()) : JsonValue.Create(values.FirstOrDefault() ?? "");
-            }
-            Command("respond_user_input", new() { ["session_id"] = session, ["request_id"] = requestId, ["answers"] = response });
-        }
+        bool blocking = Field(request, "delivery") != "async";
+        var page = RequestPage(session, requestId, blocking);
+        bool Answered(int i) => Flag(questions[i], "optional") || page.Answers.For(questions[i]).HasValue;
+        void Advance(int i) => AdvanceQuestion(session, requestId, page, questions, i);
         return RequestSurface(Dynamic(() =>
         {
-            int i = Math.Clamp(page.Index.Value, 0, questions.Length - 1);
+            int i = Math.Clamp(page.Answers.Index.Value, 0, questions.Length - 1);
             var question = questions[i];
-            var answer = answers[i];
-            bool multi = Flag(question, "multi_select"), blocking = Field(request, "delivery") != "async";
+            var answer = page.Answers.For(question);
+            bool multi = Flag(question, "multi_select");
             string title = Field(question, "header");
             if (title.Length == 0) title = L("userinput.async_header");
             var header = Row(RequestTile("circle-question-mark"), Text(title).FontSize(14).FontWeight(500).Grow().MinWidth(0))
                 .Gap(10).Padding(12, 9).AlignItems(Align.Center);
+            if (Flag(question, "optional")) header.Add(Text(L("userinput.optional")).FontSize(12).Color(Design.Muted));
             if (questions.Length > 1)
             {
-                header.Add(Design.IconButton("chevron-left", L("userinput.previous"), () => page.Index.Value = i - 1, 14, 24).Enabled(i > 0));
+                header.Add(Design.IconButton("chevron-left", L("userinput.previous"), () => page.Answers.Index.Value = i - 1, 14, 24).Enabled(i > 0));
                 header.Add(Text(L("userinput.question_count").Replace("%{index}", (i + 1).ToString()).Replace("%{total}", questions.Length.ToString())).FontSize(12));
-                header.Add(Design.IconButton("chevron-right", L("userinput.next_question"), () => page.Index.Value = i + 1, 14, 24).Enabled(i + 1 < questions.Length));
+                header.Add(Design.IconButton("chevron-right", L("userinput.next_question"), () => page.Answers.Index.Value = i + 1, 14, 24).Enabled(i + 1 < questions.Length));
             }
-            header.Add(Design.IconButton(page.Expanded.Value ? "chevron-down" : "chevron-up", L("userinput.collapse"), () => page.Expanded.Value = !page.Expanded.Value));
+            header.Add(Design.IconButton(page.Expanded.Value ? "chevron-down" : "chevron-up", L(page.Expanded.Value ? "userinput.collapse" : "userinput.answer"), () => page.Expanded.Value = !page.Expanded.Value));
             var panel = Column(header).AlignItems(Align.Stretch);
             if (!page.Expanded.Value) return panel;
             panel.Add(Stack().Height(1).Background(Design.Border));
@@ -202,27 +234,25 @@ public sealed partial class Workspace
                     .Hover(s => s.Background(Design.Hover)).Role(Fuju.Accessibility.SemanticRole.Button)
                     .AccessibleName(label).AccessibleDescription(hint).Clickable(() =>
                     {
-                        if (multi) answer.Choices.Value = answer.Choices.Value.Contains(label)
-                            ? answer.Choices.Value.Where(v => v != label).ToArray() : [..answer.Choices.Value, label];
-                        else { answer.Choices.Value = [label]; answer.FreeText.Value = ""; Advance(i); }
+                        answer.Toggle(label, multi);
+                        if (!multi) Advance(i);
                     }));
             }
-            var input = TextField(() => answer.FreeText.Value, text =>
-            {
-                answer.FreeText.Value = text;
-                if (!multi && text.Length > 0) answer.Choices.Value = [];
-            }).Placeholder(L("userinput.custom_placeholder")).AccessibleName(Field(question, "question")).Grow().MinWidth(0)
+            TextEditorNode? input = null;
+            input = TextField(() => answer.FreeText.Value, text => answer.Edit(text, multi))
+                .Placeholder(L("userinput.custom_placeholder")).AccessibleName(Field(question, "question")).Grow().MinWidth(0)
                 .Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent).Padding(10, 4).FontSize(14)
                 .Hover(style => style.Background(Fuju.Color.Transparent)).Focused(style => style.Background(Fuju.Color.Transparent))
-                .OnKeyDown(e => { if (e.Key == Key.Enter && Answered(i)) { e.Handled = true; Advance(i); } });
-            body.Add(Row(input, Design.IconButton("arrow-up", L("userinput.submit_custom"), () => Advance(i), 12, Design.Compact ? 44 : 20)
-                    .Enabled(() => Answered(i)).AlignSelf(Align.End)).MinHeight(38).AlignItems(Align.Center)
+                .OnKeyDown(e => { if (e.Key == Key.Enter && input?.IsComposing != true && Answered(i)) { e.Handled = true; Advance(i); } });
+            body.Add(Row(input, Dynamic(() => Design.IconButton("arrow-up",
+                    L(Flag(question, "optional") && !answer.HasValue ? "userinput.skip" : "userinput.submit_custom"),
+                    () => Advance(i), 12, Design.Compact ? 44 : 24).Enabled(() => Answered(i)).AlignSelf(Align.End))).MinHeight(38).AlignItems(Align.Center)
                 .Padding(8, 0, 0, 0).Gap(8).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(10));
             if (multi) body.Add(Row(Text(L("userinput.multi_hint")).Color(Design.Muted).FontSize(12).Grow(),
                 ChatAction("", L(i == questions.Length - 1 ? "userinput.done" : "userinput.next_question"), () => Advance(i))
                     .Enabled(() => Answered(i))).Gap(8).AlignItems(Align.Center));
             else if (!blocking) body.Add(Text(L("userinput.async_hint")).Color(Design.Muted).FontSize(12).Wrap());
-            panel.Add(body.Enabled(!ViewOnly));
+            panel.Add(body.Enabled(() => !ViewOnly && !page.Sending.Value));
             return panel;
         }));
     }

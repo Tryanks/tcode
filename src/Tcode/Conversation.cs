@@ -90,7 +90,10 @@ public sealed partial class Workspace
         var content = message?["content"];
         switch (Field(message, "type"))
         {
-            case "session_status_replaced": case "session_plan_replaced":
+            case "session_status_replaced":
+                DiscardResolvedRequests();
+                goto case "session_plan_replaced";
+            case "session_plan_replaced":
             case "providers_replaced": case "settings_snapshot": case "settings_replaced": case "scope_snapshot":
                 ConversationControlsRevision++;
                 break;
@@ -315,9 +318,19 @@ public sealed partial class Workspace
             .Disabled(s => s.Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent))
             .OnKeyDown(e =>
             {
-                if (completions.Handle(e)) return;
-                if (e.Key != Key.Enter) return;
+                if (e.Target is TextEditorNode { IsComposing: true }) return;
                 var modifiers = e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock);
+                if (BlockingQuestion is { } request)
+                {
+                    if (modifiers == KeyModifiers.None && e.Key.IsCharacter && e.Key.CodePoint is >= '1' and <= '9' &&
+                        AnswerFromComposer(request, draft, e.Key.CodePoint - '1'))
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+                }
+                else if (completions.Handle(e)) return;
+                if (e.Key != Key.Enter) return;
                 bool steer = modifiers == ((OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()) ? KeyModifiers.Meta : KeyModifiers.Control);
                 if (modifiers != KeyModifiers.None && !steer) return;
                 e.Handled = true;
@@ -582,15 +595,19 @@ public sealed partial class Workspace
     {
         _ = Revision;
         _ = draft.Changes.Value;
-        return SessionId.Length != 0 && !ViewOnly && !Flag(SessionStatus, "conversation_read_only") &&
-            !Flag(SessionStatus, "checkout_blocked") && !draft.Busy.Value &&
-            (draft.FinishSpeech != null || !string.IsNullOrWhiteSpace(draft.Text.Value) || draft.Files.Count != 0 || Elements(SessionStatus?["terminal_contexts"]).Any());
+        if (SessionId.Length == 0 || ViewOnly || Flag(SessionStatus, "conversation_read_only") || draft.Busy.Value) return false;
+        bool hasText = draft.FinishSpeech != null || !string.IsNullOrWhiteSpace(draft.Text.Value);
+        if (BlockingQuestion is { } request)
+            return hasText && !RequestPage(SessionId, Field(request, "request_id")).Sending.Value;
+        return !Flag(SessionStatus, "checkout_blocked") && (hasText || draft.Files.Count != 0 ||
+            Elements(SessionStatus?["terminal_contexts"]).Any() || Elements(SessionStatus?["review_comment_drafts"]).Any());
     }
 
     private async Task SubmitMessage(string host, string id, MessageDraft draft, bool steer)
     {
         if (HostId != host || SessionId != id || !CanSend(draft)) return;
         if (draft.FinishSpeech is { } finish) { finish(steer); return; }
+        if (BlockingQuestion is { } request) { AnswerFromComposer(request, draft); return; }
         string original = draft.Text.Value;
         if (await TryLocalComposerCommand(id, draft, original.Trim())) return;
         var files = draft.Files.ToArray();
