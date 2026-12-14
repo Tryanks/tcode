@@ -365,7 +365,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     public async ValueTask DisposeAsync()
     {
         stopping = true;
-        timer?.Cancel();
+        if (timer is { IsCancellationRequested: false }) timer.Cancel();
         host.Started -= Started;
         host.Appended -= Appended;
         host.SettingsChanged -= SettingsChanged;
