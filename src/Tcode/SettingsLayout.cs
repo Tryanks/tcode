@@ -1,6 +1,7 @@
 using Fuju;
 using Fuju.Accessibility;
 using Fuju.Fluent;
+using Fuju.Graphics;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -77,16 +78,21 @@ public sealed partial class Workspace
         var leading = Show(canGoBack, () => Dynamic(() =>
         {
             string label = parent();
-            var button = Row(Design.Icon("chevron-left", 16), Text(label).FontSize(16).MaxLines(1))
+            var button = Row(Design.Icon("chevron-left", 16),
+                    Show(() => window.Size.Width >= 408, () => Text(label).FontSize(16).MaxLines(1).MinWidth(0)))
                 .Height(44).Padding(12, 0).AlignItems(Align.Center).Gap(8).Clickable(back)
                 .Focusable().Role(SemanticRole.Button).AccessibleName(label).TestId("compact-back");
             window.Post(() => { if (button.IsMounted && window.FocusedNode == null) button.Focus(); });
             return button;
         }));
+        // Reserve equal side slots. A translated parent label must never paint
+        // over the title when the keyboard or a split view narrows the window.
+        float SideWidth() => window.Size.Width < 408 ? 52 : Math.Min(160, window.Size.Width * .30f);
         var heading = Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).MaxLines(1)
-            .MaxWidth(Math.Max(92, AppWindow.Current.Size.Width - 174)).AlignSelf(Align.Center, Align.Center);
-        return Column(Stack(heading, Row(leading, Spacer().Grow(), right(), Design.Caption()).Height(52).Padding(8, 0)
-                .AlignItems(Align.Center)).Height(52), FadedHairline()).AlignItems(Align.Stretch);
+            .Grow().MinWidth(0).TextAlign(TextAlignment.Center).Padding(4, 0).Clip().TestId("compact-heading");
+        return Column(Row(Row(leading).Width(SideWidth).AlignItems(Align.Center).Clip(), heading,
+                Row(right()).Width(SideWidth).AlignItems(Align.Center).Justify(Justify.End).Clip(), Design.Caption())
+            .Height(52).Padding(8, 0).AlignItems(Align.Center), FadedHairline()).AlignItems(Align.Stretch);
     }
 
     private Node SettingsNavigation(bool compact)
