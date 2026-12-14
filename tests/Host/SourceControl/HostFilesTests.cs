@@ -211,6 +211,26 @@ public sealed class HostFilesTests
     }
 
     [TestMethod]
+    public async Task LinkedProfileParentDoesNotConfuseThreadOwnershipOrGrantSiblingAccess()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var target = home.CreateSubdirectory("physical");
+        var alias = Directory.CreateSymbolicLink(Path.Combine(home.FullName, "alias"), target.FullName);
+        var profile = Directory.CreateDirectory(Path.Combine(alias.FullName, "profile"));
+        await using var host = new HostRuntime(profile.FullName);
+        host.Sessions["mine"] = new SessionState("mine") { Meta = new() { ["project_id"] = "one", ["cwd"] = home.CreateSubdirectory("repo").FullName } };
+        var access = new WorkspaceAccess(host, new HostPeer("peer", SpaceId: "space", ProjectIds: new HashSet<string> { "one" }));
+        var mine = profile.CreateSubdirectory("attachments/mine").FullName;
+        var other = profile.CreateSubdirectory("attachments/other").FullName;
+        var file = Path.Combine(mine, "pasted.png");
+        await File.WriteAllTextAsync(file, "image");
+        Assert.AreEqual(WorkspaceAccess.RealPath(file), access.Read(file));
+        Directory.CreateSymbolicLink(Path.Combine(mine, "link"), other);
+        Assert.Throws<ProtocolException>(() => access.Read(Path.Combine(mine, "link", "secret.png")));
+        Assert.Throws<ProtocolException>(() => access.Attachment(Path.Combine(mine, "link", "secret.png"), file: true));
+    }
+
+    [TestMethod]
     public async Task SharedClientCanOnlyReadItsWorkspaceAndManageItsOwnAttachments()
     {
         var project = home.CreateSubdirectory("one").FullName;

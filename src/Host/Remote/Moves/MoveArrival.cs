@@ -40,10 +40,12 @@ public sealed partial class RemoteModule
         return LocalPath(path);
     }
 
-    private bool Taken(string path) => Path.GetDirectoryName(path) == null ||
-        Within(host.DataDirectory, path) || Within(path, host.DataDirectory) ||
-        arrivingRoots.Any(root => Within(root, path) || Within(path, root)) ||
-        host.Projects.Values.Any(p => Within(p.Required("root"), path) || Within(path, p.Required("root")));
+    private bool Taken(string path)
+    {
+        bool Overlaps(string root) => Within(root, path) || Within(path, root);
+        return Path.GetDirectoryName(path) == null || Overlaps(LocalPath(host.DataDirectory)) ||
+            arrivingRoots.Any(Overlaps) || host.Projects.Values.Any(p => Overlaps(LocalPath(p.Required("root"))));
+    }
 
     private string ArrivalRoot(string value, bool placed = false)
     {
@@ -56,7 +58,7 @@ public sealed partial class RemoteModule
     private string SuggestedRoot(string name)
     {
         var parent = Absolute((string?)host.Settings["new_project_dir"] ?? "~/TcodeProjects");
-        if (Within(host.DataDirectory, parent) || host.Projects.Values.Any(p => Within(p.Required("root"), parent)))
+        if (Within(LocalPath(host.DataDirectory), parent) || host.Projects.Values.Any(p => Within(LocalPath(p.Required("root")), parent)))
             throw new ProtocolException("invalid_move_root", "The default project directory is inside an existing project.");
         var leaf = Path.GetFileName(name.Replace('\\', '/').TrimEnd('/'));
         if (leaf is "" or "." or ".." || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) leaf = "project";

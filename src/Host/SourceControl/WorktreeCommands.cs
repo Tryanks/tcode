@@ -4,7 +4,7 @@ namespace Tcode.Host;
 
 public sealed partial class SourceControlModule
 {
-    private string TreeDirectory => Path.Combine(host.DataDirectory, "worktrees");
+    private string TreeDirectory => Path.Combine(WorkspaceAccess.LocalPath(host.DataDirectory), "worktrees");
 
     private static IEnumerable<ManagedWorktree> Owned(SessionState session)
     {
@@ -16,9 +16,9 @@ public sealed partial class SourceControlModule
     private bool InUse(string path, string branch, SessionState? excluding = null)
     {
         if (host.Extras["kept_worktrees"] is JsonArray kept && kept.Any(p =>
-                p != null && WorkspaceAccess.Within(path, p.GetValue<string>()))) return true;
+                p != null && WorkspaceAccess.Within(path, WorkspaceAccess.LocalPath(p.GetValue<string>())))) return true;
         return host.Sessions.Values.Any(other => other != excluding &&
-            (WorkspaceAccess.Within(path, other.Cwd) || Owned(other).Any(owned => owned.Branch == branch ||
+            (WorkspaceAccess.Within(path, WorkspaceAccess.LocalPath(other.Cwd)) || Owned(other).Any(owned => owned.Branch == branch ||
                 WorkspaceAccess.PathComparer.Equals(owned.Path, path))));
     }
 
@@ -52,7 +52,7 @@ public sealed partial class SourceControlModule
         }, cancel);
         if (harness)
         {
-            if (!WorkspaceAccess.Within(root, directory) && !Owned(session).Any(item =>
+            if (!WorkspaceAccess.Within(root, WorkspaceAccess.LocalPath(directory)) && !Owned(session).Any(item =>
                 WorkspaceAccess.PathComparer.Equals(item.Root, root) || WorkspaceAccess.PathComparer.Equals(item.Path, root)))
                 throw new ProtocolException("out_of_scope", "The requested checkout does not belong to this thread.");
             var prior = Owned(session).FirstOrDefault(item => WorkspaceAccess.PathComparer.Equals(item.Path, path));

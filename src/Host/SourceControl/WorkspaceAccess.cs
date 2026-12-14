@@ -31,7 +31,9 @@ internal sealed class WorkspaceAccess
     {
         path = local ? LocalPath(path) : RealPath(path);
         if (workspaces == null || workspaces.Any(root => Within(RealPath(root), path))) return path;
-        if (sessionFolders!.Any(root => Within(root, path) && Within(RealPath(attachments), path))) return path;
+        var physical = RealPath(attachments);
+        if (Within(physical, path) && sessionFolders!.Any(root =>
+            Within(Path.Combine(physical, Path.GetFileName(root)), path))) return path;
         throw Outside();
     }
 

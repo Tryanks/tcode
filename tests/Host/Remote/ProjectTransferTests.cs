@@ -121,7 +121,7 @@ public sealed class ProjectTransferTests
         Assert.AreEqual("target_refuses", (string?)refused["blockers"]?[0]?["type"]);
         await Accept();
         var preview = (await Preview())["content"]!;
-        Assert.AreEqual(Destination, (string?)preview["default_root"]);
+        Assert.AreEqual(WorkspaceAccess.LocalPath(Destination), (string?)preview["default_root"]);
         Assert.AreEqual(1, (int?)preview["threads"]);
         Assert.AreEqual(1, (int?)preview["archived_threads"]);
         Assert.AreEqual(contents.LongLength, (long?)preview["bytes"]);
@@ -164,11 +164,11 @@ public sealed class ProjectTransferTests
         await ProfileStore.OpenAsync(profile, cancel: Cancel);
         var project = profile.Projects.Values.Single();
         Assert.AreNotEqual("project", project.Required("id"));
-        Assert.AreEqual(Destination, project.Required("root"));
+        Assert.AreEqual(WorkspaceAccess.LocalPath(Destination), project.Required("root"));
         var session = profile.Session("active");
         Assert.AreEqual(project.Required("id"), session.ProjectId);
         Assert.AreEqual(Source, (string?)session.Meta["moved_from"]);
-        Assert.AreEqual(Destination, session.Cwd);
+        Assert.AreEqual(WorkspaceAccess.LocalPath(Destination), session.Cwd);
         Assert.IsNull(session.Meta["profile_id"]);
         Assert.AreEqual(6, session.Records.Count);
         Assert.AreEqual("thread_moved", (string?)session.Records[^1]["event"]?["type"]);

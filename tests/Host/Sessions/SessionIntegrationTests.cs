@@ -62,7 +62,7 @@ public sealed class SessionIntegrationTests
             await Task.Delay(30, timeout.Token);
         Assert.IsFalse(state.Meta.ContainsKey("draft_text"));
         Assert.AreNotEqual(repo.Root, state.Cwd);
-        Assert.AreEqual(repo.Root, (string?)state.Meta["worktree"]?["root_project_path"]);
+        Assert.AreEqual(WorkspaceAccess.LocalPath(repo.Root), (string?)state.Meta["worktree"]?["root_project_path"]);
         Assert.AreEqual("initial\n", await File.ReadAllTextAsync(Path.Combine(state.Cwd, "file.txt")));
         Assert.AreEqual("Hold this", (string?)state.Extras["queue"]?[0]?["text"]);
         StringAssert.Contains(state.Records[^1]["event"]!["error"]!.ToString(), "executable");
