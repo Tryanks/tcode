@@ -53,6 +53,11 @@ public sealed partial class Workspace
     private void JumpToRailItem(string id)
     {
         if (id.Length == 0) return;
+        if (conversationLog.ItemKey(id) is { } key)
+        {
+            if (visibleEntryKeys.TryGetValue(key, out var group)) Expansion(group).Value = true;
+            Expansion(key).Value = true;
+        }
         messageHit = new(SessionId, id);
         window.Post(RevealMessageHit);
     }

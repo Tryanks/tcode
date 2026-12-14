@@ -139,33 +139,7 @@ public sealed partial class Workspace
                     item = new VisualCard(this, visual, Field(value, "status") == "in_progress");
                     break;
                 }
-                var isCommand = entry.Kind == "command_execution";
-                string title = Field(value, isCommand ? "command" : "name");
-                var output = new Signal<string>(isCommand ? entry.Text : Field(value, "output"));
-                item = ToolDisclosure(entry, () =>
-                {
-                    var tool = Column().Gap(4).AlignItems(Align.Stretch);
-                    if (value["input"] is { } input) tool.Add(Code(input is JsonArray array ? string.Join("\n", Elements(array)) : input.ToString()));
-                    tool.Add(Text(() => output.Value).Font(CodeFont).Wrap().Selectable());
-                    if (entry.Elided != 0)
-                        tool.Add(Button(L("chat.load_full_output"), async () =>
-                        {
-                            if (host != HostId || id != SessionId) return;
-                            var answer = await Query("read_item_output", new() { ["session_id"] = id, ["item_id"] = entry.ItemId });
-                            if (Field(answer, "type") == "item_output") output.Value = Field(answer, "content");
-                        }));
-                    if (value["exit_code"] is { } exit) tool.Add(Body("$? = " + exit));
-                    var images = Wrap().Gap(8);
-                    int index = 0;
-                    foreach (var image in Elements(value["image_reads"]))
-                    {
-                        images.Add(ImageTile($"{title} · {index + 1}", OriginalItem(id, entry.ItemId, index),
-                            120, 80, Field(image, "data_base64")));
-                        index++;
-                    }
-                    if (index > 0) tool.Add(images);
-                    return tool;
-                });
+                item = ToolDisclosure(entry, () => ActivityDetails(entry));
                 break;
             case "subagent":
                 item = Expander(Field(value, "agent_type") + " · " + Field(value, "description"), () => LinkedMarkdown(Field(value, "summary")));

@@ -9,7 +9,14 @@ public sealed partial class Workspace
 {
     private Dictionary<string, string> visibleEntryKeys = [];
     private Dictionary<string, ConversationEntry> activityRows = [];
-    private readonly HashSet<string> openActivity = [];
+    private readonly Dictionary<(string Session, string Key), Signal<bool?>> expandedActivities = [];
+
+    private Signal<bool?> Expansion(string key)
+    {
+        var address = (SessionId, key);
+        if (!expandedActivities.TryGetValue(address, out var signal)) expandedActivities[address] = signal = new(null);
+        return signal;
+    }
 
     private IReadOnlyList<ConversationEntry> ConversationRows()
     {
@@ -24,6 +31,7 @@ public sealed partial class Workspace
             rows.Add(group);
             groups.Add(key, group);
         }
+        var commands = new Dictionary<string, CommandState>();
         var existing = visibleEntryKeys;
         visibleEntryKeys = [];
         var unreadable = source.Where(entry => entry.Kind == "unreadable_record").ToArray();
@@ -75,7 +83,7 @@ public sealed partial class Workspace
             var activities = new List<ConversationEntry>(i - start);
             for (int at = start; at < i; at++)
             {
-                activities.Add(source[at]);
+                activities.Add(PresentCommand(source[at], commands));
                 visibleEntryKeys[source[at].Key] = key;
             }
             AddGroup(entry, key, "work_log", activities);
@@ -84,6 +92,8 @@ public sealed partial class Workspace
             if (rows[index].Kind == "turn_time")
                 rows[index] = rows[index] with { HasFollowingTurn = true };
         activityRows = groups;
+        commandCards = commands;
+        commandSession = SessionId;
         return rows;
     }
 
@@ -153,25 +163,22 @@ public sealed partial class Workspace
         Count(families["read"].Count() + families["image_read"].Count(), "read_one", "reads");
         Count(families["search"].Count(), "search_one", "searches");
         if (parts.Count == 0) Count(items.Count, "activity_one", "activities");
-        string key = HostId + "/" + SessionId + "/" + group.Key;
-        var open = new Signal<bool>(openActivity.Contains(key));
+        var open = Expansion(group.Key);
+        bool Expanded() => open.Value ?? items.Any(LiveCommand);
         string label = string.Join(" · ", parts);
         long? Started(ConversationEntry entry) =>
             entry.Position >= 0 && entry.Position < Records.Count ? (long?)Records[entry.Position]["ts"] : null;
         long? start = items.Min(Started), end = items.Max(entry => entry.FinishedAt ?? Started(entry));
         string? duration = start is long first && end is long last && last > first ? TurnDuration(last - first) : null;
-        var header = Row(Dynamic(() => Design.Icon(open.Value ? "chevron-down" : "chevron-right", 12)),
+        var header = Row(Dynamic(() => Design.Icon(Expanded() ? "chevron-down" : "chevron-right", 12)),
             Text(label).FontSize(14)).Padding(6, 0).Gap(6).AlignItems(Align.Center)
             .MinHeight(Design.Compact ? 44 : 28).CornerRadius(6).AlignSelf(Align.Start).Foreground(Design.Muted);
         if (duration != null) header.Add(Text(duration).Font(Design.Mono).FontSize(12));
         header.Hover(style => style.Background(Design.Hover)).Pressed(style => style.Background(Design.Active))
-            .Role(SemanticRole.Button).AccessibleName(label).Clickable(() =>
-            {
-                if (open.Value) openActivity.Remove(key); else openActivity.Add(key);
-                open.Value = !open.Value;
-            });
+            .Role(SemanticRole.Button).AccessibleName(label).Focusable().TestId("activity-group-" + group.Key)
+            .Clickable(() => open.Value = !Expanded());
         return Column(header,
-            Show(() => open.Value, () => Column(items.Select(entry => RenderConversationEntry(entry, null)).ToArray()).Gap(4).Padding(22, 0, 0, 0)))
+            Show(Expanded, () => Column(items.Select(entry => RenderConversationEntry(entry, null)).ToArray()).Gap(4).Padding(22, 0, 0, 0)))
             .AlignItems(Align.Stretch).Gap(4);
     }
 
@@ -187,23 +194,26 @@ public sealed partial class Workspace
         string verb = L("tools.verb." + (command ? "run." : "call.") + form);
         string name = command ? "" : Field(entry.Data, "name");
         string argument = command ? Field(entry.Data, "command") : ToolArgument(entry.Data["input"]);
-        var expanded = new Signal<bool>(false);
+        var expanded = Expansion(entry.Key);
+        bool Expanded() => expanded.Value ?? LiveCommand(entry);
         var heading = Row(Design.Icon(command ? "square-terminal" : "wrench", 14).Foreground(Design.Muted),
             Text(verb).FontSize(14).LineHeight(20).FontWeight(500).Color(Design.Ink));
         if (name.Length > 0)
             heading.Add(Text(name).FontSize(14).LineHeight(20).FontWeight(500).Color(Design.Ink).MaxLines(1));
         if (argument.Length > 0)
             heading.Add(Text(argument).Font(command ? Design.Mono : Design.Sans).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).MinWidth(0));
-        heading.Add(Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)));
+        if (command && Field(entry.Data, "exit_code") is not ("" or "0") and var code)
+            heading.Add(Text(L("tools.exit_code").Replace("%{code}", code)).Font(CodeFont).Color(Design.Negative));
+        heading.Add(Dynamic(() => Design.Icon(Expanded() ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)));
         heading.Padding(4, 0).Gap(8).Height(Design.Compact ? 44 : 28).MinWidth(0)
             .AlignItems(Align.Center).CornerRadius(6).Hover(style => style.Background(Design.Hover))
             .Focusable().Role(SemanticRole.Button).AccessibleName(string.Join(" ", new[] { verb, name, argument }.Where(s => s.Length > 0)))
-            .Clickable(() => expanded.Value = !expanded.Value);
+            .TestId("activity-toggle-" + entry.Key).Clickable(() => expanded.Value = !Expanded());
         var session = SessionId;
         Node header = command && form == "running"
             ? Row(heading.Grow(), Dynamic(() => MoveToBackground(session, entry.ItemId))).AlignItems(Align.Center).Gap(4)
             : heading;
-        return Column(header, Show(() => expanded.Value, details)).Gap(4).AlignItems(Align.Stretch);
+        return Column(header, Show(Expanded, details)).Gap(4).AlignItems(Align.Stretch);
     }
 
     private static string ToolArgument(JsonNode? input)

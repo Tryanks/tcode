@@ -130,6 +130,9 @@ public sealed partial class Workspace
         var content = message?["content"];
         switch (Field(message, "type"))
         {
+            case "command_output_replaced": case "command_output_delta":
+                if (content != null) ReadCommandFrame(envelope, content, Field(message, "type") == "command_output_replaced");
+                break;
             case "index_snapshot":
                 foreach (var (key, saved) in messageDrafts)
                     if (key.Host == HostId && ThreadMeta(key.Session) is { } meta)
@@ -146,6 +149,8 @@ public sealed partial class Workspace
                 }
                 break;
             case "index_remove_session":
+                foreach (var key in expandedActivities.Keys.Where(key => key.Session == Field(content, "session_id")).ToArray())
+                    expandedActivities.Remove(key);
                 foreach (var key in historyAnchors.Keys.Where(key => key.Session == Field(content, "session_id")).ToArray())
                     historyAnchors.Remove(key);
                 if (messageDrafts.Remove((HostId, Field(content, "session_id")), out var removed))
