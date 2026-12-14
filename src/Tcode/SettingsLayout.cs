@@ -141,7 +141,7 @@ public sealed partial class Workspace
         }
         AddGroup(SettingsCaption(L("settings.this_device")).TestId("settings-device-caption"),
             access.DesktopHosting ? DeviceLinks : DeviceLinks.Take(1));
-        AddGroup(Dynamic(() => MachineSettingsCaption(compact)),
+        AddGroup(MachineSettingsCaption(compact),
             access.Browser ? DeviceLinks.Skip(1).Take(3).Concat(MachineLinks) : MachineLinks);
         return groups.Padding(compact ? 16 : 8, compact ? 16 : 2, compact ? 16 : 8, 12);
     }

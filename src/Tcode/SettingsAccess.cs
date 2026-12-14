@@ -76,22 +76,29 @@ public sealed partial class Workspace
 
     private Node MachineSettingsCaption(bool compact)
     {
-        var hosts = SettingsHosts();
-        if (hosts.Count > 1)
+        string Label()
         {
-            string label = L("settings.machine_settings").Replace("%{name}", SettingsHostName());
-            var options = hosts.Select(host => RadioMenuFlyoutItem(host.SettingsHostName(), () => host == this,
+            _ = SettingsRevision;
+            return L("settings.machine_settings").Replace("%{name}", SettingsHostName());
+        }
+        MenuEntry[] Choices() => SettingsHosts().Select(host =>
+            RadioMenuFlyoutItem(host.SettingsHostName(), () => host == this,
                 WindowMenuAnchor.Action(window, () => SwitchSettingsHost(host)))).ToArray();
-            return Row(Text(label).FontSize(12).MaxLines(1).Color(Design.Muted).MinWidth(0),
+
+        return Show(() => SettingsHosts().Count > 1, () =>
+            Row(Text(Label).FontSize(12).MaxLines(1).Color(Design.Muted).MinWidth(0),
                 Design.Icon("chevron-down", 14).Foreground(Design.Muted)).AlignItems(Align.Center).Gap(5)
                 .Padding(12, 0).Height(compact ? 44 : 28).CornerRadius(7).Hover(s => s.Background(Design.Hover))
                 .Role(SemanticRole.Button).Focusable().AccessibleName(L("settings.choose_host"))
-                .MenuFlyout(options).TestId("settings-host-selector");
-        }
-        string? name = (string?)Settings?["remote_host_name"] ?? (string?)Hosting?["host_name"] ?? HostLabel?.Invoke();
-        string title = Field(Scope, "type") == "space" && !string.IsNullOrEmpty(name)
-            ? name : !string.IsNullOrEmpty(name) ? L("settings.machine_settings").Replace("%{name}", name) :
-                L("settings.machine_settings_fallback");
-        return SettingsCaption(title).TestId("settings-machine-caption");
+                .MenuFlyout(Choices).TestId("settings-host-selector"),
+            () => Dynamic(() =>
+            {
+                _ = SettingsRevision;
+                string? name = (string?)Settings?["remote_host_name"] ?? (string?)Hosting?["host_name"] ?? HostLabel?.Invoke();
+                string title = Field(Scope, "type") == "space" && !string.IsNullOrEmpty(name)
+                    ? name : !string.IsNullOrEmpty(name) ? L("settings.machine_settings").Replace("%{name}", name) :
+                        L("settings.machine_settings_fallback");
+                return SettingsCaption(title).TestId("settings-machine-caption");
+            }));
     }
 }

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Accessibility;
 using Fuju.Testing;
@@ -75,10 +76,21 @@ public sealed class SettingsAccessTests
                     app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
                     app.RunUntilIdle();
                 }
-                app.RunUntil(() => views.All(v => v.Online), TimeSpan.FromSeconds(30));
+                try { app.RunUntil(() => views.All(v => v.Online), TimeSpan.FromSeconds(30)); }
+                catch (UITestException e)
+                {
+                    Assert.Fail(e.Message + string.Join("\n", views.Select(v => $"host online={v.Online} error={v.Error}")));
+                }
                 views[0].Page = "settings";
                 Click("settings-nav-threads");
+                var anchor = app.FindByTestId("settings-host-selector");
                 Click("settings-host-selector");
+                foreach (var view in views) view.OnSettingsEvent(new JsonObject
+                {
+                    ["event"] = new JsonObject { ["type"] = "providers_replaced" }
+                });
+                app.RunUntilIdle();
+                Assert.AreSame(anchor, app.FindByTestId("settings-host-selector"));
                 app.Click(app.FindByRole(SemanticRole.MenuItemRadio, "Second view"));
                 app.RunUntil(() => selected.Value == 1 && views[1].Page == "settings");
                 views[0].Page = "threads";
