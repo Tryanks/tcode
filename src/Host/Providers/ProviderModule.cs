@@ -166,6 +166,8 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
             "claude_code" => new ClaudeSession(binding, claude),
             "codex" => new CodexSession(binding),
             "pi" => new PiSession(binding),
+            "cursor" => new CursorSession(binding),
+            "acp" => new AcpSession(binding),
             _ => throw new ProtocolException("unknown_provider", $"Unknown harness {launch.Provider}.")
         };
         sessions.Add(session);

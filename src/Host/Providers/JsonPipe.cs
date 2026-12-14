@@ -42,15 +42,15 @@ internal sealed class JsonPipe : IAsyncDisposable
 
     internal void StartReading() => reader ??= ReadAsync();
 
-    internal async Task<JsonObject> RequestAsync(string method, JsonObject args, CancellationToken cancel, bool prompt = false)
+    internal async Task<JsonObject> RequestAsync(string method, JsonObject args, CancellationToken cancel, bool prompt = false, Action? sent = null)
     {
         var id = ++sequence;
         var message = new JsonObject { ["method"] = method, ["params"] = args, ["id"] = id };
-        var reply = await ExchangeAsync(id.ToString(), message, cancel, prompt);
+        var reply = await ExchangeAsync(id.ToString(), message, cancel, prompt, sent);
         return reply as JsonObject ?? (reply is null ? new JsonObject() : new JsonObject { ["data"] = reply });
     }
 
-    internal async Task<JsonNode?> ExchangeAsync(string id, JsonObject payload, CancellationToken cancel, bool prompt = false)
+    internal async Task<JsonNode?> ExchangeAsync(string id, JsonObject payload, CancellationToken cancel, bool prompt = false, Action? sent = null)
     {
         if (ended) throw new EndOfStreamException("The provider stream has closed.");
         var source = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -58,6 +58,7 @@ internal sealed class JsonPipe : IAsyncDisposable
         try
         {
             await WriteAsync(payload, cancel);
+            sent?.Invoke();
             return prompt ? await source.Task.WaitAsync(cancel) : await source.Task.WaitAsync(TimeSpan.FromSeconds(90), cancel);
         }
         finally { pending.Remove(id); }

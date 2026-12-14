@@ -57,6 +57,7 @@ internal abstract class ProviderSession : IProviderSession
 
     internal abstract Task StartAsync(CancellationToken cancel);
     protected abstract Task HandleAsync(SessionCommand command, CancellationToken cancel);
+    protected virtual Task BeforeCloseAsync() => Task.CompletedTask;
     protected abstract ValueTask CloseAsync();
     public abstract void ForceStop();
 
@@ -345,7 +346,14 @@ internal abstract class ProviderSession : IProviderSession
     {
         if (disposed) return;
         disposed = true;
-        if (!closed) Released?.Invoke(this);
+        if (!closed)
+        {
+            Released?.Invoke(this);
+            if (!lifetime.IsCancellationRequested)
+                try { await BeforeCloseAsync(); }
+                catch (Exception e) when (e is IOException or OperationCanceledException or TimeoutException or InvalidOperationException or RpcFailure)
+                { Console.Error.WriteLine(Command.Redact(e.Message)); }
+        }
         await lifetime.CancelAsync();
         try { await CloseAsync(); }
         finally
