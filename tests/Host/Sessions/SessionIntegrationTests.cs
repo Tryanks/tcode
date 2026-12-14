@@ -60,13 +60,24 @@ public sealed class SessionIntegrationTests
         Assert.AreEqual("source", (string?)fork.Meta["fork_origin"]?["thread_id"]);
         Assert.AreEqual("tail", (string?)fork.Meta["pending_fork"]);
         Assert.AreEqual("native", (string?)fork.Meta["resume_cursor"]?["thread_id"]);
-        Assert.AreEqual(source.Records.Count, fork.Records.Count);
+        Assert.AreEqual(source.Records.Count + 1, fork.Records.Count);
+        Assert.AreEqual("checkpoints_cleared", (string?)fork.Records[^1]["event"]?["type"]);
+        Assert.IsTrue(f.Sessions.Timeline(fork).Turns.All(turn => turn.Checkpoint == null));
         Assert.AreNotSame(source.Records[0], fork.Records[0]);
         var result = await f.Command("fork_thread", Data("""{"id":"source","at":{"turn":0,"checkpoint_id":"c1"}}"""));
         var clone = f.Host.Session(result.Required("content"));
         Assert.AreEqual("c2", (string?)clone.Meta["pending_fork"]?["before"]?["checkpoint_id"]);
         Assert.AreEqual(1, f.Sessions.Timeline(clone).Turns.Count);
-        Assert.AreEqual(5, clone.Records.Count);
+        Assert.AreEqual(6, clone.Records.Count);
+        foreach (var at in new JsonObject?[] { null, new() { ["turn"] = 0 } })
+        {
+            var nested = await f.Command("fork_thread", new JsonObject { ["id"] = clone.Id, ["at"] = at });
+            var copy = f.Host.Session(nested.Required("content"));
+            Assert.AreEqual("c2", (string?)copy.Meta["pending_fork"]?["before"]?["checkpoint_id"]);
+            Assert.AreEqual(clone.Id, (string?)copy.Meta["fork_origin"]?["thread_id"]);
+            Assert.IsNull(f.Sessions.Timeline(copy).Current?.Checkpoint);
+        }
+        Assert.AreEqual("c1", f.Sessions.Timeline(source).Turns[0].Checkpoint);
         await Assert.ThrowsAsync<ProtocolException>(() =>
             f.Command("fork_thread", Data("""{"id":"source","at":{"turn":0,"checkpoint_id":"changed"}}""")));
         var refused = await Assert.ThrowsAsync<ProtocolException>(() =>
@@ -74,6 +85,92 @@ public sealed class SessionIntegrationTests
         Assert.AreEqual("rewind_unavailable", refused.Code);
         var preview = await f.Command("preview_rewind", "source", """{"turn":0,"mode":"conversation"}""");
         Assert.AreEqual("unsupported", (string?)preview["content"]?["content"]?["reason"]);
+    }
+
+    [TestMethod]
+    public async Task AReopenedBranchKeepsItsCheckpointsWhileAnOrdinaryForkDropsBranchOwnership()
+    {
+        await using var f = new SessionFixture();
+        var source = f.Add("source", "pi");
+        source.Meta["resume_cursor"] = Data("""{"session_id":"native"}""");
+        AddTurn(source, 1);
+        AddTurn(source, 2);
+        AddTurn(source, 3);
+        source.Records.Add(Data("""
+            {"event":{"type":"rewind_completed","checkpoint_id":"c2","mode":"conversation",
+                       "prefill":"Prompt 2","undo_token":"earlier","later_history":"branch"}}
+            """));
+        const string open = """{"turn":1,"checkpoint_id":"c2"}""";
+        await f.Host.StartAsync();
+        await Assert.ThrowsAsync<ProtocolException>(() => f.Command("open_rewound_branch", "source", open));
+        await f.Host.OnHostAsync(() =>
+        {
+            AddTurn(source, 4);
+            f.Sessions.Restore(source);
+        });
+        var original = source.Records.Count;
+        var result = await f.Command("open_rewound_branch", "source", open);
+        var branch = f.Host.Session(result.Required("content"));
+        Assert.AreEqual("earlier", (string?)branch.Meta["pending_fork"]?["branch"]?["token"]);
+        Assert.AreEqual("earlier", (string?)branch.Meta["fork_origin"]?["branch"]);
+        Assert.AreEqual("rewind_undo_closed", (string?)branch.Records[^1]["event"]?["type"]);
+        var history = f.Sessions.Timeline(branch);
+        Assert.AreEqual(3, history.Turns.Count);
+        Assert.AreEqual("c2", history.Turns[1].Checkpoint);
+        Assert.AreEqual("c3", history.Turns[2].Checkpoint);
+        Assert.AreEqual(original, source.Records.Count);
+        Assert.AreEqual(branch.Id, (await f.Command("open_rewound_branch", "source", open)).Required("content"));
+        var fork = f.Host.Session((await f.Command("fork_thread", Data("""
+            {"id":"source","at":{"turn":1,"checkpoint_id":"c4"}}
+            """))).Required("content"));
+        Assert.IsTrue(f.Sessions.Timeline(fork).Entries.All(entry => entry.Branch == null));
+        await Assert.ThrowsAsync<ProtocolException>(() => f.Command("open_rewound_branch", fork.Id, open));
+    }
+
+    [TestMethod]
+    public async Task AFailedRewindCannotReleaseAHeldImportedQueue()
+    {
+        await using var f = new SessionFixture();
+        var source = f.Add("source");
+        source.Meta["resume_cursor"] = Data("""{"thread_id":"native"}""");
+        AddTurn(source, 1);
+        source.Extras["queue"] = new JsonArray(Data("""{"id":1,"text":"still held","origin":"human","delivery_key":"legacy"}"""));
+        source.Extras["queue_held"] = true;
+        await f.Host.StartAsync();
+        await f.Command("rewind_turn", "source", """{"turn":0,"mode":"conversation"}""");
+        await f.WaitUntil(() => source.Records.Any(row => (string?)row["event"]?["type"] == "rewind_failed"));
+        Assert.AreEqual(true, (bool?)source.Extras["queue_held"]);
+        Assert.AreEqual("still held", (string?)source.Extras["queue"]?[0]?["text"]);
+    }
+
+    [TestMethod]
+    public async Task JournalPreviewAndFileRewindWorkWithoutAnInstalledHarness()
+    {
+        await using var f = new SessionFixture();
+        var source = f.Add("source", "antigravity");
+        AddTurn(source, 1);
+        AddTurn(source, 2);
+        string changed = Path.Combine(f.Project, "notes");
+        string added = Path.Combine(f.Project, "extra");
+        var journal = new Tcode.Host.Providers.AntigravityJournal(f.Host.DataDirectory, source.Id);
+        await File.WriteAllTextAsync(changed, "changed");
+        await journal.RecordAsync("c1", changed, "before", "changed", true);
+        await File.WriteAllTextAsync(added, "new");
+        await journal.RecordAsync("c2", added, null, "new", true);
+        await f.Host.StartAsync();
+        const string request = """{"turn":0,"mode":"files_and_conversation","checkpoint_id":"c1"}""";
+        var preview = await f.Command("preview_rewind", source.Id, request);
+        Assert.AreEqual("ready", (string?)preview["content"]?["type"]);
+        Assert.AreEqual(2, preview["content"]?["content"]?["files"]?["files"]?.AsArray().Count);
+        Assert.AreEqual("changed", await File.ReadAllTextAsync(changed));
+        Assert.IsTrue(File.Exists(added));
+        await f.Command("rewind_turn", source.Id, request);
+        await f.WaitUntil(() => (string?)source.Records[^1]["event"]?["type"] == "rewind_completed");
+        Assert.AreEqual("before", await File.ReadAllTextAsync(changed));
+        Assert.IsFalse(File.Exists(added));
+        Assert.AreEqual("Prompt 1", (string?)source.Records[^1]["event"]?["prefill"]);
+        Assert.AreEqual(true, (bool?)source.Meta["handoff_due"]);
+        Assert.AreEqual(0, f.Sessions.Timeline(source).TurnMarks().Count);
     }
 
     [TestMethod]

@@ -126,6 +126,7 @@ public sealed partial class SessionModule
         foreach (var row in source.State.Records.Take(bound)) session.Records.Add(Copy(row));
         SeedCommands(session);
         var r = Install(session);
+        host.Append(session, new(branch == null ? AgentKind.CheckpointsCleared : AgentKind.RewindUndoClosed, new()));
         host.Git?.Refresh(r.State);
         Signal(r);
         return Wire.Tag("session_id", r.Id);

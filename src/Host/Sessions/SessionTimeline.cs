@@ -249,6 +249,7 @@ public sealed class SessionTimeline
                     turn.SteerCheckpoints.Clear();
                 }
                 CloseUndo();
+                foreach (var entry in entries) entry.Branch = null;
                 break;
             case "rewind_undo_closed":
                 CloseUndo();

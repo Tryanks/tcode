@@ -106,8 +106,7 @@ public sealed partial class SessionModule
             r.Previews[key] = preview;
             try
             {
-                await EnsureStarted(r);
-                await Live(r).SendAsync(new(SessionVerb.PreviewRewind, RewindCommand(r, request)), host.Stopping);
+                await SendRewind(r, request, SessionVerb.PreviewRewind);
             }
             catch (Exception error)
             {
@@ -123,7 +122,11 @@ public sealed partial class SessionModule
         var r = Writable(call);
         var request = RewindRequest(r, call);
         r.PendingRewind = request;
-        if (request["undo_token"] == null && r.Queue.Count > 0) r.Held = true;
+        if (request["undo_token"] == null && r.Queue.Count > 0 && !r.Held)
+        {
+            request["held_queue"] = true;
+            r.Held = true;
+        }
         Signal(r);
         ResumeRewind(r);
         return Wire.Unit();
@@ -175,15 +178,27 @@ public sealed partial class SessionModule
                     return;
                 }
             }
-            await EnsureStarted(r);
-            if (!Alive(r) || r.PendingRewind != request) return;
             var verb = request["undo_token"] == null ? SessionVerb.Rewind : SessionVerb.UndoRewind;
-            await Live(r).SendAsync(new(verb, RewindCommand(r, request)), host.Stopping);
+            await SendRewind(r, request, verb);
         }
         catch (Exception error)
         {
             if (Alive(r) && r.PendingRewind == request) FailRewind(r, request, Failure("process_gone", error.Message));
         }
+    }
+
+    private async Task SendRewind(Resident r, JsonObject request, SessionVerb verb)
+    {
+        var command = new SessionCommand(verb, RewindCommand(r, request));
+        if (r.Process == null && r.Provider == "antigravity" && verb != SessionVerb.UndoRewind)
+        {
+            var reply = await Providers.AntigravityJournal.RewindAsync(host.DataDirectory, r.Id, command, host.Stopping);
+            if (Alive(r)) RewindOutcome(r, reply);
+            return;
+        }
+        await EnsureStarted(r);
+        if (!Alive(r) || verb != SessionVerb.PreviewRewind && r.PendingRewind != request) return;
+        await Live(r).SendAsync(command, host.Stopping);
     }
 
     private static void ClosePreviews(Resident r)
@@ -247,7 +262,7 @@ public sealed partial class SessionModule
                 }
             }
         }
-        if (message.Kind == AgentKind.RewindFailed) r.Held = false;
+        if (message.Kind == AgentKind.RewindFailed && Flag(request["held_queue"])) r.Held = false;
         r.Meta["updated_at"] = Seconds;
         host.Append(r.State, message);
         ProjectPlan(r);

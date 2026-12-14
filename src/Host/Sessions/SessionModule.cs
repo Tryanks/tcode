@@ -272,9 +272,12 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     {
         var r = ResidentFor(session);
         for (int i = r.History.Count; i < session.Records.Count; i++) r.Apply(session.Records[i]);
-        if (message.Kind is AgentKind.TurnStarted or AgentKind.TurnCompleted or AgentKind.SteerRequested or
-            AgentKind.ProviderStartFailed || message.Kind == AgentKind.ItemCompleted
-            && (string?)message.Fields["content"]?["kind"] == "user_message")
+        bool startsMessage = message.Kind == AgentKind.SteerRequested || message.Kind == AgentKind.ItemCompleted &&
+            (string?)message.Fields["content"]?["kind"] == "user_message";
+        if ((startsMessage || message.Kind == AgentKind.RewindUndoClosed) && r.Meta["fork_origin"] is JsonObject origin &&
+            (string?)origin["branch"] is { } branch && r.History.Entries.Any(e => e.UndoToken == null && e.Branch == branch))
+            origin.Remove("branch");
+        if (startsMessage || message.Kind is AgentKind.TurnStarted or AgentKind.TurnCompleted or AgentKind.ProviderStartFailed)
             r.Meta["updated_at"] = Math.Max(Int(r.Meta["updated_at"]) ?? 0, Int(session.Records[^1]["ts"]) / 1000 ?? Seconds);
         if (message.Kind == AgentKind.PlanUpdated)
         {
