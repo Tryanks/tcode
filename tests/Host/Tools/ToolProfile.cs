@@ -10,6 +10,8 @@ internal sealed class ToolProfile : IAsyncDisposable
     public HostRuntime Host { get; }
     public readonly HostPeer First = new("desktop"), Second = new("tablet", DeviceId: "tablet");
     public readonly string Root = Directory.CreateTempSubdirectory("tcode-tools-").FullName;
+    public PreviewBroker Browser { get; }
+    private readonly DevelopmentServers developmentServers;
     private readonly TerminalWorkspaces terminals;
     private readonly CommandOutput commands;
     private readonly CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
@@ -19,6 +21,8 @@ internal sealed class ToolProfile : IAsyncDisposable
         Host = new HostRuntime(Root);
         terminals = new TerminalWorkspaces(Host);
         commands = new CommandOutput(Host);
+        Browser = new PreviewBroker(Host);
+        developmentServers = new DevelopmentServers(Host);
     }
 
     public SessionState Add(string id = "a", string project = "project", string provider = "codex")
@@ -77,6 +81,8 @@ internal sealed class ToolProfile : IAsyncDisposable
         {
             Host.Disconnect(First);
             Host.Disconnect(Second);
+            Browser.Dispose();
+            await developmentServers.DisposeAsync();
             await commands.DisposeAsync();
             await terminals.DisposeAsync();
         });
