@@ -5,7 +5,7 @@ using static Tcode.Host.Providers.ProviderJson;
 
 namespace Tcode.Host;
 
-public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCatalog, IAsyncDisposable
+public sealed partial class ProviderModule(bool startChecks = false) : IHostModule, IProviderRuntime, IProviderCatalog, IAsyncDisposable
 {
     private HostRuntime host = null!;
     private HarnessProfiles profiles = null!;
@@ -31,6 +31,7 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
         profiles = new(host);
         catalog = new(host, profiles);
         profiles.Register();
+        RegisterCatalogs();
         profiles.Published += Publish;
         profiles.Changed += Changed;
         host.Started += () => Run(LoadAsync());
@@ -50,12 +51,14 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
         await Task.WhenAll(active.Select(catalog.ReadAsync).Append(profiles.ReadNamesAsync()));
         claude = await ClaudeModels.LoadAsync(host.DataDirectory, http, false, Console.Error.WriteLine, host.Stopping);
         catalog.Models["claude_code"] ??= claude.List(null);
+        StartCatalogs();
         foreach (var session in host.Sessions.Values.ToList()) host.SessionsDriver?.Refresh(session);
         Publish();
     }
 
     private void Changed(string slot)
     {
+        CancelListing(slot);
         snapshots.Remove(slot);
         usage.Remove(slot);
         catalog.Invalidate(slot);
@@ -66,6 +69,8 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
     private async Task ReloadAsync(HarnessProfile profile)
     {
         await catalog.ReadAsync(profile);
+        if (profiles.Current(profile) && (startChecks || requestedListings.Contains(profile.Slot)) && (profile.Builtin || profile.Kind == "acp"))
+            BeginListing(profile);
         Publish();
     }
 
@@ -161,7 +166,11 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
             if (message.Kind == AgentKind.ProviderCommands && message.Fields["commands"] is JsonArray commands)
                 Run(catalog.SetCommandsAsync(profile, commands));
             else if (message.Kind == AgentKind.ProviderModels && message.Fields["models"] is JsonArray { Count: > 0 } models)
+            {
+                if (profile.Builtin && !modelLoading.Flag(profile.Kind)) modelErrors.Remove(profile.Kind);
                 Run(catalog.SetModelsAsync(profile, models, live: true));
+                RefreshDrafts(profile);
+            }
             else return;
             Publish();
         }

@@ -26,7 +26,7 @@ internal partial class AcpSession : PipeSession
     protected string Name => Profile.Settings.Text("name") ?? Profile.Harness.Name;
     protected virtual bool AcceptsMcp => Capabilities.Object("mcpCapabilities").Flag("http") ||
         Initialization.Object("agentInfo").Text("name") == "Antigravity ACP Server";
-    protected virtual bool ClientServices => true;
+    protected virtual bool ClientServices => !Launch.Extras.Flag("catalog_probe");
     protected virtual JsonObject? ClientMeta => null;
     protected virtual HarnessCommand Prepare() => Command;
     protected virtual string? ResumeKey => Profile.Kind == "acp" ? "acp_session_id" : "session_id";
