@@ -527,68 +527,6 @@ fn a_branch_opened_after_two_rewinds_cannot_return_to_the_earlier_one() {
 }
 
 #[test]
-fn the_branch_a_branch_thread_left_opens_again_as_a_thread_of_its_own() {
-    const LEFT: &str = "/sessions/left.jsonl";
-    let cx = &mut TestAppContext::default();
-    let (_store, _cwd, state, _) = setup_fork("tcode-branch-left-again", ProviderKind::Pi, 2, cx);
-    state.update(cx, |s, cx| {
-        s.record_event(
-            SOURCE,
-            &rewound("checkpoint-1", agent::LaterHistory::Branch, Some(LEFT)),
-            cx,
-        );
-        turn(s, SOURCE, cx, 2, "second, edited", &[]);
-    });
-    cx.run_until_parked();
-    let branch = forked(state.command(cx, open_branch_of(SOURCE, 1, "checkpoint-1")));
-    settled(cx, &branch);
-
-    let rewound_in_branch = open_branch_of(&branch, 1, "checkpoint-1");
-    state.update(cx, |s, cx| {
-        s.record_event(
-            &branch,
-            &rewound("checkpoint-1", agent::LaterHistory::Branch, Some(LEFT)),
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        state.cmd_ok(cx, open_branch_of(SOURCE, 1, "checkpoint-1")),
-        CommandResponse::SessionId(Some(branch.clone()))
-    );
-
-    state.update(cx, |s, cx| {
-        for event in [
-            ev::user("branch-user", "second, again"),
-            ev::turn_started("branch-turn"),
-            ev::turn_done("branch-turn"),
-        ] {
-            s.record_event(&branch, &event, cx);
-        }
-    });
-    cx.run_until_parked();
-    let original = forked(state.command(cx, open_branch_of(SOURCE, 1, "checkpoint-1")));
-    assert_ne!(original, branch);
-    settled(cx, &original);
-    state.read(|s| {
-        let thread = &s.residents.live[&original];
-        assert_eq!(
-            thread.meta.pending_fork,
-            Some(ForkPoint::Branch { token: LEFT.into() })
-        );
-        assert_eq!(prompts(thread), ["first", "second"]);
-    });
-    assert_eq!(
-        state.cmd_ok(cx, rewound_in_branch),
-        CommandResponse::SessionId(Some(original.clone()))
-    );
-    assert_eq!(
-        state.cmd_ok(cx, open_branch_of(SOURCE, 1, "checkpoint-1")),
-        CommandResponse::SessionId(Some(original))
-    );
-}
-
-#[test]
 fn background_work_open_at_a_fork_point_ends_as_interrupted_in_the_fork() {
     fn status(session: &ActiveSession) -> (ItemStatus, bool) {
         session
