@@ -6,7 +6,15 @@ Tcode is a native GUI for terminal coding agents. A host owns the projects, agen
 
 ## Run from source
 
-Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) and the desktop dependencies for [Fuju](https://github.com/eimsound/Fuju). Use a trusted checkout and an agent CLI that you have signed in to on the host.
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) and an agent CLI that you have signed in to on the host. Desktop targets are macOS 27 or newer on Apple silicon, Windows 11 on x64 or ARM64 and Linux on x64 or ARM64. The Metal library in [Fuju](https://github.com/eimsound/Fuju) requires macOS 27 even when an earlier SDK can compile the C# project.
+
+Linux needs a working Vulkan driver and either a Wayland compositor or an X11 server. On Debian and Ubuntu, install the client libraries and a C compiler for linking Fuju. Choose the Vulkan driver for your GPU.
+
+```console
+sudo apt install build-essential libasound2 libfontconfig1 libgbm1 libwayland-client0 libwayland-cursor0 libxcb-present0 libxcb-sync1 libxcb-xinput0 libxcb-xkb1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
+```
+
+Windows on ARM64 requires the MSVC ARM64 build tools, Git for Windows, Rustup and the pinned third-party native libraries. Prepare these once with `dotnet run --project tools/Package -- windows-arm64`. Run Tcode from a trusted checkout.
 
 ```console
 dotnet run --project src/Tcode -- . --open-latest
