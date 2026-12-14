@@ -63,6 +63,23 @@ public sealed class LocalEndpoint : IAsyncDisposable
         catch { client.Dispose(); throw; }
     }
 
+    public static async Task DetachAsync(NamedPipeClientStream client)
+    {
+        if (!client.IsConnected) return;
+        // Cancelled startup, an old host or an interrupted frame must not
+        // prevent closing a window. Disposing the pipe still drops the peer.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            await client.WriteAsync("{\"disconnect\":true}\n"u8.ToArray(), timeout.Token).ConfigureAwait(false);
+            var drain = new byte[16 * 1024];
+            while (await client.ReadAsync(drain, timeout.Token).ConfigureAwait(false) != 0) { }
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+        catch (IOException) { }
+        catch (InvalidOperationException) when (!client.IsConnected) { }
+    }
+
     private async Task AcceptAsync(NamedPipeServerStream waiting)
     {
         try
@@ -71,31 +88,29 @@ public sealed class LocalEndpoint : IAsyncDisposable
             {
                 await waiting.WaitForConnectionAsync(lifetime.Token).ConfigureAwait(false);
                 Task serving;
+                NamedPipeServerStream accepted;
                 lock (gate)
                 {
                     if (idle.Task.IsCompleted || lifetime.IsCancellationRequested) return;
-                    var accepted = waiting;
+                    accepted = waiting;
                     waiting = Server();
                     serving = ServeLocalAsync(accepted);
                     clients.Add(serving);
                 }
-                _ = ReapAsync(serving);
+                _ = ReapAsync(serving, accepted);
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally { waiting.Dispose(); }
     }
 
-    private async Task ServeLocalAsync(NamedPipeServerStream pipe)
+    private Task ServeLocalAsync(NamedPipeServerStream pipe)
     {
-        using (pipe)
-        {
-            var peer = new HostPeer($"local:{Guid.NewGuid():N}");
-            await host.ServeAsync(peer, pipe, pipe, lifetime.Token).ConfigureAwait(false);
-        }
+        var connection = new HostConnection(host, new HostPeer($"local:{Guid.NewGuid():N}"));
+        return connection.RunAsync(pipe, pipe, lifetime.Token, localPipe: true);
     }
 
-    private async Task ReapAsync(Task serving)
+    private async Task ReapAsync(Task serving, NamedPipeServerStream accepted)
     {
         try { await serving.ConfigureAwait(false); }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -106,7 +121,10 @@ public sealed class LocalEndpoint : IAsyncDisposable
             lock (gate)
             {
                 clients.Remove(serving);
+                // The client observes EOF before it releases the parent pipe.
+                // At that point this connection must no longer count as a sibling.
                 if (exiting && clients.Count == 0) idle.TrySetResult();
+                accepted.Dispose();
             }
         }
     }

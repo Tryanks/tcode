@@ -9,6 +9,23 @@ public sealed class DesktopEndpointTests
     private const string Ping = """{"id":7,"payload":{"type":"query","content":{"type":"ping"}}}""";
 
     [TestMethod]
+    public async Task ClosingTheLastLocalWindowAcknowledgesRemovalBeforeReleasingItsParent()
+    {
+        using var profile = new TemporaryProfile();
+        await using var host = await ApplicationHost.OpenAsync(profile.Root);
+        await using var endpoint = new LocalEndpoint(host);
+        using var one = await LocalEndpoint.ConnectAsync(profile.Root, 5000);
+        using var two = await LocalEndpoint.ConnectAsync(profile.Root, 5000);
+        Assert.IsNotNull(one);
+        Assert.IsNotNull(two);
+        await LocalEndpoint.DetachAsync(one);
+        var idle = endpoint.WhenUnused();
+        Assert.IsFalse(idle.IsCompleted);
+        await LocalEndpoint.DetachAsync(two);
+        Assert.IsTrue(idle.IsCompletedSuccessfully);
+    }
+
+    [TestMethod]
     public async Task TwoWindowsObserveTheSameChangeAndTheSurvivorKeepsTheHostAlive()
     {
         using var profile = new TemporaryProfile();

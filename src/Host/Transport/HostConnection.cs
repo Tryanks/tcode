@@ -27,7 +27,7 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
     private long queuedBytes;
     private const long QueueLimit = 64L * 1024 * 1024;
 
-    internal async Task RunAsync(Stream input, Stream output, CancellationToken cancel, bool drainOnEnd = false)
+    internal async Task RunAsync(Stream input, Stream output, CancellationToken cancel, bool drainOnEnd = false, bool localPipe = false)
     {
         using var stopped = CancellationTokenSource.CreateLinkedTokenSource(host.Stopping, cancel, interrupted.Token);
         var writing = WriteLoopAsync(output, stopped.Token);
@@ -37,6 +37,8 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
         {
             await foreach (var request in Frames.ReadAsync(input, stopped.Token).ConfigureAwait(false))
             {
+                if (localPipe && request.Count == 1 && request["disconnect"] is JsonValue marker &&
+                    marker.TryGetValue<bool>(out var close) && close) break;
                 pending.RemoveAll(static task => task.IsCompletedSuccessfully);
                 if (pending.Count >= 512) throw new InvalidDataException("Too many concurrent Tcode requests.");
                 var work = HandleAsync(request, stopped.Token);

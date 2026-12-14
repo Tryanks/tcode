@@ -117,7 +117,17 @@ internal sealed partial class Connection
         if (remote != null) await remote.DisposeAsync().ConfigureAwait(false);
         if (devices != null) await devices.DisposeAsync().ConfigureAwait(false);
 #if TCODE_DESKTOP
-        if (pipe != null) await pipe.DisposeAsync().ConfigureAwait(false);
+        if (pipe != null)
+        {
+            try
+            {
+                if (pump != null) await pump.ConfigureAwait(false);
+                await writer.WaitAsync().ConfigureAwait(false);
+                try { await Host.LocalEndpoint.DetachAsync(pipe).ConfigureAwait(false); }
+                finally { writer.Release(); }
+            }
+            finally { await pipe.DisposeAsync().ConfigureAwait(false); }
+        }
         await StopChildAsync().ConfigureAwait(false);
 #endif
         if (heartbeat != null) await heartbeat.ConfigureAwait(false);
