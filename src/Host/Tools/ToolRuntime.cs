@@ -4,6 +4,9 @@ namespace Tcode.Host;
 
 public partial interface ISessionDriver
 {
+    Task<JsonArray> ReadAgentAttachmentsAsync(HostPeer peer, JsonArray paths, CancellationToken cancel);
+    Task MoveAgentThreadAsync(SessionState target, HostPeer peer, string projectId, string cwd, bool ownTurn,
+        CancellationToken cancel);
     Task<SessionState> StartAgentThreadAsync(SessionState caller, HostPeer peer, JsonObject options,
         CancellationToken cancel);
     Task SendAutomatedAsync(SessionState target, HostPeer peer, string text, string origin,
