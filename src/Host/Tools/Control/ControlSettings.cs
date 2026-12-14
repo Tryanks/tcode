@@ -164,7 +164,7 @@ internal sealed partial class ControlTools
                 var grant = Access(origin, harness.Id);
                 var agents = new JsonArray();
                 foreach (var (id, item) in acp)
-                    if (item is JsonObject agent && grant.Permits(null, id))
+                    if (item is JsonObject agent && !ProviderNames.NativeDuplicate(id) && grant.Permits(null, id))
                         agents.Add(new JsonObject
                         {
                             ["id"] = id, ["name"] = Text(agent["name"]) ?? id, ["version"] = Text(agent["version"]) ?? "",

@@ -23,10 +23,10 @@ internal sealed partial class ControlTools
         foreach (var session in threads)
         {
             long at = ActivityAt(session);
-            if (IsSettled(session.Meta) && at < since) continue;
+            bool child = session.Meta["parent_session_id"] is not null;
+            if (!child && IsSettled(session.Meta) && at < since) continue;
             var activity = session.Status["activity"];
-            string? reason = session.Meta["parent_session_id"] is not null ? "orchestrate_child"
-                : Flag(activity?["turn_running"]) || Flag(session.Status["preparing_turn"]) ? "running"
+            string? reason = child ? "orchestrate_child" : LiveRun(session) ? "running"
                 : now - at < 600_000 ? "just_active" : null;
             if (reason is not null)
             {

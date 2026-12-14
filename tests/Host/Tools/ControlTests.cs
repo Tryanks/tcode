@@ -6,7 +6,7 @@ using static Tcode.Host.ToolValues;
 namespace Tcode.Host.Tests;
 
 [TestClass]
-public sealed class ControlTests
+public sealed partial class ControlTests
 {
     private sealed class Connection(HostRuntime host)
     {

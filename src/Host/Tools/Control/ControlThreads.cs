@@ -180,8 +180,13 @@ internal sealed partial class ControlTools
         {
             ["request_id"] = Text(input["request_id"]), ["questions"] = Objects(input["questions"]).Count()
         } : null;
-        row["control"] = new JsonObject { ["self_settle"] = m["self_settle"]?.DeepClone(),
-            ["tools_offered"] = Flag(host.Settings["control"]?["enabled"], true) };
+        row["control"] = Flag(ProviderCapabilities.For(m.Required("provider"))["mcp_servers"])
+            ? new JsonObject
+            {
+                ["self_settle"] = m["self_settle"]?.DeepClone(),
+                ["tools_offered"] = Flag(host.Settings["control"]?["enabled"], true) &&
+                    Flag(session.Extras["mcp_servers_attached"], true)
+            } : null;
         var lineage = new JsonObject
         {
             ["parent_session_id"] = Related(origin, m["parent_session_id"]),
@@ -206,6 +211,11 @@ internal sealed partial class ControlTools
         row["omitted"] = new JsonArray("Read live dirty state with get_git or list_threads include_worktree.");
         return row;
     }
+
+    private static bool LiveRun(SessionState session) =>
+        Flag(session.Status["activity"]?["turn_running"]) || Flag(session.Status["preparing_turn"]) ||
+        Flag(session.Status["checkout_blocked"]) || session.Status["turn_retry"] != null ||
+        session.Status["rewind"]?["pending"] != null;
 
     private JsonObject Settlement(SessionState session)
     {
@@ -234,10 +244,10 @@ internal sealed partial class ControlTools
         long at = Number(a?["last_activity_at"]);
         Block(m["settle_suggestion_dismissed_at"] is not null && Number(m["settle_suggestion_dismissed_at"]) * 1000 >= at,
             "suggestion_dismissed");
-        Block(Number(q["agent"]) > 0, "pending_agent_message");
+        Block(Number(q["agent"]) + Number(q["server"]) > 0, "pending_agent_message");
         Block(Flag(a?["waiting_for_approval"]), "pending_approval");
         Block(Flag(a?["waiting_for_input"]), "pending_input");
-        Block(Flag(a?["turn_running"]) || Flag(session.Status["preparing_turn"]), "live_run");
+        Block(LiveRun(session), "live_run");
         Block(Number(a?["background"]?["tasks"]) > 0, "background_work");
         Block(Number(a?["unsettled"]) > 0 || Number(a?["background"]?["agents"]) > 0, "unsettled_children");
         Block(!Flag(m["pull_request_watches_paused"]) && ThreadPullRequests.Visible(session).Any(l => l["watch"] is not null),

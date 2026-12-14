@@ -20,7 +20,7 @@ internal sealed partial class ControlTools
         }
         var cwd = Cwd();
         var what = args.Required("what");
-        var answer = new JsonObject { ["cwd"] = cwd };
+        var answer = new JsonObject { ["cwd"] = cwd, ["omitted"] = new JsonArray() };
         Optional(answer, "thread_id", thread);
         Optional(answer, "project_id", project);
         var hosts = new ForgeHosts(host.Settings);
@@ -55,8 +55,7 @@ internal sealed partial class ControlTools
             }
         }, cancel);
         if (Cwd() != cwd) throw Refused("The working directory changed.");
-        int redacted = ControlText.Scrub(answer);
-        if (redacted != 0) answer["redacted"] = redacted;
+        answer["redacted"] = ControlText.Scrub(answer);
         return answer;
     }
 

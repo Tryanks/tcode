@@ -108,6 +108,5 @@ internal sealed partial class ControlTools
     }
 
     private static long ActivityAt(SessionState session)
-        => Number(session.Status["activity"]?["last_activity_at"],
-            Number(session.Records.LastOrDefault()?["ts"], Number(session.Meta["created_at"]) * 1000));
+        => Number(session.Status["activity"]?["last_activity_at"], Number(session.Meta["created_at"]) * 1000);
 }
