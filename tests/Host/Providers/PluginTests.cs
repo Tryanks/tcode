@@ -1,0 +1,196 @@
+using System.Text.Json.Nodes;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Tcode.Host.Providers;
+
+namespace Tcode.Host.Tests.Providers;
+
+[TestClass]
+public sealed class PluginTests
+{
+    [TestMethod]
+    public void ClaudeDistinguishesUserProjectManagedAndOtherInstallations()
+    {
+        var rows = JsonNode.Parse("""
+            {
+              "installed":[
+                {"id":"alpha@mkt","scope":"user","version":"1.0.0","enabled":true,"mcpServers":{"docs":{"url":"ignored"}}},
+                {"id":"alpha@mkt","scope":"project","version":"1.1.0","enabled":true,"projectEnabled":false},
+                {"id":"beta@mkt","scope":"local","projectPath":"elsewhere","enabled":true},
+                {"id":"managed@mkt","scope":"managed","enabled":false}
+              ],
+              "available":[{"pluginId":"gamma@mkt","name":"gamma","marketplaceName":"mkt","source":{"source":"command"}}]
+            }
+            """)!.AsObject();
+        rows["installed"]![1]!["projectPath"] = AppContext.BaseDirectory;
+        var markets = JsonNode.Parse("""[{"name":"mkt","source":"directory","path":"plugins"}]""")!.AsArray();
+        var listing = PluginDriver.ClaudePlugins(rows, markets, AppContext.BaseDirectory);
+        var alpha = listing.Entries[0];
+        Assert.IsNull(alpha.Text("version"));
+        Assert.IsNull(alpha["installations"]![0]!["scope_enabled"]);
+        Assert.AreEqual(false, (bool?)alpha["installations"]![1]!["scope_enabled"]);
+        Assert.AreEqual("docs", alpha.Object("declared").Strings("mcp_servers").Single());
+        Assert.IsTrue(alpha.Rows("actions").Any(row => row.Text("scope") == "project" && row.Text("type") == "enable"));
+        Assert.IsTrue(listing.Entries[1].Rows("installations").Single().Flag("other_project"));
+        Assert.IsTrue(listing.Entries[1].Rows("actions").All(row => row.Text("type") == "install"));
+        Assert.IsFalse(listing.Entries[2].Rows("actions").Any(row => row.Text("type") == "uninstall"));
+        Assert.AreEqual("command", listing.Entries[3].Object("source").Text("kind"));
+        Assert.HasCount(3, listing.Removal("mkt")!);
+        Assert.HasCount(1, PluginDriver.ClaudePlugins(rows, markets, null).Entries[3].Rows("actions").ToList());
+        PluginDriver.ClaudeDetails(alpha, """
+            Description: Alpha
+
+            Component inventory
+              Skills (2)  greet, hello
+              Hooks (1)  SessionStart  (harness-only)
+              LSP servers (0)
+
+            Projected token cost
+              Always-on:   ~32 tok   added to every session
+            """);
+        Assert.AreEqual("Alpha", alpha.Text("description"));
+        Assert.AreEqual("~32 tok", alpha.Text("always_on"));
+        Assert.AreEqual("SessionStart", alpha.Object("declared").Strings("hooks").Single());
+        Assert.HasCount(0, alpha["diagnostics"]!.AsArray());
+        PluginDriver.ClaudeDetails(alpha, "Component inventory\nSkills (2) only one\n");
+        Assert.AreEqual("details", (string?)alpha["diagnostics"]![0]![0]);
+    }
+
+    [TestMethod]
+    public void CommandSourcesAndGrokTrustRequireTheActualNativeChallenge()
+    {
+        var refused = PluginDriver.ClaudeResult(new(1, """
+            This source runs a command.
+            {"failureCode":"command_source_refused","shownCommand":{"command":"echo gamma","sha256":"ef12","mode":"copy"}}
+            """, ""));
+        Assert.AreEqual("echo gamma", refused.Acceptance?.Command);
+        Assert.AreEqual("This source runs a command.", refused.Acceptance?.NativeText);
+        var request = new JsonObject { ["scope"] = "user", ["entry_id"] = "gamma@mkt" };
+        Assert.IsFalse(ProviderPluginCommand.Arguments("claude_code", "install_provider_plugin", request)!.Contains("--accept-command"));
+        var accepted = ProviderPluginCommand.Arguments("claude_code", "install_provider_plugin", request, refused.Acceptance?.Hash)!;
+        Assert.AreEqual("--accept-command", accepted[^2]);
+        Assert.AreEqual("ef12", accepted[^1]);
+        const string warning = "To proceed, re-run with --trust:\n  grok plugin install alpha@mkt --trust";
+        var first = PluginDriver.GrokTrust(warning);
+        Assert.AreEqual("grok plugin install alpha@mkt --trust", first?.Command);
+        Assert.AreNotEqual(first?.Hash, PluginDriver.GrokTrust("Changed repository.\n" + warning)?.Hash);
+        Assert.IsNull(PluginDriver.GrokTrust("Plugin alpha not found."));
+        Assert.IsNull(PluginDriver.GrokTrust("re-run with --trust:\n  grok plugin install alpha@mkt"));
+        var grok = PluginDriver.GrokPlugins(JsonNode.Parse("""
+            [{"name":"alpha","repo_key":"one","marketplace":"mkt","status":"installed"},
+             {"name":"beta","repo_key":"one","marketplace":"mkt","status":"installed"}]
+            """)!.AsArray(), JsonNode.Parse("""[{"name":"mkt","kind":"local","source":{"path":"/tmp"}}]""")!.AsArray());
+        Assert.IsTrue(grok.Entries.All(entry => entry.Rows("actions").Single().Text("type") == "update"));
+        Assert.AreEqual("1.1.0", (string?)PluginDriver.GrokUpdate("alpha: updated (1.0.0 -> 1.1.0)").Diagnostics[2]![1]);
+    }
+
+    [TestMethod]
+    public void CodexMergesInstalledAndAdvertisedItemsAndProtectsMarketRemoval()
+    {
+        var listed = JsonNode.Parse("""
+            {"marketplaces":[{"name":"mkt","plugins":[{"id":"alpha@mkt","name":"alpha","installed":false},
+              {"id":"beta@mkt","name":"beta","installed":false,"installPolicy":"NOT_AVAILABLE"}]}]}
+            """)!.AsObject();
+        var installed = JsonNode.Parse("""
+            {"marketplaces":[{"name":"mkt","plugins":[
+              {"id":"alpha@mkt","name":"alpha","version":"2","localVersion":"1","enabled":true,"installed":true}]}]}
+            """)!.AsObject();
+        var settings = JsonNode.Parse("""
+            {"config":{"marketplaces":{"mkt":{"source":"directory","source_type":"local"},"unused":{},"openai-bundled":{}}}}
+            """)!.AsObject();
+        var hooks = JsonNode.Parse("""
+            {"data":[{"hooks":[{"pluginId":"alpha@mkt","eventName":"sessionStart","trustStatus":"modified"},
+              {"pluginId":"beta@mkt","eventName":"other","trustStatus":"untrusted"}]}]}
+            """)!.AsObject();
+        var root = Path.Combine(AppContext.BaseDirectory, "plugins", "cache", "mkt", "alpha", "1");
+        hooks["data"]![0]!["hooks"]![0]!["sourcePath"] = Path.Combine(root, "hooks", "hooks.json");
+        var result = PluginDriver.CodexPlugins(listed, installed, settings, new(), hooks);
+        var alpha = result.Entries[0];
+        Assert.AreEqual("2", alpha.Text("latest_version"));
+        Assert.AreEqual(root, alpha.Rows("installations").Single().Text("location"));
+        Assert.AreEqual("1", alpha.Rows("installations").Single().Text("version"));
+        Assert.AreEqual("sessionStart", alpha.Object("declared").Strings("untrusted_hooks").Single());
+        Assert.IsTrue(alpha.Rows("actions").Any(row => row.Text("type") == "disable"));
+        Assert.IsFalse(result.Entries[1].Rows("actions").Any());
+        Assert.IsNull(result.Removal("openai-bundled"));
+        Assert.IsNull(result.Removal("mkt"));
+        Assert.HasCount(0, result.Removal("unused")!);
+        Assert.AreEqual("plugins.\"a.b@mkt\".enabled", ProviderPluginCommand.EnabledKey("a.b@mkt"));
+        Assert.IsNull(ProviderPluginCommand.EnabledKey("a\".b@mkt"));
+        var request = new JsonObject { ["scope"] = "user", ["entry_id"] = "alpha@mkt", ["enabled"] = false };
+        var disable = PluginChange.Parse("set_provider_plugin_enabled", request);
+        Assert.IsTrue(disable.Offered("codex", result, false));
+        request["enabled"] = true;
+        Assert.IsFalse(PluginChange.Parse("set_provider_plugin_enabled", request).Offered("codex", result, false));
+    }
+
+    [TestMethod]
+    public void SourceBasedListingsRespectScopeAndRetainPerPackageErrors()
+    {
+        const string packages = """
+            User packages:
+              npm:pi-extmgr (filtered)
+                /home/me/.pi/agent/npm/node_modules/pi-extmgr
+              ../tools/my-ext
+                /home/me/.pi/tools/my-ext
+
+            Project packages:
+              npm:pi-extmgr
+                /work/proj/.pi/npm/node_modules/pi-extmgr
+            """;
+        var pi = PluginDriver.PiPlugins(packages, true);
+        Assert.HasCount(2, pi.Entries);
+        Assert.HasCount(2, pi.Entries[0].Rows("installations").ToList());
+        Assert.AreEqual("/home/me/.pi/tools/my-ext", pi.Entries[1].Text("id"));
+        Assert.AreEqual("user", PluginDriver.PiPlugins(packages, false).Entries[0].Rows("installations").Single().Text("scope"));
+        Assert.Contains("Packages:", PluginDriver.PiPlugins("Packages:\n  alpha", true).Errors.Single());
+        var oc = PluginDriver.OpenCodePlugins(["opencode-wakatime", "broken@1.3.0"],
+            "ID                 VERSION  SOURCE\nopencode.wakatime  1.4.0    opencode-wakatime\n-                  -        broken@1.3.0\n",
+            "Server\n  opencode.wakatime 1.4.0 (current)\n  broken@1.3.0 (check failed)\n");
+        Assert.AreEqual("1.4.0", oc.Entries[0].Text("version"));
+        Assert.Contains("check failed", oc.Entries[1].Strings("errors").Single());
+        var ag = PluginDriver.AntigravityPlugins("""
+            [{"name":"demo","enabled":false,"source":"antigravity-plugins-official","skills":["demo"]}]
+            """).Entries.Single();
+        Assert.AreEqual("demo@antigravity-plugins-official", ag.Text("id"));
+        Assert.AreEqual("demo", ag.Object("declared").Strings("skills").Single());
+        var fields = new JsonObject { ["entry_id"] = "npm:pi-extmgr", ["scope"] = "project" };
+        Assert.AreEqual("pi install npm:pi-extmgr -l --approve", ProviderPluginCommand.Preview("pi", null, "install_provider_plugin", fields));
+        Assert.IsFalse(PluginChange.Parse("install_provider_plugin", fields).Offered("pi", pi, false));
+        fields["entry_id"] = "--trust";
+        Assert.IsNull(ProviderPluginCommand.Preview("pi", null, "install_provider_plugin", fields));
+    }
+
+    [TestMethod]
+    public async Task ManagementRejectsUnknownChallengesMissingCatalogsAndUnavailableBinaries()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "provider-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var host = new HostRuntime(root);
+            host.Settings.Ensure("providers")["codex"] = new JsonObject { ["binary_path"] = Path.Combine(root, "absent") };
+            host.Register(new ProviderModule());
+            await host.StartAsync();
+            async Task<string> Error(string op, JsonObject args)
+            {
+                var e = await Assert.ThrowsExactlyAsync<ProtocolException>(() => host.InvokeAsync(HostPeer.Local, "command", op, args));
+                return e.Code;
+            }
+            Assert.AreEqual("unknown_plugin_challenge", await Error("resolve_plugin_challenge", new() { ["op_id"] = 77, ["accept"] = true }));
+            Assert.AreEqual("plugin_management_unsupported", await Error("refresh_provider_plugins", new() { ["profile_id"] = "native:cursor" }));
+            var target = new JsonObject { ["profile_id"] = "codex" };
+            Assert.AreEqual("plugin_catalog_stale", await Error("uninstall_provider_plugin", target));
+            await host.InvokeAsync(HostPeer.Local, "command", "refresh_provider_plugins", target);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            JsonObject row;
+            do
+            {
+                await Task.Delay(15, timeout.Token);
+                row = (await host.InvokeAsync(HostPeer.Local, "subscribe", "providers", new())).Object("content").Rows("plugins").Single();
+            } while (row.Flag("loading"));
+            Assert.AreEqual("error", row.Object("state").Text("type"));
+            var viewer = await host.InvokeAsync(new HostPeer("viewer", ViewOnly: true), "subscribe", "providers", new());
+            Assert.IsFalse(viewer.Object("content").Rows("plugins").Any());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+}

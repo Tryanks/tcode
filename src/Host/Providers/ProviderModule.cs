@@ -36,6 +36,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         RegisterLogin();
         RegisterUsage();
         RegisterUpdates();
+        RegisterPlugins();
         profiles.Published += Publish;
         profiles.NamesChanged += () => Run(profiles.ReadNamesAsync());
         profiles.Changed += Changed;
@@ -70,6 +71,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
     private void Changed(string slot)
     {
         CancelListing(slot);
+        DropPlugins(slot);
         InvalidateVersion(slot);
         CancelLogin(slot);
         if (slot.StartsWith("acp:", StringComparison.Ordinal) && !profiles.Agents.ContainsKey(slot[4..])) CancelInstall(slot[4..]);
@@ -140,7 +142,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
             ["login_shell_unread"] = peer.Full ? host.Extras.Text("login_shell_unread") : null,
             ["secret_names"] = peer.Full ? profiles.SecretNames.Copy() : new JsonObject(),
             ["secrets_unreadable"] = peer.Full ? profiles.SecretsUnreadable : null,
-            ["plugins"] = new JsonArray(), ["harnesses"] = harnesses
+            ["plugins"] = peer.Full ? PluginCatalogs() : new JsonArray(), ["harnesses"] = harnesses
         };
     }
 

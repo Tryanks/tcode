@@ -79,6 +79,7 @@ internal sealed record HarnessCommand(string Program, IReadOnlyList<string> Argu
         };
         start.Environment.Remove("CLAUDECODE");
         start.Environment.Remove("CLAUDE_CODE_ENTRYPOINT");
+        start.Environment.Remove("CLAUDE_CODE_CHILD_SESSION");
         foreach (var (key, value) in Environment) start.Environment[key] = value;
         if (OperatingSystem.IsWindows()) WindowsLaunch.Resolve(start, start.Environment["PATH"] ?? "");
         foreach (var argument in Arguments) start.ArgumentList.Add(argument);
