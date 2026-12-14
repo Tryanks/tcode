@@ -309,7 +309,7 @@ public sealed partial class SessionModule
                 Detach(r);
                 (host.Settings["last_visited"] as JsonObject)?.Remove(r.Id);
             }
-            ArchiveChanged(removing);
+            if (removing.Any(r => Archived(r) || AffectsArchive(r))) ArchiveChanged(removing);
             host.NotifySettingsChanged();
             await host.FlushAsync(host.Stopping);
             foreach (var r in removing)

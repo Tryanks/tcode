@@ -25,6 +25,10 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     {
         internal readonly SessionState State = state;
         internal string? ParentId;
+        internal string? PreviousCwd;
+        internal string? PreviousBranch;
+        internal JsonArray? PreviousCheckouts;
+        internal bool MirrorReported;
         internal long? Deadline;
         internal readonly SessionTimeline History = new();
         internal JsonObject Meta => State.Meta;
@@ -206,6 +210,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         if (r.Meta["pending_fork"] is JsonValue fork && fork.TryGetValue<bool>(out var whole))
             Put(r.Meta, "pending_fork", whole ? "tail" : null);
         Initialise(r);
+        ObserveWorkspace(r);
         if (started)
         {
             Repair(r);
@@ -221,6 +226,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         if (host.Sessions.GetValueOrDefault(r.Id) == session || r.Process != null || r.Preparing)
             throw Busy();
         CancelTitle(r.Id);
+        if (Archived(r) || AffectsArchive(r)) ArchiveChanged([r]);
         Detach(r);
         ArmTimer();
     }
@@ -303,6 +309,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     private void Signal(Resident r)
     {
         if (!Alive(r)) return;
+        ObserveWorkspace(r);
         var seen = new HashSet<string>();
         for (Resident? current = r; current != null && seen.Add(current.Id); current = Parent(current))
         {

@@ -126,7 +126,7 @@ public sealed partial class SessionModule
         view.Summary["title_generating"] = peer.SpaceId == null ? Strings(titles.Keys.Order(StringComparer.Ordinal)) : new JsonArray();
         view.Summary["outside_updated_at"] = outside;
         view.Summary["archived_revision"] = Revision(peer);
-        view.Summary["worktree_shared"] = Shared(view.Sessions.Keys.Where(id => !view.Outside.Contains(id)).Select(id => sessions[id]));
+        view.Summary["worktree_shared"] = Shared(view.Sessions.Keys.Where(id => !view.Outside.Contains(id)).Select(id => sessions[id]), peer);
         return view;
     }
 

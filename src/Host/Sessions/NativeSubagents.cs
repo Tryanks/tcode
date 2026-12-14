@@ -53,6 +53,7 @@ public sealed partial class SessionModule
     private void SyncMirror(Resident mirror, string status)
     {
         bool running = status == "in_progress";
+        mirror.MirrorReported = true;
         mirror.Turn = running;
         if (running == mirror.History.Running)
         {
@@ -88,7 +89,7 @@ public sealed partial class SessionModule
             if (message.Kind == AgentKind.SessionMoved) destination.Meta["cwd"] = data.Required("to");
             else if (message.Kind != AgentKind.ItemBackgrounded)
             {
-                if (destination.History.Turns.Count == 0) SyncMirror(destination, "in_progress");
+                if (!destination.MirrorReported && destination.History.Turns.Count == 0) SyncMirror(destination, "in_progress");
                 var key = (owner.Id, data.Required("id"));
                 if (message.Kind == AgentKind.ItemCompleted) streams.Remove(key);
                 else streams[key] = destination;

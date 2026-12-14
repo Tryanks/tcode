@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Tcode.Host;
@@ -29,7 +30,7 @@ public sealed partial class SessionModule
             return Wire.Tag("archived_sessions", new JsonObject
             {
                 ["sessions"] = CloneRows(archived.Select(r => r.Meta)),
-                ["worktree_shared"] = Shared(archived), ["revision"] = Revision(call.Peer)
+                ["worktree_shared"] = Shared(archived, call.Peer), ["revision"] = Revision(call.Peer)
             });
         });
         host.Query("settled_sessions", SettledPage);
@@ -39,7 +40,7 @@ public sealed partial class SessionModule
             var root = Lead(Thread(call.SessionId));
             RequireVisible(root, call.Peer);
             if (Archived(root)) throw new ProtocolException("unknown_session", "The thread is archived.");
-            return Wire.Tag("thread_family", Page(Family(root).Where(r => !Archived(r) && Visible(r, call.Peer))));
+            return Wire.Tag("thread_family", Page(Family(root).Where(r => !Archived(r) && Visible(r, call.Peer)), call.Peer));
         });
     }
 
@@ -68,7 +69,7 @@ public sealed partial class SessionModule
         string? project = (string?)call.Args["scope"]?["project_id"];
         string? beforeId = (string?)call.Args["before"]?["id"];
         long? before = Int(call.Args["before"]?["at"]);
-        string query = (string?)call.Args["query"] ?? "";
+        Rune[] query = ((string?)call.Args["query"] ?? "").ToLowerInvariant().EnumerateRunes().ToArray();
         var limit = Math.Clamp(RequiredInt(call.Args, "limit"), 0, int.MaxValue);
         var rows = All().Where(r => Roster(r) && Settled(r.Meta) && Visible(r, call.Peer))
             .Where(r => (project == null || r.State.ProjectId == project)
@@ -78,24 +79,25 @@ public sealed partial class SessionModule
             .Where(match => match.Rank != null)
             .OrderByDescending(match => match.Rank).ThenByDescending(match => SettledAt(match.Session))
             .ThenBy(match => match.Session.Id, StringComparer.Ordinal).Take((int)limit).Select(match => match.Session);
-        return Wire.Tag("settled_sessions", Page(rows));
+        return Wire.Tag("settled_sessions", Page(rows, call.Peer));
     }
 
-    private static int? Score(string text, string query)
+    private static int? Score(string text, Rune[] query)
     {
         if (query.Length == 0) return 0;
-        int score = 0, q = 0, previous = -1;
-        for (int i = 0; i < text.Length && q < query.Length; ++i)
+        int score = 0, q = 0, previous = -1, i = -1;
+        foreach (var rune in text.EnumerateRunes())
         {
-            if (char.ToLowerInvariant(text[i]) != char.ToLowerInvariant(query[q])) continue;
+            ++i;
+            if (Rune.ToLowerInvariant(rune) != query[q]) continue;
             score += previous < 0 ? Math.Max(0, 5 - i) : previous + 1 == i ? 10 : 1;
             previous = i;
-            ++q;
+            if (++q == query.Length) return score;
         }
-        return q == query.Length ? score : null;
+        return null;
     }
 
-    private JsonObject Page(IEnumerable<Resident> source)
+    private JsonObject Page(IEnumerable<Resident> source, HostPeer peer)
     {
         var rows = source.ToArray();
         var activity = new JsonObject();
@@ -104,19 +106,65 @@ public sealed partial class SessionModule
         {
             ["sessions"] = CloneRows(rows.Select(r => r.Meta)),
             ["activity"] = activity,
-            ["worktree_shared"] = Shared(rows)
+            ["worktree_shared"] = Shared(rows, peer)
         };
     }
 
-    private bool UsedElsewhere(Resident owner, string path, string? branch)
-        => All().Any(r => r != owner && (WorkspaceAccess.Within(path, r.State.Cwd)
-            || branch != null && (string?)r.Meta["worktree"]?["branch"] == branch
-            || Rows(r.Meta["other_worktrees"]).Any(w => (string?)w["path"] == path ||
-                branch != null && (string?)w["branch"] == branch)));
-
-    private JsonArray Shared(IEnumerable<Resident> rows)
-        => Strings(rows.Where(r => r.Meta["worktree"] is JsonObject w && UsedElsewhere(r, r.State.Cwd, (string?)w["branch"]))
+    private JsonArray Shared(IEnumerable<Resident> rows, HostPeer peer)
+    {
+        var owners = rows.Where(r => r.Meta["worktree"] != null).ToArray();
+        if (owners.Length == 0) return [];
+        Dictionary<string, string?> paths = new(WorkspaceAccess.PathComparer);
+        Dictionary<string, string?> branches = new(StringComparer.Ordinal);
+        foreach (var r in All().Where(row => Visible(row, peer)))
+        {
+            for (string? dir = Path.TrimEndingDirectorySeparator(r.State.Cwd); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+                Claim(paths, dir, r.Id);
+            Claim(branches, (string?)r.Meta["worktree"]?["branch"], r.Id);
+            foreach (var tree in Rows(r.Meta["other_worktrees"]))
+            {
+                Claim(paths, (string?)tree["path"], r.Id);
+                Claim(branches, (string?)tree["branch"], r.Id);
+            }
+        }
+        return Strings(owners.Where(r => paths[Path.TrimEndingDirectorySeparator(r.State.Cwd)] != r.Id ||
+            (string?)r.Meta["worktree"]?["branch"] is { } branch && branches[branch] != r.Id)
             .Select(r => r.Id).Order(StringComparer.Ordinal));
+
+        static void Claim(Dictionary<string, string?> map, string? key, string owner)
+        {
+            if (key != null && !map.TryAdd(key, owner) && map[key] != owner) map[key] = null;
+        }
+    }
+
+    private bool AffectsArchive(Resident r)
+    {
+        foreach (var item in All())
+        {
+            if (item == r || !Archived(item) || item.Meta["worktree"] is not JsonObject worktree) continue;
+            var branch = (string?)worktree["branch"];
+            if (Used(r.State.Cwd, (string?)r.Meta["worktree"]?["branch"], r.Meta["other_worktrees"]) ||
+                Used(r.PreviousCwd, r.PreviousBranch, r.PreviousCheckouts)) return true;
+
+            bool Used(string? path, string? name, JsonNode? other)
+                => path != null && (WorkspaceAccess.Within(item.State.Cwd, path) || branch != null && name == branch ||
+                    Rows(other).Any(w => WorkspaceAccess.PathComparer.Equals((string?)w["path"], item.State.Cwd) ||
+                        branch != null && (string?)w["branch"] == branch));
+        }
+        return false;
+    }
+
+    private void ObserveWorkspace(Resident r)
+    {
+        string cwd = r.State.Cwd;
+        string? branch = (string?)r.Meta["worktree"]?["branch"];
+        var others = r.Meta["other_worktrees"] as JsonArray;
+        if (cwd == r.PreviousCwd && branch == r.PreviousBranch && JsonNode.DeepEquals(others, r.PreviousCheckouts)) return;
+        if (started && (Archived(r) || AffectsArchive(r))) ArchiveChanged([r]);
+        r.PreviousCwd = cwd;
+        r.PreviousBranch = branch;
+        r.PreviousCheckouts = others?.DeepClone().AsArray();
+    }
 
     private long Revision(HostPeer peer) => peer.SpaceId == null ? archivedRevision
         : Int(host.Extras["space_archives"]?[peer.SpaceId]) ?? 0;
@@ -273,7 +321,11 @@ public sealed partial class SessionModule
             var agent = new JsonObject { ["item_id"] = item.Id, ["background"] = item.Background, ["started_at"] = item.StartedAt };
             foreach (var field in new[] { "agent_type", "description", "status", "model", "effort" })
                 Put(agent, field, item.Content[field]);
-            Put(agent, "preview", item.Content["summary"]);
+            if ((string?)item.Content["summary"] is { } text && SingleLine(text) is { Length: > 0 } summary)
+            {
+                var prefix = PrefixRunes(summary, 240);
+                agent["preview"] = prefix == summary ? summary : prefix + "…";
+            }
             result.Add(agent);
         }
         return result;
