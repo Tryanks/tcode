@@ -15,7 +15,9 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends xdotool xvfb xauth libegl1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers fonts-noto-cjk
+        sudo apt-get install -y --no-install-recommends xdotool xvfb xauth libegl1 libxkbcommon-x11-0 \
+          libxcb-present0 libxcb-sync1 libxcb-xinput0 libxcb-xkb1 libfontconfig1 \
+          libvulkan1 mesa-vulkan-drivers fonts-noto-cjk
     - name: Build Windows ARM64 versions of Fuju.Native and iroh-ffi
       if: inputs.rid == 'win-arm64'
       shell: pwsh

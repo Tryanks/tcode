@@ -23,7 +23,11 @@ internal static class WindowsArm64
         var channel = File.ReadLines(Path.Combine(native, "rust-toolchain.toml"))
             .Single(line => line.StartsWith("channel =", StringComparison.Ordinal)).Split('"')[1];
         Run(build.Root, "rustup", "toolchain", "install", channel, "--profile", "minimal", "--target", Target);
-        Run(native, "bash", "fetch.sh");
+        // The unqualified bash.exe in System32 opens WSL. Run Fuju's pinned
+        // source fetcher with Git for Windows, alongside the Windows toolchain.
+        var gitBash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "Git", "bin", "bash.exe");
+        Run(native, File.Exists(gitBash) ? gitBash : "sh.exe", "fetch.sh");
         var objects = Path.Combine(build.Root, "obj");
         Run(native, "cargo", "+" + channel, "rustc", "--locked", "--release", "-p", "fuju-native", "--lib",
             "--no-default-features", "--features", "windows", "--target", Target, "--target-dir", objects,
