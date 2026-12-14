@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -96,7 +95,7 @@ internal sealed record ReviewFile(string Path, string? Previous, string Kind, lo
     }
 }
 
-internal sealed record ReviewPage(string Base, string Head, List<ReviewFile> Files, int? Next, bool Complete, long? Changed)
+internal sealed record ReviewPage(string Base, string Head, List<ReviewFile> Files, string? Next, bool Complete, long? Changed)
 {
     internal JsonObject ToJson()
     {
@@ -116,7 +115,7 @@ internal sealed record ReviewPage(string Base, string Head, List<ReviewFile> Fil
         return new JsonObject
         {
             ["base"] = Base, ["head"] = Head, ["files"] = files,
-            ["next_cursor"] = Next?.ToString(CultureInfo.InvariantCulture), ["complete"] = Complete, ["changed_files"] = Changed
+            ["next_cursor"] = Next, ["complete"] = Complete, ["changed_files"] = Changed
         };
     }
 

@@ -31,6 +31,7 @@ public sealed partial class SourceControlModule
             "gitlab" => new GitLabForge(api, key, marks, cancel),
             "forgejo" or "gitea" => new ForgejoForge(api, key, marks, cancel),
             "bitbucket" => new BitbucketForge(api, key, marks, cancel),
+            "azure" => new AzureForge(api, key, marks, cancel),
             _ => throw ForgeFailure.Unsupported()
         };
     }
@@ -92,14 +93,15 @@ public sealed partial class SourceControlModule
             {
                 var draft = ReviewDrafts.Find(session, key, account)?.DeepClone().AsObject();
                 if (draft == null) return Wire.Unit();
-                var page = await Task.Run(forge.EntireDiffAsync, call.Cancel);
+                var page = await Task.Run(() => forge.AnchorDiffAsync(draft["comments"].Rows().Select(row => row.Required("path"))), call.Cancel);
                 var revisions = await Task.Run(() => ReviewDrafts.ReanchorAsync(draft, page, forge.TextAsync), call.Cancel);
                 Linked(call);
                 ReviewDrafts.Move(session, key, account, draft.Text("head"), page.Head, revisions);
             }
             else
             {
-                var page = edit.Field("type") == "add_comment" ? await Task.Run(forge.EntireDiffAsync, call.Cancel) : null;
+                var page = edit.Field("type") == "add_comment" ? await Task.Run(
+                    () => forge.AnchorDiffAsync([edit["content"].Identity("path")]), call.Cancel) : null;
                 Linked(call);
                 ReviewDrafts.Update(session, key, account, edit, page);
             }

@@ -64,9 +64,9 @@ internal sealed partial class ForgejoForge(ForgeConnection connection, PullKey k
         return Describe(pr.AsObject(), await Get($"{Repository}/commits/{Escape(revision)}/status?limit=50"));
     }
 
-    internal override async Task<ReviewPage> FilesAsync(int page)
+    internal override async Task<ReviewPage> FilesAsync(string? cursor)
     {
-        if (page != 1) throw ForgeFailure.Invalid();
+        if (cursor != null) throw ForgeFailure.Invalid();
         var pr = await Get(Pull);
         string head = pr["head"].Identity("sha"), prior = pr.Text("merge_base", pr["base"].Text("sha"));
         var raw = await Api.SendAsync(HttpMethod.Get, $"{Pull}.diff", Cancel, accept: "text/plain");

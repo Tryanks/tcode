@@ -125,9 +125,9 @@ internal sealed partial class GitHubForge(ForgeConnection connection, PullKey ke
         return summary;
     }
 
-    internal override async Task<ReviewPage> FilesAsync(int page)
+    internal override async Task<ReviewPage> FilesAsync(string? cursor)
     {
-        if (page is < 1 or > 30) throw ForgeFailure.Invalid();
+        var page = PageNumber(cursor, 30);
         var before = await Get(Pull);
         var head = before["head"].Field("sha") ?? throw ForgeFailure.Invalid();
         var from = before["base"].Field("sha") ?? throw ForgeFailure.Invalid();
@@ -167,7 +167,7 @@ internal sealed partial class GitHubForge(ForgeConnection connection, PullKey ke
                         list[i] = list[i] with { Patch = binary.Patch };
             }
         }
-        return new(from, head, list, more && page < 30 ? page + 1 : null,
+        return new(from, head, list, more && page < 30 ? (page + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
             !more && (count == null || (page - 1) * 100 + list.Count >= count), count);
     }
 

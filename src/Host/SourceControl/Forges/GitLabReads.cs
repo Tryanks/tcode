@@ -63,8 +63,9 @@ internal sealed partial class GitLabForge(ForgeConnection connection, PullKey ke
             lines?.Count(line => line.StartsWith('-')), patch, null, null);
     }
 
-    internal override async Task<ReviewPage> FilesAsync(int page)
+    internal override async Task<ReviewPage> FilesAsync(string? cursor)
     {
+        var page = PageNumber(cursor);
         var mr = await DetailsAsync();
         string old = mr["diff_refs"].Text("base_sha");
         string head = mr["diff_refs"].Text("head_sha", mr.Text("sha"));
@@ -76,7 +77,7 @@ internal sealed partial class GitLabForge(ForgeConnection connection, PullKey ke
         {
             Url = Key.FileUrl(Kind, file.Kind == "delete" ? old : head, file.Path)
         }).ToList();
-        return new(old, head, files, next, next == null, Changed(mr));
+        return new(old, head, files, next?.ToString(System.Globalization.CultureInfo.InvariantCulture), next == null, Changed(mr));
     }
 
     protected override async Task<JsonObject> LoadTextAsync(string revision, string path)

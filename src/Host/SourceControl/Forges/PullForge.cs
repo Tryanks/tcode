@@ -71,7 +71,15 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
         return conversation.Yes("complete") ? conversation : null;
     }
 
-    internal abstract Task<ReviewPage> FilesAsync(int page);
+    internal abstract Task<ReviewPage> FilesAsync(string? cursor);
+    internal virtual Task<ReviewPage> AnchorDiffAsync(IEnumerable<string> paths) => EntireDiffAsync();
+    protected static int PageNumber(string? cursor, int maximum = 100)
+    {
+        if (cursor == null) return 1;
+        if (!int.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out var page) || page <= 1 || page > maximum)
+            throw ForgeFailure.Invalid("Invalid file page.");
+        return page;
+    }
     protected abstract Task<JsonObject> LoadTextAsync(string revision, string path);
     internal abstract Task<JsonObject> ConversationAsync();
     internal abstract Task<JsonObject> ActionStateAsync();
@@ -121,12 +129,13 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
 
     private async Task<ReviewPage> ReadAllPagesAsync()
     {
-        var data = await FilesAsync(1);
-        while (data.Next is { } page && page <= 100)
+        var data = await FilesAsync(null);
+        var visited = new HashSet<string>();
+        while (data.Next is { } page && visited.Count < 200)
         {
+            if (!visited.Add(page)) throw ForgeFailure.Invalid("Circular page cursor.");
             var next = await FilesAsync(page);
             if (next.Head != data.Head || next.Base != data.Base) throw ReviewPage.ChangedHead();
-            if (next.Next <= page) throw ForgeFailure.Invalid("Invalid next page.");
             data.Files.AddRange(next.Files);
             data = data with { Complete = next.Complete, Next = next.Next };
         }
@@ -159,9 +168,7 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
         switch (kind)
         {
             case "files":
-                if (!int.TryParse(args.Text("cursor", "1"), NumberStyles.None, CultureInfo.InvariantCulture, out var page)
-                    || page is <= 0 or > 100) throw ForgeFailure.Invalid("Invalid file page.");
-                content = (await FilesAsync(page)).ToJson();
+                content = (await FilesAsync(args.Field("cursor"))).ToJson();
                 break;
             case "file_text": content = await TextAsync(args.Required("revision"), args.Required("path")); break;
             case "conversation": content = await ConversationAsync(); break;
@@ -192,7 +199,7 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
             if (inline)
             {
                 args["head"] = draft!.Required("head");
-                var diff = await EntireDiffAsync();
+                var diff = await AnchorDiffAsync(draft!["comments"].Rows().Select(row => row.Required("path")));
                 if (args.Field("head") != diff.Head) return Stale(diff.Head);
                 if (draft!["comments"].Rows().Any(comment => !comment.Yes("placed", true) || !diff.InDiff(comment)))
                     throw ForgeFailure.Invalid("Reposition unplaced comments before submitting.");

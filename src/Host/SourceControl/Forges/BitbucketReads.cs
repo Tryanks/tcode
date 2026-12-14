@@ -90,9 +90,9 @@ internal sealed partial class BitbucketForge(ForgeConnection connection, PullKey
         return $"{prefix}{head}..{destination}";
     }
 
-    internal override async Task<ReviewPage> FilesAsync(int page)
+    internal override async Task<ReviewPage> FilesAsync(string? cursor)
     {
-        if (page != 1) throw ForgeFailure.Invalid();
+        if (cursor != null) throw ForgeFailure.Invalid();
         var pr = await DetailsAsync();
         var spec = Comparison(Key, pr);
         var prior = (await Get($"{Repo}/merge-base/{spec}?fields=hash")).Identity("hash");

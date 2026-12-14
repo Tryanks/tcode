@@ -114,10 +114,11 @@ internal static class ReviewWire
     internal static string MergeState(PullObservation observed)
     {
         if (observed.Snapshot.Yes("is_draft")) return "draft";
-        if (observed.Snapshot.Field("state") != "open") return "blocked";
+        if (observed.Snapshot.Field("state") != "open") return "unknown";
         if (observed.Snapshot.Field("mergeability") == "conflicting") return "dirty";
+        if (observed.Snapshot.Field("mergeability") != "clean") return "unknown";
         if (observed.Snapshot.Field("checks_state") is "pending" or "failing") return "unstable";
-        return observed.Snapshot.Field("mergeability") == "clean" ? "clean" : "unknown";
+        return "clean";
     }
 
     internal static string? ReactionName(string input) => input.ToLowerInvariant() switch
