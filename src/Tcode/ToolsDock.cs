@@ -174,10 +174,13 @@ public sealed partial class Workspace
         {
             try { await Task.Delay(140, Unmounted); }
             catch (OperationCanceledException) { return; }
-            if (pendingResize != change || session != owner.SessionId) return;
-            if (!terminal) DevicePreferences.Save((int)Math.Round(rightWidth.Value), "right_panel_width");
-            else if (!owner.ViewOnly && session.Length > 0)
-                owner.Command("set_terminal_height", new() { ["session_id"] = session, ["height"] = terminalHeight.Value });
+            owner.window.Post(() =>
+            {
+                if (!IsMounted || pendingResize != change || session != owner.SessionId) return;
+                if (!terminal) DevicePreferences.Save((int)Math.Round(rightWidth.Value), "right_panel_width");
+                else if (!owner.ViewOnly && session.Length > 0)
+                    owner.Command("set_terminal_height", new() { ["session_id"] = session, ["height"] = terminalHeight.Value });
+            });
         }
 
         protected override Size MeasureContent(LayoutPass pass, in Constraints constraints, in Edges padding)
