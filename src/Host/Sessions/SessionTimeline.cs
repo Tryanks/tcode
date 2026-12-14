@@ -195,6 +195,10 @@ public sealed class SessionTimeline
 
     public void Apply(JsonObject record) => ApplyRecord(record);
 
+    private static string? WithoutWindow(string? model)
+        => model != null && (model.EndsWith("[1m]", StringComparison.OrdinalIgnoreCase) ||
+            model.EndsWith("[2m]", StringComparison.OrdinalIgnoreCase)) ? model[..^4] : model;
+
     private static bool IsText(JsonNode? value)
         => value is JsonValue scalar && scalar.TryGetValue<string>(out _);
 
@@ -287,7 +291,7 @@ public sealed class SessionTimeline
             case "served_model":
                 var served = (string?)data["model"];
                 if (Current != null) Current.ServedModel = served;
-                if (lastServed != served) added = Note("model", data, row, ts);
+                if (WithoutWindow(lastServed) != WithoutWindow(served)) added = Note("model", data, row, ts);
                 lastServed = served;
                 break;
             case "turn_started":
@@ -322,7 +326,7 @@ public sealed class SessionTimeline
             case "turn_checkpoint":
             case "turn_changes_updated":
                 string? providerId = (string?)data["turn_id"];
-                var target = turns.LastOrDefault(t => t.ProviderId == providerId) ?? turns[^1];
+                var target = turns.LastOrDefault(t => providerId != null && t.ProviderId == providerId) ?? turns[^1];
                 if (!string.IsNullOrEmpty(providerId) || type == "turn_checkpoint") target.ProviderId = providerId;
                 if (type == "turn_checkpoint") target.Checkpoint = checkpoint;
                 else target.Changes = data;

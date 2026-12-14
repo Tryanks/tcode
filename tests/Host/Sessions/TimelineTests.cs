@@ -9,6 +9,21 @@ public sealed class TimelineTests
     private static JsonObject Record(string json) => JsonNode.Parse(json)!.AsObject();
 
     [TestMethod]
+    public void WindowSuffixesDoNotProduceSpuriousModelChanges()
+    {
+        var timeline = SessionTimeline.Fold([
+            Record("""{"event":{"type":"session_started","model":"alpha[1m]"}}"""),
+            Record("""{"event":{"type":"turn_started","turn_id":"one"}}"""),
+            Record("""{"event":{"type":"served_model","model":"alpha"}}"""),
+            Record("""{"event":{"type":"served_model","model":"alpha[2M]"}}""")
+        ]);
+        Assert.IsEmpty(timeline.Entries);
+        Assert.AreEqual("alpha[2M]", timeline.Current!.ServedModel);
+        timeline.Apply(Record("""{"event":{"type":"served_model","model":"beta[1m]"}}"""));
+        Assert.AreEqual("beta[1m]", (string?)timeline.Entries.Single().Event["model"]);
+    }
+
+    [TestMethod]
     public void FileFragmentsPreserveNewlinesAndYieldToExactTurnSnapshots()
     {
         var timeline = new SessionTimeline();
