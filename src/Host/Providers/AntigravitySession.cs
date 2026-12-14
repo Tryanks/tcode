@@ -115,7 +115,7 @@ internal sealed partial class AntigravitySession(SessionBinding binding) : AcpSe
             var servers = await NativeMcp.ListAsync(Profile, Command, cancel);
             knownServers.UnionWith(servers.Select(server => server.Text("name")).OfType<string>());
         }
-        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { Warn(e.Message); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { Warn(e.Message); }
         append = AppendMeta(Capabilities, Launch.Instructions);
         if (append is null && !string.IsNullOrWhiteSpace(Launch.Instructions))
             Warn("Antigravity did not advertise appended session instructions. Tcode could not attach them.");

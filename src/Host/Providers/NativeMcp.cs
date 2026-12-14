@@ -12,7 +12,7 @@ internal static class NativeMcp
 {
     internal static async Task<JsonArray> ListAsync(HarnessProfile profile, HarnessCommand command, CancellationToken cancel)
     {
-        if (!profile.Harness.NativeMcp) return [];
+        if (!profile.Harness.NativeMcp) throw new InvalidOperationException("This provider has no native MCP configuration.");
         var home = profile.ConfigDirectory(command);
         if (profile.Kind == "open_code")
         {
@@ -28,11 +28,21 @@ internal static class NativeMcp
                 ?? Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")
                 ?? Path.GetDirectoryName(home)!, ".claude.json")
         };
-        if (!File.Exists(path)) return [];
-        var contents = await File.ReadAllTextAsync(path, cancel);
+        string contents;
+        try { contents = await File.ReadAllTextAsync(path, cancel); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return []; }
         if (string.IsNullOrWhiteSpace(contents)) return [];
-        if (profile.Kind != "codex") return List(JsonNode.Parse(contents).Object("mcpServers") ?? new JsonObject());
-        var table = TomlSerializer.Deserialize(contents, ProviderTomlContext.Default.TomlTable);
+        TomlTable? table;
+        try
+        {
+            if (profile.Kind != "codex") return List(JsonNode.Parse(contents).Object("mcpServers") ?? new JsonObject());
+            table = TomlSerializer.Deserialize(contents, ProviderTomlContext.Default.TomlTable);
+        }
+        catch (TomlException) { throw new InvalidDataException($"The MCP configuration at {path} is not valid TOML."); }
+        catch (System.Text.Json.JsonException error)
+        {
+            throw new InvalidDataException($"Invalid JSON at {path}, line {error.LineNumber + 1}.");
+        }
         var servers = new JsonObject();
         if (table is not null && table.TryGetValue("mcp_servers", out var mcps) && mcps is TomlTable config)
             foreach (var (name, value) in config)

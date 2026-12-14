@@ -145,6 +145,30 @@ public sealed class ProfileTests
     }
 
     [TestMethod]
+    public async Task NativeMcpDistinguishesAnUnconfiguredAccountFromMalformedOrUnsupportedConfiguration()
+    {
+        await using var host = new HostRuntime(root);
+        host.Settings["providers"] = new JsonObject
+        {
+            ["codex"] = new JsonObject { ["home_path"] = root },
+            ["claude"] = new JsonObject { ["home_path"] = root }
+        };
+        host.Register(new ProviderModule());
+        await host.StartAsync();
+        Task<JsonObject> List(string id) => host.InvokeAsync(HostPeer.Local, "query", "native_mcp_servers",
+            new JsonObject { ["profile_id"] = id });
+        Assert.IsEmpty((await List("codex"))["content"]!.AsArray());
+        await File.WriteAllTextAsync(Path.Combine(root, "config.toml"), "[mcp_servers.remote]\nurl = \"must-not-appear-in-diagnostics");
+        await File.WriteAllTextAsync(Path.Combine(root, ".claude.json"), "{\"mcpServers\":{\"must-not-appear-in-diagnostics\":");
+        foreach (var id in new[] { "claude", "codex", "native:cursor", "absent" })
+        {
+            var failure = await Assert.ThrowsExactlyAsync<ProtocolException>(() => List(id));
+            Assert.AreEqual("native_mcp_unreadable", failure.Code);
+            Assert.DoesNotContain("must-not-appear-in-diagnostics", failure.Message);
+        }
+    }
+
+    [TestMethod]
     public async Task RemoveAcpAgentClearsScopedCatalogSecretsAndStarsAndPreservesCustomBinary()
     {
         await using var host = new HostRuntime(root);

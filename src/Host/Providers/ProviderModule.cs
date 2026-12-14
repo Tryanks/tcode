@@ -45,9 +45,19 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         host.Query("native_mcp_servers", async call =>
         {
             if (!call.Peer.Full) throw new ProtocolException("forbidden", "The account's native configuration is private.");
-            var profile = profiles.Resolve(call.Args.Required("profile_id"));
-            var command = await profiles.CommandAsync(profile, host.DataDirectory);
-            return Wire.Tag("native_mcp_servers", await NativeMcp.ListAsync(profile, command, call.Cancel));
+            var id = call.Args.Required("profile_id");
+            HarnessCommand? command = null;
+            try
+            {
+                var profile = profiles.Resolve(id);
+                command = await profiles.CommandAsync(profile, host.DataDirectory);
+                return Wire.Tag("native_mcp_servers", await NativeMcp.ListAsync(profile, command, call.Cancel));
+            }
+            catch (Exception error) when (error is ProtocolException or IOException or UnauthorizedAccessException or InvalidDataException
+                or System.Text.Json.JsonException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)
+            {
+                throw new ProtocolException("native_mcp_unreadable", command?.Redact(error.Message) ?? error.Message);
+            }
         });
     }
 
