@@ -275,6 +275,7 @@ public sealed partial class SessionModule
             standing.Meta["updated_at"] = Seconds;
         }
         if (peer.SpaceId != null) host.Remote?.FitDraft(standing.State, peer);
+        SeedAcp(standing);
         host.Git?.Refresh(standing.State);
         Signal(standing);
         return standing;

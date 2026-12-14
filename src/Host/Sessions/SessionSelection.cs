@@ -49,6 +49,21 @@ public sealed partial class SessionModule
     private JsonArray Models(JsonObject meta)
         => Catalog(meta.Required("provider"), (string?)meta["profile_id"], (string?)meta["acp_agent_id"]);
 
+    private void SeedAcp(Resident r)
+    {
+        if (r.Provider != "acp" || r.Process != null || r.Meta["acp_agent_id"] is not { } agent) return;
+        if (r.Meta["option_selections"] is JsonArray options &&
+            Choice(options, Providers.AcpOptions.ModelId) is { } legacy)
+        {
+            if (legacy["value"] is JsonValue value && value.TryGetValue<string>(out var model)) r.Meta["model"] = model;
+            options.Remove(legacy);
+        }
+        if (host.Providers is not { } providers) return;
+        r.Meta["model"] ??= Model(r.Meta)?["id"]?.DeepClone();
+        var descriptors = ProviderCatalog.AcpOptions(providers, agent.ToString());
+        if (descriptors.Count != 0 || r.Draft) r.Options = descriptors;
+    }
+
     private void SeedCommands(SessionState state)
     {
         var m = state.Meta;
@@ -326,6 +341,7 @@ public sealed partial class SessionModule
         {
             r.Options = null;
             r.Confirmed = null;
+            SeedAcp(r);
             SeedCommands(r.State);
         }
         r.Refused = null;

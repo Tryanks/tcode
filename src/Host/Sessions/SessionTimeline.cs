@@ -222,7 +222,7 @@ public sealed class SessionTimeline
                     completed.Status = (string?)data["status"];
                     completed.Running = false;
                     completed.Closed = true;
-                    completed.Usage = final;
+                    completed.Usage = final == null ? null : Usage?.DeepClone().AsObject();
                     completed.EndTools(ts);
                 }
                 break;
@@ -371,7 +371,7 @@ public sealed class SessionTimeline
         if (final && processed is { } tokens)
         {
             long previous = Number(Usage?["total_processed_tokens"]) ?? 0;
-            updated["total_processed_tokens"] = Current is { Status: null }
+            updated["total_processed_tokens"] = Current?.Status == null
                 ? previous + Math.Min(tokens, long.MaxValue - previous)
                 : previous;
         }

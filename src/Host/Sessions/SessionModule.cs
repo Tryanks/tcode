@@ -209,6 +209,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
             r.Meta["settled_override"] = "settled";
         if (r.Meta["pending_fork"] is JsonValue fork && fork.TryGetValue<bool>(out var whole))
             Put(r.Meta, "pending_fork", whole ? "tail" : null);
+        SeedAcp(r);
         Initialise(r);
         ObserveWorkspace(r);
         if (started)
@@ -328,6 +329,11 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         if (host.Sessions.GetValueOrDefault(session.Id) != session) return;
         var r = ResidentFor(session);
         if (!Alive(r)) return;
+        if (r.Process == null && r.Launch == null && (r.Draft || r.Provider == "acp" && r.Meta["model"] == null))
+        {
+            SeedAcp(r);
+            SeedCommands(session);
+        }
         Signal(r);
         CheckSettlement(r);
         ArmTimer();

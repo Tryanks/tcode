@@ -11,6 +11,40 @@ public sealed class SessionSelectionTests
         .AsArray().SingleOrDefault(item => (string?)item?["id"] == name)?["value"];
 
     [TestMethod]
+    public async Task AcpCatalogPopulatesEmptyDraftsWithoutReplacingTheSavedModel()
+    {
+        await using var f = new SessionFixture();
+        var past = f.Add("past", "acp");
+        past.Meta["acp_agent_id"] = "local";
+        past.Meta["option_selections"] = JsonNode.Parse("""[{"id":"acp:model","value":"retained"},{"id":"acp:mode","value":"ask"}]""");
+        var fresh = f.Add("draft", "acp");
+        fresh.Meta["draft_text"] = "draft";
+        fresh.Meta["acp_agent_id"] = "local";
+        f.Host.Settings["acp_agents"] = Data("""
+            {"local":{"id":"local","name":"Local","launch":{"kind":"custom","command":"absent-local-command"}}}
+            """);
+        await File.WriteAllTextAsync(Path.Combine(f.Host.DataDirectory, "acp-catalog-6c6f63616c.json"), """
+            {"models":[{"id":"other","is_default":false},{"id":"regular","is_default":true}],
+             "options":[{"id":"acp:mode","kind":"select","label":"Mode","default_value":"ask","options":[]}]}
+            """);
+        await File.WriteAllTextAsync(Path.Combine(f.Host.DataDirectory, "commands-acp-6c6f63616c.json"), """
+            [{"name":"local-command","description":"A stored command","kind":"command"}]
+            """);
+        f.Host.Register(new ProviderModule());
+        await f.Host.StartAsync();
+        await f.WaitUntil(() => (string?)fresh.Meta["model"] == "regular");
+        Assert.AreEqual("retained", (string?)past.Meta["model"]);
+        Assert.AreEqual("acp:mode", (string?)past.Meta["option_selections"]!.AsArray().Single()?["id"]);
+        var status = await f.Topic("session_status", fresh.Id);
+        Assert.AreEqual("regular", (string?)status["requested_model"]);
+        Assert.AreEqual("acp:mode", (string?)status["provider_option_descriptors"]?[0]?["id"]);
+        Assert.AreEqual("local-command", (string?)status["provider_commands"]?[0]?["name"]);
+        await f.Command("set_active_acp_agent", fresh.Id, """{"id":"local","model":"other"}""");
+        await f.Host.OnHostAsync(() => f.Sessions.Refresh(fresh));
+        Assert.AreEqual("other", (string?)fresh.Meta["model"]);
+    }
+
+    [TestMethod]
     public async Task DraftInheritsLocalEffortAndHonoursProjectPermissionWhileModelChangesRememberEffort()
     {
         await using var f = new SessionFixture();

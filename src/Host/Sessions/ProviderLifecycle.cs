@@ -355,7 +355,8 @@ public sealed partial class SessionModule
         await Task.Yield();
         try
         {
-            if (launching != null) await launching.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (launching != null)
+                await launching.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
             if (process != null) await process.DisposeAsync();
         }
         finally

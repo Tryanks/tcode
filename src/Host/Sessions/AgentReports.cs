@@ -35,7 +35,7 @@ public sealed partial class SessionModule
             child.Meta["expectation"] is not JsonObject expectation) return;
         long opened = (Int(expectation["opened_at"]) ?? 0) * 1000;
         var call = child.History.Entries.LastOrDefault(e => e.Kind == "tool_call" &&
-            (e.EndedAt ?? e.StartedAt ?? opened) >= opened && (string?)e.Content["status"] == "completed" &&
+            (e.EndedAt ?? e.StartedAt ?? opened) >= opened && (string?)e.Content["status"] is not (null or "in_progress") &&
             (string?)e.Content["name"] is "mcp__tcode_control__report_result" or "tcode_control.report_result"
                 or "tcode_control__report_result" or "tcode_control/report_result");
         var delivered = (string?)expectation["delivered_item"];

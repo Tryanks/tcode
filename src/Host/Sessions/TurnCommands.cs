@@ -32,10 +32,15 @@ public sealed partial class SessionModule
             string id = call.Args.Required("turn_id");
             if (r.History.Running || (string?)r.History.Retry?["turn_id"] != id)
                 throw Unavailable("This turn can no longer be retried.");
+            ValidateTarget(r, false);
             ValidateSelection(r);
-            if (call.Peer.SpaceId != null) r.Extras["turn_space"] = call.Peer.SpaceId;
             var process = Live(r);
+            string? space = call.Peer.SpaceId ?? (string?)r.Extras["turn_space"];
+            if (r.BoundSpace != space || !Allowed(r, space))
+                throw new ProtocolException("out_of_scope", "Retry from the space where the turn started.");
+            if (r.Delivery != null || r.PendingRewind != null) throw Busy();
             process.RequireInputAllowed();
+            Put(r.Extras, "turn_space", space);
             r.Turn = true;
             try { await process.SendAsync(new(SessionVerb.RetryTurn, new() { ["turn_id"] = id }), call.Cancel); }
             catch
@@ -95,12 +100,30 @@ public sealed partial class SessionModule
         }
         string? space = call.Peer.SpaceId ?? (string?)r.Extras["turn_space"];
         if (!Allowed(r, space)) throw new ProtocolException("out_of_scope", "This operation is unavailable in this space.");
+        bool usesModel = compact || fields["objective"] != null || (string?)fields["status"] == "active";
         r.DispatchBlocked = true;
         try
         {
-            if (turn) Put(r.Extras, "turn_space", space);
+            if (r.Process != null && (r.BoundSpace != space || usesModel && r.Process.ConfigurationChanged ||
+                r.Binding?.ProfileId != (string?)r.Meta["profile_id"] || r.Binding?.Provider != r.Provider ||
+                r.Binding?.Cwd != r.State.Cwd))
+            {
+                if (RestartBlocked(r)) throw Busy();
+                await StopAsync(r.State, call.Cancel);
+                ValidateTarget(r, false);
+                ValidateSelection(r);
+            }
+            Put(r.Extras, "turn_space", space);
             await EnsureStarted(r);
-            await Live(r).SendAsync(new(verb, fields), call.Cancel);
+            if (!Alive(r)) throw Busy();
+            ValidateTarget(r, false);
+            ValidateSelection(r);
+            var process = Live(r);
+            if (r.BoundSpace != space || !Allowed(r, space) || r.Binding?.Provider != r.Provider ||
+                r.Binding?.ProfileId != (string?)r.Meta["profile_id"] || r.Binding?.Cwd != r.State.Cwd)
+                throw Unavailable("The selected provider or workspace changed while the operation was starting.");
+            if (usesModel) process.RequireInputAllowed();
+            await process.SendAsync(new(verb, fields), call.Cancel);
             return Wire.Unit();
         }
         finally

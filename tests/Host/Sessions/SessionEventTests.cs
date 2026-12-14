@@ -1,0 +1,136 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Text.Json.Nodes;
+using static Tcode.Host.Tests.SessionFixture;
+
+namespace Tcode.Host.Tests;
+
+[TestClass]
+public sealed class SessionEventTests
+{
+    [TestMethod]
+    public async Task AProfileReceivesOneLimitNoticeAndEachThreadKeepsItsOwnResumeDeadline()
+    {
+        await using var f = new SessionFixture();
+        f.Host.Settings["resume_on_limit_reset"] = true;
+        var first = f.Add("first", "claude_code");
+        var second = f.Add("second", "claude_code");
+        var other = f.Add("other", "claude_code");
+        other.Meta["profile_id"] = "work";
+        var deadline = Wire.Now / 1000 + 1200;
+        List<JsonObject> events = [];
+        f.Host.Topic("runtime_events", _ => (JsonObject?)null);
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            _ = f.Host.Subscribe(new HostCall(HostPeer.Local, "runtime_events", new()), events.Add);
+            first.Extras["turn_space"] = "project";
+            foreach (var state in new[] { first, first, second, other })
+            {
+                f.Sessions.Receive(state, new(AgentKind.Error, new() { ["message"] = "usage limit" }));
+                f.Sessions.Receive(state, new(AgentKind.UsageLimitReached, new() { ["resets_at"] = deadline }));
+            }
+        });
+        Assert.AreEqual(2, events.Count(e => (string?)e["content"]?["content"]?["type"] == "usage_limit_reached"));
+        foreach (var state in new[] { first, second, other })
+        {
+            var scheduled = state.Extras["queue"]!.AsArray().Single();
+            Assert.AreEqual("server", (string?)scheduled?["origin"]);
+            Assert.AreEqual("Continue from where you left off.", (string?)scheduled?["text"]);
+            Assert.AreEqual(deadline, (long?)f.Sessions.Timeline(state).Entries[^1].Event["limit_resets_at"]);
+            var status = await f.Topic("session_status", state.Id);
+            Assert.AreEqual(deadline, (long?)status["queued_messages"]?[0]?["fire_at_unix_secs"]);
+            Assert.AreEqual(deadline, (long?)status["activity"]?["wakes"]?["scheduled_at"]);
+        }
+        Assert.AreEqual("project", (string?)first.Extras["queue"]?[0]?["space"]);
+        Assert.AreEqual(true, (bool?)(await f.Topic("session_status", first.Id))["queued_messages"]?[0]?["space_held"]);
+    }
+
+    [TestMethod]
+    public async Task NativeRetryHoldsTheNextSendUntilTheRetryEnds()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("busy");
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            f.Sessions.Receive(state, new(AgentKind.TurnStarted, Data("""{"turn_id":"one"}""")));
+            f.Sessions.Receive(state, new(AgentKind.TurnRetry, Data("""{"retry":{"turn_id":"one","retry_at":9999999999}}""")));
+            f.Sessions.Receive(state, new(AgentKind.TurnCompleted, Data("""{"turn_id":"one","status":"failed","usage":null}""")));
+        });
+        var stale = await Assert.ThrowsAsync<ProtocolException>(() => f.Command("retry_turn", state.Id, """{"turn_id":"different"}"""));
+        StringAssert.Contains(stale.Message, "can no longer be retried");
+        await f.Command("send_turn", state.Id, """{"text":"follow-up","attachment_paths":[]}""");
+        var status = await f.Topic("session_status", state.Id);
+        Assert.AreEqual(false, (bool?)status["activity"]?["turn_running"]);
+        Assert.AreEqual(true, (bool?)status["activity"]?["working"]);
+        Assert.AreEqual("follow-up", (string?)status["queued_messages"]?[0]?["text"]);
+        Assert.IsFalse(state.Records.Any(row => (string?)row["event"]?["type"] == "provider_start_failed"));
+        await f.Host.OnHostAsync(() => f.Sessions.Receive(state, new(AgentKind.TurnRetry, new() { ["retry"] = null })));
+        await f.WaitUntil(() => state.Records.Any(row => (string?)row["event"]?["type"] == "provider_start_failed"));
+        Assert.IsNull(f.Sessions.Timeline(state).Retry);
+        Assert.AreEqual(1, state.Extras["queue"]!.AsArray().Count);
+        Assert.AreEqual(true, (bool?)state.Extras["queue_stranded"]);
+    }
+
+    [TestMethod]
+    public async Task BackgroundListReplacesInferredItemsAndRetainsEndedMarkersUntilCompletion()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("tasks", "claude_code");
+        await f.Host.StartAsync();
+        Task Receive(AgentKind kind, string fields) => f.Host.OnHostAsync(() => f.Sessions.Receive(state, new(kind, Data(fields))));
+        async Task<JsonObject> TaskRow()
+            => (await f.Topic("session_status", state.Id))["background_tasks"]!.AsArray().Single()!.AsObject();
+
+        await Receive(AgentKind.TurnStarted, """{"turn_id":"a"}""");
+        await Receive(AgentKind.ItemStarted, """{"id":"shell","content":{"kind":"command_execution","status":"in_progress","command":"build","output":""}}""");
+        await Receive(AgentKind.ItemBackgrounded, """{"item_id":"shell"}""");
+        Assert.AreEqual(false, (bool?)(await TaskRow())["listed"]);
+        await Receive(AgentKind.BackgroundTasksChanged, """{"count":1}""");
+        await Receive(AgentKind.BackgroundTaskList, """{"tasks":[{"id":"process","name":"build","kind":"command","item_id":"shell","started_at":99}]}""");
+        var listing = await TaskRow();
+        Assert.AreEqual(true, (bool?)listing["listed"]);
+        Assert.AreEqual("process", (string?)listing["task"]?["id"]);
+        await Receive(AgentKind.TurnCompleted, """{"turn_id":"a","status":"completed","usage":null}""");
+        Assert.AreEqual(1, (int?)(await f.Topic("session_status", state.Id))["activity"]?["background"]?["tasks"]);
+        await Receive(AgentKind.BackgroundTaskList, """{"tasks":[]}""");
+        Assert.AreEqual(true, (bool?)(await TaskRow())["ended"]);
+        await Receive(AgentKind.ItemCompleted, """{"id":"shell","content":{"kind":"command_execution","status":"completed","command":"build","output":"ok"}}""");
+        await Receive(AgentKind.BackgroundTasksChanged, """{"count":0}""");
+        Assert.IsEmpty((await f.Topic("session_status", state.Id))["background_tasks"]!.AsArray());
+        Assert.AreEqual("ok", (string?)f.Sessions.Timeline(state).Last("shell")?.Content["output"]);
+    }
+
+    [TestMethod]
+    public async Task CompactionInvalidatesOnlyTheContextSampleAndPlanAndGoalRemainVisible()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("planning");
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            void Event(AgentKind kind, string fields) => f.Sessions.Receive(state, new(kind, Data(fields)));
+            Event(AgentKind.TurnStarted, """{"turn_id":"a"}""");
+            Event(AgentKind.GoalUpdated, """{"goal":{"objective":"Resolve conflicts","status":"active"}}""");
+            Event(AgentKind.PlanUpdated, """{"steps":[{"step":"Rebase","status":"in_progress"}],"explanation":"Check branches"}""");
+            Event(AgentKind.TokenUsage, """{"freshness":"current","context_window":120000,"total_processed_tokens":42}""");
+            Event(AgentKind.TurnCompleted, """{"turn_id":"a","status":"completed","usage":{"freshness":"current","used_tokens":45,"turn_processed_tokens":5}}""");
+            Event(AgentKind.ContextCompacted, """{"in_progress":true}""");
+            Event(AgentKind.ContextCompacted, """{"in_progress":true}""");
+            Event(AgentKind.ContextCompacted, """{"in_progress":false}""");
+        });
+        var timeline = f.Sessions.Timeline(state);
+        Assert.AreEqual(2, timeline.Entries.Count(e => e.Kind == "context_compacted"));
+        Assert.AreEqual(45L, (long?)timeline.Current?.Usage?["used_tokens"]);
+        Assert.AreEqual(47L, (long?)timeline.Current?.Usage?["total_processed_tokens"]);
+        var status = await f.Topic("session_status", state.Id);
+        Assert.AreEqual("awaiting_observation", (string?)status["usage"]?["freshness"]);
+        Assert.AreEqual(47L, (long?)status["usage"]?["total_processed_tokens"]);
+        Assert.IsNull(status["usage"]?["used_tokens"]);
+        Assert.AreEqual(120000L, (long?)status["context_window"]);
+        Assert.AreEqual("Resolve conflicts", (string?)status["goal"]?["objective"]);
+        var plan = await f.Topic("session_plan", state.Id);
+        Assert.AreEqual("Check branches", (string?)plan["explanation"]);
+        Assert.AreEqual("Rebase", (string?)plan["steps"]?[0]?["step"]);
+    }
+}

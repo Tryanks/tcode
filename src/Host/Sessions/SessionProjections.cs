@@ -302,10 +302,12 @@ public sealed partial class SessionModule
         }
         foreach (var item in r.History.Entries.Where(x => x.Background && (string?)x.Content["status"] == "in_progress" && !claimed.Contains(x.Id)))
         {
+            var name = (item.Content["command"] ?? item.Content["description"] ?? item.Content["name"])?.ToString();
+            if (string.IsNullOrWhiteSpace(name)) name = (string?)item.Content["agent_type"] ?? item.Id;
             var task = new JsonObject
             {
                 ["id"] = item.Id, ["item_id"] = item.Id, ["started_at"] = item.StartedAt ?? 0,
-                ["name"] = (item.Content["command"] ?? item.Content["description"] ?? item.Content["name"])?.ToString() ?? item.Id,
+                ["name"] = name,
                 ["kind"] = item.Kind switch { "command_execution" => "command", "subagent" => "agent", _ => "other" }
             };
             result.Add(new JsonObject { ["task"] = task, ["listed"] = false, ["ended"] = r.ListedTasks.Contains(item.Id) });
