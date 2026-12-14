@@ -40,7 +40,7 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
         }
         if (Model is not null) args["model"] = Model;
         if (Options.Selected("serviceTier") is { } service) args["serviceTier"] = service;
-        if (CodexApi.Window(Options.Selected("contextWindow")) is { } window)
+        if (CodexApi.SelectedWindow(Options) is { } window)
             args["config"] = new JsonObject { ["model_context_window"] = window };
         if (Servers.Any(server => server.Name == "tcode_preview"))
             args["developerInstructions"] = ProviderCapabilities.PreviewBrowserInstructions;
@@ -182,7 +182,7 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                 return;
             case SessionVerb.ApplySettings:
                 var next = data["option_selections"] as JsonArray;
-                if (CodexApi.Window(next.Selected("contextWindow")) != CodexApi.Window(Launch.Options.Selected("contextWindow")))
+                if (CodexApi.SelectedWindow(next) != CodexApi.SelectedWindow(Launch.Options))
                     Applied(false);
                 else
                 {

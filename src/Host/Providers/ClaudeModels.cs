@@ -76,7 +76,7 @@ internal sealed class ClaudeModels
                     adapter.Object("contextWindowTokens")?.Select(pair => (long?)pair.Value).Max();
                 if (largest is not null && CodexApi.Window(window.Text("default_value")) == largest)
                 {
-                    window["options"]!.AsArray().Insert(0, Choice("auto", "Auto"));
+                    window["options"]!.AsArray().Insert(0, Choice("auto", "Auto", "Claude Code's own window: its auto setting, or the size /autocompact saved"));
                     window["default_value"] = "auto";
                 }
             }
@@ -110,9 +110,9 @@ internal sealed class ClaudeModels
             if (available.Any(option => option.Text("id") == field) &&
                 options.OfType<JsonObject>().FirstOrDefault(option => option.Text("id") == field) is { } selection)
                 flags[field == "thinking" ? "alwaysThinkingEnabled" : field] = selection.Flag("value");
-        var selected = options.Selected("contextWindow");
+        var selected = CodexApi.SelectedWindow(options);
         var native = available.FirstOrDefault(row => row.Text("id") == "contextWindow").Text("default_value");
-        var window = CodexApi.Window(selected) ?? CodexApi.Window(native);
+        var window = selected ?? CodexApi.Window(native);
         if (window is not null && window >= 100000)
         {
             var tokens = entry.Adapter.Object("contextWindowTokens");
@@ -121,7 +121,7 @@ internal sealed class ClaudeModels
                 var key = tokens.Where(pair => (long?)pair.Value >= window).OrderBy(pair => (long?)pair.Value).FirstOrDefault().Key;
                 if (key is not null) id += entry.Adapter.Object("modelSuffixes").Object("contextWindow").Text(key);
             }
-            if (CodexApi.Window(selected) is not null || tokens?.Any(pair => (long?)pair.Value > window) == true)
+            if (selected is not null || tokens?.Any(pair => (long?)pair.Value > window) == true)
                 flags["autoCompactWindow"] = window;
         }
         return (id, effort, flags);

@@ -96,12 +96,20 @@ internal static class CodexApi
         return models;
     }
 
+    internal static long? SelectedWindow(JsonArray? options)
+    {
+        var option = options?.OfType<JsonObject>().LastOrDefault(option => option.Text("id") == "contextWindow");
+        return option.Number("value") ?? Window(option.Text("value"));
+    }
+
     internal static long? Window(string? selection)
     {
         string? value = selection?.Trim().ToLowerInvariant();
         if (value is null or "" or "auto") return null;
-        if (!long.TryParse(value.TrimEnd('k', 'm'), out long count) || count < 1) return null;
-        return checked(count * (value.EndsWith('m') ? 1000000 : value.EndsWith('k') || count < 1000 ? 1000 : 1));
+        var number = value.EndsWith('k') || value.EndsWith('m') ? value[..^1] : value;
+        if (!long.TryParse(number, out long count) || count < 1) return null;
+        var scale = value.EndsWith('m') ? 1000000 : value.EndsWith('k') || count < 1000 ? 1000 : 1;
+        return count <= long.MaxValue / scale ? count * scale : null;
     }
 
     internal static JsonObject Permission(string value, bool turn)

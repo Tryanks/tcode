@@ -18,6 +18,8 @@ public static class ProviderCatalog
         if (catalog.Profiles.FirstOrDefault(p => p.Id == slot && p.Kind == provider) is not { } profile) return [];
         var result = catalog.AccountModels[slot] is JsonArray account ? (JsonArray)account.DeepClone()
             : profile.Builtin || profile.AccountAvailable ? catalog.Models.ObjectArray(provider) : new JsonArray();
+        if (provider == "claude_code" && result.Count == 0 && (profile.Builtin || profile.AccountAvailable))
+            result = ClaudeModels.Bundled.List(null);
         foreach (var custom in profile.Settings.Strings("custom_models"))
             if (!result.Any(row => row.Text("id") == custom)) result.Add(ProviderJson.ModelSpec(custom, custom, false));
         return result;

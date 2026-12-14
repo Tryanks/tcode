@@ -64,6 +64,13 @@ public sealed class NativeContractTests
         Assert.AreEqual("xhigh", chosen.Effort);
         Assert.IsTrue(chosen.Flags.Flag("ultracode"));
         Assert.AreEqual("enterprise-x[1m]", catalog.Resolve("enterprise-x[1m]", []).Id);
+        var window = current.Single(row => row.Text("id") == "claude-opus-5-5")
+            .Rows("options").Single(option => option.Text("id") == "contextWindow");
+        Assert.AreEqual("auto", window.Text("default_value"));
+        Assert.AreEqual("1M", window.Rows("options").Last().Text("label"));
+        Assert.AreEqual(100000L, window.Number("minimum"));
+        Assert.AreEqual(400000L, catalog.Resolve("opus", new JsonArray(Selection("contextWindow", 400000))).Flags.Number("autoCompactWindow"));
+        Assert.IsNull(CodexApi.Window("999999999999999999m"));
     }
 
     [TestMethod]

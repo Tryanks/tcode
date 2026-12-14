@@ -50,6 +50,7 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
         await Task.WhenAll(active.Select(catalog.ReadAsync).Append(profiles.ReadNamesAsync()));
         claude = await ClaudeModels.LoadAsync(host.DataDirectory, http, false, Console.Error.WriteLine, host.Stopping);
         catalog.Models["claude_code"] ??= claude.List(null);
+        foreach (var session in host.Sessions.Values.ToList()) host.SessionsDriver?.Refresh(session);
         Publish();
     }
 
