@@ -13,6 +13,8 @@ internal sealed partial class ControlTools
             throw Refused("This profile, model or ACP agent is outside the permitted selection.");
     }
 
+    private readonly HashSet<(string? Machine, string Actor, string Request)> starting = [];
+
     private async Task<JsonObject> StartThread(Origin origin, JsonObject args, CancellationToken cancel)
     {
         if (host.Remote?.MovingProject(Text(args["project_id"]) ?? origin.Actor.ProjectId) == true)
@@ -24,9 +26,13 @@ internal sealed partial class ControlTools
         if (kind != "acp" && !ProviderCapabilities.Native.Contains(kind)) throw Invalid("Unknown provider.");
         AllowAgent(origin, kind, Text(args["profile"]), Text(args["model"]), Text(args["acp_agent"]));
         string key = args.Required("request_id");
+        var request = (origin.Machine, origin.Id, key);
         bool created = !host.Sessions.Values.Any(t => Text(t.Meta["started_by"]?["thread_id"]) == origin.Id &&
-            Text(t.Meta["started_by"]?["machine"]) == origin.Machine && Text(t.Meta["started_by"]?["request_id"]) == key);
-        var target = await Driver.StartAgentThreadAsync(origin.Actor, origin.Source, args, cancel);
+            Text(t.Meta["started_by"]?["machine"]) == origin.Machine && Text(t.Meta["started_by"]?["request_id"]) == key)
+            && starting.Add(request);
+        SessionState target;
+        try { target = await Driver.StartAgentThreadAsync(origin.Actor, origin.Source, args, cancel); }
+        finally { if (created) starting.Remove(request); }
         Target(origin, target.Id);
         if (created) Audit(origin, target, "start_thread");
         var result = new JsonObject

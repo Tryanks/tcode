@@ -128,4 +128,86 @@ public sealed partial class ControlTests
         Assert.AreEqual(lead.Id, profile.Host.Sessions.Keys.Single());
         Assert.AreEqual("file", await File.ReadAllTextAsync(file));
     }
+
+    [TestMethod]
+    public async Task ConcurrentStartsAndProfileReopenRetainOneWorktreeOneWatchAndAnUnsentDraft()
+    {
+        await using var checkout = new TemporaryCheckout();
+        await checkout.InitializeAsync();
+        var options = Data("""
+            {"request_id":"job-1","provider":"codex","workspace":"worktree","subagent":true,"title":"Child","message":"Review"}
+            """);
+        string draft, child, directory;
+        async Task<Connection> Setup(HostRuntime host)
+        {
+            await ProfileStore.OpenAsync(host);
+            host.Register(new PreferencesModule()).Register(new SourceControlModule())
+                .Register(new SessionModule(Path.Join(checkout.Home.FullName, "scratch")));
+            return new Connection(host);
+        }
+        await using (var host = new HostRuntime(checkout.Data))
+        {
+            var connection = await Setup(host);
+            var lead = new SessionState("lead");
+            lead.Meta["project_id"] = "project";
+            lead.Meta["cwd"] = checkout.Root;
+            lead.Meta["title"] = "Lead";
+            lead.Meta["provider"] = "codex";
+            host.Projects["project"] = new() { ["id"] = "project", ["root"] = checkout.Root, ["name"] = "Test" };
+            host.Sessions[lead.Id] = lead;
+            AddTurn(lead, 1);
+            await host.StartAsync();
+            draft = (await host.InvokeAsync(HostPeer.Local, "command", "start_draft",
+                new() { ["project_id"] = "project", ["cwd"] = checkout.Root })).Required("content");
+            await host.InvokeAsync(HostPeer.Local, "command", "set_draft_text",
+                new() { ["session_id"] = draft, ["text"] = "Keep this draft" });
+            using var client = await connection.Open(lead);
+            var folder = Directory.CreateDirectory(Path.Join(checkout.Data, "attachments", lead.Id));
+            var note = Path.Join(folder.FullName, "notes.txt");
+            await File.WriteAllTextAsync(note, "Review this file");
+            options["attachments"] = new JsonArray(note);
+            var results = await Task.WhenAll(Enumerable.Range(1, 4).Select(n => client.Data("start_thread", options, n)));
+            Assert.AreEqual(1, results.Count(item => Flag(item["created"])));
+            child = results.Select(item => item.Required("thread_id")).Distinct().Single();
+            directory = results.Select(item => item.Required("cwd")).Distinct().Single();
+            Assert.AreNotEqual(checkout.Root, directory);
+            Assert.AreEqual("initial\n", await File.ReadAllTextAsync(Path.Join(directory, "file.txt")));
+            await client.Data("notify_when", new()
+            {
+                ["thread_ids"] = new JsonArray(child), ["events"] = new JsonArray("pr_changed"),
+                ["request_id"] = "once"
+            });
+            await host.FlushAsync();
+        }
+        await using (var host = new HostRuntime(checkout.Data))
+        {
+            var connection = await Setup(host);
+            await host.StartAsync();
+            var lead = host.Session("lead");
+            using var client = await connection.Open(lead);
+            var retry = await client.Data("start_thread", options);
+            Assert.AreEqual(child, Text(retry["thread_id"]));
+            Assert.AreEqual(directory, Text(retry["cwd"]));
+            Assert.IsFalse(Flag(retry["created"]));
+            Assert.HasCount(3, host.Sessions);
+            Assert.AreEqual("Keep this draft", Text(host.Session(draft).Meta["draft_text"]));
+            Assert.AreEqual("once", Objects(lead.Meta["control_watches"]).Single().Required("id"));
+            var activity = await host.InvokeAsync(HostPeer.Local, "query", "control_activity",
+                Data("""{"filter":{"action":"start_thread"}}"""));
+            Assert.AreEqual(1L, Number(activity["content"]?["total"]));
+            await host.OnHostAsync(() =>
+            {
+                var target = host.Session(child);
+                host.Tools!.PullRequestChanged(target);
+                host.Tools.PullRequestChanged(target);
+            });
+            await host.OnHostAsync(() =>
+            {
+                Assert.IsEmpty(Objects(lead.Meta["control_watches"]));
+                var notice = Objects(lead.Extras["queue"]).Single(item => Flag(item["callback"]) &&
+                    item.Required("text").StartsWith("[control]", StringComparison.Ordinal));
+                Assert.AreEqual(1, notice.Required("text").Split("pr_changed").Length - 1);
+            });
+        }
+    }
 }

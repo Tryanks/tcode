@@ -271,8 +271,26 @@ public sealed partial class ControlTests
         var close = new JsonObject { ["op"] = new JsonObject { ["close"] = new JsonObject { ["terminal_id"] = id } },
             ["thread_id"] = lead.Id };
         Assert.IsTrue(Flag((await client.Call("terminal", close))["isError"]));
+        string marker = "sk-" + new string('z', 30);
+        var write = new JsonObject
+        {
+            ["op"] = new JsonObject
+            {
+                ["input"] = new JsonObject { ["terminal_id"] = id, ["text"] = $"echo MCP-SHELL {marker}\rexit 4\r" }
+            },
+            ["thread_id"] = target.Id
+        };
+        var result = await client.Data("terminal", write);
+        Assert.AreEqual("written", Text(result["status"]));
+        await profile.WaitUntil(() => Objects(target.Status["terminals"]).Any(t => Flag(t["exited"])));
         var screen = await client.Data("read_terminal", new() { ["terminal_id"] = id });
         Assert.Contains("quoted data", screen.Required("text"));
+        Assert.Contains("MCP-SHELL", screen.Required("text"));
+        Assert.DoesNotContain(marker, screen.Required("text"));
+        Assert.IsTrue(Number(screen["redacted"]) >= 1);
+        Assert.IsTrue(Flag(screen["exited"]));
+        Assert.AreEqual(4L, Number(screen["exit_code"]));
+        Assert.IsTrue(Flag((await client.Call("terminal", write))["isError"]));
         close["thread_id"] = target.Id;
         var closed = await client.Data("terminal", close);
         Assert.AreEqual("closed", Text(closed["status"]));

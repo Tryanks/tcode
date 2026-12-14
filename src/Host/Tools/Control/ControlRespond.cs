@@ -67,13 +67,18 @@ internal sealed partial class ControlTools
         var target = Writable(origin, args.Required("thread_id"));
         var turns = Driver.Timeline(target).Turns;
         int turn = Integer(args, "turn", 0, turns.Count - 1);
-        var outcome = new TaskCompletionSource<AgentEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var outcome = new TaskCompletionSource<AgentEvent?>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Receive(SessionState session, AgentEvent message)
         {
             if (session == target && message.Kind is AgentKind.RewindCompleted or AgentKind.RewindFailed or AgentKind.RelayUndone)
                 outcome.TrySetResult(message);
         }
+        void CheckTarget()
+        {
+            if (host.Sessions.GetValueOrDefault(target.Id) != target) outcome.TrySetResult(null);
+        }
         host.Appended += Receive;
+        host.StateChanged += CheckTarget;
         try
         {
             await InvokeCommand(origin, "rewind_turn", new()
@@ -81,7 +86,8 @@ internal sealed partial class ControlTools
                 ["session_id"] = target.Id, ["mode"] = args.Required("mode"), ["turn"] = turn
             }, cancel);
             Audit(origin, target, "rewind", turn.ToString());
-            var message = await outcome.Task.WaitAsync(cancel);
+            var message = await outcome.Task.WaitAsync(cancel)
+                ?? throw Refused("The target thread was removed before the rewind completed.");
             Target(origin, target.Id);
             var fields = message.Fields;
             var result = new JsonObject { ["thread_id"] = target.Id, ["turn"] = turn };
@@ -111,6 +117,10 @@ internal sealed partial class ControlTools
             ControlText.Scrub(result);
             return result;
         }
-        finally { host.Appended -= Receive; }
+        finally
+        {
+            host.StateChanged -= CheckTarget;
+            host.Appended -= Receive;
+        }
     }
 }
