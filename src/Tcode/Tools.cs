@@ -67,8 +67,8 @@ public sealed partial class Workspace
         foreach (var id in terminalFrames.Keys)
             Unsubscribe("terminal", new() { ["terminal_id"] = id });
         terminalFrames.Clear();
-        SelectedTextTerminal = null;
-        terminalSelection = null;
+        terminalPanes = "";
+        viewedTerminal = null;
         terminalLayout = "";
         if (subscribedThread.Length > 0)
             foreach (var topic in subscribedToolTopics)
