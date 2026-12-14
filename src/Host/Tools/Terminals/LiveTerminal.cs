@@ -279,7 +279,20 @@ internal sealed class LiveTerminal : IAsyncDisposable
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         writes.Writer.TryComplete();
         updates.Writer.TryComplete();
-        await process.DisposeAsync();
-        await Task.WhenAll(reader, writer, publisher);
+        try
+        {
+            // MiniPty disposal awaits its output reader only. A terminated Windows
+            // process can still hold the checkout as its current directory.
+            if (OperatingSystem.IsWindows())
+            {
+                process.Kill();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+        finally
+        {
+            await process.DisposeAsync();
+            await Task.WhenAll(reader, writer, publisher);
+        }
     }
 }
