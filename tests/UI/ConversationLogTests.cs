@@ -162,6 +162,16 @@ public sealed class ConversationLogTests
     }
 
     [TestMethod]
+    public void SchedulingRejectsInvalidDurationsAndCalendarOverflow()
+    {
+        foreach (var text in new[] { "1min", "60m next", "0min never", "2\0h invalid", "+2s invalid", "25:00 invalid", "1:2 invalid",
+                                   "999999999999999999999h overflow" })
+            Assert.AreEqual(0L, Workspace.ParseScheduledTurn(text, DateTimeOffset.UnixEpoch, TimeZoneInfo.Utc).Due, text);
+        Assert.AreEqual(0L, Workspace.ParseScheduledTurn("3:00 next", DateTimeOffset.MaxValue, TimeZoneInfo.Utc).Due);
+        Assert.AreEqual(120L, Workspace.ParseScheduledTurn("2min next", DateTimeOffset.UnixEpoch, TimeZoneInfo.Utc).Due);
+    }
+
+    [TestMethod]
     public void SchedulingUsesTheSecondOccurrenceOfAWallTimeAfterTheFirstHasPassed()
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");

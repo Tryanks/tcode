@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Accessibility;
 using Fuju.Input;
+using Fuju.Platform;
 using static Fuju.UI;
 using static Fuju.Fluent.FluentUI;
 
@@ -26,7 +27,25 @@ public sealed partial class Workspace
     private static string MarkdownLabel(string label) => label.Replace("\\", "\\\\").Replace("[", "\\[").Replace("]", "\\]");
 
     private sealed record Suggestion(string Label, string Detail, string Insert, bool Model = false, string Icon = "box", string Group = "");
-    private sealed record ComposerTrigger(char Kind, string Query, int Start, int End);
+    internal sealed record ComposerTrigger(char Kind, string Query, int Start, int End)
+    {
+        internal static ComposerTrigger? At(string text, int caret)
+        {
+            if (caret <= 0 || caret > text.Length) return null;
+            var prefix = text.AsSpan(0, caret);
+            if (prefix[0] == '/')
+            {
+                if (prefix.Equals("/model", StringComparison.OrdinalIgnoreCase) ||
+                    prefix.StartsWith("/model", StringComparison.Ordinal) && prefix.Length > 6 && char.IsWhiteSpace(prefix[6]))
+                    return new('m', prefix[6..].Trim().ToString(), 0, caret);
+                if (prefix.IndexOfAny(" \t\r\n") < 0)
+                    return prefix[1..].Contains('/') ? null : new('/', prefix[1..].ToString(), 0, caret);
+            }
+            int start = caret;
+            while (start > 0 && !char.IsWhiteSpace(text[start - 1])) start--;
+            return start < caret && text[start] is '@' or '$' ? new(text[start], text[(start + 1)..caret], start, caret) : null;
+        }
+    }
 
     private sealed class ComposerSuggestions(Workspace owner, string host, string id, MessageDraft draft) : Component
     {
@@ -35,6 +54,12 @@ public sealed partial class Workspace
         private readonly Signal<int> selection = new(0);
         private readonly Signal<JsonNode[]> paths = new([]);
         private string? requestedCwd;
+        private int fileRequest;
+        private readonly Signal<JsonNode[]> settled = new([]);
+        private int threadRequest;
+        private string? threadQuery;
+        private readonly Signal<string> threadError = new("");
+        private readonly Signal<int> version = new(0);
         private Node[] visibleRows = [];
         private readonly Signal<bool> listing = new(false);
         private readonly Signal<string> listingError = new(""), listingNote = new("");
@@ -42,7 +67,13 @@ public sealed partial class Workspace
         protected override Node Build() => Dynamic(() =>
         {
             _ = owner.ConversationControlsRevision;
-            if (trigger.Value is not { } range) return Column();
+            if (trigger.Value is not { } range || draft.TextVersion != version.Value || owner.ViewOnly ||
+                Flag(owner.SessionStatus, "conversation_read_only") || owner.BlockingQuestion != null) return Column();
+            _ = draft.Text.Value;
+            if (range is { Kind: '@', Query.Length: > 0 } && ReadsThreads && threadQuery != range.Query)
+                owner.window.Post(() => { if (IsMounted && trigger.Value == range) EnsureThreads(range); });
+            if (range.Kind is '@' or '*' && requestedCwd != Field(owner.SessionStatus, "cwd"))
+                owner.window.Post(() => { if (IsMounted && trigger.Value == range) EnsurePaths(); });
             var list = Choices(range).ToArray();
             if (list.Length == 0 && range.Kind != '@') return Column();
             visibleRows = new Node[list.Length];
@@ -58,6 +89,7 @@ public sealed partial class Workspace
                 var row = Row(Design.Icon(choice.Icon, 16),
                     Text(choice.Label).FontSize(Design.Compact ? 16 : 14).LineHeight(20).MaxLines(1).Color(Design.Ink))
                     .AlignItems(Align.Center).Gap(8).Padding(8, 4).CornerRadius(8).MinHeight(Design.Compact ? 44 : 28)
+                    .TestId("composer-choice-" + index)
                     .Role(SemanticRole.ListBoxOption).AccessibleName((choice.Label + " " + choice.Detail).Trim())
                     .Background(() => selection.Value == index ? owner.window.Theme.Get(Design.Active) : Color.Transparent)
                     .OnPointerMoved(_ => selection.Value = index).Clickable(() => Accept(range, choice));
@@ -75,7 +107,9 @@ public sealed partial class Workspace
             var panel = Column(ScrollView(rows).MaxHeight(286)).AlignItems(Align.Stretch)
                 .Border(1, Design.Border).CornerRadius(12).Background(Design.Popover).Elevation(Design.OverlayShadow).Clip()
                 .Role(SemanticRole.ListBox).AccessibleName(owner.L("composer.trigger_results")).TestId("composer-suggestions");
-            if (range.Kind == '@' && listingNote.Value.Length != 0)
+            if (range.Kind == '@' && threadError.Value.Length > 0)
+                panel.Add(Text(threadError.Value).FontSize(12).LineHeight(16).Color(Design.Muted).Padding(12, 0, 12, 6).Wrap());
+            if (range.Kind is '@' or '*' && listingNote.Value.Length != 0)
                 panel.Add(Text(listingNote.Value).FontSize(12).LineHeight(16).Color(Design.Muted).Padding(12, 0, 12, 6).Wrap());
             return Column(panel).AlignItems(Align.Stretch).Padding(0, 0, 0, 8);
         });
@@ -86,30 +120,57 @@ public sealed partial class Workspace
             owner.window.Post(() => { if (IsMounted && draft.Text.Value == text) Detect(text); });
         }
 
+        internal void Moved()
+        {
+            if (IsMounted && !Editor.IsComposing && Editor.IsFocused && trigger.Value?.Kind != '*')
+                Detect(draft.Text.Value);
+        }
+
         private void Detect(string text)
         {
-            var caret = Math.Clamp(Editor.Selection.Caret, 0, text.Length);
-            var prefix = text[..caret];
-            ComposerTrigger? next = null;
-            if (prefix.StartsWith("/model ", StringComparison.OrdinalIgnoreCase))
-                next = new('m', prefix[7..].Trim(), 0, caret);
-            else if (prefix.StartsWith('/') && !prefix[1..].Any(c => char.IsWhiteSpace(c) || c == '/'))
-                next = new('/', prefix[1..], 0, caret);
-            else
-            {
-                int start = caret;
-                while (start > 0 && !char.IsWhiteSpace(text[start - 1])) start--;
-                if (start < caret && text[start] is '@' or '$') next = new(text[start], text[(start + 1)..caret], start, caret);
-            }
-            if (trigger.Value != next) selection.Value = 0;
+            var (anchor, caret) = Editor.Selection;
+            var next = !Editor.IsComposing && anchor == caret ? ComposerTrigger.At(text, caret) : null;
+            if (next == trigger.Value && draft.TextVersion == version.Value) return;
+            bool changed = next != trigger.Value;
+            version.Value = draft.TextVersion;
+            if (changed) selection.Value = 0;
             trigger.Value = next;
             if (next?.Kind == '@') EnsurePaths();
+            if (!changed) return;
+            ++threadRequest;
+            settled.Value = [];
+            threadError.Value = "";
+            threadQuery = null;
+        }
+
+        private bool ReadsThreads => Flag(owner.SessionStatus?["control"], "tools_offered");
+
+        private void EnsureThreads(ComposerTrigger range)
+        {
+            if (!ReadsThreads || threadQuery == range.Query) return;
+            threadQuery = range.Query;
+            _ = LoadThreads(range, ++threadRequest);
+        }
+
+        private async Task LoadThreads(ComposerTrigger range, int request)
+        {
+            string? error = null;
+            var result = await owner.Request("query", "find_settled_sessions",
+                new JsonObject { ["query"] = range.Query, ["limit"] = 100 }, onError: message => error = message).ConfigureAwait(false);
+            owner.window.Post(() =>
+            {
+                if (!IsMounted || owner.HostId != host || owner.SessionId != id || request != threadRequest ||
+                    range != trigger.Value || !ReadsThreads) return;
+                threadError.Value = error ?? "";
+                settled.Value = Elements(result?["content"]?["sessions"]).ToArray();
+            });
         }
 
         internal void ShowAll()
         {
             if (trigger.Value?.Kind == '*') { trigger.Value = null; return; }
             var (anchor, caret) = Editor.Selection;
+            version.Value = draft.TextVersion;
             trigger.Value = new('*', "", Math.Min(anchor, caret), Math.Max(anchor, caret));
             selection.Value = 0;
             EnsurePaths();
@@ -118,24 +179,26 @@ public sealed partial class Workspace
         private void EnsurePaths()
         {
             string cwd = Field(owner.SessionStatus, "cwd");
-            if (requestedCwd == cwd) return;
+            if (cwd.Length == 0 || requestedCwd == cwd && listingError.Value.Length == 0) return;
             requestedCwd = cwd;
             listing.Value = true;
             listingError.Value = listingNote.Value = "";
             paths.Value = [];
-            _ = Load(cwd);
+            _ = Load(cwd, ++fileRequest);
         }
 
-        private async Task Load(string cwd)
+        private async Task Load(string cwd, int request)
         {
-            var response = await owner.Query("list_active_workspace", new() { ["session_id"] = id }).ConfigureAwait(false);
+            string? error = null;
+            var response = await owner.Request("query", "list_active_workspace", SessionFields(id),
+                onError: message => error = message).ConfigureAwait(false);
             owner.window.Post(() =>
             {
-                if (!IsMounted || owner.HostId != host || owner.SessionId != id || requestedCwd != cwd) return;
+                if (!IsMounted || owner.HostId != host || owner.SessionId != id || request != fileRequest || requestedCwd != cwd) return;
                 listing.Value = false;
                 if (Field(response, "type") != "active_workspace")
                 {
-                    listingError.Value = owner.Error;
+                    listingError.Value = error ?? owner.L("remote.state.reconnecting");
                     return;
                 }
                 var content = response?["content"];
@@ -153,44 +216,57 @@ public sealed partial class Workspace
 
         private IEnumerable<Suggestion> Choices(ComposerTrigger range)
         {
-            IEnumerable<Suggestion> Matching(IEnumerable<Suggestion> source) =>
-                source.Where(s => s.Label.Contains(range.Query, StringComparison.OrdinalIgnoreCase) ||
-                    s.Detail.Contains(range.Query, StringComparison.OrdinalIgnoreCase));
             if (range.Kind == 'm')
             {
-                yield return new(owner.L("composer.search_models") + " · " + range.Query, "", "", true);
+                yield return new(range.Query.Length > 0 ? owner.L("composer.search_models") + " · " + range.Query : "/model",
+                    owner.L("composer.cmd_model_desc"), "", true, Group: owner.L("composer.group_builtin"));
                 yield break;
             }
             if (range.Kind is '*' or '/' or '$')
             {
                 string builtin = owner.L("composer.group_builtin");
-                var rows = new List<Suggestion>();
+                string provider = owner.HarnessName(owner.SessionStatus);
+                bool compact = owner.CompactOffered, goal = owner.GoalControl != null;
                 if (range.Kind != '$')
                 {
-                    rows.Add(new("/model", owner.L("composer.cmd_model_desc"), "", true, Group: builtin));
-                    rows.Add(new("/later", owner.L("composer.cmd_later_desc"), "/later", Group: builtin));
-                    if (owner.SessionStatus?["goal_control"] is not null)
-                        rows.Add(new("/goal", owner.L("composer.cmd_goal_desc").Replace("%{provider}", ProviderTitle(Field(owner.SessionStatus, "provider"))), "/goal", Group: builtin));
-                    if (Flag(owner.SessionStatus, "manual_compaction")) rows.Add(new("/compact", owner.L("composer.cmd_compact_desc"), "/compact", Group: builtin));
+                    bool Match(string command) => PaletteScore(range.Query, command) != null;
+                    if (Match("model")) yield return new("/model", owner.L("composer.cmd_model_desc"), "", true, Group: builtin);
+                    if (Match("later")) yield return new("/later", owner.L("composer.cmd_later_desc"), "/later", Group: builtin);
+                    if (compact && Match("compact"))
+                        yield return new("/compact", owner.L("composer.cmd_compact_desc"), "/compact", Group: builtin);
+                    if (goal && Match("goal"))
+                        yield return new("/goal", owner.L("composer.cmd_goal_desc").Replace("%{provider}", provider), "/goal", Group: builtin);
                 }
-                foreach (var command in Elements(owner.SessionStatus?["provider_commands"]))
+                var matches = Elements(owner.SessionStatus?["provider_commands"])
+                    .Select(c => (Kind: Field(c, "kind") == "skill" ? '$' : '/', Name: Field(c, "name"), Description: Field(c, "description")))
+                    .Where(c => c.Name.Length != 0 && (range.Kind == '*' || range.Kind == c.Kind))
+                    .Where(c => c.Kind != '/' || !(compact && c.Name == "compact" || goal && c.Name == "goal"))
+                    .Select(c => (Command: c, Score: PaletteScore(range.Query, c.Name)))
+                    .Where(match => match.Score != null).OrderBy(match => match.Command.Kind == '$').ThenByDescending(match => match.Score);
+                foreach (var (command, _) in matches)
                 {
-                    var kind = Field(command, "kind") == "skill" ? '$' : '/';
-                    if (range.Kind != '*' && range.Kind != kind) continue;
-                    var label = kind + Field(command, "name").TrimStart('/', '$');
-                    rows.Add(new(label, Field(command, "description"), label, Icon: kind == '$' ? "ruler" : "box",
-                        Group: kind == '$' ? owner.L("composer.group_skills") : ProviderTitle(Field(owner.SessionStatus, "provider"))));
+                    var label = command.Kind + command.Name;
+                    bool skill = command.Kind == '$';
+                    yield return new(label, command.Description, label, Icon: skill ? "ruler" : "box",
+                        Group: skill ? owner.L("composer.group_skills") : owner.L("composer.group_provider").Replace("%{provider}", provider));
                 }
-                foreach (var match in Matching(rows).DistinctBy(row => row.Label).Take(12)) yield return match;
             }
             if (range.Kind is '*' or '@')
             {
-                var threadMatches = range.Query.Length != 0 && Flag(owner.SessionStatus?["control"], "tools_offered")
-                    ? Matching(owner.Common.Sessions.Values.Where(s => Field(s, "id") != id && s["draft_text"] == null)
-                        .Select(s => new Suggestion("@" + Field(s, "title"), Field(owner.Common.Projects.GetValueOrDefault(Field(s, "project_id")), "name"),
-                            "[@" + MarkdownLabel(Field(s, "title")) + "](tcode-thread://" + Field(s, "id") + ")", Icon: "message-square")))
-                        .Take(5).ToArray() : [];
-                foreach (var thread in threadMatches) yield return thread;
+                _ = owner.IndexRevision;
+                var threadMatches = range.Query.Length != 0 && ReadsThreads
+                    ? owner.Common.Sessions.Values.Concat(settled.Value)
+                        .DistinctBy(s => Field(s, "id")).Where(s => Field(s, "id") != id && s["draft_text"] == null)
+                        .Select(s => (Session: s, Score: PaletteScore(range.Query, Field(s, "title"))))
+                        .Where(m => m.Score != null).OrderByDescending(m => m.Score).Take(5)
+                        .Select(m => m.Session).ToArray() : [];
+                foreach (var thread in threadMatches)
+                {
+                    string title = Field(thread, "title");
+                    yield return new(title, Field(owner.Common.Projects.GetValueOrDefault(Field(thread, "project_id")), "name"),
+                        "[@" + MarkdownLabel(title) + "](tcode-thread://" + Field(thread, "id") + ")",
+                        Icon: "message-square", Group: owner.L("control.reference.group"));
+                }
                 var entries = paths.Value.AsEnumerable();
                 if (range.Query.Length > 0)
                 {
@@ -209,30 +285,39 @@ public sealed partial class Workspace
 
         private void Accept(ComposerTrigger range, Suggestion choice)
         {
-            if (owner.HostId != host || owner.SessionId != id || owner.ViewOnly) return;
-            string previous = draft.Text.Value;
-            if (range.Start > previous.Length || range.End > previous.Length) return;
-            var text = choice.Model ? "" : choice.Insert + " ";
-            owner.UpdateMessageText(id, draft, previous[..range.Start] + text + previous[range.End..]);
+            if (!IsMounted || !Editor.IsMounted || owner.HostId != host || owner.SessionId != id || owner.ViewOnly ||
+                owner.BlockingQuestion != null || Flag(owner.SessionStatus, "conversation_read_only") || Editor.IsComposing ||
+                trigger.Value != range || draft.TextVersion != version.Value) return;
+            var previous = draft.Text.Value;
+            if (range.End > previous.Length || Editor.Text != previous) return;
+            string text = choice.Model ? "" : choice.Insert + " ";
             trigger.Value = null;
+            ((ITextInputTarget)Editor).ReplaceText(range.Start, range.End - range.Start, text);
+            if (draft.Text.Value == previous) owner.UpdateMessageText(id, draft, previous[..range.Start] + text + previous[range.End..]);
             int caret = range.Start + text.Length;
-            owner.window.Post(() => { if (Editor.IsMounted) Editor.Select(caret, caret); });
+            if (!choice.Model) owner.window.Post(() =>
+            {
+                if (!Editor.IsMounted || owner.SessionId != id || owner.HostId != host) return;
+                Editor.Focus();
+                Editor.Select(caret, caret);
+            });
             if (choice.Model) _ = owner.ChooseConversationModel(range.Kind == 'm' ? range.Query : "");
         }
 
         internal bool Handle(KeyEventArgs e)
         {
-            if (trigger.Value is not { } range || e.Modifiers != KeyModifiers.None) return false;
+            if (trigger.Value is not { } range || (e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock)) != KeyModifiers.None ||
+                draft.TextVersion != version.Value || owner.ViewOnly || Flag(owner.SessionStatus, "conversation_read_only")) return false;
             if (e.Key == Key.Escape) trigger.Value = null;
             else
             {
+                if (e.Key != NamedKey.ArrowDown && e.Key != NamedKey.ArrowUp && e.Key != Key.Enter && e.Key != NamedKey.Tab) return false;
                 var choices = Choices(range).ToArray();
                 if (choices.Length == 0) return false;
                 int index = Math.Clamp(selection.Value, 0, choices.Length - 1);
                 if (e.Key == NamedKey.ArrowDown) selection.Value = (index + 1) % choices.Length;
                 else if (e.Key == NamedKey.ArrowUp) selection.Value = (index + choices.Length - 1) % choices.Length;
                 else if (e.Key == Key.Enter || e.Key == NamedKey.Tab) Accept(range, choices[index]);
-                else return false;
                 if (e.Key == NamedKey.ArrowDown || e.Key == NamedKey.ArrowUp)
                 {
                     int selected = selection.Value;

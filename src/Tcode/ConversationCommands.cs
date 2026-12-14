@@ -1,13 +1,16 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using Fuju;
-using Fuju.Fluent;
-using static Fuju.UI;
 
 namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private bool IdleForCommands => SessionStatus?["running_turn"] is null && !Flag(SessionStatus, "stopping");
+    private bool CompactOffered => !ViewOnly && !Flag(SessionStatus, "conversation_read_only") && IdleForCommands &&
+        Flag(SessionStatus, "manual_compaction");
+    private JsonNode? GoalControl => !ViewOnly && !Flag(SessionStatus, "conversation_read_only") &&
+        SessionStatus?["goal_control"] is { } control && (IdleForCommands || Flag(control, "live")) ? control : null;
+
     private async Task<bool> TryLocalComposerCommand(string id, MessageDraft draft, string text)
     {
         if (!text.StartsWith('/') || Elements(SessionStatus?["terminal_contexts"]).Any()) return false;
@@ -34,23 +37,19 @@ public sealed partial class Workspace
             await ChooseConversationModel();
             return true;
         }
-        if (words[0] == "/compact" && tail.Length == 0 && Flag(SessionStatus, "manual_compaction") &&
-            SessionStatus?["running_turn"] is null && !Flag(SessionStatus, "stopping"))
+        if (words[0] == "/compact" && tail.Length == 0 && CompactOffered)
         {
-            Command("compact_context", new() { ["session_id"] = id });
-            UpdateMessageText(id, draft, "");
+            await DeliverMessage(id, draft, "compact_context", SessionFields(id), []);
             return true;
         }
-        if (words[0] != "/goal" || SessionStatus?["goal_control"] is not { } control ||
-            !Flag(control, "live") && (SessionStatus?["running_turn"] is not null || Flag(SessionStatus, "stopping"))) return false;
+        if (words[0] != "/goal" || GoalControl is not { } control) return false;
         var args = new JsonObject { ["session_id"] = id };
         string action = "set_goal";
         if (tail is "" or "edit")
         {
-            var input = TextArea(Field(SessionStatus?["goal"], "objective")).Header(L("chat.rail_goal")).Height(96);
-            if (!await Form(L("composer.goal_edit"), input) || id != SessionId) return true;
-            tail = input.Text.Trim();
-            if (tail.Length == 0) return true;
+            if (SessionStatus?["goal"] is { } goal) EditGoal(id, Field(goal, "objective"));
+            else Error = L("composer.goal_usage");
+            return true;
         }
         if (tail == "clear") action = "clear_goal";
         else if (tail is "pause" or "resume" && Flag(control, "pause"))
@@ -60,8 +59,7 @@ public sealed partial class Workspace
             args["objective"] = tail;
             args["status"] = "active";
         }
-        Command(action, args);
-        UpdateMessageText(id, draft, "");
+        await DeliverMessage(id, draft, action, args, []);
         return true;
     }
 
@@ -70,20 +68,30 @@ public sealed partial class Workspace
         var pieces = text.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
         if (pieces.Length != 2) return default;
         string spec = pieces[0], body = pieces[1].Trim();
+        if (spec.Contains('\0')) return default;
         if (TimeOnly.TryParseExact(spec, ["H:mm", "HH:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
         {
             var localNow = TimeZoneInfo.ConvertTime(now, zone).DateTime;
             var wall = localNow.Date + at.ToTimeSpan();
-            for (int day = 0; day <= 1; day++, wall = wall.AddDays(1))
+            for (int day = 0; day <= 1; day++)
             {
+                if (day == 1)
+                {
+                    if (wall.Date == DateTime.MaxValue.Date) break;
+                    wall = wall.AddDays(1);
+                }
                 if (zone.IsInvalidTime(wall))
                 {
                     if (wall > localNow) return (0, body, spec);
                     continue;
                 }
                 TimeSpan[] offsets = zone.IsAmbiguousTime(wall) ? zone.GetAmbiguousTimeOffsets(wall) : [zone.GetUtcOffset(wall)];
-                var due = offsets.Select(offset => new DateTimeOffset(wall, offset)).Where(time => time > now).Order().FirstOrDefault();
-                if (due != default) return (due.ToUnixTimeSeconds(), body, null);
+                foreach (var offset in offsets.OrderDescending())
+                {
+                    long ticks = wall.Ticks - offset.Ticks;
+                    if (ticks > now.UtcTicks && ticks <= DateTime.MaxValue.Ticks)
+                        return (new DateTimeOffset(ticks, TimeSpan.Zero).ToUnixTimeSeconds(), body, null);
+                }
             }
             return default;
         }

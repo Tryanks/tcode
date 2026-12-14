@@ -13,8 +13,7 @@ public sealed partial class Workspace
         bool compact = Design.Compact;
         string session = SessionId, status = Field(goal, "status"), objective = Field(goal, "objective");
         var control = SessionStatus?["goal_control"];
-        bool enabled = !ViewOnly && !Flag(SessionStatus, "conversation_read_only") && control != null &&
-            (Flag(control, "live") || SessionStatus?["running_turn"] == null && !Flag(SessionStatus, "stopping"));
+        bool enabled = GoalControl != null;
         var (icon, color) = status switch
         {
             "active" => ("circle-dot", Design.Blue),
@@ -34,18 +33,7 @@ public sealed partial class Workspace
             Action(pause ? "pause" : "play", pause ? "pause" : "resume", () =>
                 Command("set_goal", new() { ["session_id"] = session, ["status"] = pause ? "paused" : "active" }));
         }
-        Action("pencil", "edit", () =>
-        {
-            var draft = CurrentMessageDraft();
-            string command = "/goal " + objective;
-            UpdateMessageText(session, draft, command);
-            window.Post(() =>
-            {
-                if (SessionId != session || draft.Editor is not { IsMounted: true } editor) return;
-                editor.Select("/goal ".Length, command.Length);
-                if (!compact) editor.Focus();
-            });
-        });
+        Action("pencil", "edit", () => EditGoal(session, objective));
         Action("close", "clear", () => Command("clear_goal", new() { ["session_id"] = session }));
         var strip = Column(header, Text(objective).FontSize(compact ? 16 : 14).LineHeight(compact ? 24 : 20).Wrap().MaxLines(3))
             .Padding(4, 0).Gap(2).AlignItems(Align.Stretch).TestId("goal-strip");
@@ -56,6 +44,20 @@ public sealed partial class Workspace
         {
             if (window.Clipboard is { } clipboard) await clipboard.SetTextAsync(objective);
         }));
+    }
+
+    private void EditGoal(string session, string objective)
+    {
+        if (SessionId != session || GoalControl == null) return;
+        var draft = CurrentMessageDraft();
+        string command = "/goal " + objective;
+        UpdateMessageText(session, draft, command);
+        window.Post(() =>
+        {
+            if (SessionId != session || draft.Text.Value != command || draft.Editor is not { IsMounted: true } editor) return;
+            editor.Select("/goal ".Length, command.Length);
+            if (!Design.Compact) editor.Focus();
+        });
     }
 
     private string GoalUsage(JsonNode goal)

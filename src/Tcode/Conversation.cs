@@ -362,7 +362,13 @@ public sealed partial class Workspace
                     return;
                 }
                 _ = SubmitMessage(host, id, draft, steer);
-            }).TestId("message-input");
+            })
+            .OnKeyUp(e =>
+            {
+                if (e.Key == Key.ArrowLeft || e.Key == Key.ArrowRight || e.Key == NamedKey.Home || e.Key == NamedKey.End)
+                    completions.Moved();
+            })
+            .OnPointerReleased(_ => completions.Moved()).TestId("message-input");
         editor.OnFocusChanged(focused =>
         {
             surface.SetFocus(focused);
@@ -697,10 +703,11 @@ public sealed partial class Workspace
                 if (plan != null) plan.Sending.Value = false;
                 return;
             }
-            bool clearHostedDraft = command == "schedule_turn" && draft.TextVersion == version;
+            bool localCommand = command is "schedule_turn" or "compact_context" or "set_goal" or "clear_goal";
+            bool clearHostedDraft = localCommand && draft.TextVersion == version;
             draft.Complete(version, files);
             if (clearHostedDraft) UpdateMessageText(id, draft, "");
-            if (id == SessionId && !Unmounted.IsCancellationRequested && command != "schedule_turn" &&
+            if (id == SessionId && !Unmounted.IsCancellationRequested && !localCommand &&
                 (bool?)Settings?["scroll_to_latest_on_send"] != false && messageList is { IsMounted: true, Count: > 0 } list)
                 list.ScrollToIndex(list.Count - 1, ScrollAlignment.End);
         });
