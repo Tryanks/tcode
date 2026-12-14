@@ -49,8 +49,6 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 11.0.x
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
       - name: Install Linux display and font dependencies
         if: runner.os == 'Linux'
         run: |
