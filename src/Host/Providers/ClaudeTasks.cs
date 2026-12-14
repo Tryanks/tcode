@@ -46,12 +46,83 @@ internal sealed partial class ClaudeSession
                 break;
             case "command_execution":
                 item["exit_code"] = result.Number("exitCode");
+                if ((block.Flag("is_error") || status == "failed") && output?.StartsWith("Exit code ") == true)
+                {
+                    var parts = output.Split('\n', 2);
+                    if (int.TryParse(parts[0]["Exit code ".Length..].Trim(), out int code))
+                    {
+                        item["exit_code"] = code;
+                        output = parts.Length == 2 ? parts[1] : "";
+                    }
+                }
                 item["output"] = output ?? "";
                 break;
-            case "file_change": item["output"] = output; break;
-            case "tool_call": item = mapped; break;
+            case "file_change":
+                item["output"] = string.IsNullOrEmpty(output) ? null : output;
+                if (result?["structuredPatch"] is JsonArray patch)
+                {
+                    var diff = StructuredPatch(patch);
+                    foreach (var change in item.Rows("changes"))
+                    {
+                        if (result.Text("filePath") is { } path) change["path"] = path;
+                        if (diff is not null) change["diff"] = diff;
+                    }
+                }
+                break;
+            case "tool_call":
+                item = mapped;
+                if (name == "Read" && item.Object("family") is { } family)
+                {
+                    var file = result.Object("file");
+                    var parsed = NumberedRead(output);
+                    var first = file.Number("startLine") ?? parsed?.First;
+                    if (first is not null) family["first_line"] = first;
+                    if (file.Text("content") is "")
+                    {
+                        family["note"] = output;
+                        item["output"] = "";
+                    }
+                    else if (parsed is { } lines && lines.First == first &&
+                             (result is null || file.Text("content") == lines.Content))
+                        item["output"] = lines.Content;
+                }
+                else if (name == "WebSearch" && item.Object("family") is { } web && result?["results"] is JsonArray)
+                    web["links"] = result.Rows("results").SelectMany(row => row.Rows("content")).Where(link => link.Text("url") is not null)
+                        .Select(link => new JsonObject { ["url"] = link.Text("url"), ["title"] = link.Text("title") ?? "" }).Copies();
+                else if (name is "Glob" or "Grep" && item.Object("family") is { } search && result?["filenames"] is JsonArray)
+                    search["hits"] = result.Strings("filenames").Select(path => new JsonObject { ["path"] = path }).Copies();
+                break;
         }
         return item;
+    }
+
+    private static string? StructuredPatch(JsonArray patch)
+    {
+        var lines = new List<string>();
+        foreach (var hunk in patch)
+        {
+            if (hunk.Number("oldStart") is not { } start || hunk.Number("oldLines") is not { } count ||
+                hunk.Number("newStart") is not { } next || hunk.Number("newLines") is not { } length ||
+                hunk?["lines"] is not JsonArray) return null;
+            lines.Add($"@@ -{start},{count} +{next},{length} @@");
+            lines.AddRange(hunk.Strings("lines"));
+        }
+        return lines.Count == 0 ? null : string.Join('\n', lines);
+    }
+
+    private static (long First, string Content)? NumberedRead(string? output)
+    {
+        if (string.IsNullOrEmpty(output)) return null;
+        var lines = output.Split('\n');
+        var tab = lines[0].IndexOf('\t');
+        if (tab < 1 || !long.TryParse(lines[0][..tab], out var first)) return null;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var prefix = $"{first + i}\t";
+            if (!lines[i].StartsWith(prefix, StringComparison.Ordinal)) return null;
+            lines[i] = lines[i][prefix.Length..];
+        }
+        return (first, string.Join('\n', lines));
     }
 
     private void StartTool(JsonObject block, string? parent)
