@@ -7,8 +7,12 @@ using static Tcode.Host.ToolValues;
 namespace Tcode.Host.Tests;
 
 [TestClass]
-public sealed class TerminalTests
+public sealed partial class TerminalTests
 {
+    private static bool Includes(JsonObject e, string marker)
+        => Objects(e["content"]?["delta"]?["rows_replaced"]).Any(item =>
+            Rows(new JsonArray(item["row"]!.DeepClone())).Contains(marker));
+
     private static JsonObject Id(long id) => new() { ["terminal_id"] = id };
 
     private static JsonObject Input(long id, string text)
@@ -144,9 +148,6 @@ public sealed class TerminalTests
         var second = await profile.Host.OnHostAsync(() => Number(session.Status["active_terminal_id"]));
         var frame = (await profile.Snapshot("terminal", Id(second)))["content"]!["frame"]!;
         Assert.AreEqual(cwd, Text(frame["working_directory"]));
-        static bool Includes(JsonObject e, string marker)
-            => Objects(e["content"]?["delta"]?["rows_replaced"]).Any(item =>
-                Rows(new JsonArray(item["row"]!.DeepClone())).Contains(marker));
         var idle = await profile.Listen("terminal", Id(second));
         await profile.Command("terminal_input", Input(second, "printf 'IDLE-%s\\n' READY\r"));
         await profile.Next(idle, e => Includes(e, "IDLE-READY"));
