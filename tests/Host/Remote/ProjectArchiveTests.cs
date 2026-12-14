@@ -15,7 +15,7 @@ public sealed class ProjectArchiveTests
     public void Cleanup()
     {
         timeout.Dispose();
-        root.Delete(recursive: true);
+        MoveArchives.RemoveStaging(root.FullName);
     }
 
     private GitProcess Git(string path) => new(path, Cancel, new Dictionary<string, string?>

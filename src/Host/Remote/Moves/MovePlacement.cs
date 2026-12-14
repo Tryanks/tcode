@@ -83,7 +83,7 @@ internal sealed class MovePlacement
             mapping.Add(manifest.Required("source_root"), root);
             var files = Path.Combine(stage.Folder, "threads");
             RequireUnder(stage.Folder, files);
-            if (Directory.Exists(files)) Directory.Delete(files, true);
+            if (Directory.Exists(files)) MoveArchives.RemoveStaging(files);
             Directory.CreateDirectory(files);
             await MoveTar.ExtractAsync(Path.Combine(stage.Folder, MoveArchives.Threads), files, cancel);
             foreach (var id in RemoteProtocol.Strings(manifest["threads"]))
@@ -196,7 +196,7 @@ internal sealed class MovePlacement
     {
         foreach (var path in created.AsEnumerable().Reverse())
         {
-            try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+            try { if (Directory.Exists(path)) MoveArchives.RemoveStaging(path); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { System.Diagnostics.Trace.TraceError("Cannot remove incomplete project folder: {0}", error.Message); }
         }

@@ -23,7 +23,7 @@ public sealed class ProjectTransferTests
         if (left != null) await left.DisposeAsync();
         if (right != null) await right.DisposeAsync();
         timeout.Dispose();
-        root.Delete(recursive: true);
+        MoveArchives.RemoveStaging(root.FullName);
     }
 
     private async Task<HostRuntime> StartAsync(string name, bool seed = false)

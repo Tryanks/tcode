@@ -14,6 +14,24 @@ internal sealed record MoveThread(JsonObject Meta, JsonObject[] Records)
 
 internal static class MoveArchives
 {
+    // Git stores loose objects as read-only on Windows. Remove only files
+    // owned by this transfer. Never follow a junction or symlink into a checkout.
+    internal static void RemoveStaging(string path)
+    {
+        var root = new DirectoryInfo(path);
+        if (!root.Exists) return;
+        if (OperatingSystem.IsWindows() && (root.Attributes & FileAttributes.ReparsePoint) == 0)
+        {
+            var options = new EnumerationOptions
+            {
+                AttributesToSkip = FileAttributes.ReparsePoint, RecurseSubdirectories = true, IgnoreInaccessible = false
+            };
+            foreach (var file in root.EnumerateFiles("*", options))
+                if (file.IsReadOnly) file.IsReadOnly = false;
+        }
+        root.Delete(recursive: true);
+    }
+
     internal const int ChunkSize = 1024 * 1024;
     internal const string Manifest = "manifest.json", Bundle = "code.bundle", Plain = "code.tar",
         Ignored = "ignored.tar", Threads = "threads.tar";
@@ -81,7 +99,7 @@ internal static class MoveArchives
         if (Within(root, data)) throw new InvalidDataException("The project contains the active Tcode profile.");
         var existing = await BuiltAsync(output, cancel);
         if (existing != null) return existing;
-        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        if (Directory.Exists(output)) RemoveStaging(output);
         var scratch = Path.Combine(output, "scratch");
         ProfilePaths.CreatePrivateDirectory(output);
         Directory.CreateDirectory(scratch);
@@ -111,7 +129,7 @@ internal static class MoveArchives
         await MoveTar.WriteAsync(Path.Combine(output, Threads), tar => WriteThreadsAsync(data, sessions, tar, scratch, cancel));
         names.Add(Threads);
         await PrivateFile.WriteAsync(Path.Combine(output, Manifest), manifest.ToJsonString(), cancel);
-        Directory.Delete(scratch, recursive: true);
+        RemoveStaging(scratch);
         var parts = new JsonArray();
         foreach (var name in names)
         {

@@ -220,7 +220,7 @@ public sealed partial class RemoteModule
                         if (Directory.Exists(source))
                             Directory.Move(source, Path.Combine(output, type + "-" + id));
                     }
-                Directory.Delete(output, true);
+                MoveArchives.RemoveStaging(output);
             }, cancel);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ProtocolException)
@@ -260,7 +260,7 @@ public sealed partial class RemoteModule
             await Task.Run(() =>
             {
                 var folder = MoveArchives.Location(host.DataDirectory, transfer.Id, false);
-                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                if (Directory.Exists(folder)) MoveArchives.RemoveStaging(folder);
             });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

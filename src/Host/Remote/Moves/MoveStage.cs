@@ -82,6 +82,6 @@ internal sealed class MoveStage(string data, string id, string machine)
 
     internal void Discard()
     {
-        if (Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true);
+        if (Directory.Exists(Folder)) MoveArchives.RemoveStaging(Folder);
     }
 }
