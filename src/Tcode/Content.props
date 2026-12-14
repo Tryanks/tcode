@@ -1,5 +1,6 @@
 <Project>
   <ItemGroup>
+    <PackageReference Include="TextMateSharp.Grammars" Version="3.0.1" />
     <PackageReference Include="Net.Codecrete.QrCodeGenerator" Version="3.2.1" />
   </ItemGroup>
 </Project>

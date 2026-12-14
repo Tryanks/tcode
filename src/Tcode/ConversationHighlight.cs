@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.Json.Nodes;
 using Fuju;
 using static Fuju.UI;
 
@@ -9,13 +7,13 @@ public sealed partial class Workspace
 {
     private sealed class HighlightedCode(string source, string language) : Component
     {
-        private readonly Signal<JsonNode?> runs = new(null);
+        private readonly Signal<SyntaxHighlighting.Run[]> runs = new([]);
         private int request;
 
         protected override Node Build()
         {
             var window = AppWindow.Current;
-            if (language.Length != 0 && source.Length != 0 && Encoding.UTF8.GetByteCount(source) <= 256 * 1024)
+            if (language.Length != 0 && source.Length != 0)
                 Effect.Start(() =>
                 {
                     bool dark = window.Theme.IsDark;
@@ -23,20 +21,18 @@ public sealed partial class Workspace
                 });
             return Dynamic(() =>
             {
-                if (runs.Value is not JsonArray { Count: > 0 } tokens)
+                if (runs.Value is not { Length: > 0 } tokens)
                     return Text(source).Font(CodeFont).Selectable();
-                var spans = new List<TextSpan>(tokens.Count);
+                var spans = new List<TextSpan>(tokens.Length);
                 int start = 0;
-                foreach (var item in tokens)
+                foreach (var token in tokens)
                 {
-                    if (item is not JsonArray { Count: 4 } token || (int?)token[0] is not { } end ||
-                        end <= start || end > source.Length) return Text(source).Font(CodeFont).Selectable();
-                    var span = Span(source[start..end]).Font(CodeFont);
-                    if ((uint?)token[1] is { } rgb) span.Color(Color.Hex(rgb));
-                    if ((bool?)token[2] == true) span.Italic();
-                    if ((int?)token[3] is { } weight) span.FontWeight(weight);
+                    var span = Span(source[start..token.End]).Font(CodeFont);
+                    if (token.Color is { } rgb) span.Color(Color.Hex(rgb));
+                    if (token.Italic) span.Italic();
+                    if (token.Weight is { } weight) span.FontWeight(weight);
                     spans.Add(span);
-                    start = end;
+                    start = token.End;
                 }
                 if (start < source.Length) spans.Add(Span(source[start..]).Font(CodeFont));
                 return Text(spans.ToArray()).Selectable();
@@ -45,15 +41,12 @@ public sealed partial class Workspace
 
         private async Task Highlight(AppWindow window, bool dark, int generation, CancellationToken cancel)
         {
-            JsonNode? result;
             try
             {
-                result = await Connection.RenderMarkup("highlight", new JsonObject
-                    { ["source"] = source, ["language"] = language, ["dark"] = dark }, cancel).ConfigureAwait(false);
+                var result = await SyntaxHighlighting.Highlight(source, language, dark, cancel).ConfigureAwait(false);
+                window.Post(() => { if (!cancel.IsCancellationRequested && generation == request) runs.Value = result; });
             }
-            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
-            catch (Exception) { result = null; }
-            window.Post(() => { if (!cancel.IsCancellationRequested && generation == request) runs.Value = result; });
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         }
     }
 }

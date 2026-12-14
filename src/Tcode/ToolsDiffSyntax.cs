@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Theming;
+using Run = Tcode.SyntaxHighlighting.Run;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -11,11 +12,8 @@ public sealed partial class Workspace
 {
     private readonly ConditionalWeakTable<JsonNode, FileColors> diffColors = new();
 
-    // A patch can span thousands of virtualized rows. Highlight whole file sides once
-    // and only construct styled spans for rows currently mounted in the viewport.
     private sealed class FileColors(JsonNode file)
     {
-        private sealed record Run(int End, uint? Color, bool Italic, int? Weight);
         private sealed class Side
         {
             public readonly Dictionary<int, int> Offsets = [];
@@ -93,28 +91,19 @@ public sealed partial class Workspace
         {
             var source = new StringBuilder();
             var patch = FilePatch(file);
-            if (patch.Length > 512 * 1024) return;
             foreach (var line in new UnifiedDiff(patch).Lines)
             {
                 if ((old ? line.Old : line.New) is not int number) continue;
                 side.Offsets[number] = source.Length;
                 source.Append(line.Text.AsSpan(1)).Append('\n');
-                if (source.Length > 256 * 1024) return;
             }
             if (source.Length == 0) return;
             try
             {
-                var result = await Connection.RenderMarkup("highlight", new()
-                {
-                    ["source"] = source.ToString(), ["language"] = language, ["dark"] = dark
-                }, cancel).ConfigureAwait(false);
-                if (result is not JsonArray tokens) return;
-                var runs = tokens.OfType<JsonArray>().Where(t => t.Count == 4)
-                    .Select(t => new Run((int)t[0]!, (uint?)t[1], (bool?)t[2] == true, (int?)t[3])).ToArray();
+                var runs = await SyntaxHighlighting.Highlight(source.ToString(), language, dark, cancel).ConfigureAwait(false);
                 window.Post(() => { if (!cancel.IsCancellationRequested) side.Runs.Value = runs; });
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-            catch (IOException) { } // The patch remains readable when the native highlighter is unavailable.
         }
     }
 }
