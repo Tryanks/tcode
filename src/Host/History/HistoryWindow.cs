@@ -91,7 +91,8 @@ internal static class HistoryWindow
     {
         var record = (JsonObject)source.DeepClone();
         record.Remove("recovery");
-        if (record["event"] is not JsonObject data) throw new InvalidDataException("Missing agent event.");
+        var data = SessionTimeline.ReadEvent(record);
+        if (data.Parent == null) record["event"] = data;
         if (data["content"] is JsonObject content && (string?)data["type"] is "item_started" or "item_updated" or "item_completed")
         {
             string? kind = (string?)content["kind"];
