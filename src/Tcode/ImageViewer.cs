@@ -56,6 +56,7 @@ public sealed partial class Workspace
     internal void OpenImage(string title, ImageSource? preview, JsonObject? original = null, ImageSource? vectorFallback = null)
     {
         if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } workspaceScope) return;
+        string imageHost = HostId;
         var modal = new Fuju.Scope(workspaceScope, this);
         Node? layer = null;
         CancellationTokenSource? active = null;
@@ -91,7 +92,7 @@ public sealed partial class Workspace
         {
             if (original == null || closed) return;
             Cancel();
-            if (connection is not { Closed: false } machine)
+            if (imageHost != HostId || connection is not { Closed: false } machine)
             {
                 failure.Value = Label("load_failed");
                 transfer.Value = ImageTransferState.Failed;
@@ -211,10 +212,13 @@ public sealed partial class Workspace
                 Node contents;
                 if (transfer.Value is ImageTransferState.Loading or ImageTransferState.Decoding && !IsLocalHost)
                 {
-                    var status = progress.Value;
-                    string text = status.Total is { } total ? Label("progress").Replace("%{received}", status.Received.ToString())
-                        .Replace("%{total}", total.ToString()) : Label("connecting");
-                    contents = Row(Text(text).FontSize(12).Color(Design.Muted), SubtleButton(Label("cancel"), Cancel))
+                    string Progress()
+                    {
+                        var status = progress.Value;
+                        return status.Total is { } total ? Label("progress").Replace("%{received}", status.Received.ToString())
+                            .Replace("%{total}", total.ToString()) : Label("connecting");
+                    }
+                    contents = Row(Text(Progress).FontSize(12).Color(Design.Muted).Wrap().MinWidth(0), SubtleButton(Label("cancel"), Cancel))
                         .Gap(8).AlignItems(Align.Center);
                 }
                 else if (transfer.Value is ImageTransferState.Cancelled or ImageTransferState.Failed)

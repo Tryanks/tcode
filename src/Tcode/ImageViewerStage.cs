@@ -116,7 +116,7 @@ internal sealed class ImageViewerStage : Layout, IAnimator
         Zoomed.Value = zoom > 1;
         CanShowActual.Value = fit < 1;
         AtLimit.Value = zoom >= MaxZoom;
-        // GPUI covers a device pixel if its centre lies on or inside the leading edge.
+        // At fractional scales include the leading pixel when its centre lies on the image boundary.
         var grid = children.Grid;
         float halfPixel = .5f / grid.Scale;
         float left = grid.RoundUp(bounds.X - halfPixel), top = grid.RoundUp(bounds.Y - halfPixel);
@@ -208,8 +208,13 @@ internal sealed class ImageViewerStage : Layout, IAnimator
         {
             Point other = fingers.First(f => f.Key != e.Event.PointerId).Value;
             float before = Distance(previous, other);
-            if (before > 0) ZoomTo(zoom * Distance(e.Position, other) / before,
-                new((other.X + e.Position.X) / 2, (other.Y + e.Position.Y) / 2));
+            if (before > 0)
+            {
+                // Scale about the previous midpoint and carry that pixel to the new midpoint.
+                ZoomTo(zoom * Distance(e.Position, other) / before,
+                    new((other.X + previous.X) / 2, (other.Y + previous.Y) / 2));
+                offset = new(offset.X + (e.Position.X - previous.X) / 2, offset.Y + (e.Position.Y - previous.Y) / 2);
+            }
         }
         else if (!pinch && (moved || CrossedSlop(start, e.Position)))
         {

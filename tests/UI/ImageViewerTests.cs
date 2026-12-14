@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Imaging;
 using Fuju.Testing;
+using Fuju.Platform;
 
 namespace Tcode.Tests;
 
@@ -87,6 +88,21 @@ public sealed class ImageViewerTests
                 Assert.AreEqual(edge - 10, stage.Picture.BoundsInWindow.X, .01,
                     "Reversing a drag at the edge must move immediately.");
                 app.Window.Up(new Point(375, 422));
+                app.Press('0');
+                app.RunAnimations();
+                app.RunUntil(() => stage.Percent.Value == 50);
+                var stationary = new PointerEvent(PointerEventKind.Down, new Point(150, 422), PointerButton.Primary)
+                    { PointerType = PointerType.Touch, PointerId = 1 };
+                var moving = stationary with { Position = new Point(210, 422), PointerId = 2 };
+                app.Window.Pointer(stationary);
+                app.Window.Pointer(moving);
+                moving = moving with { Kind = PointerEventKind.Move, Position = new Point(270, 422) };
+                app.Window.Pointer(moving);
+                app.RunUntil(() => stage.Percent.Value == 100);
+                Assert.AreEqual(150 - (150 - initial.X) * 2, stage.Picture.BoundsInWindow.X, .5f,
+                    "The pixel under the stationary finger must remain under that finger.");
+                app.Window.Pointer(moving with { Kind = PointerEventKind.Up });
+                app.Window.Pointer(stationary with { Kind = PointerEventKind.Up });
                 app.Press('0');
                 app.RunAnimations();
                 app.RunUntil(() => stage.Percent.Value == 50);
