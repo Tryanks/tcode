@@ -13,7 +13,7 @@ internal static class HostSettings
           "provider_update_checks_disabled": false, "inactive_frame_throttle_disabled": false,
           "scroll_to_latest_on_send": true, "shorten_long_commands": true, "resume_on_limit_reset": true,
           "background_commands_on_steer": false, "auto_settle_after_days": 3.0, "auto_settle_on_merge": false,
-          "project_settlement_overrides": {}, "project_merge_methods": {}, "remove_agent_credits_on_merge": false,
+          "settlement_automation": "explicit_signals", "project_settlement_overrides": {}, "project_merge_methods": {}, "remove_agent_credits_on_merge": false,
           "orchestrate": {"child_approval": "auto", "child_worktrees": false},
           "computer_use": {"enabled": false, "image_mode": "auto", "allow_input": true, "show_agent_cursor": true},
           "browser": {"enabled": true, "allow_evaluate": true},
@@ -167,7 +167,7 @@ internal static class HostSettings
                 if (!string.IsNullOrWhiteSpace((string?)guide["text"]) || guide["thread_id"] is not null)
                     guides.Add(guide);
                 break;
-            case "settlement_automation": data[kind] = fields(); break;
+            case "settlement_automation": data[kind] = choice("off", "suggest", "explicit_signals"); break;
             case "title_generation": data[kind] = value is null ? null : fields(); break;
             case "traverse": data[kind] = Traverse(fields()); break;
             case "remote_host_name": data[kind] = (string?)value; break;
