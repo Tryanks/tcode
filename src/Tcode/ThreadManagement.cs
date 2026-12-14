@@ -171,8 +171,16 @@ public sealed partial class Workspace
         int count = Descendants(all, [id]).Count;
         string title = L("sidebar.delete_title").Replace("%{title}", (string?)meta["title"] ?? id);
         string message = count > 1 ? L("sidebar.delete_tree_description").Replace("%{count}", count.ToString()) : L("sidebar.delete_description");
-        if (meta["archived_at"] != null || (bool?)Settings?["skip_delete_confirmation"] != true)
-            if (!await SettingsAlert(title, message, "sidebar.delete_action", danger: true)) return;
+        bool archived = meta["archived_at"] != null;
+        if (archived || (bool?)Settings?["skip_delete_confirmation"] != true)
+            if (!await SettingsAlert(title, message, archived ? "settings.delete_permanently" : "sidebar.delete_action", danger: true)) return;
+        if (archived)
+        {
+            var fresh = await LoadArchive();
+            if (fresh == null || !HasHostSettings || access != threadAccessRevision || !Entries(fresh["sessions"])
+                .Any(row => Field(row, "id") == id && JsonNode.DeepEquals(row["archived_at"], meta["archived_at"]))) return;
+            shared |= Entries(fresh["worktree_shared"]).Any(node => node.ToString() == id);
+        }
 
         bool remove = false;
         var tree = (!shared ? meta["worktree"] : null) ?? Entries(meta["other_worktrees"]).FirstOrDefault();

@@ -7,10 +7,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    [State] private partial JsonNode? ArchivePage { get; set; }
-    [State] private partial int ArchiveOffset { get; set; }
-    [State] private partial string? ArchiveFailure { get; set; }
-    private int archiveRequest;
     private JsonNode? projectMoves;
 
     private Node ProjectSettings() => Column(
@@ -80,98 +76,4 @@ public sealed partial class Workspace
             Command("move_project", new() { ["project_id"] = projectId, ["machine"] = machine,
                 ["root"] = newRoot, ["include_ignored"] = include.Value });
     }
-
-    private async Task<JsonNode?> LoadArchive()
-    {
-        int request = ++archiveRequest;
-        ArchiveFailure = null;
-        // The navigation row may unmount as soon as selection changes. The replica belongs to the workspace.
-        JsonNode? response = await Query("archived_sessions").ConfigureAwait(false);
-        var archive = (string?)response?["type"] == "archived_sessions" ? response["content"] : null;
-        if (Unmounted.IsCancellationRequested) return null;
-        window.Post(() =>
-        {
-            if (request != archiveRequest || Unmounted.IsCancellationRequested) return;
-            if (archive != null) ArchivePage = archive;
-            else if (Page == "settings" && SettingsSection == "settings.archived")
-                ArchiveFailure = L("settings.archived_failed").Replace("%{error}", Error.Length > 0 ? Error : L("remote.state.reconnecting"));
-        });
-        return archive;
-    }
-
-    private async Task DeleteArchived()
-    {
-        int access = threadAccessRevision;
-        var archive = await LoadArchive();
-        if (!HasHostSettings || access != threadAccessRevision || archive == null) return;
-        var archived = Entries(archive["sessions"]).ToArray();
-        var ids = archived.Select(m => m["id"]!.ToString()).ToHashSet();
-        if (ids.Count == 0) return;
-        var rows = Common.Sessions.Values.Concat(archived).ToArray();
-        var all = Descendants(rows, ids);
-        int others = all.Count - ids.Count;
-        var title = L(others > 0 ? "settings.archived_delete_all_tree_title" : "settings.archived_delete_all_title")
-            .Replace("%{count}", ids.Count.ToString()).Replace("%{unarchived}", others.ToString());
-        var description = L(others > 0 ? "settings.archived_delete_all_tree_description" : "settings.archived_delete_all_description")
-            .Replace("%{total}", all.Count.ToString());
-        if (!await Form(title, Text(description).Wrap(), "settings.delete_permanently") || access != threadAccessRevision) return;
-        // One deletion clears every descendant, including unarchived children.
-        var covered = new HashSet<string>();
-        var parents = rows.Where(m => m["parent_session_id"] != null).ToLookup(m => m["id"]!.ToString());
-        foreach (string id in ids)
-        {
-            var visited = new HashSet<string> { id };
-            string? ancestor = id;
-            while ((ancestor = parents[ancestor].FirstOrDefault()?["parent_session_id"]?.ToString()) != null && visited.Add(ancestor))
-                if (ids.Contains(ancestor)) { covered.Add(id); break; }
-        }
-        foreach (var id in ids.Except(covered))
-        {
-            if (!HasHostSettings || access != threadAccessRevision) return;
-            if (await SendCommand("delete_session", new() { ["session_id"] = id, ["remove_worktree"] = false }) == null) break;
-        }
-        await LoadArchive();
-    }
-
-    private Node ArchivedSettings() => Dynamic(() =>
-    {
-        var items = Entries(ArchivePage?["sessions"])
-            .OrderByDescending(s => (long?)s["archived_at"]).ThenBy(s => (string?)s["id"], StringComparer.Ordinal).ToArray();
-        var nodes = new List<Node>();
-        if (items.Length == 0)
-        {
-            Node status = ArchiveFailure != null ? SettingsEmptyRow(L("settings.archived_failed").Replace("%{error}", ArchiveFailure)) :
-                ArchivePage == null ? SettingsEmptyRow(L("settings.archived_loading")) :
-                Column(Design.Icon("inbox", 24).Foreground(Design.Muted), Text(L("settings.archived_empty"))
-                        .FontSize(18).LineHeight(28).FontWeight(600).MaxWidth(280).Color(Design.Ink))
-                    .AlignItems(Align.Center).Justify(Justify.Center).Padding(24).Gap(8);
-            return Column(SettingsCaption(L("settings.archived_section")), status).AlignItems(Align.Stretch).Gap(24);
-        }
-        else
-        {
-            int start = Math.Min(ArchiveOffset, (items.Length - 1) / ThreadsPerPage * ThreadsPerPage);
-            int end = Math.Min(items.Length, start + ThreadsPerPage);
-            nodes.Add(Text(L("settings.archived_range").Replace("%{from}", (start + 1).ToString()).Replace("%{to}", end.ToString())
-                .Replace("%{count}", items.Length.ToString())));
-            nodes.Add(Row(Button(L("settings.archived_prev"), () => ArchiveOffset = start - ThreadsPerPage).Enabled(() => start > 0),
-                Button(L("settings.archived_next"), () => ArchiveOffset = end).Enabled(() => end < items.Length),
-                Show(() => HasHostSettings, () => Button(L("settings.archived_delete_all"),
-                    () => RunInConversation(DeleteArchived)))).Gap(6));
-            foreach (var meta in items[start..end])
-            {
-                string id = meta["id"]!.ToString();
-                string title = (string?)meta["title"] ?? id;
-                var row = Row(Text(title).Wrap().Grow()).Gap(8);
-                if (!ViewOnly) row.Add(Button(L("settings.unarchive"), () => RunInConversation(async () =>
-                {
-                    if (ViewOnly) return;
-                    await SendCommand("unarchive_session", SessionFields(id));
-                    await LoadArchive();
-                })));
-                if (HasHostSettings) row.Add(Button(L("settings.delete_permanently"), () => RunInConversation(() => DeleteThread(meta))));
-                nodes.Add(row);
-            }
-        }
-        return SettingGroup("settings.archived_section", Column(nodes.ToArray()).AlignItems(Align.Stretch).Gap(8).Padding(12));
-    });
 }

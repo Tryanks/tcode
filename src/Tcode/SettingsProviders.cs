@@ -237,9 +237,13 @@ public sealed partial class Workspace
 
     private string TimeLabel(long seconds)
     {
-        long elapsed = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds);
-        return elapsed < 60 ? L("time.just_now") : L(elapsed < 3600 ? "time.minutes_ago" : "time.hours_ago")
-            .Replace("%{count}", (elapsed < 3600 ? elapsed / 60 : elapsed / 3600).ToString());
+        long elapsed = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - HereSeconds(seconds));
+        if (elapsed < 60) return L("time.just_now");
+        var (unit, divisor) = elapsed switch
+        {
+            < 3600 => ("minutes", 60), < 86400 => ("hours", 3600), _ => ("days", 86400)
+        };
+        return L("time." + unit + "_ago").Replace("%{count}", (elapsed / divisor).ToString());
     }
 
     private Node EnvironmentEditor(string id, string kind, bool builtin, bool shared, JsonNode? endpoint = null, bool account = false)
@@ -398,7 +402,7 @@ public sealed partial class Workspace
         string? resets = null;
         if ((long?)item["resets_at"] is { } reset)
         {
-            long seconds = Math.Max(0, reset - DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            long seconds = Math.Max(0, HereSeconds(reset) - DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             long minutes = (seconds + 59) / 60, hours = (seconds + 3599) / 3600;
             string span = minutes >= 1440 ? L("time.span_days").Replace("%{days}", (hours / 24).ToString()).Replace("%{hours}", (hours % 24).ToString())
                 : minutes >= 60 ? L("time.span_hours").Replace("%{hours}", (minutes / 60).ToString()).Replace("%{minutes}", (minutes % 60).ToString())
