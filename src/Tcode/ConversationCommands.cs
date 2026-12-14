@@ -15,27 +15,17 @@ public sealed partial class Workspace
         string tail = words.Length > 1 ? words[1].Trim() : "";
         if (words[0] == "/later")
         {
-            var (due, body, skipped) = ParseScheduledTurn(tail, DateTimeOffset.Now, TimeZoneInfo.Local);
+            var now = DateTimeOffset.Now;
+            var (due, body, skipped) = ParseScheduledTurn(tail, now, TimeZoneInfo.Local);
             if (due == 0)
             {
                 Error = skipped == null ? L("composer.later_usage") : L("composer.later_skipped_time").Replace("%{time}", skipped);
                 return true;
             }
             var files = draft.Files.ToArray();
-            string references = string.Join("\n", files.Where(f => !f.Whole).Select(f => f.Path));
-            string message = references.Length == 0 ? body : body + "\n\n" + references;
-            draft.Busy.Value = true;
-            var reply = await SendCommand("schedule_turn", new() { ["session_id"] = id, ["text"] = message,
-                ["attachment_paths"] = new JsonArray(files.Where(f => f.Whole).Select(f => (JsonNode?)JsonValue.Create(f.Path)).ToArray()),
-                ["due"] = new JsonObject { ["at_unix_secs"] = due } }).ConfigureAwait(false);
-            window.Post(() =>
-            {
-                draft.Busy.Value = false;
-                if (reply == null || Unmounted.IsCancellationRequested) return;
-                if (draft.Text.Value.Trim() == text) UpdateMessageText(id, draft, "");
-                foreach (var file in files) draft.Files.Remove(file);
-                draft.Changes.Value++;
-            });
+            var message = MessageDraft.Payload(id, body, files);
+            message["due"] = new JsonObject { ["after_secs"] = due - now.ToUnixTimeSeconds() };
+            await DeliverMessage(id, draft, "schedule_turn", message, files);
             return true;
         }
         if (words[0] == "/model" && tail.Length == 0)

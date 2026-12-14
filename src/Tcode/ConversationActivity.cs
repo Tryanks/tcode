@@ -8,39 +8,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node SessionActivity()
-    {
-        string id = SessionId;
-        var panel = Column().Gap(4).AlignItems(Align.Stretch);
-        if (SessionStatus?["injected_tools"] is { } injected)
-            panel.Add(Expander(L("pull_requests.agent_sees"), () => AgentToolsBody(injected)));
-        if (SessionStatus?["goal"] is { } goal)
-            panel.Add(Text(L("composer.goal_header").Replace("%{status}", L("composer.goal_" + Field(goal, "status"))) + " · " + Field(goal, "objective")).Wrap());
-        if (SessionStatus?["turn_retry"] is { } retry)
-            panel.Add(Button(L("chat.capacity_retry.retry"), () => Command("retry_turn",
-                new() { ["session_id"] = id, ["turn_id"] = Field(retry, "turn_id") })).Enabled(!ViewOnly));
-        var tasks = Elements(SessionStatus?["background_tasks"]).ToArray();
-        var agents = Elements(SessionStatus?["native_subagents"]).ToArray();
-        if (tasks.Length != 0 || agents.Length != 0)
-            panel.Add(Expander(L("background.title"), () => BackgroundActivityRows(id, tasks, agents)));
-        if (SessionStatus?["usage"] is { } usage)
-        {
-            var rows = Column().Gap(4);
-            foreach (var (field, label) in new[]{("used_tokens","composer.context_latest"),("context_window","composer.context_window_title"),("total_processed_tokens","composer.total_processed")})
-                if (usage[field] is { } amount) rows.Add(Text(L(label) + " · " + amount));
-            panel.Add(Expander(L("usage.title"), () => rows));
-        }
-        int index = 0;
-        foreach (var review in Elements(SessionStatus?["review_comment_drafts"]))
-        {
-            int row = index++;
-            panel.Add(Wrap(Text(Field(review, "file") + " · " + Field(review, "text")).Wrap(),
-                Button(L("composer.remove_context"), () => Command("remove_review_comment",
-                    new() { ["session_id"] = id, ["index"] = row })).Enabled(!ViewOnly)));
-        }
-        return panel;
-    }
-
     private Node BackgroundActivityRows(string id, IEnumerable<JsonNode> tasks, IEnumerable<JsonNode> agents)
     {
         var rows = Column().Gap(4);

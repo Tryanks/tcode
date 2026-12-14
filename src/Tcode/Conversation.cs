@@ -90,6 +90,18 @@ public sealed partial class Workspace
         var content = message?["content"];
         switch (Field(message, "type"))
         {
+            case "index_snapshot":
+                foreach (var (key, saved) in messageDrafts)
+                    if (key.Host == HostId && ThreadMeta(key.Session) is { } meta)
+                        saved.Synchronize((string?)meta["draft_text"], saved.Editor?.IsComposing == true);
+                break;
+            case "index_upsert_session":
+                if (messageDrafts.TryGetValue((HostId, Field(content, "id")), out var changed))
+                    changed.Synchronize((string?)content?["draft_text"], changed.Editor?.IsComposing == true);
+                break;
+            case "index_remove_session":
+                messageDrafts.Remove((HostId, content?.ToString() ?? ""));
+                break;
             case "session_status_replaced":
                 DiscardResolvedRequests();
                 goto case "session_plan_replaced";
@@ -99,10 +111,10 @@ public sealed partial class Workspace
                 break;
             case "rewind_prefill" when Field(content, "session_id") == SessionId && Field(content, "client_id") == rewindClient:
                 var draft = CurrentMessageDraft();
-                draft.Text.Value = Field(content, "text");
-                draft.Files.Clear();
+                UpdateMessageText(SessionId, draft, draft.Append(Field(content, "text")));
                 foreach (var file in Elements(content?["attachments"]))
-                    draft.Files.Add(new(Path.GetFileName(file.ToString()), file.ToString(), true, false));
+                    if (!draft.Files.Any(f => f.Path == file.ToString()))
+                        draft.Files.Add(new(Path.GetFileName(file.ToString()), file.ToString(), true, false));
                 draft.Changes.Value++;
                 break;
             case "session_snapshot": case "session_event":
@@ -135,25 +147,12 @@ public sealed partial class Workspace
     private static IEnumerable<JsonNode> Elements(JsonNode? value) =>
         value is JsonArray array ? array.OfType<JsonNode>() : [];
 
-    private sealed class MessageDraft
-    {
-        public Signal<string> Text { get; } = new("");
-        public Signal<bool> Busy { get; } = new(false);
-        public Signal<int> Changes { get; } = new(0);
-        public List<MessageFile> Files { get; } = [];
-        public int TextVersion { get; set; }
-        public TextEditorNode? Editor { get; set; }
-        public Action<bool>? FinishSpeech { get; set; }
-    }
-
-
     private MessageDraft CurrentMessageDraft()
     {
         var key = (HostId, SessionId);
         if (!messageDrafts.TryGetValue(key, out MessageDraft? draft))
         {
-            draft = new();
-            draft.Text.Value = Field(SessionMeta, "draft_text");
+            draft = new((string?)SessionMeta?["draft_text"]);
             messageDrafts.Add(key, draft);
         }
         return draft;
@@ -199,8 +198,9 @@ public sealed partial class Workspace
             Show(() =>
             {
                 _ = ConversationControlsRevision; _ = SessionId;
-                return SessionStatus?["goal"] != null || Elements(SessionStatus?["queued_messages"]).Any() ||
-                    Elements(SessionStatus?["terminal_contexts"]).Any();
+                return SessionStatus?["goal"] != null || SessionStatus?["turn_retry"] != null ||
+                    Elements(SessionStatus?["queued_messages"]).Any() || Elements(SessionStatus?["terminal_contexts"]).Any() ||
+                    Elements(SessionStatus?["review_comment_drafts"]).Any();
             }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
             Dynamic(() => inlineTools?.Value == true ? ToolActivityShortcuts() : null),
             Dynamic(() => SessionId.Length == 0 ? Text(L("composer.no_session")) :
@@ -337,7 +337,12 @@ public sealed partial class Workspace
                 if (!CanSend(draft)) return;
                 _ = SubmitMessage(host, id, draft, steer);
             }).TestId("message-input");
-        editor.OnFocusChanged(surface.SetFocus);
+        editor.OnFocusChanged(focused =>
+        {
+            surface.SetFocus(focused);
+            if (!focused && ThreadMeta(id) is { } meta)
+                draft.Synchronize((string?)meta["draft_text"], editor.IsComposing);
+        });
         completions.Editor = editor;
         draft.Editor = editor;
         if (focusRequestedFor != (host, id) && !Design.Compact)
@@ -574,18 +579,21 @@ public sealed partial class Workspace
 
     private async void UpdateMessageText(string id, MessageDraft draft, string text)
     {
-        draft.Text.Value = text;
-        int version = ++draft.TextVersion;
-        if (SessionStatus?["draft"]?.GetValue<bool>() == false) return;
-        var cancelled = Unmounted;
+        draft.Edit(text);
+        int version = draft.TextVersion;
+        var owner = paneOwner ?? this;
+        if (ThreadMeta(id)?["draft_text"] == null && (id != SessionId || !Flag(SessionStatus, "draft"))) return;
+        var cancelled = owner.Unmounted;
         try
         {
             await Task.Delay(200, cancelled).ConfigureAwait(false);
             window.Post(() =>
             {
-                if (cancelled.IsCancellationRequested || draft.TextVersion != version) return;
-                if (ThreadMeta(id)?["draft_text"] != null || SessionId == id && Flag(SessionStatus, "draft"))
-                    Command("set_draft_text", new() { ["session_id"] = id, ["text"] = text });
+                if (cancelled.IsCancellationRequested || draft.TextVersion != version || draft.Editor?.IsComposing == true ||
+                    draft.FinishSpeech != null || !owner.messageDrafts.TryGetValue((owner.HostId, id), out var current) ||
+                    !ReferenceEquals(current, draft)) return;
+                if (owner.ThreadMeta(id)?["draft_text"] != null || SessionId == id && Flag(SessionStatus, "draft"))
+                    owner.Command("set_draft_text", new() { ["session_id"] = id, ["text"] = text });
             });
         }
         catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
@@ -610,28 +618,31 @@ public sealed partial class Workspace
         if (BlockingQuestion is { } request) { AnswerFromComposer(request, draft); return; }
         string original = draft.Text.Value;
         if (await TryLocalComposerCommand(id, draft, original.Trim())) return;
+        if (id != SessionId || host != HostId || !CanSend(draft) || draft.Text.Value != original) return;
         var files = draft.Files.ToArray();
-        var paths = string.Join("\n", files.Where(file => !file.Whole).Select(file => file.Path));
-        string text = string.Join("\n\n", new[] { original.Trim(), paths }.Where(part => part.Length != 0));
-        var args = new JsonObject
-        {
-            ["session_id"] = id, ["text"] = text,
-            ["attachment_paths"] = new JsonArray(files.Where(file => file.Whole).Select(file => (JsonNode?)JsonValue.Create(file.Path)).ToArray())
-        };
+        var args = MessageDraft.Payload(id, original.Trim(), files);
         var planRequest = Elements(SessionStatus?["pending_approvals"]).FirstOrDefault(x => Field(x["kind"], "kind") == "plan");
         string command;
-        if (planRequest is not null && text.Length != 0)
+        QuestionPage? plan = null;
+        if (planRequest is not null && !string.IsNullOrWhiteSpace(original))
         {
+            string requestId = Field(planRequest, "id");
+            plan = RequestPage(id, requestId);
+            if (plan.Sending.Value) return;
+            files = files.Where(f => !IsImagePath(f.Path)).ToArray();
             command = "respond_approval";
-            args = new() { ["session_id"] = id, ["request_id"] = Field(planRequest, "id"),
-                ["decision"] = new JsonObject { ["feedback"] = string.Join("\n", new[]{original.Trim()}.Concat(files.Select(f => f.Path))) } };
+            args = new() { ["session_id"] = id, ["request_id"] = requestId,
+                ["decision"] = new JsonObject { ["feedback"] = MessageDraft.Join(original.Trim(),
+                    string.Join("\n", files.Select(f => f.Path))) } };
         }
         else if (SessionStatus?["relay_confirmation"] is JsonArray { Count: 2 } relay)
         {
+            int version = draft.TextVersion;
             if (await Fuju.Fluent.Dialog.Show(L("composer.relay_title"),
                 L("composer.relay_description").Replace("%{from}", relay[0]?.ToString()).Replace("%{to}", relay[1]?.ToString()),
                 L("composer.relay_confirm"), close: L("composer.relay_cancel")) != Fuju.Fluent.ContentDialogResult.Primary ||
-                SessionId != id || host != HostId || !CanSend(draft)) return;
+                SessionId != id || host != HostId || !CanSend(draft) || draft.TextVersion != version ||
+                !files.SequenceEqual(draft.Files) || !JsonNode.DeepEquals(relay, SessionStatus?["relay_confirmation"])) return;
             command = "confirm_relay_and_send";
         }
         else if (steer && SessionStatus?["running_turn"] is not null && Flag(SessionStatus, "supports_steering"))
@@ -639,15 +650,30 @@ public sealed partial class Workspace
         else
             command = "send_turn";
 
+        await DeliverMessage(id, draft, command, args, files, plan);
+    }
+
+    private async Task DeliverMessage(string id, MessageDraft draft, string command, JsonObject args,
+        MessageFile[] files, QuestionPage? plan = null)
+    {
         draft.Busy.Value = true;
+        if (plan != null) plan.Sending.Value = true;
+        int version = draft.TextVersion;
         var reply = await SendCommand(command, args).ConfigureAwait(false);
         window.Post(() =>
         {
             draft.Busy.Value = false;
-            if (reply is null || Unmounted.IsCancellationRequested) return;
-            if (draft.Text.Value == original) UpdateMessageText(id, draft, "");
-            foreach (var file in files) draft.Files.Remove(file);
-            draft.Changes.Value++;
+            if (reply == null)
+            {
+                if (plan != null) plan.Sending.Value = false;
+                return;
+            }
+            bool clearHostedDraft = command == "schedule_turn" && draft.TextVersion == version;
+            draft.Complete(version, files);
+            if (clearHostedDraft) UpdateMessageText(id, draft, "");
+            if (id == SessionId && !Unmounted.IsCancellationRequested && command != "schedule_turn" &&
+                (bool?)Settings?["scroll_to_latest_on_send"] != false && messageList is { IsMounted: true, Count: > 0 } list)
+                list.ScrollToIndex(list.Count - 1, ScrollAlignment.End);
         });
     }
 
@@ -656,6 +682,9 @@ public sealed partial class Workspace
         var rows = Column().Gap(4).AlignItems(Align.Stretch);
         if (SessionStatus?["goal"] is { } goal) rows.Add(ComposerGoal(goal));
         string id = SessionId;
+        if (SessionStatus?["turn_retry"] is { } retry)
+            rows.Add(Button(L("chat.capacity_retry.retry"), () => Command("retry_turn",
+                new() { ["session_id"] = id, ["turn_id"] = Field(retry, "turn_id") })).Enabled(!ViewOnly));
         var queue = Elements(SessionStatus?["queued_messages"]).ToArray();
         if (queue.Length > 0) rows.Add(QueueStrip(queue));
         foreach (var context in Elements(SessionStatus?["terminal_contexts"]))
@@ -664,6 +693,22 @@ public sealed partial class Workspace
             rows.Add(Wrap(Text(Field(context, "terminal_label") + " · " + Field(context, "text")).Wrap(),
                 Button(L("composer.remove_context"), () => Command("remove_terminal_context",
                     new() { ["session_id"] = id, ["context_id"] = key?.DeepClone() })).Enabled(!ViewOnly)).Gap(6));
+        }
+        foreach (var (review, index) in Elements(SessionStatus?["review_comment_drafts"]).Select((value, i) => (value, i)))
+        {
+            var file = Field(review, "file");
+            var line = Field(review, "line_start");
+            var end = Field(review, "line_end");
+            string range = line == end ? line : line + "–" + end;
+            rows.Add(Row(Design.Icon("file-text", 14),
+                Text(file + ":" + range + " · " + Field(review, "text")).Wrap().Grow().ToolTip(Field(review, "code_excerpt")),
+                Design.IconButton("close", L("composer.remove_context"), () =>
+                {
+                    var current = Elements(SessionStatus?["review_comment_drafts"]).ElementAtOrDefault(index);
+                    if (SessionId == id && !ViewOnly && JsonNode.DeepEquals(current, review))
+                        Command("remove_review_comment", new() { ["session_id"] = id, ["index"] = index });
+                }, 12, Design.Compact ? 44 : 24).Enabled(!ViewOnly)).Gap(6).AlignItems(Align.Center)
+                .TestId("composer-review-" + index));
         }
         return rows;
     }
