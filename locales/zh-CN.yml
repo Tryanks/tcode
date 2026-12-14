@@ -1635,6 +1635,7 @@ git:
     files_count: "已更改文件 (%{count})"
     no_changes: "没有已更改的文件。"
     message_label: "提交信息"
+    empty_message: "模型返回了空提交说明。请重新生成或手动输入。"
     message_placeholder: "正在生成提交信息…"
     regenerate: "重新生成"
     generating: "生成中…"

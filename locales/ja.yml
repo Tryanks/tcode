@@ -1642,6 +1642,7 @@ git:
     files_count: "変更されたファイル（%{count}）"
     no_changes: "変更されたファイルはありません。"
     message_label: "コミットメッセージ"
+    empty_message: "モデルが空のコミットメッセージを返しました。再生成するか、メッセージを入力してください。"
     message_placeholder: "コミットメッセージを生成しています…"
     regenerate: "再生成"
     generating: "生成中…"

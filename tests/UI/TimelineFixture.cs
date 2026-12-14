@@ -12,7 +12,9 @@ internal sealed class TimelineFixture : IDisposable
     internal UITest App { get; }
     internal Workspace Shell { get; }
 
-    internal TimelineFixture(params (string Thread, string[] Events)[] threads)
+    internal TimelineFixture(params (string Thread, string[] Events)[] threads) : this(null, threads) { }
+
+    internal TimelineFixture(Action<string, JsonObject>? prepare, params (string Thread, string[] Events)[] threads)
     {
         Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile.FullName);
         try
@@ -35,7 +37,9 @@ internal sealed class TimelineFixture : IDisposable
                     { ["id"] = "journal", ["name"] = "Journal", ["root"] = Root, ["created_at"] = 100 }),
                 ["sessions"] = sessions
             }.ToJsonString());
-            File.WriteAllText(Path.Combine(profile.FullName, "settings.json"), """{"language":"en"}""");
+            var settings = new JsonObject { ["language"] = "en" };
+            prepare?.Invoke(Root, settings);
+            File.WriteAllText(Path.Combine(profile.FullName, "settings.json"), settings.ToJsonString());
             App = UITest.Mount(() => new Workspace("", () => { }), new Size(1200, 800));
             Shell = App.Find<Workspace>();
             Shell.RequestThread(threads[0].Thread, null);

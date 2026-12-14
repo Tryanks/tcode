@@ -203,46 +203,36 @@ public sealed partial class Workspace
 
         private Node Git(JsonNode status, bool labels)
         {
-            bool repo = ToolBool(status, "is_repo"), busy = ToolBool(chat.gitStatus, "busy");
-            bool dirty = ToolBool(status, "has_working_tree_changes"), detached = ToolBool(status, "detached");
-            bool upstream = ToolBool(status, "has_upstream"), remote = chat.ToolAllowed("git_remote");
-            int ahead = (int?)status["ahead"] ?? 0, behind = (int?)status["behind"] ?? 0;
-            bool publish = !upstream && ToolBool(status, "has_origin_remote") && status["branch"] != null;
-            bool enabled = !busy && !detached;
-            var options = new List<(string Id, string Label, bool Enabled)>();
-            if (!repo) options.Add(("InitializeGit", "init", !busy));
-            else
+            GitControls Available(JsonNode state) => GitControls.For(state, ToolBool(chat.gitStatus, "busy"), chat.ToolAllowed("git_remote"));
+            var actions = Available(status);
+            var action = actions.Primary;
+            string Explain(GitChoice item) => item.Hint == null ? chat.L(item.Label) :
+                chat.L(item.Label) + " · " + chat.L("git.hint." + item.Hint);
+            void Run(GitChoice choice)
             {
-                options.Add(("Commit", "commit", enabled && dirty));
-                if (remote)
+                if (chat.ViewOnly || chat.gitStatus?["status"] is not { } state || !choice.Enabled) return;
+                var current = Available(state);
+                if (current.Primary != choice && !current.Menu.Contains(choice)) return;
+                if (chat.conversationScope is not { IsDisposed: false } lifetime) return;
+                lifetime.Run(() =>
                 {
-                    options.Add(("CommitPush", "commit_push", enabled && dirty && upstream));
-                    options.Add(("Push", "push", enabled && upstream && ahead > 0 && behind == 0));
-                    if (upstream) options.Add(("Pull", "pull", enabled && behind > 0 && ahead == 0));
-                    else if (publish) options.Add(("PublishBranch", "publish", enabled));
-                }
+                    if (choice.Action is "Commit" or "CommitPush") _ = chat.OpenGitCommitDialog(choice.Action);
+                    else _ = chat.GitAction(choice.Action);
+                });
             }
-            string quick = !repo ? "InitializeGit" : busy || detached ? "Commit" :
-                dirty ? (remote && upstream && ToolBool(status, "has_commits") ? "CommitPush" : "Commit") :
-                remote && publish ? "PublishBranch" : remote && upstream && behind > 0 ? "Pull" :
-                remote && upstream && ahead > 0 ? "Push" : "Commit";
-            var action = options.First(item => item.Id == quick);
-            void Run(string id)
-            {
-                if (id is "Commit" or "CommitPush") _ = chat.OpenGitCommitDialog(id);
-                else _ = chat.GitAction(id);
-            }
-            string icon = quick switch { "Push" or "PublishBranch" => "upload", "Pull" => "download", _ => "git-branch" };
-            return Segments(icon, chat.L("git.action." + action.Label), labels, action.Enabled, () => Run(quick),
-                options.Select(item => MenuFlyoutItem(chat.L("git.action." + item.Label), WindowMenuAnchor.Action(chat.window, () => Run(item.Id)),
-                    isEnabled: () => item.Enabled)).ToArray());
+            string icon = action.Action switch { "Push" or "PublishBranch" => "upload", "Pull" => "download", _ => "git-branch" };
+            return Segments(icon, chat.L(action.Label), labels, action.Enabled, () => Run(action),
+                actions.Menu.Select(item => MenuFlyoutItem(Explain(item), WindowMenuAnchor.Action(chat.window, () => Run(item)),
+                    isEnabled: () => item.Enabled)).ToArray(), Explain(action)).TestId("git-controls");
         }
 
-        private Node Segments(string icon, string title, bool labels, bool enabled, Action run, MenuEntry[] alternatives)
+        private Node Segments(string icon, string title, bool labels, bool enabled, Action run, MenuEntry[] alternatives,
+            string? description = null)
         {
             var primary = Row(Design.Icon(icon, 14)).AlignItems(Align.Center).Justify(Justify.Center)
                 .Padding(labels ? 10 : 5, 0).Height(24).Gap(4).Role(SemanticRole.Button)
-                .AccessibleName(title).ToolTip(title).Clickable(run).Enabled(enabled).Hover(s => s.Background(Design.Hover));
+                .AccessibleName(description ?? title).ToolTip(description ?? title).Clickable(run).Enabled(enabled).Hover(s => s.Background(Design.Hover));
+            if (description != null) primary.TestId("git-quick-action");
             if (labels) primary.Add(Text(title).MaxLines(1).FontSize(14));
             return Row(primary, Stack().Width(1).Height(16).Background(Design.Border),
                 WindowMenuAnchor.Attach(Design.IconButton("chevron-down", title, () => { }, 12, 24), alternatives))

@@ -1642,6 +1642,7 @@ git:
     files_count: "Changed files (%{count})"
     no_changes: "No changed files."
     message_label: "Commit message"
+    empty_message: "The model returned an empty commit message. Regenerate or type a message."
     message_placeholder: "Generating a commit message…"
     regenerate: "Regenerate"
     generating: "Generating…"

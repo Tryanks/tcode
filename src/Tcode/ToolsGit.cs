@@ -11,6 +11,9 @@ public sealed partial class Workspace
     [State] public partial string CommitSummary { get; set; } = "";
     [State] private partial bool CreateFeatureBranch { get; set; }
     [State] private partial bool GeneratingCommit { get; set; }
+    [State] private partial string CommitError { get; set; } = "";
+    [State] private partial int CommitSelectionRevision { get; set; }
+    private string? generatedSummary;
     [State] private partial string WorkspaceNotice { get; set; } = "";
     private int noticeSequence;
     private int commitDialog;
@@ -27,6 +30,8 @@ public sealed partial class Workspace
     private void ClearGit()
     {
         excludedChanges.Clear();
+        generatedSummary = null;
+        CommitError = "";
         CommitSummary = DiffBase = SelectedPath = "";
         CreateFeatureBranch = GeneratingCommit = false;
         commitDialog++;
@@ -39,32 +44,35 @@ public sealed partial class Workspace
     internal async Task OpenGitCommitDialog(string action = "Commit")
     {
         string thread = SessionId;
-        if (thread.Length == 0 || ViewOnly) return;
+        if (thread.Length == 0 || ViewOnly || !Online || action == "CommitPush" && !ToolAllowed("git_remote")) return;
         int generation = ++commitDialog;
         excludedChanges.Clear();
-        CreateFeatureBranch = false;
-        CommitSummary = "";
+        CreateFeatureBranch = GeneratingCommit = false;
+        CommitError = CommitSummary = "";
+        generatedSummary = null;
         _ = GenerateCommitSummary();
         string ConfirmLabel() => CreateFeatureBranch
-            ? L("git.commit.confirm_feature").Replace("%{branch}", CommitBranchName())
+            ? L("git.commit.confirm_feature").Replace("%{branch}", CommitBranchName(CommitSummary))
             : L(action == "CommitPush" ? "git.commit.confirm_push" : "git.commit.confirm");
         bool submit = await SettingsDialog(L("git.commit.title"), done => Column(
             ScrollView(CommitFields()).MaxHeight(Math.Max(160, window.Size.Height * .7f - 96)),
             Row(SubtleButton(L("git.commit.cancel"), () => done(false)),
                 Dynamic(() => AccentButton(ConfirmLabel(), () =>
                 {
-                    if (CanCommit() && SelectedChanges().Count > 0) done(true);
-                    else if (!GeneratingCommit && CommitSummary.Trim().Length == 0) _ = GenerateCommitSummary();
-                }))).Gap(8).Justify(Justify.End)).Gap(12).AlignItems(Align.Stretch), wide: true);
+                    if (generation != commitDialog || thread != SessionId) return;
+                    if (CanCommit()) done(true);
+                    else if (CommitSummary.Trim().Length == 0) _ = GenerateCommitSummary();
+                }).Enabled(() => generation == commitDialog && thread == SessionId && CanPrepareCommit() &&
+                    (!GeneratingCommit || CommitSummary.Trim().Length > 0)).TestId("git-confirm-commit"))).Gap(8).Justify(Justify.End)).Gap(12).AlignItems(Align.Stretch), wide: true);
         if (generation != commitDialog || thread != SessionId) return;
         commitDialog++;
         GeneratingCommit = false;
         if (submit && CanCommit()) await GitAction(action);
     }
 
-    private string CommitBranchName()
+    internal static string CommitBranchName(string message)
     {
-        string subject = CommitSummary.Trim().Split('\n', 2)[0].ToLowerInvariant()
+        string subject = message.Trim().Split('\n', 2)[0].ToLowerInvariant()
             .Replace("'", "").Replace("\"", "").Replace("`", "");
         string value = BranchInvalidChars().Replace(subject, "-");
         value = DuplicateSlashes().Replace(DuplicateHyphens().Replace(value, "-"), "/").Trim('/', '_', '-');
@@ -89,7 +97,8 @@ public sealed partial class Workspace
             if (ToolBool(status, "is_default_branch"))
                 body.Add(Column(Row(Design.Icon("triangle-alert", 14), Text(L("git.commit.default_warning_title")).FontWeight(500)).Gap(6),
                     Text(L("git.commit.default_warning_body")).FontSize(13).Wrap(),
-                    CheckBox(L("git.commit.create_feature_branch"), () => CreateFeatureBranch, value => CreateFeatureBranch = value))
+                    CheckBox(L("git.commit.create_feature_branch"), () => CreateFeatureBranch, value => CreateFeatureBranch = value)
+                        .TestId("git-create-feature-branch"))
                     .Gap(6).Padding(8).CornerRadius(8).Border(1, Design.Warning));
             if (gitStatus?["error"] is JsonNode error) body.Add(Text(error.ToString()).Color(Design.Negative).Wrap());
             var entries = ToolItems(status["changed_files"]).ToList();
@@ -97,10 +106,14 @@ public sealed partial class Workspace
             foreach (var file in entries)
             {
                 string path = ToolString(file, "path");
-                var fileRow = Row(CheckBox(null, () => !excludedChanges.Contains(path), include =>
+                var fileRow = Row(CheckBox(null, () => IncludedForCommit(path), include =>
                 {
                     if (include) excludedChanges.Remove(path); else excludedChanges.Add(path);
-                }).AccessibleName(path), Text(path).Font(Design.Mono).FontSize(13).Grow())
+                    if (CommitSummary == generatedSummary) CommitSummary = "";
+                    generatedSummary = null;
+                    CommitError = "";
+                    CommitSelectionRevision++;
+                }).AccessibleName(path).TestId("git-include-" + path), Text(path).Font(Design.Mono).FontSize(13).Grow())
                     .AlignItems(Align.Center).Gap(8).Padding(4);
                 if ((int?)file["insertions"] > 0)
                     fileRow.Add(Text("+" + file["insertions"]).FontSize(12).Color(Design.SuccessFill));
@@ -115,10 +128,19 @@ public sealed partial class Workspace
         }),
         Column(Row(Text(L("git.commit.message_label")).FontSize(12).Color(Design.Muted).Grow(),
                 Row(Design.Icon("undo-2", 13), Text(() => L(GeneratingCommit ? "git.commit.generating" : "git.commit.regenerate")).FontSize(14))
-                    .AlignItems(Align.Center).Gap(4).Clickable(() => _ = GenerateCommitSummary()).Enabled(() => !GeneratingCommit))
+                    .AlignItems(Align.Center).Gap(4).Focusable().Role(Fuju.Accessibility.SemanticRole.Button)
+                    .AccessibleName(L("git.commit.regenerate")).Clickable(() => _ = GenerateCommitSummary())
+                    .Enabled(() => !GeneratingCommit && CanPrepareCommit()).TestId("git-regenerate"))
                 .AlignItems(Align.Center),
-            TextArea(() => CommitSummary, v => CommitSummary = v).Placeholder(L("git.commit.message_placeholder"))
-                .Height(78).Padding(10).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(8))
+            Show(() => CommitError.Length > 0, () => Text(() => CommitError).Wrap().Selectable()
+                .Color(Design.Negative).TestId("git-generation-error")),
+            TextArea(() => CommitSummary, value =>
+            {
+                CommitSummary = value;
+                generatedSummary = null;
+                CommitError = "";
+            }).Placeholder(L("git.commit.message_placeholder")).AccessibleName(L("git.commit.message_label"))
+                .Height(78).Padding(10).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(8).TestId("git-commit-message"))
             .AlignItems(Align.Stretch).Gap(4)
     ).AlignItems(Align.Stretch).Gap(10);
 
@@ -147,41 +169,52 @@ public sealed partial class Workspace
             .Elevation(Design.OverlayShadow).Role(Fuju.Accessibility.SemanticRole.Alert);
     }
 
-    private bool CanCommit()
+    private bool IncludedForCommit(string path)
     {
-        _ = ToolRevision;
-        return !ViewOnly && !ToolBool(gitStatus, "busy") && CommitSummary.Trim().Length > 0
-            && ToolBool(gitStatus?["status"], "has_working_tree_changes")
-            && !ToolBool(gitStatus?["status"], "detached");
+        _ = CommitSelectionRevision;
+        return !excludedChanges.Contains(path);
     }
 
+    private bool CanPrepareCommit()
+    {
+        _ = ToolRevision;
+        return !ViewOnly && Online && !ToolBool(gitStatus, "busy") &&
+            ToolBool(gitStatus?["status"], "has_working_tree_changes") && !ToolBool(gitStatus?["status"], "detached") &&
+            ToolItems(gitStatus?["status"]?["changed_files"]).Any(file => IncludedForCommit(ToolString(file, "path")));
+    }
+
+    private bool CanCommit() => CanPrepareCommit() && CommitSummary.Trim().Length > 0;
+
     private JsonArray SelectedChanges() => new(ToolItems(gitStatus?["status"]?["changed_files"])
-        .Select(f => ToolString(f, "path")).Where(path => !excludedChanges.Contains(path))
+        .Select(file => ToolString(file, "path")).Where(IncludedForCommit)
         .Select(static path => (JsonNode?)JsonValue.Create(path)).ToArray());
 
     private async Task GenerateCommitSummary()
     {
-        var session = SessionId;
-        var typed = CommitSummary;
-        int generation = commitDialog;
+        if (GeneratingCommit || !CanPrepareCommit() || connection is not { } current) return;
+        string session = SessionId, typed = CommitSummary;
+        var files = SelectedChanges();
+        int generation = commitDialog, selection = CommitSelectionRevision;
+        CommitError = "";
         GeneratingCommit = true;
-        var current = connection;
-        if (current == null || !Online) { GeneratingCommit = false; return; }
         string? result = null, failure = null;
         try
         {
             var response = await current.RequestAsync("query", "generate_commit_message",
-                new JsonObject { ["session_id"] = session, ["included"] = SelectedChanges() }, Unmounted);
-            result = (string?)response?["content"];
+                new JsonObject { ["session_id"] = session, ["included"] = files }, Unmounted).ConfigureAwait(false);
+            result = Field(response, "content").Trim();
         }
-        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { return; }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { }
         catch (Exception ex) { failure = ex.Message; }
         window.Post(() =>
         {
-            if (generation != commitDialog || session != SessionId || !Current(current)) return;
+            if (!IsMounted || generation != commitDialog || session != SessionId) return;
             GeneratingCommit = false;
-            if (failure != null) _ = (paneOwner ?? this).ShowWorkspaceNotice(failure);
-            else if (typed == CommitSummary && result != null) CommitSummary = result;
+            if (!Current(current) || selection != CommitSelectionRevision || typed != CommitSummary ||
+                !JsonNode.DeepEquals(files, SelectedChanges())) return;
+            if (failure != null) CommitError = failure;
+            else if (string.IsNullOrEmpty(result)) CommitError = L("git.commit.empty_message");
+            else CommitSummary = generatedSummary = result;
         });
     }
 
@@ -190,13 +223,15 @@ public sealed partial class Workspace
         string session = SessionId;
         bool commit = action is "Commit" or "CommitPush";
         var files = commit ? SelectedChanges() : null;
-        if (ViewOnly || (commit && files?.Count == 0))
+        if (ViewOnly || (commit && files?.Count == 0) ||
+            action is "CommitPush" or "PublishBranch" or "Push" or "Pull" && !ToolAllowed("git_remote"))
             return;
         var response = await SendCommand("run_git_action", new()
         {
             ["session_id"] = session, ["action"] = action, ["included"] = files,
             ["message"] = commit ? CommitSummary.Trim() : null,
-            ["feature_branch"] = commit && CreateFeatureBranch ? CommitBranchName() : null,
+            ["feature_branch"] = commit && CreateFeatureBranch && ToolBool(gitStatus?["status"], "is_default_branch")
+                ? CommitBranchName(CommitSummary) : null,
         });
         if (response is not null && commit && session == SessionId)
             CreateFeatureBranch = false;
