@@ -275,21 +275,14 @@ internal partial class AcpSession
 
     private static string? TextDiff(string path, string before, string after, JsonObject? meta)
     {
-        if (before == after) return null;
-        string[] OldLines(string text) => text == "" ? [] : text.TrimEnd('\n').Split('\n');
-        var old = OldLines(before);
-        var next = OldLines(after);
-        int common = 0, suffix = 0;
-        while (common < old.Length && common < next.Length && old[common] == next[common]) common++;
-        while (suffix + common < old.Length && suffix + common < next.Length && old[^(suffix + 1)] == next[^(suffix + 1)]) suffix++;
-        if (meta?["details"] is JsonArray { Count: 1 } details) meta = details[0] as JsonObject;
+        if (meta?["details"] is JsonArray details) meta = details.Count == 1 ? details[0] as JsonObject : null;
         long left = Math.Max(1, meta.Number("old_line") ?? 1);
         long right = Math.Max(1, meta.Number("new_line") ?? 1);
-        return string.Join('\n', new[]
-        {
-            $"--- a/{path}", $"+++ b/{path}", $"@@ -{left + common},{old.Length - common - suffix} +{right + common},{next.Length - common - suffix} @@"
-        }.Concat(old.Skip(common).Take(old.Length - common - suffix).Select(line => "-" + line))
-         .Concat(next.Skip(common).Take(next.Length - common - suffix).Select(line => "+" + line)));
+        var (hunks, _, _) = TextHunks.Build(before, after, left, right, false, false);
+        if (hunks.Length == 0) return null;
+        string from = before.Length == 0 ? "/dev/null" : "a/" + path;
+        string to = after.Length == 0 ? "/dev/null" : "b/" + path;
+        return $"--- {from}\n+++ {to}\n{hunks}";
     }
 
     protected virtual void MapTool(string id, JsonObject tool, string? parent)

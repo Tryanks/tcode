@@ -126,4 +126,16 @@ public sealed class AcpTests
         await client.HandleAsync("terminal/release", ticket, cancel);
         Assert.IsNull(client.Output(ticket.Text("terminalId")!));
     }
+
+    [TestMethod]
+    public void DiffsIncludeHunkOffsetsAndTheRealCreateOrDeleteHeader()
+    {
+        var edits = AcpSession.FileChanges(JsonNode.Parse("""
+            {"kind":"edit","content":[
+              {"type":"diff","path":"in.txt","oldText":"hello","newText":"bye","_meta":{"details":[{"old_line":10,"new_line":12}]}},
+              {"type":"diff","path":"new.txt","newText":"hello"}]}
+            """)!.AsObject());
+        Assert.AreEqual("--- a/in.txt\n+++ b/in.txt\n@@ -10,1 +12,1 @@\n-hello\n+bye\n", edits[0].Text("diff"));
+        Assert.StartsWith("--- /dev/null\n+++ b/new.txt\n", edits[1].Text("diff")!);
+    }
 }
