@@ -115,19 +115,25 @@ public sealed class ToolDockTests
             workspace.RequestThread("lead", null);
             using var app = UITest.Mount(() => workspace, new Size(1360, 800));
             bool Visible(string id) => app.TryFind(n => n.TestIdentifier == id) is { IsMounted: true, IsVisible: true } n && n.Bounds.Width > 0;
+            void Click(string id)
+            {
+                var bounds = app.FindByTestId(id).BoundsInWindow;
+                Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0, id);
+                app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+            }
             try
             {
                 app.RunUntil(() => workspace.Page == "chat" && Visible("thread-lead") && Visible("open-tools-dock"), TimeSpan.FromSeconds(30));
                 Assert.IsFalse(Visible("tool-activity-shortcuts"));
-                app.Click("open-tools-dock");
+                Click("open-tools-dock");
                 app.RunUntil(() => Visible("activity-agents") && Visible("activity-pull-requests"));
-                app.Click("activity-agents");
+                Click("activity-agents");
                 app.RunUntil(() => workspace.IsToolOpen("agents") && Visible("activity-pull-requests"));
                 Assert.IsFalse(Visible("activity-agents"));
-                app.Click("activity-pull-requests");
+                Click("activity-pull-requests");
                 app.RunUntil(() => workspace.IsToolOpen("pull_requests") && Visible("activity-agents"));
                 Assert.IsFalse(Visible("activity-pull-requests"));
-                app.Click("close-side-tool");
+                Click("close-side-tool");
                 app.RunUntil(() => !Visible("tool-activity-shortcuts"));
                 app.Window.Resize(new Size(390, 844), 1);
                 if (DesignWindow.MobileLayout)
@@ -137,7 +143,7 @@ public sealed class ToolDockTests
                     foreach (var shortcut in new[] { "activity-agents", "activity-pull-requests" })
                     {
                         app.RunUntil(() => Visible(shortcut));
-                        app.Click(shortcut);
+                        Click(shortcut);
                         app.RunUntil(() => Visible(shortcut + "-sheet"));
                         Assert.AreEqual("chat", workspace.Page);
                         if (shortcut == "activity-pull-requests")
