@@ -130,6 +130,39 @@ public sealed class AgentLifecycleTests
     }
 
     [TestMethod]
+    public async Task ChildApprovalForwardsTheNativeChoiceAndSettlesOnce()
+    {
+        await using var f = new SessionFixture();
+        var parent = f.Add("parent");
+        parent.Extras["queue_held"] = true;
+        var child = f.Add("child");
+        child.Meta["parent_session_id"] = parent.Id;
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            void Request() => f.Sessions.Receive(child, new(AgentKind.ApprovalRequested, Data("""
+                {"id":"access","kind":{"kind":"file_read","detail":"notes.txt"},
+                 "options":[{"id":"permit","label":"Allow this read","kind":"allow_once"}]}
+                """)));
+            void Resolve() => f.Sessions.Receive(child, new(AgentKind.ApprovalResolved, Data("""
+                {"request_id":"access","decision":{"option":"permit"}}
+                """)));
+            Request();
+            Request();
+            Resolve();
+            Resolve();
+        });
+        var question = Queue(parent).Single()!.AsObject().Required("text");
+        StringAssert.Contains(question, "approval_id: access");
+        StringAssert.Contains(question, "notes.txt");
+        var result = parent.Records.Single()["event"]!;
+        Assert.AreEqual("child_request_settled", (string?)result["type"]);
+        Assert.AreEqual("permit", (string?)result["answer"]?["decision"]?["option"]);
+        Assert.AreEqual("Allow this read", (string?)result["answer"]?["label"]);
+        Assert.IsEmpty(f.Sessions.Timeline(child).PendingApprovals);
+    }
+
+    [TestMethod]
     public async Task AChildQuestionAndItsResolutionAreRoutedBackToTheLead()
     {
         await using var f = new SessionFixture();

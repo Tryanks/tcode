@@ -8,6 +8,33 @@ namespace Tcode.Host.Tests;
 public sealed class SessionIntegrationTests
 {
     [TestMethod]
+    public async Task FailedWorktreeDoesNotLeaveAnUnsentTurnForTheLocalCheckout()
+    {
+        await using var f = new SessionFixture();
+        f.Host.Settings["providers"] = new JsonObject
+        {
+            ["claude"] = new JsonObject { ["binary_path"] = Path.Combine(f.Project, "absent-agent") }
+        };
+        f.Host.Register(new SourceControlModule()).Register(new ProviderModule());
+        await f.Host.StartAsync();
+        var id = await f.Draft();
+        var state = f.Host.Session(id);
+        await f.Command("set_draft_text", id, """{"text":"New worktree only"}""");
+        await f.Command("set_draft_workspace", id, """{"mode":{"kind":"new_worktree","base":"main"}}""");
+        var error = await Assert.ThrowsAsync<ProtocolException>(() =>
+            f.Command("send_turn", id, """{"text":"New worktree only","attachment_paths":[]}"""));
+        Assert.AreEqual("worktree_add", error.Code);
+        Assert.AreEqual("New worktree only", (string?)state.Meta["draft_text"]);
+        Assert.AreEqual("local_checkout", (string?)state.Status["draft_workspace"]?["kind"]);
+        Assert.IsFalse((bool?)state.Status["preparing_worktree"] == true);
+        Assert.IsEmpty(state.Records);
+        await f.Command("send_turn", id, """{"text":"Only the local message","attachment_paths":[]}""");
+        await f.WaitUntil(() => state.Records.Any(row => (string?)row["event"]?["type"] == "provider_start_failed"));
+        Assert.AreEqual(f.Project, state.Cwd);
+        Assert.AreEqual("Only the local message", (string?)state.Extras["queue"]!.AsArray().Single()?["text"]);
+    }
+
+    [TestMethod]
     public async Task MissingExecutableLeavesTheFirstMessageInTheNewWorktree()
     {
         await using var repo = new TemporaryCheckout();

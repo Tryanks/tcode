@@ -76,7 +76,10 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         internal HashSet<string> ListedTasks = [];
         internal Dictionary<string, long> TaskStops = [];
         internal long? StoppingSince;
-        internal bool Turn, Preparing, Pumping, ResumePump, DispatchBlocked;
+        internal CancellationTokenSource? Preparation;
+        internal Task? CreatingWorktree;
+        internal bool Preparing => Preparation != null;
+        internal bool Turn, Pumping, ResumePump, DispatchBlocked;
         internal bool HasWork => Turn || History.Running || Delivery != null || Preparing || Launch != null
             || PendingRewind != null || Applying != null || Steers.Count > 0;
         internal bool Busy => HasWork || TaskCount > 0 || History.PendingApprovals.Count != 0

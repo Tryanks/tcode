@@ -156,7 +156,7 @@ public sealed class SessionSelectionTests
     }
 
     [TestMethod]
-    public async Task AnInvalidWorktreeBaseDoesNotRunACommitOrSendThePromptToTheLocalCheckout()
+    public async Task AnInvalidWorktreeBaseHoldsScheduledMessagesUntilCheckoutIsRepaired()
     {
         await using var repo = new TemporaryCheckout();
         await repo.InitializeAsync();
@@ -175,15 +175,30 @@ public sealed class SessionSelectionTests
         {
             ["session_id"] = draft, ["mode"] = Data("""{"kind":"new_worktree","base":"does-not-exist"}""")
         });
-        await Run("send_turn", new() { ["session_id"] = draft, ["text"] = "Only on this branch", ["attachment_paths"] = new JsonArray() });
+        await Run("schedule_turn", new()
+        {
+            ["session_id"] = draft, ["text"] = "Only on this branch", ["attachment_paths"] = new JsonArray(),
+            ["due"] = new JsonObject { ["at_unix_secs"] = Wire.Now / 1000 }
+        });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (!await host.OnHostAsync(() => (bool?)state.Extras["queue_held"] == true)) await Task.Delay(20, timeout.Token);
         Assert.AreEqual(repo.Root, state.Cwd);
         Assert.IsNotNull(state.Meta["draft_text"]);
         Assert.IsNull(state.Meta["worktree"]);
         Assert.IsEmpty(state.Records);
-        Assert.AreEqual("local_checkout", (string?)state.Status["draft_workspace"]?["kind"]);
+        Assert.AreEqual("new_worktree", (string?)state.Status["draft_workspace"]?["kind"]);
+        Assert.AreEqual("does-not-exist", (string?)state.Status["draft_workspace"]?["base"]);
         Assert.AreEqual("Only on this branch", (string?)state.Extras["queue"]?[0]?["text"]);
         Assert.AreEqual("", await repo.Git("status", "--porcelain"));
+        await Run("set_draft_workspace", new()
+        {
+            ["session_id"] = draft, ["mode"] = Data("""{"kind":"new_worktree","base":"main"}""")
+        });
+        await Run("steer_queued", new() { ["session_id"] = draft, ["id"] = state.Extras["queue"]?[0]?["id"]?.DeepClone() });
+        while (!await host.OnHostAsync(() => state.Records.Any(row => (string?)row["event"]?["type"] == "provider_start_failed")))
+            await Task.Delay(20, timeout.Token);
+        Assert.AreNotEqual(repo.Root, state.Cwd);
+        Assert.AreEqual("Only on this branch", (string?)state.Extras["queue"]!.AsArray().Single()?["text"]);
+        await Run("delete_session", new() { ["session_id"] = draft, ["remove_worktree"] = true });
     }
 }

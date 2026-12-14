@@ -174,11 +174,20 @@ public sealed partial class SessionModule
             var comments = Rows(r.Extras["review_comments"]).ToArray();
             string text = Compose((string?)call.Args["text"] ?? "", terminal, comments);
             var attachments = await ReadAttachments(call.Peer, call.Args["attachment_paths"], call.Cancel);
-            if (Writable(call) != r) throw new ProtocolException("unknown_session", "This thread was replaced.");
-            ValidateTarget(r, confirm && pending == r.Meta["pending_relay"]);
-            ValidateSelection(r);
-            if (!Allowed(r, call.Peer.SpaceId))
-                throw new ProtocolException("out_of_scope", "This provider is not allowed in the shared space.");
+            void ValidateAdmission()
+            {
+                if (Writable(call) != r) throw new ProtocolException("unknown_session", "This thread was replaced.");
+                ValidateTarget(r, confirm && pending == r.Meta["pending_relay"]);
+                ValidateSelection(r);
+                if (!Allowed(r, call.Peer.SpaceId))
+                    throw new ProtocolException("out_of_scope", "This provider is not allowed in the shared space.");
+            }
+            ValidateAdmission();
+            if (due == null && WorktreeDraft(r))
+            {
+                await PrepareWorkspace(r, (string?)r.Extras["workspace"]?["base"], call.Cancel);
+                ValidateAdmission();
+            }
             var q = NewMessage(r, text, "human", attachments, call.Peer.SpaceId, due, call.Key, Author(call.Peer));
             if (confirm && pending != null) await ConfirmRelay(r, q);
             await Submit(r, q, call.Type == "steer");

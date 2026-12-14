@@ -188,6 +188,7 @@ public sealed partial class SessionModule
         if (!Alive(r)) throw new OperationCanceledException();
         if (InTransit(r)) throw Moving();
         if (r.Process != null) return;
+        if (r.Preparing && r.Launch == null) throw Busy();
         if (r.Launch != null)
         {
             await r.Launch;
@@ -220,24 +221,7 @@ public sealed partial class SessionModule
         await Task.Yield();
         cancel.ThrowIfCancellationRequested();
         var providers = host.Providers ?? throw Unavailable("No provider runtime is registered.");
-        if (WorktreeDraft(r))
-        {
-            r.Preparing = true;
-            Signal(r);
-            try
-            {
-                var git = host.Git ?? throw Unavailable("Worktree support is unavailable.");
-                await git.CreateWorktreeAsync(r.State, (string?)r.Extras["workspace"]?["base"], cancel);
-            }
-            catch (Exception error) when (!cancel.IsCancellationRequested &&
-                error is ProtocolException or IOException or UnauthorizedAccessException)
-            {
-                r.Extras.Remove("workspace");
-                r.Status["draft_workspace"] = new JsonObject { ["kind"] = "local_checkout" };
-                throw new ProtocolException("worktree_add", error.Message);
-            }
-            finally { r.Preparing = false; }
-        }
+        if (WorktreeDraft(r)) await PrepareWorkspace(r, (string?)r.Extras["workspace"]?["base"], cancel);
         cancel.ThrowIfCancellationRequested();
         CommitDraft(r);
         ValidateSelection(r);
@@ -349,12 +333,16 @@ public sealed partial class SessionModule
         var process = r.Process;
         var lifetime = r.Lifetime;
         var launching = r.Launch;
+        var provisioning = r.CreatingWorktree;
+        r.Preparation?.Cancel();
         r.Lifetime = null;
         r.Process = null;
         lifetime?.Cancel();
         await Task.Yield();
         try
         {
+            if (provisioning != null && launching == null)
+                await provisioning.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
             if (launching != null)
                 await launching.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
             if (process != null) await process.DisposeAsync();

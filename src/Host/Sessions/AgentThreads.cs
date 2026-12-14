@@ -144,13 +144,7 @@ public sealed partial class SessionModule
         try
         {
             if (!Allowed(r, peer.SpaceId)) throw Refused("This provider is outside the current space.");
-            if (isolate)
-            {
-                var git = host.Git ?? throw Refused("Worktree support is unavailable.");
-                r.Preparing = true;
-                try { await git.CreateWorktreeAsync(state, null, cancel); }
-                finally { r.Preparing = false; }
-            }
+            if (isolate) await PrepareWorkspace(r, null, cancel);
             if (!remote && (host.Sessions.GetValueOrDefault(caller.Id) != caller || caller.Meta["archived_at"] != null))
                 throw Refused("This thread was closed before its subagent could start.");
             StartAgent(r, first, peer.SpaceId, attachments);

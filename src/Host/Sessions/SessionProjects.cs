@@ -136,6 +136,37 @@ public sealed partial class SessionModule
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     }
 
+    private async Task PrepareWorkspace(Resident r, string? branch, CancellationToken cancel)
+    {
+        if (r.Preparing || r.Retiring != null) throw Busy();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel, host.Stopping);
+        r.Preparation = lifetime;
+        try
+        {
+            Signal(r);
+            var git = host.Git ?? throw Unavailable("Worktree support is unavailable.");
+            r.CreatingWorktree = git.CreateWorktreeAsync(r.State, branch, lifetime.Token);
+            await r.CreatingWorktree;
+            lifetime.Token.ThrowIfCancellationRequested();
+        }
+        catch (Exception error) when (!lifetime.IsCancellationRequested &&
+            error is ProtocolException or IOException or UnauthorizedAccessException)
+        {
+            if (r.Draft && r.Queue.Count == 0)
+            {
+                r.Extras.Remove("workspace");
+                r.Status["draft_workspace"] = new JsonObject { ["kind"] = "local_checkout" };
+            }
+            throw new ProtocolException("worktree_add", error.Message);
+        }
+        finally
+        {
+            r.CreatingWorktree = null;
+            r.Preparation = null;
+            if (Alive(r)) Signal(r);
+        }
+    }
+
     private async Task<string> ProjectDirectory(string id, string? requested, CancellationToken cancel)
     {
         if (MovingProject(id)) throw Moving();
