@@ -334,9 +334,6 @@ impl AppState {
     pub(super) fn relay_confirmation(&self, target_id: &str) -> Option<(String, String)> {
         let active = self.resident(target_id)?;
         let pending = active.meta.pending_relay.as_ref()?;
-        if !has_meaningful_history(&active.timeline) {
-            return None;
-        }
         Some((
             self.provider_label(pending.from_provider, pending.from_profile.as_deref()),
             self.provider_label(active.meta.provider, active.meta.profile_id.as_deref()),
