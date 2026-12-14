@@ -196,7 +196,8 @@ internal sealed unsafe partial class WindowsAutomation : IDisposable
                 }
                 else if (pattern == Pattern.Selection)
                 {
-                    if (value.Length == 0) value = Read<int>(current, 7) != 0 ? "true" : "false";
+                    const int currentIsSelected = 6;
+                    if (value.Length == 0) value = Read<int>(current, currentIsSelected) != 0 ? "true" : "false";
                     actions.Add("select");
                     press = true;
                 }
