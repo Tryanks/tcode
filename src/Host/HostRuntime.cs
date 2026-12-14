@@ -31,6 +31,8 @@ public sealed partial class HostRuntime : IAsyncDisposable
     public event Action? StateChanged;
     public event Action<HostCall, string>? Authorizing;
     public event Action? Started;
+    internal event Action? VersionCheckRequested;
+    internal void CheckApplicationVersion() => VersionCheckRequested?.Invoke();
 
     public HostRuntime(string dataDirectory)
     {
