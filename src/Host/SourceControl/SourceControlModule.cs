@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Tcode.Host.Forges;
 
 namespace Tcode.Host;
 
@@ -6,6 +7,8 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
 {
     private HostRuntime host = null!;
     private HostFiles files = null!;
+    private readonly ForgeHttp forgeHttp = new();
+    private ForgeAccounts accounts = null!;
     private readonly HashSet<Task> pending = [];
     private readonly Dictionary<string, long> statusRequests = [];
     private readonly Dictionary<string, JsonObject> observed = [];
@@ -14,6 +17,11 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
     {
         host = runtime;
         host.Git = this;
+        accounts = new(host, forgeHttp);
+        host.SettingsChanged += accounts.Forget;
+        host.Command("set_host_token", accounts.SaveAsync);
+        host.Command("verify_host_token", accounts.SaveAsync);
+        host.Command("refresh_host_credentials", call => accounts.RefreshAsync(true, call.Cancel));
         files = new HostFiles(HostFiles.ScratchRoot);
         files.Register(host);
         host.Query("list_active_workspace", call =>
@@ -149,9 +157,11 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
     public async ValueTask DisposeAsync()
     {
         host.Authorizing -= CheckGitPolicy;
+        host.SettingsChanged -= accounts.Forget;
         host.Appended -= OnAgentEvent;
         try { await Task.WhenAll(pending); }
         catch (OperationCanceledException) when (host.Stopping.IsCancellationRequested) { }
         pullWake.Dispose();
+        forgeHttp.Dispose();
     }
 }

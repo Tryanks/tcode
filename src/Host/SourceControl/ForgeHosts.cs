@@ -140,6 +140,7 @@ internal sealed class ForgeHosts
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
             || uri.UserInfo.Length != 0 || value.Contains('\\')) throw PullKey.Invalid();
         var (host, path) = Route(uri, ssh: false);
+        if (path.Length < 3) throw PullKey.Invalid();
         var marker = RequireKind(host) switch
         {
             "github" => "pull", "gitlab" => "merge_requests", "gitea" or "forgejo" => "pulls",
