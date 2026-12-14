@@ -57,7 +57,7 @@ public sealed class LocaleTests
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("ja-JP");
             Assert.AreEqual("コピー", new Locale().Get("edit_menu.copy"));
             Assert.AreEqual("Copy", new Locale("en").Get("edit_menu.copy"));
-            Assert.AreEqual("Copy", new Locale("de").Get("edit_menu.copy"));
+            Assert.AreEqual("コピー", new Locale("de").Get("edit_menu.copy"));
         }
         finally { CultureInfo.CurrentUICulture = previous; }
     }

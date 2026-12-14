@@ -122,7 +122,11 @@ public sealed class DeviceSettingsTests
         foreach (var (name, code) in new[] { ("简体中文", "zh-CN"), ("日本語", "ja"), ("English", "en") })
         {
             Choose("language", name, code);
-            var title = new Locale(code).Get("settings.device_name.title");
+            var locale = new Locale(code);
+            Assert.AreSame(locale.Controls, ControlStrings.Current);
+            Assert.AreEqual(locale.Get("edit_menu.copy"), ControlStrings.Current.Copy);
+            Assert.AreEqual(locale.Get("controls.increase"), ControlStrings.Current.Increase);
+            var title = locale.Get("settings.device_name.title");
             Assert.IsNotNull(app.FindByLabel(title));
             app.Await(fixture.Shell.SendCommand("patch_settings", new()
             {

@@ -39,6 +39,7 @@ public sealed partial class Workspace
             locale = new Locale(saved);
             LanguageRevision++;
         }
+        ControlStrings.Current = locale.Controls;
         var theme = DevicePreferences.Read("appearance")?.ToString() switch
         {
             "dark" => ThemeMode.Dark, "light" => ThemeMode.Light, _ => ThemeMode.System
