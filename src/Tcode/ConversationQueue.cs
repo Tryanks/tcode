@@ -82,7 +82,7 @@ public sealed partial class Workspace
             if (Design.Compact && queue.Length > 1) line.Add(Design.Icon("grip-vertical", 14).Foreground(Design.Muted));
             line.Add(Text(text).FontSize(14).MaxLines(1).Grow().ToolTip(text));
             if (scheduled && item["fire_at_unix_secs"] is JsonValue due && due.TryGetValue<long>(out long at) && at < 253402300800L && at >= 0)
-                line.Add(new QueueCountdown(at));
+                line.Add(new QueueCountdown(HereSeconds(at)));
             if (Flag(item, "space_held")) line.Add(Text(L("space_policy.queued_held")).FontSize(12).Color(Design.Muted));
             string steer = L(scheduled ? "composer.send_now" : "composer.steer_queued");
             line.Add(Design.IconButton("arrow-up", steer, Steer, 14, 24).Enabled(() => canSteer && !draft.QueueBusy.Value));
@@ -114,7 +114,9 @@ public sealed partial class Workspace
         return lines.Padding(8, 3, 8, 3);
     }
 
-    private sealed class QueueCountdown(long due) : Component
+    private long HereSeconds(long hostSeconds) => (hostSeconds * 1_000 - Common.HostClockOffsetMs) / 1_000;
+
+    private sealed class QueueCountdown(long due, string? label = null) : Component
     {
         private readonly Signal<long> clock = new(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
@@ -132,7 +134,8 @@ public sealed partial class Workspace
             return Text(() =>
             {
                 var left = Math.Max(0, due - clock.Value);
-                return left >= 3600 ? $"{left / 3600}:{left % 3600 / 60:00}:{left % 60:00}" : $"{left / 60}:{left % 60:00}";
+                string countdown = left >= 3600 ? $"{left / 3600}:{left % 3600 / 60:00}:{left % 60:00}" : $"{left / 60}:{left % 60:00}";
+                return label?.Replace("%{seconds}", left.ToString()).Replace("%{countdown}", countdown) ?? countdown;
             }).Font(CodeFont).FontSize(12).Color(Design.Muted);
         }
     }

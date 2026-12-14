@@ -16,12 +16,38 @@ public sealed partial class Workspace
         var source = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom);
         var rows = new List<ConversationEntry>(source.Count);
         var groups = new Dictionary<string, ConversationEntry>();
+        void AddGroup(ConversationEntry first, string key, string kind, IReadOnlyList<ConversationEntry> entries)
+        {
+            if (!activityRows.TryGetValue(key, out var group) || group.Kind != kind ||
+                !group.Activities!.SequenceEqual(entries))
+                group = first with { Key = key, Kind = kind, Activities = entries };
+            rows.Add(group);
+            groups.Add(key, group);
+        }
         var existing = visibleEntryKeys;
         visibleEntryKeys = [];
+        var unreadable = source.Where(entry => entry.Kind == "unreadable_record").ToArray();
         latestUserKey = source.LastOrDefault(e => e.Kind is "user_message" or "steer_accepted" or "steer_requested")?.Key;
         for (int i = 0; i < source.Count;)
         {
             var entry = source[i++];
+            if (entry.Kind == "unreadable_record")
+            {
+                visibleEntryKeys[entry.Key] = unreadable[0].Key;
+                if (entry.Key == unreadable[0].Key) AddGroup(entry, entry.Key, entry.Kind, unreadable);
+                continue;
+            }
+            if (entry.Kind == "control_action")
+            {
+                var run = new List<ConversationEntry> { entry };
+                while (i < source.Count && SameActor(entry, source[i]))
+                {
+                    visibleEntryKeys[source[i].Key] = entry.Key;
+                    run.Add(source[i++]);
+                }
+                AddGroup(entry, entry.Key, entry.Kind, run);
+                continue;
+            }
             if (!IsActivity(entry))
             {
                 // The file summary is turn chrome. A final assistant message still puts
@@ -52,10 +78,7 @@ public sealed partial class Workspace
                 activities.Add(source[at]);
                 visibleEntryKeys[source[at].Key] = key;
             }
-            if (!activityRows.TryGetValue(key, out var group) || !group.Activities!.SequenceEqual(activities))
-                group = entry with { Key = key, Kind = "work_log", Activities = activities };
-            rows.Add(group);
-            groups.Add(key, group);
+            AddGroup(entry, key, "work_log", activities);
         }
         for (int index = 0; index + 1 < rows.Count; index++)
             if (rows[index].Kind == "turn_time")

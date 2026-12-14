@@ -111,15 +111,7 @@ public sealed partial class Workspace
             case "turn_time": item = TurnTime(entry, fork); break;
             case "work_log": item = WorkLog(entry); break;
             case "error": case "warning": case "provider_start_failed": case "session_closed":
-                var alert = entry.Kind != "warning" ? Design.Negative : Design.Warning;
-                var message = Field(value, entry.Kind switch
-                {
-                    "provider_start_failed" => "error",
-                    "session_closed" => "reason",
-                    _ => "message"
-                });
-                item = ChatPanel(Column(Row(Design.Icon("triangle-alert", 14), Text(entry.Kind == "warning" ? message : L("chat.error_label")).FontSize(12))
-                    .Foreground(alert).AlignItems(Align.Center).Gap(6), Show(() => entry.Kind != "warning", () => Text(message).Wrap().Selectable())).Gap(6));
+                item = ErrorNotice(entry);
                 break;
             case "reasoning":
                 item = ChatDisclosure(L("harness_options.reasoning"), () => LinkedMarkdown(entry.Text));
@@ -176,8 +168,7 @@ public sealed partial class Workspace
             case "web_search": item = Body(Field(value, "query")); break;
             case "other": item = Body(Field(value, "summary")); break;
             case "provider_relay":
-                item = Column(Body(L("chat.handed_over").Replace("%{to}", Field(value, "to_provider"))),
-                    Expander(L("chat.relay_content"), () => Body(Field(value, "prompt"))));
+                item = RelayNotice(value);
                 break;
             case "rewind_completed":
                 var rewind = Column(Body(L("rewind.action")));
@@ -191,7 +182,7 @@ public sealed partial class Workspace
                 break;
             case "plan_mode_entered": item = Body(L("chat.plan_mode_entered")); break;
             case "served_model":
-                item = Body(Field(value, "model")).ToolTip(L("chat.served_model_tooltip"));
+                item = ServedModelNotice(entry);
                 break;
             case "context_window_changed":
                 item = Body(L("chat.context_window_changed").Replace("%{window}", ContextTokens(ParseContextTokens(value["window"]))));
@@ -214,9 +205,9 @@ public sealed partial class Workspace
                     ? new WithheldRecord(this, id, row, (long?)value["bytes"] ?? 0)
                     : Body(L("chat.unreadable_record_one"));
                 break;
-            case "unreadable_record": item = Body(L("chat.unreadable_record_one")); break;
+            case "unreadable_record": item = UnreadableNotice(entry); break;
             case "user_input_resolved": item = Body(L("chat.callback_card.answered_plain") + " · " + Field(value, "answers")); break;
-            case "control_action": item = Body(Field(value, "action") + " " + Field(value, "detail")); break;
+            case "control_action": item = ControlNotice(entry); break;
             case "worktree_resolved": item = Code(Field(value, "answer")); break;
             case "rewind_failed": case "rewind_undo_failed": item = Body(Field(value, "failure")); break;
             case "rewind_undone": item = Body(L("rewind.undo")); break;
@@ -227,7 +218,7 @@ public sealed partial class Workspace
 
     private Node CopyMessage(string text, string? key = null, bool code = false) => CopyMessage(() => text, key, code);
 
-    private Node CopyMessage(Func<string> text, string? key = null, bool code = false)
+    private Node CopyMessage(Func<string> text, string? key = null, bool code = false, string label = "chat.copy_message")
     {
         var copied = new Signal<bool>(false);
         async void Copy()
@@ -239,7 +230,7 @@ public sealed partial class Workspace
             try { await Task.Delay(2000, Unmounted); window.Post(() => copied.Value = false); }
             catch (OperationCanceledException) { }
         }
-        return Dynamic(() => Design.IconButton(copied.Value ? "check" : "copy", L(code ? (copied.Value ? "chat.copied" : "chat.copy") : "chat.copy_message"), Copy, 14, Design.Compact ? 30 : 24)
+        return Dynamic(() => Design.IconButton(copied.Value ? "check" : "copy", L(code ? (copied.Value ? "chat.copied" : "chat.copy") : label), Copy, 14, Design.Compact ? 30 : 24)
             .Foreground(copied.Value ? Design.Positive : Design.Muted).OnFocusChanged(focused => { if (key != null) TrackMessageFocus(key, focused); }));
     }
 

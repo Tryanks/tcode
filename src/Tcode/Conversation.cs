@@ -133,6 +133,7 @@ public sealed partial class Workspace
             case "session_snapshot": case "session_event":
                 if (Field(message, "type") == "session_snapshot" || Field(content?["event"], "type") is
                     "turn_checkpoint" or "steer_checkpoint" or "turn_started" or "turn_completed" or "provider_relay" or "checkpoints_cleared" or
+                    "served_model" or "error" or "provider_start_failed" or "turn_retry" or "usage_limit_reached" or
                     "relay_undone" or "rewind_completed" or "rewind_undone" or "steer_accepted" or "steer_requested")
                     ConversationControlsRevision++;
                 if (messageHit is { } hit && hit.Session == SessionId) { window.Post(RevealMessageHit); break; }
@@ -211,7 +212,7 @@ public sealed partial class Workspace
             Show(() =>
             {
                 _ = ConversationControlsRevision; _ = SessionId;
-                return Flag(SessionStatus, "stopping") || SessionStatus?["goal"] != null || SessionStatus?["turn_retry"] != null ||
+                return Flag(SessionStatus, "stopping") || SessionStatus?["goal"] != null ||
                     Elements(SessionStatus?["queued_messages"]).Any() || Elements(SessionStatus?["terminal_contexts"]).Any() ||
                     Elements(SessionStatus?["review_comment_drafts"]).Any();
             }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
@@ -705,9 +706,6 @@ public sealed partial class Workspace
             rows.Add(Show(() => stop.Due.Value, () => ForceTermination(stop)));
         if (SessionStatus?["goal"] is { } goal) rows.Add(ComposerGoal(goal));
         string id = SessionId;
-        if (SessionStatus?["turn_retry"] is { } retry)
-            rows.Add(Button(L("chat.capacity_retry.retry"), () => Command("retry_turn",
-                new() { ["session_id"] = id, ["turn_id"] = Field(retry, "turn_id") })).Enabled(!ViewOnly));
         var queue = Elements(SessionStatus?["queued_messages"]).ToArray();
         if (queue.Length > 0) rows.Add(QueueStrip(queue));
         foreach (var context in Elements(SessionStatus?["terminal_contexts"]))
