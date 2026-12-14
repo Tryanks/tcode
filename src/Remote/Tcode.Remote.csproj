@@ -6,6 +6,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Systola.Makaretu.Dns.Multicast" Version="2026.3.12" />
+    <EmbeddedResource Include="traverse_manifest.json" LogicalName="traverse_manifest.json" />
     <InternalsVisibleTo Include="Tcode.Host" />
     <InternalsVisibleTo Include="Tcode.Host.Tests" />
     <None Update="LICENSE.iroh.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
