@@ -68,8 +68,8 @@ public sealed class PreferencesModule : IHostModule, IAsyncDisposable
             var grant = (access?["content"] as JsonArray)?.OfType<JsonObject>()
                 .FirstOrDefault(g => (string?)g["profile_id"] == id);
             if (grant == null && (string?)access?["type"] == "only") continue;
-            if (profile.Kind == "acp" && grant?["acp_agents"] is JsonArray agents &&
-                !agents.Any(a => (string?)a == profile.Id)) continue;
+            if (profile.Kind == "acp" && grant != null &&
+                (grant["acp_agents"] is not JsonArray agents || !agents.Any(a => (string?)a == profile.Id))) continue;
             var models = ProviderCatalog.Models(host.Providers, profile.Kind, id, profile.Kind == "acp" ? profile.Id : null);
             bool limited = (string?)grant?["models"]?["type"] == "only";
             var allowed = grant?["models"]?["content"] as JsonArray;
@@ -81,11 +81,13 @@ public sealed class PreferencesModule : IHostModule, IAsyncDisposable
                     models.RemoveAt(i);
             }
             if (limited && models.Count == 0) continue;
-            options.Add(new JsonObject
+            var option = new JsonObject
             {
                 ["provider"] = profile.Kind, ["profile_id"] = id, ["models"] = models,
-                ["name"] = (string?)row["name"] ?? profile.Harness.Name
-            });
+                ["name"] = row.Trimmed("display_name") ?? row.Trimmed("name") ?? profile.Harness.Name
+            };
+            if (profile.Kind == "acp") option["acp_agent_id"] = profile.Id;
+            options.Add(option);
         }
         return options;
     }
