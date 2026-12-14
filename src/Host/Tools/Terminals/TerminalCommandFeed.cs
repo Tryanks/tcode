@@ -3,7 +3,7 @@ using static Tcode.Host.ToolValues;
 
 namespace Tcode.Host;
 
-internal sealed class CommandOutput : IAsyncDisposable
+internal sealed class TerminalCommandFeed : IAsyncDisposable
 {
     private readonly record struct FeedKey(string Session, string Item, int Columns)
     {
@@ -28,7 +28,7 @@ internal sealed class CommandOutput : IAsyncDisposable
     private readonly Dictionary<FeedKey, Feed> feeds = [];
     private readonly Dictionary<string, SessionTimeline> timelines = [];
 
-    public CommandOutput(HostRuntime host)
+    public TerminalCommandFeed(HostRuntime host)
     {
         this.host = host;
         host.Topic("command_output", SnapshotAsync);

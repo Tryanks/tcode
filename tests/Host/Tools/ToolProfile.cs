@@ -13,14 +13,14 @@ internal sealed class ToolProfile : IAsyncDisposable
     public PreviewBroker Browser { get; }
     private readonly DevelopmentServers developmentServers;
     private readonly TerminalWorkspaces terminals;
-    private readonly CommandOutput commands;
+    private readonly TerminalCommandFeed commands;
     private readonly CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
 
     public ToolProfile()
     {
         Host = new HostRuntime(Root);
         terminals = new TerminalWorkspaces(Host);
-        commands = new CommandOutput(Host);
+        commands = new TerminalCommandFeed(Host);
         Browser = new PreviewBroker(Host);
         developmentServers = new DevelopmentServers(Host);
     }
