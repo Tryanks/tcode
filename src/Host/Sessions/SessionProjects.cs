@@ -410,7 +410,7 @@ public sealed partial class SessionModule
         string root = Resolve(call.Args.Required("root"));
         string old = project.Required("root");
         bool move = Flag(call.Args["move_files"]);
-        if (WorkspaceAccess.PathComparer.Equals(root, old)) return Wire.Unit();
+        if (!move && WorkspaceAccess.PathComparer.Equals(root, old)) return Wire.Unit();
         if (move && (WorkspaceAccess.Within(old, root) ||
             WorkspaceAccess.Within(WorkspaceAccess.RealPath(old), WorkspaceAccess.RealPath(root))))
             throw InvalidRoot("A project cannot be moved inside itself.");
@@ -418,7 +418,7 @@ public sealed partial class SessionModule
         try
         {
             var affected = All().Where(r => r.State.ProjectId == id || WorkspaceAccess.Within(old, r.State.Cwd)).ToList();
-            if (affected.Any(r => r.HasWork || r.TaskCount > 0 || r.Queue.Count > 0 && !r.StartFailed))
+            if (affected.Any(r => r.HasWork || r.TaskCount > 0 || r.Queue.Count > 0 && (r.Draft || r.Process != null)))
                 throw new ProtocolException("project_busy", "A thread of this project is still running.");
             foreach (var r in affected) await StopAsync(r.State, call.Cancel);
             var copied = await Task.Run(() =>

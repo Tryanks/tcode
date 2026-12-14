@@ -9,6 +9,67 @@ namespace Tcode.Host.Tests;
 public sealed class ProjectTests
 {
     [TestMethod]
+    public async Task RepairingAMissingRootRetriesTheStrandedPromptInTheNewDirectory()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("waiting", "claude_code");
+        Directory.Move(f.Project, f.Scratch);
+        f.Host.Settings["providers"] = new JsonObject
+        {
+            ["claude"] = new JsonObject { ["binary_path"] = Path.Combine(f.Scratch, "missing-agent") }
+        };
+        f.Host.Register(new ProviderModule());
+        await f.Host.StartAsync();
+        await f.Command("send_turn", state.Id, """{"text":"Review this","attachment_paths":[]}""");
+        int Failures() => state.Records.Count(row => (string?)row["event"]?["type"] == "provider_start_failed");
+        await f.WaitUntil(() => Failures() == 1);
+        StringAssert.Contains((string)state.Records[^1]["event"]!["error"]!, f.Project);
+        await f.Command("set_project_root", new JsonObject
+        {
+            ["project_id"] = f.ProjectId, ["root"] = f.Scratch, ["move_files"] = false
+        });
+        await f.WaitUntil(() => Failures() == 2);
+        Assert.AreEqual(f.Scratch, state.Cwd);
+        StringAssert.Contains((string)state.Records[^1]["event"]!["error"]!, "executable");
+        Assert.AreEqual("Review this", (string?)state.Extras["queue"]!.AsArray().Single()?["text"]);
+    }
+
+    [TestMethod]
+    public async Task RootMergeKeepsHeldMessagesAndDestinationPreferencesButRefusesAnActiveTurn()
+    {
+        await using var f = new SessionFixture();
+        var held = f.Add("held");
+        held.Extras = Data("""{"queue_held":true,"queue":[{"origin":"human","id":8,"text":"Check first"}]}""");
+        var active = f.Add("active");
+        f.Host.Projects[f.ProjectId]["permission_defaults"] = Data("""{"codex":"ask","claude":"auto"}""");
+        f.Host.Settings["collapsed_projects"] = new JsonArray(f.ProjectId);
+        Directory.CreateDirectory(f.Scratch);
+        f.Host.Projects["destination"] = new JsonObject
+        {
+            ["id"] = "destination", ["root"] = f.Scratch, ["name"] = "Existing",
+            ["permission_defaults"] = Data("""{"codex":"read_only"}""")
+        };
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() => f.Sessions.Receive(active, new(AgentKind.TurnStarted, Data("""{"turn_id":"live"}"""))));
+        var target = new JsonObject { ["project_id"] = f.ProjectId, ["root"] = f.Scratch, ["move_files"] = false };
+        var error = await Assert.ThrowsAsync<ProtocolException>(() => f.Command("set_project_root", target));
+        Assert.AreEqual("project_busy", error.Code);
+        Assert.AreEqual(f.Project, held.Cwd);
+        await f.Host.OnHostAsync(() => f.Sessions.Receive(active, new(AgentKind.TurnCompleted,
+            Data("""{"turn_id":"live","status":"completed","usage":null}"""))));
+        await f.Command("set_project_root", target);
+        Assert.AreEqual("destination", held.ProjectId);
+        Assert.AreEqual(f.Scratch, held.Cwd);
+        Assert.AreEqual(true, (bool?)held.Extras["queue_held"]);
+        Assert.AreEqual("Check first", (string?)held.Extras["queue"]!.AsArray().Single()?["text"]);
+        Assert.IsFalse(f.Host.Projects.ContainsKey(f.ProjectId));
+        Assert.IsEmpty(f.Host.Settings["collapsed_projects"]!.AsArray());
+        var defaults = f.Host.Projects["destination"]["permission_defaults"]!;
+        Assert.AreEqual("read_only", (string?)defaults["codex"]);
+        Assert.AreEqual("auto", (string?)defaults["claude"]);
+    }
+
+    [TestMethod]
     public async Task CrossVolumeMovePreservesRelativeLinksAndFileContents()
     {
         await using var f = new SessionFixture();
