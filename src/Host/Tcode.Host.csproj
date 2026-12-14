@@ -9,6 +9,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../Common/DeliveryPolicy.cs" Link="DeliveryPolicy.cs" />
     <Compile Include="../Common/IndexFingerprint.cs" Link="IndexFingerprint.cs" />
+    <Compile Include="../Common/ProviderNames.cs" Link="ProviderNames.cs" />
     <InternalsVisibleTo Include="Tcode.Host.Tests" />
   </ItemGroup>
   <Import Project="*/Dependencies.props" />
