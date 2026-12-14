@@ -178,9 +178,9 @@ public sealed partial class Workspace
 
         private void Shortcut(KeyEventArgs e)
         {
-            var modifier = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-            if (e.Modifiers.HasFlag(modifier) && e.Key.CodePoint is 'c' or 'C') Copy();
-            else if (e.Modifiers == modifier && e.Key.CodePoint is 'a' or 'A') SelectAll();
+            if (e.Matches(new KeyChord('c', KeyModifiers.Primary)) ||
+                e.Matches(new KeyChord('c', KeyModifiers.Primary | KeyModifiers.Shift))) Copy();
+            else if (e.Matches(new KeyChord('a', KeyModifiers.Primary))) SelectAll();
             else if (e.Key == Key.PageUp) Move(offset + Count);
             else if (e.Key == Key.PageDown) Move(offset - Count);
             else if (e.Key == Key.Home) Move(Maximum);

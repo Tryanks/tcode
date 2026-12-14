@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Input;
+using Fuju.Testing;
 
 namespace Tcode.Tests;
 
@@ -18,7 +20,7 @@ public sealed class CommandCardTests
         Assert.AreEqual("一二三…", Workspace.ShortCommand("一二三四五六", 2));
     }
 
-    private static TimelineFixture Fixture(string output)
+    private static TimelineFixture Fixture(string output, KeyModifiers primary = KeyModifiers.Control)
     {
         var command = new JsonObject
         {
@@ -26,7 +28,7 @@ public sealed class CommandCardTests
             ["status"] = "failed", ["output"] = output, ["exit_code"] = 2
         };
         var entry = new JsonObject { ["type"] = "item_completed", ["id"] = "run", ["content"] = command };
-        var fixture = new TimelineFixture(("thread",
+        var fixture = new TimelineFixture(null, new TestOptions { PrimaryModifier = primary }, ("thread",
         [
             """{"type":"turn_started","turn_id":"one"}""",
             entry.ToJsonString(),
@@ -59,10 +61,12 @@ public sealed class CommandCardTests
     }
 
     [TestMethod]
-    public void CommandFeedReflowsWithTheWindowAndCopiesVisualOrOriginalOutput()
+    [DataRow(KeyModifiers.Meta)]
+    [DataRow(KeyModifiers.Control)]
+    public void CommandFeedReflowsWithTheWindowAndCopiesVisualOrOriginalOutput(KeyModifiers primary)
     {
         var raw = string.Join("\n", Enumerable.Range(0, 230).Select(n => $"\u001b[31mLine-{n:D3}\u001b[0m — result"));
-        using var fixture = Fixture(raw);
+        using var fixture = Fixture(raw, primary);
         var app = fixture.App;
         Workspace.TerminalScreen? Grid() => app.FindAll<Workspace.CommandScreen>().SingleOrDefault()?.Grid;
         app.RunUntil(() => Grid() is { Rows: 32, Evicted: > 0 });
