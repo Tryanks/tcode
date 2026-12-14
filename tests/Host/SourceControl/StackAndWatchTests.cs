@@ -14,7 +14,7 @@ public sealed class StackAndWatchTests
         await repo.Git("init", "--bare", remote);
         await repo.Git("remote", "add", "origin", remote);
         var layers = new List<RebaseLayer>();
-        foreach (var branch in new[] { "one", "two" })
+        foreach (var branch in new[] { "one", "two", "three" })
         {
             await repo.Git("checkout", "-b", branch);
             await File.WriteAllTextAsync(repo.FilePath(branch), branch);
@@ -23,11 +23,11 @@ public sealed class StackAndWatchTests
             layers.Add(new RebaseLayer(layers.Count + 1, branch, await repo.Git("rev-parse", "HEAD")));
         }
         await repo.Git("checkout", "main");
-        var filename = conflict ? "one" : "another";
+        var filename = conflict ? "two" : "another";
         await File.WriteAllTextAsync(repo.FilePath(filename), "on main");
         await repo.Git("add", filename);
         await repo.Git("commit", "-m", "Advance main");
-        await repo.Git("push", "origin", "main", "one", "two");
+        await repo.Git("push", "origin", "main", "one", "two", "three");
         return (remote, layers.ToArray());
     }
 
@@ -40,16 +40,17 @@ public sealed class StackAndWatchTests
         var progress = new List<string>();
         var result = await plan.RunAsync((_, step) => progress.Add(step.Required("type")), CancellationToken.None);
         Assert.AreEqual("rebased", (string?)result["type"], result.ToJsonString());
-        Assert.AreEqual(2, result["content"]!["pushed"]!.AsArray().Count);
-        CollectionAssert.AreEqual(new[] { "rebasing", "pushing", "pushed", "rebasing", "pushing", "pushed" }, progress);
+        Assert.AreEqual(3, result["content"]!["pushed"]!.AsArray().Count);
+        CollectionAssert.AreEqual(Enumerable.Repeat(new[] { "rebasing", "pushing", "pushed" }, 3).SelectMany(item => item).ToList(), progress);
         Assert.AreEqual("main", await repo.Git("branch", "--show-current"));
         Assert.AreEqual("", await repo.Git("status", "--porcelain"));
         await repo.Git("fetch", "origin");
         Assert.AreEqual(await repo.Git("rev-parse", "main"), await repo.Git("rev-parse", "origin/one^"));
         Assert.AreEqual(await repo.Git("rev-parse", "origin/one"), await repo.Git("rev-parse", "origin/two^"));
+        Assert.AreEqual(await repo.Git("rev-parse", "origin/two"), await repo.Git("rev-parse", "origin/three^"));
         var stale = await plan.RunAsync((_, _) => { }, CancellationToken.None);
         Assert.AreEqual("lease_refused", (string?)stale["content"]?["reason"]?["type"]);
-        Assert.AreEqual(1, stale["content"]!["untouched"]!.AsArray().Count);
+        Assert.AreEqual(2, stale["content"]!["untouched"]!.AsArray().Count);
     }
 
     [TestMethod]
@@ -60,14 +61,41 @@ public sealed class StackAndWatchTests
         var plan = new StackRebase(remote, "main", layers, new("Tcode Tests", "tests@example.invalid"));
         var result = await plan.RunAsync((_, _) => { }, CancellationToken.None);
         Assert.AreEqual("conflict", (string?)result["content"]?["reason"]?["type"], result.ToJsonString());
+        Assert.AreEqual(2L, (long)result["content"]!["failed"]!);
+        Assert.AreEqual(1L, (long)result["content"]!["pushed"]!.AsArray().Single()!);
+        Assert.AreEqual(3L, (long)result["content"]!["untouched"]!.AsArray().Single()!);
+        await repo.Git("fetch", "origin");
+        var first = await repo.Git("rev-parse", "origin/one");
+        Assert.AreNotEqual(layers[0].Head, first);
+        layers[0] = layers[0] with { Head = first };
         using var stop = new CancellationTokenSource();
-        var interrupted = await plan.RunAsync((_, step) =>
+        var interrupted = await plan.RunAsync((index, step) =>
         {
-            if (step.Required("type") == "rebasing") stop.Cancel();
+            if (index == 1 && step.Required("type") == "rebasing") stop.Cancel();
         }, stop.Token);
         Assert.AreEqual("stopped", (string?)interrupted["content"]?["reason"]?["type"]);
         await repo.Git("fetch", "origin");
         foreach (var layer in layers) Assert.AreEqual(layer.Head, await repo.Git("rev-parse", "origin/" + layer.Branch));
+    }
+
+    [TestMethod]
+    public async Task AChangedRemoteAfterFetchIsProtectedByThePushLease()
+    {
+        await using var repo = new TemporaryCheckout();
+        var (remote, layers) = await StackAsync(repo, false);
+        var plan = new StackRebase(remote, "main", layers, new("Tcode Tests", "tests@example.invalid"));
+        var moved = await repo.Git("rev-parse", "main");
+        var result = await plan.RunAsync((index, step) =>
+        {
+            if (index != 0 || step.Required("type") != "pushing") return;
+            repo.Git("-C", remote, "update-ref", "refs/heads/one", moved, layers[0].Head).GetAwaiter().GetResult();
+        }, CancellationToken.None);
+        Assert.AreEqual("lease_refused", (string?)result["content"]?["reason"]?["type"], result.ToJsonString());
+        await repo.Git("fetch", "origin");
+        Assert.AreEqual(moved, await repo.Git("rev-parse", "origin/one"));
+        Assert.AreEqual(layers[1].Head, await repo.Git("rev-parse", "origin/two"));
+        Assert.AreEqual(layers[2].Head, await repo.Git("rev-parse", "origin/three"));
+        Assert.AreEqual("", await repo.Git("status", "--porcelain"));
     }
 
     [TestMethod]
@@ -104,6 +132,24 @@ public sealed class StackAndWatchTests
         Assert.AreEqual(original.TrimEnd(), MergeCredits.Remove(text));
         Assert.AreEqual(original, MergeCredits.Remove(original));
         Assert.AreEqual("Generated by [Codex](https://example.org)", MergeCredits.Remove("Generated by [Codex](https://example.org)"));
+    }
+
+    [TestMethod]
+    public void LongReviewThreadsKeepOnlyNewRepliesAfterTheVisiblePage()
+    {
+        var comments = new JsonArray();
+        for (int i = 0; i < 10; i++) comments.Add(new JsonObject { ["id"] = $"c{i}" });
+        var thread = ReviewWire.Discussion("id", "file.cs", comments, null, false, false, true, false,
+            total: 11, cursor: "page");
+        var page = new JsonObject
+        {
+            ["comments"] = new JsonArray(comments[9]!.DeepClone(), new JsonObject { ["id"] = "c10" }),
+            ["after"] = null
+        };
+        GitHubForge.AddReplies(thread, page);
+        Assert.AreEqual(11, comments.Count);
+        Assert.AreEqual("c10", (string?)comments[^1]?["id"]);
+        Assert.IsNull(thread["replies_after"]);
     }
 
     [TestMethod]

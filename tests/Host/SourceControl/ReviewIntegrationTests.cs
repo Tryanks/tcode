@@ -46,6 +46,57 @@ public sealed class ReviewIntegrationTests
     }
 
     [TestMethod]
+    public async Task RestartOfAnExpiredAdoptedMergeChecksTheTargetBeforeAcceptingALateResult()
+    {
+        await using var repo = new TemporaryCheckout();
+        Disable(repo);
+        PullRequestLinks.Add(repo.Session, Key, Key.Page("github"), "manual", true);
+        var stack = new JsonObject
+        {
+            ["id"] = "id", ["number"] = 5, ["base"] = "main",
+            ["layers"] = new JsonArray(new JsonObject { ["number"] = Key.Number })
+        };
+        PullRequestLinks.Find(repo.Session, Key)!["stack"] = new JsonObject { ["status"] = "native", ["stack"] = stack };
+        var persisted = new JsonObject
+        {
+            ["host"] = Key.Host, ["repository"] = Key.Repository, ["stack"] = 5, ["started_at"] = Wire.Now / 1000 - 301,
+            ["kind"] = Wire.Tag("merging", new JsonObject
+            {
+                ["id"] = "adopted", ["target"] = Key.Number, ["layers"] = new JsonArray(Key.Number), ["adopted"] = true
+            })
+        };
+        repo.Session.Meta["pull_request_operations"] = new JsonArray(persisted);
+        repo.Session.Meta = JsonNode.Parse(repo.Session.Meta.ToJsonString())!.AsObject();
+        var second = new SessionState("other") { Meta = repo.Session.Meta.DeepClone().AsObject() };
+        repo.Host.Sessions[second.Id] = second;
+        var notices = new List<JsonObject>();
+        repo.Host.Topic("runtime_events", static _ => (JsonObject?)null);
+        var subscription = repo.Host.Subscribe(new(HostPeer.Local, "runtime_events", new(), CancellationToken.None), notices.Add);
+        await repo.Host.StartAsync();
+        await repo.Host.OnHostAsync(() =>
+        {
+            JsonObject? Current(SessionState session) =>
+                session.Meta["pull_request_operations"]!.AsArray().SingleOrDefault()?["kind"]?.AsObject();
+            Assert.AreEqual("merge_unconfirmed", Current(repo.Session)?.Required("type"));
+            Assert.IsFalse((bool)Current(second)!["content"]!["checked"]!);
+            repo.Module.ReconcileStacks(Key with { Number = 17 }, "merged");
+            Assert.IsNotNull(Current(repo.Session));
+            repo.Module.ReconcileStacks(Key, "open");
+            Assert.IsTrue((bool)Current(repo.Session)!["content"]!["checked"]!);
+            repo.Module.ReconcileStacks(Key, "merged");
+            repo.Module.ReconcileStacks(Key, "merged");
+            Assert.IsNull(Current(repo.Session));
+            Assert.IsNull(Current(second));
+            subscription.Dispose();
+        });
+        var events = notices.Select(item => item["content"]!["content"]!["content"]!.AsObject()).ToList();
+        Assert.AreEqual(2, events.Count);
+        Assert.AreEqual("merge_unconfirmed", (string?)events[0]["result"]?["type"]);
+        Assert.IsTrue((bool)events[1]["late"]!);
+        Assert.AreEqual("applied", (string?)events[1]["result"]?["type"]);
+    }
+
+    [TestMethod]
     public async Task RepeatedReadFailurePersistsOneFinalWakeAndPausingDefersIt()
     {
         await using var repo = new TemporaryCheckout();

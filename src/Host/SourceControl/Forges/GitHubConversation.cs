@@ -137,6 +137,32 @@ internal sealed partial class GitHubForge
         return new JsonObject { ["comments"] = Items(Nodes(collection).Select(row => ReadComment(row))), ["after"] = Cursor(collection) };
     }
 
+    internal static void AddReplies(JsonObject thread, JsonObject replies)
+    {
+        var comments = thread["comments"]!.AsArray();
+        var received = comments.Rows().Select(row => row.Required("id")).ToHashSet(StringComparer.Ordinal);
+        foreach (var reply in replies["comments"].Rows())
+            if (received.Add(reply.Required("id"))) comments.Add(reply.DeepClone());
+        thread["replies_after"] = replies.Field("after");
+    }
+
+    internal override async Task<JsonObject?> ActivityAsync()
+    {
+        var activity = await ConversationAsync();
+        if (!activity.Yes("complete")) return null;
+        foreach (var thread in activity["threads"].Rows())
+        {
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            while (thread.Field("replies_after") is { } after)
+            {
+                if (visited.Count == 10 || !visited.Add(after)) return null;
+                AddReplies(thread, await RepliesAsync(new() { ["thread_id"] = thread.Required("id"), ["after"] = after }));
+            }
+            if (thread["comments"]!.AsArray().Count < thread.CountValue("total_comments")) return null;
+        }
+        return activity;
+    }
+
     protected override async Task<JsonObject> ViewedAsync()
     {
         string? cursor = null;

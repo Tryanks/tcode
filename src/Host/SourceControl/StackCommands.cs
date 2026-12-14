@@ -82,7 +82,7 @@ public sealed partial class SourceControlModule
             "merge_unconfirmed" => !previous!["content"].Yes("checked"),
             "rebase_ended" or null => false, _ => true
         };
-        if (busy || !stackWriters.Add(stack)) return ForgeFailure.Reject("operation_running");
+        if (busy || rebasing.ContainsKey(stack) || !stackWriters.Add(stack)) return ForgeFailure.Reject("operation_running");
         try
         {
             var (outcome, plan) = await Task.Run(() => github.StartStackAsync(args, rebase), cancel);
@@ -213,7 +213,7 @@ public sealed partial class SourceControlModule
         }
     }
 
-    private void ReconcileStacks(PullKey? key = null, string? state = null)
+    internal void ReconcileStacks(PullKey? key = null, string? state = null)
     {
         foreach (var row in StackOperations())
         {
