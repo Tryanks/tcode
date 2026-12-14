@@ -5,12 +5,12 @@ namespace Tcode.Host.Providers;
 
 internal sealed partial class CodexSession(SessionBinding binding) : PipeSession(binding)
 {
-    private JsonArray models = [];
+    private CodexModels models = new([], null);
     private JsonArray permissionProfiles = [];
-    private string permission = "ask";
+    private string requestedPermission = "ask";
+    private JsonObject activeSettings = new();
     private string? nativeDefault;
     private string? configuredEffort;
-    private string? tier;
     private string? retryId;
     private string? lastEffort;
     private bool continuing;
@@ -23,13 +23,13 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
     private string? openQuestion;
     private JsonArray openQuestions = [];
     private JsonObject Thread => new() { ["threadId"] = SessionId };
-    private string RequestedPermission => Options.Selected("permissions") ?? "ask";
 
     internal override async Task StartAsync(CancellationToken cancel)
     {
         await OpenAsync(CodexApi.Server(Command, Servers), cancel);
         await CodexApi.InitializeAsync(Pipe, cancel);
-        var args = CodexApi.Permission(RequestedPermission, false);
+        requestedPermission = Options.Selected("permissions") ?? "ask";
+        var args = CodexApi.Permission(requestedPermission, false);
         args["cwd"] = Cwd;
         var method = "thread/start";
         if (Resume("thread_id") is { } thread)
@@ -54,17 +54,18 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
         string id = opened.Required("id");
         Model = nativeDefault = result.Required("model");
         configuredEffort = result.Text("reasoningEffort");
-        tier = result.Text("serviceTier");
-        permission = CodexApi.EffectivePermission(result);
+        activeSettings = result;
+        activeSettings.Remove("thread");
         Connected(id, new JsonObject { ["thread_id"] = id });
-        if (opened.Flag("ephemeral") || opened.Text("historyMode") != "paginated")
-            Emit(AgentKind.RewindAvailability, new JsonObject { ["unavailable"] = "unsupported" });
+        bool unsupported = opened.Flag("ephemeral") || opened.Text("historyMode") != "paginated";
+        Emit(AgentKind.RewindAvailability, new JsonObject { ["unavailable"] = unsupported ? "unsupported" : null });
         ReportSettings();
-        Observe(LoadModelsAsync());
         Observe(LoadPermissionsAsync());
         Observe(LoadSkillsAsync());
         Observe(ReadGoalAsync());
         Observe(LoadBackgroundAsync());
+        try { await LoadModelsAsync(cancel); }
+        catch (Exception error) when (error is RpcFailure or TimeoutException) { Warn(error.Message); }
     }
 
     private async Task LoadPermissionsAsync()
@@ -73,11 +74,11 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
         ReportSettings();
     }
 
-    private async Task LoadModelsAsync()
+    private async Task LoadModelsAsync(CancellationToken cancel)
     {
-        models = await CodexApi.ModelsAsync(Pipe, Profile.ConfigDirectory(Command), Stopping);
-        nativeDefault = models.FirstOrDefault(row => row.Flag("is_default")).Text("id") ?? nativeDefault;
-        Emit(AgentKind.ProviderModels, new JsonObject { ["models"] = models.DeepClone() });
+        models = await CodexModels.ReadAsync(Pipe, Profile.ConfigDirectory(Command), cancel);
+        if (Launch.Model is not null) nativeDefault = models.Default ?? nativeDefault;
+        Emit(AgentKind.ProviderModels, new JsonObject { ["models"] = models.Visible.DeepClone() });
         ReportSettings();
     }
 
@@ -92,16 +93,16 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
         Emit(AgentKind.ProviderCommands, new JsonObject { ["commands"] = commands });
     }
 
-    private JsonObject? CurrentModel => models.OfType<JsonObject>().FirstOrDefault(spec => spec.Text("id") == Model);
-
     private void ReportSettings()
     {
-        var descriptors = CurrentModel.Rows("options").Copies();
-        descriptors.Add(CodexApi.Permissions(permissionProfiles, permission));
-        var selected = new JsonArray(Selection("permissions", permission));
-        if (configuredEffort is not null) selected.Add(Selection("reasoningEffort", configuredEffort));
-        if (tier is not null) selected.Add(Selection("serviceTier", tier));
-        ReportOptions(descriptors, selected);
+        var reported = activeSettings.Text("model") ?? Model;
+        var effort = models.Effort(reported, activeSettings.Text("effort") ?? activeSettings.Text("reasoningEffort"));
+        var permission = CodexApi.EffectivePermission(activeSettings);
+        var spec = models.Visible.FirstOrDefault(entry => entry.Text("id") == reported);
+        var descriptors = spec.Rows("options").Copies();
+        descriptors.Add(CodexApi.Permissions(permissionProfiles, permission, activeSettings));
+        ReportOptions(descriptors, new JsonArray(Selection("permissions", permission), Selection("reasoningEffort", effort),
+            Selection("serviceTier", activeSettings.Text("serviceTier") ?? "default")));
     }
 
     private async Task ReadGoalAsync()
@@ -110,8 +111,9 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
         if (state.ContainsKey("goal")) Goal(state.Object("goal"));
     }
 
-    private async Task LoadBackgroundAsync()
+    private async Task LoadBackgroundAsync(bool afterTurn = false)
     {
+        if (afterTurn) await Task.Delay(TimeSpan.FromSeconds(1), Stopping);
         if (checkingBackground) return;
         checkingBackground = true;
         try
@@ -125,7 +127,7 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                     if (entry.Trimmed("processId") is not { } process) continue;
                     var known = background.FirstOrDefault(row => row.Text("id") == process);
                     string? item = entry.Text("itemId");
-                    if (item is not null && known is null) Background(item);
+                    if (item is not null && !background.Any(row => row.Text("item_id") == item)) Background(item);
                     tasks.Add(new JsonObject
                     {
                         ["id"] = process, ["name"] = entry.Text("command") ?? process, ["item_id"] = item,
@@ -139,7 +141,7 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                     Emit(AgentKind.BackgroundTasksChanged, new JsonObject { ["count"] = tasks.Count });
                 }
                 if (tasks.Count == 0) break;
-                await Task.Delay(TimeSpan.FromSeconds(2), Stopping);
+                await Task.Delay(TimeSpan.FromSeconds(5), Stopping);
             }
             while (!Closed);
         }
@@ -181,7 +183,12 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                 await SteerAsync(data.Required("request_id"), Input(data), cancel);
                 return;
             case SessionVerb.SetOption:
-                if (data.Text("id") == "permissions") CodexApi.Permission(data.Text("value") ?? "ask", true);
+                if (data.Text("id") == "permissions")
+                {
+                    var permission = data.Required("value");
+                    CodexApi.Permission(permission, true);
+                    requestedPermission = permission;
+                }
                 UpdateSettings(data);
                 return;
             case SessionVerb.ApplySettings:
@@ -310,21 +317,22 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
 
     private async Task SendTurnAsync(JsonArray input, CancellationToken cancel)
     {
-        var args = CodexApi.Permission(RequestedPermission, true);
+        var args = CodexApi.Permission(requestedPermission, true);
         args["threadId"] = SessionId;
         args["input"] = input;
-        var effort = lastEffort ?? Options.Selected("reasoningEffort") ?? configuredEffort;
+        var effort = lastEffort ?? Options.Selected("reasoningEffort");
         if (effort is not null) args["effort"] = effort;
         if (Cwd != Launch.Cwd) args["cwd"] = Cwd;
         if (Options.Selected("serviceTier") is { } serviceTier) args["serviceTier"] = serviceTier;
         if (Launch.Instructions is { Length: > 0 } instructions)
             args["additionalContext"] = new JsonObject { ["tcode"] = new JsonObject { ["kind"] = "application", ["value"] = instructions } };
-        var reasoning = CurrentModel.Rows("options").FirstOrDefault(option => option.Text("id") == "reasoningEffort");
-        if (reasoning is not null && !reasoning.Rows("options").Any(o => o.Text("value") == effort)) effort = reasoning.Text("default_value");
         args["collaborationMode"] = new JsonObject
         {
             ["mode"] = "default",
-            ["settings"] = new JsonObject { ["model"] = Model, ["reasoning_effort"] = effort, ["developer_instructions"] = null }
+            ["settings"] = new JsonObject
+            {
+                ["model"] = Model, ["reasoning_effort"] = models.Effort(Model, effort ?? configuredEffort), ["developer_instructions"] = null
+            }
         };
         var response = await Pipe.RequestAsync("turn/start", args, cancel);
         Accepted();

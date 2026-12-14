@@ -106,4 +106,89 @@ public sealed class NativeContractTests
         var permissions = CodexApi.Permissions([], unknown);
         Assert.IsNotNull(permissions.Rows("options").Single(option => option.Text("value") == unknown).Text("unavailable"));
     }
+
+    [TestMethod]
+    public void ClaudeUsesTheLastExplicitPermissionModeWhenOverriddenOnTheCommandLine()
+    {
+        Assert.AreEqual("default", ClaudeSession.PermissionMode("default", []));
+        Assert.AreEqual("plan", ClaudeSession.PermissionMode("default", ["--permission-mode", "plan"]));
+        Assert.AreEqual("auto", ClaudeSession.PermissionMode("default", ["--permission-mode", "plan", "--permission-mode=auto"]));
+    }
+
+    [TestMethod]
+    public void CodexPreservesHiddenModelEffortsAndExposesOnlyRealWindowPresets()
+    {
+        var entries = JsonNode.Parse("""
+            [{"model":"gpt-6.1-terra","isDefault":true,"defaultReasoningEffort":"high",
+              "supportedReasoningEfforts":[{"reasoningEffort":"xhigh"},{"reasoningEffort":"high"}],
+              "serviceTiers":[{"id":"special","name":" Fast "}],"defaultServiceTier":"retired"},
+             {"model":"hidden","hidden":true,"defaultReasoningEffort":"low"},
+             {"model":"local"}]
+            """)!.AsArray();
+        var cache = JsonNode.Parse("""
+            {"models":[{"slug":"gpt-6.1-terra","context_window":400000,"max_context_window":100000},
+                       {"slug":"local","max_context_window":1000000}]}
+            """)!.AsObject();
+        var catalog = new CodexModels(entries, cache);
+        Assert.HasCount(2, catalog.Visible);
+        Assert.AreEqual("GPT-6.1-Terra", catalog.Visible[0].Text("display_name"));
+        var options = catalog.Visible[0].Rows("options").ToDictionary(o => o.Required("id"));
+        Assert.AreEqual("Extra High", options["reasoningEffort"].Rows("options").First().Text("label"));
+        Assert.AreEqual("fast", options["serviceTier"].Rows("options").Last().Text("speed"));
+        Assert.AreEqual("default", options["serviceTier"].Text("default_value"));
+        Assert.AreEqual("400k", options["contextWindow"].Rows("options").Single().Text("value"));
+        Assert.IsEmpty(catalog.Visible[1].Rows("options").Single().Rows("options").ToList());
+        Assert.AreEqual("low", catalog.Effort("hidden", "medium"));
+        Assert.AreEqual("high", catalog.Effort("local", null));
+        Assert.AreEqual("max", catalog.Effort("local", "max"));
+        Assert.AreEqual("xhigh", catalog.Effort(catalog.Default, "xhigh"));
+        Assert.AreEqual("high", catalog.Effort(catalog.Default, "max"));
+    }
+
+    [TestMethod]
+    public async Task CodexReportsInheritedSettingsAndRejectsThemAsNewPermissionRequests()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new CodexSession(ProviderRecording.Bind("codex", events));
+        await session.ReceiveAsync(JsonNode.Parse("""
+            {"method":"thread/settings/updated","params":{"threadSettings":{
+               "model":"hidden","effort":"high","approvalPolicy":{"granular":{}},"approvalsReviewer":"guardian_subagent",
+               "sandboxPolicy":{"type":"externalSandbox"}}}}
+            """)!.AsObject());
+        var message = events.Single(e => e.Kind == AgentKind.ProviderOptions).Fields;
+        var selections = message["selections"]!.AsArray();
+        Assert.AreEqual("high", selections.Selected("reasoningEffort"));
+        Assert.AreEqual("default", selections.Selected("serviceTier"));
+        var current = selections.Selected("permissions");
+        var descriptor = message.Rows("descriptors").Single().Rows("options").Single(o => o.Text("value") == current);
+        Assert.AreEqual("Inherited permission configuration", descriptor.Text("unavailable"));
+        var summary = descriptor.Object("summary");
+        Assert.AreEqual("external", summary.Text("sandbox"));
+        Assert.AreEqual("granular", summary.Text("approval"));
+        Assert.AreEqual("auto_review", summary.Text("reviewer"));
+        await Assert.ThrowsExactlyAsync<ProtocolException>(() => session.SendAsync(new(SessionVerb.SetOption,
+            new JsonObject { ["id"] = "permissions", ["value"] = current }), default));
+    }
+
+    [TestMethod]
+    public async Task CodexKeepsCumulativeUsageSeparateAndCancelsDeferredBackgroundReadsOnClose()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new CodexSession(ProviderRecording.Bind("codex", events));
+        await session.ReceiveAsync(JsonNode.Parse("""
+            {"method":"turn/started","params":{"turn":{"id":"turn-1"}}}
+            """)!.AsObject());
+        await session.ReceiveAsync(JsonNode.Parse("""
+            {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"totalTokens":123},
+             "last":{"totalTokens":12,"inputTokens":8,"cachedInputTokens":2,"outputTokens":4},"modelContextWindow":200000}}}
+            """)!.AsObject());
+        await session.ReceiveAsync(JsonNode.Parse("""
+            {"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed","durationMs":1000}}}
+            """)!.AsObject());
+        var usage = events.Single(e => e.Kind == AgentKind.TurnCompleted).Fields.Object("usage");
+        Assert.AreEqual(12L, usage.Number("used_tokens"));
+        Assert.AreEqual(123L, usage.Number("total_processed_tokens"));
+        Assert.AreEqual(1000L, usage.Number("duration_ms"));
+        Assert.IsNull(usage.Number("turn_processed_tokens"));
+    }
 }

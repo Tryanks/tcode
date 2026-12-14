@@ -128,7 +128,7 @@ internal abstract class ProviderSession : IProviderSession
     protected void Observe(Task operation, Action<Exception>? failed = null)
     {
         var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        ongoing.Add(settled.Task);
+        lock (ongoing) ongoing.Add(settled.Task);
         _ = SettleAsync();
 
         async Task SettleAsync()
@@ -141,7 +141,11 @@ internal abstract class ProviderSession : IProviderSession
                 else failed(e);
             }
             catch (Exception) when (Closed) { }
-            finally { ongoing.Remove(settled.Task); settled.SetResult(); }
+            finally
+            {
+                lock (ongoing) ongoing.Remove(settled.Task);
+                settled.SetResult();
+            }
         }
     }
 
@@ -368,7 +372,13 @@ internal abstract class ProviderSession : IProviderSession
         try { await CloseAsync(); }
         finally
         {
-            while (ongoing.Count > 0) await Task.WhenAll(ongoing.ToArray());
+            while (true)
+            {
+                Task[] pending;
+                lock (ongoing) pending = ongoing.ToArray();
+                if (pending.Length == 0) break;
+                await Task.WhenAll(pending);
+            }
             lifetime.Dispose();
         }
     }
@@ -388,7 +398,7 @@ internal abstract class PipeSession(SessionBinding binding) : ProviderSession(bi
         Pipe.StartReading();
     }
 
-    protected virtual ValueTask ReceiveAsync(JsonObject message)
+    internal virtual ValueTask ReceiveAsync(JsonObject message)
     {
         Receive(message);
         return ValueTask.CompletedTask;

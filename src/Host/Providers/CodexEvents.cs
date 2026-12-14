@@ -12,7 +12,7 @@ internal sealed partial class CodexSession
     private readonly HashSet<string> seenActivities = [];
     private readonly HashSet<string> notices = [];
 
-    protected override async ValueTask ReceiveAsync(JsonObject message)
+    internal override async ValueTask ReceiveAsync(JsonObject message)
     {
         var node = message.Object("params").Object("item");
         if (node is not null && node.Text("type") == "imageView" && node.Trimmed("path") is { } path)
@@ -90,25 +90,21 @@ internal sealed partial class CodexSession
                         if (Content(childItem).Text("status") == "in_progress") Background(childItem);
                 Finish(status, continuing ? null : previousTurn);
                 continuing = false;
-                Observe(LoadBackgroundAsync());
+                Observe(LoadBackgroundAsync(afterTurn: true));
                 break;
             case "thread/closed": Disconnected(args.Text("reason")); break;
             case "thread/goal/updated": Goal(args.Object("goal")); break;
             case "thread/goal/cleared": Goal(null); break;
             case "thread/settings/updated" when args.Object("threadSettings") is { } settings:
-                permission = CodexApi.EffectivePermission(settings);
-                tier = settings.Text("serviceTier");
-                configuredEffort = settings.Text("reasoningEffort");
-                if (settings.Text("model") is { } model)
-                {
-                    Model = model;
-                    Emit(AgentKind.SessionModel, new JsonObject { ["model"] = model });
-                }
+                activeSettings = settings.Copy();
+                Emit(AgentKind.SessionModel, new JsonObject { ["model"] = settings.Text("model") ?? Model });
                 ReportSettings();
                 break;
             case "thread/tokenUsage/updated" when args.Object("tokenUsage") is { } usage && usage.Object("last") is { } last:
                 var counts = ProviderContent.Usage(last.Number("inputTokens"), last.Number("outputTokens"),
                     last.Number("cachedInputTokens"), last.Number("totalTokens"), usage.Number("modelContextWindow"));
+                counts["turn_processed_tokens"] = null;
+                counts["used_tokens"] = last.Number("totalTokens");
                 counts["total_processed_tokens"] = usage.Object("total").Number("totalTokens");
                 Usage(counts);
                 break;

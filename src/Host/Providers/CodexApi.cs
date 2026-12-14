@@ -30,14 +30,22 @@ internal static class CodexApi
 
     internal static async Task<JsonPipe> ConnectAsync(HarnessCommand command, CancellationToken cancel)
     {
-        var pipe = await JsonPipe.OpenAsync(Server(command), false, cancel);
-        try
+        for (int attempt = 0; ; attempt++)
         {
-            pipe.StartReading();
-            await InitializeAsync(pipe, cancel);
-            return pipe;
+            var pipe = await JsonPipe.OpenAsync(Server(command), false, cancel);
+            try
+            {
+                pipe.StartReading();
+                await InitializeAsync(pipe, cancel);
+                return pipe;
+            }
+            catch (Exception error)
+            {
+                await pipe.DisposeAsync();
+                if (attempt > 0 || !error.Message.Contains("failed to initialize sqlite state runtime", StringComparison.Ordinal)) throw;
+                await Task.Delay(500, cancel);
+            }
         }
-        catch { await pipe.DisposeAsync(); throw; }
     }
 
     internal static async Task<JsonArray> PagesAsync(JsonPipe pipe, string method, JsonObject args, CancellationToken cancel)
@@ -54,52 +62,11 @@ internal static class CodexApi
         }
     }
 
-    internal static async Task<JsonArray> ModelsAsync(JsonPipe pipe, string home, CancellationToken cancel)
-    {
-        var entries = await PagesAsync(pipe, "model/list", new JsonObject(), cancel);
-        var path = Path.Combine(home, "models_cache.json");
-        JsonObject? cached = null;
-        if (File.Exists(path)) cached = ParseObject(await File.ReadAllTextAsync(path, cancel));
-        var models = new JsonArray();
-        foreach (var row in entries.OfType<JsonObject>())
-        {
-            if (row.Flag("hidden") || (row.Trimmed("model") ?? row.Trimmed("id")) is not { } id) continue;
-            var options = new JsonArray();
-            var efforts = new JsonArray();
-            foreach (var effort in row.Rows("supportedReasoningEfforts"))
-            {
-                if (effort.Trimmed("reasoningEffort") is not { } value) continue;
-                var label = value == "xhigh" ? "Extra High" : char.ToUpperInvariant(value[0]) + value[1..];
-                efforts.Add(Choice(value, label, effort.Trimmed("description")));
-            }
-            if (efforts.Count > 0) options.Add(Select("reasoningEffort", "Reasoning", efforts, row.Text("defaultReasoningEffort"), "effort"));
-            var tiers = new JsonArray(Choice("default", "Standard"));
-            foreach (var tier in row.Rows("serviceTiers"))
-            {
-                if (tier.Trimmed("id") is not { } tierId || tierId == "default") continue;
-                var choice = Choice(tierId, tier.Text("name") ?? tierId, tier.Text("description"));
-                if (tierId is "fast" or "priority") choice["speed"] = "fast";
-                if (tierId == "ultrafast") choice["speed"] = "ultrafast";
-                tiers.Add(choice);
-            }
-            if (tiers.Count > 1) options.Add(Select("serviceTier", "Service Tier", tiers, row.Text("defaultServiceTier") ?? "default", "speed"));
-            var cache = cached.Rows("models").FirstOrDefault(m => m.Text("slug") == id);
-            var windows = new JsonArray();
-            foreach (var tokens in new[] { cache.Number("context_window"), cache.Number("max_context_window") }.OfType<long>().Distinct().Order())
-            {
-                var label = tokens >= 1000000 && tokens % 1000000 == 0 ? $"{tokens / 1000000}M" : $"{tokens / 1000}k";
-                windows.Add(Choice(label.ToLowerInvariant(), label));
-            }
-            options.Add(Select("contextWindow", "Context Window", windows, windows.FirstOrDefault().Text("value"), "context_window"));
-            models.Add(ModelSpec(id, row.Trimmed("displayName"), row.Flag("isDefault"), options));
-        }
-        return models;
-    }
-
     internal static long? SelectedWindow(JsonArray? options)
     {
         var option = options?.OfType<JsonObject>().LastOrDefault(option => option.Text("id") == "contextWindow");
-        return option.Number("value") ?? Window(option.Text("value"));
+        if (option.Number("value") is { } count) return count > 0 ? count : null;
+        return Window(option.Text("value"));
     }
 
     internal static long? Window(string? selection)
@@ -153,12 +120,12 @@ internal static class CodexApi
             _ => "effective:" + new JsonObject
             {
                 ["sandbox"] = policy?.DeepClone(), ["approvalPolicy"] = response["approvalPolicy"]?.DeepClone(),
-                ["approvalsReviewer"] = response.Text("approvalsReviewer"), ["activePermissionProfile"] = response["activePermissionProfile"]?.DeepClone()
+                ["approvalsReviewer"] = response.Text("approvalsReviewer") ?? "user", ["activePermissionProfile"] = response["activePermissionProfile"]?.DeepClone()
             }.ToJsonString()
         };
     }
 
-    internal static JsonObject Permissions(JsonArray profiles, string effective)
+    internal static JsonObject Permissions(JsonArray profiles, string effective, JsonObject? settings = null)
     {
         var descriptor = ProviderCapabilities.Permission("codex")!;
         var options = descriptor["options"]!.AsArray();
@@ -182,8 +149,30 @@ internal static class CodexApi
         }
         if (!options.Any(choice => choice.Text("value") == effective))
         {
-            var current = Choice(effective, "Current configuration");
-            current["unavailable"] = "Active Codex settings";
+            if (effective.StartsWith("effective:", StringComparison.Ordinal)) settings ??= ParseObject(effective["effective:".Length..]);
+            var id = settings.Object("activePermissionProfile").Text("id") ??
+                (effective.StartsWith("profile:", StringComparison.Ordinal) ? effective["profile:".Length..] : null);
+            var current = Choice(effective, id ?? "Current permissions");
+            current["unavailable"] = "Inherited permission configuration";
+            current["approval"] = "unrestricted";
+            current["summary"] = new JsonObject
+            {
+                ["profile"] = id,
+                ["sandbox"] = (settings.Object("sandboxPolicy") ?? settings.Object("sandbox")).Text("type") switch
+                {
+                    "readOnly" => "read_only", "workspaceWrite" => "workspace_write",
+                    "dangerFullAccess" => "full_access", "externalSandbox" => "external", _ => null
+                },
+                ["approval"] = settings.Text("approvalPolicy") switch
+                {
+                    "on-request" => "on_request", "never" => "never", "untrusted" => "untrusted",
+                    _ when settings.Object("approvalPolicy")?.ContainsKey("granular") == true => "granular", _ => null
+                },
+                ["reviewer"] = settings.Text("approvalsReviewer") switch
+                {
+                    "auto_review" or "guardian_subagent" => "auto_review", "user" or null => "user", _ => null
+                }
+            };
             options.Add(current);
         }
         return descriptor;

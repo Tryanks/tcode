@@ -178,7 +178,7 @@ public sealed partial class ProviderModule
             case "codex":
             {
                 await using var pipe = await CodexApi.ConnectAsync(command, cancel);
-                var models = await CodexApi.ModelsAsync(pipe, profile.ConfigDirectory(command), cancel);
+                var models = (await CodexModels.ReadAsync(pipe, profile.ConfigDirectory(command), cancel)).Visible;
                 if (profile.AccountAvailable && !readingUsage.ContainsKey(profile.Id))
                     await ListingUsageAsync(pipe, profile, command, cancel);
                 return (models, null);

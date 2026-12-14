@@ -28,11 +28,22 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
         Arguments = ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
     };
 
+    internal static string PermissionMode(string requested, IReadOnlyList<string> extra)
+    {
+        for (int i = 0; i < extra.Count; i++)
+        {
+            if (extra[i] == "--permission-mode" && i + 1 < extra.Count) requested = extra[++i];
+            else if (extra[i].StartsWith("--permission-mode=", StringComparison.Ordinal)) requested = extra[i]["--permission-mode=".Length..];
+        }
+        return requested;
+    }
+
     internal override async Task StartAsync(CancellationToken cancel)
     {
-        mode = Options.Selected("permissionMode") ?? "default";
+        var requested = Options.Selected("permissionMode") ?? "default";
+        mode = PermissionMode(requested, Command.Arguments);
         var args = new List<string> { "--include-partial-messages", "--permission-prompt-tool", "stdio",
-            "--permission-mode", mode, "--allow-dangerously-skip-permissions", "--replay-user-messages" };
+            "--permission-mode", requested, "--allow-dangerously-skip-permissions", "--replay-user-messages" };
         var launch = models.Resolve(Model, Options);
         if (launch.Id is { } id) args.AddRange(["--model", id]);
         if (launch.Effort is { } effort) args.AddRange(["--effort", effort]);
