@@ -154,6 +154,7 @@ public sealed partial class Workspace
         if (Field(Settings?["acp_agents"]?[agent], "name") is { Length: > 0 } acp) return acp;
         var provider = Field(status, "provider");
         var profile = Field(status, "requested_profile_id");
+        if (profile.Length == 0) profile = Field(status, "profile_id");
         if (profile.Length == 0) profile = BuiltinProfile(provider);
         if (Field(Settings?["profiles"]?[profile], "display_name") is { Length: > 0 } display) return display;
         return provider.Length == 0 ? L("providers.harness.unnamed") : ProviderTitle(provider);

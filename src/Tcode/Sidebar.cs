@@ -321,12 +321,6 @@ public sealed partial class Workspace
     private readonly Dictionary<string, long> readThrough = [];
     private static readonly WindowExtensionSlot<WindowFocus> FocusSlot = new();
     private WindowFocus? focus;
-    private sealed class WindowFocus(bool initiallyFocused) : WindowExtension
-    {
-        internal Signal<bool> Focused { get; } = new(initiallyFocused);
-        public override void OnFocusChanged(bool focused) => Focused.Value = focused;
-    }
-
     private long LastRead(string id)
     {
         if (readThrough.TryGetValue(id, out long last)) return last;

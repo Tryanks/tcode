@@ -8,7 +8,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private readonly HashSet<string> waitingThreads = new();
+    private readonly ApprovalAttention attention = new();
     private readonly Dictionary<string, SystemNotification> approvalNotices = new();
     internal Action? ActivateForNotification { get; set; }
 
@@ -44,6 +44,7 @@ public sealed partial class Workspace
             "dark" => ThemeMode.Dark, "light" => ThemeMode.Light, _ => ThemeMode.System
         };
         if (AppTheme.Mode != theme) AppTheme.Mode = theme;
+        if (!NotificationsEnabled) WithdrawResolvedNotices(false);
         if (DevicePreferences.Error is { } issue) Error = issue;
     }
 
@@ -60,38 +61,42 @@ public sealed partial class Workspace
         ApplyDevicePreferences();
     }
 
+    private static bool NotificationsEnabled => DevicePreferences.Read("system_notifications") is JsonValue setting &&
+        setting.TryGetValue<bool>(out var enabled) && enabled;
+
+    private void WithdrawResolvedNotices(bool enabled)
+    {
+        foreach (var id in approvalNotices.Keys.Where(id => !enabled || !attention.Pending(id)).ToArray())
+        {
+            approvalNotices[id].Withdraw();
+            approvalNotices.Remove(id);
+        }
+    }
+
     private void ObserveApprovalNotifications(string? kind)
     {
-        if (kind is not ("index_snapshot" or "index_activities_changed" or "index_summary_replaced" or "index_remove_session" or "scope_snapshot")) return;
-        var next = Common.Activity is JsonObject activities
-            ? activities.Where(kv => (bool?)kv.Value?["waiting_for_approval"] == true && Common.Sessions.ContainsKey(kv.Key))
-                .Select(kv => kv.Key).ToHashSet()
-            : new HashSet<string>();
-        var enabled = DevicePreferences.Read("system_notifications") is JsonValue v && v.TryGetValue<bool>(out var on) && on;
-        foreach (var existing in approvalNotices.Keys.Where(id => !enabled || !next.Contains(id)).ToArray())
+        if (kind is not ("index_snapshot" or "index_activities_changed" or "index_summary_replaced" or
+            "index_upsert_session" or "index_remove_session" or "scope_snapshot")) return;
+        var started = attention.Update(Common, !(focus?.Focused.Peek() ?? window.IsFocused));
+        var enabled = NotificationsEnabled;
+        WithdrawResolvedNotices(enabled);
+        if (started.Length == 0) return;
+        focus?.RequestAttention(window);
+        if (!enabled || !SystemNotification.IsSupported) return;
+        foreach (var id in started)
         {
-            approvalNotices[existing].Withdraw();
-            approvalNotices.Remove(existing);
+            var meta = Common.Sessions[id];
+            approvalNotices[id] = SystemNotification.Show((string?)meta["title"] ?? id,
+                L("attention.waiting").Replace("%{harness}", HarnessName(meta)), () =>
+                {
+                    if (Unmounted.IsCancellationRequested || !attention.Pending(id) || ThreadMeta(id) == null) return;
+                    window.Show();
+                    if (window.State == WindowState.Minimized) window.Restore();
+                    window.Activate();
+                    ActivateForNotification?.Invoke();
+                    SelectSession(id);
+                });
         }
-        if (enabled && !window.IsFocused && SystemNotification.IsSupported)
-        {
-            foreach (var id in next.Except(waitingThreads))
-            {
-                var meta = ThreadMeta(id)!;
-                approvalNotices[id] = SystemNotification.Show((string?)meta["title"] ?? id,
-                    L("attention.waiting").Replace("%{harness}", ProviderTitle((string?)meta["provider"] ?? "")), () =>
-                    {
-                        if (Unmounted.IsCancellationRequested || ThreadMeta(id) == null) return;
-                        window.Show();
-                        if (window.State == WindowState.Minimized) window.Restore();
-                        window.Activate();
-                        ActivateForNotification?.Invoke();
-                        SelectSession(id);
-                    });
-            }
-        }
-        waitingThreads.Clear();
-        waitingThreads.UnionWith(next);
     }
 
     private Node DeviceChoice(string label, string path, string[] options, string[] labels)
@@ -178,8 +183,7 @@ public sealed partial class Workspace
         bool Enabled()
         {
             _ = SettingsRevision;
-            return DevicePreferences.Read("system_notifications") is JsonValue value &&
-                value.TryGetValue<bool>(out var enabled) && enabled;
+            return NotificationsEnabled;
         }
         void Save(bool enabled) => DevicePreferences.Save(enabled, "system_notifications");
         return SettingToggle("settings.system_notifications.title", Enabled, Save, includeLabel: true,
