@@ -37,7 +37,13 @@ internal sealed partial class ControlTools
         return null;
     }
 
-    private static JsonObject Row(SessionState thread, bool worktree)
+    private string? Related(Origin origin, JsonNode? node)
+    {
+        string? id = Text(node);
+        return origin.Source.Full || InScope(origin, id) ? id : null;
+    }
+
+    private JsonObject Row(Origin origin, SessionState thread, bool worktree)
     {
         var m = thread.Meta;
         var row = new JsonObject
@@ -48,8 +54,9 @@ internal sealed partial class ControlTools
             ["settled_at"] = m["settled_at"]?.DeepClone(), ["archived_at"] = m["archived_at"]?.DeepClone(),
             ["follow_up"] = m["follow_up"]?.DeepClone(), ["parked"] = m["parked_at"] is not null,
             ["last_activity_at"] = thread.Status["activity"]?["last_activity_at"]?.DeepClone(),
-            ["last_human_message_at"] = LastHuman(thread), ["parent_session_id"] = Text(m["parent_session_id"]),
-            ["started_by"] = m["started_by"]?.DeepClone(),
+            ["last_human_message_at"] = LastHuman(thread), ["parent_session_id"] = Related(origin, m["parent_session_id"]),
+            ["started_by"] = origin.Source.Full || InScope(origin, Text(m["started_by"]?["thread_id"])) ||
+                origin.Remote && Text(m["started_by"]?["machine"]) == origin.Machine ? m["started_by"]?.DeepClone() : null,
             ["pull_requests"] = List(ThreadPullRequests.Visible(thread).Select(link => new JsonObject
             {
                 ["key"] = ThreadPullRequests.Key(link["key"]), ["url"] = Text(link["url"]),
@@ -124,7 +131,7 @@ internal sealed partial class ControlTools
         int limit = (int)Math.Clamp(Number(args["limit"], 50), 1, 100);
         var shown = items.Skip(start).Take(limit).ToArray();
         string? next = start + shown.Length < items.Length ? $"{shown[^1].Time}:{shown[^1].Thread.Id}" : null;
-        var rows = shown.Select(i => Row(i.Thread, includeWorktree)).ToArray();
+        var rows = shown.Select(i => Row(origin, i.Thread, includeWorktree)).ToArray();
         var notes = new JsonArray();
         if (next is not null) notes.Add($"Pass next_cursor to see {items.Length - start - shown.Length} more threads.");
         if (includeWorktree)
@@ -155,7 +162,7 @@ internal sealed partial class ControlTools
     private JsonObject Detail(Origin origin, string id)
     {
         var session = Target(origin, id);
-        var row = Row(session, true);
+        var row = Row(origin, session, true);
         var s = session.Status;
         var m = session.Meta;
         row["activity"] = s["activity"]?.DeepClone() ?? new JsonObject();
@@ -177,17 +184,23 @@ internal sealed partial class ControlTools
             ["tools_offered"] = Flag(host.Settings["control"]?["enabled"], true) };
         var lineage = new JsonObject
         {
-            ["parent_session_id"] = Text(m["parent_session_id"]),
+            ["parent_session_id"] = Related(origin, m["parent_session_id"]),
             ["children"] = TextList(host.Sessions.Values.Where(child => Text(child.Meta["parent_session_id"]) == id &&
                 Open(origin, child)).Select(child => child.Id)),
-            ["pending_fork"] = m["pending_fork"] is not null, ["forked_from"] = Text(m["fork_origin"]?["thread_id"]),
-            ["imported_from"] = m["imported_from"]?.DeepClone(), ["native_subagent"] = m["native_subagent"] is not null
+            ["pending_fork"] = m["pending_fork"] is not null, ["forked_from"] = Related(origin, m["fork_origin"]?["thread_id"]),
+            ["imported_from"] = origin.Source.Full ? m["imported_from"]?.DeepClone() : null, ["native_subagent"] = m["native_subagent"] is not null
         };
-        Optional(lineage, "remote_parent", m["remote_parent"]);
-        Optional(lineage, "remote_children", m["remote_children"]);
+        if (origin.Source.Full || origin.Remote && Text(m["remote_parent"]?["machine"]) == origin.Machine)
+            Optional(lineage, "remote_parent", m["remote_parent"]);
+        if (origin.Source.Full) Optional(lineage, "remote_children", m["remote_children"]);
         row["lineage"] = lineage;
         if (HasLead(m)) row["report"] = Text(m["expectation"]?["state"]) ?? "none";
-        Optional(row, "watches", m["control_watches"]);
+        if (origin.Source.Full) Optional(row, "watches", m["control_watches"]);
+        else if (!origin.Remote)
+            row["watches"] = List(Objects(m["control_watches"])
+                .Where(w => Text(w["space"]) == origin.Source.SpaceId && w["machine"] == null)
+                .Select(w => Watch(w.Required("id"), Strings(w["thread_ids"]).Where(t => InScope(origin, t)), Strings(w["events"])))
+                .Where(w => Strings(w["thread_ids"]).Any()));
         row["terminals"] = List(Objects(s["terminals"]).Select(tab => new JsonObject
             { ["id"] = Number(tab["id"]), ["label"] = Text(tab["title"]) }));
         row["omitted"] = new JsonArray("Read live dirty state with get_git or list_threads include_worktree.");

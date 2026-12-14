@@ -37,6 +37,7 @@ internal sealed partial class ControlTools
             try
             {
                 var target = Target(origin, targetId);
+                RequireStationary(target);
                 ready.Add(targetId);
                 if (origin.Remote)
                 {
@@ -74,6 +75,7 @@ internal sealed partial class ControlTools
         {
             foreach (var target in host.Sessions.Values.Where(t => Open(origin, t)).ToArray())
             {
+                if (host.Remote?.MovingThread(target.Id) == true) continue;
                 if (target.Meta["remote_watches"] is not JsonArray remote) continue;
                 var gone = Objects(remote).Where(w => Text(w["machine"]) == origin.Machine &&
                     Text(w["thread_id"]) == origin.Id && ids.Contains(Text(w["id"]))).ToArray();
@@ -178,11 +180,11 @@ internal sealed partial class ControlTools
         if (subscribers.Length == 0 && pending.Length == 0) return;
         host.Post(() =>
         {
-            if (host.Sessions.GetValueOrDefault(target.Id) != target || !Flag(host.Settings["control"]?["enabled"], true) ||
+            if (host.Remote?.MovingThread(target.Id) == true || host.Sessions.GetValueOrDefault(target.Id) != target || !Flag(host.Settings["control"]?["enabled"], true) ||
                 name == "idle" && Flag(target.Status["activity"]?["turn_running"])) return;
             var text = Notice(target, name);
             bool fired = false;
-            foreach (var watch in pending.Where(w => w["fired"] is null && w.Parent == target.Meta["remote_watches"]))
+            foreach (var watch in pending.Where(w => w["fired"] is null && w.Parent is not null && w.Parent == target.Meta["remote_watches"]))
             {
                 watch["fired"] = text;
                 fired = true;
@@ -195,8 +197,8 @@ internal sealed partial class ControlTools
             foreach (var group in subscribers.GroupBy(item => item.Watcher))
             {
                 var watcher = group.Key;
-                if (host.Sessions.GetValueOrDefault(watcher.Id) != watcher || watcher.Meta["archived_at"] != null) continue;
-                var selected = group.Select(g => g.Watch).Where(w => w.Parent == watcher.Meta["control_watches"] &&
+                if (host.Remote?.MovingThread(watcher.Id) == true || host.Sessions.GetValueOrDefault(watcher.Id) != watcher || watcher.Meta["archived_at"] != null) continue;
+                var selected = group.Select(g => g.Watch).Where(w => w.Parent is not null && w.Parent == watcher.Meta["control_watches"] &&
                     Strings(w["thread_ids"]).Contains(target.Id)).ToArray();
                 if (selected.Length == 0) continue;
                 string? space = selected.Select(w => Text(w["space"])).FirstOrDefault(id => id != null);

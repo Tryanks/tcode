@@ -36,7 +36,7 @@ internal sealed partial class ControlTools
         if (specific is null && pending.Length > 1) throw Invalid("Specify one pending approval_id.");
         var request = pending.FirstOrDefault(item => specific is null || specific == Text(item["id"]))
             ?? throw Refused("The requested approval is no longer pending.");
-        if (Text(origin.Source.Policy?["approval"]) == "reviewed_only" && Text(request["kind"]?["kind"]) != "plan")
+        if (Text(origin.Source.Policy?["approval"]) == "reviewed_only" && (specific is null || Text(request["kind"]?["kind"]) != "plan"))
             throw Refused("This space does not allow answering this approval.");
         string id = request.Required("id");
         bool dismiss = Flag(args["cancel"]);

@@ -14,9 +14,9 @@ internal sealed partial class ControlTools
         long start = Number(args["range"]?["from"]), end = Number(args["range"]?["to"], long.MaxValue);
         if (end <= start) throw Invalid("The exclusive end of a range must follow its start.");
         var lineage = new JsonObject();
-        Optional(lineage, "parent", meta["parent_session_id"]);
-        Optional(lineage, "forked_from", meta["fork_origin"]?["thread_id"]);
-        Optional(lineage, "started_by", meta["started_by"]?["thread_id"]);
+        Optional(lineage, "parent", Related(origin, meta["parent_session_id"]));
+        Optional(lineage, "forked_from", Related(origin, meta["fork_origin"]?["thread_id"]));
+        Optional(lineage, "started_by", Related(origin, meta["started_by"]?["thread_id"]));
         if (meta["pending_fork"] is not null) lineage["fork_pending_start"] = true;
         var children = host.Sessions.Values.Where(s => Text(s.Meta["parent_session_id"]) == target.Id && Open(origin, s));
         PutTexts(lineage, "children", children.Select(s => s.Id));

@@ -33,14 +33,14 @@ internal sealed partial class ControlTools
                 if (collapsed.Count < 100)
                 {
                     var item = new JsonObject { ["id"] = session.Id, ["title"] = Title(session), ["reason"] = reason };
-                    Optional(item, "parent_session_id", session.Meta["parent_session_id"]);
+                    Optional(item, "parent_session_id", Related(origin, session.Meta["parent_session_id"]));
                     collapsed.Add(item);
                 }
                 else hidden++;
                 continue;
             }
             if (activity?["last_activity_at"] is null) insufficient++;
-            var row = Row(session, true);
+            var row = Row(origin, session, true);
             row["settlement"] = Settlement(session);
             row["pending_approval"] = Flag(activity?["waiting_for_approval"]);
             row["pending_input"] = Flag(activity?["waiting_for_input"]);

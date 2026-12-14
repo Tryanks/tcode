@@ -257,6 +257,49 @@ public sealed class ControlTests
     }
 
     [TestMethod]
+    public async Task ActiveSpaceFencesSiblingProjectsAndDeniesMachineAndTerminalControl()
+    {
+        await using var profile = new SessionFixture();
+        var host = profile.Host;
+        host.Settings = Data("""{"remote_hosting_enabled":true,"traverse":{"mode":"off"}}""");
+        host.Register(new HistoryModule()).Register(new RemoteModule(port: 0, advertise: false));
+        var caller = profile.Add("shared");
+        var hidden = profile.Add("hidden");
+        hidden.Meta["project_id"] = "private";
+        host.Projects.Add("private", new JsonObject { ["root"] = profile.Project, ["name"] = "Private", ["id"] = "private" });
+        caller.Meta["fork_origin"] = new JsonObject { ["thread_id"] = hidden.Id };
+        await using var connection = new Connection(host);
+        await host.StartAsync();
+        async Task<JsonObject> Space(string action, JsonObject input)
+        {
+            var reply = await host.InvokeAsync(HostPeer.Local, "query", "hosting",
+                new() { ["action"] = Wire.Tag("spaces", Wire.Tag(action, input)) });
+            return reply["content"]!.AsObject();
+        }
+        var created = await Space("create", new() { ["name"] = "Shared" });
+        string space = Objects(created["spaces"]).Single().Required("id");
+        await Space("set_projects", new() { ["id"] = space, ["project_ids"] = new JsonArray(profile.ProjectId) });
+        await host.OnHostAsync(() => caller.Extras["turn_space"] = space);
+        using var client = await connection.Open(caller);
+        var projects = await client.Data("list_projects");
+        Assert.AreEqual(profile.ProjectId, Text(Objects(projects["projects"]).Single()["id"]));
+        var threads = await client.Data("list_threads", new() { ["scope"] = "host" });
+        Assert.AreEqual(caller.Id, Text(Objects(threads["threads"]).Single()["id"]));
+        var detail = await client.Data("get_thread", new() { ["thread_id"] = "self" });
+        Assert.IsNull(detail["lineage"]?["forked_from"]);
+        Assert.IsTrue(Flag((await client.Call("get_thread", new() { ["thread_id"] = hidden.Id }))["isError"]));
+        Assert.IsTrue(Flag((await client.Call("get_settings"))["isError"]));
+        Assert.IsTrue(Flag((await client.Call("terminal", new() { ["thread_id"] = "self", ["op"] = "open" }))["isError"]));
+        var changes = Data("""{"changes":[{"thread_id":"hidden","op":{"rename":{"title":"Changed"}}}]}""");
+        var result = await client.Data("update_threads", changes);
+        Assert.AreEqual("skipped", Text(result["results"]?[0]?["outcome"]));
+        Assert.AreEqual("Review hidden", Text(hidden.Meta["title"]));
+        await Space("set_projects", new() { ["id"] = space, ["project_ids"] = new JsonArray() });
+        using var denied = await client.Post("ping");
+        Assert.AreEqual(System.Net.HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [TestMethod]
     public async Task GitReadsAndSelectedCommitUseTheThreadsCheckoutAndReturnItsTranscript()
     {
         await using var repo = new TemporaryCheckout();

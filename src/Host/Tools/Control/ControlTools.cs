@@ -68,6 +68,7 @@ internal sealed partial class ControlTools : IDisposable
         }
         if (!host.Sessions.TryGetValue(origin.Id, out var current) || current != origin.Actor)
             throw Refused("Unknown thread.");
+        RequireStationary(current);
         if (current.Meta["archived_at"] is not null) throw Refused("This thread is archived.");
         var peer = host.CallerPeer(current);
         if (peer.SpaceId != origin.Source.SpaceId) throw Refused("The thread's space changed during the operation.");
@@ -75,26 +76,37 @@ internal sealed partial class ControlTools : IDisposable
     }
 
     private static bool Open(Origin origin, SessionState target)
-        => origin.Source.AllowsProject(target.ProjectId) &&
+        => !Flag(target.Status["draft"]) && target.Meta["draft_text"] == null &&
+            origin.Source.AllowsProject(target.ProjectId) &&
             (!origin.Remote || Text(target.Meta["started_by"]?["machine"]) == origin.Machine);
 
     private SessionState Target(Origin origin, string id)
     {
         var peer = Peer(origin);
-        if (!host.Sessions.TryGetValue(id, out var target) || origin.Remote && !Open(origin, target))
+        if (!host.Sessions.TryGetValue(id, out var target) || Flag(target.Status["draft"]) ||
+            target.Meta["draft_text"] != null || origin.Remote && !Open(origin, target))
             throw new ProtocolException("unknown_thread", $"Unknown thread: {id}.");
         if (!peer.AllowsProject(target.ProjectId)) throw new ProtocolException("outside_space", "Thread outside this space.");
         return target;
     }
 
+    private void RequireStationary(SessionState target)
+    {
+        if (host.Remote?.MovingThread(target.Id) == true) throw Refused("This thread is moving to another machine.");
+    }
+
     private SessionState Writable(Origin origin, string id)
     {
         var thread = Target(origin, id);
+        RequireStationary(thread);
         if (thread.Meta["archived_at"] is not null) throw Refused("Unarchive this thread first.");
         if (thread.Meta["native_subagent"] is not null) throw Refused("A native subagent mirror is read-only.");
         if (Flag(thread.Status["draft"])) throw Refused("An unsent draft belongs to its composer.");
         return thread;
     }
+
+    private bool InScope(Origin origin, string? id) => id != null &&
+        host.Sessions.TryGetValue(id, out var target) && Open(origin, target);
 
     private static bool Covers(Origin origin, JsonNode? scope, string? project)
         => origin.Source.AllowsProject(project) && (scope is JsonObject projects

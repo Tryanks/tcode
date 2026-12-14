@@ -15,6 +15,8 @@ internal sealed partial class ControlTools
 
     private async Task<JsonObject> StartThread(Origin origin, JsonObject args, CancellationToken cancel)
     {
+        if (host.Remote?.MovingProject(Text(args["project_id"]) ?? origin.Actor.ProjectId) == true)
+            throw Refused("This project is moving to another machine.");
         var kind = args.Required("provider").Trim() switch
         {
             "claude" => "claude_code", "opencode" => "open_code", var name => name
@@ -57,6 +59,7 @@ internal sealed partial class ControlTools
     {
         var target = Writable(origin, args.Required("thread_id"));
         string id = args.Required("project_id");
+        if (host.Remote?.MovingProject(id) == true) throw Refused("This project is moving to another machine.");
         if (!host.Projects.TryGetValue(id, out var project) || !origin.Source.AllowsProject(id))
             throw Refused("Unknown project.");
         string root = project.Required("root");
@@ -86,6 +89,8 @@ internal sealed partial class ControlTools
             try
             {
                 var target = Writable(origin, id);
+                if (delivery == "steer") host.CheckAccess(new(Peer(origin), "steer", new()
+                    { ["session_id"] = target.Id }, cancel), "command");
                 var effects = new JsonArray();
                 if (IsSettled(target.Meta)) effects.Add("unsettled: a message reopens a settled thread");
                 bool running = Flag(target.Status["activity"]?["turn_running"]);
