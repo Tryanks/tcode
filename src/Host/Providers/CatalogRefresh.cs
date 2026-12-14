@@ -50,7 +50,7 @@ public sealed partial class ProviderModule
     }
 
     private bool CanList(HarnessProfile profile) => profile.Kind == "acp"
-        ? profile.Enabled && !Harness.NativeDuplicate(profile.Id)
+        ? profile.Enabled && !ProviderNames.NativeDuplicate(profile.Id)
         : profiles.All().Any(other => other.Kind == profile.Kind && other.Enabled);
 
     private void RelistEnabled()

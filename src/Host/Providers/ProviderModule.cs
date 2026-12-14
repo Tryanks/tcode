@@ -32,6 +32,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         catalog = new(host, profiles);
         profiles.Register();
         RegisterCatalogs();
+        RegisterMarketplace();
         profiles.Published += Publish;
         profiles.Changed += Changed;
         host.Started += () => Run(LoadAsync());
@@ -59,6 +60,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
     private void Changed(string slot)
     {
         CancelListing(slot);
+        if (slot.StartsWith("acp:", StringComparison.Ordinal) && !profiles.Agents.ContainsKey(slot[4..])) CancelInstall(slot[4..]);
         snapshots.Remove(slot);
         usage.Remove(slot);
         catalog.Invalidate(slot);
@@ -97,7 +99,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         var harnesses = profiles.All().Where(p => p.Builtin || p.Kind == "acp")
             .Select(profile =>
             {
-                var description = profile.Harness.Description(profile.Kind == "acp" ? profile.Settings : null);
+                var description = profile.Harness.Description(profile.Kind == "acp" ? profile.Settings : null, NewerVersion(profile));
                 if (!peer.Full) description["launch_summary"] = null;
                 return description;
             }).Copies();
@@ -115,8 +117,8 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
             ["provider_snapshots"] = peer.Full ? snapshots.Copy() : new JsonObject(),
             ["provider_usage"] = peer.Full ? usage.Copy() : new JsonObject(),
             ["usage_checking"] = peer.Full ? StringArray(readingUsage) : new JsonArray(),
-            ["acp_marketplace_items"] = new JsonArray(), ["acp_registry_error"] = null, ["acp_registry_loaded"] = false,
-            ["acp_installing"] = new JsonArray(), ["providers_checked_at"] = null, ["providers_checking"] = false,
+            ["acp_marketplace_items"] = MarketplaceItems(), ["acp_registry_error"] = peer.Full ? registryError : null, ["acp_registry_loaded"] = registry is not null,
+            ["acp_installing"] = StringArray(installs.Keys), ["providers_checked_at"] = null, ["providers_checking"] = false,
             ["secret_names"] = peer.Full ? profiles.SecretNames.Copy() : new JsonObject(),
             ["secrets_unreadable"] = peer.Full ? profiles.SecretsUnreadable : null,
             ["plugins"] = new JsonArray(), ["harnesses"] = harnesses

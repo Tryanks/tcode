@@ -91,9 +91,6 @@ internal sealed record Harness(string Kind, string Name, string? Program, string
             ["native_mcp_config"] = NativeMcp, ["permission"] = permission, ["registry_update"] = latest
         };
     }
-
-    internal static bool NativeDuplicate(string? agentId) => agentId is "claude-acp" or "codex-acp" or "pi-acp"
-        or "opencode" or "opencode-v2" or "cursor" or "grok-build" or "antigravity-acp";
 }
 
 internal sealed record HarnessProfile(Harness Harness, string Id, JsonObject Settings, JsonObject Shared, int Revision)
