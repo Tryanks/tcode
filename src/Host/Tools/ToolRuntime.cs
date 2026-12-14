@@ -1,0 +1,33 @@
+using System.Text.Json.Nodes;
+
+namespace Tcode.Host;
+
+public partial interface ISessionDriver
+{
+    Task<SessionState> StartAgentThreadAsync(SessionState caller, HostPeer peer, JsonObject options,
+        CancellationToken cancel);
+    Task SendAutomatedAsync(SessionState target, HostPeer peer, string text, string origin,
+        JsonNode mode, JsonArray attachments, CancellationToken cancel);
+}
+
+public partial interface IWorkspaceGit
+{
+    Task<JsonObject> ResolvePullRequestAsync(SessionState session, JsonObject target, CancellationToken cancel);
+    JsonArray PullRequestGroups(SessionState session);
+}
+
+public partial interface IRemoteRuntime
+{
+    Task<JsonObject> InvokeControlAsync(SessionState caller, string tool, JsonObject args, CancellationToken cancel);
+}
+
+public partial interface IToolRuntime
+{
+    void CloseSessionTerminals(SessionState session, bool deleting);
+    void CancelOperations(string sessionId);
+    string? LaunchInstructions(SessionState session, string? collaborationBrief);
+    string? TerminalOwner(long terminalId);
+    bool HasLiveTerminals(string sessionId);
+    Task<JsonObject> IncomingControlAsync(HostPeer peer, string callerId, string tool, JsonObject args,
+        CancellationToken cancel);
+}
