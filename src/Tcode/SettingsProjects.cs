@@ -103,7 +103,7 @@ public sealed partial class Workspace
     {
         int access = threadAccessRevision;
         var archive = await LoadArchive();
-        if (ViewOnly || access != threadAccessRevision || archive == null) return;
+        if (!HasHostSettings || access != threadAccessRevision || archive == null) return;
         var archived = Entries(archive["sessions"]).ToArray();
         var ids = archived.Select(m => m["id"]!.ToString()).ToHashSet();
         if (ids.Count == 0) return;
@@ -127,7 +127,7 @@ public sealed partial class Workspace
         }
         foreach (var id in ids.Except(covered))
         {
-            if (ViewOnly || access != threadAccessRevision) return;
+            if (!HasHostSettings || access != threadAccessRevision) return;
             if (await SendCommand("delete_session", new() { ["session_id"] = id, ["remove_worktree"] = false }) == null) break;
         }
         await LoadArchive();
@@ -155,15 +155,21 @@ public sealed partial class Workspace
                 .Replace("%{count}", items.Length.ToString())));
             nodes.Add(Row(Button(L("settings.archived_prev"), () => ArchiveOffset = start - ThreadsPerPage).Enabled(() => start > 0),
                 Button(L("settings.archived_next"), () => ArchiveOffset = end).Enabled(() => end < items.Length),
-                Button(L("settings.archived_delete_all"), async ct => await DeleteArchived())).Gap(6));
+                Show(() => HasHostSettings, () => Button(L("settings.archived_delete_all"),
+                    () => RunInConversation(DeleteArchived)))).Gap(6));
             foreach (var meta in items[start..end])
             {
                 string id = meta["id"]!.ToString();
-                nodes.Add(Row(Text(meta["title"]!.ToString()).Wrap().Grow(), Button(L("settings.unarchive"), async ct =>
+                string title = (string?)meta["title"] ?? id;
+                var row = Row(Text(title).Wrap().Grow()).Gap(8);
+                if (!ViewOnly) row.Add(Button(L("settings.unarchive"), () => RunInConversation(async () =>
                 {
+                    if (ViewOnly) return;
                     await SendCommand("unarchive_session", SessionFields(id));
                     await LoadArchive();
-                }), Button(L("settings.delete_permanently"), async ct => await DeleteThread(meta))).Gap(8));
+                })));
+                if (HasHostSettings) row.Add(Button(L("settings.delete_permanently"), () => RunInConversation(() => DeleteThread(meta))));
+                nodes.Add(row);
             }
         }
         return SettingGroup("settings.archived_section", Column(nodes.ToArray()).AlignItems(Align.Stretch).Gap(8).Padding(12));

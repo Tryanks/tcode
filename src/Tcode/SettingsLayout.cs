@@ -24,13 +24,13 @@ public sealed partial class Workspace
         new("settings.threads", "message-square"), new("control.title", "layers"),
         new("collaborations.title", "git-merge"), new("settings.providers", "bot"),
         new("settings.source_control", "github"), new("settings.usage", "chart-pie"), new("settings.plugins", "puzzle"),
-        new("settings.archived", "inbox"), new("settings.computer_use", "layout-dashboard", true),
+        new("settings.machine_spaces", "users"), new("settings.archived", "inbox"), new("settings.computer_use", "layout-dashboard", true),
         new("settings.browser", "globe", true), new("settings.maintenance", "settings-2", true)
     ];
 
     private string settingsOrigin = "threads";
 
-    private string SettingsParent() => L(SettingsNested != null ? SettingsSection :
+    private string SettingsParent() => SectionTitle(SettingsNested != null ? SettingsSection :
         SettingsDetail ? "settings.title" : settingsOrigin switch
         {
             "chat" => "mobile.thread",
@@ -64,7 +64,7 @@ public sealed partial class Workspace
     private Node SettingsHeader(bool compact)
     {
         if (compact)
-            return CompactNavigationBar(() => SettingsNested != null ? SettingsNestedTitle : L(SettingsDetail ? SettingsSection : "settings.title"),
+            return CompactNavigationBar(() => SettingsNested != null ? SettingsNestedTitle : SectionTitle(SettingsDetail ? SettingsSection : "settings.title"),
                 SettingsParent, () => SettingsBack(), () => true,
                 () => Design.IconButton("search", L("sidebar.search"), OpenPalette, 16, 44));
         var bar = Row(Text(L("settings.title")).FontSize(16).FontWeight(500).Color(Design.Ink).Grow());
@@ -97,27 +97,18 @@ public sealed partial class Workspace
 
     private Node SettingsNavigation(bool compact)
     {
-        bool hostsLocally = !DesignWindow.MobileLayout && !OperatingSystem.IsBrowser();
-        var hasHost = new Signal<bool>(false);
-        var hostName = new Signal<string?>(null);
-        Effect.Start(() =>
-        {
-            _ = SettingsRevision;
-            hasHost.Value = HasHostSettings;
-            hostName.Value = IsLocalHost && !hostsLocally ? null :
-                (string?)Settings?["remote_host_name"] ?? (string?)Hosting?["host_name"];
-        });
-        return ScrollView(Dynamic(() => SettingsNavigationGroups(compact, hostsLocally, hasHost.Value, hostName)))
+        var access = new Signal<SettingsAccess>(default);
+        Effect.Start(() => access.Value = Access);
+        return ScrollView(Dynamic(() => SettingsNavigationGroups(compact, access.Value)))
             .AlignSelf(Align.Stretch).Grow();
     }
 
-    private Node SettingsNavigationGroups(bool compact, bool hostsLocally, bool hasHost, Signal<string?> hostName)
+    private Node SettingsNavigationGroups(bool compact, SettingsAccess access)
     {
         var groups = Column().AlignItems(Align.Stretch).Gap(compact ? 24 : 16);
         void AddGroup(Node caption, IEnumerable<SettingLink> links)
         {
-            var available = links.Where(link => (link.Key == "settings.general" || hasHost)
-                && (link.Key != "settings.browser" || !OperatingSystem.IsBrowser())).ToArray();
+            var available = links.Where(link => access.Includes(link.Key)).ToArray();
             if (available.Length == 0) return;
             Node Rows(IEnumerable<SettingLink> links)
             {
@@ -134,10 +125,12 @@ public sealed partial class Workspace
             var group = Column(caption, compact ? SettingsCard(rows) : rows).AlignItems(Align.Stretch);
             if (advanced.Length > 0)
             {
-                bool expanded = SettingsAdvanced ?? IsLocalHost;
+                bool expanded = SettingsAdvanced ?? access.AdvancedExpanded;
                 group.Add(Row(Design.Icon(expanded ? "chevron-down" : "chevron-right", 14),
                         Text(L("settings.advanced")).FontSize(12).Color(Design.Muted)).Gap(compact ? 5 : 3).Padding(12, compact ? 10 : 8, 12, compact ? 10 : 8)
-                    .AccessibleName(L("settings.advanced")).Clickable(() => SettingsAdvanced = !expanded));
+                    .Role(SemanticRole.Button).Focusable().AccessibleName(L("settings.advanced"))
+                    .Semantics(s => s.Expanded(expanded)).Clickable(() => SettingsAdvanced = !expanded)
+                    .TestId("settings-advanced"));
                 if (expanded)
                 {
                     var extra = Rows(advanced);
@@ -146,12 +139,10 @@ public sealed partial class Workspace
             }
             groups.Add(group);
         }
-        // Native phone clients connect to an existing host. Only desktop clients
-        // expose hosting settings as preferences for this device.
-        AddGroup(SettingsCaption(L("settings.this_device")), hostsLocally ? DeviceLinks : DeviceLinks.Take(1));
-        var caption = Dynamic(() => SettingsCaption(hostName.Value is { Length: > 0 } name
-            ? L("settings.machine_settings").Replace("%{name}", name) : L("settings.machine_settings_fallback")));
-        AddGroup(caption, OperatingSystem.IsBrowser() ? DeviceLinks.Skip(1).Take(3).Concat(MachineLinks) : MachineLinks);
+        AddGroup(SettingsCaption(L("settings.this_device")).TestId("settings-device-caption"),
+            access.DesktopHosting ? DeviceLinks : DeviceLinks.Take(1));
+        AddGroup(Dynamic(() => MachineSettingsCaption(compact)),
+            access.Browser ? DeviceLinks.Skip(1).Take(3).Concat(MachineLinks) : MachineLinks);
         return groups.Padding(compact ? 16 : 8, compact ? 16 : 2, compact ? 16 : 8, 12);
     }
 
@@ -159,12 +150,15 @@ public sealed partial class Workspace
     {
         var active = !compact && SettingsSection == link.Key;
         var icon = Design.Icon(link.Icon, compact ? 16 : 14).Foreground(active ? Design.Ink : Design.Muted);
-        var row = Row(icon, Text(L(link.Key)).Color(Design.Ink)
+        var row = Row(icon, Text(SectionTitle(link.Key)).Color(Design.Ink)
             .FontWeight(active ? 500 : 400).FontSize(compact ? 16 : 14).Grow()).Gap(compact ? 12 : 6)
             .AlignItems(Align.Center).Height(compact ? 56 : 32).Padding(compact ? 16 : 10, 0, compact ? 16 : 10, 0)
             .CornerRadius(compact ? 0 : 10).Hover(style => style.Background(Design.Hover))
-            .AccessibleName(L(link.Key)).Clickable(() => SetSettingsSection(link.Key))
-            .TestId("settings-nav-" + link.Key.Split('.')[^1]);
+            .Role(SemanticRole.Button).Focusable().AccessibleName(SectionTitle(link.Key)).Semantics(s => s.Selected(active))
+            .Clickable(() => SetSettingsSection(link.Key)).TestId("settings-nav-" + (link.Key switch
+            {
+                "control.title" => "control", "collaborations.title" => "collaboration", _ => link.Key.Split('.')[^1].Replace('_', '-')
+            }));
         if (active) row.Background(Design.Active);
         if (compact) row.Add(Design.Icon("chevron-right", 16).Foreground(Design.Muted));
         return row;
@@ -187,12 +181,14 @@ public sealed partial class Workspace
             "settings.browser" => BrowserSettings(),
             "settings.computer_use" => ComputerSettings(),
             "settings.source_control" => SourceControlSettings(),
-            "settings.remote" => RemoteSettings(),
-            "settings.traverse" => TraverseSettings(),
-            "settings.spaces" => SpaceSettings(),
-            "settings.group" => GroupSettings(),
+            "settings.remote" when DeviceWorkspace is { } local => local.RemoteSettings(),
+            "settings.traverse" when DeviceWorkspace is { } local => local.TraverseSettings(),
+            "settings.spaces" when DeviceWorkspace is { } local => local.SpaceSettings(),
+            "settings.group" when DeviceWorkspace is { } local => local.GroupSettings(),
+            "settings.machine_spaces" => SpaceSettings(),
             "settings.archived" => ArchivedSettings(),
-            _ => MaintenanceSettings()
+            "settings.maintenance" => MaintenanceSettings(),
+            _ => DeviceSettings()
         };
         return Row(Column(section).AlignItems(Align.Stretch).MaxWidth(768).Grow())
             .Justify(Justify.Center).Padding(Design.Compact ? 16 : 24, 24, Design.Compact ? 16 : 24, 24);

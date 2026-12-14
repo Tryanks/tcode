@@ -20,7 +20,11 @@ public sealed partial class Workspace
             case "scope_snapshot":
                 ArchivePage = ControlActivity = null;
                 archiveRequest++;
-                if (!HasHostSettings) SettingsSection = "settings.general";
+                if (!Access.Includes(SettingsSection))
+                {
+                    SettingsSection = "settings.general";
+                    SettingsDetail = false;
+                }
                 projectMoves = null;
                 if (!ViewOnly && Field(Scope, "type") == "full") Subscribe("project_moves");
                 else Unsubscribe("project_moves");
@@ -63,7 +67,9 @@ public sealed partial class Workspace
 
     private void SetSettingsSection(string section)
     {
+        if (!Access.Includes(section)) return;
         settingsScroll?.ScrollTo(0, 0, animate: false);
+        if (MachineLinks.Any(link => link.Key == section && link.Advanced)) SettingsAdvanced = true;
         SettingsSection = section;
         SettingsNested = null;
         SelectedProfile = null;
