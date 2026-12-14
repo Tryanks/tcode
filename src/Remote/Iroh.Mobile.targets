@@ -1,0 +1,30 @@
+<Project>
+  <PropertyGroup>
+    <IrohPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</IrohPlatform>
+    <IrohMobileDirectory>$(MSBuildProjectDirectory)/obj/iroh-1.2.0/$(IrohPlatform)</IrohMobileDirectory>
+    <IrohMobileArchive Condition="'$(IrohPlatform)' == 'android'">https://repo.maven.apache.org/maven2/computer/iroh/iroh-android/1.2.0/iroh-android-1.2.0.aar</IrohMobileArchive>
+    <IrohMobileHash Condition="'$(IrohPlatform)' == 'android'">2fa89f12369eca9c3d73be318ef70e36444610e6836c6a92caa115af866c2ce6</IrohMobileHash>
+    <IrohMobileArchive Condition="'$(IrohPlatform)' == 'ios'">https://github.com/n0-computer/iroh-ffi/releases/download/v1.2.0/IrohLib.xcframework.zip</IrohMobileArchive>
+    <IrohMobileHash Condition="'$(IrohPlatform)' == 'ios'">4a97b06ecb1d418e17a96a45b6c7e5d063a12a6dfb6600389a7b5b2ae21ae18a</IrohMobileHash>
+    <IrohFramework Condition="'$(IrohFramework)' == ''">$(IrohMobileDirectory)/Iroh.xcframework</IrohFramework>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IrohPlatform)' == 'android'">
+    <AndroidNativeLibrary Include="$(IrohMobileDirectory)/jni/arm64-v8a/libiroh_ffi.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="$(IrohMobileDirectory)/jni/armeabi-v7a/libiroh_ffi.so" Abi="armeabi-v7a" />
+    <AndroidNativeLibrary Include="$(IrohMobileDirectory)/jni/x86/libiroh_ffi.so" Abi="x86" />
+    <AndroidNativeLibrary Include="$(IrohMobileDirectory)/jni/x86_64/libiroh_ffi.so" Abi="x86_64" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IrohPlatform)' == 'ios'">
+    <NativeReference Include="$(IrohFramework)" Kind="Static" ForceLoad="true" Frameworks="SystemConfiguration Network Security" />
+    <DirectPInvoke Include="iroh_ffi" />
+  </ItemGroup>
+  <Target Name="PrepareMobileIroh" BeforeTargets="PrepareForBuild"
+          Condition="'$(IrohPlatform)' == 'android' or ('$(IrohPlatform)' == 'ios' and '$(IrohFramework)' == '$(IrohMobileDirectory)/Iroh.xcframework')"
+          Inputs="$(MSBuildThisFileFullPath)" Outputs="$(IrohMobileDirectory)/installed">
+    <DownloadFile SourceUrl="$(IrohMobileArchive)" DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="2" />
+    <VerifyFileHash File="$(IrohMobileDirectory)/iroh.zip" Hash="$(IrohMobileHash)" Algorithm="SHA256" />
+    <Unzip Condition="'$(IrohPlatform)' == 'android'" SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" Include="jni/*/libiroh_ffi.so" />
+    <Unzip Condition="'$(IrohPlatform)' == 'ios'" SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
+    <Touch Files="$(IrohMobileDirectory)/installed" AlwaysCreate="true" />
+  </Target>
+</Project>

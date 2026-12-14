@@ -5,6 +5,13 @@ namespace Tcode.Remote;
 internal static partial class IrohNative
 {
     private const string Library = "iroh_ffi";
+    static IrohNative()
+    {
+        if (OperatingSystem.IsIOS())
+            NativeLibrary.SetDllImportResolver(typeof(IrohNative).Assembly,
+                (name, _, _) => name == Library ? NativeLibrary.GetMainProgramHandle() : 0);
+    }
+
     [DllImport(Library, EntryPoint = "ffi_iroh_ffi_uniffi_contract_version", CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint UniffiContractVersion();
     [DllImport(Library, EntryPoint = "ffi_iroh_ffi_rustbuffer_alloc", CallingConvention = CallingConvention.Cdecl)]

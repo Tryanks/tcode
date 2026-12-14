@@ -12,5 +12,5 @@
     <InternalsVisibleTo Include="Tcode.Host.Tests" />
     <None Update="LICENSE.iroh.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Import Project="Iroh.targets" />
+  <Import Project="Iroh.targets" Condition="'$(IrohMobile)' != 'true'" />
 </Project>
