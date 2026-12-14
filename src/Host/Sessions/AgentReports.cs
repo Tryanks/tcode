@@ -184,7 +184,22 @@ public sealed partial class SessionModule
         };
     }
 
-    private void ChildQuestion(Resident child, AgentEvent message)
+    private async Task AutomaticApproval(Resident child, AgentEvent request, JsonObject args)
+    {
+        var process = child.Process;
+        try
+        {
+            await Respond(child, new(HostPeer.Local, "respond_approval", args, host.Stopping), true);
+        }
+        catch when (Alive(child) && child.Process == process && !host.Stopping.IsCancellationRequested)
+        {
+            if (child.History.PendingApprovals.Any(p => JsonNode.DeepEquals(p["id"], request.Fields["id"])) &&
+                !DeclineReviewed(child, request.Fields)) ChildQuestion(child, request, false);
+            throw;
+        }
+    }
+
+    private void ChildQuestion(Resident child, AgentEvent message, bool automatic = true)
     {
         bool remote = child.Meta["remote_parent"] != null;
         var lead = Parent(child);
@@ -194,10 +209,10 @@ public sealed partial class SessionModule
         bool approval = message.Kind == AgentKind.ApprovalRequested;
         string id = data.Required(approval ? "id" : "request_id");
         var active = ObjectAt(child.Extras, "callback_questions");
-        if (active.ContainsKey(id)) return;
+        if (active.ContainsKey(id) || child.Resolving.Contains(id)) return;
         var scope = (string?)child.Extras["turn_space"];
         bool unrestricted = scope == null || (string?)host.Remote?.Policy(scope)?["approval"] == "any";
-        if (approval && mode == "always_allow" && unrestricted && child.Process != null)
+        if (automatic && approval && mode == "always_allow" && unrestricted && child.Process != null)
         {
             var option = Rows(data["options"]).Where(o => (string?)o["kind"] is "allow_always" or "allow_once")
                 .OrderBy(o => (string?)o["kind"] == "allow_always" ? 0 : 1).FirstOrDefault();
@@ -208,7 +223,7 @@ public sealed partial class SessionModule
                     ["session_id"] = child.Id, ["request_id"] = id,
                     ["decision"] = new JsonObject { ["option"] = option["id"]?.DeepClone() }
                 };
-                Track(child, Respond(child, new(HostPeer.Local, "respond_approval", args, host.Stopping), true));
+                Track(child, AutomaticApproval(child, message, args));
                 return;
             }
         }

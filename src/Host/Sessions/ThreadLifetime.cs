@@ -404,12 +404,15 @@ public sealed partial class SessionModule
             var selected = project?.ContainsKey("auto_settle_after_days") == true ? project : host.Settings;
             if (activity == null || selected.ContainsKey("auto_settle_after_days") && selected["auto_settle_after_days"] == null)
                 return;
-            double days = selected["auto_settle_after_days"] == null ? 3
-                : double.Parse(selected["auto_settle_after_days"]!.ToString(), CultureInfo.InvariantCulture);
-            if (days is < 1 or > 90) return;
-            due = activity.Value + (long)TimeSpan.FromDays(days).TotalMilliseconds + 1;
+            double days = 3;
+            if (selected["auto_settle_after_days"] is { } setting &&
+                !double.TryParse(setting.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out days)) return;
+            if (!double.IsFinite(days) || days is < 1 or > 90) return;
+            double deadline = Math.Floor(activity.Value + days * 86_400_000);
+            if (deadline >= long.MaxValue) return;
+            due = (long)deadline + 1;
         }
-        if (r.LastMessage is { } sent && r.Outcome != "failed" && Math.Abs(now - sent) <= 120000 &&
+        if (r.LastMessage is { } sent && r.Outcome != "failed" && sent >= now - 120000 && sent <= now + 120000 &&
             (r.LastStart ?? 0) < sent && (r.LastEnd ?? 0) < sent)
             due = Math.Max(due, sent + 120001);
         if (due <= now) Settle(r, (activity ?? created) / 1000);

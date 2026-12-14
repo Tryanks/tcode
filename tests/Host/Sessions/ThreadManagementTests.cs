@@ -85,6 +85,53 @@ public sealed class ThreadManagementTests
     }
 
     [TestMethod]
+    public async Task ClosedReviewsRespectNewHumanMessagesAndPerProjectSettlementRules()
+    {
+        await using var f = new SessionFixture();
+        long now = Wire.Now;
+        long day = 86_400_000;
+        f.Host.Settings["auto_settle_on_merge"] = false;
+        f.Host.Settings["auto_settle_after_days"] = null;
+        f.Host.Settings["project_settlement_overrides"] = Data("""
+            {"project-a":{"auto_settle_on_merge":true,"auto_settle_after_days":"invalid"}}
+            """);
+        f.Host.Projects["project-b"] = new() { ["id"] = "project-b", ["name"] = "Other", ["root"] = f.Scratch };
+        Directory.CreateDirectory(f.Scratch);
+        SessionState Reviewed(string id, string state, bool other = false)
+        {
+            var thread = f.Add(id);
+            if (other)
+            {
+                thread.Meta["project_id"] = "project-b";
+                thread.Meta["cwd"] = f.Scratch;
+            }
+            thread.Meta["created_at"] = (now - 8 * day) / 1000;
+            AddTurn(thread, 1);
+            foreach (var row in thread.Records) row["ts"] = now - 5 * day;
+            var snapshot = new JsonObject
+            {
+                ["state"] = state, [state + "_at"] = DateTimeOffset.FromUnixTimeMilliseconds(now - 2 * day).ToString("O")
+            };
+            thread.Meta["pull_requests"] = new JsonArray(new JsonObject { ["source"] = "tracked", ["snapshot"] = snapshot });
+            return thread;
+        }
+        var merged = Reviewed("merged-here", "merged");
+        var other = Reviewed("merged-away", "merged", true);
+        var closed = Reviewed("closed", "closed", true);
+        var reopened = Reviewed("continued", "closed");
+        reopened.Records.Add(new JsonObject
+        {
+            ["ts"] = now - day, ["origin"] = "human",
+            ["event"] = Data("""{"type":"item_completed","id":"later","content":{"kind":"user_message","text":"Continue"}}""")
+        });
+        await f.Host.StartAsync();
+        Assert.IsNotNull(merged.Meta["settled_at"]);
+        Assert.IsNotNull(closed.Meta["settled_at"]);
+        Assert.IsNull(other.Meta["settled_at"]);
+        Assert.IsNull(reopened.Meta["settled_at"]);
+    }
+
+    [TestMethod]
     public async Task InactivityHonorsFollowUpOverridesOpenReviewsAndARecentHumanMessage()
     {
         await using var f = new SessionFixture();
