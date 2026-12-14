@@ -8,6 +8,7 @@ internal sealed class WorktreeSeeds(string source)
 {
     private readonly List<string> skipped = [];
     private readonly List<string> paths = [];
+    internal IReadOnlyList<string> Paths => paths;
     private readonly List<(Regex Expression, bool Include)> rules = [];
 
     internal static async Task<WorktreeSeeds?> ReadAsync(GitProcess git)
