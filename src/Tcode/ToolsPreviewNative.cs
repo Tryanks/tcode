@@ -80,7 +80,7 @@ public sealed partial class Workspace
 
         private bool Attach(AppWindow window, Uri? proxy, string? slot, Signal<string> notice)
         {
-            var surface = TryOpen(window.NativeHandle, proxy, slot, workspace.InstallPreviewAgent());
+            var surface = TryOpen(window.NativeHandle, proxy, slot, PreviewDocument.Initialize);
             workspace.previewSurface = surface;
             workspace.SetPreviewReady(surface != null);
             if (surface == null)
@@ -135,7 +135,7 @@ public sealed partial class Workspace
                     bounds = workspace.PreviewBounds(bounds);
                     bool visible = (workspace.paneOwner?.HostIsVisible ?? workspace.HostIsVisible) && bounds.Width > 0 && bounds.Height > 0;
                     Rect clip = bounds;
-                    if (waylandInput != null && WindowHost is {} host)
+                    if (WindowHost is {} host)
                     {
                         clip = bounds.Intersect(new Rect(0, 0, window.Size.Width, window.Size.Height));
                         for (Node? parent = Parent; parent != null; parent = parent.Parent)

@@ -73,6 +73,8 @@ public sealed partial class Workspace
             if (webview == null) throw new InvalidOperationException("WebView2 is unavailable");
             await webview.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
                 new JsonObject { ["source"] = bootstrap, ["worldName"] = "tcode" }.ToJsonString());
+            await webview.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
+                new JsonObject { ["source"] = PreviewDocument.ConsoleObserver }.ToJsonString());
             if (!closed && destination != null)
                 webview?.Navigate(destination);
         }

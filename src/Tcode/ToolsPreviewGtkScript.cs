@@ -63,6 +63,8 @@ public sealed partial class Workspace
         [DllImport(WebKit)] private static extern nint webkit_user_script_new_for_world(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int frames, int time,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string world, nint allow, nint block);
+        [DllImport(WebKit)] private static extern nint webkit_user_script_new(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string source, int frames, int time, nint allow, nint block);
         [DllImport(WebKit)] private static extern void webkit_user_content_manager_add_script(nint manager, nint script);
         [DllImport(WebKit)] private static extern void webkit_user_script_unref(nint script);
 
@@ -74,6 +76,10 @@ public sealed partial class Workspace
             if (agent == 0) throw new InvalidOperationException("WebKit could not register the preview agent");
             try { webkit_user_content_manager_add_script(webkit_web_view_get_user_content_manager(view), agent); }
             finally { webkit_user_script_unref(agent); }
+            var observer = webkit_user_script_new(PreviewDocument.ConsoleObserver, 1, 0, 0, 0);
+            if (observer == 0) return;
+            try { webkit_user_content_manager_add_script(webkit_web_view_get_user_content_manager(view), observer); }
+            finally { webkit_user_script_unref(observer); }
         }
 
         public Task<JsonNode?> Script(string body, bool isolated) =>

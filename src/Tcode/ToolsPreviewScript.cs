@@ -9,14 +9,8 @@ public sealed partial class Workspace
     {
         Task<JsonNode?> Script(string body, bool isolated);
         Task<string> Screenshot(bool fullPage, JsonNode? region);
+        string? Failure => null;
     }
-
-    private static readonly Lazy<string> PageAgent = new(() =>
-    {
-        using var stream = typeof(Workspace).Assembly.GetManifestResourceStream("Tcode.PreviewAgent.js")!;
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    });
 
     private readonly string previewClientId = Guid.NewGuid().ToString("N");
     private readonly Dictionary<ulong, CancellationTokenSource> previewCalls = [];
@@ -125,19 +119,19 @@ public sealed partial class Workspace
             var args = request is JsonObject obj ? obj[name]?.DeepClone() as JsonObject ?? new() : new JsonObject();
             var token = cancel.Token;
             JsonNode? result;
-            if (name is not ("Open" or "Navigate" or "Resize" or "Status"))
+            if (name is not ("Open" or "Navigate" or "Resize" or "Status" or "WaitFor"))
                 await AwaitPreviewCommit(script, token);
             if (name == "Screenshot")
             {
                 JsonNode? region = null;
                 if (args["ref"] != null)
-                    region = await InvokePage(script, id, "rect", args, token);
+                    region = await new PreviewDocument(script.Script).Invoke("rect", args, token);
                 var image = await script.Screenshot((bool?)args["full_page"] ?? false, region).WaitAsync(token);
                 reply = new() { ["Ok"] = new JsonObject { ["Image"] = new JsonObject { ["mime"] = "image/png", ["data_base64"] = image } } };
             }
             else
             {
-                result = await DispatchPreview(script, id, name, args, token);
+                result = await DispatchPreview(script, name, args, token);
                 reply = new() { ["Ok"] = new JsonObject { ["Json"] = result } };
             }
         }
@@ -154,7 +148,7 @@ public sealed partial class Workspace
         Command("preview_reply", new() { ["request_id"] = id, ["response"] = reply });
     }
 
-    private async Task<JsonNode?> DispatchPreview(IPreviewScript script, ulong id, string name, JsonObject args, CancellationToken token)
+    private async Task<JsonNode?> DispatchPreview(IPreviewScript script, string name, JsonObject args, CancellationToken token)
     {
         switch (name)
         {
@@ -179,6 +173,10 @@ public sealed partial class Workspace
                 var canvas = PreviewCanvas();
                 canvas["ok"] = true;
                 return canvas;
+            case "WaitFor":
+                return await new PreviewDocument(script.Script).WaitFor(args,
+                    url => previewNavigation is not { } loading || PreviewCommitted(url, loading),
+                    () => script.Failure, token);
             case "Evaluate":
                 if ((bool?)Settings?["browser"]?["allow_evaluate"] == false)
                     throw new InvalidOperationException(L("browser.evaluate_disabled_error"));
@@ -187,23 +185,22 @@ public sealed partial class Workspace
         string method = name switch
         {
             "Status" => "status", "Snapshot" => "snapshot", "Click" => "click", "Type" => "type",
-            "Press" => "press", "Scroll" => "scroll", "WaitFor" => "wait",
+            "Press" => "press", "Scroll" => "scroll",
             _ => throw new InvalidOperationException($"Unsupported preview operation {name}"),
         };
-        foreach (var (wire, agent) in new[] { ("delta_x","deltaX"), ("delta_y","deltaY"), ("url_includes","urlIncludes"), ("timeout_ms","timeoutMs") })
-            if (args.Remove(wire, out var v))
-                args[agent] = v;
-        var result = await InvokePage(script, id, method, args, token);
-        if (result is JsonObject response)
+        var result = await new PreviewDocument(script.Script).Invoke(method, args, token);
+        if (name == "Status")
         {
-            if (name == "Status")
+            result["canvas"] = PreviewCanvas();
+            if (script.Failure is { } failure)
             {
-                response["canvas"] = PreviewCanvas();
-                if (previewNavigation is { } pending && !PreviewCommitted(ToolString(response, "url"), pending))
-                {
-                    response["url"] = pending.Intended;
-                    response["loading"] = true;
-                }
+                result["error"] = failure;
+                result["loading"] = false;
+            }
+            else if (previewNavigation is { } pending && !PreviewCommitted(ToolString(result, "url"), pending))
+            {
+                result["url"] = pending.Intended;
+                result["loading"] = true;
             }
         }
         if (name is "Snapshot" or "Status")
@@ -216,9 +213,11 @@ public sealed partial class Workspace
 
     private async Task AwaitPreviewCommit(IPreviewScript script, CancellationToken token)
     {
+        if (script.Failure is { } failure) throw new InvalidOperationException(failure);
         var deadline = Environment.TickCount64 + 15_000;
         while (previewNavigation is { } pending)
         {
+            if (script.Failure is { } error) throw new InvalidOperationException(error);
             var page = await script.Script("return {url:location.href, loading:document.readyState==='loading'};", true).WaitAsync(token);
             if (PreviewCommitted(ToolString(page, "url"), pending) && !ToolBool(page, "loading"))
             {
@@ -231,50 +230,11 @@ public sealed partial class Workspace
         }
     }
 
-    private string InstallPreviewAgent() => $$"""
-            if (!globalThis.__tcodePage) {
-              const pending = new Map();
-              Object.defineProperty(globalThis, '__tcodeFujuInput', { value: { pending:false } });
-              Object.defineProperty(globalThis, '__tcodeFujuPending', { value: pending });
-              {{PageAgent.Value}}(raw => {
-                const entry = JSON.parse(raw);
-                if (entry.t === 'input') globalThis.__tcodeFujuInput.pending = true;
-                if (entry.t === 'reply') {
-                  const call = pending.get(entry.id);
-                  if (call) {
-                    pending.delete(entry.id);
-                    if (entry.ok) call.resolve(entry.value);
-                    else call.reject(new Error(entry.error));
-                  }
-                }
-              }, { nonce: {{JsonValue.Create(previewClientId)!.ToJsonString()}} }, null);
-            }
-            """;
-
     private async Task CheckPreviewInput(IPreviewScript script, CancellationToken token)
     {
         if (previewOwner.Length == 0) return;
-        var poll = "const value=globalThis.__tcodeFujuInput;if (!value) return null;" +
-                   "const pending=value.pending;value.pending=false;return pending;";
-        var result = await script.Script(poll, true).WaitAsync(token);
-        if (result == null && previewSurface == script)
-        {
-            // The page has navigated to a new document since its last check.
-            await script.Script(InstallPreviewAgent() + "\nreturn true;", true).WaitAsync(token);
-        }
-        else if (result?.GetValue<bool>() == true && previewSurface == script && previewOwner == SessionId)
+        if (await new PreviewDocument(script.Script).TakeInput(token) &&
+            previewSurface == script && previewOwner == SessionId)
             Command("report_preview_input", new() { ["session_id"] = previewOwner, ["client_id"] = previewClientId });
-    }
-
-    private Task<JsonNode?> InvokePage(IPreviewScript script, ulong id, string method, JsonNode args, CancellationToken token)
-    {
-        var body = InstallPreviewAgent() + $$"""
-
-            return await new Promise((resolve, reject) => {
-              __tcodeFujuPending.set({{id}}, {resolve, reject});
-              __tcodePage.call({{id}}, {{JsonValue.Create(method)!.ToJsonString()}}, {{args.ToJsonString()}});
-            });
-            """;
-        return script.Script(body, true).WaitAsync(token);
     }
 }

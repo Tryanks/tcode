@@ -7,5 +7,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(TestBrowser)' == 'true'">
     <PackageReference Include="Microsoft.Playwright" Version="1.66.0" />
+    <Compile Include="../../src/Tcode/PreviewDocument.cs" Link="PreviewDocument.cs" />
+    <Compile Include="../../src/Tcode/PreviewOutline.cs" Link="PreviewOutline.cs" />
   </ItemGroup>
 </Project>

@@ -84,6 +84,11 @@ public sealed partial class Workspace
                 sel_registerName("initWithSource:injectionTime:forMainFrameOnly:inContentWorld:"), NativeString(source), 0, 1, world);
             Send(Send(configuration, "userContentController"), "addUserScript:", agent);
             Send(agent, "release");
+            var observer = CreateUserScript(Send(objc_getClass("WKUserScript"), "alloc"),
+                sel_registerName("initWithSource:injectionTime:forMainFrameOnly:inContentWorld:"),
+                NativeString(PreviewDocument.ConsoleObserver), 0, 1, Send(objc_getClass("WKContentWorld"), "pageWorld"));
+            Send(Send(configuration, "userContentController"), "addUserScript:", observer);
+            Send(observer, "release");
         }
 
         public Task<JsonNode?> Script(string body, bool isolated)
