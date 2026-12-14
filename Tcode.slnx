@@ -1,4 +1,6 @@
 <Solution>
-  <Project Path="src/Tcode.csproj" />
-  <Project Path="tests/Tcode.Tests.csproj" />
+  <Project Path="src/Host/Tcode.Host.csproj" />
+  <Project Path="src/Tcode/Tcode.csproj" />
+  <Project Path="tests/Host/Tcode.Host.Tests.csproj" />
+  <Project Path="tests/UI/Tcode.Tests.csproj" />
 </Solution>

@@ -27,4 +27,5 @@
     <PackageReference Include="AngleSharp" Version="1.11.1" />
     <PackageReference Include="AngleSharp.Css" Version="1.6.0" />
   </ItemGroup>
+  <Import Project="Tcode/Content.props" Condition="Exists('$(MSBuildThisFileDirectory)Tcode/Content.props')" />
 </Project>
