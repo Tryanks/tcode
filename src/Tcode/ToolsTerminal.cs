@@ -84,16 +84,21 @@ public sealed partial class Workspace
                 TerminalPlatform.Bell();
             }
             if (delta["clipboard"] is { } clip && !ToolBool(clip, "selection") && TerminalWritable && IsLocalHost &&
-                (string?)clip["text"] is string text) _ = CopyTerminalText(text);
+                (string?)clip["text"] is string text) CopyTerminalText(text);
             if (ToolBool(delta, "bell") || delta["title"] != null || delta["exit"] != null || delta["working_directory"] != null)
                 TerminalTabsVersion++;
         }
     }
 
-    private async Task CopyTerminalText(string text)
+    private void CopyTerminalText(string text)
     {
-        try { if (window.Clipboard is { } clipboard) await clipboard.SetTextAsync(text); }
-        catch (Exception error) { if (IsMounted) Error = error.Message; }
+        if (conversationScope is not { IsDisposed: false } scope || window.Clipboard is not { } clipboard) return;
+        _ = scope.Run(Copy);
+        async Task Copy()
+        {
+            try { await clipboard.SetTextAsync(text); }
+            catch (Exception error) { if (IsMounted) Error = error.Message; }
+        }
     }
 
     private void TerminalCommand(string name, ulong id, string? direction = null)

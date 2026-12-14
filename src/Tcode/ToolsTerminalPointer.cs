@@ -111,7 +111,7 @@ public sealed partial class Workspace
                 Write(screen.Input.Mouse(column, row, held, modifiers & ~KeyModifiers.Shift, false), false);
             }
             else if (!cancelled && pressedLink is { } link && screen.LinkAt(Position(point)) == link)
-                _ = Follow(link);
+                RunInViewport(() => Follow(link));
             else if (!cancelled && !touching && held == PointerButton.Primary && pressedLink == null &&
                 OperatingSystem.IsLinux() && screen.SelectedText() is { } selected)
                 TerminalPlatform.SelectPrimary(selected.Text);
@@ -154,7 +154,7 @@ public sealed partial class Workspace
             dragPoint = e.Position;
             float distance = e.Position.Y < 0 ? -e.Position.Y : Math.Min(0, canvas.Bounds.Height - e.Position.Y);
             dragSpeed = (int)Math.Clamp(MathF.CopySign(MathF.Ceiling(Math.Abs(distance) / cell.Height), distance), -15, 15);
-            if (dragSpeed != 0 && !following) _ = FollowDrag();
+            if (dragSpeed != 0 && !following) RunInViewport(FollowDrag);
         }
 
         private void SelectTo(Point point)

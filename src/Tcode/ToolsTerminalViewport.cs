@@ -15,6 +15,7 @@ public sealed partial class Workspace
         private readonly Signal<bool> focused = new(false);
         private readonly Signal<int> sticky = new(0);
         private CanvasNode canvas = null!;
+        private Fuju.Scope? viewport;
         private Size cell = new(8, 16);
         private (int Cols, int Rows, int Width, int Height, long Generation) sent;
         private string composition = "";
@@ -28,6 +29,10 @@ public sealed partial class Workspace
 
         protected override Node Build()
         {
+            viewport = Fuju.Scope.CurrentScope;
+            blink = true;
+            blinking = following = false;
+            dragSpeed = 0;
             screen.View = this;
             this.OnFocusChanged(FocusChanged).OnKeyDown(PressedKey).Focusable(!owner.ViewOnly)
                 .AccessibleName(owner.L("terminal.title")).ContextMenu(Menu());
@@ -42,6 +47,11 @@ public sealed partial class Workspace
                 .Padding(7).AlignItems(Align.Stretch).Background(Design.Popover).Grow();
         }
 
+        private void RunInViewport(Func<Task> callback)
+        {
+            if (viewport is { IsDisposed: false }) _ = viewport.Run(callback);
+        }
+
         private void Paint(CanvasContext context)
         {
             _ = owner.ToolRevision;
@@ -49,7 +59,7 @@ public sealed partial class Workspace
             Size text = context.MeasureText(sample, 13, 400);
             cell = new(Math.Max(1, text.Width / sample.Length), Math.Max(15, MathF.Ceiling(text.Height)));
             screen.Paint(context, cell, IsFocused, blink, composition, insertion);
-            if (IsFocused && screen.Blinks && !screen.Exited && !blinking) _ = Blink();
+            if (IsFocused && screen.Blinks && !screen.Exited && !blinking) RunInViewport(Blink);
             Size size = context.Size;
             if (size.Width < cell.Width || size.Height < cell.Height || WindowHost is not { } host || !CanSend) return;
             var dims = (Cols: Math.Clamp((int)(size.Width / cell.Width), 1, 1000),
@@ -123,7 +133,7 @@ public sealed partial class Workspace
         {
             if (TerminalInput.CopyOrPaste(e.Key, e.Modifiers, Apple, out var paste))
             {
-                if (paste) _ = Paste();
+                if (paste) RunInViewport(Paste);
                 else Copy();
                 e.Handled = true;
                 return;
@@ -178,7 +188,7 @@ public sealed partial class Workspace
             switch (command)
             {
                 case TextCommand.Copy: Copy(); return true;
-                case TextCommand.Paste: _ = Paste(); return true;
+                case TextCommand.Paste: RunInViewport(Paste); return true;
                 case TextCommand.SelectAll: SelectAll(); return true;
                 case TextCommand.ScrollToStart: screen.Scroll(screen.History); canvas.InvalidatePaint(); return true;
                 case TextCommand.ScrollToEnd: screen.Scroll(-screen.History); canvas.InvalidatePaint(); return true;
@@ -206,7 +216,7 @@ public sealed partial class Workspace
 
         private void Copy()
         {
-            if (screen.SelectedText() is { } text) _ = owner.CopyTerminalText(text.Text);
+            if (screen.SelectedText() is { } text) owner.CopyTerminalText(text.Text);
         }
 
         private async Task Paste()
@@ -252,7 +262,7 @@ public sealed partial class Workspace
         private MenuEntry[] Menu() =>
         [
             MenuFlyoutItem(owner.L("terminal.copy"), Copy, isEnabled: () => screen.HasSelection),
-            MenuFlyoutItem(owner.L("terminal.paste"), () => _ = Paste(), isEnabled: () => Editable),
+            MenuFlyoutItem(owner.L("terminal.paste"), () => RunInViewport(Paste), isEnabled: () => Editable),
             MenuFlyoutItem(owner.L("terminal.select_all"), SelectAll),
             MenuFlyoutSeparator(),
             MenuFlyoutItem(owner.L("terminal.clear"), () => owner.Command("clear_terminal", new() { ["terminal_id"] = id }),
