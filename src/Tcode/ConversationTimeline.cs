@@ -92,7 +92,7 @@ public sealed partial class Workspace
                 if (availableRewind is { } rewindTarget)
                 {
                     var modes = rewindTarget.Modes.Select(mode => (MenuEntry)MenuFlyoutItem(L("rewind.mode." + mode),
-                        WindowMenuAnchor.Action(window, () => BeginTurnAction(() => RewindMessage(host, id, entry.Key, rewindTarget, mode))))).ToArray();
+                        WindowMenuAnchor.Action(window, () => RunInConversation(() => RewindMessage(host, id, entry.Key, rewindTarget, mode))))).ToArray();
                     bool enabled = !rewindTarget.Blocked && !rewindTarget.Pending;
                     string label = rewindTarget.Pending ? L("rewind.in_progress") : rewindTarget.Blocked
                         ? L("rewind.blocked." + rewindTarget.BlockedReason).Replace("%{harness}", HarnessName(SessionStatus))
@@ -113,7 +113,7 @@ public sealed partial class Workspace
                 assistant.Add(Show(() => !(response?.Value.ActionsInFooter ?? entry.ActionsInFooter),
                     () => MessageActions(entry, AnswerActions(entry, host, id, fork, CurrentText), false)));
                 if (fork is {} through)
-                    answerMenu.Add(MenuFlyoutItem(L("fork.action"), WindowMenuAnchor.Action(window, () => BeginTurnAction(() => ForkMessage(host, id, entry.Key, through))), isEnabled: () => !through.Blocked));
+                    answerMenu.Add(MenuFlyoutItem(L("fork.action"), WindowMenuAnchor.Action(window, () => RunInConversation(() => ForkMessage(host, id, entry.Key, through))), isEnabled: () => !through.Blocked));
                 item = answerMenu.Count == 0 ? assistant : assistant.ContextMenu(answerMenu.ToArray());
                 break;
             case "turn_time": item = TurnTime(entry, fork); break;
@@ -236,7 +236,7 @@ public sealed partial class Workspace
         if (choice is {} fork)
         {
             string label = L(fork.Blocked ? "fork.blocked" : "fork.action");
-            row.Add(Design.IconButton("git-branch", label, () => BeginTurnAction(() => ForkMessage(host, id, entry.Key, fork)),
+            row.Add(Design.IconButton("git-branch", label, () => RunInConversation(() => ForkMessage(host, id, entry.Key, fork)),
                 14, Design.Compact ? 30 : 24).Enabled(!fork.Blocked).Foreground(Design.Muted).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
         }
         return row;

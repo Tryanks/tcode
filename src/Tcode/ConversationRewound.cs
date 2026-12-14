@@ -61,7 +61,7 @@ public sealed partial class Workspace
             if (Field(status?["pending"], "checkpoint_id") == checkpoint && Flag(status?["pending"], "undo"))
                 return Text(L("rewind.undoing")).FontSize(13).Color(Design.Muted);
             string action = !entry.UndoAvailable ? "open_branch" : entry.OriginalBranch ? "return_to_branch" : "undo";
-            return SubtleButton(L("rewind." + action), () => BeginTurnAction(Apply)).AlignSelf(Align.Start)
+            return SubtleButton(L("rewind." + action), () => RunInConversation(Apply)).AlignSelf(Align.Start)
                 .Enabled(() => !inFlight.Value && status?["blocked"] == null).TestId("rewind-" + action);
         }));
         return rows;

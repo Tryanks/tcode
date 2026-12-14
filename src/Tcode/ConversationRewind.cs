@@ -7,12 +7,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private void BeginTurnAction(Func<Task> action)
-    {
-        if (conversationScope is { IsDisposed: false } lifetime)
-            lifetime.Run(() => { _ = action(); });
-    }
-
     private string RewindReason(JsonNode? failure, string harness)
     {
         string key = Field(failure, "reason");

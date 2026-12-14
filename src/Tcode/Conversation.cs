@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Fluent;
+using Fuju.Input;
+using Fuju.Platform;
 using static Fuju.UI;
 using static Fuju.Fluent.FluentUI;
 
@@ -23,6 +25,12 @@ public sealed partial class Workspace
     // Coalesced deltas occupy one display row. Counting back from the end keeps keys stable on prepend.
     private IReadOnlyList<ConversationEntry> Transcript() => conversationLog.Read(HostId, SessionId, Records,
         replica.SnapshotTurns, replica.SnapshotLength, Math.Max(HistoryFrom, replica.HistoryEnd - Records.Count));
+
+    private void RunInConversation(Func<Task> action)
+    {
+        if (conversationScope is { IsDisposed: false } lifetime)
+            lifetime.Run(() => { _ = action(); });
+    }
 
     private void OpenMessageHit(JsonNode hit)
     {
@@ -346,6 +354,16 @@ public sealed partial class Workspace
         return rows;
     }
 
+    private static void KeepSelectionFocus(PointerEventArgs e, Node node)
+    {
+        // Touch focus follows the tap at release. A long press already focused the outer selection
+        // and moving focus back to the list or its joined Markdown would close the native edit bar.
+        if (e.PointerType != PointerType.Touch || SelectionArea.Of(node) is not { HasSelection: true } area ||
+            area.Container == node || !area.Container.IsFocused) return;
+        node.Focusable(false);
+        e.Window.AppWindow.Post(() => node.Focusable(true));
+    }
+
     private Node ConversationHistory()
     {
         var presentation = new ConversationPresentation();
@@ -356,6 +374,7 @@ public sealed partial class Workspace
             },
             row => row.Entry.Key,
             row => RenderConversationEntry(row.Entry, row.Response)).Gap(16).Grow().TestId("conversation-timeline");
+        list.OnPointerReleased(e => KeepSelectionFocus(e, list));
         messageList = list;
         var jump = Show(() => list.ViewportSize.Height > 0 &&
                 list.MaxScrollOffset.Y - list.ScrollOffset.Y > list.ViewportSize.Height,

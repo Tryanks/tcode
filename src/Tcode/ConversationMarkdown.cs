@@ -46,6 +46,10 @@ public sealed partial class Workspace
                         return CodeFence(new HighlightedCode(text, block.Language), text, open);
                 }
             });
+        view.OnPointerReleased(e =>
+        {
+            if (view.Children is [var region]) KeepSelectionFocus(e, region);
+        });
         if (open != null)
             view.Images((address, title) => open.MarkdownImage(address, title, null))
                 .OnLinkClick(open.OpenDestination);
@@ -57,14 +61,16 @@ public sealed partial class Workspace
         int start = Math.Clamp(paragraph.SourceStart, 0, source.Length);
         int end = Math.Clamp(paragraph.SourceEnd, start, source.Length);
         var section = source.AsSpan(start, end - start);
-        if (!section.Contains('$') && !section.Contains(@"\(", StringComparison.Ordinal) && !section.Contains(@"\[", StringComparison.Ordinal) &&
+        bool links = open != null && (section.Contains("](", StringComparison.Ordinal) ||
+            section.Contains("://", StringComparison.Ordinal) || section.Contains("www.", StringComparison.Ordinal));
+        if (!links && !section.Contains('$') && !section.Contains(@"\(", StringComparison.Ordinal) && !section.Contains(@"\[", StringComparison.Ordinal) &&
             !section.Contains("[![", StringComparison.Ordinal)) return null;
         var blocks = Markdown.Parse(section.ToString(), MarkdownParser);
         if (blocks.Count != 1) return null;
         if (blocks[0] is MathBlock formula) return new Formula(formula.Lines.ToString(), true, language);
         if (blocks[0] is not ParagraphBlock { Inline: { } inline }) return null;
-        if (!inline.Descendants().Any(child => child is MathInline or MathNotation or LinkInline { IsImage: true }))
-            return null;
+        if (!inline.Descendants().Any(child => child is MathInline or MathNotation or LinkInline { IsImage: true } ||
+                links && child is LinkInline or AutolinkInline)) return null;
         return InlineText(inline, open);
     }
 
@@ -87,11 +93,26 @@ public sealed partial class Workspace
     private static TextNode InlineText(ContainerInline? inline, Workspace? open)
     {
         var spans = new List<TextSpan>();
-        if (inline != null) AddInlines(inline, spans, false, false, false, null, open);
-        return Text(spans.ToArray()).FontSize(16).LineHeight(26).Color(Design.Ink).Wrap().Selectable();
+        var links = new Dictionary<TextSpan, (string Address, string Label)>();
+        if (inline != null) AddInlines(inline, spans, links, false, false, false, null, open);
+        var text = Text(spans.ToArray()).FontSize(16).LineHeight(26).Color(Design.Ink).Wrap();
+        if (open != null && links.Count > 0)
+        {
+            // Before the selection layers mount, each hyperlink and inline object owns one child in reading order.
+            int index = 0;
+            foreach (var span in text.Spans)
+            {
+                if (span is not (HyperlinkSpan or InlineObjectSpan)) continue;
+                var child = text.Children[index++];
+                if (links.TryGetValue(span, out var target)) open.MarkdownLinkMenu(child, target.Address, target.Label);
+            }
+        }
+        return text;
     }
 
-    private static void AddInlines(ContainerInline children, List<TextSpan> spans, bool bold, bool italic, bool strike, string? link, Workspace? open)
+    private static void AddInlines(ContainerInline children, List<TextSpan> spans,
+        Dictionary<TextSpan, (string Address, string Label)> links, bool bold, bool italic, bool strike,
+        LinkInline? link, Workspace? open)
     {
         foreach (var inline in children)
         {
@@ -107,24 +128,24 @@ public sealed partial class Workspace
             }
             if (inline is EmphasisInline emphasis)
             {
-                AddInlines(emphasis, spans, bold || emphasis.DelimiterChar != '~' && emphasis.DelimiterCount >= 2,
+                AddInlines(emphasis, spans, links, bold || emphasis.DelimiterChar != '~' && emphasis.DelimiterCount >= 2,
                     italic || emphasis.DelimiterChar != '~' && emphasis.DelimiterCount % 2 == 1,
                     strike || emphasis.DelimiterChar == '~', link, open);
                 continue;
             }
             if (inline is LinkInline hyperlink)
             {
-                if (hyperlink.IsImage && open?.MarkdownImage(hyperlink, link) is { } image)
+                if (hyperlink.IsImage && open?.MarkdownImage(hyperlink, link?.Url) is { } image)
                 {
                     spans.Add(InlineObject(image, hyperlink.Title ?? hyperlink.Url ?? ""));
                     continue;
                 }
-                AddInlines(hyperlink, spans, bold, italic, strike, hyperlink.Url, open);
+                AddInlines(hyperlink, spans, links, bold, italic, strike, hyperlink, open);
                 continue;
             }
             if (inline is ContainerInline nested)
             {
-                AddInlines(nested, spans, bold, italic, strike, link, open);
+                AddInlines(nested, spans, links, bold, italic, strike, link, open);
                 continue;
             }
             string text = inline switch
@@ -134,13 +155,22 @@ public sealed partial class Workspace
                 HtmlEntityInline entity => entity.Transcoded.ToString(), HtmlInline html => html.Tag,
                 _ => inline.ToString() ?? ""
             };
-            string? target = inline is AutolinkInline autolink ? autolink.Url : link;
+            string? target = inline is AutolinkInline autolink ? autolink.Url : link?.Url;
             TextSpan span = Span(text);
             if (!string.IsNullOrWhiteSpace(target))
             {
                 if (Uri.TryCreate(target, UriKind.Absolute, out var url) && WebLink(url) is { } web)
                     span = Hyperlink(text, () => { _ = UriLauncher.Open(web); });
-                else if (open != null) span = Hyperlink(text, () => { _ = open.OpenMessageLink(target); });
+                else if (open != null) span = Hyperlink(text, () => open.RunInConversation(() => open.OpenMessageLink(target)));
+                if (span is HyperlinkSpan)
+                {
+                    string title = link == null ? text : string.Concat(link.Descendants().Select(item => item switch
+                    {
+                        LiteralInline part => part.Content.ToString(), CodeInline code => code.Content,
+                        HtmlEntityInline entity => entity.Transcoded.ToString(), _ => ""
+                    }));
+                    links[span] = (target, title.Length > 0 ? title : text);
+                }
             }
             if (bold) span.Bold();
             if (italic) span.Italic();
@@ -181,15 +211,16 @@ public sealed partial class Workspace
                 catch (FormatException) { return null; }
             }
             else return null;
+            void Show() => OpenImage(title, source);
             return Image(source).MaxWidth(Math.Max(1, window.Size.Width - 32)).MaxHeight(720).AccessibleName(title)
-                .Focusable().Clickable(redirect ?? (() => OpenImage(title, source)));
+                .Focusable().Clickable(redirect ?? Show).ContextMenu(MarkdownImageMenu(Show, address));
         }
         if (MarkdownFile.Parse(address) is not { } file) return null;
         if (file.Network)
             return Text(title).Wrap().Focusable().Clickable(redirect ?? (() => OpenDestination(address)));
         if (file.Resolve(EditorDirectory ?? "", MarkdownHome, IsLocalHost) is not { } path) return Text(title).Wrap();
         return new ImageThumbnail(this, title, OriginalFile(path), Math.Clamp(window.Size.Width - 32, 1, 720),
-            720, null, fitted: true, redirect);
+            720, null, fitted: true, redirect).ContextMenu(MarkdownImageMenu(() => OpenImage(title, null, OriginalFile(path)), address));
     }
 
     private string? MarkdownHome => IsLocalHost ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : Common.HostHome;
@@ -208,8 +239,9 @@ public sealed partial class Workspace
                 chosen = vector;
                 return Thumbnail(vector).ErrorContent(_ => Text(title).Wrap());
             });
-        return thumbnail.AccessibleName(title).Focusable().Clickable(redirect ?? (() =>
-            OpenImage(title, chosen, vectorFallback: chosen == vector ? null : vector)));
+        void Show() => OpenImage(title, chosen, vectorFallback: chosen == vector ? null : vector);
+        return thumbnail.AccessibleName(title).Focusable().Clickable(redirect ?? Show)
+            .ContextMenu(MarkdownImageMenu(Show, address.AbsoluteUri));
     }
 
     private async Task OpenMessageLink(string address)
