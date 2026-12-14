@@ -133,6 +133,7 @@ public sealed class AgentLifecycleTests
     public async Task ChildApprovalForwardsTheNativeChoiceAndSettlesOnce()
     {
         await using var f = new SessionFixture();
+        f.Host.Settings["orchestrate"] = Data("""{"child_approval":"manual"}""");
         var parent = f.Add("parent");
         parent.Extras["queue_held"] = true;
         var child = f.Add("child");
@@ -155,6 +156,7 @@ public sealed class AgentLifecycleTests
         var question = Queue(parent).Single()!.AsObject().Required("text");
         StringAssert.Contains(question, "approval_id: access");
         StringAssert.Contains(question, "notes.txt");
+        StringAssert.Contains(question, "The user answers it.");
         var result = parent.Records.Single()["event"]!;
         Assert.AreEqual("child_request_settled", (string?)result["type"]);
         Assert.AreEqual("permit", (string?)result["answer"]?["decision"]?["option"]);

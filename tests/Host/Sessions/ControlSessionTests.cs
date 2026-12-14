@@ -8,6 +8,64 @@ namespace Tcode.Host.Tests;
 public sealed class ControlSessionTests
 {
     [TestMethod]
+    public async Task ChildModesFollowThePersistedOrchestratePolicy()
+    {
+        await using var f = new SessionFixture();
+        var lead = f.Add("lead");
+        lead.Extras["queue_held"] = true;
+        await f.Host.StartAsync();
+        foreach (var (mode, expected) in new[]
+        {
+            ("manual", "ask"), ("orchestrator", "ask"), ("auto", "auto_review"), ("always_allow", "full_access")
+        })
+        {
+            var selected = await f.Host.OnHostAsync(async () =>
+            {
+                f.Host.Settings["orchestrate"] = new JsonObject { ["child_approval"] = mode };
+                var child = await f.Sessions.StartAgentThreadAsync(lead, HostPeer.Local, new()
+                {
+                    ["provider"] = "codex", ["request_id"] = mode, ["message"] = "Inspect notes", ["subagent"] = true
+                }, default);
+                var permissions = child.Meta["option_selections"]!.AsArray().Single(option => (string?)option?["id"] == "permissions");
+                return (string?)permissions?["value"];
+            });
+            Assert.AreEqual(expected, selected, mode);
+        }
+    }
+
+    [TestMethod]
+    public async Task ChildWorktreesRespectTheDefaultAndExplicitLocalSelection()
+    {
+        await using var repo = new TemporaryCheckout();
+        await repo.InitializeAsync();
+        var host = repo.Host;
+        var lead = repo.Session;
+        lead.Meta["provider"] = "codex";
+        lead.Meta["title"] = "Lead";
+        lead.Extras["queue_held"] = true;
+        host.Settings["orchestrate"] = Data("""{"child_worktrees":true}""");
+        var sessions = new SessionModule(Path.Combine(repo.Home.FullName, "scratch"));
+        host.Register(sessions);
+        await host.StartAsync();
+        Task<SessionState> Start(string? workspace) => host.OnHostAsync(() =>
+            sessions.StartAgentThreadAsync(lead, HostPeer.Local, new()
+            {
+                ["provider"] = "codex", ["request_id"] = workspace ?? "default", ["message"] = "Inspect files",
+                ["subagent"] = true, ["workspace"] = workspace
+            }, default));
+        var isolated = await Start(null);
+        Assert.AreNotEqual(repo.Root, isolated.Cwd);
+        Assert.AreEqual(repo.Root, (string?)isolated.Meta["worktree"]?["root_project_path"]);
+        Assert.AreEqual("initial\n", await File.ReadAllTextAsync(Path.Combine(isolated.Cwd, "file.txt")));
+        var local = await Start("local");
+        Assert.AreEqual(repo.Root, local.Cwd);
+        Assert.IsNull(local.Meta["worktree"]);
+        await host.InvokeAsync(HostPeer.Local, "command", "delete_session",
+            new() { ["session_id"] = isolated.Id, ["remove_worktree"] = true });
+        Assert.IsTrue(File.Exists(repo.FilePath("file.txt")));
+    }
+
+    [TestMethod]
     public async Task SelfSettlementRequiresConsentAndAuditsOnlyTheActiveGrant()
     {
         await using var f = new SessionFixture();

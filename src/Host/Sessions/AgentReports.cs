@@ -190,7 +190,7 @@ public sealed partial class SessionModule
         var lead = Parent(child);
         if (!child.Child || !remote && (lead == null || Archived(lead))) return;
         var data = message.Fields;
-        var mode = (string?)host.Settings["subagents"]?["child_approval"];
+        var mode = ChildApproval;
         bool approval = message.Kind == AgentKind.ApprovalRequested;
         string id = data.Required(approval ? "id" : "request_id");
         var active = ObjectAt(child.Extras, "callback_questions");

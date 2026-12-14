@@ -7,6 +7,7 @@ public sealed partial class SessionModule
     private const string ReportFooter = "\n\n---\nThe tcode_control report_result tool is the only channel through which your work reaches the thread that started you as its subagent; it cannot see your transcript, and your own turns, waits, background tasks and wake-ups never reach it. When your work is complete, send your complete final report through it once, then end your turn. Make the report self-contained: for a discussion, give your reasoning, recommendations, disagreements, and open questions; for execution, include files changed and commands actually run with their outcomes. Include the evidence behind your conclusions. Only if the tool call fails, write that same complete report as your final message instead — it is sent back as the fallback.";
 
     private readonly Dictionary<(string? Machine, string Caller, string Request), Task<SessionState>> starting = [];
+    private string ChildApproval => (string?)host.Settings["orchestrate"]?["child_approval"] ?? "auto";
 
     private static JsonObject Expectation() => new() { ["state"] = "expected", ["opened_at"] = Seconds };
 
@@ -64,7 +65,7 @@ public sealed partial class SessionModule
         bool isolate = Optional("workspace") switch
         {
             "local" => false, "worktree" when subagent => true,
-            null => subagent && Flag(host.Settings["subagents"]?["child_worktrees"]),
+            null => subagent && Flag(host.Settings["orchestrate"]?["child_worktrees"]),
             _ => throw Refused("Use local, or select worktree for a subagent.")
         };
         if (remote && options["attachments"] != null) throw Refused("Attachments cannot move between machines.");
@@ -121,7 +122,7 @@ public sealed partial class SessionModule
             else m["parent_session_id"] = caller.Id;
             if (permission != null)
             {
-                string pick = (string?)host.Settings["subagents"]?["child_approval"] switch
+                string pick = ChildApproval switch
                 {
                     "always_allow" => "permissive", "orchestrator" or "manual" => "default_value", _ => "recommended"
                 };
