@@ -6,6 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Common/ProviderPluginCommand.cs" Link="ProviderPluginCommand.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../Common/DeliveryPolicy.cs" Link="DeliveryPolicy.cs" />
     <Compile Include="../Common/IndexFingerprint.cs" Link="IndexFingerprint.cs" />
