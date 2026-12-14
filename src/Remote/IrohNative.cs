@@ -4,13 +4,12 @@ namespace Tcode.Remote;
 
 internal static partial class IrohNative
 {
+#if IROH_STATIC
+    // The iOS XCFramework is a static archive. Let the Apple linker retain and bind its symbols.
+    private const string Library = "__Internal";
+#else
     private const string Library = "iroh_ffi";
-    static IrohNative()
-    {
-        if (OperatingSystem.IsIOS())
-            NativeLibrary.SetDllImportResolver(typeof(IrohNative).Assembly,
-                (name, _, _) => name == Library ? NativeLibrary.GetMainProgramHandle() : 0);
-    }
+#endif
 
     [DllImport(Library, EntryPoint = "ffi_iroh_ffi_uniffi_contract_version", CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint UniffiContractVersion();

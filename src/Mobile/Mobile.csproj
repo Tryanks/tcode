@@ -15,7 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Tcode/*.cs" Link="%(Filename)%(Extension)" />
-    <ProjectReference Include="../Remote/Tcode.Remote.csproj" AdditionalProperties="IrohMobile=true" />
+    <ProjectReference Include="../Remote/Tcode.Remote.csproj" AdditionalProperties="IrohMobile=true;IrohPlatform=$(MobilePlatform)" />
   </ItemGroup>
   <ItemGroup Condition="'$(MobilePlatform)' == 'android'">
     <AndroidManifestOverlay Include="Android/Services.xml" />

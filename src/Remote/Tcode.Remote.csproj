@@ -4,6 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants Condition="'$(IrohPlatform)' == 'ios'">$(DefineConstants);IROH_STATIC</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Systola.Makaretu.Dns.Multicast" Version="2026.3.12" />

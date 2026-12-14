@@ -43,6 +43,7 @@ internal sealed partial class Connection
             {
                 using var network = AcquireDiscovery();
                 remote = await devices.ConnectAsync(hostId, cancel).ConfigureAwait(false);
+                MobileDiagnostics.Record("connected");
             }
             catch (IOException e)
             {

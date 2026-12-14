@@ -64,6 +64,7 @@ public sealed partial class Machines : Component
     protected override Node Build()
     {
         window = AppWindow.Current;
+        if (Mobile) window.Post(() => MobileDiagnostics.Record("mounted"));
         machineScope = Fuju.Scope.CurrentScope;
         void UpdatePreferences()
         {
@@ -504,12 +505,15 @@ public sealed partial class Machines : Component
         var lifetime = Unmounted;
         try
         {
+            MobileDiagnostics.Record("pairing");
             string id = await Connection.PairAsync(Invitation.Trim(), string.IsNullOrWhiteSpace(Address) ? null : Address.Trim()).ConfigureAwait(false);
             if (lifetime.IsCancellationRequested) return;
+            MobileDiagnostics.Record("paired");
             window.Post(() => { if (!lifetime.IsCancellationRequested) _ = OpenPairedHost(id, lifetime); });
         }
         catch (Exception ex)
         {
+            MobileDiagnostics.Record("pairing-failed", ex);
             if (!lifetime.IsCancellationRequested)
                 window.Post(() => { if (!lifetime.IsCancellationRequested) PairFailed(ex.Message); });
         }

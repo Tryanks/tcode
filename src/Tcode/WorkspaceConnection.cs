@@ -76,6 +76,7 @@ public sealed partial class Workspace
         catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { }
         catch (Exception error)
         {
+            MobileDiagnostics.Record("disconnected", error);
             window.Post(() => Disconnected(current, error.Message));
         }
     }

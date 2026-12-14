@@ -17,7 +17,6 @@
   </ItemGroup>
   <ItemGroup Condition="'$(IrohPlatform)' == 'ios'">
     <NativeReference Include="$(IrohFramework)" Kind="Static" ForceLoad="true" Frameworks="SystemConfiguration Network Security" />
-    <DirectPInvoke Include="iroh_ffi" />
   </ItemGroup>
   <Target Name="PrepareMobileIroh" BeforeTargets="PrepareForBuild"
           Condition="'$(IrohPlatform)' == 'android' or ('$(IrohPlatform)' == 'ios' and '$(IrohFramework)' == '$(IrohMobileDirectory)/Iroh.xcframework')"
