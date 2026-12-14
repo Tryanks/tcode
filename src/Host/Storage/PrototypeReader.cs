@@ -32,7 +32,7 @@ internal static class PrototypeReader
                     ["id"] = "library", ["name"] = "Custom ACP",
                     ["launch"] = new JsonObject
                     {
-                        ["type"] = "command", ["command"] = command.DeepClone(),
+                        ["kind"] = "custom", ["env"] = new JsonArray(), ["command"] = command.DeepClone(),
                         ["args"] = profile["Arguments"]?.DeepClone() ?? new JsonArray()
                     }
                 };

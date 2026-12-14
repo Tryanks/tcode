@@ -54,7 +54,9 @@ public sealed partial class HostRuntime : IAsyncDisposable
     public void NotifySettingsChanged()
     {
         SettingsChanged?.Invoke();
-        Invalidate("settings");
+        foreach (var subscriber in subscriptions.Where(s => s.Call.Type == "settings").ToArray())
+            Deliver(subscriber, Wire.Tag("settings_replaced", HostSettings.ForPeer(Settings, subscriber.Call.Peer)));
+        InvalidateWhere("scope", call => call.Peer.SpaceId != null);
         Changed();
     }
 
