@@ -237,6 +237,15 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         }
     }
 
+    fn side_question(
+        self: Arc<Self>,
+        _session: Session,
+        _session_id: acp::SessionId,
+        _question: String,
+    ) -> impl Future<Output = Result<crate::SideAnswer, String>> + Send {
+        async { Err("this ACP agent does not offer side questions".to_owned()) }
+    }
+
     fn client_services(&self) -> bool {
         true
     }
@@ -1652,6 +1661,17 @@ async fn handle_command<D: Dialect>(
                     if let Some(event) = rewind.await {
                         let _ = events.send(event).await;
                     }
+                })
+                .detach();
+        }
+        SessionCommand::AskSideQuestion { question, reply } => {
+            let asked =
+                dialect
+                    .clone()
+                    .side_question(session.clone(), session_id.clone(), question);
+            executor
+                .spawn(async move {
+                    let _ = reply.send(asked.await).await;
                 })
                 .detach();
         }

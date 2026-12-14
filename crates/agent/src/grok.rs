@@ -27,6 +27,7 @@ const API_KEY_AUTH_METHOD: &str = "xai.api_key";
 const ASK_USER_QUESTION: &str = "_x.ai/ask_user_question";
 const EXIT_PLAN_MODE: &str = "_x.ai/exit_plan_mode";
 const INTERJECT: &str = "_x.ai/interject";
+const SIDE_QUESTION: &str = "_x.ai/btw";
 const INTERJECTION: &str = "_x.ai/session/interjection";
 const QUEUE_CHANGED: &str = "_x.ai/queue/changed";
 const TASK_BACKGROUNDED: &str = "_x.ai/task_backgrounded";
@@ -733,6 +734,23 @@ impl Dialect for Grok {
         }
     }
 
+    async fn side_question(
+        self: Arc<Self>,
+        session: Session,
+        session_id: acp::SessionId,
+        question: String,
+    ) -> Result<crate::SideAnswer, String> {
+        let answer = session
+            .connection
+            .call_untyped(
+                SIDE_QUESTION,
+                json!({ "sessionId": session_id.0.to_string(), "question": question }),
+            )
+            .await
+            .map_err(|err| describe(&err))?;
+        Ok(side_answer(&answer))
+    }
+
     fn client_services(&self) -> bool {
         false
     }
@@ -1191,6 +1209,16 @@ fn answer_lists(answers: Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
+fn side_answer(response: &Value) -> crate::SideAnswer {
+    crate::SideAnswer {
+        text: response
+            .str_ptr("/result/answer")
+            .map(str::to_owned)
+            .filter(|text| !text.trim().is_empty()),
+        instructions: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1210,6 +1238,15 @@ mod tests {
             let mut record: Value = serde_json::from_str(line).unwrap();
             (record["from"] == "client", record["message"].take())
         })
+    }
+
+    #[test]
+    fn a_side_answer_is_read_from_where_grok_nests_it() {
+        let answer = side_answer(&json!({"result": {"answer": "The secret word is **PELICAN**."}}));
+        assert_eq!(
+            answer.text.as_deref(),
+            Some("The secret word is **PELICAN**.")
+        );
     }
 
     fn replay(fixture: &str) -> Vec<AgentEvent> {

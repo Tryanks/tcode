@@ -228,6 +228,7 @@ pub fn session_status(id: &str, provider: ProviderKind) -> SessionStatus {
         goal: None,
         goal_control: None,
         manual_compaction: false,
+        side_questions: false,
         harness_option_labels: false,
         background_control: None,
         rewind: None,

@@ -705,6 +705,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         imm_unit MoveToBackground { session_id item_id } => app.move_to_background(&session_id, item_id);
         imm_unit StopBackgroundTask { session_id task_id } => app.stop_background_task(&session_id, task_id, cx);
         imm_unit CompactContext { session_id } => app.compact_context(&session_id, cx);
+        pend AskSideQuestion { session_id question } => { let answer = app.ask_side_question(&session_id, question, cx); cx.spawn_background(async move { answer?.recv().await.map_err(|_| ProtocolError::new("side_question_unanswered", "The provider stopped before it answered."))?.map(CommandResponse::SideAnswer).map_err(|error| ProtocolError::new("side_question_failed", error)) }) };
         imm_unit SetGoal { session_id objective status } => app.change_goal(&session_id, agent::SessionCommand::SetGoal { objective, status }, cx);
         imm_unit ClearGoal { session_id } => app.change_goal(&session_id, agent::SessionCommand::ClearGoal, cx);
         imm_unit RespondApproval { session_id request_id decision } => app.respond_approval(&session_id, request_id, decision, cx);

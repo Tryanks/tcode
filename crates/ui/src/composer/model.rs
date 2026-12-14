@@ -11,6 +11,7 @@ pub(super) enum SlashIntent {
     Model,
     Compact,
     Goal(GoalIntent),
+    SideQuestion(Option<String>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -40,6 +41,19 @@ pub(super) fn parse_goal(text: &str, control: agent::GoalControl) -> Option<Goal
         "resume" if control.pause => GoalIntent::Resume,
         objective => GoalIntent::Set(objective.to_owned()),
     })
+}
+
+pub(super) fn side_questions_offered(state: &crate::store::ComposerState) -> bool {
+    !state.conversation_read_only && state.side_questions
+}
+
+pub(super) fn parse_side_question(text: &str) -> Option<Option<String>> {
+    let rest = text.trim().strip_prefix("/btw")?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let question = rest.trim();
+    Some((!question.is_empty()).then(|| question.to_owned()))
 }
 
 pub(super) fn compact_offered(state: &crate::store::ComposerState) -> bool {
@@ -155,13 +169,20 @@ pub(super) fn slash_command(
     text: &str,
     compact_offered: bool,
     goal_offered: Option<agent::GoalControl>,
+    side_questions_offered: bool,
 ) -> Option<SlashIntent> {
     match text.trim() {
         "/model" => Some(SlashIntent::Model),
         "/compact" if compact_offered => Some(SlashIntent::Compact),
         text => goal_offered
             .and_then(|control| parse_goal(text, control))
-            .map(SlashIntent::Goal),
+            .map(SlashIntent::Goal)
+            .or_else(|| {
+                side_questions_offered
+                    .then(|| parse_side_question(text))
+                    .flatten()
+                    .map(SlashIntent::SideQuestion)
+            }),
     }
 }
 
@@ -184,6 +205,7 @@ pub(super) enum MenuAccept {
     InsertCommand(String),
     InsertLater,
     InsertGoal,
+    InsertSideQuestion,
     OpenModelPicker,
 }
 

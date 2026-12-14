@@ -171,6 +171,9 @@ pub struct Composer {
     image_load_generation: u64,
     pending_image_loads: usize,
     next_image_order: u64,
+    side_questions:
+        std::collections::HashMap<String, Vec<components::side_questions::SideQuestion>>,
+    next_side_question: u64,
     queued_refill: Option<(String, u64, String)>,
     queue_drag: Option<components::queue_strip::QueueDrag>,
     stop_wait: Option<(Instant, gpui::Task<()>)>,
@@ -421,6 +424,8 @@ impl Composer {
             image_load_generation: 0,
             pending_image_loads: 0,
             next_image_order: 0,
+            side_questions: Default::default(),
+            next_side_question: 0,
             queued_refill: None,
             queue_drag: None,
             stop_wait: None,
@@ -855,6 +860,7 @@ impl Composer {
         let composer_state = self.composer_state(cx);
         let compact_offered = compact_offered(&composer_state);
         let goal_offered = goal_offered(&composer_state);
+        let side_questions_offered = side_questions_offered(&composer_state);
         let current_goal = composer_state.goal.clone();
         let terminal_contexts = composer_state.terminal_contexts.clone();
         if !self.has_sendable_content(cx) {
@@ -909,13 +915,18 @@ impl Composer {
             return;
         }
         if terminal_contexts.is_empty()
-            && let Some(command) = slash_command(&text, compact_offered, goal_offered)
+            && let Some(command) =
+                slash_command(&text, compact_offered, goal_offered, side_questions_offered)
         {
             if let SlashIntent::Goal(GoalIntent::Edit) = command {
                 match current_goal {
                     Some(goal) => self.edit_goal(&goal.objective, window, cx),
                     None => window.notify_info(t!("goal_usage"), cx),
                 }
+                return;
+            }
+            if let SlashIntent::SideQuestion(None) = command {
+                window.notify_info(t!("btw_usage"), cx);
                 return;
             }
             input.update(cx, |state, cx| state.replace_all("", window, cx));
@@ -927,6 +938,11 @@ impl Composer {
                     self.workspace_store.update(cx, |store, _cx| {
                         store.compact_context_for(self.session_id.clone().unwrap_or_default())
                     });
+                }
+                SlashIntent::SideQuestion(question) => {
+                    if let Some(question) = question {
+                        self.ask_side_question(question, cx);
+                    }
                 }
                 SlashIntent::Goal(intent) => {
                     self.workspace_store.update(cx, |store, _cx| match intent {
@@ -2094,6 +2110,7 @@ impl Composer {
             let panel = self.render_goal_strip(&shown.value, window, cx);
             panels.push(column_fold(&shown, panel));
         }
+        panels.extend(self.render_side_questions(window, cx));
         panels.extend(self.render_force_terminate(window, cx));
         panels.extend(self.render_queue_strip(window, cx));
         panels

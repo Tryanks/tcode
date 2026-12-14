@@ -8,6 +8,10 @@ impl Mapper {
         let Some(request_id) = response.str_at("request_id") else {
             return Vec::new();
         };
+        if let Some(reply) = self.pending_side_questions.remove(request_id) {
+            let _ = reply.try_send(side_answer(response));
+            return Vec::new();
+        }
         if let Some(reply) = self.pending_usage_reads.remove(request_id) {
             let _ = reply.try_send(usage_response(response).map_err(|error| error.to_string()));
             return Vec::new();

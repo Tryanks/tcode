@@ -266,6 +266,7 @@ pub struct Caps {
     pub session_transfer: bool,
     pub session_move: bool,
     pub relayed_history: bool,
+    pub side_questions: bool,
 }
 
 impl Caps {
@@ -295,6 +296,7 @@ impl Caps {
         session_transfer: false,
         session_move: false,
         relayed_history: false,
+        side_questions: false,
     };
 }
 
@@ -412,6 +414,7 @@ impl ProviderKind {
         match self {
             ProviderKind::ClaudeCode => Caps {
                 supports_steering: true,
+                side_questions: true,
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
@@ -453,6 +456,7 @@ impl ProviderKind {
             },
             ProviderKind::Codex => Caps {
                 supports_steering: true,
+                side_questions: true,
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
@@ -519,6 +523,7 @@ impl ProviderKind {
             },
             ProviderKind::OpenCode => Caps {
                 supports_steering: true,
+                side_questions: true,
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
@@ -559,6 +564,7 @@ impl ProviderKind {
             },
             ProviderKind::Grok => Caps {
                 supports_steering: true,
+                side_questions: true,
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RELAYED_REWIND),
@@ -1871,6 +1877,11 @@ pub enum SessionCommand {
     },
     ClearGoal,
     #[cfg(feature = "process")]
+    AskSideQuestion {
+        question: String,
+        reply: smol::channel::Sender<Result<SideAnswer, String>>,
+    },
+    #[cfg(feature = "process")]
     ReadAccountUsage {
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
     },
@@ -2046,6 +2057,7 @@ pub async fn start_session(
 
 crate::wire::wire_types! {
     pub struct TurnRetry { turn_id: String, retry_at: Option<u64> }
+    pub struct SideAnswer @eq { text: Option<String>, ? instructions: String }
     pub struct LeftSession { id: String, ? profile: String, ? acp_agent: String, * options: OptionSelection, resume: ResumeCursor }
     pub enum AgentEvent @tag_type {
         TurnRetry { retry: Option<TurnRetry> },

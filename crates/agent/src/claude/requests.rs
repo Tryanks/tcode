@@ -38,6 +38,22 @@ impl Mapper {
         })
     }
 
+    pub(super) fn ask_side_question(
+        &mut self,
+        question: String,
+        reply: smol::channel::Sender<Result<crate::SideAnswer, String>>,
+    ) -> Value {
+        let msg = self.control_request(json!({
+            "subtype": "side_question",
+            "question": question,
+        }));
+        if let Some(request_id) = msg.str_at("request_id") {
+            self.pending_side_questions
+                .insert(request_id.to_owned(), reply);
+        }
+        msg
+    }
+
     pub(super) fn begin_preview(
         &mut self,
         checkpoint_id: String,

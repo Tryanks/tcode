@@ -430,6 +430,29 @@ impl WorkspaceStore {
         })
     }
 
+    pub fn ask_side_question_for(
+        &self,
+        session_id: String,
+        question: String,
+        cx: &mut App,
+    ) -> Task<Result<agent::SideAnswer, tcode_protocol::ProtocolError>> {
+        let command = self.command(
+            Command::AskSideQuestion {
+                session_id,
+                question,
+            },
+            cx,
+        );
+        cx.spawn(async move |_| match command.await {
+            Ok(CommandResponse::SideAnswer(answer)) => Ok(answer),
+            Ok(other) => Err(tcode_protocol::ProtocolError::new(
+                "side_question_failed",
+                format!("unexpected answer {other:?}"),
+            )),
+            Err(error) => Err(error),
+        })
+    }
+
     pub fn chat_git_controls_for(
         &self,
         session_id: Option<&str>,

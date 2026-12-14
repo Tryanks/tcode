@@ -237,6 +237,7 @@ impl AppState {
                 | Command::SteerQueued { .. }
                 | Command::RetryTurn { .. }
                 | Command::CompactContext { .. }
+                | Command::AskSideQuestion { .. }
         ) || matches!(command, Command::SetGoal { objective, status, .. }
             if objective.is_some() || *status == Some(agent::GoalStatus::Active))
         {

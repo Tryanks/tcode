@@ -291,6 +291,11 @@ impl AppState {
                                 }
                             }
                         }
+                        if let Some(resident) = state.resident_mut(&session_id) {
+                            for question in std::mem::take(&mut resident.side_questions) {
+                                let _ = commands.try_send(question);
+                            }
+                        }
                         if commands.configuration_changed() && !state.rewind_requests.contains_key(&session_id) {
                             state.resume_provider_queue(&session_id, cx);
                             return;
@@ -310,6 +315,7 @@ impl AppState {
                         if (matches_active || matches_parked) && execution.allowed().is_err() {
                             if let Some(session) = state.resident_mut(&session_id) {
                                 session.runtime = Runtime::Idle;
+                                session.side_questions.clear();
                             }
                             state.resume_provider_queue(&session_id, cx);
                             return;
@@ -321,6 +327,7 @@ impl AppState {
                                 resident.turn_in_flight = false;
                                 resident.background_task_count = 0;
                                 resident.background.clear();
+                                resident.side_questions.clear();
                             }
                             state.settle_rewind_unanswered(
                                 &session_id,

@@ -1185,6 +1185,49 @@ fn startup_failure_reports_exit_status_and_stderr_tail() {
 }
 
 #[test]
+fn a_side_question_samples_the_latest_turn_even_while_it_runs() {
+    with_actor(async |mut actor, events| {
+        let (reply, answer) = smol::channel::bounded(1);
+        actor
+            .cmd(SessionCommand::AskSideQuestion {
+                question: "Which command is running?".into(),
+                reply,
+            })
+            .await;
+        let turns = sent(&mut actor).await;
+        assert_eq!(turns["method"], "thread/turns/list");
+        assert_eq!(
+            turns["params"],
+            j(
+                r#"{"threadId":"thread-1","limit":1,"sortDirection":"desc","itemsView":"notLoaded"}"#
+            )
+        );
+        actor
+            .line(json!({"id": turns["id"], "result": j(r#"{"data":[{"metadata":null,"id":"turn-7","clientTurnId":null,"rootTurnId":null,"items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1767225600,"completedAt":null,"durationMs":null}],"nextCursor":"c-1","backwardsCursor":"c-0"}"#)}))
+            .await;
+        let sample = sent(&mut actor).await;
+        assert_eq!(sample["method"], "thread/sample");
+        assert_eq!(
+            sample["params"],
+            j(
+                r#"{"threadId":"thread-1","expectedTurnId":"turn-7","allowInProgressTurn":true,"prompt":"Which command is running?"}"#
+            )
+        );
+        actor
+            .line(json!({"id": sample["id"], "result": j(r#"{"sourceTurnId":"turn-7","responseId":"resp-1","text":null,"inputTokens":16834,"cachedInputTokens":15232,"outputTokens":12}"#)}))
+            .await;
+        assert_eq!(
+            answer.try_recv().unwrap(),
+            Ok(crate::SideAnswer {
+                text: None,
+                instructions: None,
+            })
+        );
+        assert!(events.try_recv().is_err());
+    });
+}
+
+#[test]
 fn notification_mappers_and_usage_read_preserve_wire_contracts() {
     with_actor(async |mut actor, events| {
         let (reply, answer) = smol::channel::bounded(1);

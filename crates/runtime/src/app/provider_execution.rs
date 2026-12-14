@@ -303,6 +303,7 @@ pub(super) fn command_uses_model(command: &SessionCommand) -> bool {
         SessionCommand::SendTurn { .. }
         | SessionCommand::Steer { .. }
         | SessionCommand::RetryTurn { .. }
+        | SessionCommand::AskSideQuestion { .. }
         | SessionCommand::Compact => true,
         SessionCommand::SetGoal { objective, status } => {
             objective.is_some() || *status == Some(agent::GoalStatus::Active)

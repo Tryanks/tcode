@@ -115,6 +115,7 @@ impl Composer {
                     .harness_name_for(self.session_id.as_deref(), cx);
                 let compact_offered = compact_offered(&composer);
                 let goal_offered = goal_offered(&composer).is_some();
+                let side_questions_offered = side_questions_offered(&composer);
                 let mut builtins: Vec<(&str, &str, MenuAccept)> = vec![
                     (
                         "model",
@@ -132,6 +133,13 @@ impl Composer {
                 }
                 if goal_offered {
                     builtins.push(("goal", "composer.cmd_goal_desc", MenuAccept::InsertGoal));
+                }
+                if side_questions_offered {
+                    builtins.push((
+                        "btw",
+                        "composer.cmd_btw_desc",
+                        MenuAccept::InsertSideQuestion,
+                    ));
                 }
                 let mut rows: Vec<MenuRow> = builtins
                     .into_iter()
@@ -154,6 +162,7 @@ impl Composer {
                     .into_iter()
                     .filter(|c| !(compact_offered && c.name == "compact"))
                     .filter(|c| !(goal_offered && c.name == "goal"))
+                    .filter(|c| !(side_questions_offered && c.name == "btw"))
                     .map(|c| MenuRow {
                         primary: format!("/{}", c.name),
                         secondary: c.description.clone().unwrap_or_default(),
@@ -251,6 +260,7 @@ impl Composer {
             }
             MenuAccept::InsertLater => self.replace_trigger("/later ", window, cx),
             MenuAccept::InsertGoal => self.replace_trigger("/goal ", window, cx),
+            MenuAccept::InsertSideQuestion => self.replace_trigger("/btw ", window, cx),
             MenuAccept::OpenModelPicker => {
                 self.replace_trigger("", window, cx);
                 self.model_picker_token = self.model_picker_token.wrapping_add(1);

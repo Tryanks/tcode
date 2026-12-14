@@ -472,6 +472,21 @@ fn launch_args(
 
 const USAGE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
+fn side_answer(response: &Value) -> Result<crate::SideAnswer, String> {
+    if response.str_at("subtype") == Some("error") {
+        return Err(response
+            .str_owned("error")
+            .unwrap_or_else(|| response.get("error").unwrap_or(response).to_string()));
+    }
+    Ok(crate::SideAnswer {
+        text: response
+            .str_ptr("/response/response")
+            .map(str::to_owned)
+            .filter(|text| !text.trim().is_empty()),
+        instructions: None,
+    })
+}
+
 fn usage_response(response: &Value) -> Result<Value, AgentError> {
     if response.str_at("subtype") == Some("error") {
         let error = response
@@ -1069,6 +1084,14 @@ impl SessionActor for ClaudeActor {
                         }
                     }
                     None => log::debug!("claude: worktree answer for unknown request {request_id}"),
+                }
+            }
+            SessionCommand::AskSideQuestion { question, reply } => {
+                let msg = self.mapper.ask_side_question(question, reply);
+                if write_line(&mut self.stdin, &msg).await.is_err()
+                    && let Some(request_id) = msg.str_at("request_id")
+                {
+                    self.mapper.pending_side_questions.remove(request_id);
                 }
             }
             SessionCommand::ReadAccountUsage { reply } => {
@@ -1823,6 +1846,8 @@ pub(crate) struct Mapper {
     pending_background_moves: HashMap<String, PendingBackgroundMove>,
     deferred_background_moves: HashSet<String>,
     pending_usage_reads: HashMap<String, smol::channel::Sender<Result<Value, String>>>,
+    pending_side_questions:
+        HashMap<String, smol::channel::Sender<Result<crate::SideAnswer, String>>>,
     pending_initialize: Option<String>,
     pending_worktrees: HashMap<String, WorktreeRequest>,
     subagent_worktrees: HashMap<String, (PathBuf, PathBuf)>,

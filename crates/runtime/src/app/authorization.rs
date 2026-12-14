@@ -335,7 +335,7 @@ impl AppState {
                     setup(session_id)?;
                     attachment_paths.iter().try_for_each(|path| self.authorize_attachment(path, project_ids, cx))
                 }
-                Command::RetryTurn { session_id, .. } | Command::CompactContext { session_id } | Command::SetGoal { session_id, .. } | Command::ClearGoal { session_id } => {
+                Command::RetryTurn { session_id, .. } | Command::CompactContext { session_id } | Command::AskSideQuestion { session_id, .. } | Command::SetGoal { session_id, .. } | Command::ClearGoal { session_id } => {
                     session(session_id)?;
                     setup(session_id)
                 }
