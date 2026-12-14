@@ -23,6 +23,18 @@ public sealed partial class Workspace
     internal bool IsToolOpen(string mode) => Page == "tools" && (ToolMode(mode) == ToolPage.Terminal
         ? TerminalDockOpen : SideDockOpen && (ToolPage)SideTool == ToolMode(mode));
 
+    private string? pendingTerminalOpen;
+
+    private void StartRequestedTerminal()
+    {
+        if (pendingTerminalOpen == null || SessionStatus is not { } status) return;
+        string requested = pendingTerminalOpen;
+        pendingTerminalOpen = null;
+        if (requested == SessionId && TerminalDockOpen && !ViewOnly && ToolAllowed("terminals") &&
+            !ToolBool(status, "terminal_open"))
+            Command("toggle_terminal_panel", ToolSession(SessionId));
+    }
+
     internal void OpenTool(string mode)
     {
         var tool = ToolMode(mode);
@@ -35,8 +47,8 @@ public sealed partial class Workspace
         if (tool == ToolPage.Terminal)
         {
             TerminalDockOpen = true;
-            if (!ViewOnly && ToolAllowed("terminals") && SessionStatus is { } status && !ToolBool(status, "terminal_open"))
-                Command("toggle_terminal_panel", ToolSession(SessionId));
+            pendingTerminalOpen = SessionId;
+            StartRequestedTerminal();
         }
         else
         {
@@ -52,6 +64,7 @@ public sealed partial class Workspace
     {
         if (terminal)
         {
+            pendingTerminalOpen = null;
             TerminalDockOpen = false;
             if (!ViewOnly && SessionId.Length > 0) Command("close_terminal_panel", ToolSession(SessionId));
         }
@@ -64,6 +77,7 @@ public sealed partial class Workspace
     private void SetToolScreen(string screen)
     {
         var slot = paneSlot ?? PaneList.FirstOrDefault(p => p.Id == 0);
+        if (screen != "tools") pendingTerminalOpen = null;
         if (slot != null) slot.Screen = screen;
         Page = screen;
         SaveDeviceNavigation(SessionId, screen);
