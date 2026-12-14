@@ -282,6 +282,26 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
 }
 
 #[test]
+fn a_store_with_a_native_subagent_mirror_parented_to_itself_still_opens() {
+    let store = TestStore::new("self-parented-mirror");
+    stored_thread(
+        &store,
+        "fork",
+        ProviderKind::ClaudeCode,
+        store.root(),
+        |m| {
+            m.parent_session_id = Some("fork".into());
+            m.native_subagent = Some("toolu_fork".into());
+        },
+    );
+
+    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), None);
+    let snapshot = host.next_snapshot();
+    assert!(snapshot.summary.activity.contains_key("fork"));
+    host.shutdown();
+}
+
+#[test]
 fn archiving_in_flight_forking_unforkable_and_unwritable_relaunch_are_refused() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("refused-operations");

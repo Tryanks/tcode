@@ -85,7 +85,7 @@ impl TranscriptMapper {
                     }
                 }
                 Some("tool_use") => {
-                    let Some(id) = block.str_at("id") else {
+                    let Some(id) = block.str_at("id").filter(|id| *id != self.parent_id) else {
                         continue;
                     };
                     let name = block.str_at("name").unwrap_or("tool").to_owned();
@@ -432,6 +432,33 @@ mod tests {
         ));
         assert!(tail.read_appended().unwrap().is_empty());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_fork_transcript_does_not_make_its_own_spawn_a_nested_subagent() {
+        let mut mapper = TranscriptMapper::new("toolu_fork");
+        let lines = [
+            r#"{"type":"assistant","isSidechain":true,"message":{"id":"m0","content":[{"type":"tool_use","id":"toolu_fork","name":"Agent","input":{"subagent_type":"fork","description":"Inherited spawn","prompt":"go"}}]}}"#,
+            r#"{"type":"user","isSidechain":true,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_fork","content":"forked"}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_nested","name":"Agent","input":{"subagent_type":"general-purpose","description":"Nested","prompt":"look"}}]}}"#,
+        ];
+        let events: Vec<_> = lines
+            .iter()
+            .flat_map(|line| mapper.map_value(&serde_json::from_str(line).unwrap()))
+            .collect();
+
+        let subagents: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ItemStarted(item) | AgentEvent::ItemCompleted(item)
+                    if matches!(item.content, ItemContent::Subagent { .. }) =>
+                {
+                    Some((item.id.as_str(), item.parent_item_id.as_deref()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(subagents, [("toolu_nested", Some("toolu_fork"))]);
     }
 
     #[test]

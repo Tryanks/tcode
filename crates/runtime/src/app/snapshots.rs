@@ -546,6 +546,9 @@ impl<'a> ActivityProjection<'a> {
         if let Some(holds) = self.holding.borrow().get(parent_id) {
             return *holds;
         }
+        self.holding
+            .borrow_mut()
+            .insert(parent_id.to_owned(), false);
         let holds = self.children.get(parent_id).is_some_and(|children| {
             children.iter().any(|index| {
                 let child = &self.state.sessions[*index];
