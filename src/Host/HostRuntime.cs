@@ -66,9 +66,9 @@ public sealed partial class HostRuntime : IAsyncDisposable
         => Sessions.TryGetValue(id, out var session) ? session
             : throw new ProtocolException("session_not_found", "The thread no longer exists.");
 
-    public void Append(SessionState session, AgentEvent message, JsonNode? origin = null, JsonObject? author = null)
+    public void Append(SessionState session, AgentEvent message, JsonNode? origin = null, JsonObject? author = null, long? timestamp = null)
     {
-        var record = new JsonObject { ["ts"] = Wire.Now, ["event"] = message.ToJson() };
+        var record = new JsonObject { ["ts"] = timestamp ?? Wire.Now, ["event"] = message.ToJson() };
         if (origin is not null) record["origin"] = origin.DeepClone();
         if (author is not null) record["author"] = author.DeepClone();
         session.Records.Add(record);
