@@ -99,7 +99,7 @@ internal sealed partial class HostFiles(string scratchRoot) : IHostModule
         }
     }
 
-    private static long ReadLimit(JsonNode? value)
+    internal static long ReadLimit(JsonNode? value)
     {
         if (value is null) return long.MaxValue;
         if (ulong.TryParse(value.ToString(), CultureInfo.InvariantCulture, out var limit))

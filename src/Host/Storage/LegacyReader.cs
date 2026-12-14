@@ -37,7 +37,6 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
                 ?? throw new InvalidDataException("Invalid control activity in " + activity);
         }
         if (library is not null) PrototypeReader.Import(host, library, cancel);
-        AssignProjects();
         Report("publishing", host.Sessions.Count, host.Sessions.Count);
     }
 
@@ -132,7 +131,7 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         {
             Meta = new()
             {
-                ["id"] = id, ["title"] = id, ["provider"] = "codex", ["cwd"] = Root,
+                ["id"] = id, ["title"] = id, ["provider"] = "codex",
                 ["created_at"] = now, ["updated_at"] = now, ["archived_at"] = now,
                 ["pull_requests"] = new JsonArray(), ["option_selections"] = new JsonArray()
             },
@@ -142,11 +141,26 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         return recovered;
     }
 
-    private void AssignProjects()
+    internal void AssignProjects()
     {
         foreach (var session in host.Sessions.Values)
         {
-            if (session.ProjectId is not null || session.Meta["cwd"] is null) continue;
+            if (session.Meta["pull_requests"] is JsonArray pulls)
+                foreach (var stale in pulls.OfType<JsonObject>().Where(link => (string?)link["source"] == "created").ToArray())
+                    pulls.Remove(stale);
+            var known = session.ProjectId is { } key ? host.Projects.GetValueOrDefault(key) : null;
+            if (session.Meta["cwd"] is not JsonValue raw || !raw.TryGetValue<string>(out var path) || string.IsNullOrWhiteSpace(path))
+            {
+                if (known?["root"] is JsonValue root && root.TryGetValue<string>(out var folder) && !string.IsNullOrWhiteSpace(folder))
+                    session.Meta["cwd"] = folder;
+                else
+                {
+                    // No project is known. Keep the history, but never run an old queue in the profile directory.
+                    session.Meta["cwd"] = Path.Combine(Root, "managed", "unresolved", Guid.NewGuid().ToString("N"));
+                    session.Extras["recovered"] = true;
+                }
+            }
+            if (known != null) continue;
             var project = host.Projects.Values.FirstOrDefault(p => (string?)p["root"] == session.Cwd);
             if (project is null)
             {

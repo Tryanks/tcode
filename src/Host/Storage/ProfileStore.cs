@@ -100,6 +100,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         {
             reader.Load();
             NormalizeWorkspaces();
+            reader.AssignProjects();
             Commit(Capture(), cancel);
         }
         else
@@ -108,6 +109,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             host.Extras = JsonNode.Parse(globals!)!.AsObject();
             LoadState(cancel);
             NormalizeWorkspaces();
+            reader.AssignProjects();
             reader.Repair();
         }
     }

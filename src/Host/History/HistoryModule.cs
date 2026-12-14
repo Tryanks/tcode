@@ -151,7 +151,7 @@ public sealed class HistoryModule : IHostModule, IOriginalSource
     private JsonObject ReadImage(HostCall call)
     {
         var (base64, _) = ImageContent(call);
-        long limit = (long?)call.Args["max_bytes"] ?? long.MaxValue;
+        long limit = HostFiles.ReadLimit(call.Args["max_bytes"]);
         if (!call.Peer.IsLocal) limit = Math.Min(limit, HostFiles.NetworkLimit);
         if (base64.Length / 4L * 3 - (base64.EndsWith("==", StringComparison.Ordinal) ? 2 : base64.EndsWith('=') ? 1 : 0) > limit)
             throw new ProtocolException("image_too_large", "This image exceeds the requested limit.");
