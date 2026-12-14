@@ -76,16 +76,16 @@ public sealed partial class Workspace
     {
         var command = Field(data, "command");
         var expanded = new Signal<bool>(false);
-        return Dynamic(() =>
+        string Preview()
         {
             _ = ConversationControlsRevision;
-            var preview = (bool?)Settings?["shorten_long_commands"] == false ? command : ShortCommand(command, columns.Value);
-            var main = Text(expanded.Value ? command : preview).Font(CodeFont).Wrap().Selectable().Grow().MinWidth(0);
-            var head = Row(main, CopyMessage(() => command, label: "chat.copy_command")).AlignItems(Align.Start).Gap(8);
-            if (preview == command) return head;
-            return Column(head, SubtleButton(L(expanded.Value ? "tools.show_less" : "chat.callback_card.show_all"),
-                () => expanded.Value = !expanded.Value).AlignSelf(Align.Start)).Gap(4).AlignItems(Align.Stretch);
-        });
+            return (bool?)Settings?["shorten_long_commands"] == false ? command : ShortCommand(command, columns.Value);
+        }
+        var main = Text(() => expanded.Value ? command : Preview()).Font(CodeFont).Wrap().Selectable().Grow().MinWidth(0);
+        var header = Row(main, CopyMessage(() => command, label: "chat.copy_command")).AlignItems(Align.Start).Gap(8);
+        return Column(header, Show(() => Preview() != command, () =>
+            Dynamic(() => SubtleButton(L(expanded.Value ? "tools.show_less" : "chat.callback_card.show_all"),
+                () => expanded.Value = !expanded.Value).AlignSelf(Align.Start)))).Gap(4).AlignItems(Align.Stretch);
     }
 
     private Node ActivityDetails(ConversationEntry entry)

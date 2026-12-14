@@ -52,7 +52,9 @@ public sealed class CommandCardTests
         var details = app.Within("activity-detail-run");
         foreach (string value in new[] { "exit 2", "> yes", "> no", "No output" })
             Assert.IsTrue(details.FindAll<TextNode>().Any(node => node.Content == value), value);
-        app.Click(details.FindByLabel("Copy command"));
+        var bounds = details.FindByLabel("Copy command").BoundsInWindow;
+        app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+        app.RunUntilIdle();
         Assert.AreEqual("build example", app.Platform.TestClipboard.Text);
     }
 
