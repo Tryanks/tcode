@@ -47,7 +47,7 @@ impl Backend {
                 &mut meta.session_transfer_from,
                 self.session_transfer_from,
             ),
-            pending_relay: std::mem::replace(&mut active.pending_relay, self.pending_relay),
+            pending_relay: std::mem::replace(&mut meta.pending_relay, self.pending_relay),
             provider_commands: std::mem::replace(
                 &mut active.provider_commands,
                 self.provider_commands,

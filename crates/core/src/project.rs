@@ -76,6 +76,14 @@ crate::serde_types! {
         title: String,
         ? branch: Option<String>,
     }
+
+    pub struct PendingRelay {
+        from_provider: ProviderKind,
+        ? from_model: Option<String>,
+        ? from_profile: Option<String>,
+        ? from_acp_agent: Option<String>,
+        = from_options: Vec<OptionSelection>,
+    }
 }
 
 fn stored_pending_fork<'de, D>(deserializer: D) -> Result<Option<agent::ForkPoint>, D::Error>
@@ -120,6 +128,7 @@ crate::serde_types! {
         ? worktree: Option<WorktreeInfo>,
         ? other_worktrees: Vec<OwnedWorktree>,
         = resume_cursor: Option<ResumeCursor>,
+        ? pending_relay: Option<PendingRelay>,
         #[serde(deserialize_with = "stored_pending_fork")]
         ? pending_fork: Option<agent::ForkPoint>,
         ? fork_origin: Option<ForkOrigin>,
@@ -315,7 +324,7 @@ impl SessionMeta {
                 pull_requests pull_request_watches_paused pull_request_reviews
                 pull_request_operations profile_id project_id archived_at settled_at
                 settled_override unsettled_at auto_settle_disabled_at pinned_at pin_order
-                draft_text worktree other_worktrees resume_cursor pending_fork fork_origin
+                draft_text worktree other_worktrees resume_cursor pending_relay pending_fork fork_origin
                 moved_from handoff_due session_transfer_from imported_from option_selections
                 acp_agent_id collaboration_id guide_for parent_session_id native_subagent
                 cancelled_at expectation follow_up parked_at settle_suggestion_dismissed_at

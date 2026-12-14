@@ -1414,7 +1414,7 @@ impl AppState {
         let (provider_option_selections, provider_option_unconfirmed) =
             running_options(session, &provider_option_descriptors);
         let (running_model, model_unconfirmed) = running_model(session);
-        let relay_confirmation = session.pending_relay.as_ref().and_then(|pending| {
+        let relay_confirmation = session.meta.pending_relay.as_ref().and_then(|pending| {
             has_meaningful_history(&session.timeline).then(|| {
                 (
                     self.provider_label(pending.from_provider, pending.from_profile.as_deref()),

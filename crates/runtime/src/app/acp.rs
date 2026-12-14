@@ -443,9 +443,7 @@ impl AppState {
                 return;
             }
             active.meta.model = model;
-            if active.pending_relay.is_none() {
-                self.preview_draft_or_persist_active(target_id, cx);
-            }
+            self.preview_draft_or_persist_active(target_id, cx);
             return;
         }
         let mut model = model;
@@ -453,11 +451,11 @@ impl AppState {
         let mut abandoned = false;
         if !active.draft {
             let source = active.pending_relay_source();
-            if active.pending_relay.is_some()
+            if active.meta.pending_relay.is_some()
                 && source.from_provider == ProviderKind::Acp
                 && source.from_acp_agent.as_deref() == Some(id)
             {
-                active.pending_relay = None;
+                active.meta.pending_relay = None;
                 model = model.or(source.from_model);
                 option_selections = source.from_options;
             } else {
@@ -474,9 +472,6 @@ impl AppState {
         active.provider_commands = provider_commands;
         if let Some(catalog) = &catalog {
             seed_from_catalog(active, catalog);
-        }
-        if active.pending_relay.is_some() {
-            return;
         }
         if abandoned {
             self.close_abandoned_turn(target_id, cx);

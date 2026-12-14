@@ -22,8 +22,8 @@ use crate::terminal::{
 use tcode_core::acp::{AcpAgentPatch, InstalledAcpAgent as InstalledAgent};
 use tcode_core::git::{GitAction, GitStatus, build_commit_prompt};
 use tcode_core::project::{
-    Project, SessionMeta, SettledOverride, WorktreeInfo, WorktreeSharing, descendant_session_ids,
-    project_name_from_root, rebase_path,
+    PendingRelay, Project, SessionMeta, SettledOverride, WorktreeInfo, WorktreeSharing,
+    descendant_session_ids, project_name_from_root, rebase_path,
 };
 use tcode_core::provider_status::ProviderSnapshot;
 use tcode_core::relay::{
@@ -287,8 +287,7 @@ mod tests;
 
 pub use active_session::{ActiveSession, QueuedMessage};
 use active_session::{
-    PendingRelay, PendingSteer, ReportHandover, Runtime, SendRouting, attachment_paths,
-    conversation_destination,
+    PendingSteer, ReportHandover, Runtime, SendRouting, attachment_paths, conversation_destination,
 };
 use orchestrate::McpWiring;
 pub use providers::NewEndpointProfile;

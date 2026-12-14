@@ -35,6 +35,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         worktree: None,
         other_worktrees: Vec::new(),
         resume_cursor: None,
+        pending_relay: None,
         pending_fork: None,
         fork_origin: None,
         moved_from: None,

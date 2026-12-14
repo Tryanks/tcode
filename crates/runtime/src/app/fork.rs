@@ -206,6 +206,7 @@ impl AppState {
         fork.profile_id = source.profile_id.clone();
         fork.resume_cursor = source.resume_cursor.clone();
         fork.session_transfer_from = source.session_transfer_from.clone();
+        fork.pending_relay = source.pending_relay.clone();
         if let Some(left) = plan.left {
             fork.provider = left.provider;
             fork.model = left.model;
@@ -214,6 +215,7 @@ impl AppState {
             fork.profile_id = left.session.profile;
             fork.resume_cursor = Some(left.session.resume);
             fork.session_transfer_from = None;
+            fork.pending_relay = None;
         }
         if fork.provider.caps().relayed_history {
             fork.resume_cursor = None;

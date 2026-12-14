@@ -89,16 +89,16 @@ impl AppState {
             })
             .filter(|home| accounts.contains(home) && accounts.contains(&target_home));
             let mut abandoned = false;
-            if active.pending_relay.is_some()
+            if active.meta.pending_relay.is_some()
                 && source.from_provider == provider
                 && source.from_profile == profile_id
             {
-                active.pending_relay = None;
+                active.meta.pending_relay = None;
                 if active.meta.session_transfer_from.as_ref() == Some(&target_home) {
                     active.meta.session_transfer_from = None;
                 }
             } else if let Some(home) = session_home {
-                active.pending_relay = None;
+                active.meta.pending_relay = None;
                 active.meta.session_transfer_from = (home != target_home).then_some(home);
             } else {
                 abandoned = active.park_pending_relay(source);
@@ -113,9 +113,6 @@ impl AppState {
             active.provider_commands = provider_commands;
             active.provider_options.clear();
             active.confirmed_option_selections.clear();
-            if active.pending_relay.is_some() {
-                return;
-            }
             if abandoned {
                 self.close_abandoned_turn(target_id, cx);
             }
@@ -135,9 +132,6 @@ impl AppState {
         active.meta.option_selections.extend(remembered_effort);
         if matches!(active.runtime, Runtime::Idle) {
             active.provider_options.clear();
-        }
-        if active.pending_relay.is_some() {
-            return;
         }
         self.preview_draft_or_persist_active(target_id, cx);
     }
