@@ -108,6 +108,55 @@ public sealed class McpTests
     }
 
     [TestMethod]
+    public async Task RejectedAttachmentRevokesOnlyThatLaunchAndAReplacementGetsFreshEndpoints()
+    {
+        await using var profile = new ToolProfile();
+        var first = profile.Add("first", provider: "pi");
+        var second = profile.Add("second");
+        var host = profile.Host;
+        host.Settings["computer_use"] = new JsonObject { ["enabled"] = true };
+        await host.StartAsync();
+        Task<IReadOnlyList<McpEndpoint>> Register(SessionState session) =>
+            host.OnHostAsync(() => host.Tools!.AttachAsync(session, default));
+        var initial = await Register(first);
+        var other = await Register(second);
+        Assert.HasCount(5, initial);
+        Assert.HasCount(4, other);
+        var endpoints = initial.Concat(other).ToArray();
+        Assert.AreEqual(1, endpoints.Select(server => server.Url.Authority).Distinct().Count());
+        Assert.AreEqual(endpoints.Length, endpoints.Select(server => server.Bearer).Distinct().Count());
+        var disclosure = first.Status["injected_tools"]!;
+        Assert.IsTrue(Flag(disclosure["attached"]));
+        foreach (var server in initial)
+        {
+            var listed = Objects(disclosure["servers"]).Single(row => Text(row["name"]) == server.Name);
+            using var rpc = new ToolClient(server);
+            var tools = Objects((await rpc.Rpc("tools/list"))["tools"]).ToArray();
+            Assert.AreEqual(Number(listed["tools"]), tools.LongLength);
+        }
+        await host.OnHostAsync(() =>
+        {
+            first.Extras["mcp_servers_attached"] = false;
+            host.Tools!.RefreshDisclosure(first);
+        });
+        Assert.IsFalse(Flag(first.Status["injected_tools"]?["attached"]));
+        Assert.IsEmpty(Objects(first.Status["injected_tools"]?["instructions"]));
+        using var peer = new ToolClient(other.Single(server => server.Name == McpServer.Control));
+        await peer.Rpc("ping");
+        var replacement = await Register(first);
+        Assert.IsTrue(Flag(first.Status["injected_tools"]?["attached"]));
+        foreach (var obsolete in initial)
+        {
+            using var stale = new ToolClient(obsolete);
+            using var response = await stale.Post("ping");
+            Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+            using var active = new ToolClient(replacement.Single(server => server.Name == obsolete.Name));
+            await active.Rpc("ping");
+        }
+        await peer.Rpc("ping");
+    }
+
+    [TestMethod]
     public async Task VisualFilesAreBoundedUtf8AndInlineWins()
     {
         await using var profile = new ToolProfile();

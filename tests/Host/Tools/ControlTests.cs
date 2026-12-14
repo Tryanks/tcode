@@ -132,6 +132,7 @@ public sealed partial class ControlTests
         Assert.IsNull(profile.Host.Settings["computer_use"]);
         using var agent = await connection.Open(child);
         string report = "验证完成 🟢\nNo further steps.";
+        await agent.Data("report_result", new() { ["text"] = "Initial draft" });
         var reply = await agent.Data("report_result", new() { ["text"] = report });
         Assert.AreEqual("turn_ends", Text(reply["delivered_when"]));
         Assert.AreEqual(report, Text(child.Extras["report_result"]));
@@ -322,6 +323,7 @@ public sealed partial class ControlTests
         await Space("set_projects", new() { ["id"] = space, ["project_ids"] = new JsonArray(profile.ProjectId) });
         await host.OnHostAsync(() => caller.Extras["turn_space"] = space);
         using var client = await connection.Open(caller);
+        using var other = await connection.Open(hidden);
         var projects = await client.Data("list_projects");
         Assert.AreEqual(profile.ProjectId, Text(Objects(projects["projects"]).Single()["id"]));
         var threads = await client.Data("list_threads", new() { ["scope"] = "host" });
@@ -338,6 +340,13 @@ public sealed partial class ControlTests
         await Space("set_projects", new() { ["id"] = space, ["project_ids"] = new JsonArray() });
         using var denied = await client.Post("ping");
         Assert.AreEqual(System.Net.HttpStatusCode.Forbidden, denied.StatusCode);
+        await other.Rpc("ping");
+        await Space("set_projects", new() { ["id"] = space, ["project_ids"] = new JsonArray(profile.ProjectId) });
+        await client.Rpc("ping");
+        await host.OnHostAsync(() => host.Tools!.DetachAsync(caller.Id));
+        using var ended = await client.Post("ping");
+        Assert.AreEqual(System.Net.HttpStatusCode.Unauthorized, ended.StatusCode);
+        Assert.AreEqual(hidden.Id, Text((await other.Data("get_thread", new() { ["thread_id"] = "self" }))["id"]));
     }
 
     [TestMethod]

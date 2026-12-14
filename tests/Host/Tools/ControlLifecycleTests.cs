@@ -61,6 +61,48 @@ public sealed partial class ControlTests
     }
 
     [TestMethod]
+    public async Task ForkAndMessageReceiptsExpireAfterTwoHundredOtherKeyedWrites()
+    {
+        await using var profile = new SessionFixture();
+        var lead = profile.Add("lead");
+        var target = profile.Add("work");
+        AddTurn(target, 1);
+        target.Meta["resume_cursor"] = Data("""{"thread_id":"current"}""");
+        profile.Add("sibling").Meta["parent_session_id"] = "other-lead";
+        var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(lead);
+        var batch = Data("""{"request_id":"fork","changes":[{"thread_id":"work","op":"fork"}]}""");
+        var message = new JsonObject
+        {
+            ["request_id"] = "send", ["text"] = "Follow up", ["thread_ids"] = new JsonArray(target.Id),
+            ["mode"] = new JsonObject { ["schedule"] = new JsonObject { ["at"] = Wire.Now / 1000 + 7200 } }
+        };
+        async Task<string> Fork() => (await client.Data("control_thread", batch))["results"]![0]!.AsObject().Required("new_thread_id");
+        var held = await Fork();
+        await client.Data("send_message", message);
+        var change = Data("""
+            {"changes":[{"thread_id":"work","op":{"set_model":{"model":"editor"}}},{"thread_id":"sibling","op":"cancel"}]}
+            """);
+        async Task Set(int number)
+        {
+            change["request_id"] = $"model-{number}";
+            var response = await client.Data("control_thread", change);
+            Assert.AreEqual("applied", Text(response["results"]?[0]?["outcome"]));
+            Assert.AreEqual("skipped", Text(response["results"]?[1]?["outcome"]));
+        }
+        for (int i = 0; i < 198; ++i) await Set(i);
+        Assert.AreEqual(held, await Fork());
+        await client.Data("send_message", message);
+        Assert.AreEqual(1, Objects(target.Extras["queue"]).Count());
+        for (int i = 198; i < 201; ++i) await Set(i);
+        Assert.AreNotEqual(held, await Fork());
+        await client.Data("send_message", message);
+        Assert.AreEqual(2, Objects(target.Extras["queue"]).Count());
+        Assert.AreEqual(200, Objects(profile.Host.Extras["control_activity"]).Count());
+    }
+
+    [TestMethod]
     public async Task RewindUsesLocalJournalFilesAndWaitsForTheRecordedOutcome()
     {
         await using var profile = new SessionFixture();
