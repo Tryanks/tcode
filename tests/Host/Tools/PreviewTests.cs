@@ -81,6 +81,41 @@ public sealed class PreviewTests
     }
 
     [TestMethod]
+    public async Task McpCancellationRetiresOnlyTheRequestedPreviewAndImagesSurviveTheWire()
+    {
+        await using var profile = new ToolProfile();
+        var caller = profile.Add();
+        await profile.Host.StartAsync();
+        var endpoints = await profile.Host.OnHostAsync(() => profile.Host.Tools!.AttachAsync(caller, default));
+        using var client = new ToolClient(endpoints.Single(e => e.Name == McpServer.Preview));
+        var renderer = await Connect(profile, profile.First);
+        var pending = client.Call("preview_wait_for", new() { ["selector"] = "#ready" }, id: 5);
+        var wait = await Request(profile, renderer, "WaitFor");
+        var capture = client.Call("preview_screenshot", new() { ["fullPage"] = true }, id: 6);
+        var image = await Request(profile, renderer, "Screenshot");
+        using var response = await client.Post("notifications/cancelled", new() { ["requestId"] = 5 }, id: null);
+        Assert.AreEqual(System.Net.HttpStatusCode.Accepted, response.StatusCode);
+        var cancellation = await profile.Next(renderer, e => Text(e["type"]) == "preview_request_cancelled");
+        Assert.AreEqual(wait, Number(cancellation["content"]?["request_id"]));
+        Assert.IsTrue(Flag((await pending)["isError"]));
+        const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        await profile.Command("preview_reply", new()
+        {
+            ["request_id"] = image, ["response"] = new JsonObject
+            {
+                ["Ok"] = new JsonObject { ["Image"] = new JsonObject { ["mime"] = "image/png", ["data_base64"] = png } }
+            }
+        });
+        var block = Objects((await capture)["content"]).Single();
+        Assert.AreEqual("image", Text(block["type"]));
+        Assert.AreEqual("image/png", Text(block["mimeType"]));
+        Assert.AreEqual(png, Text(block["data"]));
+        var retry = client.Data("preview_status", id: 5);
+        await profile.Command("preview_reply", Reply(await Request(profile, renderer, "Status"), new JsonObject()));
+        Assert.AreEqual(profile.First.Id, Text((await retry)["renderedOn"]));
+    }
+
+    [TestMethod]
     public async Task InputAfterSnapshotRequestStaysVisibleAndRevokedOperationsAreCancelled()
     {
         await using var profile = new ToolProfile();

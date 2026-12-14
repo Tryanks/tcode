@@ -131,6 +131,89 @@ public sealed class McpTests
     }
 
     [TestMethod]
+    public async Task ThreadReviewToolsShareStoredStacksAndWatchesWithControlOffline()
+    {
+        await using var repo = new TemporaryCheckout();
+        repo.Host.Register(new ToolsModule());
+        repo.Session.Meta["provider"] = "codex";
+        var endpoints = await repo.Host.OnHostAsync(() => repo.Host.Tools!.AttachAsync(repo.Session, default));
+        using var client = new ToolClient(endpoints.Single(e => e.Name == McpServer.PullRequests));
+        using var control = new ToolClient(endpoints.Single(e => e.Name == McpServer.Control));
+        Assert.AreEqual(5, Objects((await client.Rpc("tools/list"))["tools"]).Count());
+        JsonObject Url(int number) => new() { ["url"] = $"https://github.com/Example/Project/pull/{number}" };
+        var second = new JsonObject { ["host"] = "github.com", ["repository"] = "example/project", ["number"] = 2 };
+        Assert.IsFalse(Flag((await client.Data("link_pull_request", Url(1)))["alreadyLinked"]));
+        Assert.IsFalse(Flag((await client.Data("link_pull_request", second))["alreadyLinked"]));
+        Assert.IsTrue(Flag((await client.Data("link_pull_request", Url(2)))["alreadyLinked"]));
+        var key = new PullKey("github.com", "example/project", 1);
+        await repo.Host.OnHostAsync(() =>
+        {
+            var first = PullRequestLinks.Find(repo.Session, key)!;
+            first["snapshot"] = new JsonObject
+            {
+                ["state"] = "open", ["title"] = "Base layer", ["head_branch"] = "foundation",
+                ["base_branch"] = "main", ["checks"] = new JsonArray(new JsonObject { ["name"] = "build" })
+            };
+            first["stack"] = new JsonObject
+            {
+                ["status"] = "native", ["stack"] = new JsonObject
+                {
+                    ["id"] = "native-stack", ["number"] = 3, ["base"] = "main",
+                    ["layers"] = new JsonArray(new JsonObject { ["number"] = 1 }, new JsonObject { ["number"] = 2 })
+                }
+            };
+        });
+        var listing = await client.Data("list_thread_pull_requests");
+        Assert.AreEqual("native", Text(listing["chains"]?[0]?["kind"]));
+        Assert.AreEqual("agent", Text(listing["pullRequests"]?[0]?["source"]));
+        Assert.AreEqual("foundation", Text(listing["pullRequests"]?[0]?["headBranch"]));
+        Assert.AreEqual(2L, Number(listing["pullRequests"]?[1]?["stack"]?["position"]));
+        var cached = await control.Data("get_pull_request", new() { ["thread_id"] = "self", ["key"] = "example/project#1" });
+        Assert.AreEqual("build", Text(cached["pull_request"]?["snapshot"]?["checks"]?[0]?["name"]));
+        Assert.IsTrue(Flag((await client.Data("unlink_pull_request", second))["wasLinked"]));
+        Assert.IsFalse(await repo.Host.OnHostAsync(() => PullRequestLinks.Add(repo.Session, key with { Number = 2 },
+            "https://github.com/example/project/pull/2", "stack", false)));
+        Assert.AreEqual(1, Objects((await client.Data("list_thread_pull_requests"))["pullRequests"]).Count());
+        Assert.IsFalse(Flag((await client.Data("link_pull_request", Url(2)))["alreadyLinked"]));
+        Assert.IsTrue(Flag((await client.Data("watch_pull_request", Url(1)))["watching"]));
+        await repo.Command("set_pull_request_watches_paused", new() { ["paused"] = true });
+        var stopped = await client.Data("unwatch_pull_request", Url(1));
+        Assert.IsTrue(Flag(stopped["paused"]) && Flag(stopped["wasWatching"]) && !Flag(stopped["watching"]));
+        Assert.AreEqual(2, Objects((await client.Data("list_thread_pull_requests"))["pullRequests"]).Count());
+        await repo.Host.OnHostAsync(() => repo.Session.Meta["parent_session_id"] = "lead");
+        Assert.IsTrue(Flag((await client.Call("watch_pull_request", Url(1)))["isError"]));
+    }
+
+    [TestMethod]
+    public async Task ControlReadsPublicPreferencesAndCanOnlyApplyDisplayChanges()
+    {
+        await using var profile = new ToolProfile();
+        var session = profile.Add();
+        profile.Host.Register(new PreferencesModule());
+        profile.Host.Settings["profiles"] = JsonNode.Parse("""
+            {"development":{"name":"Work","env":[{"key":"FIRST","value":"private-value"},["SECOND","other-value"]]}}
+            """);
+        profile.Host.Settings["future_setting"] = "future-value";
+        await profile.Host.StartAsync();
+        var endpoints = await profile.Host.OnHostAsync(() => profile.Host.Tools!.AttachAsync(session, default));
+        using var client = new ToolClient(endpoints.Single(e => e.Name == McpServer.Control));
+        var answer = await client.Data("get_settings");
+        Assert.IsNotNull(answer["settings"]?["orchestrate"]);
+        var settings = answer["settings"]!.ToJsonString();
+        Assert.Contains("FIRST", settings);
+        Assert.Contains("SECOND", settings);
+        foreach (var secret in new[] { "private-value", "other-value", "future-value" }) Assert.DoesNotContain(secret, settings);
+        Assert.IsTrue(Flag((await client.Call("get_settings", new() { ["keys"] = new JsonArray("future_setting") }))["isError"]));
+        Assert.IsTrue(Flag((await client.Call("patch_settings", new() { ["patch"] = Wire.Tag("remote_hosting_enabled", true) }))["isError"]));
+        Assert.AreEqual("theme_mode", Text((await client.Data("patch_settings",
+            new() { ["patch"] = Wire.Tag("theme_mode", "dark") }))["applied"]));
+        var snapshot = (await profile.Snapshot("settings", new()))["content"];
+        Assert.AreEqual("dark", Text(snapshot?["theme_mode"]));
+        Assert.IsFalse(Flag(snapshot?["remote_hosting_enabled"]));
+        Assert.AreEqual("private-value", Text(snapshot?["profiles"]?["development"]?["env"]?[0]?["value"]));
+    }
+
+    [TestMethod]
     public async Task RoleProviderAndSettingsShapeTheRegisteredAndDisclosedTools()
     {
         await using var profile = new ToolProfile();

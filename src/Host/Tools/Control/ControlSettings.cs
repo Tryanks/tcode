@@ -7,11 +7,11 @@ internal sealed partial class ControlTools
 {
     private static readonly HashSet<string> KnownSettings =
     [
-        "source_control", "github", "language", "providers", "profiles", "codex_binary", "claude_binary",
+        "source_control", "language", "providers", "profiles", "codex_binary", "claude_binary",
         "theme_mode", "sidebar_collapsed", "word_wrap_diffs", "skip_delete_confirmation", "live_command_panel_disabled",
         "provider_update_checks_disabled", "inactive_frame_throttle_disabled", "background_commands_on_steer",
         "auto_settle_on_merge", "project_settlement_overrides", "project_merge_methods", "remove_agent_credits_on_merge",
-        "subagents", "computer_use", "browser", "control", "visualize", "collaborations", "model_guides",
+        "orchestrate", "computer_use", "browser", "control", "visualize", "collaborations", "model_guides",
         "settlement_automation", "title_generation", "collapsed_projects", "favorite_models", "project_sort",
         "sidebar_layout", "remote_hosting_enabled", "traverse", "remote_host_name", "last_visited", "last_project_id",
         "new_project_dir", "project_start", "project_start_custom", "acp_agents", "scroll_to_latest_on_send",
