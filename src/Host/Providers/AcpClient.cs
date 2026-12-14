@@ -36,7 +36,7 @@ internal sealed class AcpClient(string cwd, CancellationToken stopping, Action<s
                 var file = Path.GetFullPath(args.Required("path"), cwd);
                 var text = args.Text("content") ?? throw new ArgumentException("Missing text content.");
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                var before = File.Exists(file) ? await File.ReadAllTextAsync(file, new UTF8Encoding(false, true), cancel) : null;
+                var before = File.Exists(file) ? new UTF8Encoding(false, true).GetString(await File.ReadAllBytesAsync(file, cancel)) : null;
                 await File.WriteAllTextAsync(file, text, cancel);
                 written(file, before, text);
                 return new();
