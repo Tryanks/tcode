@@ -183,8 +183,7 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
         subscriptions.Add(key, subscription);
         try
         {
-            var snapshot = await host.InvokeAsync(peer, kind, call.Type, call.Args, call.Cancel,
-                after: call.After, knownIndex: call.KnownIndex);
+            var snapshot = await host.InvokeCoreAsync(kind, call);
             if (!ReferenceEquals(subscriptions.GetValueOrDefault(key), subscription) || (string?)snapshot["type"] == "unit")
                 Reply(id, "ack", "Ok", Wire.Unit());
             else SendEvent(snapshot, id);

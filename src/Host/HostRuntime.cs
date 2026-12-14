@@ -25,6 +25,7 @@ public sealed partial class HostRuntime : IAsyncDisposable
 
     public event Action? SettingsChanged;
     public event Action<HostPeer>? Disconnected;
+    public event Action<HostCall>? Subscribed;
     public event Action<HostCall>? Unsubscribed;
     public event Action<SessionState, AgentEvent>? Appended;
     public event Action? StateChanged;
@@ -114,7 +115,7 @@ public sealed partial class HostRuntime : IAsyncDisposable
         CancellationToken cancel = default, string? key = null, ulong? after = null, string? knownIndex = null)
         => context.InvokeAsync(() => InvokeCoreAsync(kind, new(peer, type, args, cancel, key, after, knownIndex)));
 
-    private async Task<JsonObject> InvokeCoreAsync(string kind, HostCall call)
+    internal async Task<JsonObject> InvokeCoreAsync(string kind, HostCall call)
     {
         call.Cancel.ThrowIfCancellationRequested();
         CheckAccess(call, kind);
@@ -205,6 +206,8 @@ public sealed partial class HostRuntime : IAsyncDisposable
         if (!topics.ContainsKey(call.Type)) throw new ProtocolException("unknown_topic", $"Unknown topic {call.Type}.");
         var sub = new Subscription(this, call, send);
         subscriptions.Add(sub);
+        try { Subscribed?.Invoke(call); }
+        catch { sub.Dispose(); throw; }
         return sub;
     }
 
