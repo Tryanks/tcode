@@ -8,6 +8,53 @@ namespace Tcode.Host.Tests;
 public sealed class ControlSessionTests
 {
     [TestMethod]
+    public async Task SelfSettlementRequiresConsentAndAuditsOnlyTheActiveGrant()
+    {
+        await using var f = new SessionFixture();
+        var thread = f.Add("working");
+        f.Host.Register(new ToolsModule());
+        await f.Host.StartAsync();
+        var endpoints = await f.Host.OnHostAsync(() => f.Host.Tools!.AttachAsync(thread, default));
+        using var client = new ToolClient(endpoints.Single(server => server.Name == McpServer.Control));
+        const string consent = "Settle this thread when it finishes";
+        var args = new JsonObject { ["when"] = "end_of_turn", ["consent_quote"] = "" };
+        var refused = await client.Call("settle_self", args);
+        Assert.AreEqual(true, (bool?)refused["isError"]);
+        Assert.IsNull(thread.Meta["self_settle"]);
+
+        args["consent_quote"] = consent;
+        Task Start(string id) => f.Host.OnHostAsync(() =>
+            f.Sessions.Receive(thread, new(AgentKind.TurnStarted, new() { ["turn_id"] = id })));
+        Task End(string id) => f.Host.OnHostAsync(() => f.Sessions.Receive(thread, new(AgentKind.TurnCompleted,
+            new() { ["turn_id"] = id, ["status"] = "completed", ["usage"] = null })));
+        await Start("revoked");
+        Assert.AreEqual("armed", (await client.Data("settle_self", args)).Required("status"));
+        await f.Command("revoke_self_settle", thread.Id);
+        await End("revoked");
+        Assert.IsNull(thread.Meta["settled_at"]);
+
+        await Start("withdrawn");
+        await client.Data("settle_self", args);
+        await f.Command("schedule_turn", thread.Id, """{"text":"follow up","due":{"after_secs":480},"attachment_paths":[]}""");
+        Assert.IsNull(thread.Meta["self_settle"]);
+        await f.Command("drop_queued", thread.Id, """{"id":1}""");
+        await End("withdrawn");
+        Assert.IsNull(thread.Meta["settled_at"]);
+
+        await Start("active");
+        await client.Data("settle_self", args);
+        Assert.AreEqual(consent, (string?)(await f.Topic("session_status", thread.Id))["control"]?["self_settle"]?["consent_quote"]);
+        Assert.IsNull(thread.Meta["settled_at"]);
+        await End("active");
+        Assert.IsNotNull(thread.Meta["settled_at"]);
+        Assert.IsNull(thread.Meta["self_settle"]);
+        var audit = thread.Records.Select(row => row["event"]!).Single(e => (string?)e["action"] == "settled_itself");
+        Assert.AreEqual(consent, (string?)audit["detail"]);
+        Assert.AreEqual(thread.Id, (string?)audit["actor_thread_id"]);
+        Assert.AreEqual("settled_itself", (string?)f.Host.Extras["control_activity"]?[0]?["action"]?["action"]);
+    }
+
+    [TestMethod]
     public async Task StartRequestsAreIdempotentAndConstrainedByTheCollaboration()
     {
         await using var f = new SessionFixture();

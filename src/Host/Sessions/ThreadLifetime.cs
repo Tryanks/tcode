@@ -357,7 +357,8 @@ public sealed partial class SessionModule
         var prs = Rows(m["pull_requests"]).Where(p => (string?)p["source"] != "dismissed").ToArray();
         if (m["self_settle"] is JsonObject grant)
         {
-            if (Rows(r.Extras["queue"]).Any(q => (string?)q["origin"] == "human"))
+            if ((string?)grant["consent_quote"] is not { Length: > 0 } quote || string.IsNullOrWhiteSpace(quote) ||
+                Rows(r.Extras["queue"]).Any(q => (string?)q["origin"] == "human"))
                 m.Remove("self_settle");
             else if (!r.SettleBlocked)
             {
@@ -370,6 +371,7 @@ public sealed partial class SessionModule
                 {
                     m.Remove("self_settle");
                     Settle(r, Seconds);
+                    host.Tools?.RecordSelfSettlement(r.State, quote);
                     return;
                 }
             }
