@@ -1,0 +1,170 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Fuju;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+#if !IOS && !ANDROID
+    private readonly Connection.Delivery ownedDelivery = new();
+    private Connection.Delivery delivery => paneOwner?.delivery ?? ownedDelivery;
+#endif
+    private Connection? ownedConnection;
+    private Connection? connection => paneOwner?.connection ?? ownedConnection;
+    private readonly PaneSubscriptions subscriptions = new();
+    private int failures;
+    private long connectedAt;
+    private bool reconnectScheduled;
+
+    private bool Current(Connection current) => connection == current && !Unmounted.IsCancellationRequested;
+
+    private async Task Connect()
+    {
+        if (Unmounted.IsCancellationRequested) return;
+        var old = connection;
+#if IOS || ANDROID
+        var current = new Connection();
+#else
+        var current = new Connection(delivery);
+#endif
+#if !IOS && !ANDROID && !TCODE_BROWSER
+        if (IsLocalHost)
+        {
+            MigrationState = "";
+            current.StartupChanged = status => window.Post(() => { if (Current(current)) UpdateMigration(status); });
+        }
+#endif
+        ownedConnection = current;
+        Online = false;
+        Error = "";
+        reconnectScheduled = false;
+        connectedAt = 0;
+        bool restore = old != null && Scope != null;
+        try
+        {
+            if (old != null) await old.DisposeAsync().ConfigureAwait(false);
+            if (Unmounted.IsCancellationRequested || connection != current)
+            {
+                await current.DisposeAsync().ConfigureAwait(false);
+                return;
+            }
+            await current.StartAsync(hostId.Length > 0 ? hostId : null,
+                envelope => window.Post(() =>
+                {
+                    if (!Current(current)) return;
+                    if (restore && (string?)envelope["event"]?["type"] == "scope_snapshot")
+                    {
+                        restore = false;
+                        var scope = envelope["event"]?["content"];
+                        if (!JsonNode.DeepEquals(Scope, scope?["scope"]) ||
+                            replica.ViewOnly != ((bool?)scope?["view_only"] ?? false))
+                        {
+                            subscriptions.Clear();
+                        }
+                        Receive(envelope);
+                        foreach (var (type, fields) in subscriptions.Watched())
+                            _ = Request("subscribe", type, fields, type == "session_events" ? PaneCursor((string?)fields?["session_id"]) : null);
+                    }
+                    else Receive(envelope);
+#if IOS || ANDROID
+                    if ((string?)envelope["event"]?["type"] is "session_snapshot" or "session_event" &&
+                        (string?)envelope["topic"]?["content"]?["session_id"] is { } session &&
+                        PaneCursor(session) is { } after)
+                        current.RememberApplied(session, after);
+#endif
+                }),
+                error => window.Post(() => Disconnected(current, error)),
+                error => window.Post(() => { if (Current(current)) Error = error; }),
+                online => window.Post(() => ShowAvailability(current, online))).ConfigureAwait(false);
+            window.Post(() =>
+            {
+                if (!Current(current) || current.Closed) return;
+                ShowAvailability(current, current.Available);
+                connectedAt = Stopwatch.GetTimestamp();
+                Subscribe("scope");
+            });
+        }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current.Closed) { }
+        catch (Exception error)
+        {
+            window.Post(() => Disconnected(current, error.Message));
+        }
+    }
+
+    private void ShowAvailability(Connection current, bool online)
+    {
+        if (!Current(current)) return;
+        Online = online;
+        var reconnecting = L("remote.state.reconnecting");
+        if (!online && Error.Length == 0) Error = reconnecting;
+        else if (online && Error == reconnecting) Error = "";
+    }
+
+    private void Disconnected(Connection current, string error)
+    {
+        if (!Current(current)) return;
+        Online = false;
+        Error = error;
+        if (reconnectScheduled || !current.CanRetry || IsLocalHost) return;
+        reconnectScheduled = true;
+        if (connectedAt != 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30)) failures = 0;
+        int seconds = Math.Min(30, 1 << Math.Min(failures, 5));
+        failures = Math.Min(5, failures + 1);
+        _ = RetryAfter(current, TimeSpan.FromSeconds(seconds * (0.8 + Random.Shared.NextDouble() * 0.4)));
+    }
+
+    private async Task RetryAfter(Connection current, TimeSpan delay)
+    {
+        try { await Task.Delay(delay, Unmounted).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+        window.Post(() => { if (Current(current) && !Online) _ = Connect(); });
+    }
+
+    private async Task<JsonNode?> Request(string kind, string type, JsonNode? content, long? after = null, Action<string>? onError = null)
+    {
+        var current = connection;
+        try
+        {
+            if (kind == "command") return await DispatchCommand(current, type, content).ConfigureAwait(false);
+            if (current == null || current.Closed) return null;
+            if (!Online && kind == "query") return null;
+            return await current.RequestAsync(kind, type, content, Unmounted, after).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current?.Closed == true) { return null; }
+        catch (Exception error)
+        {
+            if (onError != null) onError(error.Message);
+            else window.Post(() => { if (current == null ? !Unmounted.IsCancellationRequested : Current(current)) Error = error.Message; });
+            return null;
+        }
+    }
+
+    private Task<JsonNode?> DispatchCommand(Connection? current, string type, JsonNode? content)
+    {
+#if IOS || ANDROID
+        return current is { Closed: false } ? current.RequestAsync("command", type, content, Unmounted) : Task.FromResult<JsonNode?>(null);
+#else
+        return delivery.Send(hostId, type, content, Unmounted);
+#endif
+    }
+
+    private Task<JsonNode?> Query(string type, JsonObject? content = null) => Request("query", type, content);
+    internal Task<JsonNode?> SendCommand(string type, JsonObject? content = null) => Request("command", type, content);
+    private void Command(string type, JsonObject? content = null) => _ = SendCommand(type, content);
+    private void Subscribe(string type, JsonObject? content = null)
+    {
+        Workspace owner = paneOwner ?? this;
+        if (type is not ("scope" or "index" or "space_index" or "settings" or "providers" or "hosting" or "runtime_events")
+            && !owner.subscriptions.Start(this, type, content)) return;
+        _ = owner.Request("subscribe", type, content);
+    }
+
+    private void Unsubscribe(string type, JsonObject? content = null)
+    {
+        Workspace owner = paneOwner ?? this;
+        if (owner.subscriptions.Stop(this, type, content)) _ = owner.Request("unsubscribe", type, content);
+    }
+
+    private static JsonObject SessionFields(string id) => new() { ["session_id"] = id };
+}

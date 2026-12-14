@@ -1,0 +1,349 @@
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Fluent;
+using Fuju.Input;
+using Fuju.Theming;
+using static Fuju.UI;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+    private abstract record PaneLayout;
+    private sealed record Pane(int Id, Replica Thread) : PaneLayout
+    {
+        public Workspace? View { get; set; }
+        public string Screen { get; set; } = "chat";
+        public string? PendingEntry { get; set; }
+        public Node? Surface { get; set; }
+        public Node? FocusTarget { get; set; }
+        public List<string> History { get; } = [];
+        public int Cursor { get; set; } = -1;
+    }
+    private sealed record Split(PaneLayout First, PaneLayout Second, bool Vertical) : PaneLayout
+    {
+        public Signal<float> Position { get; init; } = new(float.NaN);
+    }
+
+    private readonly Workspace? paneOwner;
+    private readonly Pane? paneSlot;
+    private PaneLayout? layout;
+    private int nextPaneId;
+    [State] private partial int PaneRevision { get; set; }
+    [State] private partial int ActivePaneId { get; set; }
+    [State] private partial bool PaneZoom { get; set; }
+
+    private void OpenMachineChooser() => showMachines();
+
+    private Workspace(Workspace owner, Pane slot) : this(owner.HostId, owner.OpenMachineChooser)
+    {
+        paneOwner = owner;
+        paneSlot = slot;
+        replica = slot.Thread;
+        messageDrafts = owner.messageDrafts;
+        locale = owner.locale;
+        language = owner.language;
+        openLatest = false;
+    }
+
+    private PaneLayout LayoutTree => layout ??= new Pane(0, replica) { View = this };
+    private IEnumerable<Pane> PaneList => Leaves(LayoutTree);
+    private Pane ActivePane => PaneList.FirstOrDefault(p => p.Id == ActivePaneId) ?? PaneList.First();
+
+    private static IEnumerable<Pane> Leaves(PaneLayout tree) => tree is Pane leaf
+        ? [leaf] : Leaves(((Split)tree).First).Concat(Leaves(((Split)tree).Second));
+
+    private static PaneLayout? ChangePane(PaneLayout tree, Pane leaf, PaneLayout? replacement)
+    {
+        if (ReferenceEquals(tree, leaf)) return replacement;
+        if (tree is not Split branch) return tree;
+        var left = ChangePane(branch.First, leaf, replacement);
+        var right = ChangePane(branch.Second, leaf, replacement);
+        if (left == null) return right;
+        if (right == null) return left;
+        return ReferenceEquals(left, branch.First) && ReferenceEquals(right, branch.Second)
+            ? branch : branch with { First = left, Second = right };
+    }
+
+    // The GPUI header needs a 300 px overflow strip and a 28 px close button in each split pane.
+    private const float SplitPaneWidth = 300 + 28;
+    private const float SingleColumnWidth = 490;
+    private static readonly Pane WaitingPane = new(-1, new Replica());
+
+    private bool FitsPaneLayout(PaneLayout tree)
+    {
+        if (Design.CompactFor(window)) return false;
+        float floor = tree is Pane ? SingleColumnWidth : SplitPaneWidth;
+        float Width(PaneLayout node, bool leftEdge)
+        {
+            if (node is Split split)
+            {
+                float first = Width(split.First, leftEdge);
+                float second = Width(split.Second, false);
+                return split.Vertical ? Math.Max(first, second) : first + second;
+            }
+            var id = ((Pane)node).Thread.SessionId;
+            var thread = id.Length == 0 ? null : ThreadMeta(id);
+            bool parentLink = thread?["remote_parent"] != null ||
+                ((string?)thread?["parent_session_id"] is { } parent && ThreadMeta(parent) != null);
+            return floor + (parentLink ? 28 : 0) + (leftEdge && SidebarCollapsed ? Design.TrafficInset : 0);
+        }
+        float sidebar = SidebarCollapsed ? 0 : sidebarWidth.Value;
+        return Math.Max(SingleColumnWidth, Width(tree, true)) <= window.Size.Width - sidebar;
+    }
+
+    private bool CanSplitPane(Pane from, bool vertical) => PaneList.Count() < 6 &&
+        FitsPaneLayout(ChangePane(LayoutTree, from, new Split(from, WaitingPane, vertical))!);
+
+    private bool SplitActivePane(bool vertical, bool createDraft = true)
+    {
+        var from = ActivePane;
+        if (!CanSplitPane(from, vertical)) return false;
+        var into = new Pane(++nextPaneId, new Replica());
+        layout = ChangePane(LayoutTree, from, new Split(from, into, vertical));
+        ActivePaneId = into.Id;
+        PaneZoom = false;
+        Page = "chat";
+        PaneRevision++;
+        if (createDraft && !ViewOnly && !(from.Thread.Status?["draft"]?.GetValue<bool>() == true &&
+            string.IsNullOrEmpty((string?)ThreadMeta(from.Thread.SessionId)?["draft_text"])))
+            _ = CreatePaneDraft(from, into);
+        return true;
+    }
+
+    private async Task CreatePaneDraft(Pane from, Pane into)
+    {
+        var id = (string?)from.Thread.Status?["project_id"] ?? (string?)ThreadMeta(from.Thread.SessionId)?["project_id"];
+        var project = id != null ? Common.Projects.GetValueOrDefault(id) : null;
+        var response = project == null || (bool?)project["quick_chat"] == true
+            ? await SendCommand("start_scratch_draft")
+            : await SendCommand("start_draft", new() { ["project_id"] = id, ["cwd"] = (string?)project["root"] });
+        if (!PaneList.Contains(into) || into.Thread.SessionId.Length > 0 || response?["type"]?.ToString() != "session_id" ||
+            (string?)response["content"] is not { } created) return;
+        // The user may already have focused a different pane while the host was preparing the draft.
+        if (ActivePaneId == into.Id) SelectPaneSession(created, into, newlyCreated: true);
+        else SetThread(into, created, newlyCreated: true);
+    }
+
+    private void FocusNextPane(int direction)
+    {
+        var panes = PaneList.ToArray();
+        int current = Array.IndexOf(panes, ActivePane);
+        ActivePaneId = panes[(current + direction % panes.Length + panes.Length) % panes.Length].Id;
+        Page = "chat";
+        var active = ActivePane;
+        window.Post(() => active.FocusTarget?.Focus());
+    }
+
+    private void SelectPaneSession(string session, Pane target, bool newlyCreated = false)
+    {
+        navigationVersion++;
+        var existing = session.Length == 0 ? null : PaneList.FirstOrDefault(p => p.Thread.SessionId == session);
+        var slot = existing ?? target;
+        ActivePaneId = slot.Id;
+        Page = "chat";
+        slot.Screen = "chat";
+        SaveDeviceNavigation(session, "chat");
+        if (session.Length > 0 && (slot.Cursor < 0 || slot.History[slot.Cursor] != session))
+        {
+            if (slot.Cursor + 1 < slot.History.Count) slot.History.RemoveRange(slot.Cursor + 1, slot.History.Count - slot.Cursor - 1);
+            slot.History.Add(session);
+            slot.Cursor = slot.History.Count - 1;
+        }
+        SetThread(slot, session, newlyCreated);
+        if (slot.Id == 0 && session.Length == 0) Page = "chat";
+    }
+
+    private void OpenBeside(string id)
+    {
+        if (PaneList.FirstOrDefault(p => p.Thread.SessionId == id) is { } existing)
+        {
+            SelectPaneSession(id, existing);
+            return;
+        }
+        if (SplitActivePane(false, createDraft: false)) SelectPaneSession(id, ActivePane);
+    }
+
+    private void CloseActivePane(bool others)
+    {
+        var active = ActivePane;
+        if (layout == null || PaneList.Count() == 1) return;
+        layout = others ? active : ChangePane(LayoutTree, active, null);
+        if (!PaneList.Any(p => p.Id == 0) && SessionId.Length != 0) SelectThisPane("");
+        ActivePaneId = others ? active.Id : PaneList.First().Id;
+        PaneZoom = false;
+        Page = "chat";
+        PaneRevision++;
+    }
+
+    private void ResetPaneLayout()
+    {
+        if (SessionId.Length != 0) SelectThisPane("");
+        layout = new Pane(0, replica) { View = this };
+        ActivePaneId = 0;
+        PaneZoom = false;
+        PaneRevision++;
+    }
+
+    private long? PaneCursor(string? id) =>
+        PaneList.FirstOrDefault(p => p.Thread.SessionId == id)?.Thread.HistoryEnd;
+
+    private bool ObservesTerminal(JsonNode envelope) => envelope["topic"]?["content"] is JsonObject content &&
+        (paneOwner ?? this).subscriptions.Contains(this, "terminal", content);
+
+    private void DeliverPaneEvents(JsonNode envelope, bool threadEvent)
+    {
+        string? session = (string?)envelope["topic"]?["content"]?["session_id"];
+        var topic = (string?)envelope["topic"]?["type"];
+        var type = (string?)envelope["event"]?["type"];
+        foreach (var slot in PaneList.Where(p => p.Id != 0))
+        {
+            if (type == "index_remove_session" && slot.Thread.SessionId == (string?)envelope["event"]?["content"]?["session_id"])
+            {
+                if (slot.View is { } mounted) mounted.SelectThisPane("");
+                else slot.Thread.Select("");
+                continue;
+            }
+            if (slot.View is not { } view) continue;
+            if (threadEvent)
+            {
+                if (session != null && session != slot.Thread.SessionId) continue;
+                if (topic == "terminal" && !view.ObservesTerminal(envelope)) continue;
+                if (!slot.Thread.Accept(envelope)) continue;
+            }
+            view.OnToolsEvent(envelope);
+            view.OnConversationEvent(envelope);
+            view.Refresh();
+        }
+    }
+
+    private Node BuildChildPane()
+    {
+        var slot = paneSlot!;
+        slot.View = this;
+        SessionId = slot.Thread.SessionId;
+        Page = slot.Screen;
+        if (slot.PendingEntry is { } entry && SessionId.Length > 0)
+        {
+            messageHit = (SessionId, entry);
+            slot.PendingEntry = null;
+        }
+        if (SessionId.Length > 0)
+            foreach (var topic in ThreadTopics) Subscribe(topic, SessionFields(SessionId));
+        Unmounted.Register(() =>
+        {
+            foreach (var entry in paneOwner!.subscriptions.Watched(this)) Unsubscribe(entry.Type, entry.Content);
+            if (ReferenceEquals(slot.View, this)) slot.View = null;
+        });
+        return PaneBody(slot);
+    }
+
+    private Node HostPanes() =>
+        Show(() => MainPage == "settled", () => Dynamic(ThreadBrowserView), () =>
+            Dynamic(() =>
+            {
+                _ = PaneRevision;
+                return DrawPane(Design.Compact || PaneZoom ? ActivePane : LayoutTree);
+            }).Grow()).Grow();
+
+    private void ShowPanePage(string page)
+    {
+        var slot = ActivePane;
+        slot.Screen = page;
+        SaveDeviceNavigation(slot.Thread.SessionId, page);
+        if (slot.View is { } view) view.Page = page;
+        Page = slot.Id == 0 ? page : "chat";
+    }
+
+    private Node DrawPane(PaneLayout tree)
+    {
+        if (tree is Pane leaf) return leaf.Id == 0 ? PaneBody(leaf) : new Workspace(this, leaf).Grow();
+        var split = (Split)tree;
+        return SplitPanel(DrawPane(split.First), DrawPane(split.Second),
+            split.Vertical ? Orientation.Vertical : Orientation.Horizontal, 100, 100,
+            () => split.Position.Value, v => split.Position.Value = v).Grow();
+    }
+
+    private IEnumerable<(string Key, string Icon, Action Run)> AvailablePaneActions()
+    {
+        var count = PaneList.Count();
+        if (CanSplitPane(ActivePane, false)) yield return ("panes.split_right", "columns-2", () => SplitActivePane(false));
+        if (CanSplitPane(ActivePane, true)) yield return ("panes.split_down", "rows-2", () => SplitActivePane(true));
+        if (count > 1)
+        {
+            yield return ("panes.close", "close", () => CloseActivePane(false));
+            yield return ("panes.close_others", "close", () => CloseActivePane(true));
+            yield return (PaneZoom ? "panes.unzoom" : "panes.zoom", PaneZoom ? "minimize-2" : "maximize-2", () => PaneZoom = !PaneZoom);
+            if (!PaneZoom)
+            {
+                foreach (var (side, key) in new[] { ("left", NamedKey.ArrowLeft), ("right", NamedKey.ArrowRight),
+                    ("up", NamedKey.ArrowUp), ("down", NamedKey.ArrowDown) })
+                {
+                    if (Neighbor(key) == null) continue;
+                    yield return ("panes.focus_" + side, "arrow-" + side, () => PositionPane(key, false, false));
+                    yield return ("panes.swap_" + side, "arrow-" + side, () => PositionPane(key, true, false));
+                    if (ActivePane.Thread.SessionId.Length > 0)
+                        yield return ("panes.move_" + side, "arrow-" + side, () => PositionPane(key, false, true));
+                }
+                yield return ("panes.focus_next", "chevron-right", () => FocusNextPane(1));
+                yield return ("panes.focus_previous", "chevron-left", () => FocusNextPane(-1));
+            }
+        }
+        foreach (var (n, key, icon) in new[] { (1, "single", "square"), (2, "columns", "columns-2"),
+            (3, "one_beside_two", "layout-dashboard"), (4, "grid", "layout-dashboard") })
+            if (CanPreset(n, ActivePane)) yield return ("panes.layout_" + key, icon, () => Preset(n));
+        if (CanSpread(ActivePane))
+            yield return ("panes.spread_agents", "users", () => _ = SpreadThreads());
+    }
+
+    private Node PaneBody(Pane slot)
+    {
+        var owner = paneOwner ?? this;
+        void Activate()
+        {
+            if (owner.ActivePaneId != slot.Id) owner.ActivePaneId = slot.Id;
+        }
+        List<MenuEntry> Menus()
+        {
+            var menus = new List<MenuEntry>
+            {
+                MenuFlyoutItem(L("preview.back"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, -1)), isEnabled: () => slot.Cursor > 0),
+                MenuFlyoutItem(L("preview.forward"), WindowMenuAnchor.Action(window, () => owner.GoBack(slot, 1)), isEnabled: () => slot.Cursor + 1 < slot.History.Count)
+            };
+            void Add(string key, Action action) => menus.Add(MenuFlyoutItem(L(key), WindowMenuAnchor.Action(window, () => { Activate(); action(); })));
+            if (owner.CanSplitPane(slot, false)) Add("panes.split_right", () => owner.SplitActivePane(false));
+            if (owner.CanSplitPane(slot, true)) Add("panes.split_down", () => owner.SplitActivePane(true));
+            if (owner.PaneList.Count() > 1)
+            {
+                Add(owner.PaneZoom ? "panes.unzoom" : "panes.zoom", () => owner.PaneZoom = !owner.PaneZoom);
+                Add("panes.focus_next", () => owner.FocusNextPane(1));
+                Add("panes.focus_previous", () => owner.FocusNextPane(-1));
+                Add("panes.close", () => owner.CloseActivePane(false));
+                Add("panes.close_others", () => owner.CloseActivePane(true));
+            }
+            foreach (var (count, key) in new[] { (1, "single"), (2, "columns"), (3, "one_beside_two"), (4, "grid") })
+                if (owner.CanPreset(count, slot)) Add("panes.layout_" + key, () => owner.Preset(count));
+            if (owner.CanSpread(slot)) Add("panes.spread_agents", () => _ = owner.SpreadThreads());
+            return menus;
+        }
+        Node Header() => new ChatHeader(this, owner, slot, Menus);
+        Node Thread()
+        {
+            if (MainPage == "tools" && SessionId.Length > 0) return ToolDock(Header);
+            if (SessionId.Length == 0 && owner.PaneList.Count() > 1)
+            {
+                var prompt = Column(Design.Icon("columns-2", 24), Text(L("panes.waiting")).FontSize(16))
+                    .Gap(8).Foreground(Design.Muted).AlignItems(Align.Center).Justify(Justify.Center);
+                var close = Design.IconButton("close", L("panes.close"), () => { Activate(); owner.CloseActivePane(false); });
+                return Stack(prompt.AlignSelf(Align.Stretch),
+                    Row(close).Padding(8).AlignSelf(Align.End, Align.Start)).Grow();
+            }
+            Node body = MainPage == "tools" ? ToolsView() : SessionId.Length > 0 ? ConversationWithToolRail() : Conversation();
+            return Column(Header(), body.Grow()).AlignItems(Align.Stretch).Grow();
+        }
+        return slot.Surface = Column(
+            Show(() => Error.Length > 0 && paneOwner != null, () => Text(() => Error).Wrap()),
+            Dynamic(Thread).Grow()).AlignItems(Align.Stretch).Grow()
+            .OnPointerPressed(_ => Activate()).OnKeyDown(_ => Activate());
+    }
+}
