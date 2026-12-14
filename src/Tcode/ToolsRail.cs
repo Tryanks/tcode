@@ -130,21 +130,21 @@ public sealed partial class Workspace
 
         var agents = new List<Node>();
         int awaiting = 0;
-        foreach (var agent in ChildToolSessions())
+        foreach (var member in AgentRoster().Where(member => !member.Settled))
         {
-            string id = ToolString(agent, "id"), name = ToolString(agent, "title");
-            var activity = Common.Activity?[id]?["agent"];
-            bool pending = ToolString(activity, "delivery") == "awaiting_settle";
-            if (pending) awaiting++;
-            string state = pending ? L("agents.delivery_awaiting") : L("agents.state_" + (ToolString(activity, "execution") is { Length: > 0 } e ? e : "finished"));
-            string model = ToolString(agent, "model");
-            agents.Add(Column(Text(name).FontSize(14).Color(Design.Ink).MaxLines(1), Row(
-                Text(state).FontSize(12).LineHeight(16).Color(pending ? Design.Warning : Design.Muted),
-                Text(model.Length > 0 ? "· " + model : "").FontSize(12).LineHeight(16).Color(Design.Muted)).Gap(4))
-                .AlignItems(Align.Stretch).Gap(1).Padding(3, 3).Clickable(() => _ = OpenThreadAnchor(new(id, null, null), beside: true)).AccessibleName(name));
+            if (member.Awaiting) awaiting++;
+            string name = AgentTitle(member);
+            string model = member.Remote == null ? member.Model : GroupMachineTitle(member.Machine);
+            var label = Row(Text(L(member.StateLabel)).FontSize(12).LineHeight(16)
+                .Color(member.Awaiting || member.Approval ? Design.Warning : Design.Muted)).Gap(4);
+            if (model.Length > 0) label.Add(Text("· " + model).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).Grow());
+            var agent = Column(Text(name).FontSize(14).Color(Design.Ink).MaxLines(1), label)
+                .AlignItems(Align.Stretch).Gap(1).Padding(3, 3).Clickable(() => OpenAgent(member, showPanel: true))
+                .AccessibleName(name).TestId("rail-agent-" + member.Key);
+            if (AgentDetail(member) is { Length: > 0 } detail)
+                agent.Add(Text(detail).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1));
+            agents.Add(agent);
         }
-        foreach (var agent in ToolItems(SessionStatus?["native_subagents"]))
-            agents.Add(Text((string?)agent["description"] ?? ToolString(agent, "agent_type")).FontSize(14).MaxLines(1).Clickable(() => OpenTool("agents")));
         Card("bot", "agents.title", "agents", agents, awaiting > 0
             ? L(awaiting == 1 ? "agents.summary_unsettled_one" : "agents.summary_unsettled").Replace("%{count}", awaiting.ToString()) : null);
 

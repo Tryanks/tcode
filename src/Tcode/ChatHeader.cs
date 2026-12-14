@@ -67,8 +67,7 @@ public sealed partial class Workspace
         {
             if (chat.ToolAllowed("terminals")) yield return ("terminal", "panel-bottom", "chat.toggle_terminal");
             yield return ("tasks", "map", "chat.toggle_tasks");
-            if (ToolItems(chat.SessionStatus?["native_subagents"]).Any() ||
-                owner.Common.Sessions.Values.Any(s => (string?)s["parent_session_id"] == chat.SessionId))
+            if (chat.AgentRoster().Count > 0)
                 yield return ("agents", "users", "agents.toggle");
             if (chat.PreviewEnabled && chat.ToolAllowed("preview")) yield return ("preview", "globe", "chat.toggle_preview");
             yield return ("diff", "panel-right", "chat.toggle_diff");

@@ -43,7 +43,7 @@ public sealed partial class Workspace
         if (ToolAllowed("terminals")) Tab(ToolPage.Terminal, "terminal", "terminal.title");
         Tab(ToolPage.Changes, "diff", "diff.title");
         Tab(ToolPage.Tasks, "tasks", "tasks.tab");
-        if (selected == ToolPage.Agents || ToolItems(SessionStatus?["native_subagents"]).Any() || ChildToolSessions().Any())
+        if (selected == ToolPage.Agents || AgentRoster().Count > 0)
             Tab(ToolPage.Agents, "agents", "agents.title");
         Tab(ToolPage.PullRequests, "pull_requests", "pull_requests.title");
         if (PreviewEnabled && ToolAllowed("preview")) Tab(ToolPage.Preview, "preview", "preview.title");

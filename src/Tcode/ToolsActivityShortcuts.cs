@@ -49,37 +49,15 @@ public sealed partial class Workspace
 
     private Node? AgentActivityShortcut()
     {
-        var children = ChildToolSessions().ToList();
-        var mirrors = children.Where(child => child["native_subagent"] != null)
-            .ToLookup(child => ToolString(child, "native_subagent"));
-        var native = ToolItems(SessionStatus?["native_subagents"])
-            .Where(agent => !mirrors[ToolString(agent, "item_id")].Any(IsRowSettled)).ToList();
-        var dispatched = children.Where(child => child["native_subagent"] == null).ToList();
-        var deliveries = dispatched.Select(child =>
-        {
-            var activity = BrowserActivity(child)?["agent"]?["delivery"];
-            if (activity != null) return activity.ToString();
-            if (IsRowSettled(child)) return "settled";
-            if (child["cancelled_at"] != null || child["archived_at"] != null) return "not_delivered";
-            return ToolString(child["expectation"], "state") is "reported" or "unreported" or "failed"
-                ? "awaiting_settle" : "running";
-        }).ToList();
-        foreach (var remote in ToolItems(SessionMeta?["remote_children"]).Where(row => ToolBool(row, "subagent")))
-            deliveries.Add(ToolString(remote, "state") switch
-            {
-                "running" => "running",
-                "reported" or "failed" => ToolString(remote, "pending") == "settle" ? "settled" : "awaiting_settle",
-                "settled" => "settled",
-                _ => "not_delivered",
-            });
-        if (native.Count == 0 && deliveries.Count == 0 && mirrors.Count == 0) return null;
-        int count = deliveries.Count(value => value != "settled") + native.Count;
+        var roster = AgentRoster();
+        if (roster.Count == 0) return null;
+        int count = roster.Count(member => !member.Settled);
         string label = L(count switch { 0 => "agents.title", 1 => "agents.pill_one", _ => "agents.pill" })
             .Replace("%{count}", count.ToString());
         var content = Row(Design.Icon("bot", 16), Text(label).FontSize(14).LineHeight(20).Color(Design.Ink).MaxLines(1))
             .Gap(6).AlignItems(Align.Center);
-        bool running = deliveries.Contains("running") || native.Any(agent => ToolString(agent, "status") == "in_progress");
-        if (running || deliveries.Contains("awaiting_settle"))
+        bool running = roster.Any(member => !member.Settled && member.Running);
+        if (running || roster.Any(member => member.Awaiting))
             content.Add(Spacer().Width(6).Height(6).CornerRadius(3).Background(running ? Design.Blue : Design.Warning));
         return ActivityToolButton(content, label, "agents", "agents.title", OriginalAgentsPanel);
     }

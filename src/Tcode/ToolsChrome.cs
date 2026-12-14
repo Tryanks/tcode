@@ -124,11 +124,7 @@ public sealed partial class Workspace
                 return new ToolTab(Face(false), Face(true)).Role(SemanticRole.Tab)
                     .Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label).TestId("tool-" + tab.ToString().ToLowerInvariant());
             }
-            int Agents()
-            {
-                _ = Revision;
-                return ToolItems(SessionStatus?["native_subagents"]).Count() + ChildToolSessions().Count();
-            }
+            int Agents() => AgentRoster().Count(member => !member.Settled);
             int PullRequests()
             {
                 _ = Revision;
@@ -136,7 +132,7 @@ public sealed partial class Workspace
             }
             var tabs = new FittedToolTabs(Tab("diff.title", "file", ToolPage.Changes),
                     Tab("tasks.tab", "map", ToolPage.Tasks),
-                    Tab("agents.title", "bot", ToolPage.Agents, Agents).Visible(() => page == ToolPage.Agents || Agents() > 0),
+                    Tab("agents.title", "bot", ToolPage.Agents, Agents).Visible(() => page == ToolPage.Agents || AgentRoster().Count > 0),
                     Tab("pull_requests.title", "git-pull-request", ToolPage.PullRequests, PullRequests))
                 .Grow().MinWidth(0).Clip().Role(SemanticRole.TabList);
             var strip = Row(tabs, Spacer().Width(8),
