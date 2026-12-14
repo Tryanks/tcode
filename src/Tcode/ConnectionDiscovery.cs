@@ -1,11 +1,10 @@
 #if ANDROID
 using Android.Content;
 using Android.Net.Wifi;
-using System.Runtime.InteropServices;
 
 namespace Tcode;
 
-internal static partial class MobileDiscovery
+internal static class MobileDiscovery
 {
     private static readonly object gate = new();
     private static WifiManager.MulticastLock? lease;
@@ -35,34 +34,35 @@ internal static partial class MobileDiscovery
         lock (gate) permission?.TrySetResult(granted);
     }
 
-    [LibraryImport("tcode_fuju_mobile", EntryPoint = "tcode_mobile_multicast_callback")]
-    private static unsafe partial void Register(delegate* unmanaged<byte, void> callback);
+    private sealed class DiscoveryLock(WifiManager.MulticastLock held) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (gate) if (held.IsHeld) held.Release();
+        }
+    }
 
-    internal static unsafe void Install() => Register(&SetMulticast);
-
-    [UnmanagedCallersOnly]
-    private static void SetMulticast(byte acquire)
+    internal static IDisposable? Acquire()
     {
         lock (gate)
         {
             try
             {
-                if (acquire != 0)
+                if (lease == null)
                 {
-                    if (lease == null)
-                    {
-                        var context = Android.App.Application.Context;
-                        using var wifi = (WifiManager?)context.GetSystemService(Context.WifiService!);
-                        lease = wifi?.CreateMulticastLock("Tcode machine discovery");
-                        lease?.SetReferenceCounted(true);
-                    }
-                    lease?.Acquire();
+                    var context = Android.App.Application.Context;
+                    using var wifi = (WifiManager?)context.GetSystemService(Context.WifiService!);
+                    lease = wifi?.CreateMulticastLock("Tcode machine discovery");
+                    lease?.SetReferenceCounted(true);
                 }
-                else if (lease?.IsHeld == true) lease.Release();
+                if (lease == null) return null;
+                lease.Acquire();
+                return new DiscoveryLock(lease);
             }
             catch (Java.Lang.RuntimeException error)
             {
                 Android.Util.Log.Warn("Tcode", $"Multicast discovery unavailable: {error.Message}");
+                return null;
             }
         }
     }

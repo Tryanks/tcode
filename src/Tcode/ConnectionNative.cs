@@ -1,0 +1,199 @@
+#if !TCODE_BROWSER
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Tcode.Remote;
+
+namespace Tcode;
+
+internal sealed partial class Connection
+{
+    private RemoteClient? devices;
+    private RemoteConnection? remote;
+    private StreamReader? reader;
+    private StreamWriter? output;
+    private Task? heartbeat;
+    private readonly static SemaphoreSlim OutboxAccess = new(1, 1);
+
+#if TCODE_DESKTOP
+    internal static string DeviceDataDirectory => Host.ProfilePaths.DataDirectory;
+    private static RemoteClient Client() => new(DeviceDataDirectory);
+#endif
+
+    private async Task OpenAsync(string? hostId, CancellationToken cancel)
+    {
+        Stream receive, send;
+        if (string.IsNullOrEmpty(hostId))
+        {
+#if TCODE_DESKTOP
+            pipe = await AttachDesktopAsync(cancel).ConfigureAwait(false);
+            receive = send = pipe;
+#else
+            CanRetry = false;
+            throw new IOException("No paired machine selected.");
+#endif
+        }
+        else
+        {
+#if ANDROID
+            await MobileDiscovery.RequestLocalNetwork().WaitAsync(cancel);
+#endif
+            devices = Client();
+            try
+            {
+                using var network = AcquireDiscovery();
+                remote = await devices.ConnectAsync(hostId, cancel).ConfigureAwait(false);
+            }
+            catch (IOException e)
+            {
+                if (e.Message is "AuthenticationRejected" or "ProtocolMismatch" or "AccessClosed" or "Unknown machine.")
+                    CanRetry = false;
+                await devices.DisposeAsync().ConfigureAwait(false);
+                devices = null;
+                throw;
+            }
+            receive = remote.Input;
+            send = remote.Output;
+            Volatile.Write(ref transportPath, Route(remote.Path));
+        }
+        reader = new StreamReader(receive, Encoding.UTF8, false, 16384, leaveOpen: true);
+        output = new StreamWriter(send, new UTF8Encoding(false), 16384, leaveOpen: true) { NewLine = "\n" };
+        Volatile.Write(ref available, true);
+        if (remote != null) heartbeat = HeartbeatAsync(cancel);
+    }
+
+    private static IDisposable? AcquireDiscovery()
+    {
+#if ANDROID
+        return MobileDiscovery.Acquire();
+#else
+        return null;
+#endif
+    }
+
+    private static string Route(JsonObject path) => (bool?)path["lan"] == true ? "lan"
+        : (bool?)path["direct"] == true ? "direct" : (string?)path["relay"] ?? "relay";
+
+    private async Task HeartbeatAsync(CancellationToken cancel)
+    {
+        try
+        {
+            using var tick = new PeriodicTimer(TimeSpan.FromSeconds(20));
+            while (await tick.WaitForNextTickAsync(cancel).ConfigureAwait(false))
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                await RequestCoreAsync("query", "ping", null, timeout.Token, null, null).ConfigureAwait(false);
+                if (remote != null) Volatile.Write(ref transportPath, Route(remote.Path));
+            }
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            if (remote != null) await remote.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<string?> ReadAsync(CancellationToken cancel)
+    {
+        if (reader is null) throw new IOException("No host connected.");
+        var line = await reader.ReadLineAsync(cancel).ConfigureAwait(false);
+        if (line is { Length: > 16777216 }) throw new InvalidDataException("Host response exceeds the protocol limit.");
+        return line;
+    }
+
+    private async Task WriteAsync(string line, CancellationToken cancel)
+    {
+        if (output is null) throw new IOException("No host connected.");
+        if (Encoding.UTF8.GetByteCount(line) > 16777216)
+            throw new InvalidDataException("This request exceeds the 16 MiB protocol limit.");
+        await output.WriteLineAsync(line.AsMemory(), cancel).ConfigureAwait(false);
+        await output.FlushAsync(cancel).ConfigureAwait(false);
+    }
+
+    private async Task CloseAsync()
+    {
+        if (remote != null) await remote.DisposeAsync().ConfigureAwait(false);
+        if (devices != null) await devices.DisposeAsync().ConfigureAwait(false);
+#if TCODE_DESKTOP
+        if (pipe != null) await pipe.DisposeAsync().ConfigureAwait(false);
+        await StopChildAsync().ConfigureAwait(false);
+#endif
+        if (heartbeat != null) await heartbeat.ConfigureAwait(false);
+    }
+
+    internal static async Task<string> PairAsync(string invitation, string? address = null)
+    {
+#if ANDROID
+        if (!await MobileDiscovery.RequestLocalNetwork() && (address != null ||
+            invitation.Contains("traverse=off", StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("local_network_denied");
+#endif
+        await using var client = Client();
+        using var network = AcquireDiscovery();
+        var data = await client.PairAsync(invitation, address).ConfigureAwait(false);
+        return (string?)data["host_id"] ?? throw new InvalidDataException("Missing paired machine ID.");
+    }
+
+    internal static async Task<JsonArray> ListHostsAsync()
+    {
+        await using var client = Client();
+        return client.List();
+    }
+
+    internal static async Task ForgetAsync(string id)
+    {
+        await using var client = Client();
+        client.Forget(id);
+    }
+
+    private static Task<JsonNode?> StoreWhileOffline(string host, JsonObject request)
+        => UseOutboxAsync(host, request, CancellationToken.None);
+
+    private Task<JsonNode?> OutboxAsync(JsonObject request, CancellationToken cancel)
+        => UseOutboxAsync(machine, request, cancel);
+
+    private static async Task<JsonNode?> UseOutboxAsync(string host, JsonObject request, CancellationToken cancel)
+    {
+        if (request["command"]?["type"] is JsonNode type && !DeliveryPolicy.Save(type.GetValue<string>()))
+            return new JsonObject { ["saved"] = false };
+        var dir = System.IO.Path.Combine(DeviceDataDirectory, "outbox");
+        var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(host)));
+        var path = System.IO.Path.Combine(dir, id + ".json");
+        await OutboxAccess.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
+            else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            await using var ownership = await LockOutboxAsync(path + ".lock", cancel).ConfigureAwait(false);
+            var entries = File.Exists(path)
+                ? JsonNode.Parse(await File.ReadAllTextAsync(path, cancel).ConfigureAwait(false)) as JsonArray
+                    ?? throw new InvalidDataException("Invalid pending commands.")
+                : new JsonArray();
+            var box = new Outbox(entries);
+            var answer = box.Handle(request);
+            if (box.Dirty)
+            {
+                var file = path + ".new";
+                await File.WriteAllTextAsync(file, entries.ToJsonString(), cancel).ConfigureAwait(false);
+                File.Move(file, path, true);
+            }
+            return answer;
+        }
+        finally { OutboxAccess.Release(); }
+    }
+
+    private static async Task<FileStream> LockOutboxAsync(string file, CancellationToken cancel)
+    {
+        long until = Environment.TickCount64 + 3000;
+        while (true)
+        {
+            try { return new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (Environment.TickCount64 < until)
+            {
+                await Task.Delay(20, cancel).ConfigureAwait(false);
+            }
+        }
+    }
+}
+#endif

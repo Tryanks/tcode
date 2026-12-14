@@ -23,13 +23,7 @@ internal static partial class DevicePreferences
     [JSImport("globalThis.tcodeBrowser.lastMachine")]
     private static partial string? BrowserLastMachine();
 #else
-    private static string DirectoryPath =>
-#if IOS || ANDROID
-        Connection.DeviceDataDirectory;
-#else
-        Environment.GetEnvironmentVariable("TCODE_DATA_DIR") is { Length: > 0 } explicitDir ? explicitDir :
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".tcode");
-#endif
+    private static string DirectoryPath => Connection.DeviceDataDirectory;
     private static string FilePath => Path.Combine(DirectoryPath, "mobile.json");
     private static string? cachedPath;
     private static DateTime cachedTime;

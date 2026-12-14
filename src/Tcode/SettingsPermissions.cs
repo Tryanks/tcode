@@ -176,9 +176,12 @@ public sealed partial class Workspace
 #if !TCODE_BROWSER && !IOS && !ANDROID
 internal sealed partial class Connection
 {
-    internal Task<JsonNode?> ManagePermissionAsync(string kind, bool openSettings) => DeviceRequestAsync(new()
+    internal Task<JsonNode?> ManagePermissionAsync(string kind, bool openSettings)
     {
-        ["permission"] = new JsonObject { ["type"] = openSettings ? "open_settings" : "request", ["kind"] = kind }
-    });
+        if (machine != "local") throw new IOException("Manage permissions on the host computer.");
+        if (openSettings) Host.ComputerUsePermissions.OpenSettings(kind);
+        else Host.ComputerUsePermissions.Request(kind);
+        return Task.FromResult<JsonNode?>(Host.ComputerUsePermissions.Status());
+    }
 }
 #endif

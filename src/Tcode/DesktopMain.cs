@@ -17,16 +17,19 @@ internal static class DesktopMain
     {
         try
         {
+            int data = Array.IndexOf(args, "--data-dir");
+            if (data >= 0)
+            {
+                if (data + 1 == args.Length) throw new ArgumentException("--data-dir requires a path.");
+                Environment.SetEnvironmentVariable("TCODE_DATA_DIR", Path.GetFullPath(args[data + 1]));
+            }
+            if (args.Contains("--gui-host") || args.Contains("--stdio") || args.FirstOrDefault() == "serve")
+                return DesktopHost.RunAsync(args).GetAwaiter().GetResult();
             if (args.FirstOrDefault() == "ssh-proxy")
             {
                 // Opening the machine from Fuju renews its editor grant and updates old Zed configurations.
                 Console.Error.WriteLine(new Locale().Get("editor.zed.proxy_update"));
                 return 255;
-            }
-            if (args.Contains("--cu-smoke"))
-            {
-                Console.Write(Connection.ComputerUseSmokeAsync().GetAwaiter().GetResult());
-                return 0;
             }
             int pair = Array.IndexOf(args, "--pair");
             if (pair >= 0)
@@ -57,10 +60,5 @@ internal static class DesktopMain
         try { return App.Run(new MainApp(), platform); }
         finally { if (DesignWindow.Wayland) WaylandPreviewBridge.Leave(); }
     }
-}
-
-internal sealed partial class Connection
-{
-    internal static Task<string> ComputerUseSmokeAsync() => OneShotAsync(null, "--cu-smoke");
 }
 #endif

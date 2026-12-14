@@ -1,0 +1,82 @@
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Tcode.Host.Tests;
+
+[TestClass]
+public sealed class DesktopEndpointTests
+{
+    private const string Ping = """{"id":7,"payload":{"type":"query","content":{"type":"ping"}}}""";
+
+    [TestMethod]
+    public async Task TwoWindowsObserveTheSameChangeAndTheSurvivorKeepsTheHostAlive()
+    {
+        using var profile = new TemporaryProfile();
+        bool value;
+        await using (var host = await ApplicationHost.OpenAsync(profile.Root))
+        await using (var endpoint = new LocalEndpoint(host))
+        {
+            using var first = await LocalEndpoint.ConnectAsync(profile.Root, 5000);
+            using var second = await LocalEndpoint.ConnectAsync(profile.Root, 5000);
+            Assert.IsNotNull(first);
+            Assert.IsNotNull(second);
+            using var reader = new StreamReader(first);
+            using var other = new StreamReader(second);
+            await SendAsync(first, """{"id":1,"payload":{"type":"subscribe","content":{"topic":{"type":"settings"}}}}""");
+            var start = await NextAsync(reader);
+            Assert.AreEqual("settings_snapshot", (string?)start["event"]?["type"]);
+            value = !((bool?)start["event"]?["content"]?["sidebar_collapsed"] ?? false);
+            var request = """{"id":2,"payload":{"type":"command","content":{"type":"set_sidebar_collapsed","content":{"collapsed":VALUE}}}}""";
+            await SendAsync(second, request.Replace("VALUE", value ? "true" : "false"));
+            Assert.AreEqual("unit", (string?)(await NextAsync(other))["result"]?["Ok"]?["type"]);
+            var changed = await NextAsync(reader);
+            Assert.AreEqual("settings_replaced", (string?)changed["event"]?["type"]);
+            Assert.AreEqual(value, (bool?)changed["event"]?["content"]?["sidebar_collapsed"]);
+
+            var idle = endpoint.WhenUnused();
+            first.Dispose();
+            await SendAsync(second, Ping);
+            Assert.AreEqual("pong", (string?)(await NextAsync(other))["result"]?["Ok"]?["type"]);
+            Assert.IsFalse(idle.IsCompleted);
+            second.Dispose();
+            await idle.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        await using var reopened = await ApplicationHost.OpenAsync(profile.Root);
+        Assert.AreEqual(value, (bool?)reopened.Settings["sidebar_collapsed"]);
+    }
+
+    [TestMethod]
+    public async Task EndOfStandardInputFlushesEveryResultIncludingAnUnterminatedFinalLine()
+    {
+        using var profile = new TemporaryProfile();
+        await using var host = await ApplicationHost.OpenAsync(profile.Root);
+        const int count = 128;
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Join('\n', Enumerable.Range(1, count)
+            .Select(id => Ping.Replace("\"id\":7", $"\"id\":{id}")))));
+        using var output = new MemoryStream();
+        await host.ServeStdioAsync(input, output);
+        output.Position = 0;
+        using var reader = new StreamReader(output);
+        HashSet<int> seen = [];
+        for (int i = 0; i < count; i++)
+        {
+            var packet = await NextAsync(reader);
+            Assert.AreEqual("pong", (string?)packet["result"]?["Ok"]?["type"]);
+            Assert.IsTrue(seen.Add((int)packet["id"]!));
+        }
+        Assert.IsNull(await reader.ReadLineAsync());
+    }
+
+    private static async Task SendAsync(Stream stream, string message)
+    {
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(message + "\n"));
+        await stream.FlushAsync();
+    }
+
+    private static async Task<JsonNode> NextAsync(StreamReader reader)
+    {
+        var line = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.IsNotNull(line);
+        return JsonNode.Parse(line)!["content"]!;
+    }
+}

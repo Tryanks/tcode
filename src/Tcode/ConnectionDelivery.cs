@@ -1,4 +1,3 @@
-#if !IOS && !ANDROID
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 
@@ -112,4 +111,3 @@ internal sealed partial class Connection
         }
     }
 }
-#endif

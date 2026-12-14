@@ -9,6 +9,9 @@ public sealed partial class HostRuntime
 {
     public Task ServeAsync(HostPeer peer, Stream input, Stream output, CancellationToken cancel = default)
         => new HostConnection(this, peer).RunAsync(input, output, cancel);
+
+    public Task ServeStdioAsync(Stream input, Stream output, CancellationToken cancel = default)
+        => new HostConnection(this, new HostPeer($"local:{Guid.NewGuid():N}")).RunAsync(input, output, cancel, drainOnEnd: true);
 }
 
 internal sealed class HostConnection(HostRuntime host, HostPeer peer)
@@ -24,11 +27,12 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
     private long queuedBytes;
     private const long QueueLimit = 64L * 1024 * 1024;
 
-    internal async Task RunAsync(Stream input, Stream output, CancellationToken cancel)
+    internal async Task RunAsync(Stream input, Stream output, CancellationToken cancel, bool drainOnEnd = false)
     {
         using var stopped = CancellationTokenSource.CreateLinkedTokenSource(host.Stopping, cancel, interrupted.Token);
         var writing = WriteLoopAsync(output, stopped.Token);
         var pending = new List<Task>();
+        var complete = false;
         try
         {
             await foreach (var request in Frames.ReadAsync(input, stopped.Token).ConfigureAwait(false))
@@ -38,12 +42,13 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
                 var work = HandleAsync(request, stopped.Token);
                 if (!work.IsCompletedSuccessfully) pending.Add(work);
             }
+            complete = drainOnEnd;
         }
         finally
         {
             try
             {
-                await stopped.CancelAsync();
+                if (!complete) await stopped.CancelAsync();
                 await Task.WhenAll(pending);
             }
             finally
@@ -52,7 +57,11 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
                 outbound.Writer.TryComplete();
                 try { await writing; }
                 catch (OperationCanceledException) when (stopped.IsCancellationRequested) { }
-                interrupted.Dispose();
+                finally
+                {
+                    await stopped.CancelAsync();
+                    interrupted.Dispose();
+                }
             }
         }
     }

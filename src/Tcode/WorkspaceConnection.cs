@@ -6,10 +6,8 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-#if !IOS && !ANDROID
     private readonly Connection.Delivery ownedDelivery = new();
     private Connection.Delivery delivery => paneOwner?.delivery ?? ownedDelivery;
-#endif
     private Connection? ownedConnection;
     private Connection? connection => paneOwner?.connection ?? ownedConnection;
     private readonly PaneSubscriptions subscriptions = new();
@@ -23,11 +21,7 @@ public sealed partial class Workspace
     {
         if (Unmounted.IsCancellationRequested) return;
         var old = connection;
-#if IOS || ANDROID
-        var current = new Connection();
-#else
         var current = new Connection(delivery);
-#endif
 #if !IOS && !ANDROID && !TCODE_BROWSER
         if (IsLocalHost)
         {
@@ -67,12 +61,6 @@ public sealed partial class Workspace
                             _ = Request("subscribe", type, fields, type == "session_events" ? PaneCursor((string?)fields?["session_id"]) : null);
                     }
                     else Receive(envelope);
-#if IOS || ANDROID
-                    if ((string?)envelope["event"]?["type"] is "session_snapshot" or "session_event" &&
-                        (string?)envelope["topic"]?["content"]?["session_id"] is { } session &&
-                        PaneCursor(session) is { } after)
-                        current.RememberApplied(session, after);
-#endif
                 }),
                 error => window.Post(() => Disconnected(current, error)),
                 error => window.Post(() => { if (Current(current)) Error = error; }),
@@ -142,11 +130,8 @@ public sealed partial class Workspace
 
     private Task<JsonNode?> DispatchCommand(Connection? current, string type, JsonNode? content)
     {
-#if IOS || ANDROID
-        return current is { Closed: false } ? current.RequestAsync("command", type, content, Unmounted) : Task.FromResult<JsonNode?>(null);
-#else
+        if (current != connection) return Task.FromResult<JsonNode?>(null);
         return delivery.Send(hostId, type, content, Unmounted);
-#endif
     }
 
     private Task<JsonNode?> Query(string type, JsonObject? content = null) => Request("query", type, content);

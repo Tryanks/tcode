@@ -13,7 +13,6 @@ internal sealed partial class Connection : IAsyncDisposable
     private Task? pump;
     private long nextRequest;
     private string machine = "local";
-#if !IOS && !ANDROID
     internal Connection(Delivery? deferred = null)
     {
         ownsDelivery = deferred == null;
@@ -21,7 +20,6 @@ internal sealed partial class Connection : IAsyncDisposable
     }
     private readonly bool ownsDelivery;
     private readonly Delivery delivery;
-#endif
     private int disposed;
     private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? transportPath;
@@ -52,9 +50,7 @@ internal sealed partial class Connection : IAsyncDisposable
             await OpenAsync(hostId, lifetime.Token).ConfigureAwait(false);
             lifetime.Token.ThrowIfCancellationRequested();
             pump = ReadLoopAsync(onEvent, onError, onAvailability);
-#if !IOS && !ANDROID
             await delivery.Attach(this, onDeliveryError).ConfigureAwait(false);
-#endif
         }
         finally { startup.Release(); }
     }
@@ -62,13 +58,11 @@ internal sealed partial class Connection : IAsyncDisposable
     internal async Task<JsonNode?> RequestAsync(string kind, string type, JsonNode? content,
         CancellationToken cancel = default, long? after = null)
     {
-#if !IOS && !ANDROID
         if (kind == "command")
         {
             using var owner = ownsDelivery ? CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token) : null;
             return await delivery.Send(machine, type, content, owner?.Token ?? cancel).ConfigureAwait(false);
         }
-#endif
         return await RequestCoreAsync(kind, type, content, cancel, after, null).ConfigureAwait(false);
     }
 
@@ -110,12 +104,8 @@ internal sealed partial class Connection : IAsyncDisposable
             }
             finally
             {
-#if !IOS && !ANDROID
                 if (acknowledged && savedKey != null)
                     await OutboxAsync(new() { ["op"] = "retire", ["key"] = key }, CancellationToken.None).ConfigureAwait(false);
-#else
-                _ = acknowledged;
-#endif
             }
         }
         finally
@@ -182,9 +172,7 @@ internal sealed partial class Connection : IAsyncDisposable
             if (!lifetime.IsCancellationRequested)
             {
                 foreach (var waiter in pending.Values) waiter.TrySetException(error);
-#if !IOS && !ANDROID
-                if (!CanRetry) delivery.RejectAwaiting(error);
-#endif
+                if (!CanRetry || machine == "local") delivery.RejectAwaiting(error);
                 onError(error.Message);
             }
         }

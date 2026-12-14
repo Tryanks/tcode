@@ -28,6 +28,22 @@ internal sealed partial class Connection
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var token = linked.Token;
         token.ThrowIfCancellationRequested();
+        if (remote is { } link)
+        {
+            await using var stream = await link.OpenOriginalAsync(target.AsObject(), token).ConfigureAwait(false);
+            var received = new ImageTransferProgress(0, stream.Length,
+                stream.Width is int w && stream.Height is int h ? new Fuju.Size(w, h) : null, stream.Mime);
+            progress?.Invoke(received);
+            var buffer = new byte[65536];
+            while (await stream.Input.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false) is > 0 and var count)
+            {
+                await destination.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                received = received.Receive(count);
+                progress?.Invoke(received);
+            }
+            received.VerifyComplete();
+            return;
+        }
         var id = Interlocked.Increment(ref nextRequest);
         var blocks = Channel.CreateBounded<JsonNode>(4);
         originals[id] = blocks;

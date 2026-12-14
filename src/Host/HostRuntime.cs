@@ -10,6 +10,7 @@ public sealed partial class HostRuntime : IAsyncDisposable
     private readonly Dictionary<string, Func<HostCall, Task<JsonObject?>>> topics = [];
     private readonly List<IHostModule> modules = [];
     private readonly List<Subscription> subscriptions = [];
+    private readonly HashSet<Task> refreshes = [];
 
     public string DataDirectory { get; }
     public CancellationToken Stopping => lifetime.Token;
@@ -151,7 +152,22 @@ public sealed partial class HostRuntime : IAsyncDisposable
     public void InvalidateWhere(string topic, Func<HostCall, bool> filter)
     {
         foreach (var sub in subscriptions.ToArray())
-            if (sub.Call.Type == topic && filter(sub.Call)) _ = RefreshAsync(sub);
+            if (sub.Call.Type == topic && filter(sub.Call))
+            {
+                if (sub.Refreshing) { sub.Dirty = true; continue; }
+                var refresh = RefreshAsync(sub);
+                if (!refresh.IsCompleted)
+                {
+                    refreshes.Add(refresh);
+                    _ = RemoveRefreshAsync(refresh);
+                }
+            }
+    }
+
+    private async Task RemoveRefreshAsync(Task refresh)
+    {
+        try { await refresh; }
+        finally { refreshes.Remove(refresh); }
     }
 
     public IEnumerable<HostCall> Subscribers(string topic)
@@ -159,14 +175,21 @@ public sealed partial class HostRuntime : IAsyncDisposable
 
     private async Task RefreshAsync(Subscription sub)
     {
+        sub.Refreshing = true;
         try
         {
-            CheckAccess(sub.Call, "subscribe");
-            var next = await topics[sub.Call.Type](sub.Call);
-            if (next is not null && subscriptions.Contains(sub)) Deliver(sub, next);
+            do
+            {
+                sub.Dirty = false;
+                CheckAccess(sub.Call, "subscribe");
+                var next = await topics[sub.Call.Type](sub.Call);
+                if (!subscriptions.Contains(sub)) return;
+                if (next is not null && !sub.Dirty) Deliver(sub, next);
+            } while (sub.Dirty && !Stopping.IsCancellationRequested);
         }
         catch (OperationCanceledException) when (sub.Call.Cancel.IsCancellationRequested) { }
         catch (Exception error) { Console.Error.WriteLine($"Refresh {sub.Call.Type}: {error.Message}"); }
+        finally { sub.Refreshing = false; }
     }
 
     private void Deliver(Subscription sub, JsonObject message)
@@ -194,6 +217,8 @@ public sealed partial class HostRuntime : IAsyncDisposable
     private sealed class Subscription(HostRuntime host, HostCall call, Action<JsonObject> send) : IDisposable
     {
         public HostCall Call => call;
+        public bool Refreshing { get; set; }
+        public bool Dirty { get; set; }
         public void Send(JsonObject message) => send(message);
         public void Dispose()
         {
@@ -207,6 +232,7 @@ public sealed partial class HostRuntime : IAsyncDisposable
         await OnHostAsync(async () =>
         {
             foreach (var sub in subscriptions.ToArray()) sub.Dispose();
+            await Task.WhenAll(refreshes.ToArray());
             foreach (var module in modules.AsEnumerable().Reverse())
             {
                 if (module is IAsyncDisposable asyncDisposable) await asyncDisposable.DisposeAsync();
