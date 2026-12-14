@@ -48,53 +48,39 @@ public sealed partial class Workspace
         var every = new Signal<bool>(original == null || (string?)original["type"] == "every");
         var grants = Entries(original?["content"]).Select(x => x.DeepClone()).ToDictionary(x => x["profile_id"]!.ToString());
         var rows = new List<Node> { ToggleSwitch(L("space_policy.agents.every"), () => every.Value, v => every.Value = v) };
-        foreach (var group in AvailableModels().GroupBy(m => m.Profile))
+        foreach (var profile in ControlProfiles())
         {
-            string profile = group.Key;
-            var grant = grants.GetValueOrDefault(profile);
-            var hadAll = (string?)grant?["models"]?["type"] == "every";
-            var allowAll = new Signal<bool>(hadAll);
-            var selected = Entries(grant?["models"]?["content"]).Select(n => n.ToString()).ToHashSet();
-            var acp = Entries(grant?["acp_agents"]).Select(n => n.ToString()).ToHashSet();
+            var grant = grants.GetValueOrDefault(profile.Id);
+            var allowAll = new Signal<bool>(!profile.Acp && Field(grant?["models"], "type") == "every");
+            var selected = Entries(profile.Acp ? grant?["acp_agents"] : grant?["models"]?["content"])
+                .Select(n => n.ToString()).ToHashSet(StringComparer.Ordinal);
             void Update()
             {
-                if (!allowAll.Value && selected.Count == 0) { grants.Remove(profile); return; }
-                grants[profile] = new JsonObject
-                {
-                    ["profile_id"] = profile,
-                    ["models"] = allowAll.Value ? SettingsTag("every") : SettingsTag("only", ToStringArray(selected)),
-                    ["acp_agents"] = ToStringArray(acp)
-                };
+                if (!allowAll.Value && selected.Count == 0) grants.Remove(profile.Id);
+                else grants[profile.Id] = profile.Grant(selected, allowAll.Value);
             }
             rows.Add(Show(() => !every.Value, () =>
             {
-                var choices = new List<Node> { Text(profile), CheckBox(L("control.agents.every_model"),
-                    () => allowAll.Value, v => { allowAll.Value = v; Update(); }) };
-                foreach (var agent in group.Where(m => m.Acp != null).Select(m => m.Acp!).Distinct())
+                var choices = Column(Text(profile.Title).FontWeight(500)).AlignItems(Align.Stretch).Gap(4);
+                if (!profile.Acp)
+                    choices.Add(CheckBox(L("control.agents.every_model"), () => allowAll.Value,
+                        value => { allowAll.Value = value; Update(); }));
+                foreach (var (id, label) in profile.Items)
                 {
-                    var checkedAgent = new Signal<bool>(acp.Contains(agent));
-                    choices.Add(CheckBox(agent, () => checkedAgent.Value, v =>
+                    var pick = new Signal<bool>(selected.Contains(id));
+                    choices.Add(Show(() => !allowAll.Value, () => CheckBox(label, () => pick.Value, value =>
                     {
-                        checkedAgent.Value = v;
-                        if (v) acp.Add(agent); else acp.Remove(agent);
-                        Update();
-                    }));
-                }
-                foreach (var model in group.DistinctBy(m => m.Id))
-                {
-                    var pick = new Signal<bool>(selected.Contains(model.Id));
-                    choices.Add(Show(() => !allowAll.Value, () => CheckBox(model.Name, () => pick.Value, v =>
-                    {
-                        pick.Value = v;
-                        if (v) selected.Add(model.Id); else selected.Remove(model.Id);
+                        pick.Value = value;
+                        if (value) selected.Add(id); else selected.Remove(id);
                         Update();
                     })));
                 }
-                return Column(choices.ToArray()).Gap(4);
+                return choices;
             }));
         }
         if (await Form(L("space_policy.agents.title"), ScrollView(Column(rows.ToArray()).Gap(8)).Height(320)))
-            save(every.Value ? SettingsTag("every") : SettingsTag("only", new JsonArray(grants.Values.ToArray())));
+            save(every.Value ? SettingsTag("every") : SettingsTag("only",
+                new JsonArray(grants.Values.Select(grant => grant.DeepClone()).ToArray())));
     }
 
     private static JsonArray ToStringArray(IEnumerable<string> values) =>

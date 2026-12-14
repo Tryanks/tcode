@@ -20,20 +20,17 @@ public sealed partial class Workspace
         internal JsonObject Whole() => Grant(Items.Select(i => i.Id), every: true);
     }
 
-    private ControlProfile[] ControlProfiles() => ConversationModels().Where(m => m.Collaboration == null)
-        .GroupBy(m => m.Provider == "acp" ? BuiltinProfile("acp") : m.Profile ?? BuiltinProfile(m.Provider))
-        .Select(group =>
-        {
-            var sample = group.First();
-            bool acp = sample.Provider == "acp";
-            string product = ProviderTitle(sample.Provider);
-            var config = sample.Profile == null ? Settings?["providers"]?[ProviderKey(sample.Provider)] : Settings?["profiles"]?[sample.Profile];
-            string? qualifier = OptionalValue(config?["display_name"]?.ToString() ?? "") ?? sample.Profile;
-            string title = acp ? L("space_policy.acp_agents") : qualifier == null ? product : $"{product} ({qualifier})";
-            var choices = acp ? group.Where(m => m.Acp != null).Select(m => (m.Acp!, m.Source))
-                : group.Where(m => m.Model != null).Select(m => (m.Model!, m.Label));
-            return new ControlProfile(group.Key, sample.Provider, title, choices.DistinctBy(i => i.Item1).ToArray());
-        }).ToArray();
+    private ControlProfile[] ControlProfiles()
+    {
+        var sources = ModelSources().ToArray();
+        var profiles = sources.Where(s => s.Provider != null && s.Agent == null)
+            .Select(s => new ControlProfile(s.Profile ?? BuiltinProfile(s.Provider!), s.Provider!, s.Label,
+                s.Models.Where(m => m.Model != null).Select(m => (m.Model!, m.Label)).ToArray())).ToList();
+        var agents = sources.Where(s => s.Agent != null).Select(s => (s.Agent!, s.Label)).ToArray();
+        if (agents.Length > 0)
+            profiles.Add(new ControlProfile(BuiltinProfile("acp"), "acp", L("space_policy.acp_agents"), agents));
+        return profiles.ToArray();
+    }
 
     private void SetControlGrant(ControlProfile profile, JsonObject? next)
     {
