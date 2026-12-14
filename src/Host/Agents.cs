@@ -109,33 +109,33 @@ public sealed record ProviderLaunch(string SessionId, string Provider, string Cw
     JsonArray? Options = null, IReadOnlyList<McpEndpoint>? Servers = null, string? Instructions = null,
     JsonObject? Extras = null);
 
-public interface IProviderRuntime
+public partial interface IProviderRuntime
 {
     Task<IProviderSession> StartAsync(ProviderLaunch launch, Action<AgentEvent> emit, CancellationToken cancel);
     Task<string> GenerateAsync(ProviderLaunch launch, string prompt, CancellationToken cancel);
     JsonObject Snapshot(HostPeer peer);
 }
 
-public interface IProviderSession : IAsyncDisposable
+public partial interface IProviderSession : IAsyncDisposable
 {
     Task SendAsync(SessionCommand command, CancellationToken cancel);
     void ForceStop();
 }
 
-public interface ISessionDriver
+public partial interface ISessionDriver
 {
     void Restore(SessionState session);
     void Receive(SessionState session, AgentEvent message);
     Task StopAsync(SessionState session, CancellationToken cancel);
 }
 
-public interface IToolRuntime
+public partial interface IToolRuntime
 {
     Task<IReadOnlyList<McpEndpoint>> AttachAsync(SessionState session, CancellationToken cancel);
     Task DetachAsync(string sessionId);
 }
 
-public interface IWorkspaceGit
+public partial interface IWorkspaceGit
 {
     Task<JsonObject> CreateWorktreeAsync(SessionState session, string? branch, CancellationToken cancel);
     Task RemoveWorktreeAsync(SessionState session, CancellationToken cancel);
