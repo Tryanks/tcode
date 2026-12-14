@@ -39,9 +39,9 @@ internal sealed partial class GitHubForge
         string path = item.Text("path");
         var comments = Nodes(item["comments"]).ToList();
         var first = comments.FirstOrDefault();
-        var old = item.Field("diffSide") == "LEFT";
+        var side = item.Field("diffSide") switch { "LEFT" => "old", "RIGHT" => "new", _ => null };
         var stale = item["line"] == null;
-        var anchor = Anchor(first?[stale ? "originalCommit" : "commit"].Field("oid"), path, old ? "old" : "new",
+        var anchor = side == null ? null : Anchor(first?[stale ? "originalCommit" : "commit"].Field("oid"), path, side,
             item.CountValue(stale ? "originalStartLine" : "startLine"), item.CountValue(stale ? "originalLine" : "line"));
         bool resolved = item.Yes("isResolved");
         return Discussion(item.Required("id"), path, Items(comments.Select(comment => ReadComment(comment))), anchor, resolved,
@@ -58,6 +58,7 @@ internal sealed partial class GitHubForge
         var known = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in Nodes(pr["latestReviews"]))
         {
+            if (entry.Field("state") is not ("APPROVED" or "CHANGES_REQUESTED" or "COMMENTED")) continue;
             var user = entry["author"];
             if (ParseReviewer(user) is not { } person) continue;
             known[person.Required("login")] = Requested(person, user.Field("avatarUrl"), entry.Field("state")?.ToLowerInvariant());
@@ -98,8 +99,8 @@ internal sealed partial class GitHubForge
             var pr = Pr(data);
             repository ??= data["repository"]!.AsObject();
             comments.AddRange(Nodes(pr["comments"]).Select(item => ReadComment(item)));
-            comments.AddRange(Nodes(pr["reviews"]).Where(item => item.Field("state") != "PENDING" &&
-                (item.Field("state") != "COMMENTED" || !string.IsNullOrWhiteSpace(item.Field("body")))).Select(item => ReadComment(item, true)));
+            comments.AddRange(Nodes(pr["reviews"]).Where(item => item.Field("state") is not ("PENDING" or "COMMENTED") ||
+                !string.IsNullOrWhiteSpace(item.Field("body"))).Select(item => ReadComment(item, true)));
             commentCursor = Cursor(pr["comments"]);
             reviewCursor = Cursor(pr["reviews"]);
             if (commentCursor == null && reviewCursor == null) break;

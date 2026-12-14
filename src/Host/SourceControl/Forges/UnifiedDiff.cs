@@ -83,6 +83,7 @@ internal static class UnifiedDiff
             }
             else if (line.StartsWith("rename from ", StringComparison.Ordinal)) { prior = Decode(line[12..]); kind = "rename"; }
             else if (line.StartsWith("rename to ", StringComparison.Ordinal)) path = Decode(line[10..]);
+            else if (line.StartsWith("copy from ", StringComparison.Ordinal)) prior = Decode(line[10..]);
             else if (line.StartsWith("copy to ", StringComparison.Ordinal)) { path = Decode(line[8..]); kind = "create"; }
             else if (line.StartsWith("deleted file mode ", StringComparison.Ordinal) || line == "+++ /dev/null") kind = "delete";
             else if (line.StartsWith("new file mode ", StringComparison.Ordinal) || line == "--- /dev/null") kind = "create";

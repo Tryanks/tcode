@@ -69,7 +69,7 @@ internal static class ReviewWire
         if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(revision) || end is not > 0) return null;
         return new JsonObject
         {
-            ["revision"] = revision, ["path"] = path, ["side"] = side, ["start_line"] = start is > 0 ? start : end, ["end_line"] = end
+            ["revision"] = revision, ["path"] = path, ["side"] = side, ["start_line"] = start is > 0 && start < end ? start : end, ["end_line"] = end
         };
     }
 

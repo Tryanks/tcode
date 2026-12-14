@@ -22,6 +22,8 @@ internal static class ReviewDrafts
         {
             if (page == null || page.Head != data.Required("head") || page.Revision(data) != data.Required("revision"))
                 throw ReviewPage.ChangedHead();
+            if (!page.Complete && page.Find(data) == null)
+                throw new ForgeFailure("too_large", "The file is missing from the incomplete diff.");
             if (!page.InDiff(data))
                 throw new ForgeFailure("not_in_diff", "Choose a range inside the current diff.");
             if (draft?["comments"].Rows().Any() == true && draft.Field("head") != page.Head) throw ReviewPage.ChangedHead();
@@ -101,6 +103,8 @@ internal static class ReviewDrafts
         foreach (var comment in draft["comments"].Rows())
         {
             long id = comment.CountValue("id") ?? throw ForgeFailure.Invalid();
+            if (!page.Complete && page.Find(comment) == null)
+                throw new ForgeFailure("too_large", "Could not check all draft comments against the incomplete diff.");
             moved[id] = null;
             if (!comment.Yes("placed", true) || !page.InDiff(comment)) continue;
             var previous = comment.Required("revision");

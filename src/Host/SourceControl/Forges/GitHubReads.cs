@@ -42,26 +42,29 @@ internal sealed partial class GitHubForge(ForgeConnection connection, PullKey ke
 
     internal static List<PullCheck> Checks(IEnumerable<JsonObject> contexts)
     {
+        static string? Time(string? value) => value is null or "" or "0001-01-01T00:00:00Z" ? null : value;
         var all = contexts.Select(row => new
         {
             Raw = row,
-            Name = row.Field("name") ?? row.Text("context"),
-            Workflow = row["checkSuite"]?["workflowRun"]?["workflow"].Text("name") ?? "",
+            Name = (row.Field("name") ?? row.Text("context")).Trim(),
+            Workflow = row["checkSuite"]?["workflowRun"]?["workflow"].Text("name").Trim() ?? "",
             Id = row["checkSuite"]?["workflowRun"]?["workflow"].Field("databaseId"),
-            Run = row["checkSuite"]?["workflowRun"].CountValue("runNumber") ?? 0,
-            At = row.Field("completedAt") ?? row.Field("startedAt") ?? row.Text("createdAt")
+            Run = row["checkSuite"]?["workflowRun"].CountValue("runNumber"),
+            At = Time(row.Field("completedAt")) ?? Time(row.Field("startedAt")) ?? row.Text("createdAt")
         }).Where(entry => entry.Name.Length > 0).ToArray();
         var latest = all.Where(entry => entry.Id != null).GroupBy(entry => entry.Id!)
             .ToDictionary(group => group.Key, group => group.Max(entry => entry.Run));
-        var checks = all.Where(entry => entry.Id == null || latest[entry.Id] == entry.Run)
+        var checks = all.Where(entry => entry.Id == null || entry.Run == null || latest[entry.Id] == entry.Run)
             .GroupBy(entry => (entry.Workflow, entry.Name))
             .Select(group => group.OrderBy(item => item.At, StringComparer.Ordinal).Last()).ToArray();
         var counts = checks.GroupBy(entry => entry.Name).ToDictionary(group => group.Key, group => group.Count());
         return checks.Select(item =>
         {
             var raw = item.Raw;
-            var status = raw.Field("status") is not (null or "COMPLETED") ? "pending" :
-                Status(raw.Field("conclusion") ?? raw.Field("state") ?? "neutral");
+            var verdict = (raw.Field("conclusion") ?? raw.Field("state") ?? "").Trim().ToLowerInvariant();
+            var status = Status(verdict);
+            if (raw.Field("status")?.Trim().ToUpperInvariant() is not (null or "" or "COMPLETED")) status = "pending";
+            else if (status == "pending" && verdict is not ("pending" or "expected")) status = "neutral";
             var name = item.Workflow != "" && counts[item.Name] > 1 ? $"{item.Workflow} / {item.Name}" : item.Name;
             return new PullCheck(name, status, raw.Field("detailsUrl") ?? raw.Field("targetUrl"), (bool?)raw["isRequired"]);
         }).ToList();
@@ -132,10 +135,23 @@ internal sealed partial class GitHubForge(ForgeConnection connection, PullKey ke
         var head = before["head"].Field("sha") ?? throw ForgeFailure.Invalid();
         var from = before["base"].Field("sha") ?? throw ForgeFailure.Invalid();
         var count = before.CountValue("changed_files");
+        async Task ConfirmRevisions()
+        {
+            var after = await Get(Pull);
+            if (head != after["head"].Field("sha") || from != after["base"].Field("sha")) throw ReviewPage.ChangedHead();
+        }
+        if (cursor == null)
+        {
+            var files = await WholeDiffAsync(from, head, count);
+            if (files != null)
+            {
+                await ConfirmRevisions();
+                return files;
+            }
+        }
         var response = (await Api.SendAsync(HttpMethod.Get, $"{Pull}/files?per_page=100&page={page}", Cancel)).Check(false);
         var rows = response.Json().Rows().ToList();
-        var after = await Get(Pull);
-        if (head != after["head"].Field("sha") || from != after["base"].Field("sha")) throw ReviewPage.ChangedHead();
+        await ConfirmRevisions();
         var list = rows.Select(row =>
         {
             string status = row.Text("status");
@@ -156,19 +172,27 @@ internal sealed partial class GitHubForge(ForgeConnection connection, PullKey ke
         }).ToList();
         bool more = response.Header("Link")?.Contains("rel=\"next\"", StringComparison.Ordinal) == true ||
             rows.Count == 100 && page * 100 < count;
-        if (list.Any(file => file.Patch.Field("type") == "withheld") && count <= 100)
-        {
-            var raw = await Api.SendAsync(HttpMethod.Get, Pull, Cancel, accept: "application/vnd.github.diff");
-            if (raw.Status == 200)
-            {
-                var patches = ReviewFile.SplitDiff(raw.Text);
-                for (int i = 0; i < list.Count; ++i)
-                    if (patches.TryGetValue(list[i].Path, out var binary) && binary.Patch.Field("type") == "binary")
-                        list[i] = list[i] with { Patch = binary.Patch };
-            }
-        }
         return new(from, head, list, more && page < 30 ? (page + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
             !more && (count == null || (page - 1) * 100 + list.Count >= count), count);
+    }
+
+    private async Task<ReviewPage?> WholeDiffAsync(string from, string head, long? count)
+    {
+        ForgeResponse raw;
+        try { raw = await Api.SendAsync(HttpMethod.Get, Pull, Cancel, accept: "application/vnd.github.diff"); }
+        catch (ForgeFailure failure) when (failure.Reason == "too_large") { return null; }
+        if (raw.Status is 406 or 413 or 415 or 422 or >= 500) return null;
+        raw.Check(false);
+        List<ReviewFile> files;
+        try { files = UnifiedDiff.Read(raw.Text).ToList(); }
+        catch (ForgeFailure failure) when (failure.Reason == "failed") { return null; }
+        if (count != null && files.Count != count) return null;
+        for (int i = 0; i < files.Count; i++)
+        {
+            var file = files[i];
+            files[i] = file with { Url = Key.FileUrl(Kind, file.Kind == "delete" ? from : head, file.Path) };
+        }
+        return new ReviewPage(from, head, files, null, true, count);
     }
 
     protected override async Task<JsonObject> LoadTextAsync(string revision, string path)

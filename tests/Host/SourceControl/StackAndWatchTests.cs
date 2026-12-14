@@ -135,6 +135,32 @@ public sealed class StackAndWatchTests
     }
 
     [TestMethod]
+    public void GitHubCheckRerunsReplaceObsoleteFailuresAndDisambiguateWorkflows()
+    {
+        static JsonObject Run(int run, int workflow, string name, string status, string? conclusion) => new()
+        {
+            ["name"] = name, ["status"] = status, ["conclusion"] = conclusion, ["isRequired"] = true,
+            ["checkSuite"] = new JsonObject
+            {
+                ["workflowRun"] = new JsonObject
+                {
+                    ["runNumber"] = run, ["workflow"] = new JsonObject { ["name"] = "Job" + workflow, ["databaseId"] = workflow }
+                }
+            }
+        };
+        var checks = GitHubForge.Checks([
+            Run(1, 1, "build", "COMPLETED", "FAILURE"), Run(2, 1, "build", "IN_PROGRESS", null),
+            Run(1, 2, "build", "COMPLETED", "SUCCESS"), Run(2, 1, "lint", "COMPLETED", "STARTUP_FAILURE"),
+            new JsonObject { ["context"] = "preview", ["state"] = "EXPECTED", ["isRequired"] = false }
+        ]);
+        Assert.AreEqual(4, checks.Count);
+        Assert.AreEqual("pending", checks.Single(item => item.Name == "Job1 / build").Status);
+        Assert.AreEqual("success", checks.Single(item => item.Name == "Job2 / build").Status);
+        Assert.IsTrue(checks.Single(item => item.Name == "lint").Failed);
+        Assert.AreEqual(false, checks.Single(item => item.Name == "preview").Required);
+    }
+
+    [TestMethod]
     public void LongReviewThreadsKeepOnlyNewRepliesAfterTheVisiblePage()
     {
         var comments = new JsonArray();

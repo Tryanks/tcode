@@ -12,10 +12,9 @@ public sealed class ReviewStorageTests
     private static async Task<ReviewPage> Page(TemporaryCheckout checkout)
     {
         var diff = await checkout.Git("diff", "-p", "--full-index", "main...HEAD");
-        var patches = ReviewFile.SplitDiff(diff);
-        var files = patches.Select(row => new ReviewFile(row.Key, null, "modify", null, null, row.Value.Patch, null, row.Value.Version));
+        var files = UnifiedDiff.Read(diff).ToList();
         return new ReviewPage(await checkout.Git("rev-parse", "main"), await checkout.Git("rev-parse", "HEAD"),
-            files.ToList(), null, true, patches.Count);
+            files, null, true, files.Count);
     }
 
     private static JsonObject Add(ReviewPage page, string side, int line) => Wire.Tag("add_comment", new JsonObject
@@ -52,6 +51,13 @@ public sealed class ReviewStorageTests
         var restored = new SessionState("thread") { Meta = serialized };
         Assert.IsNull(ReviewDrafts.Find(restored, Key, "two"));
         var draft = ReviewDrafts.Find(restored, Key, "one")!;
+        var missing = next with { Complete = false, Files = [] };
+        Assert.AreEqual("too_large", Assert.Throws<ForgeFailure>(() =>
+            ReviewDrafts.Update(restored, Key, "one", Add(missing, "new", 1), missing)).Reason);
+        var unavailable = await Assert.ThrowsAsync<ForgeFailure>(() => ReviewDrafts.ReanchorAsync(draft,
+            missing, (_, _) => throw new InvalidOperationException()));
+        Assert.AreEqual("too_large", unavailable.Reason);
+        Assert.AreEqual(first.Head, draft.Field("head"));
         var moved = await ReviewDrafts.ReanchorAsync(draft, next, async (revision, path) =>
             Wire.Tag("text", await repo.Git("show", $"{revision}:{path}")));
         ReviewDrafts.Move(restored, Key, "one", first.Head, next.Head, moved);

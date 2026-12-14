@@ -86,13 +86,6 @@ internal sealed record ReviewFile(string Path, string? Previous, string Kind, lo
         }
         return null;
     }
-
-    internal static Dictionary<string, (string? Version, JsonObject Patch)> SplitDiff(string diff)
-    {
-        var patches = new Dictionary<string, (string?, JsonObject)>(StringComparer.Ordinal);
-        foreach (var file in UnifiedDiff.Read(diff)) patches[file.Path] = (file.Revision, file.Patch);
-        return patches;
-    }
 }
 
 internal sealed record ReviewPage(string Base, string Head, List<ReviewFile> Files, string? Next, bool Complete, long? Changed)
