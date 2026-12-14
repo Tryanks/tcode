@@ -8,6 +8,72 @@ namespace Tcode.Host.Tests;
 public sealed class SessionEventTests
 {
     [TestMethod]
+    public async Task AWatchCannotDuplicateAQueuedOrPendingWakeOrResubmitAfterWithdrawal()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("review");
+        state.Extras["queue_held"] = true;
+        var key = Data("""{"host":"example.invalid","repository":"owner/project","number":17}""");
+        await f.Host.StartAsync();
+        Task Deliver() => f.Host.OnHostAsync(() => f.Sessions.SendWakeAsync(state, "notice", "Review changed", key, default));
+        await Deliver();
+        await Deliver();
+        var queued = (await f.Topic("session_status", state.Id))["queued_messages"]!.AsArray().Single();
+        Assert.AreEqual(false, (bool?)queued?["editable"]);
+        Assert.AreEqual("notice", (string?)queued?["delivery_key"]);
+        await Assert.ThrowsAsync<ProtocolException>(() => f.Command("drop_queued", state.Id, """{"id":1}"""));
+        await f.Host.OnHostAsync(() =>
+        {
+            var queue = state.Extras["queue"]!.AsArray();
+            var pending = queue.Single();
+            queue.Clear();
+            state.Extras["pending_steers"]!["notice"] = pending;
+            f.Host.Append(state, new(AgentKind.SteerRequested, new()
+            {
+                ["request_id"] = "notice", ["text"] = "Review changed", ["attachments"] = new JsonArray()
+            }));
+        });
+        await Deliver();
+        Assert.IsEmpty(state.Extras["queue"]!.AsArray());
+        await f.Host.OnHostAsync(() =>
+        {
+            f.Sessions.DiscardWakes(state, key);
+            f.Sessions.Receive(state, new(AgentKind.SteerRejected, new() { ["request_id"] = "notice" }));
+        });
+        Assert.IsEmpty(state.Extras["queue"]!.AsArray());
+        Assert.IsNull(f.Sessions.Timeline(state).Last("notice"));
+        Assert.IsEmpty(state.Extras["pending_steers"]!.AsObject());
+    }
+
+    [TestMethod]
+    public async Task AFinishedControlReportSurvivesAMissingToolReceiptAndIsOnlyDeliveredOnce()
+    {
+        await using var f = new SessionFixture();
+        var lead = f.Add("lead");
+        lead.Extras["queue_held"] = true;
+        var child = f.Add("child");
+        child.Meta["parent_session_id"] = lead.Id;
+        child.Meta["expectation"] = Data("""{"state":"expected","opened_at":0}""");
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            f.Sessions.Receive(child, new(AgentKind.TurnStarted, Data("""{"turn_id":"run"}""")));
+            f.Sessions.Receive(child, new(AgentKind.ItemCompleted, Data("""
+                {"id":"report","content":{"kind":"tool_call","name":"mcp__tcode_control__report_result",
+                    "status":"failed","input":{"text":"Tests passed"},"output":"Missing receipt"}}
+                """)));
+            var end = new AgentEvent(AgentKind.TurnCompleted, Data("""{"turn_id":"run","status":"completed","usage":null}"""));
+            f.Sessions.Receive(child, end);
+            f.Sessions.Receive(child, end);
+        });
+        var delivered = lead.Extras["queue"]!.AsArray().Single()!;
+        Assert.AreEqual("reported", (string?)child.Meta["expectation"]?["state"]);
+        Assert.AreEqual("report", (string?)child.Meta["expectation"]?["delivered_item"]);
+        StringAssert.Contains((string)delivered["text"]!, "Tests passed");
+        Assert.AreEqual(1, delivered["reports"]!.AsArray().Count);
+    }
+
+    [TestMethod]
     public async Task AProfileReceivesOneLimitNoticeAndEachThreadKeepsItsOwnResumeDeadline()
     {
         await using var f = new SessionFixture();

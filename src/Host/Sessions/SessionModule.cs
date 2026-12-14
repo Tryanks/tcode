@@ -266,6 +266,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
             host.Append(r.State, new(AgentKind.ItemCompleted, item));
         }
         r.History.MarkIdle();
+        ClearWithdrawnWakes(r);
         if (r.Steers.Count != 0) RequeueSteers(r);
         r.Extras.Remove("turn_space");
         r.Extras.Remove("callback_questions");

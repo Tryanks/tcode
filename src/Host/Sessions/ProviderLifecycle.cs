@@ -369,6 +369,7 @@ public sealed partial class SessionModule
             r.Confirmed = null;
             r.Refused = null;
             r.Delivery = null;
+            ClearWithdrawnWakes(r);
             r.Applying = null;
             r.TaskCount = 0;
             r.TaskList.Clear();

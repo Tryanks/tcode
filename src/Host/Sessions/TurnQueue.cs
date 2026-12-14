@@ -86,10 +86,10 @@ public sealed partial class SessionModule
     private void ResolveSteer(Resident r, string id, bool accepted)
     {
         if (!r.Steers.Remove(id, out var saved) || saved is not JsonObject item) return;
-        if (!accepted) r.Queue.Add(item);
-        else
+        if (!accepted && !Flag(item["discard_if_rejected"])) r.Queue.Add(item);
+        if (accepted)
         {
-            AcknowledgeReports(r, item);
+            AcknowledgeDelivery(r, item);
             if (!ControlWake((string?)item["text"] ?? "")) r.Extras.Remove("turn_woken_by_control");
         }
         host.Append(r.State, new(accepted ? AgentKind.SteerAccepted : AgentKind.SteerRejected,
@@ -159,27 +159,33 @@ public sealed partial class SessionModule
                 ["kind"] = "user_message", ["text"] = text, ["attachments"] = AttachmentPaths(q)
             }
         }), q["origin"], q["author"] as JsonObject);
-        AcknowledgeReports(r, q);
-        if (q["watch_key"] is JsonObject key && q["wake_id"] is { } wake)
-            host.Git?.AcknowledgeWake(r.State, wake.ToString(), key, text);
+        AcknowledgeDelivery(r, q);
         if (Flag(q["kept_settings"])) host.Append(r.State, new(AgentKind.SettingsKept, new()));
         else if (q["context_window_changed"] is { } window)
             host.Append(r.State, new(AgentKind.ContextWindowChanged, new() { ["window"] = window.DeepClone() }));
         RequestTitle(r, text, q["attachments"] as JsonArray);
     }
 
+    private void AcknowledgeDelivery(Resident r, JsonObject q)
+    {
+        AcknowledgeReports(r, q);
+        if (q["watch_key"] is JsonObject key && q["wake_id"] is { } wake)
+            host.Git?.AcknowledgeWake(r.State, wake.ToString(), key, q.Required("text"));
+    }
+
     public Task SendWakeAsync(SessionState session, string id, string text, JsonObject key, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
         var r = Thread(session.Id);
-        if (Rows(r.Queue).Any(q => (string?)q["wake_id"] == id && JsonNode.DeepEquals(key, q["watch_key"])))
+        if (r.State != session || Settled(r.Meta) || Flag(r.Meta["pull_request_watches_paused"]) ||
+            Rows(r.Queue).Concat(r.Steers.Select(p => p.Value).OfType<JsonObject>())
+                .Any(q => (string?)q["wake_id"] == id && JsonNode.DeepEquals(key, q["watch_key"])))
             return Task.CompletedTask;
         ValidateTarget(r, false);
-        var q = NewMessage(r, text, "server", [], null);
+        var q = NewMessage(r, text, "server", [], null, deliveryKey: id);
         q["wake_id"] = id;
         q["watch_key"] = key.DeepClone();
-        Enqueue(r, q);
-        return Task.CompletedTask;
+        return Submit(r, q, r.Turn && r.History.Retry == null && Flag(Caps(r.Provider)["supports_steering"]));
     }
 
     public Task SendAgentAsync(SessionState session, string text, string? spaceId, CancellationToken cancel)
@@ -214,10 +220,24 @@ public sealed partial class SessionModule
     public void DiscardWakes(SessionState session, JsonObject? key)
     {
         var r = ResidentFor(session);
-        var remove = Rows(r.Queue).Where(q => q != r.Delivery && q["watch_key"] != null &&
-            (key == null || JsonNode.DeepEquals(key, q["watch_key"]))).ToArray();
-        if (remove.Length == 0) return;
-        foreach (var wake in remove) r.Queue.Remove(wake);
+        static bool Matches(JsonObject q, JsonObject? key)
+            => q["watch_key"] != null && (key == null || JsonNode.DeepEquals(key, q["watch_key"]));
+        var pending = r.Steers.Select(p => p.Value).OfType<JsonObject>().Where(q => Matches(q, key)).ToArray();
+        var queued = Rows(r.Queue).Where(q => Matches(q, key)).ToArray();
+        if (queued.Length == 0 && pending.Length == 0) return;
+        foreach (var wake in pending) wake["discard_if_rejected"] = true;
+        foreach (var wake in queued)
+        {
+            if (wake == r.Delivery) wake["discard_if_rejected"] = true;
+            else r.Queue.Remove(wake);
+        }
+        if (r.Queue.Count == 0) r.Held = false;
         Signal(r);
+    }
+
+    private static void ClearWithdrawnWakes(Resident r)
+    {
+        foreach (var wake in Rows(r.Queue).Where(q => q["watch_key"] != null && Flag(q["discard_if_rejected"])).ToArray())
+            r.Queue.Remove(wake);
     }
 }

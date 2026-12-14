@@ -166,10 +166,11 @@ public sealed partial class SessionModule
         foreach (var field in new[] { "settled_at", "settled_override", "cancelled_at" }) r.Meta.Remove(field);
     }
 
-    private static void EndWatches(Resident r)
+    private void EndWatches(Resident r)
     {
         foreach (var link in Rows(r.Meta["pull_requests"])) link.Remove("watch");
         r.Meta.Remove("pull_request_watches_paused");
+        DiscardWakes(r.State, null);
     }
 
     private void Settle(Resident r, long at)
