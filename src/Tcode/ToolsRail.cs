@@ -136,7 +136,7 @@ public sealed partial class Workspace
             agents.Add(Column(Text(name).FontSize(14).Color(Design.Ink).MaxLines(1), Row(
                 Text(state).FontSize(12).LineHeight(16).Color(pending ? Design.Warning : Design.Muted),
                 Text(model.Length > 0 ? "· " + model : "").FontSize(12).LineHeight(16).Color(Design.Muted)).Gap(4))
-                .AlignItems(Align.Stretch).Gap(1).Padding(3, 3).Clickable(() => SelectSession(id)).AccessibleName(name));
+                .AlignItems(Align.Stretch).Gap(1).Padding(3, 3).Clickable(() => _ = OpenThreadAnchor(new(id, null, null), beside: true)).AccessibleName(name));
         }
         foreach (var agent in ToolItems(SessionStatus?["native_subagents"]))
             agents.Add(Text((string?)agent["description"] ?? ToolString(agent, "agent_type")).FontSize(14).MaxLines(1).Clickable(() => OpenTool("agents")));

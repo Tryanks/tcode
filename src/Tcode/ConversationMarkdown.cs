@@ -250,7 +250,7 @@ public sealed partial class Workspace
             }, CloseButtonText = L("image_viewer.close") });
     }
 
-    private async Task OpenThreadAnchor(ThreadAnchor anchor)
+    private async Task OpenThreadAnchor(ThreadAnchor anchor, bool beside = false)
     {
         var owner = paneOwner ?? this;
         var (thread, machine, position) = anchor;
@@ -281,7 +281,10 @@ public sealed partial class Workspace
                 owner.IndexRevision++;
             }
         }
-        if (Here()) OpenAtEntry(thread, position is { } at ? "#" + at : null);
+        if (Here() && beside && position == null && !Design.CompactFor(window) &&
+            (owner.PaneList.Any(p => p.Thread.SessionId == thread) || owner.CanSplitPane(owner.ActivePane, false)))
+            owner.OpenBeside(thread);
+        else if (Here()) OpenAtEntry(thread, position is { } at ? "#" + at : null);
         else if (OperatingSystem.IsBrowser()) Error = L("chat.remote_thread_native");
         else if (owner.ActivateRemoteThread is { } activate) activate(machine!, thread, position);
         else owner.OpenMachineChooser();

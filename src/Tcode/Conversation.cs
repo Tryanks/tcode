@@ -133,7 +133,7 @@ public sealed partial class Workspace
             case "session_snapshot": case "session_event":
                 if (Field(message, "type") == "session_snapshot" || Field(content?["event"], "type") is
                     "turn_checkpoint" or "steer_checkpoint" or "turn_started" or "turn_completed" or "provider_relay" or "checkpoints_cleared" or
-                    "served_model" or "error" or "provider_start_failed" or "turn_retry" or "usage_limit_reached" or
+                    "child_request_settled" or "served_model" or "error" or "provider_start_failed" or "turn_retry" or "usage_limit_reached" or
                     "relay_undone" or "rewind_completed" or "rewind_undone" or "steer_accepted" or "steer_requested")
                     ConversationControlsRevision++;
                 if (messageHit is { } hit && hit.Session == SessionId) { window.Post(RevealMessageHit); break; }

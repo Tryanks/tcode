@@ -71,6 +71,11 @@ public sealed partial class Workspace
             case "steer_requested":
             case "steer_accepted":
             case "steer_rejected":
+                if (HostMessage(entry) is { } notice)
+                {
+                    item = notice;
+                    break;
+                }
                 float px = Design.Compact ? 14 : 16, py = Design.Compact ? 9 : 10;
                 var bubble = Column().Gap(4).Padding(px, py, px, py).CornerRadius(18).Background(BubbleFill);
                 if (entry.Author.Length > 0) bubble.Add(Text(entry.Author).FontWeight(600).FontSize(12));

@@ -97,6 +97,7 @@ public sealed partial class Workspace
         return Dynamic(() =>
         {
             _ = ConversationControlsRevision;
+            conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom);
             var (changedBy, latest) = conversationLog.ModelChange(entry.Key);
             string provider = changedBy ?? Field(SessionStatus, "provider");
             string harness = changedBy == null ? HarnessName(SessionStatus) : ProviderTitle(provider);

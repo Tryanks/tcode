@@ -18,7 +18,13 @@ public sealed partial class Workspace
         }
         AddRequests(SessionId, SessionStatus?["pending_approvals"], SessionStatus?["pending_user_input"]);
         foreach (var child in Elements(SessionStatus?["child_requests"]))
-            AddRequests(Field(child, "child_id"), child["approvals"], child["user_input"]);
+        {
+            string id = Field(child, "child_id");
+            string title = OptionalValue(Field(ThreadMeta(id), "title")) ?? id;
+            requests.Add(SubtleButton(L("chat.from_thread").Replace("%{title}", title),
+                () => _ = OpenThreadAnchor(new(id, null, null), beside: true)).AlignSelf(Align.Start));
+            AddRequests(id, child["approvals"], child["user_input"]);
+        }
         return requests;
     }
 
@@ -37,7 +43,8 @@ public sealed partial class Workspace
     private QuestionPage RequestPage(string session, string request, bool expanded = true)
     {
         var key = (HostId, session, request);
-        if (!requestPages.TryGetValue(key, out var page)) requestPages[key] = page = new(SessionId, expanded);
+        if (!requestPages.TryGetValue(key, out var page) || page.Owner != SessionId)
+            requestPages[key] = page = new(SessionId, expanded);
         return page;
     }
 
@@ -58,9 +65,25 @@ public sealed partial class Workspace
                 requestPages.Remove(key);
     }
 
+    private JsonNode? PendingRequest(string session, string request, bool approval)
+    {
+        bool own = session == SessionId;
+        var status = own ? SessionStatus : Elements(SessionStatus?["child_requests"])
+            .FirstOrDefault(child => Field(child, "child_id") == session);
+        if (status == null) return null;
+        if (approval) return Elements(status[own ? "pending_approvals" : "approvals"])
+            .FirstOrDefault(pending => Field(pending, "id") == request);
+        var input = status[own ? "pending_user_input" : "user_input"];
+        return Field(input, "request_id") == request ? input : null;
+    }
+
     private async Task Respond(QuestionPage page, string action, JsonObject message)
     {
-        if (ViewOnly || page.Sending.Value) return;
+        string session = Field(message, "session_id"), request = Field(message, "request_id");
+        if (!ComposerEditable || page.Sending.Value || page.Owner != SessionId ||
+            requestPages.GetValueOrDefault((HostId, session, request)) != page ||
+            PendingRequest(session, request, action == "respond_approval") == null ||
+            session != SessionId && conversationLog.ChildAnswer(session, request) != null) return;
         page.Sending.Value = true;
         if (await SendCommand(action, message).ConfigureAwait(false) == null)
             window.Post(() => page.Sending.Value = false);

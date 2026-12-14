@@ -10,6 +10,7 @@ internal sealed record ConversationEntry(string Key, string Kind, JsonNode Data,
     internal long? StartedAt { get; init; }
     internal long? FinishedAt { get; init; }
     internal bool Streaming { get; init; }
+    internal string? Origin { get; init; }
     internal bool Background { get; init; }
     internal bool UndoAvailable { get; init; }
     internal bool ActionsInFooter { get; init; }
@@ -101,6 +102,7 @@ internal sealed partial class ConversationLog
             var row = new ConversationEntry(key, kind, data, text, Get(entry.Author, "name"), entry.Row, entry.Elided ?? 0, entry.Id)
             {
                 Turn = entry.Turn,
+                Origin = entry.Origin,
                 StartedAt = entry.StartedAt,
                 FinishedAt = entry.EndedAt,
                 Streaming = kind is "assistant_message" or "plan" && turn.Status == null &&
