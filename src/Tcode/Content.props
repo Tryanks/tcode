@@ -1,5 +1,6 @@
 <Project>
   <ItemGroup>
+    <PackageReference Include="Mermaider" Version="0.19.0" />
     <PackageReference Include="CSharpMath.Rendering" Version="1.0.0-pre.2" />
     <PackageReference Include="TextMateSharp.Grammars" Version="3.0.1" />
     <PackageReference Include="Net.Codecrete.QrCodeGenerator" Version="3.2.1" />
