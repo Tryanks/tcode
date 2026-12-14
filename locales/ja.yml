@@ -1224,6 +1224,7 @@ composer:
   model_results: "モデル"
   model_option: "モデル %{model}"
   voice_start: "音声入力でメッセージを入力"
+  voice_permission: "システム設定で Tcode にマイクと音声認識の使用を許可してください。"
   voice_unavailable: "音声入力は利用できません"
   voice_preparing: "音声入力を準備中…"
   voice_stop: "音声入力を停止"

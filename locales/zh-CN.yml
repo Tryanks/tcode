@@ -1217,6 +1217,7 @@ composer:
   model_results: "模型"
   model_option: "模型 %{model}"
   voice_start: "语音输入"
+  voice_permission: "请在系统设置中允许 Tcode 使用麦克风和语音识别。"
   voice_unavailable: "语音输入不可用"
   voice_preparing: "正在准备语音输入…"
   voice_stop: "停止语音输入"

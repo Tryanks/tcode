@@ -1,57 +1,126 @@
-#if IOS
-using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.Json.Nodes;
+#if !TCODE_BROWSER && !ANDROID
+#if TCODE_WINDOWS
+using System.Globalization;
+using System.Speech.Recognition;
+#endif
 
 namespace Tcode;
 
-internal sealed partial class NativeDictationSession : IDisposable
+internal enum SpeechEventKind { Ready, Hypothesis, Phrase, Level, Finished, Cancelled, Denied, Unavailable, Disabled, Error }
+internal readonly record struct SpeechEvent(SpeechEventKind Kind, string Text = "", float Level = 0);
+
+internal abstract class NativeDictationSession(Action<Action> dispatch, Action<SpeechEvent> receive) : IDisposable
 {
-    private static long nextId;
-    private static readonly ConcurrentDictionary<ulong, Action<JsonNode>> listeners = new();
-    private readonly ulong id;
+    private int disposed;
+    private static int recording;
 
-    private NativeDictationSession(ulong id) => this.id = id;
-
-    [LibraryImport("__Internal", EntryPoint = "tcode_mobile_speech_begin")]
-    private static unsafe partial void Begin(ulong id, byte* language, nint length,
-        delegate* unmanaged<ulong, uint, byte*, nint, void> callback);
-
-    [LibraryImport("__Internal", EntryPoint = "tcode_ios_host_speech_stop")]
-    private static partial void End(ulong id, byte finish);
-
-    internal static unsafe NativeDictationSession Start(string locale, Action<JsonNode> onEvent)
+    internal static NativeDictationSession Start(string locale, Action<Action> dispatch, Action<SpeechEvent> receive)
     {
-        var id = (ulong)Interlocked.Increment(ref nextId);
-        var language = Encoding.UTF8.GetBytes(locale);
-        listeners[id] = onEvent;
-        fixed (byte* bytes = language) Begin(id, bytes, language.Length, &Receive);
-        return new(id);
+        NativeDictationSession session;
+#if TCODE_WINDOWS
+        if (OperatingSystem.IsWindows()) session = new WindowsDictation(dispatch, receive);
+        else
+#endif
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()) session = new AppleDictation(dispatch, receive);
+        else throw new PlatformNotSupportedException();
+        if (Interlocked.CompareExchange(ref recording, 1, 0) != 0) throw new NotSupportedException();
+        try { session.Begin(locale); }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+        return session;
     }
 
-    [UnmanagedCallersOnly]
-    private static unsafe void Receive(ulong id, uint kind, byte* bytes, nint length)
+    protected void Post(Action action)
     {
-        if (!listeners.TryGetValue(id, out var listener)) return;
-        var text = bytes == null ? "" : Encoding.UTF8.GetString(new ReadOnlySpan<byte>(bytes, checked((int)length)));
-        if (kind >= 3) listeners.TryRemove(id, out _);
-        listener(kind switch
+        if (Volatile.Read(ref disposed) != 0) return;
+        dispatch(() =>
         {
-            0 => new JsonObject { ["type"] = "ready" },
-            1 => new JsonObject { ["type"] = "hypothesis", ["text"] = text },
-            2 => new JsonObject { ["type"] = "phrase", ["text"] = text },
-            3 => new JsonObject { ["type"] = "finished" },
-            _ => new JsonObject { ["type"] = "error", ["message"] = kind switch
-                { 5 => "permission_denied", 6 => "unsupported", _ => text } }
+            if (Volatile.Read(ref disposed) != 0) return;
+            try { action(); }
+            catch (Exception error) { receive(new(SpeechEventKind.Error, error.Message)); }
         });
     }
 
-    internal void Finish() => Foundation.NSRunLoop.Main.BeginInvokeOnMainThread(() => End(id, 1));
+    protected void Emit(SpeechEvent message) => Post(() => receive(message));
+
+    protected abstract void Begin(string locale);
+    protected abstract void End();
+    internal abstract void Finish();
+
     public void Dispose()
     {
-        if (listeners.TryRemove(id, out _))
-            Foundation.NSRunLoop.Main.BeginInvokeOnMainThread(() => End(id, 0));
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        try { End(); }
+        finally { Interlocked.Exchange(ref recording, 0); }
     }
 }
+
+#if TCODE_WINDOWS
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+internal sealed class WindowsDictation(Action<Action> dispatch, Action<SpeechEvent> receive) : NativeDictationSession(dispatch, receive)
+{
+    private SpeechRecognitionEngine? engine;
+    private string separator = "";
+    private bool separate;
+
+    protected override void Begin(string locale)
+    {
+        var requested = CultureInfo.GetCultureInfo(locale);
+        var installed = SpeechRecognitionEngine.InstalledRecognizers();
+        var recognizer = installed.FirstOrDefault(r => r.Culture.Name == requested.Name) ??
+            installed.FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName == requested.TwoLetterISOLanguageName)
+            ?? throw new NotSupportedException();
+        separator = requested.TwoLetterISOLanguageName is "zh" or "ja" ? "" : " ";
+        engine = new SpeechRecognitionEngine(recognizer);
+        engine.LoadGrammar(new DictationGrammar());
+        engine.InitialSilenceTimeout = TimeSpan.FromMinutes(10);
+        engine.SpeechHypothesized += Hypothesis;
+        engine.SpeechRecognized += Recognized;
+        engine.AudioLevelUpdated += Level;
+        engine.RecognizeCompleted += Completed;
+        try
+        {
+            engine.SetInputToDefaultAudioDevice();
+            engine.RecognizeAsync(RecognizeMode.Multiple);
+            Emit(new(SpeechEventKind.Ready));
+        }
+        catch (UnauthorizedAccessException) { Emit(new(SpeechEventKind.Denied)); }
+    }
+
+    private string Format(string text) => separate && text.Length != 0 ? separator + text : text;
+
+    private void Hypothesis(object? sender, SpeechHypothesizedEventArgs args) =>
+        Emit(new(SpeechEventKind.Hypothesis, Format(args.Result.Text)));
+
+    private void Recognized(object? sender, SpeechRecognizedEventArgs args)
+    {
+        if (args.Result.Text.Length == 0) return;
+        Emit(new(SpeechEventKind.Phrase, Format(args.Result.Text)));
+        separate = true;
+    }
+
+    private void Level(object? sender, AudioLevelUpdatedEventArgs args) =>
+        Emit(new(SpeechEventKind.Level, Level: args.AudioLevel / 100f));
+
+    private void Completed(object? sender, RecognizeCompletedEventArgs args) =>
+        Emit(args.Error != null ? new(SpeechEventKind.Error, args.Error.Message)
+            : new(args.Cancelled ? SpeechEventKind.Cancelled : SpeechEventKind.Finished));
+
+    internal override void Finish() => engine?.RecognizeAsyncStop();
+
+    protected override void End()
+    {
+        if (engine == null) return;
+        engine.SpeechHypothesized -= Hypothesis;
+        engine.SpeechRecognized -= Recognized;
+        engine.AudioLevelUpdated -= Level;
+        engine.RecognizeCompleted -= Completed;
+        engine.Dispose();
+        engine = null;
+    }
+}
+#endif
 #endif

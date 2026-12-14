@@ -1224,6 +1224,7 @@ composer:
   model_results: "Models"
   model_option: "Model %{model}"
   voice_start: "Dictate a message"
+  voice_permission: "Allow Tcode to use the microphone and speech recognition in system settings."
   voice_unavailable: "Dictation is unavailable"
   voice_preparing: "Preparing dictation…"
   voice_stop: "Stop dictation"
