@@ -120,6 +120,22 @@ public sealed class WorktreeTests
     }
 
     [TestMethod]
+    public async Task ASubfolderProjectOnlyAcceptsTheCorrespondingPrefixOfAnotherCheckout()
+    {
+        await using var repo = new TemporaryCheckout();
+        await repo.InitializeAsync();
+        Directory.CreateDirectory(repo.FilePath("lib"));
+        var linked = Path.Combine(repo.Home.FullName, "linked");
+        await repo.Git("worktree", "add", "-b", "sample", linked);
+        var folder = Directory.CreateDirectory(Path.Combine(linked, "lib", "deeper"));
+        var unrelated = Directory.CreateDirectory(Path.Combine(linked, "another"));
+        var git = new GitProcess(repo.FilePath("lib"), CancellationToken.None);
+        Assert.IsTrue(await GitWorktrees.ContainsDirectoryAsync(git, folder.FullName));
+        Assert.IsFalse(await GitWorktrees.ContainsDirectoryAsync(git, unrelated.FullName));
+        Assert.IsFalse(await GitWorktrees.ContainsDirectoryAsync(git, linked));
+    }
+
+    [TestMethod]
     public async Task ExplicitDeletionOfALegacyOwnedWorktreeRequiresAnActualRegistrationInTheProject()
     {
         await using var repo = new TemporaryCheckout();

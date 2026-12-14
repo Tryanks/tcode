@@ -22,6 +22,24 @@ internal static class GitWorktrees
 {
     private sealed record Registration(string Path, string? Branch, bool Locked);
 
+    internal static async Task<bool> ContainsDirectoryAsync(GitProcess git, string cwd)
+    {
+        try
+        {
+            if (!Directory.Exists(cwd)) return false;
+            var directory = WorkspaceAccess.LocalPath(cwd);
+            var prefix = await git.OptionalAsync("rev-parse", "--show-prefix");
+            if (prefix == null) return false;
+            var worktrees = await RegistrationsAsync(git);
+            return worktrees.Where(tree => Directory.Exists(tree.Path)).Any(tree =>
+                WorkspaceAccess.Within(Path.Combine(WorkspaceAccess.LocalPath(tree.Path), prefix), directory));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ProtocolException)
+        {
+            return false;
+        }
+    }
+
     private static string SafeName(string raw)
     {
         var result = new StringBuilder();
