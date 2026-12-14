@@ -2,8 +2,35 @@ name: Verify Tcode
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  TCODE_DISABLE_STARTUP_CHECKS: '1'
+
 jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet workload install wasm-tools --skip-manifest-update
+      - run: dotnet publish src/Web -c Release -warnaserror
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tcode-browser
+          path: src/Web/bin/Release/net11.0/publish/wwwroot/
+          if-no-files-found: error
+          compression-level: 0
+
   native:
+    needs: browser
     strategy:
       fail-fast: false
       matrix:
@@ -24,17 +51,46 @@ jobs:
           dotnet-version: 11.0.x
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
-      - run: dotnet build tests/Tcode.Tests.csproj -c Release -warnaserror
-      - run: dotnet test --project tests/Tcode.Tests.csproj -c Release --no-build
-      - run: dotnet publish src -c Release -r ${{ matrix.rid }} -o artifacts/Tcode
-      - name: Verify the published browser server
-        run: dotnet test --project tests/Tcode.Tests.csproj -c Release --no-build -- --filter FullyQualifiedName~BrowserTests
+      - name: Install Linux display and font dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libwebkit2gtk-4.1-0 libxkbcommon-x11-0 libegl1 fonts-noto-cjk
+      - run: dotnet build Tcode.slnx -c Release -warnaserror
+      - run: dotnet test --project tests/Host -c Release --no-build
+      - run: dotnet test --project tests/Traverse -c Release --no-build
+      - if: runner.os != 'Linux'
+        run: dotnet test --project tests/UI -c Release --no-build
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet test --project tests/UI -c Release --no-build
+      - uses: actions/download-artifact@v5
+        with:
+          name: Tcode-browser
+          path: artifacts/wwwroot
+      - name: Publish a self-contained client and host
+        run: dotnet publish src/Tcode -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/Tcode "-p:TcodeWebRoot=${{ github.workspace }}/artifacts/wwwroot"
+      - name: Exercise the installed CLI, HTTPS endpoint and native pairing
+        if: runner.os != 'Linux'
+        run: dotnet test --project tests/Published -c Release
         env:
           TCODE_PUBLISHED: ${{ github.workspace }}/artifacts/Tcode
+      - name: Exercise CLI, HTTPS, native pairing and browser sign-in in Chrome
+        if: runner.os == 'Linux'
+        run: dotnet test --project tests/Published -c Release -p:TestBrowser=true
+        env:
+          TCODE_PUBLISHED: ${{ github.workspace }}/artifacts/Tcode
+          TCODE_CHROMIUM: /usr/bin/google-chrome
+      - name: Check narrow touch navigation
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeVisualPhone=true -- --filter 'FullyQualifiedName~CompactComposerLayoutTests|FullyQualifiedName~NarrowConversationKeeps|FullyQualifiedName~HoldingAThread|FullyQualifiedName~OpeningMachines|FullyQualifiedName~StartupNavigationTests'
+      - run: dotnet publish src/Traverse -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/Traverse
       - uses: actions/upload-artifact@v4
         with:
           name: Tcode-${{ matrix.rid }}
           path: |
             artifacts/Tcode/
-            !artifacts/Tcode/*.dbg
-            !artifacts/Tcode/*.pdb
+            artifacts/Traverse/
+            !artifacts/**/*.dbg
+            !artifacts/**/*.pdb
+          if-no-files-found: error
+          retention-days: 7

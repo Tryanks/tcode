@@ -1,0 +1,11 @@
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants Condition="'$(TestBrowser)' == 'true'">$(DefineConstants);BROWSER_TESTS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TestBrowser)' == 'true'">
+    <PackageReference Include="Microsoft.Playwright" Version="1.66.0" />
+  </ItemGroup>
+</Project>

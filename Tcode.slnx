@@ -1,6 +1,9 @@
 <Solution>
   <Project Path="src/Host/Tcode.Host.csproj" />
+  <Project Path="src/Remote/Tcode.Remote.csproj" />
   <Project Path="src/Tcode/Tcode.csproj" />
+  <Project Path="src/Traverse/Tcode.Traverse.csproj" />
   <Project Path="tests/Host/Tcode.Host.Tests.csproj" />
+  <Project Path="tests/Traverse/Tcode.Traverse.Tests.csproj" />
   <Project Path="tests/UI/Tcode.Tests.csproj" />
 </Solution>
