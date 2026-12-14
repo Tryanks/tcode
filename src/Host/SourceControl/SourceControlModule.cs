@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace Tcode.Host;
 
-public sealed partial class SourceControlModule : IHostModule, IAsyncDisposable
+public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IAsyncDisposable
 {
     private HostRuntime host = null!;
     private HostFiles files = null!;
@@ -13,6 +13,7 @@ public sealed partial class SourceControlModule : IHostModule, IAsyncDisposable
     public void Register(HostRuntime runtime)
     {
         host = runtime;
+        host.Git = this;
         files = new HostFiles(HostFiles.ScratchRoot);
         files.Register(host);
         host.Query("list_active_workspace", call =>
@@ -34,6 +35,15 @@ public sealed partial class SourceControlModule : IHostModule, IAsyncDisposable
         host.Command("load_branches", LoadBranchesAsync);
         host.Command("checkout_branch", CheckoutAsync);
         host.Command("merge_worktree", MergeWorktreeAsync);
+        host.Command("link_pull_request", LinkPullAsync);
+        host.Command("unlink_pull_request", UnlinkPull);
+        host.Command("watch_pull_request", WatchPull);
+        host.Command("set_pull_request_watches_paused", PauseWatches);
+        host.Command("refresh_pull_request", call =>
+        {
+            RequestPull(Linked(call).Key);
+            return Wire.Unit();
+        });
         host.Topic("git_status", async call => await StatusAsync(host.Session(call.SessionId), call.Cancel));
         host.Authorizing += CheckGitPolicy;
         host.Appended += OnAgentEvent;
@@ -142,5 +152,6 @@ public sealed partial class SourceControlModule : IHostModule, IAsyncDisposable
         host.Appended -= OnAgentEvent;
         try { await Task.WhenAll(pending); }
         catch (OperationCanceledException) when (host.Stopping.IsCancellationRequested) { }
+        pullWake.Dispose();
     }
 }
