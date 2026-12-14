@@ -314,7 +314,7 @@ public sealed partial class Workspace
                 Removed: lines.Count(line => line.StartsWith('-') && !line.StartsWith("---")));
         }).ToArray();
         if (data.Length == 0) return Stack();
-        void Diff() { OpenTool("diff"); if (turn.Length > 0) ChooseScope(turn); }
+        void Diff() => OpenChange(turn);
         static Node Counts(int plus, int minus) => Row(
             Text("+" + plus).Font(CodeFont).FontSize(12).Color(FileAdd),
             Text("−" + minus).Font(CodeFont).FontSize(12).Color(Design.Negative)).Gap(4).AlignItems(Align.Center);
@@ -334,7 +334,7 @@ public sealed partial class Workspace
                     .Font(CodeFont).FontSize(12)).Gap(6).Height(28).Padding(8, 0).AlignItems(Align.Center);
                 if (file.Counted) chip.Add(Counts(file.Added, file.Removed));
                 chips.Add(chip.Border(1, Design.Border).CornerRadius(6).Hover(s => s.Background(Design.Hover))
-                    .Clickable(Diff).AccessibleName(file.Path).ToolTip(file.Path));
+                    .Clickable(() => OpenChange(turn, file.Path)).AccessibleName(file.Path).ToolTip(file.Path));
             }
             if (data.Length > 3) chips.Add(ChatAction("", all.Value ? L("chat.show_fewer_files") :
                 L("chat.more_files").Replace("%{count}", (data.Length - 3).ToString()), () => all.Value = !all.Value, height: 24));

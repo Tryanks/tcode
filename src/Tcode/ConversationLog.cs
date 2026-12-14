@@ -129,7 +129,7 @@ internal sealed partial class ConversationLog
         int row = turn.EndRow ?? turn.StartRow;
         if (turn.Changes is { } changes && changes["changes"] is JsonArray { Count: > 0 })
             entries.Add(new($"changes/{origin}", "turn_changes_updated", changes, "", "", row, 0,
-                turn.ProviderId ?? "") { Turn = index });
+                turn.ProviderId ?? "") { Turn = index, FinishedAt = turn.EndedAt });
         if (turn.Status is null) return;
         if (turn.Status is "failed" or "interrupted")
             entries.Add(new($"notice/{origin}", "turn_completed", new JsonObject { ["status"] = turn.Status }, "", "",

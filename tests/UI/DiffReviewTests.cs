@@ -1,0 +1,73 @@
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Accessibility;
+
+namespace Tcode.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class DiffReviewTests
+{
+    private const string FileName = "module.cs";
+    private const string Patch = "@@ -2,3 +2,2 @@\n-  一\t= 1;\n-  二\n+now\n tail\n";
+
+    private static TimelineFixture Fixture()
+    {
+        var changes = new JsonObject
+        {
+            ["type"] = "turn_changes_updated", ["turn_id"] = "turn", ["completeness"] = "partial",
+            ["changes"] = new JsonArray(new JsonObject { ["path"] = FileName, ["kind"] = "modify", ["diff"] = Patch })
+        };
+        return new TimelineFixture((root, _) => File.WriteAllText(Path.Join(root, FileName), "header\nnow\ntail\nfooter\n"),
+            ("first",
+            [
+                """{"type":"turn_started","turn_id":"turn"}""", changes.ToJsonString(),
+                """{"type":"turn_completed","turn_id":"turn","status":"completed"}"""
+            ]),
+            ("second", ["""{"type":"item_completed","id":"b","content":{"kind":"assistant_message","text":"Another thread"}}"""]));
+    }
+
+    [TestMethod]
+    public void SelectRemovedLinesCopyRawTextAndKeepTheOriginalCommentWhileBrowsing()
+    {
+        using var fixture = Fixture();
+        var app = fixture.App;
+        var shell = fixture.Shell;
+        bool Has(string id) => app.TryFind(n => n.TestIdentifier == id) != null;
+        bool HasText(string text) => app.FindAll<TextNode>().Any(node => node.Content == text);
+        shell.OpenTool("diff");
+        const string first = "diff-line-old-2-" + FileName;
+        const string last = "diff-line-old-3-" + FileName;
+        app.RunUntil(() => Has(first) && app.FindAllAccessible(SemanticRole.Button)
+            .Any(a => a.Name == "Expand all hidden lines"));
+        app.Click(app.FindByLabel("Show invisibles"));
+        app.Click(app.FindByLabel("Switch to split view"));
+        app.RunUntil(() => Has(first) && Has(last));
+        app.Drag(app.FindByTestId(first), app.FindByTestId(last));
+        app.Click("diff-copy-selected");
+        Assert.AreEqual("  一\t= 1;\n  二", app.Platform.TestClipboard.Text);
+        app.Click("diff-add-selected");
+        app.Click("diff-comment-body");
+        app.Commit("Keep the old branch.");
+        app.Click("diff-comment-submit");
+        app.RunUntil(() => shell.ReviewCommentDrafts.Any());
+        var comment = shell.ReviewCommentDrafts.Single();
+        Assert.AreEqual("old", (string?)comment["side"]);
+        Assert.AreEqual("turn:1", (string?)comment["section_id"]);
+        Assert.AreEqual("Turn 1", (string?)comment["section_title"]);
+        Assert.AreEqual(2, (int?)comment["line_start"]);
+        Assert.AreEqual(3, (int?)comment["line_end"]);
+        Assert.AreEqual(FileName, (string?)comment["file"]);
+        Assert.AreEqual("@@ -2,2 +0,0 @@\n-  一\t= 1;\n-  二", (string?)comment["code_excerpt"]);
+        app.Click("diff-scope");
+        app.RunUntil(() => app.FindAllAccessible(SemanticRole.MenuItem)
+            .Any(m => m.Name == "Uncommitted changes" && m.Bounds.Width > 0 && m.Bounds.Height > 0));
+        app.Click(app.FindByText("Uncommitted changes"));
+        app.RunUntil(() => !Has(first) && HasText("Uncommitted changes") && HasText("No file changes in this scope"));
+        shell.RequestThread("second", null);
+        app.RunUntil(() => !shell.ReviewCommentDrafts.Any() && HasText("Another thread"));
+        shell.RequestThread("first", null);
+        app.RunUntil(() => shell.ReviewCommentDrafts.Any());
+        Assert.IsTrue(JsonNode.DeepEquals(comment, shell.ReviewCommentDrafts.Single()));
+    }
+}

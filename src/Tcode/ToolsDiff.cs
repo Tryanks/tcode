@@ -1,7 +1,5 @@
 using System.Text;
-using System.Text.Json.Nodes;
 using Fuju;
-using static Fuju.UI;
 
 namespace Tcode;
 
@@ -206,33 +204,4 @@ public sealed partial class Workspace
 {
     [State] private partial bool SplitDiff { get; set; }
     [State] private partial bool WrapDiff { get; set; }
-
-    private async Task CommentOnDiff(string path, UnifiedDiff diff, bool baseSide = false, int? selectedLine = null, string? sectionId = null, string? sectionTitle = null)
-    {
-        var session = SessionId;
-        var generation = diffRequest;
-        bool branch = BranchDiff;
-        var old = new Signal<bool>(baseSide);
-        var range = TextField(selectedLine?.ToString() ?? "").Header(path).Placeholder("12–14");
-        var body = TextArea().Header(L("diff.comment_placeholder")).Height(100);
-        var panel = Column(CheckBox(L("pull_requests.conversation.base_side"), () => old.Value, v => old.Value = v), range, body).Gap(4);
-        if (!await Form(L("diff.add_comment"), panel, "diff.submit_comment") || ViewOnly || session != SessionId
-            || generation != diffRequest || string.IsNullOrWhiteSpace(body.Text)) return;
-        var fields = range.Text.Replace('–', '-').Split('-', 2, StringSplitOptions.TrimEntries);
-        if (!int.TryParse(fields[0], out int start) || !int.TryParse(fields[^1], out int end) ||
-            !diff.Range(old.Value, start, end, out var excerpt, out int first, out int last))
-        {
-            Error = L("diff.no_text");
-            return;
-        }
-        Command("add_review_comment", new()
-        {
-            ["session_id"] = session, ["comment"] = new JsonObject
-            {
-                ["file"] = path, ["line_start"] = start, ["line_end"] = end, ["side"] = old.Value ? "old" : "new",
-                ["text"] = body.Text, ["code_excerpt"] = excerpt, ["section_id"] = sectionId ?? (branch ? "branch" : "unstaged"),
-                ["section_title"] = sectionTitle ?? (branch ? "Branch changes" : "Working tree"), ["start_index"] = first, ["end_index"] = last,
-            },
-        });
-    }
 }

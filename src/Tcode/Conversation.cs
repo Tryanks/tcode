@@ -263,7 +263,7 @@ public sealed partial class Workspace
                 _ = ConversationControlsRevision; _ = SessionId;
                 return Flag(SessionStatus, "stopping") || SessionStatus?["goal"] != null ||
                     Elements(SessionStatus?["queued_messages"]).Any() || Elements(SessionStatus?["terminal_contexts"]).Any() ||
-                    Elements(SessionStatus?["review_comment_drafts"]).Any();
+                    ReviewCommentDrafts.Any();
             }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
             Dynamic(SideQuestionPanel),
             Dynamic(() => inlineTools?.Value == true ? ToolActivityShortcuts() : null),
@@ -749,6 +749,8 @@ public sealed partial class Workspace
         });
     }
 
+    internal IEnumerable<JsonNode> ReviewCommentDrafts => Elements(SessionStatus?["review_comment_drafts"]);
+
     private Node ActionsAboveComposer()
     {
         var rows = Column().Gap(4).AlignItems(Align.Stretch);
@@ -765,7 +767,7 @@ public sealed partial class Workspace
                 Button(L("composer.remove_context"), () => Command("remove_terminal_context",
                     new() { ["session_id"] = id, ["context_id"] = key?.DeepClone() })).Enabled(!ViewOnly)).Gap(6));
         }
-        foreach (var (review, index) in Elements(SessionStatus?["review_comment_drafts"]).Select((value, i) => (value, i)))
+        foreach (var (review, index) in ReviewCommentDrafts.Select((value, i) => (value, i)))
         {
             var file = Field(review, "file");
             var line = Field(review, "line_start");
@@ -775,7 +777,7 @@ public sealed partial class Workspace
                 Text(file + ":" + range + " · " + Field(review, "text")).Wrap().Grow().ToolTip(Field(review, "code_excerpt")),
                 Design.IconButton("close", L("composer.remove_context"), () =>
                 {
-                    var current = Elements(SessionStatus?["review_comment_drafts"]).ElementAtOrDefault(index);
+                    var current = ReviewCommentDrafts.ElementAtOrDefault(index);
                     if (SessionId == id && !ViewOnly && JsonNode.DeepEquals(current, review))
                         Command("remove_review_comment", new() { ["session_id"] = id, ["index"] = index });
                 }, 12, Design.Compact ? 44 : 24).Enabled(!ViewOnly)).Gap(6).AlignItems(Align.Center)

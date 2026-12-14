@@ -157,10 +157,7 @@ public sealed partial class Workspace
                 string path = ToolString(file, "path").Replace('\\', '/');
                 var row = Row(Text(path.Split('/').Last()).Font(Design.Mono).MaxLines(1).FontSize(12).LineHeight(16).Grow())
                     .Gap(4).Padding(4, 4).AlignItems(Align.Center).ToolTip(path).Clickable(() =>
-                    {
-                        ChooseScope(changes.Id);
-                        OpenTool("diff");
-                    });
+                        OpenChange(changes.Id, path));
                 var totals = railFileTotals.GetValue(file, ReadRailFileTotals);
                 if (totals.Counted)
                 {

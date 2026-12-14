@@ -21,36 +21,34 @@ public sealed partial class Workspace
         requestedDiff = false;
         foldedFiles.Clear();
         expandedGaps.Clear();
+        diffMark.Value = null;
+        pendingDiffFile = null;
     }
 
-    private sealed record TurnPatch(string Id, int Number, JsonArray Files, bool Partial, long? Ended = null);
+    private string? pendingDiffFile;
+    private sealed record TurnPatch(string Id, long Number, JsonArray Files, bool Partial, long? Ended = null);
 
     private List<TurnPatch> ToolTurns()
     {
         var turns = new List<TurnPatch>();
-        var ids = new List<string>();
-        var ended = new Dictionary<string, long>();
-        foreach (var row in Records)
+        foreach (var entry in Transcript())
         {
-            var entry = row["event"];
-            string id = ToolString(entry, "turn_id");
-            if (id.Length == 0) continue;
-            var kind = ToolString(entry, "type");
-            if (kind == "turn_completed")
-            {
-                if ((long?)row["ts"] is long time) ended[id] = time;
-                continue;
-            }
-            if (kind is not ("turn_started" or "turn_changes_updated")) continue;
-            if (!ids.Contains(id)) ids.Add(id);
-            if (kind != "turn_changes_updated" || entry?["changes"] is not JsonArray files || files.Count == 0) continue;
-            var changed = new TurnPatch(id, ids.IndexOf(id) + 1, files, ToolString(entry, "completeness") == "partial");
-            int index = turns.FindIndex(t => t.Id == id);
-            if (index < 0) turns.Add(changed); else turns[index] = changed;
+            if (entry.Kind != "turn_changes_updated" || entry.Data["changes"] is not JsonArray { Count: > 0 } files) continue;
+            long number = conversationLog.AbsoluteTurn(entry) + 1;
+            string id = entry.ItemId.Length > 0 ? entry.ItemId : entry.Key;
+            turns.Add(new(id, number, files, ToolString(entry.Data, "completeness") == "partial", entry.FinishedAt));
         }
-        for (int i = 0; i < turns.Count; i++)
-            if (ended.TryGetValue(turns[i].Id, out long time)) turns[i] = turns[i] with { Ended = time };
         return turns;
+    }
+
+    private void OpenChange(string turn, string? path = null)
+    {
+        if (!IsToolOpen("diff")) OpenTool("diff");
+        if (turn.Length > 0) ChooseScope(turn);
+        if (path == null) return;
+        pendingDiffFile = path;
+        foldedFiles.Remove(path);
+        DiffVersion++;
     }
 
     private string ScopeLabel(TurnPatch? turn) => turn != null
@@ -64,9 +62,17 @@ public sealed partial class Workspace
         if (branch != null) DiffBase = branch;
         foldedFiles.Clear();
         expandedGaps.Clear();
+        diffMark.Value = null;
+        pendingDiffFile = null;
         DiscardDiff();
         requestedDiff = key is "branch" or "working_tree";
-        if (requestedDiff) _ = LoadDiff();
+        if (requestedDiff) RequestGitDiff();
+    }
+
+    private void RequestGitDiff()
+    {
+        if (conversationScope is { IsDisposed: false } lifetime)
+            lifetime.Run(() => { _ = LoadDiff(); });
     }
 
     private Node GitView(bool webCover = false) => Dynamic(() =>
@@ -78,32 +84,42 @@ public sealed partial class Workspace
         if (turn == null && !requestedDiff && !string.IsNullOrEmpty((string?)SessionStatus?["cwd"] ?? (string?)SessionMeta?["cwd"]))
         {
             requestedDiff = true;
-            AppWindow.Current.Post(() => _ = LoadDiff());
+            var generation = diffRequest;
+            window.Post(() =>
+            {
+                if (generation == diffRequest && requestedDiff) RequestGitDiff();
+            });
         }
 
+        string session = SessionId;
+        MenuEntry Item(string title, string key, string? branch = null) =>
+            MenuFlyoutItem(title, WindowMenuAnchor.Action(window, () =>
+            {
+                if (session == SessionId) ChooseScope(key, branch);
+            }));
         var items = new List<MenuEntry>
         {
-            MenuFlyoutItem(L("diff.working_tree"), () => ChooseScope("working_tree")),
-            MenuFlyoutItem(L("diff.branch_changes"), () => ChooseScope("branch")),
+            Item(L("diff.working_tree"), "working_tree"),
+            Item(L("diff.branch_changes"), "branch"),
         };
         foreach (var value in ToolItems(gitDiff?["branches"]))
         {
             string branch = value.ToString();
-            items.Add(MenuFlyoutItem(L("diff.base_branch").Replace("%{branch}", branch), () => ChooseScope("branch", branch)));
+            items.Add(Item(L("diff.base_branch").Replace("%{branch}", branch), "branch", branch));
         }
         foreach (var choice in turns.AsEnumerable().Reverse())
-            items.Add(MenuFlyoutItem(ScopeLabel(choice), () => ChooseScope(choice.Id)));
+            items.Add(Item(ScopeLabel(choice), choice.Id));
         string label = ScopeLabel(turn);
         var scope = Row(Text(label).FontSize(webCover ? 14 : 13).Color(Design.Ink), Design.Icon("chevron-down", 12))
             .AlignItems(Align.Center).Padding(webCover ? 12 : 10, 2).Height(32).Gap(8).CornerRadius(9).Border(1, Design.Border).Hover(s => s.Background(Design.Hover))
-            .MenuFlyout(items.ToArray()).AccessibleName(L("diff.scope_menu")).TestId("diff-scope");
-        var bar = Row(scope, Spacer().Grow(),
+            .AccessibleName(L("diff.scope_menu")).TestId("diff-scope");
+        var bar = Row(WindowMenuAnchor.Attach(scope, [.. items]), Spacer().Grow(),
             Design.IconButton(SplitDiff ? "rows-2" : "columns-2", L(SplitDiff ? "diff.unified_view" : "diff.split_view"), () => SplitDiff = !SplitDiff, 15),
             Design.IconButton("menu", L("diff.toggle_wrap"), () => WrapDiff = !WrapDiff, 15),
             Design.IconButton(IgnoreWhitespace ? "eye-off" : "eye", L("diff.toggle_whitespace"), () =>
             {
                 IgnoreWhitespace = !IgnoreWhitespace;
-                if (turn == null) _ = LoadDiff();
+                if (turn == null) RequestGitDiff();
             }, 15),
             Design.IconButton("case-sensitive", L("diff.toggle_invisibles"), () => ShowInvisibles = !ShowInvisibles, 15))
             .AlignItems(Align.Center).Height(40).Padding(8, 0).Gap(1);
@@ -117,7 +133,19 @@ public sealed partial class Workspace
         var rows = MakeDiffRows(ToolItems(files), turn == null ? gitDiff?["texts"] : null,
             hideWhitespace: IgnoreWhitespace, readPreview: turn != null);
         if (rows.Count > 0)
-            content.Add(List(() => rows, row => row.Key, row => PaintDiffRow(row, turn)).Gap(0).Grow().TestId("diff-file-list"));
+        {
+            var list = List(() => rows, row => row.Key, row => PaintDiffRow(row, turn)).Gap(0).Grow().TestId("diff-file-list");
+            content.Add(list);
+            content.Add(DiffSelectionBar(rows, turn));
+            if (pendingDiffFile is { } target && rows.FindIndex(row =>
+                    row.Type == "file" && (row.Key == target || row.FileName == target)) is >= 0 and var index)
+                window.Post(() =>
+                {
+                    if (!list.IsMounted || pendingDiffFile != target) return;
+                    list.ScrollToIndex(index, ScrollAlignment.Start);
+                    pendingDiffFile = null;
+                });
+        }
         else content.Add(ToolEmpty("file", turn == null && gitDiff == null ? "diff.loading" : "diff.empty"));
         return content;
     });
@@ -220,7 +248,7 @@ public sealed partial class Workspace
             {
                 if (!foldedFiles.Add(row.Key)) foldedFiles.Remove(row.Key);
                 DiffVersion++;
-            }).AccessibleName(row.FileName).TestId("diff-file-" + row.FileName);
+            }).AccessibleName(row.FileName).ContextMenu(DiffFileMenu(row)).TestId("diff-file-" + row.FileName);
         }
         if (row.Type == "hunk") return Text(row.Left!.Text).Font(Design.Mono).FontSize(12).Color(Design.Muted).Padding(12, 2).Height(23);
         if (row.Type == "gap")
@@ -263,10 +291,15 @@ public sealed partial class Workspace
                 cell.Add(Spacer().Width(2).AlignSelf(Align.Stretch).Background(added ? Design.Positive : Design.Negative));
             }
             else cell.Add(Spacer().Width(2));
-            void Number(int? number) => cell.Add(Text(number?.ToString() ?? "").Font(Design.Mono).FontSize(11)
-                .Color(Design.Muted).TextAlign(TextAlignment.End).Width(44).Padding(0, 0, 8, 0));
-            if (old != false) Number(line.Old);
-            if (old != true) Number(line.New);
+            void Number(int? number, bool baseSide)
+            {
+                Node gutter = Text(number?.ToString() ?? "").Font(Design.Mono).FontSize(11).Color(Design.Muted)
+                    .TextAlign(TextAlignment.End).Width(44).Padding(0, 0, 8, 0);
+                if (pullRequest == null && number is { } at) gutter = DiffGutter(gutter, row.Document!, turn, baseSide, at);
+                cell.Add(gutter);
+            }
+            if (old != false) Number(line.Old, true);
+            if (old != true) Number(line.New, false);
             var syntax = diffColors.GetValue(row.File, key => new FileColors(key));
             cell.Add(syntax.Line(row.FileName, line, old == true || line.New == null, WrapDiff, ShowInvisibles, Unmounted));
             if (!ViewOnly && pullRequest != null)
@@ -276,10 +309,8 @@ public sealed partial class Workspace
                 cell.ContextMenu(MenuFlyoutItem(L("pull_requests.review.add_review_comment"), WindowMenuAnchor.Action(window,
                     () => _ = PrLineComment(pullRequest, row.File, FilePatch(row.File), baseLine, number))));
             }
-            else if (!ViewOnly) cell.ContextMenu(MenuFlyoutItem(L("diff.add_comment"), () =>
-                _ = CommentOnDiff(ToolString(row.File, "path"), new UnifiedDiff(ToolString(row.File, "diff")),
-                    line.Old != null && (line.New == null || old == true), old == true ? line.Old : line.New ?? line.Old,
-                    turn == null ? null : $"turn:{turn.Number}", turn == null ? null : $"Turn {turn.Number}")));
+            else if (pullRequest == null)
+                cell.ContextMenu(DiffLineMenu(row.Document!, line, turn, old == true || line.New == null));
             return cell;
         }
     }
