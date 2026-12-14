@@ -92,3 +92,90 @@ jobs:
             !artifacts/**/*.pdb
           if-no-files-found: error
           retention-days: 7
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet workload install android --skip-manifest-update
+      - name: Build standalone Android package
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          dotnet publish src/Mobile -c Debug -f net11.0-android -r android-x64 -p:EmbedAssembliesIntoApk=true -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
+          mkdir -p artifacts
+          cp "$(find src/Mobile/bin/Debug -name '*-Signed.apk' -print -quit)" artifacts/Tcode.apk
+          sudo chown "$USER" /dev/kvm
+      - name: Install and open a pairing link on Android
+        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install -r artifacts/Tcode.apk
+            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.tryanks.tcode
+            sleep 10
+            adb exec-out screencap -p > artifacts/android-start.png
+            adb logcat -d -b crash
+            adb shell pidof com.tryanks.tcode
+            adb shell am start -W -a android.intent.action.VIEW -d 'tcode://pair?v=1' -p com.tryanks.tcode
+            sleep 3
+            adb exec-out screencap -p > artifacts/android-pair.png
+            adb logcat -d -b crash
+            adb shell pidof com.tryanks.tcode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-simulator
+          path: artifacts/android-*.png
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          dotnet workload install ios --skip-manifest-update
+      - name: Build for the iOS simulator
+        run: dotnet build src/Mobile -c Debug -f net11.0-ios -r iossimulator-arm64
+      - name: Install and open a pairing link on iPhone
+        run: |
+          device=$(xcrun simctl create "Tcode" com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
+          xcrun simctl bootstatus "$device" -b
+          mkdir -p artifacts
+          xcrun simctl install "$device" "$(find src/Mobile/bin/Debug -name 'Tcode.app' -type d -print -quit)"
+          xcrun simctl launch "$device" com.tryanks.tcode
+          sleep 8
+          xcrun simctl io "$device" screenshot artifacts/ios-start.png
+          xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
+          xcrun simctl openurl "$device" 'tcode://pair?v=1'
+          sleep 3
+          xcrun simctl io "$device" screenshot artifacts/ios-pair.png
+          xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iOS-simulator
+          path: artifacts/ios-*.png
+          if-no-files-found: error
+          retention-days: 7

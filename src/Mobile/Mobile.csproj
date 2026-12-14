@@ -1,0 +1,33 @@
+<Project Sdk="Fuju.Sdk">
+  <PropertyGroup>
+    <TargetFramework Condition="$(RuntimeIdentifier.StartsWith('ios'))">net11.0-ios</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == 'net11.0'">net11.0-android</TargetFramework>
+  </PropertyGroup>
+  <Import Project="../App.props" />
+  <PropertyGroup>
+    <MobilePlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</MobilePlatform>
+    <ApplicationId>com.tryanks.tcode</ApplicationId>
+    <ApplicationTitle>Tcode</ApplicationTitle>
+    <ApplicationDisplayVersion>2.0.0</ApplicationDisplayVersion>
+    <ApplicationVersion>20000</ApplicationVersion>
+    <PublishAot>false</PublishAot>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Tcode/*.cs" Link="%(Filename)%(Extension)" />
+    <ProjectReference Include="../Remote/Tcode.Remote.csproj" AdditionalProperties="IrohMobile=true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MobilePlatform)' == 'android'">
+    <AndroidManifestOverlay Include="Android/Services.xml" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <PackageReference Include="Xamarin.AndroidX.WebKit" Version="1.17.1" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MobilePlatform)' == 'ios'">
+    <PartialAppManifest Include="iOS/Services.plist" />
+    <LinkerArg Include="-framework" />
+    <LinkerArg Include="AVFoundation" />
+    <LinkerArg Include="-framework" />
+    <LinkerArg Include="Speech" />
+  </ItemGroup>
+  <Import Project="../Remote/Iroh.Mobile.targets" />
+</Project>

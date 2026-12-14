@@ -1,4 +1,4 @@
-#if !TCODE_BROWSER && !ANDROID
+#if TCODE_DESKTOP
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -6,20 +6,6 @@ namespace Tcode;
 
 internal static partial class ApplePairLinks
 {
-#if IOS
-    [LibraryImport("__Internal", EntryPoint = "tcode_mobile_pair_install")]
-    private static unsafe partial void Register(delegate* unmanaged<byte*, nint, void> callback);
-
-    [ModuleInitializer]
-    internal static unsafe void InstallIos() => Register(&Open);
-
-    [UnmanagedCallersOnly]
-    private static unsafe void Open(byte* value, nint length)
-    {
-        if (value != null && length is > 0 and <= 1024)
-            PairLinks.Receive(System.Text.Encoding.UTF8.GetString(new ReadOnlySpan<byte>(value, (int)length)));
-    }
-#else
     private const string ObjC = "/usr/lib/libobjc.A.dylib";
     private const uint GetUrl = 0x4755524C;
     private const uint DirectObject = 0x2D2D2D2D;
@@ -71,6 +57,5 @@ internal static partial class ApplePairLinks
         var text = Send(Send(parameter, Selector("stringValue")), Selector("UTF8String"));
         if (text != 0) PairLinks.Receive(Marshal.PtrToStringUTF8(text));
     }
-#endif
 }
 #endif
