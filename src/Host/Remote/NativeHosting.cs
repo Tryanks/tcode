@@ -24,6 +24,7 @@ internal sealed class NativeHosting(Func<HostPeer, Stream, Stream, CancellationT
     internal RemoteRegistry? Registry { get; private set; }
     internal RemoteAccess Access { get; private set; } = null!;
     internal bool HasMachineLink => listener != null && Registry?.Group != null;
+    internal bool IsListening => listener != null;
     internal event Action? GroupChanged;
 
     public void Register(HostRuntime runtime)

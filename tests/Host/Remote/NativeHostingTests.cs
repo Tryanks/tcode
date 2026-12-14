@@ -37,7 +37,7 @@ public class NativeHostingTests
             ["traverse"] = new JsonObject { ["mode"] = "off" }
         };
         host.Register(new HistoryModule());
-        host.Register(new NativeHosting(host.ServeAsync, 0, null, true, advertise: false));
+        host.Register(new RemoteModule(port: 0, advertise: false));
         host.Query("ping", _ => Wire.Tag("pong"));
         await host.StartAsync();
         return host;
@@ -178,10 +178,43 @@ public class NativeHostingTests
         })));
         Assert.AreEqual("Office", (string?)joined["group"]?["name"]);
         Assert.AreEqual(2, joined["group"]!["machines"]!.AsArray().Count);
+        var caller = new SessionState("lead");
+        await first.OnHostAsync(() => first.Sessions.Add(caller.Id, caller));
+        var group = await first.Remote!.InvokeControlAsync(caller, "list_machines", new(), Cancel);
+        var remote = group["machines"]!.AsArray().OfType<JsonObject>().Single(m => (bool?)m["this_machine"] == false);
+        Assert.AreEqual("second", remote.Required("name"));
+        Assert.IsTrue((bool)remote["reachable"]!);
+        Assert.IsTrue((bool)remote["same_version"]!);
+        var machine = remote.Required("id");
+        await Hosting(second, Wire.Tag("group", Wire.Tag("set_accept_threads", false)));
+        var blocked = await Assert.ThrowsAsync<ProtocolException>(() => first.Remote.InvokeControlAsync(caller,
+            "list_projects", new JsonObject { ["machine"] = machine }, Cancel));
+        Assert.AreEqual("machine_refuses", blocked.Code);
+        await first.OnHostAsync(() => caller.Extras["turn_space"] = "restricted");
+        var scope = await Assert.ThrowsAsync<ProtocolException>(() => first.Remote.InvokeControlAsync(caller,
+            "list_machines", new(), Cancel));
+        Assert.AreEqual("refused", scope.Code);
+        await first.OnHostAsync(() =>
+        {
+            caller.Extras.Remove("turn_space");
+            caller.Meta["remote_children"] = new JsonArray(new JsonObject
+            {
+                ["machine"] = machine, ["thread_id"] = "child", ["state"] = "reported", ["subagent"] = true
+            });
+        });
+        var operation = new JsonObject
+        {
+            ["session_id"] = "lead", ["machine"] = machine, ["thread_id"] = "child", ["op"] = "settle"
+        };
+        var refused = await Assert.ThrowsAsync<ProtocolException>(() =>
+            first.InvokeAsync(HostPeer.Local, "command", "control_remote_child", operation, Cancel));
+        Assert.AreEqual("machine_refuses", refused.Code);
+        Assert.IsNull(caller.Meta["remote_children"]![0]!["pending"]);
         var left = await Hosting(second, Wire.Tag("group", Wire.Tag("leave")));
         Assert.IsNull(left["group"]);
         var state = await Hosting(first, Wire.Tag("state"));
         Assert.AreEqual(1, state["group"]!["machines"]!.AsArray().Count);
+        Assert.AreEqual("machine_left", (string?)caller.Meta["remote_children"]![0]!["state"]);
     }
 
     [TestMethod]
