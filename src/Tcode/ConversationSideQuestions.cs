@@ -25,6 +25,7 @@ public sealed partial class Workspace
     {
         if (question.Length == 0) { Error = L("composer.btw_usage"); return; }
         if (!Online) { Error = L("mobile.offline_message"); return; }
+        if (Error == L("composer.btw_usage")) Error = "";
         var card = new SideQuestion(HostId, id, HarnessName(SessionStatus), question);
         sideQuestions.Add(card);
         UpdateMessageText(id, draft, "");

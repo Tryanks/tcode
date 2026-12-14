@@ -277,6 +277,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         if (SessionId.Length > 0)
             foreach (var topic in ThreadTopics) Unsubscribe(topic, SessionFields(SessionId));
         ResetTools();
+        waitingForCapabilities = null;
         replica.Select(id);
         SessionId = id;
         // A successful creation reply can precede its index event. A fresh draft

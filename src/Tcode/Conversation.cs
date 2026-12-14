@@ -165,6 +165,7 @@ public sealed partial class Workspace
                 TrackStops();
                 DiscardResolvedRequests();
                 RefillQueuedMessage();
+                ResumeComposerCommand();
                 goto case "session_plan_replaced";
             case "session_plan_replaced": case "session_usage_changed":
             case "providers_replaced": case "settings_snapshot": case "settings_replaced": case "scope_snapshot":
@@ -688,6 +689,11 @@ public sealed partial class Workspace
         if (draft.FinishSpeech is { } finish) { finish(steer); return; }
         if (BlockingQuestion is { } request) { AnswerFromComposer(request, draft); return; }
         string original = draft.Text.Value;
+        if (SessionStatus == null && original.TrimStart().StartsWith('/'))
+        {
+            DeferComposerCommand(host, id, draft, steer);
+            return;
+        }
         if (await TryLocalComposerCommand(id, draft, original.Trim())) return;
         if (id != SessionId || host != HostId || !CanSend(draft) || draft.Text.Value != original) return;
         var files = draft.Files.ToArray();

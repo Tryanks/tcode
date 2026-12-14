@@ -67,7 +67,11 @@ public sealed class SideQuestionTests
         app.Click("btw-dismiss");
         WaitFor("btw-card", 0);
         Type("/btw reject");
-        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content.Contains("Question declined")), TimeSpan.FromSeconds(10));
+        string turn = Path.Combine(fixture.Root, "turn.started");
+        app.RunUntil(() => File.Exists(turn) || app.FindAll<TextNode>().Any(t => t.Content.Contains("Question declined")),
+            TimeSpan.FromSeconds(15));
+        Assert.IsFalse(File.Exists(turn), "A slash command raced the session snapshot and started a normal turn.");
+        Assert.IsEmpty(fixture.Shell.Error);
         Assert.AreEqual(0, Count("btw-copy"));
         app.Click("btw-dismiss");
         WaitFor("btw-card", 0);

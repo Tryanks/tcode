@@ -11,6 +11,31 @@ public sealed partial class Workspace
     private JsonNode? GoalControl => ComposerEditable &&
         SessionStatus?["goal_control"] is { } control && (IdleForCommands || Flag(control, "live")) ? control : null;
 
+    // The editor can mount before the first status snapshot. Until then we
+    // cannot tell a local slash command from an ordinary harness prompt.
+    private Action? waitingForCapabilities;
+
+    private void DeferComposerCommand(string host, string id, MessageDraft draft, bool steer)
+    {
+        if (!Online || connection is not { } current) { Error = L("mobile.offline_message"); return; }
+        int version = draft.TextVersion;
+        int attachments = draft.Changes.Value;
+        waitingForCapabilities = () =>
+        {
+            if (Current(current) && Online && SessionId == id && Page == "chat" &&
+                draft.TextVersion == version && draft.Changes.Value == attachments &&
+                draft.Editor?.IsComposing != true && BlockingQuestion == null)
+                _ = SubmitMessage(host, id, draft, steer);
+        };
+    }
+
+    private void ResumeComposerCommand()
+    {
+        if (SessionStatus == null || waitingForCapabilities is not { } resume) return;
+        waitingForCapabilities = null;
+        resume();
+    }
+
     private async Task<bool> TryLocalComposerCommand(string id, MessageDraft draft, string text)
     {
         if (!text.StartsWith('/') || Elements(SessionStatus?["terminal_contexts"]).Any()) return false;

@@ -39,6 +39,7 @@ while (await Console.In.ReadLineAsync() is { } line)
         "side_question" => new { response = text },
         _ => new { data = Array.Empty<string>() }
     };
+    if (method == "turn/start") File.WriteAllText("turn.started", "");
     if (question == "stop") return;
     bool reject = question == "reject";
     JsonObject reply;
