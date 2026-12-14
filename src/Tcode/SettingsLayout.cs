@@ -78,7 +78,8 @@ public sealed partial class Workspace
         {
             _ = SettingsRevision;
             hasHost.Value = HasHostSettings;
-            hostName.Value = IsLocalHost && !hostsLocally ? null : (string?)Hosting?["host_name"];
+            hostName.Value = IsLocalHost && !hostsLocally ? null :
+                (string?)Settings?["remote_host_name"] ?? (string?)Hosting?["host_name"];
         });
         return ScrollView(Dynamic(() => SettingsNavigationGroups(compact, hostsLocally, hasHost.Value, hostName)))
             .AlignSelf(Align.Stretch).Grow();
