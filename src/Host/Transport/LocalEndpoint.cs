@@ -44,8 +44,21 @@ public sealed class LocalEndpoint : IAsyncDisposable
         try
         {
             await client.ConnectAsync(milliseconds, cancel).ConfigureAwait(false);
-            return client;
+            // A pipe may have connected in the gap between the last view leaving
+            // and a retiring host closing its listening handle. Confirm admission.
+            using var ready = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            ready.CancelAfter(TimeSpan.FromSeconds(15));
+            var ping = """{"id":0,"payload":{"type":"query","content":{"type":"ping"}}}""";
+            await client.WriteAsync(Encoding.UTF8.GetBytes(ping + "\n"), ready.Token).ConfigureAwait(false);
+            await foreach (var packet in Frames.ReadAsync(client, ready.Token).ConfigureAwait(false))
+            {
+                if ((string?)packet["content"]?["result"]?["Ok"]?["type"] == "pong") return client;
+                break;
+            }
+            client.Dispose();
+            return null;
         }
+        catch (IOException) when (!cancel.IsCancellationRequested) { client.Dispose(); return null; }
         catch (TimeoutException) { client.Dispose(); return null; }
         catch { client.Dispose(); throw; }
     }
@@ -57,10 +70,15 @@ public sealed class LocalEndpoint : IAsyncDisposable
             while (true)
             {
                 await waiting.WaitForConnectionAsync(lifetime.Token).ConfigureAwait(false);
-                var accepted = waiting;
-                waiting = Server();
-                var serving = ServeLocalAsync(accepted);
-                lock (gate) clients.Add(serving);
+                Task serving;
+                lock (gate)
+                {
+                    if (idle.Task.IsCompleted || lifetime.IsCancellationRequested) return;
+                    var accepted = waiting;
+                    waiting = Server();
+                    serving = ServeLocalAsync(accepted);
+                    clients.Add(serving);
+                }
                 _ = ReapAsync(serving);
             }
         }

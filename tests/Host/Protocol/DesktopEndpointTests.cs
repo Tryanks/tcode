@@ -46,6 +46,22 @@ public sealed class DesktopEndpointTests
     }
 
     [TestMethod]
+    public async Task AnEndpointThatHasReleasedItsLastWindowDoesNotAdmitAnotherOne()
+    {
+        using var profile = new TemporaryProfile();
+        await using var host = await ApplicationHost.OpenAsync(profile.Root);
+        await using var endpoint = new LocalEndpoint(host);
+        using var view = await LocalEndpoint.ConnectAsync(profile.Root, 5000);
+        Assert.IsNotNull(view);
+        var idle = endpoint.WhenUnused();
+        Assert.IsFalse(idle.IsCompleted);
+        view.Dispose();
+        await idle.WaitAsync(TimeSpan.FromSeconds(10));
+        using var late = await LocalEndpoint.ConnectAsync(profile.Root, 500);
+        Assert.IsNull(late);
+    }
+
+    [TestMethod]
     public async Task EndOfStandardInputFlushesEveryResultIncludingAnUnterminatedFinalLine()
     {
         using var profile = new TemporaryProfile();
