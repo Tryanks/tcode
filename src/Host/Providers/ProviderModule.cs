@@ -18,7 +18,6 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
     private readonly JsonObject modelProblems = new();
     private readonly JsonObject modelLoading = new();
     private readonly JsonObject usage = new();
-    private readonly HashSet<string> readingUsage = [];
     private readonly JsonObject versions = new();
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private bool stopping;
@@ -35,6 +34,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         RegisterMarketplace();
         RegisterProfileChecks();
         RegisterLogin();
+        RegisterUsage();
         profiles.Published += Publish;
         profiles.NamesChanged += () => Run(profiles.ReadNamesAsync());
         profiles.Changed += Changed;
@@ -56,7 +56,11 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         claude = await ClaudeModels.LoadAsync(host.DataDirectory, http, false, Console.Error.WriteLine, host.Stopping);
         catalog.Models["claude_code"] ??= claude.List(null);
         StartCatalogs();
-        if (startChecks) CheckProfiles();
+        if (startChecks)
+        {
+            CheckProfiles();
+            CheckUsage();
+        }
         foreach (var session in host.Sessions.Values.ToList()) host.SessionsDriver?.Refresh(session);
         Publish();
     }
@@ -68,7 +72,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         if (slot.StartsWith("acp:", StringComparison.Ordinal) && !profiles.Agents.ContainsKey(slot[4..])) CancelInstall(slot[4..]);
         if (statusChecks.Remove(slot, out var check)) check.Cancel();
         snapshots.Remove(slot);
-        usage.Remove(slot);
+        CancelUsage(slot);
         catalog.Invalidate(slot);
         if (profiles.All().FirstOrDefault(p => p.Slot == slot) is { } profile)
         {
@@ -126,7 +130,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
             },
             ["provider_snapshots"] = peer.Full ? PrivateSnapshots() : new JsonObject(),
             ["provider_usage"] = peer.Full ? usage.Copy() : new JsonObject(),
-            ["usage_checking"] = peer.Full ? StringArray(readingUsage) : new JsonArray(),
+            ["usage_checking"] = peer.Full ? StringArray(readingUsage.Keys) : new JsonArray(),
             ["acp_marketplace_items"] = MarketplaceItems(), ["acp_registry_error"] = peer.Full ? registryError : null, ["acp_registry_loaded"] = registry is not null,
             ["acp_installing"] = StringArray(installs.Keys), ["providers_checked_at"] = peer.Full ? snapshots.Select(pair => pair.Value.Number("checked_at")).Max() : null,
             ["providers_checking"] = peer.Full && Checking,
@@ -177,7 +181,9 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         {
             emit(message);
             if (!profiles.Current(profile)) return;
-            if (message.Kind == AgentKind.ProviderCommands && message.Fields["commands"] is JsonArray commands)
+            if (message.Kind == AgentKind.TurnCompleted && startChecks)
+                BeginUsage(profile, true, launch.SessionId);
+            else if (message.Kind == AgentKind.ProviderCommands && message.Fields["commands"] is JsonArray commands)
                 Run(catalog.SetCommandsAsync(profile, commands));
             else if (message.Kind == AgentKind.ProviderModels && message.Fields["models"] is JsonArray { Count: > 0 } models)
             {

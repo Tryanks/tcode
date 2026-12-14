@@ -201,10 +201,11 @@ public sealed partial class ProviderModule
     {
         logins.Remove(profile.Id);
         snapshots.Remove(profile.Id);
-        usage.Remove(profile.Id);
+        CancelUsage(profile.Id);
         if (statusChecks.Remove(profile.Id, out var old)) old.Cancel();
         if (profile.Builtin) BeginListing(profile);
         CheckProfile(profile);
+        BeginUsage(profile, true);
         Publish();
     }
 }

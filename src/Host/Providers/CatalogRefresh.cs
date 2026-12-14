@@ -132,6 +132,8 @@ public sealed partial class ProviderModule
             {
                 listings.Remove(profile.Slot);
                 if (profile.Builtin) modelLoading[profile.Kind] = false;
+                if (profile.Kind == "codex" && modelErrors[profile.Kind] is not null && command?.Resolve() is not null)
+                    BeginUsage(profile);
                 Publish();
             }
             job.Dispose();
@@ -177,6 +179,8 @@ public sealed partial class ProviderModule
             {
                 await using var pipe = await CodexApi.ConnectAsync(command, cancel);
                 var models = await CodexApi.ModelsAsync(pipe, profile.ConfigDirectory(command), cancel);
+                if (profile.AccountAvailable && !readingUsage.ContainsKey(profile.Id))
+                    await ListingUsageAsync(pipe, profile, command, cancel);
                 return (models, null);
             }
             case "pi":
