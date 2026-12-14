@@ -13,17 +13,22 @@ public sealed partial class Workspace
     private Node ConversationWithToolRail()
     {
         var inlineTools = new Signal<bool>(false);
-        return new ChatAndRail(Conversation(inlineTools), Dynamic(ToolRailCards),
-            visible => window.Post(() => inlineTools.Value = visible)).Grow();
+        var capacity = new Signal<int>(0);
+        return new ChatAndRail(Conversation(inlineTools), Dynamic(() => capacity.Value > 0 ? ToolRailCards(capacity.Value) : null),
+            count => window.Post(() =>
+            {
+                capacity.Value = count;
+                inlineTools.Value = count == 0;
+            })).Grow();
     }
 
     private sealed class ChatAndRail : Layout
     {
-        private readonly Action<bool> showShortcuts;
-        private bool? lastInline;
-        internal ChatAndRail(Node chat, Node rail, Action<bool> showShortcuts)
+        private readonly Action<int> update;
+        private int lastCapacity = -1;
+        internal ChatAndRail(Node chat, Node rail, Action<int> update)
         {
-            this.showShortcuts = showShortcuts;
+            this.update = update;
             AddChild(Column(chat.Grow()).AlignItems(Align.Stretch));
             AddChild(Column(rail).AlignItems(Align.Stretch).Gap(8));
         }
@@ -33,11 +38,11 @@ public sealed partial class Workspace
             float width = constraints.MaxWidth, height = constraints.MaxHeight;
             float rail = Math.Clamp((width - 680) / 2 - 32, 220, 300);
             bool room = !Design.Compact && width >= 944;
-            bool inline = !room;
-            if (lastInline != inline)
+            int capacity = room ? Math.Max(1, (int)((height - 40) / 27)) : 0;
+            if (lastCapacity != capacity)
             {
-                lastInline = inline;
-                showShortcuts(inline);
+                lastCapacity = capacity;
+                update(capacity);
             }
             var cards = children[1].Measure(new Constraints(room ? rail : 0, room ? rail : 0, 0, height));
             float reach = room && cards.Height > 0
@@ -60,7 +65,7 @@ public sealed partial class Workspace
         return new(true, lines.Count(l => l.Old == null && l.New != null), lines.Count(l => l.Old != null && l.New == null));
     }
 
-    private Node? ToolRailCards()
+    private Node? ToolRailCards(int capacity)
     {
         _ = Revision;
         _ = IndexRevision;
@@ -144,7 +149,7 @@ public sealed partial class Workspace
             ? L(awaiting == 1 ? "agents.summary_unsettled_one" : "agents.summary_unsettled").Replace("%{count}", awaiting.ToString()) : null);
 
         var entries = Transcript();
-        var commands = RailCommands(entries, out var commandSummary);
+        var commands = RailCommands(entries, Math.Max(1, capacity - count * 2), out var commandSummary);
         Card("square-terminal", "chat.rail_commands", null, commands, commandSummary);
         Card("monitor", "chat.rail_screen", null, RailScreens(entries));
 
@@ -198,6 +203,6 @@ public sealed partial class Workspace
         }
         Card("git-pull-request", "pull_requests.title", "pull_requests", prs);
         Card("info", "chat.rail_thread", null, RailThread());
-        return count == 0 ? null : rows;
+        return count == 0 ? null : ScrollView(rows).TestId("activity-rail");
     }
 }

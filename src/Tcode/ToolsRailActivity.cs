@@ -7,47 +7,77 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private List<Node> RailCommands(IReadOnlyList<ConversationEntry> entries, out string summary)
+    private List<Node> RailCommands(IReadOnlyList<ConversationEntry> entries, int capacity, out string summary)
     {
-        var rows = new List<Node>();
-        var backgroundIds = new HashSet<string>();
-        int running = 0, failed = 0, background = 0, total = 0;
-        foreach (var status in ToolItems(SessionStatus?["background_tasks"]).Reverse())
+        var background = ToolItems(SessionStatus?["background_tasks"]).Reverse()
+            .Where(status => status["task"] != null && Field(status["task"], "kind") != "agent").ToList();
+        var backgroundIds = background.Select(row => Field(row["task"], "item_id")).Where(id => id.Length > 0).ToHashSet();
+        int current = entries.Count == 0 ? -1 : entries[^1].Turn;
+        var running = new List<ConversationEntry>();
+        var finished = new List<ConversationEntry>();
+        int failed = 0;
+        for (int i = entries.Count - 1; i >= 0 && entries[i].Turn == current; --i)
+        {
+            var entry = entries[i];
+            if (entry.Kind != "command_execution" || backgroundIds.Contains(entry.ItemId)) continue;
+            string status = Field(entry.Data, "status");
+            if (status == "in_progress") running.Add(entry);
+            else finished.Add(entry);
+            if (status == "failed") failed++;
+        }
+
+        string Count(string key, int count) => L("rail." + key).Replace("%{count}", count.ToString());
+        var labels = new List<string>();
+        int total = running.Count + finished.Count;
+        int active = background.Count(row => !Flag(row, "ended"));
+        if (total > 0) labels.Add(running.Count > 0 ? Count("commands_running", running.Count) :
+            Count(total == 1 ? "commands_one" : "commands", total));
+        if (active > 0) labels.Add(Count("commands_background", active));
+        if (failed > 0) labels.Add(Count("commands_failed", failed));
+        summary = string.Join(" · ", labels);
+
+        int count = total + background.Count;
+        if (count == 0) return [];
+        int limit = count > capacity ? Math.Max(1, capacity - 1) : count;
+        var rows = Column().AlignItems(Align.Stretch).Gap(3).TestId("rail-command-list");
+        foreach (var status in background.Take(limit))
         {
             var task = status["task"];
-            if (task == null || ToolString(task, "kind") == "agent") continue;
-            string id = ToolString(task, "item_id"), name = ToolString(task, "name");
-            if (id.Length > 0) backgroundIds.Add(id);
-            bool ended = ToolBool(status, "ended");
-            if (!ended) background++;
-            var row = Row(Design.Icon(ended ? "circle-check" : "terminal", 13), Text(name).Font(Design.Mono).FontSize(12).LineHeight(16).MaxLines(1).Grow())
-                .Gap(5).AlignItems(Align.Center).Padding(2, 3);
-            if (id.Length > 0) row.Clickable(() => JumpToRailItem(id));
+            string id = Field(task, "item_id");
+            var original = id.Length == 0 ? null : entries.LastOrDefault(e =>
+                e.Kind == "command_execution" && e.ItemId == id);
+            string name = original == null ? Field(task, "name") : Field(original.Data, "command");
+            bool ended = Flag(status, "ended");
+            var row = Row(Design.Icon(ended ? "circle-check" : "terminal", 13),
+                Text(name.Replace('\n', ' ')).Font(Design.Mono).FontSize(12).LineHeight(16).MaxLines(1).Grow())
+                .Gap(5).AlignItems(Align.Center).Padding(2, 3).ToolTip(name)
+                .TestId("rail-background-" + Field(task, "id"));
+            if (id.Length > 0) row.Clickable(() => JumpToRailItem(id)).AccessibleName(name);
             if (!ended) row.Add(BackgroundAction(status, true));
             rows.Add(row);
         }
-        int turnStart = 0;
-        for (int i = Records.Count - 1; i >= 0; i--)
-            if (ToolString(Records[i]["event"], "type") == "turn_started") { turnStart = i; break; }
-        foreach (var entry in entries.Reverse())
+        foreach (var entry in running.Concat(finished).Take(limit - background.Count))
         {
-            if (entry.Position < turnStart || entry.Kind != "command_execution" || backgroundIds.Contains(entry.ItemId)) continue;
-            string mark = ToolString(entry.Data, "status"), command = ToolString(entry.Data, "command");
-            if (mark == "in_progress") running++;
-            if (mark == "failed") failed++;
-            total++;
-            var icon = Design.Icon(mark switch { "in_progress" => "circle-dot", "failed" => "circle-x", _ => "circle-check" }, 13)
-                .Foreground(mark switch { "in_progress" => Design.Warning, "failed" => Design.Negative, _ => Design.Positive });
-            rows.Add(Row(Text(command.Replace('\n', ' ')).Font(Design.Mono).MaxLines(1).FontSize(12).LineHeight(16).Grow(), icon)
-                .Gap(8).AlignItems(Align.Center).Padding(4, 4).ToolTip(command).Clickable(() => JumpToRailItem(entry.ItemId)));
+            string status = Field(entry.Data, "status");
+            var icon = status switch
+            {
+                "in_progress" => Design.Icon("circle-dot", 13).Foreground(Design.Warning),
+                "failed" => Design.Icon("circle-x", 13).Foreground(Design.Negative),
+                "declined" or "interrupted" => Design.Icon("ban", 13).Foreground(Design.Muted),
+                _ => Design.Icon("circle-check", 13).Foreground(Design.Positive)
+            };
+            string command = Field(entry.Data, "command");
+            var row = Row(Text(command.Replace('\n', ' ')).Font(Design.Mono).MaxLines(1).FontSize(12).LineHeight(16).Grow())
+                .Gap(8).AlignItems(Align.Center).Padding(4, 4).ToolTip(command).Clickable(() => JumpToRailItem(entry.ItemId))
+                .AccessibleName(command).TestId("rail-command-" + entry.ItemId);
+            if (Field(entry.Data, "exit_code") is { Length: > 0 } code && code != "0")
+                row.Add(Text(code).Font(Design.Mono).Color(Design.Muted).FontSize(12));
+            row.Add(icon);
+            rows.Add(row);
         }
-        string Count(string key, int count) => L("rail." + key).Replace("%{count}", count.ToString());
-        var labels = new List<string>();
-        if (total > 0) labels.Add(running > 0 ? Count("commands_running", running) : Count(total == 1 ? "commands_one" : "commands", total));
-        if (background > 0) labels.Add(Count("commands_background", background));
-        if (failed > 0) labels.Add(Count("commands_failed", failed));
-        summary = string.Join(" · ", labels);
-        return rows;
+        if (count > limit) rows.Add(Text(Count("commands_more", count - limit))
+            .FontSize(12).LineHeight(16).Padding(4, 2).Color(Design.Muted).TestId("rail-commands-more"));
+        return [rows];
     }
 
     private void JumpToRailItem(string id)
