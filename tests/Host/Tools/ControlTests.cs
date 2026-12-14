@@ -1,0 +1,284 @@
+using System.Text.Json.Nodes;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using static Tcode.Host.Tests.SessionFixture;
+using static Tcode.Host.ToolValues;
+
+namespace Tcode.Host.Tests;
+
+[TestClass]
+public sealed class ControlTests
+{
+    private sealed class Connection : IAsyncDisposable
+    {
+        private readonly HostRuntime host;
+        private readonly TerminalWorkspaces terminals;
+        private readonly ControlTools control;
+        private readonly McpBindings bindings;
+
+        public Connection(HostRuntime host)
+        {
+            this.host = host;
+            terminals = new(host);
+            control = new(host, terminals);
+            bindings = new(host, async (caller, name, args, cancel) => McpReply.Data(await control.InvokeAsync(caller, name, args, cancel)));
+        }
+
+        public async Task<ToolClient> Open(SessionState caller)
+        {
+            var endpoints = await host.OnHostAsync(() => bindings.AttachAsync(caller, host.Stopping));
+            return new(endpoints.Single(server => server.Name == McpServer.Control));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await host.OnHostAsync(async () =>
+            {
+                control.Dispose();
+                await bindings.DisposeAsync();
+                await terminals.DisposeAsync();
+            });
+        }
+    }
+
+    [TestMethod]
+    public async Task SearchAndReadAgreeOnAnchorsAndNeverIndexCommandOutput()
+    {
+        await using var profile = new SessionFixture();
+        var root = profile.Add("root");
+        var target = profile.Add("log");
+        string marker = "sk-" + new string('z', 30);
+        AddTurn(target, 1, "Find Bananas " + marker + " " + new string('語', 2400));
+        target.Records.Add(new()
+        {
+            ["ts"] = Wire.Now, ["event"] = Data("""
+                {"type":"item_completed","id":"c","content":{"kind":"command_execution","command":"build",
+                    "output":"first\nprivate output\nlast\n","status":"completed","exit_code":0}}
+                """)
+        });
+        await using var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(root);
+        var self = await client.Data("get_thread", new() { ["thread_id"] = "self" });
+        Assert.AreEqual(root.Id, Text(self["id"]));
+        var search = await client.Data("search", new() { ["query"] = "bananas" });
+        Assert.AreEqual(1L, Number(search["total"]));
+        var hit = Objects(search["hits"]).Single();
+        Assert.AreEqual("log#0", Text(hit["anchor"]));
+        Assert.DoesNotContain(marker, search.ToJsonString());
+        Assert.Contains("[redacted]", hit.Required("snippet"));
+        var outline = await client.Data("outline", new() { ["thread_id"] = "log", ["level"] = "segments" });
+        Assert.AreEqual(1, Objects(outline["turns"]).Count());
+        Assert.DoesNotContain(marker, outline.ToJsonString());
+        var read = await client.Data("read", new() { ["anchors"] = new JsonArray("log#0"), ["max_bytes"] = 1400 });
+        var first = Objects(read["entries"]).Single();
+        Assert.DoesNotContain(marker, first.Required("text"));
+        Assert.Contains("begin quoted data", first.Required("text"));
+        var cursor = first["truncated"]!.AsObject().Required("cursor");
+        var rest = await client.Data("read", new() { ["cursor"] = cursor, ["max_bytes"] = 1400 });
+        var next = Objects(rest["entries"]).Single();
+        Assert.IsTrue(Number(next["truncated"]?["offset"]) > 0);
+        Assert.DoesNotContain("�", next.Required("text"));
+        var matches = await client.Data("search", new() { ["query"] = "private output" });
+        Assert.AreEqual(0L, Number(matches["total"]));
+        var output = await client.Data("search_in_item", new() { ["query"] = "PRIVATE OUTPUT", ["anchor"] = "log#5" });
+        Assert.AreEqual(2L, Number(Objects(output["hits"]).Single()["line_no"]));
+    }
+
+    [TestMethod]
+    public async Task OrganizationDryRunProtectsChangedThreadsAndRecordsOnlyAppliedEdits()
+    {
+        await using var profile = new SessionFixture();
+        var caller = profile.Add("lead");
+        var work = profile.Add("work");
+        AddTurn(work, 1);
+        await using var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(caller);
+        var input = Data("""
+            {"changes":[{"thread_id":"work","op":{"rename":{"title":"After"}},"expect":{"max_position":4}},
+                        {"thread_id":"missing","op":"pin"}],"dry_run":true}
+            """);
+        var dry = await client.Data("update_threads", input);
+        Assert.AreEqual("would_apply", Text(dry["results"]?[0]?["outcome"]));
+        Assert.AreEqual("skipped", Text(dry["results"]?[1]?["outcome"]));
+        Assert.AreEqual("Review work", Text(work.Meta["title"]));
+        input["dry_run"] = false;
+        var applied = await client.Data("update_threads", input);
+        Assert.AreEqual("applied", Text(applied["results"]?[0]?["outcome"]));
+        Assert.AreEqual("After", Text(work.Meta["title"]));
+        var stale = await client.Data("update_threads", input);
+        Assert.AreEqual("changed_since_preview", Text(stale["results"]?[0]?["reason"]));
+        var log = await profile.Query("control_activity", """{"filter":{"action":"rename"}}""");
+        var record = Objects(log["entries"]).Single();
+        Assert.AreEqual("work", Text(record["target_thread_id"]));
+        Assert.AreEqual("lead", Text(record["action"]?["actor_thread_id"]));
+        var deletion = await client.Data("delete_threads", new() { ["thread_ids"] = new JsonArray("self") });
+        Assert.AreEqual("skipped", Text(deletion["results"]?[0]?["outcome"]));
+        Assert.IsTrue(profile.Host.Sessions.ContainsKey(caller.Id));
+    }
+
+    [TestMethod]
+    public async Task ScheduledSendsAreIdempotentAndApprovalSettingsStayWithTheUser()
+    {
+        await using var profile = new SessionFixture();
+        var lead = profile.Add("lead");
+        var child = profile.Add("child");
+        child.Meta["parent_session_id"] = lead.Id;
+        child.Meta["expectation"] = new JsonObject { ["state"] = "reported" };
+        profile.Host.Settings["profiles"] = Data("""{"office":{"env":[{"name":"TEAM","value":"private value"}]}}""");
+        await using var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(lead);
+        var scheduled = new JsonObject
+        {
+            ["thread_ids"] = new JsonArray("child", "absent"), ["request_id"] = "send-once", ["text"] = "Check notes",
+            ["mode"] = new JsonObject { ["schedule"] = new JsonObject { ["at"] = Wire.Now / 1000 + 3600 } }
+        };
+        var first = await client.Data("send_message", scheduled);
+        Assert.AreEqual("scheduled", Text(first["results"]?[0]?["reason"]), first.ToJsonString());
+        Assert.AreEqual("skipped", Text(first["results"]?[1]?["outcome"]));
+        Assert.IsTrue(JsonNode.DeepEquals(first, await client.Data("send_message", scheduled)));
+        var detail = await client.Data("get_thread", new() { ["thread_id"] = child.Id });
+        Assert.AreEqual(1L, Number(detail["queue"]?["scheduled"]));
+        Assert.AreEqual("reported", Text(child.Meta["expectation"]?["state"]));
+        var refused = await client.Data("control_thread", Data("""
+            {"changes":[{"thread_id":"child","op":{"set_option":{"id":"permissions","value":"allow"}}}]}
+            """));
+        Assert.AreEqual("skipped", Text(refused["results"]?[0]?["outcome"]));
+        var settings = await client.Data("get_settings", new() { ["keys"] = new JsonArray("profiles") });
+        Assert.DoesNotContain("private value", settings.ToJsonString());
+        Assert.Contains("TEAM", settings.ToJsonString());
+        var deny = await client.Call("patch_settings", Data("""{"patch":{"type":"computer_use","content":{"enabled":true}}}"""));
+        Assert.IsTrue(Flag(deny["isError"]));
+        Assert.IsNull(profile.Host.Settings["computer_use"]);
+        using var agent = await connection.Open(child);
+        string report = "验证完成 🟢\nNo further steps.";
+        var reply = await agent.Data("report_result", new() { ["text"] = report });
+        Assert.AreEqual("turn_ends", Text(reply["delivered_when"]));
+        Assert.AreEqual(report, Text(child.Extras["report_result"]));
+        var offered = await client.Rpc("tools/list");
+        Assert.IsFalse(Objects(offered["tools"]).Any(tool => Text(tool["name"]) == "report_result"));
+    }
+
+    [TestMethod]
+    public async Task OneShotWatchesFirePerTargetAndNeverWakeEachOtherInALoop()
+    {
+        await using var profile = new SessionFixture();
+        var lead = profile.Add("lead");
+        var one = profile.Add("one");
+        var two = profile.Add("two");
+        await using var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(lead);
+        var args = Data("""{"thread_ids":["two","one","two","missing"],"events":["turn_completed","idle"],"request_id":"wake"}""");
+        var watch = await client.Data("notify_when", args);
+        Assert.AreEqual(2, Strings(watch["thread_ids"]).Count());
+        Assert.AreEqual("missing", Text(watch["skipped"]?[0]?["target"]));
+        await client.Data("notify_when", args);
+        Assert.AreEqual(1, Objects(lead.Meta["control_watches"]).Count());
+        await profile.Host.OnHostAsync(() =>
+        {
+            two.Extras["turn_woken_by_control"] = true;
+            var complete = new AgentEvent(AgentKind.TurnCompleted, new() { ["status"] = "completed" });
+            profile.Host.Append(two, complete);
+            profile.Host.Append(one, complete);
+        });
+        await profile.WaitUntil(() => Strings(lead.Meta["control_watches"]?[0]?["thread_ids"]).Count() == 1);
+        Assert.AreEqual(two.Id, Strings(lead.Meta["control_watches"]?[0]?["thread_ids"]).Single());
+        var cancelled = await client.Data("cancel_notify", new() { ["ids"] = new JsonArray("wake", "other") });
+        Assert.AreEqual("wake", Strings(cancelled["removed"]).Single());
+        Assert.AreEqual("other", Strings(cancelled["unknown"]).Single());
+        Assert.AreEqual(0, Objects(lead.Meta["control_watches"]).Count());
+    }
+
+    [TestMethod]
+    public async Task ChildCreationAndProjectMoveHonorPolicyAndRetryIdentity()
+    {
+        await using var profile = new SessionFixture();
+        var lead = profile.Add("lead");
+        profile.Host.Settings["control"] = Data("""
+            {"enabled":true,"agents":{"type":"only","content":[{"profile_id":"codex","models":{"type":"only","content":["model-a"]}}]}}
+            """);
+        await using var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(lead);
+        var offered = await client.Data("list_providers");
+        var allowed = Objects(offered["providers"]).Single();
+        Assert.AreEqual("codex", Text(allowed["kind"]));
+        var args = Data("""
+            {"request_id":"one-child","title":"New","message":"Review the notes","provider":"codex","model":"other","subagent":true}
+            """);
+        Assert.IsTrue(Flag((await client.Call("start_thread", args))["isError"]));
+        Assert.AreEqual(1, profile.Host.Sessions.Count);
+        args["model"] = "model-a";
+        var child = await client.Data("start_thread", args);
+        Assert.IsTrue(Flag(child["created"]));
+        var retry = await client.Data("start_thread", args);
+        Assert.AreEqual(Text(child["thread_id"]), Text(retry["thread_id"]));
+        Assert.IsFalse(Flag(retry["created"]));
+        Assert.AreEqual(2, profile.Host.Sessions.Count);
+        var folder = Directory.CreateDirectory(Path.Join(profile.Project, "linked")).FullName;
+        Directory.CreateDirectory(Path.Join(folder, "child"));
+        var project = await client.Data("create_project", new() { ["root"] = folder });
+        Assert.IsTrue(Flag(project["created"]));
+        var move = new JsonObject { ["thread_id"] = "self", ["project_id"] = project.Required("project_id"), ["cwd"] = ".." };
+        Assert.IsTrue(Flag((await client.Call("move_thread", move))["isError"]));
+        Assert.AreEqual(profile.ProjectId, lead.ProjectId);
+        move["cwd"] = "child";
+        var moved = await client.Data("move_thread", move);
+        Assert.AreEqual(Path.Combine(folder, "child"), Text(moved["cwd"]));
+        Assert.AreEqual(lead.Cwd, Text(moved["cwd"]));
+        var list = await client.Data("list_projects");
+        Assert.AreEqual(2, Objects(list["projects"]).Count());
+    }
+
+    [TestMethod]
+    public async Task TheTerminalPanelAndControlShareLiveShellOwnership()
+    {
+        await using var profile = new SessionFixture();
+        var lead = profile.Add("lead");
+        var target = profile.Add("target");
+        await using var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(lead);
+        var created = await client.Data("terminal", new() { ["thread_id"] = target.Id, ["op"] = "open" });
+        Assert.AreEqual("opening", Text(created["status"]));
+        await profile.WaitUntil(() => target.Status["active_terminal_id"] != null);
+        long id = Number(target.Status["active_terminal_id"]);
+        var close = new JsonObject { ["op"] = new JsonObject { ["close"] = new JsonObject { ["terminal_id"] = id } },
+            ["thread_id"] = lead.Id };
+        Assert.IsTrue(Flag((await client.Call("terminal", close))["isError"]));
+        var screen = await client.Data("read_terminal", new() { ["terminal_id"] = id });
+        Assert.Contains("quoted data", screen.Required("text"));
+        close["thread_id"] = target.Id;
+        var closed = await client.Data("terminal", close);
+        Assert.AreEqual("closed", Text(closed["status"]));
+        Assert.IsTrue(Flag((await client.Call("read_terminal", new() { ["terminal_id"] = id }))["isError"]));
+    }
+
+    [TestMethod]
+    public async Task GitReadsAndSelectedCommitUseTheThreadsCheckoutAndReturnItsTranscript()
+    {
+        await using var repo = new TemporaryCheckout();
+        await repo.InitializeAsync();
+        repo.Session.Meta["provider"] = "codex";
+        await using var connection = new Connection(repo.Host);
+        await repo.Host.StartAsync();
+        using var client = await connection.Open(repo.Session);
+        await File.WriteAllTextAsync(repo.FilePath("file.txt"), "edited\n");
+        await File.WriteAllTextAsync(repo.FilePath("extra.txt"), "exclude me\n");
+        var facts = await client.Data("get_git", new() { ["thread_id"] = "self", ["what"] = "status" });
+        Assert.IsTrue(Flag(facts["status"]?["has_working_tree_changes"]));
+        var branches = await client.Data("get_git", new() { ["project_id"] = "project", ["what"] = "branches" });
+        Assert.AreEqual("main", Text(branches["current_branch"]));
+        var diff = await client.Data("get_git", new() { ["thread_id"] = "self", ["what"] = "diff" });
+        Assert.Contains("+edited", diff.Required("diff"));
+        var result = await client.Data("git", Data("""
+            {"thread_id":"self","op":{"commit":{"included":["file.txt"],"message":"Chosen via Control"}}}
+            """));
+        Assert.AreEqual("applied", Text(result["outcome"]), result.ToJsonString());
+        Assert.Contains("Chosen via Control", result.Required("output"));
+        Assert.AreEqual("Chosen via Control", await repo.Git("log", "-1", "--format=%s"));
+        Assert.AreEqual("?? extra.txt", await repo.Git("status", "--porcelain"));
+    }
+}
