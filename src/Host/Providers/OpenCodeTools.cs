@@ -36,12 +36,14 @@ internal sealed partial class OpenCodeSession
         return wire;
     }
 
-    private void ToolEvent(string type, JsonObject data, string? parent, string? directory)
+    private static string ToolId(JsonObject data) => $"{data.Text("assistantMessageID")}:{data.Text("id")}";
+
+    private FollowUp? ToolEvent(string type, JsonObject data, string? parent, string? directory)
     {
-        string id = $"{data.Text("assistantMessageID")}:{data.Text("id")}";
+        string id = ToolId(data);
         if (!tools.TryGetValue(id, out var tool))
         {
-            if (type is not ("session.tool.input.started" or "session.tool.called")) return;
+            if (type is not ("session.tool.input.started" or "session.tool.called")) return null;
             tools[id] = tool = new(id, ToolName(data.Text("name") ?? "tool", mcp), parent);
         }
         var meta = data.Object("metadata");
@@ -51,21 +53,21 @@ internal sealed partial class OpenCodeSession
             case "session.tool.called":
                 if (data.Object("input") is { } input) tool.Input = input;
                 if (tool.Name != "todowrite") Render(tool);
-                return;
+                return null;
             case "session.tool.progress":
                 if (tool.Name == "shell" && tool.Shell is null && meta.Text("shellID") is { } shell)
                 {
                     tool.Shell = shell;
                     tool.Directory = directory;
                     tool.Polling = true;
-                    Observe(PollShellAsync(tool, shell));
+                    return FollowUp.Shell;
                 }
                 if (tool.Name == "subagent" && meta.Text("sessionID") is { } child)
                 {
                     tool.Child = child;
                     children[child] = id;
                 }
-                return;
+                return null;
         }
         var success = type == "session.tool.success";
         if (success && tool.Name is "subagent" or "shell" && meta.Text("status") == "running")
@@ -75,7 +77,7 @@ internal sealed partial class OpenCodeSession
             Background(id, parent);
             SettleShell(tool);
             BackgroundList();
-            return;
+            return null;
         }
         if (tool.Name == "todowrite")
         {
@@ -91,6 +93,7 @@ internal sealed partial class OpenCodeSession
         }
         tools.Remove(id);
         BackgroundList();
+        return null;
     }
 
     private void Render(ToolCall tool, string status = "in_progress", JsonObject? response = null, string? failureText = null,
@@ -180,11 +183,7 @@ internal sealed partial class OpenCodeSession
                 var path = $"/api/shell/{Uri.EscapeDataString(id)}/output?cursor={cursor}";
                 var page = (await server.SendAsync(HttpMethod.Get, path, null, Stopping, tool.Directory)).Object("data");
                 if (!tools.ContainsKey(tool.Id)) break;
-                if (page.Text("output") is { Length: > 0 } delta)
-                {
-                    tool.Output.Append(delta);
-                    Emit(AgentKind.Delta, new JsonObject { ["item_id"] = tool.Id, ["kind"] = "command_output", ["text"] = delta });
-                }
+                if (page.Text("output") is { Length: > 0 } delta) ShellOutput(tool.Id, delta);
                 long next = page.Number("cursor") ?? cursor;
                 if (ended && (next <= cursor || next >= (page.Number("size") ?? next))) break;
                 cursor = next;
@@ -192,12 +191,22 @@ internal sealed partial class OpenCodeSession
             }
         }
         catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { }
-        finally
-        {
-            tool.Polling = false;
-            SettleShell(tool);
-            BackgroundList();
-        }
+        finally { ShellPollEnded(tool.Id); }
+    }
+
+    internal void ShellOutput(string id, string text)
+    {
+        if (!tools.TryGetValue(id, out var tool)) return;
+        tool.Output.Append(text);
+        Emit(AgentKind.Delta, new JsonObject { ["item_id"] = id, ["kind"] = "command_output", ["text"] = text });
+    }
+
+    internal void ShellPollEnded(string id)
+    {
+        if (!tools.TryGetValue(id, out var tool)) return;
+        tool.Polling = false;
+        SettleShell(tool);
+        BackgroundList();
     }
 
     private IEnumerable<ToolCall> BackgroundWork()

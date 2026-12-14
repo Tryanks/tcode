@@ -41,11 +41,7 @@ public sealed class PiContractTests
     public async Task PiMatchesStreamingBlocksAcrossRetriesAndCombinesToolAndRequestCosts()
     {
         var events = new List<AgentEvent>();
-        var path = Path.GetTempPath();
-        var profile = new HarnessProfile(Harness.Get("pi"), "pi", new JsonObject { ["home_path"] = path,
-            ["binary_path"] = Path.Combine(path, "unused") }, new(), 0);
-        await using var session = new PiSession(new SessionBinding(new("recording", "pi", path), profile,
-            profile.Command(new(), path, false), path, default, events.Add, () => { }));
+        await using var session = new PiSession(ProviderRecording.Bind("pi", events));
         void Feed(string line) => session.Event(ParseObject(line)!);
 
         Feed("""{"type":"agent_start"}""");

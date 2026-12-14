@@ -5,6 +5,8 @@ namespace Tcode.Host.Providers;
 
 internal sealed partial class OpenCodeSession
 {
+    internal enum FollowUp { Permission, Commands, Models, Servers, Agents, Directory, Changes, Shell }
+
     private readonly Dictionary<string, string?> children = [];
     private readonly Dictionary<string, bool> inbox = [];
     private readonly Dictionary<string, JsonObject> synthetic = [];
@@ -22,13 +24,43 @@ internal sealed partial class OpenCodeSession
         {
             var message = await server.NextAsync(Stopping);
             if (submitting is { } pending) await pending.Task.WaitAsync(Stopping);
-            await DispatchAsync(message);
+            if (Event(message) is { } next) await ContinueAsync(next, message.Object("data") ?? new());
         }
     }
 
-    private bool IsOurs(string id) => id == nativeId || children.ContainsKey(id);
+    private bool IsOurs(string id) => id.Length > 0 && (id == nativeId || children.ContainsKey(id));
 
-    private async Task DispatchAsync(JsonObject message)
+    internal async Task ContinueAsync(FollowUp next, JsonObject data)
+    {
+        switch (next)
+        {
+            case FollowUp.Permission: await PermitAsync(data.Required("sessionID"), data); break;
+            case FollowUp.Commands: await RefreshAsync("commands", Stopping); break;
+            case FollowUp.Models: await RefreshAsync("models", Stopping); break;
+            case FollowUp.Servers: await RefreshAsync("MCP servers", Stopping); break;
+            case FollowUp.Agents: await RefreshAsync("agents", Stopping); break;
+            case FollowUp.Directory:
+                await RefreshAsync("commands", Stopping);
+                await RefreshAsync("agents", Stopping);
+                await RefreshAsync("MCP servers", Stopping);
+                break;
+            case FollowUp.Changes when (TurnId ?? previousTurn) is { } turnId:
+                await OptionalAsync("turn changes", async () =>
+                {
+                    var changes = await server.GetAsync(Route("diff"), Stopping);
+                    Emit(AgentKind.TurnChangesUpdated, new JsonObject
+                    {
+                        ["turn_id"] = turnId, ["changes"] = FileDiffs(changes.Rows("data")), ["completeness"] = "exact"
+                    });
+                });
+                break;
+            case FollowUp.Shell when tools.TryGetValue(ToolId(data), out var tool) && tool.Shell is { } shell:
+                Observe(PollShellAsync(tool, shell));
+                break;
+        }
+    }
+
+    internal FollowUp? Event(JsonObject message)
     {
         string type = message.Text("type") ?? "";
         var data = message.Object("data") ?? new JsonObject();
@@ -36,30 +68,29 @@ internal sealed partial class OpenCodeSession
         switch (type)
         {
             case "permission.asked":
-                if (IsOurs(session)) await PermitAsync(session, data);
-                return;
+                return IsOurs(session) ? FollowUp.Permission : null;
             case "permission.replied":
                 if (data.Text("requestID") is { } id && permissions.Remove(id))
                     Withdraw(id, new JsonObject { ["option"] = data.Text("reply") ?? "reject" });
-                return;
+                return null;
             case "form.created" when data.Object("form") is { } form:
                 if (form.Text("sessionID") is { } subject && IsOurs(subject)) Form(subject, form);
-                return;
+                return null;
             case "form.replied":
             case "form.cancelled":
                 if (data.Text("id") is { } key && forms.Remove(key)) Withdraw(key, answers: data.Object("answer"));
-                return;
+                return null;
             case "command.updated":
-            case "skill.updated": await RefreshAsync("commands", Stopping); return;
-            case "model.updated": await RefreshAsync("models", Stopping); return;
-            case "mcp.status.changed": await RefreshAsync("MCP servers", Stopping); return;
-            case "agent.updated": await RefreshAsync("agents", Stopping); return;
+            case "skill.updated": return FollowUp.Commands;
+            case "model.updated": return FollowUp.Models;
+            case "mcp.status.changed": return FollowUp.Servers;
+            case "agent.updated": return FollowUp.Agents;
             case "session.created":
                 if (session.Length > 0 && data.Text("parentID") is { } parent && IsOurs(parent)) children.TryAdd(session, null);
-                return;
-            case "shell.exited": ShellExited(data); return;
+                return null;
+            case "shell.exited": ShellExited(data); return null;
         }
-        if (!IsOurs(session)) return;
+        if (!IsOurs(session)) return null;
         bool root = nativeId == session;
         var itemParent = children.GetValueOrDefault(session);
         string? inboxId = data.Text("inboxID");
@@ -149,15 +180,7 @@ internal sealed partial class OpenCodeSession
                     if (data["cost"] is JsonValue cost && cost.TryGetValue<double>(out var value)) totalCost = (totalCost ?? 0) + value;
                     Usage(usage);
                 }
-                if (data.Rows("files").Any() && (TurnId ?? previousTurn) is { } turnId)
-                    await OptionalAsync("turn changes", async () =>
-                    {
-                        var changes = await server.GetAsync(Route("diff"), Stopping);
-                        Emit(AgentKind.TurnChangesUpdated, new JsonObject
-                        {
-                            ["turn_id"] = turnId, ["changes"] = FileDiffs(changes.Rows("data")), ["completeness"] = "exact"
-                        });
-                    });
+                if (data["files"] is JsonArray { Count: > 0 }) return FollowUp.Changes;
                 break;
             case "session.step.failed" when root && data.Object("error").Text("type") != "aborted": ReportFailure(data["error"]); break;
             case "session.retry.scheduled" when root:
@@ -189,14 +212,11 @@ internal sealed partial class OpenCodeSession
             case "session.moved" when root && data.Object("location").Text("directory") is { } directory:
                 server.Directory = directory;
                 Move(directory);
-                await RefreshAsync("commands", Stopping);
-                await RefreshAsync("agents", Stopping);
-                await RefreshAsync("MCP servers", Stopping);
-                break;
+                return FollowUp.Directory;
             case "session.tool.input.started" or "session.tool.called" or "session.tool.progress" or "session.tool.success" or "session.tool.failed":
-                ToolEvent(type, data, itemParent, message.Object("location").Text("directory"));
-                break;
+                return ToolEvent(type, data, itemParent, message.Object("location").Text("directory"));
         }
+        return null;
     }
 
     private void StartTurn(string id)

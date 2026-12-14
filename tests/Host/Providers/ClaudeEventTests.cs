@@ -10,13 +10,7 @@ public sealed class ClaudeEventTests
     private static JsonObject Record(string line) => JsonNode.Parse(line)!.AsObject();
 
     private static ClaudeSession Replay(List<AgentEvent> events)
-    {
-        var path = Path.GetTempPath();
-        var profile = new HarnessProfile(Harness.Get("claude_code"), "claude",
-            new JsonObject { ["home_path"] = path, ["binary_path"] = Path.Combine(path, "unused") }, new(), 0);
-        return new ClaudeSession(new SessionBinding(new("recording", "claude_code", path), profile,
-            profile.Command(new(), path, false), path, default, events.Add, () => { }), ClaudeModels.Bundled);
-    }
+        => new(ProviderRecording.Bind("claude_code", events), ClaudeModels.Bundled);
 
     [TestMethod]
     public async Task AReportedFallbackSurvivesTheOriginalModelOnLaterBlocksOfTheSameMessage()

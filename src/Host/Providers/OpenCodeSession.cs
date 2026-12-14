@@ -14,7 +14,7 @@ internal sealed partial class OpenCodeSession : ProviderSession
     private readonly HashSet<string> permissions = [];
     private readonly HashSet<string> forms = [];
     private readonly HashSet<string> mcp = [];
-    private string nativeId = "";
+    private string nativeId;
     private string? variant;
     private string? reportedVariant;
     private string? agent;
@@ -27,6 +27,8 @@ internal sealed partial class OpenCodeSession : ProviderSession
     internal OpenCodeSession(SessionBinding binding) : base(binding)
     {
         server = new(Command, Servers, Stopping);
+        nativeId = Resume("session_id") ?? "";
+        mcp.UnionWith(Servers.Select(endpoint => endpoint.Name));
         autoApprove = Options.Selected("permission_mode") == "auto";
         variant = Options.Selected("reasoningEffort");
     }

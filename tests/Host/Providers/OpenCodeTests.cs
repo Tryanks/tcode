@@ -101,4 +101,82 @@ public sealed class OpenCodeTests
         OpenCodeSession.NormalizeResult(read, "read", file, null);
         Assert.AreEqual(malformed, read.Text("output"));
     }
+[TestMethod]
+    public async Task NamedFilesScheduleTurnDiffsOnlyForTheOwningSession()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new OpenCodeSession(ProviderRecording.Bind("open_code", events, "owner"));
+        OpenCodeSession.FollowUp? Feed(string line) => session.Event(JsonNode.Parse(line)!.AsObject());
+
+        Feed("""{"id":"exec","type":"session.execution.started","data":{"sessionID":"owner"}}""");
+        Assert.IsNull(Feed("""{"type":"session.step.ended","data":{"sessionID":"elsewhere","files":["notes.txt"]}}"""));
+        Assert.IsNull(Feed("""{"type":"session.step.ended","data":{"sessionID":"owner","files":[],"tokens":{"input":63,"output":4,"cache":{"read":33}}}}"""));
+        Assert.AreEqual(OpenCodeSession.FollowUp.Changes, Feed("""
+            {"type":"session.step.ended","data":{"sessionID":"owner","tokens":{"input":20,"output":2},"files":["notes.txt"]}}
+            """));
+        Feed("""{"type":"session.execution.succeeded","data":{"sessionID":"owner"}}""");
+        var usage = events.Single(e => e.Kind == AgentKind.TurnCompleted).Fields.Object("usage");
+        Assert.AreEqual(22L, usage.Number("used_tokens"));
+        Assert.AreEqual(122L, usage.Number("turn_processed_tokens"));
+    }
+
+    [TestMethod]
+    public async Task BackgroundShellWaitsForTheOutputReaderAfterTheTurnEnds()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new OpenCodeSession(ProviderRecording.Bind("open_code", events, "owner"));
+        OpenCodeSession.FollowUp? Feed(string line) => session.Event(JsonNode.Parse(line)!.AsObject());
+
+        Feed("""{"id":"exec","type":"session.execution.started","data":{"sessionID":"owner"}}""");
+        Feed("""{"type":"session.tool.called","data":{"sessionID":"owner","id":"call","assistantMessageID":"m","name":"shell","input":{"command":"make build"}}}""");
+        Assert.AreEqual(OpenCodeSession.FollowUp.Shell, Feed("""
+            {"type":"session.tool.progress","data":{"sessionID":"owner","id":"call","assistantMessageID":"m","metadata":{"shellID":"sh"}}}
+            """));
+        Feed("""{"type":"session.tool.success","data":{"sessionID":"owner","id":"call","assistantMessageID":"m","metadata":{"status":"running"}}}""");
+        Feed("""{"type":"session.execution.succeeded","data":{"sessionID":"owner"}}""");
+        Feed("""{"type":"shell.exited","data":{"id":"sh","exit":2,"status":"exited"}}""");
+        Assert.AreEqual("sh", events.First(e => e.Kind == AgentKind.BackgroundTaskList).Fields.Rows("tasks").Single().Text("id"));
+        Assert.AreEqual("m:call", events.Single(e => e.Kind == AgentKind.ItemBackgrounded).Fields.Text("item_id"));
+        Assert.IsFalse(events.Any(e => e.Kind == AgentKind.ItemCompleted));
+        session.ShellOutput("m:call", "built\n");
+        session.ShellPollEnded("m:call");
+        session.ShellOutput("m:call", "stale");
+        var result = events.Single(e => e.Kind == AgentKind.ItemCompleted).Fields.Object("content");
+        Assert.AreEqual("built\n", result.Text("output"));
+        Assert.AreEqual(2L, result.Number("exit_code"));
+        Assert.AreEqual(1, events.Count(e => e.Kind == AgentKind.Delta));
+        Assert.AreEqual(1, events.Count(e => e.Kind == AgentKind.TurnCompleted));
+    }
+
+    [TestMethod]
+    public async Task AQueuedMoveAndChildExecutionDoNotCreateExtraUserTurns()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new OpenCodeSession(ProviderRecording.Bind("open_code", events, "owner"));
+        OpenCodeSession.FollowUp? Feed(string line) => session.Event(JsonNode.Parse(line)!.AsObject());
+
+        Feed("""{"type":"session.inbox.enqueued","data":{"sessionID":"owner","inboxID":"directory","item":{"type":"move"}}}""");
+        Feed("""{"id":"move","type":"session.execution.started","data":{"sessionID":"owner"}}""");
+        Feed("""{"type":"session.inbox.delivered","data":{"sessionID":"owner","inboxID":"directory"}}""");
+        Assert.AreEqual(OpenCodeSession.FollowUp.Directory, Feed("""
+            {"type":"session.moved","data":{"sessionID":"owner","location":{"directory":"/work/feature"}}}
+            """));
+        Feed("""{"type":"session.execution.succeeded","data":{"sessionID":"owner"}}""");
+        Assert.IsFalse(events.Any(e => e.Kind == AgentKind.TurnStarted));
+        Feed("""{"id":"turn","type":"session.execution.started","data":{"sessionID":"owner"}}""");
+        Feed("""{"type":"session.tool.called","data":{"sessionID":"owner","id":"spawn","assistantMessageID":"m","name":"subagent","input":{"agent":"general"}}}""");
+        Feed("""{"type":"session.tool.progress","data":{"sessionID":"owner","id":"spawn","assistantMessageID":"m","metadata":{"sessionID":"child"}}}""");
+        Feed("""{"id":"inner","type":"session.execution.started","data":{"sessionID":"child"}}""");
+        Feed("""{"type":"session.text.ended","data":{"sessionID":"child","assistantMessageID":"reply","text":"KIWI"}}""");
+        Feed("""{"type":"session.execution.succeeded","data":{"sessionID":"child"}}""");
+        Feed("""
+            {"type":"session.tool.success","data":{"sessionID":"owner","id":"spawn","assistantMessageID":"m",
+             "content":[{"type":"text","text":"<subagent sessionID=\"child\">\nKIWI\n</subagent>"}]}}
+            """);
+        Feed("""{"type":"session.execution.succeeded","data":{"sessionID":"owner"}}""");
+        var items = events.Where(e => e.Kind == AgentKind.ItemCompleted).Select(e => e.Fields).ToList();
+        Assert.AreEqual("m:spawn", items[0].Text("parent_item_id"));
+        Assert.AreEqual("KIWI", items[1].Object("content").Text("summary"));
+        Assert.AreEqual("turn", events.Single(e => e.Kind == AgentKind.TurnCompleted).Fields.Text("turn_id"));
+    }
 }
