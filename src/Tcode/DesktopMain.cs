@@ -1,5 +1,6 @@
 #if TCODE_DESKTOP
 using Fuju;
+using System.Reflection;
 #if TCODE_WINDOWS
 using DesktopPlatform = Fuju.Windows.WindowsPlatform;
 #elif TCODE_MACOS
@@ -29,7 +30,8 @@ internal static class DesktopMain
             }
             if (Options.Has("--version") || Options.Has("-V"))
             {
-                Console.WriteLine($"Tcode {typeof(MainApp).Assembly.GetName().Version} / protocol {Host.Wire.Version}");
+                var version = typeof(MainApp).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!;
+                Console.WriteLine($"Tcode {version.InformationalVersion.Split('+')[0]} / protocol {Host.Wire.Version}");
                 return 0;
             }
             if (Options["--data-dir"] is { } directory)
@@ -46,6 +48,7 @@ internal static class DesktopMain
                 Console.Write(Host.ToolsModule.ComputerUseSmokeAsync().GetAwaiter().GetResult());
                 return 0;
             }
+            if (Options.Command == "desktop") LoginShell.ImportAsync().GetAwaiter().GetResult();
             if (Options.Command != "desktop" || Options.Has("--pair") || Options.Has("--list-hosts") ||
                 Options.Has("--forget") || Options.Has("--connect"))
             {

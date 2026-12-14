@@ -45,6 +45,7 @@ public sealed partial class Workspace
             Text($"{run["current"]}   {run["completed"]} / {run["total"]}"),
             Button(L("settings.cancel"), () => Command("cancel_provider_update"))
         } : []),
+        ApplicationUpdates(),
         SettingsCard(ProviderList()),
         SettingGroup("settings.updates_section", SettingSwitch("settings.provider_updates.title",
             "provider_update_checks_disabled", "provider_update_checks_disabled", inverse: true)).Padding(0, 32, 0, 0)

@@ -10,7 +10,6 @@
     <FujuBundleIdentifier>com.tryanks.tcode</FujuBundleIdentifier>
     <FujuIcon>$(MSBuildThisFileDirectory)../assets/icons/app/tcode.png</FujuIcon>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <Version>0.1.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)Common/*.cs" Link="Common/%(Filename)%(Extension)" />

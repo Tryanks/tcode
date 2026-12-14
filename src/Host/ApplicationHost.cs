@@ -4,7 +4,7 @@ namespace Tcode.Host;
 
 public sealed record HostOptions(Web.BrowserOptions? Browser = null, bool? WebEnabled = null,
     ushort? Port = null, bool? RemoteEnabled = null, bool Pairing = true, bool Advertise = true,
-    string? Name = null, JsonArray? Traverse = null);
+    string? Name = null, JsonArray? Traverse = null, bool StartChecks = false);
 
 public static class ApplicationHost
 {
@@ -34,7 +34,8 @@ public static class ApplicationHost
             }
             host.Register(new PreferencesModule())
                 .Register(new HistoryModule())
-                .Register(new ProviderModule())
+                .Register(new ReleaseChecks())
+                .Register(new ProviderModule(startChecks: options.StartChecks))
                 .Register(new SourceControlModule())
                 .Register(new RemoteModule(port: options.Port, enabled: options.RemoteEnabled,
                     pairing: options.Pairing, advertise: options.Advertise))

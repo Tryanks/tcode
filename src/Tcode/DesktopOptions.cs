@@ -120,7 +120,8 @@ internal sealed class DesktopOptions
         {
             Listen = listen, Certificate = this["--browser-cert"], Key = this["--browser-key"], PublicName = name
         }, browser, port, serving ? !Has("--browser-only") : null, Advertise: !Has("--no-advertise"),
-            Name: this["--name"], Traverse: Traverse());
+            Name: this["--name"], Traverse: Traverse(),
+            StartChecks: Command != "--stdio" && Environment.GetEnvironmentVariable("TCODE_DISABLE_STARTUP_CHECKS") != "1");
     }
 
     private JsonArray? Traverse()

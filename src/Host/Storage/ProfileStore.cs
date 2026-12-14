@@ -228,7 +228,10 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         var configuration = (JsonObject)host.Settings.DeepClone();
         if (configuration["source_control"] is JsonObject source) source.Remove("status");
         var nextSettings = configuration.ToJsonString();
-        var nextGlobals = host.Extras.ToJsonString();
+        var saved = host.Extras.DeepClone().AsObject();
+        saved.Remove("tcode_update");
+        saved.Remove("login_shell_unread");
+        var nextGlobals = saved.ToJsonString();
         var updates = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (id, project) in host.Projects)
         {
