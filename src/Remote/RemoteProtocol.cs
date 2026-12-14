@@ -16,6 +16,24 @@ internal static class RemoteProtocol
     internal const int RosterLimit = 64 * 1024;
     internal const int GroupLimit = 512 * 1024;
     internal const int AddressLimit = 16;
+    internal static async Task<JsonObject> ReadMessageAsync(Stream input, CancellationToken cancel, int max, int seconds)
+    {
+        using var timeout = Timeout(cancel, seconds);
+        var line = new ArrayBufferWriter<byte>();
+        while (line.WrittenCount <= max)
+        {
+            var chunk = line.GetMemory(4096);
+            int count = await input.ReadAsync(chunk, timeout.Token).ConfigureAwait(false);
+            if (count == 0) throw new EndOfStreamException("The connection ended before the message.");
+            int end = chunk.Span[..count].IndexOf((byte)'\n');
+            line.Advance(end < 0 ? count : end);
+            if (end < 0) continue;
+            if (line.WrittenCount > max || end + 1 != count) throw new InvalidDataException("Invalid final message.");
+            return JsonNode.Parse(line.WrittenSpan) as JsonObject ?? throw new InvalidDataException("Missing message.");
+        }
+        throw new InvalidDataException("Message exceeds its size limit.");
+    }
+
     internal static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     internal static string Secret() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
     internal static bool ValidSecret(string? value)

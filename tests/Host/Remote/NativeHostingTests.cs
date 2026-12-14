@@ -1,0 +1,216 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.DevTunnels.Ssh;
+using Microsoft.DevTunnels.Ssh.Algorithms;
+using Microsoft.DevTunnels.Ssh.Events;
+using Microsoft.DevTunnels.Ssh.Messages;
+using Tcode.Remote;
+
+namespace Tcode.Host.Tests;
+
+[TestClass]
+public class NativeHostingTests
+{
+    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory();
+    private readonly CancellationTokenSource deadline = new(TimeSpan.FromSeconds(20));
+    private CancellationToken Cancel => deadline.Token;
+    private string Folder(string name) => Path.Combine(root.FullName, name);
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        deadline.Dispose();
+        root.Delete(true);
+    }
+
+    private async Task<HostRuntime> StartAsync(string name, bool enabled = true)
+    {
+        var host = new HostRuntime(Folder(name));
+        host.Settings = new JsonObject
+        {
+            ["remote_hosting_enabled"] = enabled, ["remote_host_name"] = name,
+            ["traverse"] = new JsonObject { ["mode"] = "off" }
+        };
+        host.Register(new HistoryModule());
+        host.Register(new NativeHosting(host.ServeAsync, 0, null, true, advertise: false));
+        host.Query("ping", _ => Wire.Tag("pong"));
+        await host.StartAsync();
+        return host;
+    }
+
+    private async Task<JsonObject> Hosting(HostRuntime host, JsonObject action)
+    {
+        var result = await host.InvokeAsync(HostPeer.Local, "query", "hosting", new JsonObject { ["action"] = action }, Cancel);
+        return result["content"]!.AsObject();
+    }
+
+    private async Task<string> Invite(HostRuntime host)
+        => (await Hosting(host, Wire.Tag("new_invitation"))).Required("invite");
+
+    private async Task<JsonObject> Call(RemoteConnection connection, int id, string query, JsonObject? args = null)
+    {
+        var line = new JsonObject { ["id"] = id, ["payload"] = Wire.Tag("query", Wire.Tag(query, args)) };
+        await connection.Output.WriteAsync(Encoding.UTF8.GetBytes(line.ToJsonString() + "\n"), Cancel);
+        await connection.Output.FlushAsync(Cancel);
+        using var reader = new StreamReader(connection.Input, leaveOpen: true);
+        var reply = JsonNode.Parse((await reader.ReadLineAsync(Cancel))!)!;
+        Assert.AreEqual(id, (int?)reply["content"]?["id"]);
+        return reply["content"]!["result"]!.AsObject();
+    }
+
+    [TestMethod]
+    public async Task NoEndpointOrIdentityUntilHostingEnabled()
+    {
+        await using var host = await StartAsync("disabled", false);
+        await Assert.ThrowsAsync<ProtocolException>(() => Invite(host));
+        Assert.IsFalse(File.Exists(Path.Combine(host.DataDirectory, "traverse.json")));
+        await host.OnHostAsync(() =>
+        {
+            host.Settings["remote_hosting_enabled"] = true;
+            host.NotifySettingsChanged();
+        });
+        var invite = Invitation.Parse(await Invite(host));
+        Assert.AreNotEqual(0, (int)invite.Port);
+        Assert.IsTrue(File.Exists(Path.Combine(host.DataDirectory, "traverse.json")));
+    }
+
+    [TestMethod]
+    public async Task PairCompressedProtocolOriginalAndTunnelThenRevoke()
+    {
+        await using var host = await StartAsync("desk");
+        await using var client = new RemoteClient(Folder("phone"), "Phone");
+        var link = await Invite(host);
+        var saved = await client.PairAsync(link, "127.0.0.1", Cancel);
+        var id = saved.Required("host_id");
+        var expired = await Assert.ThrowsAsync<IOException>(() => client.PairAsync(link, "127.0.0.1", Cancel));
+        Assert.AreEqual("invalid or expired invitation", expired.Message);
+        await using var connection = await client.ConnectAsync(id, Cancel);
+        Assert.AreEqual("pong", (string?)(await Call(connection, 1, "ping"))["Ok"]?["type"]);
+        var state = await Call(connection, 2, "hosting", new JsonObject { ["action"] = Wire.Tag("state") });
+        var device = state["Ok"]!["content"]!["devices"]![0]!.AsObject();
+        Assert.AreEqual("Phone", device.Required("name"));
+        Assert.IsTrue((bool?)device["path"]!["lan"]);
+        var bytes = RandomNumberGenerator.GetBytes(350000);
+        var file = Folder("original.bin");
+        await File.WriteAllBytesAsync(file, bytes, Cancel);
+        await using (var original = await connection.OpenOriginalAsync(new JsonObject { ["type"] = "file", ["path"] = file }, Cancel))
+        {
+            Assert.AreEqual(bytes.LongLength, original.Length);
+            using var output = new MemoryStream();
+            await original.Input.CopyToAsync(output, Cancel);
+            CollectionAssert.AreEqual(bytes, output.ToArray());
+        }
+        using (var socket = new TcpListener(IPAddress.Loopback, 0))
+        {
+            socket.Start();
+            var port = (ushort)((IPEndPoint)socket.LocalEndpoint).Port;
+            await using var tunnel = await connection.OpenTunnelAsync("127.0.0.1", port, Cancel);
+            using var local = await socket.AcceptTcpClientAsync(Cancel);
+            await tunnel.WriteAsync("hi"u8.ToArray(), Cancel);
+            var data = new byte[2];
+            await local.GetStream().ReadExactlyAsync(data, Cancel);
+            CollectionAssert.AreEqual("hi"u8.ToArray(), data);
+            await local.GetStream().WriteAsync("ok"u8.ToArray(), Cancel);
+            await tunnel.ReadExactlyAsync(data, Cancel);
+            CollectionAssert.AreEqual("ok"u8.ToArray(), data);
+        }
+        await Hosting(host, Wire.Tag("revoke_device", device.Required("id")));
+        var rejected = await Assert.ThrowsAsync<IOException>(() => client.ConnectAsync(id, Cancel));
+        Assert.AreEqual("AuthenticationRejected", rejected.Message);
+    }
+
+    [TestMethod]
+    public async Task RestrictedSpaceRejectsAdministrationOriginalAndTunnelStreams()
+    {
+        await using var host = await StartAsync("desk");
+        await using var client = new RemoteClient(Folder("tablet"), "Tablet");
+        var state = await Hosting(host, Wire.Tag("spaces", Wire.Tag("create", new JsonObject { ["name"] = "Reader" })));
+        var saved = await client.PairAsync((string)state["spaces"]![0]!["link"]!, "127.0.0.1", Cancel);
+        await using var connection = await client.ConnectAsync(saved.Required("host_id"), Cancel);
+        Assert.AreEqual("pong", (string?)(await Call(connection, 1, "ping"))["Ok"]?["type"]);
+        var denied = await Call(connection, 2, "hosting", new JsonObject { ["action"] = Wire.Tag("state") });
+        Assert.AreEqual("out_of_scope", (string?)denied["Err"]?["code"]);
+        await Assert.ThrowsAsync<IOException>(() => connection.OpenSshAsync(Cancel));
+        await Assert.ThrowsAsync<IOException>(() => connection.OpenTunnelAsync("127.0.0.1", 65534, Cancel));
+        var file = Folder("unshared");
+        await File.WriteAllTextAsync(file, "private", Cancel);
+        await Assert.ThrowsAsync<IOException>(() => connection.OpenOriginalAsync(
+            new JsonObject { ["type"] = "file", ["path"] = file }, Cancel));
+        Assert.AreEqual("pong", (string?)(await Call(connection, 3, "ping"))["Ok"]?["type"]);
+    }
+
+    [TestMethod]
+    public async Task ViewOnlyDevicesCannotReadSideStreamsAndNoneRejectsReconnect()
+    {
+        await using var host = await StartAsync("viewer");
+        await using var client = new RemoteClient(Folder("guest"));
+        await Hosting(host, Wire.Tag("group", Wire.Tag("create", new JsonObject { ["name"] = "View" })));
+        var saved = await client.PairAsync(await Invite(host), "127.0.0.1", Cancel);
+        var id = saved.Required("host_id");
+        await Hosting(host, Wire.Tag("group", Wire.Tag("set_device_access", "view")));
+        await using var connection = await client.ConnectAsync(id, Cancel);
+        var file = Folder("visible");
+        await File.WriteAllTextAsync(file, "visible", Cancel);
+        await Assert.ThrowsAsync<IOException>(() => connection.OpenOriginalAsync(
+            new JsonObject { ["type"] = "file", ["path"] = file }, Cancel));
+        await Assert.ThrowsAsync<IOException>(() => connection.OpenSshAsync(Cancel));
+        Assert.AreEqual("pong", (string?)(await Call(connection, 1, "ping"))["Ok"]?["type"]);
+        await Hosting(host, Wire.Tag("group", Wire.Tag("set_device_access", "none")));
+        var closed = await Assert.ThrowsAsync<IOException>(() => client.ConnectAsync(id, Cancel));
+        Assert.AreEqual("AccessClosed", closed.Message);
+    }
+
+    [TestMethod]
+    public async Task TwoHostsJoinOverIrohAndDissolveMembership()
+    {
+        await using var first = await StartAsync("first");
+        await using var second = await StartAsync("second");
+        await Hosting(first, Wire.Tag("group", Wire.Tag("create", new JsonObject { ["name"] = "Office" })));
+        var invite = await Invite(first);
+        var joined = await Hosting(second, Wire.Tag("group", Wire.Tag("join", new JsonObject
+        {
+            ["link"] = invite, ["address"] = "127.0.0.1"
+        })));
+        Assert.AreEqual("Office", (string?)joined["group"]?["name"]);
+        Assert.AreEqual(2, joined["group"]!["machines"]!.AsArray().Count);
+        var left = await Hosting(second, Wire.Tag("group", Wire.Tag("leave")));
+        Assert.IsNull(left["group"]);
+        var state = await Hosting(first, Wire.Tag("state"));
+        Assert.AreEqual(1, state["group"]!["machines"]!.AsArray().Count);
+    }
+
+    [TestMethod]
+    public async Task InnerEditorSessionVerifiesPersistentEd25519HostKey()
+    {
+        await using var host = await StartAsync("editor");
+        await using var client = new RemoteClient(Folder("peer"));
+        var saved = await client.PairAsync(await Invite(host), "127.0.0.1", Cancel);
+        await using var connection = await client.ConnectAsync(saved.Required("host_id"), Cancel);
+        await using var stream = await connection.OpenSshAsync(Cancel);
+        using var expected = await EditorHostKey.LoadAsync(host.DataDirectory, Cancel);
+        var config = new SshSessionConfiguration();
+        config.PublicKeyAlgorithms.Clear();
+        config.PublicKeyAlgorithms.Add(new EditorHostKey.Ed25519());
+        using var session = new SshClientSession(config, new TraceSource("Tcode.Test"));
+        session.Authenticating += (_, e) =>
+        {
+            if (e.AuthenticationType == SshAuthenticationType.ServerPublicKey &&
+                expected.GetPublicKeyBytes().Equals(e.PublicKey!.GetPublicKeyBytes()))
+                e.AuthenticationTask = Task.FromResult<ClaimsPrincipal?>(new ClaimsPrincipal(new ClaimsIdentity("iroh")));
+        };
+        await session.ConnectAsync(stream, Cancel);
+        Assert.IsTrue(await session.AuthenticateAsync(new SshClientCredentials("tcode", new IKeyPair[0]), Cancel));
+        using var channel = await session.OpenChannelAsync(Cancel);
+        await using var shell = new SshStream(channel);
+        var command = OperatingSystem.IsWindows() ? "echo hello" : "printf hello";
+        Assert.IsTrue(await channel.RequestAsync(new CommandRequestMessage(command) { WantReply = true }, Cancel));
+        var bytes = new byte[5];
+        await shell.ReadExactlyAsync(bytes, Cancel);
+        CollectionAssert.AreEqual("hello"u8.ToArray(), bytes);
+    }
+}

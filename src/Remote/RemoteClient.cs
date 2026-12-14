@@ -185,7 +185,10 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
             }, timeout.Token).ConfigureAwait(false);
             var reply = await ReadAsync(input, timeout.Token, RosterLimit).ConfigureAwait(false);
             if ((string?)reply["type"] != "hello_ok" || (int?)reply["protocol_version"] != RemoteProtocol.Version)
-                throw new IOException((string?)reply["reason"] ?? "protocol");
+                throw new IOException((string?)reply["reason"] switch
+                {
+                    "closed" => "AccessClosed", "unpaired" => "AuthenticationRejected", _ => "ProtocolMismatch"
+                });
             var active = link.Path;
             directory.Update(hosts =>
             {

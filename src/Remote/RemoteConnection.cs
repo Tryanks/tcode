@@ -12,6 +12,7 @@ public sealed class RemoteConnection : IAsyncDisposable
     private readonly Func<RemoteConnection, ValueTask> release;
     private int disposed;
     public Stream Input { get; }
+    public string HostId => link.RemoteId;
     public Stream Output { get; }
     public JsonObject Path => link.Path.ToJson();
 

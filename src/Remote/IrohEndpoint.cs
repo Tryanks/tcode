@@ -145,11 +145,22 @@ internal sealed class IrohEndpoint : IAsyncDisposable
 
     internal async Task<IrohLink?> AcceptAsync(CancellationToken cancel)
     {
+        var connecting = await AcceptPendingAsync(cancel).ConfigureAwait(false);
+        return connecting == null ? null : await connecting.ConfigureAwait(false);
+    }
+
+    internal async Task<Task<IrohLink>?> AcceptPendingAsync(CancellationToken cancel)
+    {
         var incoming = (await NativeFuture.Buffer(EndpointAcceptNext(endpoint.Borrow()), cancel)
             .ConfigureAwait(false)).Take();
         var reader = new NativeReader(incoming);
         if (!reader.Flag()) return null;
         var accepting = await NativeFuture.Handle(IncomingAccept(reader.UInt64()), cancel).ConfigureAwait(false);
+        return HandshakeAsync(accepting, cancel);
+    }
+
+    private static async Task<IrohLink> HandshakeAsync(ulong accepting, CancellationToken cancel)
+    {
         var connection = await NativeFuture.Handle(AcceptingConnect(accepting), cancel).ConfigureAwait(false);
         return new IrohLink(connection);
     }
