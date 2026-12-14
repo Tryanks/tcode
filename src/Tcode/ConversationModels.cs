@@ -194,6 +194,8 @@ public sealed partial class Workspace
             options = list;
             if (current > 0) window.Post(() => { if (list.IsMounted) list.ScrollToIndex(current, ScrollAlignment.Nearest); });
             body.Add(list);
+            if (Flag(SessionStatus, "model_pending_restart"))
+                body.Add(Text(L("composer.restart_note")).FontSize(12).Color(Design.Muted).Padding(8, 4).Wrap());
             return body;
         }
         input.OnKeyDown(e =>

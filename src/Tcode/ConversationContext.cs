@@ -15,9 +15,9 @@ public sealed partial class Workspace
 
     internal static (ulong? Used, ulong? Capacity, double? Percent) ContextUsage(JsonNode? status)
     {
-        if (status?["usage"] is not JsonNode usage) return default;
+        ulong? capacity = ObservedTokenCount(status?["context_window"]);
+        if (status?["usage"] is not JsonNode usage) return (null, capacity, null);
         ulong? used = Field(usage, "freshness") is "current" or "last_known" or "compacting" ? ObservedTokenCount(usage["used_tokens"]) : null;
-        ulong? capacity = ObservedTokenCount(status["context_window"]);
         return (used, capacity, used.HasValue && capacity > 0 ? Math.Min(100d, 100d * used.Value / capacity.Value) : null);
     }
 
@@ -60,10 +60,11 @@ public sealed partial class Workspace
             }));
     }
 
-    private void OpenConversationPopover(Node anchor, string title, string testId, Func<Action, Node> build)
+    private void OpenConversationPopover(Node anchor, string title, string testId, Func<Action, Node> build, float width = 266)
     {
         if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } scope) return;
         string session = SessionId;
+        bool compact = Design.Compact;
         var life = new Fuju.Scope(scope, this);
         life.Run(() =>
         {
@@ -76,7 +77,7 @@ public sealed partial class Workspace
                 layer = null;
                 cancelled.Dispose();
                 life.Dispose();
-                anchor.Focus();
+                if (anchor.IsMounted) anchor.Focus();
             }
             var body = build(Close);
             var dismiss = Stack().AlignSelf(Align.Stretch, Align.Stretch)
@@ -100,7 +101,7 @@ public sealed partial class Workspace
                 surface = Column(ScrollView(body.Padding(16)).MaxHeight(Math.Max(32, window.Size.Height - 16)))
                     .AlignItems(Align.Stretch).Background(Design.Popover).Border(1, Design.Border)
                     .CornerRadius(12).Elevation(Design.OverlayShadow).Clip();
-                layer = new ComposerPopoverPlacement(dismiss, surface, anchor.BoundsInWindow, 266);
+                layer = new ComposerPopoverPlacement(dismiss, surface, anchor.BoundsInWindow, width);
             }
             surface.Role(SemanticRole.Dialog).AccessibleName(title).TestId(testId);
             layer.Focusable().FocusScope(contain: true).Font(Design.Sans).OnKeyDown(e =>
@@ -112,7 +113,7 @@ public sealed partial class Workspace
             layer.Focus();
             Effect.Start(() =>
             {
-                if (SessionId != session) window.Post(Close);
+                if (SessionId != session || Design.Compact != compact) window.Post(Close);
             });
         });
     }

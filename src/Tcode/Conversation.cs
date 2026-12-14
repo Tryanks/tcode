@@ -116,7 +116,7 @@ public sealed partial class Workspace
                 DiscardResolvedRequests();
                 RefillQueuedMessage();
                 goto case "session_plan_replaced";
-            case "session_plan_replaced":
+            case "session_plan_replaced": case "session_usage_changed":
             case "providers_replaced": case "settings_snapshot": case "settings_replaced": case "scope_snapshot":
                 ConversationControlsRevision++;
                 break;
@@ -513,60 +513,36 @@ public sealed partial class Workspace
             .MaxWidth(narrow ? 116 : 180).TestId("composer-model").AccessibleName(L("mobile.model") + " · " + model).ToolTip(model))
             .Gap(4).AlignItems(Align.Center).MinWidth(0);
         var options = Elements(SessionStatus["provider_option_descriptors"]).ToArray();
+        var traits = options.Where(option => Field(option, "role") is not ("permission" or "context_window")).ToArray();
+        var permission = options.FirstOrDefault(option => Field(option, "role") == "permission");
         if (Design.Compact)
         {
-            var traits = options.Where(option => Field(option, "role") is not ("permission" or "context_window")).ToArray();
-            if (CompactTraitsLabel(traits) is { Length: > 0 } label)
-                controls.Add(ChatAction("", label, () => _ = ComposerPanel(L("composer.more_controls"), () => ProviderChoices(traits)),
-                    chevron: true, height: 44, chip: true));
+            if (traits.Length > 0) controls.Add(TraitsChip(traits, false));
             if (Flag(SessionStatus, "conversation_read_only") || ViewOnly)
             {
                 controls.Add(ContextMeter());
-                if (options.FirstOrDefault(option => Field(option, "role") == "permission") is { } permission)
-                    controls.Add(PermissionChip(permission));
+                if (permission != null) controls.Add(PermissionChip(permission));
             }
             return controls;
         }
-        if (!narrow) controls.Add(Stack().Width(1).Height(16).Background(Design.Border));
+        if (!narrow)
+        {
+            if (traits.Length > 0) controls.Add(TraitsChip(traits, false));
+            controls.Add(Stack().Width(1).Height(16).Background(Design.Border));
+        }
         controls.Add(ContextMeter());
-        foreach (var descriptor in options.Where(option => Field(option, "role") == "permission"))
-        {
-            if (narrow) break;
-            if (Elements(descriptor["options"]).Any()) controls.Add(PermissionChip(descriptor));
-            break;
-        }
-        var extras = new List<MenuEntry>();
-        if (options.Length != 0) extras.Add(MenuFlyoutItem(L("composer.more_controls"),
-            () => _ = ComposerPanel(L("composer.more_controls"), () => ProviderChoices(options))));
-        if (SessionStatus?["injected_tools"] != null)
-            extras.Add(MenuFlyoutItem(L("pull_requests.agent_sees"), () => _ = OpenAgentTools()));
         if (narrow)
-            controls.Add(Design.IconButton("ellipsis", L("composer.more_controls"), () => {}, 15, 24).MenuFlyout(extras.ToArray()));
-        else controls.ContextMenu(extras.ToArray());
-        return controls;
-    }
-
-    private string? CompactTraitsLabel(JsonNode[] traits)
-    {
-        var selected = Elements(SessionStatus?["provider_option_requested_selections"])
-            .Concat(Elements(SessionStatus?["provider_option_selections"]));
-        var effort = traits.FirstOrDefault(option => Field(option, "role") == "effort");
-        var labels = new List<string>();
-        foreach (var descriptor in effort == null ? traits : [effort])
         {
-            string key = Field(descriptor, "id"), label = locale.OptionName(Field(descriptor, "label"));
-            var value = selected.FirstOrDefault(option => Field(option, "id") == key)?["value"];
-            if (Field(descriptor, "kind") == "boolean" && value is JsonValue boolean && boolean.TryGetValue<bool>(out bool on))
-                label = Field(descriptor, "role") == "speed" ? L(on ? "composer.trait_fast" : "composer.trait_normal") :
-                    label + " " + L(on ? "composer.on" : "composer.off");
-            else if (value != null)
-            {
-                var choice = Elements(descriptor["options"]).FirstOrDefault(option => JsonNode.DeepEquals(option["value"], value));
-                label = Field(choice, "label") is { Length: > 0 } name ? locale.OptionName(name) : value.ToString();
-            }
-            if (label.Length > 0) labels.Add(label);
+            if (traits.Length > 0 || permission != null || SessionStatus["injected_tools"] != null)
+                controls.Add(TraitsChip(traits, true));
         }
-        return labels.Count == 0 ? null : string.Join(" · ", labels);
+        else
+        {
+            if (permission != null && Elements(permission["options"]).Any()) controls.Add(PermissionChip(permission));
+            if (SessionStatus["injected_tools"] != null)
+                controls.ContextMenu(MenuFlyoutItem(L("pull_requests.agent_sees"), () => _ = OpenAgentTools()));
+        }
+        return controls;
     }
 
     private Node CompactComposerDrawer()
@@ -607,24 +583,6 @@ public sealed partial class Workspace
             .Role(Fuju.Accessibility.SemanticRole.Button).AccessibleName(label).ToolTip(label)
             .Focusable().Clickable(() => OpenContextUsage(anchor!)).TestId("composer-context-meter");
         return anchor;
-    }
-
-    private async Task ComposerPanel(string title, Func<Node> build) => await Dialog.Show(this, new ContentDialog
-    {
-        Title = title, CloseButtonText = L("hosts.close"),
-        Content = () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return build(); })).MaxHeight(380)
-    });
-
-    private void SetProviderOption(string key, JsonNode? value) => Command("set_active_option",
-        new() { ["session_id"] = SessionId, ["id"] = key, ["value"] = value?.DeepClone() });
-
-    private bool AllowedProviderChoice(JsonNode choice)
-    {
-        string approval = Field(choice, "approval");
-        return approval.Length == 0 || Field(Scope?["content"]?["policy"], "approval") switch
-        {
-            "reviewed_only" => approval == "reviewed", "no_unrestricted" => approval != "unrestricted", _ => true
-        };
     }
 
     private void UpdateMessageText(string id, MessageDraft draft, string text)
@@ -775,34 +733,5 @@ public sealed partial class Workspace
                 .TestId("composer-review-" + index));
         }
         return rows;
-    }
-
-    private Node ProviderChoices(JsonNode[] descriptors)
-    {
-        var options = Column().Gap(4);
-        var selected = Elements(SessionStatus?["provider_option_selections"]);
-        var session = SessionId;
-        foreach (var descriptor in descriptors)
-        {
-            string id = Field(descriptor, "id"), label = locale.OptionName(Field(descriptor, "label"));
-            JsonNode? current = selected.FirstOrDefault(s => Field(s, "id") == id)?["value"] ?? descriptor["default_value"];
-            void SetOption(JsonNode? value) => Command("set_active_option",
-                new() { ["session_id"] = session, ["id"] = id, ["value"] = value?.DeepClone() });
-            if (Field(descriptor, "kind") == "boolean")
-                options.Add(CheckBox(label, () => (bool?)current == true, value => SetOption(JsonValue.Create(value))));
-            else
-            {
-                var choices = Wrap().Gap(4);
-                foreach (var choice in Elements(descriptor["options"]))
-                {
-                    if (!AllowedProviderChoice(choice)) continue;
-                    var value = choice["value"];
-                    choices.Add(Button((JsonNode.DeepEquals(value, current) ? "✓ " : "") + locale.OptionName(Field(choice, "label")), () => SetOption(value))
-                        .Enabled(choice["unavailable"] is null));
-                }
-                options.Add(Column(Text(label).FontWeight(600), choices));
-            }
-        }
-        return options.Enabled(!ViewOnly && !Flag(SessionStatus, "conversation_read_only"));
     }
 }

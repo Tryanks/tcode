@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Accessibility;
-using Fuju.Theming;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -26,20 +25,16 @@ public sealed partial class Workspace
     private Node PermissionChip(JsonNode descriptor)
     {
         string id = Field(descriptor, "id");
-        JsonNode? Selection(string list) => Elements(SessionStatus?[list]).FirstOrDefault(s => Field(s, "id") == id)?["value"];
-        var current = Selection("provider_option_selections");
-        var pending = Selection("provider_option_requested_selections");
-        if (JsonNode.DeepEquals(pending, current)) pending = null;
+        var state = ActiveOption(id);
         string label = locale.FromEnglish("permission.controls." + id, Field(descriptor, "label"));
-        var selected = Elements(descriptor["options"]).FirstOrDefault(row => JsonNode.DeepEquals(row["value"], pending ?? current));
+        var selected = Elements(descriptor["options"]).FirstOrDefault(row => JsonNode.DeepEquals(row["value"], state.Shown));
         Node? chip = null;
         chip = ChatAction("lock", selected == null ? label : PermissionText(id, selected).Label,
-            () => OpenConversationPermissions(chip!, descriptor, current, pending, label), chevron: true, secondary: true, chip: true)
+            () => OpenConversationPermissions(chip!, id, label), chevron: true, secondary: true, chip: true)
             .MaxWidth(148).AccessibleName(label).ToolTip(label).TestId("composer-permissions");
         return chip;
     }
 
-    // Size the menu from its localized rows so wrapped descriptions stay immediately above the chip.
     private sealed class ComposerPopoverPlacement : Layout
     {
         private readonly Rect anchor;
@@ -74,26 +69,28 @@ public sealed partial class Workspace
         }
     }
 
-    private void OpenConversationPermissions(Node anchor, JsonNode descriptor, JsonNode? current, JsonNode? pending, string label)
+    private void OpenConversationPermissions(Node anchor, string id, string label)
     {
-        if (WindowHost is not { } host || ViewOnly || Flag(SessionStatus, "conversation_read_only") || conversationScope is not { IsDisposed: false }) return;
-        var lifetime = new Fuju.Scope(conversationScope, this);
-        lifetime.Run(() => BuildPermissionMenu(host, lifetime, anchor, descriptor, current, pending, label));
+        if (!ComposerEditable) return;
+        string session = SessionId;
+        OpenConversationPopover(anchor, label, "permission-options", close => Dynamic(() =>
+        {
+            var state = ActiveOption(id);
+            var descriptor = Elements(SessionStatus?["provider_option_descriptors"])
+                .FirstOrDefault(option => Field(option, "id") == id && Field(option, "role") == "permission");
+            if (descriptor == null || !ComposerEditable)
+            {
+                window.Post(close);
+                return Spacer();
+            }
+            return PermissionRows(descriptor, state.Running, state.Pending, session, close);
+        }), 290);
     }
 
-    private void BuildPermissionMenu(WindowHost host, Fuju.Scope lifetime, Node anchor, JsonNode descriptor, JsonNode? current, JsonNode? pending, string label)
+    private Node PermissionRows(JsonNode descriptor, JsonNode? current, JsonNode? pending, string session, Action close)
     {
-        string session = SessionId, id = Field(descriptor, "id");
-        Node? layer = null;
-        CancellationTokenRegistration cancelled = default;
-        void Close()
-        {
-            if (layer == null) return;
-            host.RemoveOverlay(layer);
-            layer = null;
-            cancelled.Dispose();
-            lifetime.Dispose();
-        }
+        string id = Field(descriptor, "id");
+        bool compact = Design.Compact;
         var options = Elements(descriptor["options"]).ToArray();
         var list = Column().AlignItems(Align.Stretch).Padding(4).Gap(2);
         var rows = new List<Node>();
@@ -103,25 +100,25 @@ public sealed partial class Workspace
             var value = choice["value"];
             var (name, description) = PermissionText(id, choice);
             string reason = locale.FromEnglish("permission.unavailable", Field(choice, "unavailable"));
-            if (reason.Length == 0 && !AllowedProviderChoice(choice)) reason = L("space_policy.permission_unavailable");
+            if (reason.Length == 0 && !AllowedPermission(Scope, choice)) reason = L("space_policy.permission_unavailable");
             bool effective = JsonNode.DeepEquals(current, value);
-            var title = Wrap(Text(name).FontSize(14).Color(Design.Ink)).AlignItems(Align.Center).Gap(6);
+            var title = Wrap(Text(name).FontSize(compact ? 16 : 14).Color(Design.Ink)).AlignItems(Align.Center).Gap(6);
             if (JsonNode.DeepEquals(value, descriptor["recommended"])) title.Add(Text(L("permission.recommended")).FontSize(12).Color(Design.Muted));
             if (effective) title.Add(Design.Icon("check", 14).Foreground(Design.Blue));
             if (JsonNode.DeepEquals(value, pending)) title.Add(Text(L("permission.pending")).FontSize(12).Color(Design.Muted));
-            var row = Column(title).AlignItems(Align.Stretch).Gap(2).Padding(8, 5, 8, 5).CornerRadius(6)
+            var row = Column(title).AlignItems(Align.Stretch).MinHeight(compact ? 44 : 30).Gap(2).Padding(8, 5, 8, 5).CornerRadius(6)
                 .AccessibleName(string.Join(" ", new[]{ name, description, reason }.Where(s => s.Length != 0)))
                 .Role(SemanticRole.MenuItem).Semantics(s => s.Selected(effective));
-            if (description.Length > 0) row.Add(Text(description).FontSize(12).Color(Design.Muted).Wrap());
-            if (reason.Length > 0) row.Add(Text(reason).FontSize(12).Color(Design.Muted).Wrap());
+            if (description.Length > 0) row.Add(Text(description).FontSize(compact ? 14 : 12).Color(Design.Muted).Wrap());
+            if (reason.Length > 0) row.Add(Text(reason).FontSize(compact ? 14 : 12).Color(Design.Muted).Wrap());
             if (effective) row.Background(Design.Active);
             if (reason.Length != 0) row.Enabled(false).Opacity(.55f);
             else
             {
                 void Choose()
                 {
-                    Close();
-                    if (session == SessionId && !ViewOnly && !Flag(SessionStatus, "conversation_read_only") && AllowedProviderChoice(choice))
+                    close();
+                    if (session == SessionId)
                         SetProviderOption(id, value);
                 }
                 row.Focusable().Hover(s => s.Background(Design.Hover)).Clickable(Choose);
@@ -142,18 +139,15 @@ public sealed partial class Workspace
         if (Elements(SessionStatus?["provider_option_unconfirmed"]).Any(s => s.ToString() == id))
             Note(L(current == null ? "composer.option_unknown" : "composer.option_sent").Replace("%{harness}", HarnessName(SessionStatus)));
         if (apply is "restart" or "next_turn") Note(L("permission." + apply));
-        float max = Math.Max(1, window.Size.Height - 16);
-        var menu = Column(ScrollView(body).MaxHeight(max)).AlignItems(Align.Stretch).Background(Design.Popover).Border(1, Design.Border)
-            .CornerRadius(12).Elevation(ThemeElevation.Popup).Clip().Role(SemanticRole.Menu).AccessibleName(label).TestId("permission-options");
-        var dismiss = Stack().Background(Fuju.Color.Transparent).OnPointerPressed(e => { e.Handled = true; Close(); });
-        layer = new ComposerPopoverPlacement(dismiss, menu, anchor.BoundsInWindow, 290).FocusScope(contain: true).Font(Design.Sans)
-            .OnKeyDown(e =>
-            {
-                if (e.Key == Key.Escape) { e.Handled = true; Close(); }
-                if ((e.Key == Key.ArrowDown || e.Key == Key.ArrowUp) && rows.Count > 0) { e.Handled = true; host.MoveFocus(e.Key == Key.ArrowUp); }
-            });
-        host.ShowOverlay(layer, modal: true);
-        cancelled = Unmounted.Register(() => host.AppWindow.Post(Close));
-        (active ?? rows.FirstOrDefault() ?? layer).Focus();
+        if (!compact && (active ?? rows.FirstOrDefault()) is { } selected)
+            window.Post(() => { if (selected.IsMounted) selected.Focus(); });
+        return body.Role(SemanticRole.Menu).OnKeyDown(e =>
+        {
+            if (e.Key != Key.ArrowDown && e.Key != Key.ArrowUp || rows.Count == 0) return;
+            int index = rows.FindIndex(row => row == window.FocusedNode);
+            int next = (index + (e.Key == Key.ArrowDown ? 1 : -1) + rows.Count) % rows.Count;
+            rows[next].Focus();
+            e.Handled = true;
+        });
     }
 }
