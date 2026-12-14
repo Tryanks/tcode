@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
@@ -6,19 +7,25 @@ namespace Tcode;
 
 internal sealed class Locale
 {
-    private readonly Dictionary<string, string> strings = new(StringComparer.Ordinal);
+    private static readonly Lazy<FrozenDictionary<string, string>> English = new(() => Load("en"));
+    private static readonly Lazy<FrozenDictionary<string, string>> Chinese = new(() => Load("zh-CN"));
+    private static readonly Lazy<FrozenDictionary<string, string>> Japanese = new(() => Load("ja"));
 
     internal Locale(string? language = null)
     {
-        Load("en");
-        var choice = (language is null or "" or "system" ? CultureInfo.CurrentUICulture.Name : language).ToLowerInvariant();
-        if (choice.StartsWith("zh", StringComparison.Ordinal)) Load("zh-CN");
-        if (choice.StartsWith("ja", StringComparison.Ordinal)) Load("ja");
+        var choice = language is null or "" or "system" ? CultureInfo.CurrentUICulture.Name : language;
+        Strings = choice.Split('-', '_')[0].ToLowerInvariant() switch
+        {
+            "zh" => Chinese.Value,
+            "ja" => Japanese.Value,
+            _ => English.Value
+        };
     }
 
-    internal string Get(string key) => strings.GetValueOrDefault(key, key);
+    internal IReadOnlyDictionary<string, string> Strings { get; }
+    internal string Get(string key) => Strings.GetValueOrDefault(key) ?? English.Value.GetValueOrDefault(key, key);
 
-    private void Load(string name)
+    private static FrozenDictionary<string, string> Load(string name)
     {
         using var stream = typeof(Locale).Assembly.GetManifestResourceStream("Tcode.Locale." + name)
             ?? throw new InvalidOperationException($"Missing Tcode locale {name}");
@@ -26,17 +33,19 @@ internal sealed class Locale
         var yaml = new Parser(reader);
         yaml.Consume<StreamStart>();
         yaml.Consume<DocumentStart>();
-        ReadMapping(yaml, "");
+        var strings = new Dictionary<string, string>(StringComparer.Ordinal);
+        ReadMapping(yaml, "", strings);
+        return strings.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
-    private void ReadMapping(IParser yaml, string prefix)
+    private static void ReadMapping(IParser yaml, string prefix, Dictionary<string, string> strings)
     {
         yaml.Consume<MappingStart>();
         while (!yaml.TryConsume<MappingEnd>(out _))
         {
             var key = prefix + yaml.Consume<Scalar>().Value;
-            if (yaml.TryConsume<Scalar>(out var value)) strings[key] = value.Value;
-            else ReadMapping(yaml, key + ".");
+            if (yaml.TryConsume<Scalar>(out var value)) strings.Add(key, value.Value);
+            else ReadMapping(yaml, key + ".", strings);
         }
     }
 }

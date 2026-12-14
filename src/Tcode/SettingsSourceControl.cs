@@ -342,7 +342,7 @@ public sealed partial class Workspace
                         string tool = (string?)status?["problem"]?["tool"] ?? "";
                         rows.Add(Column(Note(Label("cli_alternative").Replace("%{tool}", tool)), Row(
                             Text(command).Font(Design.Mono).FontSize(12).Grow(),
-                            Design.IconButton("copy", L("actions.copy"), () => { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(command); }, 12, 24))
+                            Design.IconButton("copy", L("edit_menu.copy"), () => { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(command); }, 12, 24))
                             .Gap(8).AlignItems(Align.Center)).Padding(8).Gap(4).Background(Design.Secondary).CornerRadius(8));
                     }
                 }

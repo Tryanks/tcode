@@ -2274,7 +2274,7 @@ pull_requests:
     refresh_failed: "无法刷新，显示的是%{ago}加载的内容。"
     refresh_failed_unloaded: "无法刷新。"
     retry: "重试"
-    unavailable_title: "%{pr} #%{number} 不可用"
+    unavailable_title: "%{pr_title} #%{number} 不可用"
     unavailable_desc: "它可能已被删除，或当前连接的账号无权查看。"
     no_credential_title: "连接 %{host_name} 以查看此%{pr}"
   files:
