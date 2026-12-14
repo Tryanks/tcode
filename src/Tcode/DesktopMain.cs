@@ -12,46 +12,49 @@ namespace Tcode;
 
 internal static class DesktopMain
 {
+    internal static DesktopOptions Options { get; private set; } = new([]);
     [STAThread]
     private static int Main(string[] args)
     {
         try
         {
-            int data = Array.IndexOf(args, "--data-dir");
-            if (data >= 0)
+            Options = new DesktopOptions(args);
+            if (Options.Has("--help") || Options.Has("-h"))
             {
-                if (data + 1 == args.Length) throw new ArgumentException("--data-dir requires a path.");
-                Environment.SetEnvironmentVariable("TCODE_DATA_DIR", Path.GetFullPath(args[data + 1]));
-            }
-            if (args.Contains("--gui-host") || args.Contains("--stdio") || args.FirstOrDefault() == "serve")
-                return DesktopHost.RunAsync(args).GetAwaiter().GetResult();
-            if (args.FirstOrDefault() == "ssh-proxy")
-            {
-                // Opening the machine from Fuju renews its editor grant and updates old Zed configurations.
-                Console.Error.WriteLine(new Locale().Get("editor.zed.proxy_update"));
-                return 255;
-            }
-            int pair = Array.IndexOf(args, "--pair");
-            if (pair >= 0)
-            {
-                if (args.Length != pair + 2) throw new ArgumentException("usage: tcode --pair <tcode://pair?...>");
-                Console.WriteLine(Connection.PairAsync(args[pair + 1]).GetAwaiter().GetResult());
+                Console.WriteLine(DesktopOptions.Help);
                 return 0;
             }
-            int connect = Array.IndexOf(args, "--connect");
-            if (connect >= 0)
+            if (Options.Has("--version") || Options.Has("-V"))
             {
-                if (connect + 1 >= args.Length || string.IsNullOrWhiteSpace(args[connect + 1]) || args[connect + 1].StartsWith('-'))
-                    throw new ArgumentException("usage: tcode --connect <machine-id>");
-                var hosts = Connection.ListHostsAsync().GetAwaiter().GetResult();
-                if (!hosts.Any(host => (string?)host?["host_id"] == args[connect + 1]))
-                    throw new ArgumentException("No paired machine with this id. Add it from Machines or use tcode --pair.");
+                Console.WriteLine($"Tcode {typeof(MainApp).Assembly.GetName().Version} / protocol {Host.Wire.Version}");
+                return 0;
             }
+            if (Options["--data-dir"] is { } directory)
+                Environment.SetEnvironmentVariable("TCODE_DATA_DIR", Path.GetFullPath(directory));
+            string? password = Options.ReadPassword();
+            if (Options.ProxyHost is { } proxy)
+            {
+                Remote.EditorBridge.ProxyAsync(Host.ProfilePaths.DataDirectory, proxy,
+                    Console.OpenStandardInput(), Console.OpenStandardOutput()).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (Options.Has("--cu-smoke"))
+            {
+                Console.Write(Host.ToolsModule.ComputerUseSmokeAsync().GetAwaiter().GetResult());
+                return 0;
+            }
+            if (Options.Command != "desktop" || Options.Has("--pair") || Options.Has("--list-hosts") ||
+                Options.Has("--forget") || Options.Has("--connect"))
+            {
+                var result = DesktopCommands.RunAsync(Options, password).GetAwaiter().GetResult();
+                if (result >= 0) return result;
+            }
+            Options.Hosting();
         }
         catch (Exception error)
         {
             Console.Error.WriteLine("tcode: " + error.Message);
-            return 1;
+            return Options.Command == "ssh-proxy" ? 255 : 1;
         }
         using var platform = new DesktopPlatform();
 #if !TCODE_WINDOWS && !TCODE_MACOS

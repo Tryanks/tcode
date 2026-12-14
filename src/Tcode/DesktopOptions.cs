@@ -1,0 +1,149 @@
+#if TCODE_DESKTOP
+using System.Net;
+using System.Text.Json.Nodes;
+using Tcode.Host;
+using Tcode.Host.Web;
+
+namespace Tcode;
+
+internal sealed class DesktopOptions
+{
+    internal const string Help = """
+        Tcode [folder] [--open-latest] [--connect ID] [--web]
+        Tcode --pair LINK [--address ADDRESS] | --list-hosts | --forget ID
+        Tcode serve [--name NAME] [--port PORT] [--traverse official|off|URL]...
+                    [--browser-listen IP:PORT] [--browser-name HOSTNAME]
+                    [--browser-cert CERT.pfx | --browser-cert CERT.pem --browser-key KEY.pem]
+                    [--browser-only | --no-web] [--password-stdin]
+        Tcode pair
+        Tcode set-password [--password-stdin] [--revoke-tokens]
+
+        Use --data-dir DIRECTORY with any command to select the profile.
+        --web enables HTTPS in the desktop host. serve runs the same host without a window.
+        The default browser listener is https://127.0.0.1:47420/. Check the certificate
+        fingerprint on this computer. Other addresses need a certificate and a password.
+        A new local profile can set its password on first visit. To provision an existing
+        password, use --password-stdin or TCODE_PASSWORD. --port sets the iroh UDP port.
+        pair displays the active single-use invitation of a running host.
+        """;
+    private readonly Dictionary<string, string> values = new(StringComparer.Ordinal);
+    private readonly List<string> sources = [];
+    internal readonly List<string> Forward = ["--gui-host"];
+    internal string? Directory { get; private set; }
+    internal string? ProxyHost { get; }
+    internal string Command { get; }
+    internal string? this[string key] => values.GetValueOrDefault(key);
+    internal bool Has(string key) => values.ContainsKey(key);
+
+    internal DesktopOptions(string[] args)
+    {
+        var start = 0;
+        if (args.FirstOrDefault() is "serve" or "pair" or "set-password" or "ssh-proxy") Command = args[start++];
+        else Command = "desktop";
+        if (Command == "ssh-proxy")
+        {
+            if (args.Length < 2 || args[1].Length != 64 || !args[1].All(char.IsAsciiHexDigit))
+                throw new ArgumentException("Tcode ssh-proxy <machine-id> [--data-dir DIRECTORY]");
+            ProxyHost = args[start++];
+        }
+        for (int i = start; i < args.Length; i++)
+        {
+            var key = args[i];
+            if (key is "--gui-host" or "--stdio") Command = key;
+            bool forward = key is "--web" or "--browser-listen" or "--browser-cert" or "--browser-key"
+                or "--browser-name" or "--name" or "--port" or "--traverse" or "--no-web" or "--no-advertise";
+            if (forward) Forward.Add(key);
+            switch (key)
+            {
+                case "--data-dir": case "--connect": case "--pair": case "--address": case "--forget":
+                case "--password": case "--browser-listen": case "--browser-cert": case "--browser-key":
+                case "--browser-name": case "--name": case "--port": case "--traverse":
+                    if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]))
+                        throw new ArgumentException($"{key} needs a value.");
+                    if (forward) Forward.Add(args[i]);
+                    if (key == "--traverse") sources.Add(args[i]);
+                    else if (!values.TryAdd(key, args[i])) throw new ArgumentException($"Supply {key} only once.");
+                    break;
+                case "--stdio": case "--gui-host": case "--web": case "--no-web": case "--browser-only":
+                case "--open-latest": case "--list-hosts": case "--password-stdin": case "--revoke-tokens":
+                case "--no-advertise": case "--cu-smoke": case "--version": case "-V": case "-h": case "--help":
+                    values[key] = "";
+                    break;
+                default:
+                    if (Command == "desktop" && PairLinks.IsInvitation(key)) break;
+                    if (Command != "desktop" || key.StartsWith('-') || Directory != null || !System.IO.Directory.Exists(key))
+                        throw new ArgumentException("Unknown argument or missing directory. See Tcode --help.");
+                    Directory = Path.GetFullPath(key);
+                    break;
+            }
+        }
+        if (Has("--password") && Has("--password-stdin"))
+            throw new ArgumentException("Use just one password input.");
+        if (Command is not ("serve" or "set-password") && (Has("--password") || Has("--password-stdin")))
+            throw new ArgumentException("Use Tcode set-password to change the password.");
+        if (Has("--no-web") && (Has("--browser-only") || Has("--web") || Has("--browser-listen")))
+            throw new ArgumentException("--no-web cannot be combined with browser access.");
+        if (Has("--browser-only") && Command != "serve") throw new ArgumentException("Use Tcode serve --browser-only.");
+        if (Has("--browser-key") && !Has("--browser-cert")) throw new ArgumentException("--browser-key requires --browser-cert.");
+    }
+
+    internal string? ReadPassword()
+    {
+        var fromEnvironment = Environment.GetEnvironmentVariable("TCODE_PASSWORD");
+        Environment.SetEnvironmentVariable("TCODE_PASSWORD", null);
+        if (Command is not ("serve" or "set-password")) return null;
+        if (Has("--password-stdin"))
+            return Console.ReadLine() ?? throw new ArgumentException("Expected a password on standard input.");
+        if (Has("--password"))
+            Console.Error.WriteLine("Prefer --password-stdin to keep the password out of the process list.");
+        return this["--password"] ?? fromEnvironment;
+    }
+
+    internal HostOptions Hosting()
+    {
+        bool serving = Command == "serve";
+        bool? browser = Has("--no-web") ? false : serving || Has("--web") || Has("--browser-listen") ? true : null;
+        var listen = BrowserOptions.Local.Listen;
+        if (this["--browser-listen"] is { } address &&
+            (!IPEndPoint.TryParse(address, out listen) || listen.Port == 0))
+            throw new ArgumentException("--browser-listen must be an IP address and port.");
+        var name = this["--browser-name"];
+        if (name != null && Uri.CheckHostName(name) == UriHostNameType.Unknown)
+            throw new ArgumentException("Invalid --browser-name.");
+        ushort? port = null;
+        if (this["--port"] is { } text)
+        {
+            if (!ushort.TryParse(text, out var parsed) || parsed == 0) throw new ArgumentException("--port must be 1-65535.");
+            port = parsed;
+        }
+        return new(BrowserOptions.Local with
+        {
+            Listen = listen, Certificate = this["--browser-cert"], Key = this["--browser-key"], PublicName = name
+        }, browser, port, serving ? !Has("--browser-only") : null, Advertise: !Has("--no-advertise"),
+            Name: this["--name"], Traverse: Traverse());
+    }
+
+    private JsonArray? Traverse()
+    {
+        if (sources.Count == 0) return null;
+        if (sources.Contains("off") && sources.Count != 1)
+            throw new ArgumentException("--traverse off cannot be combined with another source.");
+        var result = new JsonArray();
+        foreach (var item in sources.Distinct())
+        {
+            if (item == "off") break;
+            var entry = new JsonObject { ["enabled"] = true, ["kind"] = "official" };
+            if (item != "official")
+            {
+                if (!Uri.TryCreate(item, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http") ||
+                    url.UserInfo.Length != 0 || url.Fragment.Length != 0)
+                    throw new ArgumentException("Invalid --traverse URL.");
+                entry["kind"] = "custom";
+                entry["url"] = url.AbsoluteUri;
+            }
+            result.Add(entry);
+        }
+        return result;
+    }
+}
+#endif

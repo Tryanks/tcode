@@ -6,9 +6,9 @@ namespace Tcode;
 
 internal static class DesktopHost
 {
-    internal static async Task<int> RunAsync(string[] args)
+    internal static async Task<int> RunAsync(DesktopOptions args, string? password)
     {
-        var child = args.Contains("--gui-host");
+        var child = args.Command == "--gui-host";
         using var exit = new CancellationTokenSource();
         void Quit(object? sender, ConsoleCancelEventArgs e)
         {
@@ -26,13 +26,28 @@ internal static class DesktopHost
         {
             var root = ProfilePaths.DataDirectory;
             var disconnected = child ? Task.Run(() => WatchParentAsync(exit)) : null;
-            await using var host = await ApplicationHost.OpenAsync(root, Progress, exit.Token);
-            if (args.Contains("--stdio"))
+            var options = args.Hosting();
+            await using var host = await ApplicationHost.OpenAsync(root, Progress, exit.Token, options, password);
+            if (args.Command == "--stdio")
             {
                 await host.ServeStdioAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), exit.Token);
                 return 0;
             }
             await using var endpoint = new LocalEndpoint(host);
+            if (options.WebEnabled == true || args.Command == "serve")
+            {
+                var browser = (await host.InvokeAsync(HostPeer.Local, "query", "browser_access", new(), exit.Token))["content"];
+                if ((bool?)browser?["enabled"] == true)
+                {
+                    Console.Error.WriteLine($"Browser access {browser["address"]}");
+                    Console.Error.WriteLine($"TLS SHA-256 {browser["fingerprint"]}");
+                }
+            }
+            if (options.RemoteEnabled == true)
+            {
+                await host.InvokeAsync(HostPeer.Local, "query", "hosting", new() { ["action"] = Wire.Tag("state") }, exit.Token);
+                Console.Error.WriteLine("Remote access is running. Use Tcode pair on this machine to show the invitation.");
+            }
             Progress(new() { ["state"] = "ready", ["protocol_version"] = Wire.Version });
             if (disconnected != null)
             {

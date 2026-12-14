@@ -40,7 +40,7 @@ internal sealed partial class Connection
         var root = ProfilePaths.DataDirectory;
         var active = await LocalEndpoint.ConnectAsync(root, 80, cancel).ConfigureAwait(false);
         if (active != null) return active;
-        var child = hostProcess = Launch("--gui-host");
+        var child = hostProcess = Launch(DesktopMain.Options.Forward.ToArray());
         child.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is { Length: > 0 } line) lastDiagnostic = line;
