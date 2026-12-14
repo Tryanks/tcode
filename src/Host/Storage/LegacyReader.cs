@@ -173,6 +173,35 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         return db;
     }
 
+    private void LoadTransfers(SqliteConnection db)
+    {
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_schema WHERE type='table'";
+        HashSet<string> tables = [];
+        using (var schema = command.ExecuteReader())
+            while (schema.Read()) tables.Add(schema.GetString(0));
+        foreach (var (table, query) in new[]
+        {
+            ("project_moves", "SELECT id, body FROM project_moves"),
+            ("moves_in", "SELECT id, project_id FROM moves_in"),
+            ("moved_threads", "SELECT id, machine FROM moved_threads")
+        })
+        {
+            if (!tables.Contains(table)) continue;
+            command.CommandText = query;
+            using var rows = command.ExecuteReader();
+            var transfers = new JsonObject();
+            while (rows.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                transfers[rows.GetString(0)] = table == "project_moves"
+                    ? JsonNode.Parse(rows.GetFieldValue<byte[]>(1))?.AsObject() ?? throw new InvalidDataException(table)
+                    : rows.GetString(1);
+            }
+            host.Extras[table] = transfers;
+        }
+    }
+
     private void LoadDatabase()
     {
         using var db = ReadDatabase(Path.Combine(Root, "tcode.db"));
@@ -191,6 +220,7 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
                 if (table == "projects") AddProject(body); else AddSession(body);
             }
         }
+        LoadTransfers(db);
         if (version == 1)
         {
             command.CommandText = "SELECT session_id, line FROM events ORDER BY session_id, position";

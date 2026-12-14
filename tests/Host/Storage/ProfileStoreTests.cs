@@ -53,6 +53,12 @@ public sealed class ProfileStoreTests
             CREATE TABLE events(key INTEGER PRIMARY KEY, line BLOB NOT NULL);
             CREATE TABLE codec_dicts(id INTEGER PRIMARY KEY, dict BLOB NOT NULL);
             CREATE TABLE kept_worktrees(path TEXT PRIMARY KEY);
+            CREATE TABLE project_moves(id TEXT PRIMARY KEY, body BLOB);
+            CREATE TABLE moves_in(id TEXT PRIMARY KEY, project_id TEXT);
+            CREATE TABLE moved_threads(id TEXT PRIMARY KEY, machine TEXT);
+            INSERT INTO project_moves VALUES('transfer', CAST('{"id":"transfer","project":"workspace"}' AS BLOB));
+            INSERT INTO moves_in VALUES('received','destination');
+            INSERT INTO moved_threads VALUES('moved','machine');
             INSERT INTO sessions VALUES('thread',CAST('{"id":"thread","title":"Notebook","provider":"codex","cwd":"/repo"}' AS BLOB));
             INSERT INTO threads VALUES(5,'thread','previous',3,0);
             INSERT INTO events VALUES((5 << 32) + 2,$blob);
@@ -84,6 +90,9 @@ public sealed class ProfileStoreTests
             await ProfileStore.OpenAsync(host);
             host.Register(new HistoryModule());
             Assert.AreEqual(3, host.Session("thread").Records.Count);
+            Assert.AreEqual("workspace", (string?)host.Extras["project_moves"]?["transfer"]?["project"]);
+            Assert.AreEqual("destination", (string?)host.Extras["moves_in"]?["received"]);
+            Assert.AreEqual("machine", (string?)host.Extras["moved_threads"]?["moved"]);
             var error = await Assert.ThrowsAsync<ProtocolException>(() =>
                 host.InvokeAsync(HostPeer.Local, "query", "render_thread_export", export));
             Assert.AreEqual("missing_attachment", error.Code);

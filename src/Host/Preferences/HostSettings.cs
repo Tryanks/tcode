@@ -156,12 +156,16 @@ internal static class HostSettings
                 else list.Add(value);
                 break;
             case "model_guide":
-                var model = fields()["model"] as JsonObject ?? throw Invalid(kind);
+                var guide = fields();
+                var provider = guide.Required("provider");
+                var model = guide.Required("model");
+                var account = (string?)guide["profile_id"];
                 var guides = data["model_guides"]!.AsArray();
                 for (var i = guides.Count - 1; i >= 0; --i)
-                    if (JsonNode.DeepEquals(guides[i]?["model"], model)) guides.RemoveAt(i);
-                if (!string.IsNullOrWhiteSpace((string?)value!["text"]) || value["thread_id"] is not null)
-                    guides.Add(value);
+                    if ((string?)guides[i]?["provider"] == provider && (string?)guides[i]?["profile_id"] == account
+                        && (string?)guides[i]?["model"] == model) guides.RemoveAt(i);
+                if (!string.IsNullOrWhiteSpace((string?)guide["text"]) || guide["thread_id"] is not null)
+                    guides.Add(guide);
                 break;
             case "settlement_automation": data[kind] = fields(); break;
             case "title_generation": data[kind] = value is null ? null : fields(); break;

@@ -223,7 +223,9 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
 
     private Batch Capture()
     {
-        var nextSettings = host.Settings.ToJsonString();
+        var configuration = (JsonObject)host.Settings.DeepClone();
+        if (configuration["source_control"] is JsonObject source) source.Remove("status");
+        var nextSettings = configuration.ToJsonString();
         var nextGlobals = host.Extras.ToJsonString();
         var updates = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (id, project) in host.Projects)
