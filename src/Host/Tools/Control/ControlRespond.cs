@@ -29,7 +29,7 @@ internal sealed partial class ControlTools
     {
         var target = Writable(origin, args.Required("thread_id"));
         if (!origin.Owns(target)) throw Refused("Only the lead of a subagent can answer its approvals.");
-        if (Text(host.Settings["subagents"]?["child_approval"]) == "manual")
+        if (Text(host.Settings["orchestrate"]?["child_approval"]) == "manual")
             throw Refused("Subagent approvals are reserved for the user.");
         var pending = Objects(target.Status["pending_approvals"]).ToArray();
         string? specific = Text(args["approval_id"]);

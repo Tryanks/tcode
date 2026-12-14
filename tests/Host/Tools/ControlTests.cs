@@ -140,6 +140,50 @@ public sealed class ControlTests
     }
 
     [TestMethod]
+    public async Task ApprovalOwnerChangesLiveAndResearchReplacesOnlyTheAssignedModelGuide()
+    {
+        await using var profile = new SessionFixture();
+        profile.Host.Register(new PreferencesModule());
+        var lead = profile.Add("lead");
+        var child = profile.Add("child");
+        child.Meta["parent_session_id"] = lead.Id;
+        var researcher = profile.Add("researcher");
+        researcher.Meta["guide_for"] = Data("""{"provider":"codex","profile_id":"work","model":"beta"}""");
+        var connection = new Connection(profile.Host);
+        await profile.Host.StartAsync();
+        using var client = await connection.Open(lead);
+        Task<JsonObject> Set(string key, JsonNode value) => profile.Command("patch_settings",
+            new JsonObject { ["patch"] = Wire.Tag(key, value) });
+        async Task<string> Refusal()
+        {
+            var response = await client.Call("respond_approval", new() { ["thread_id"] = child.Id, ["cancel"] = true });
+            Assert.IsTrue(Flag(response["isError"]));
+            return Objects(response["content"]).Single().Required("text");
+        }
+        await Set("orchestrate_child_approval", "manual");
+        Assert.Contains("reserved for the user", await Refusal());
+        await Set("orchestrate_child_approval", "orchestrator");
+        Assert.Contains("no longer pending", await Refusal());
+
+        await Set("model_guide", Data("""{"provider":"codex","model":"beta","text":"Unrelated"}"""));
+        using var research = await connection.Open(researcher);
+        foreach (string draft in new[] { "Initial guide", "  Revised guide  " })
+        {
+            var answer = await research.Data("set_model_guide", new() { ["guide"] = draft });
+            Assert.AreEqual("beta", Text(answer["stored"]));
+        }
+        var snapshot = await profile.Topic("settings");
+        var guides = Objects(snapshot["model_guides"]).ToArray();
+        Assert.HasCount(2, guides);
+        var saved = guides.Single(g => Text(g["profile_id"]) == "work");
+        Assert.AreEqual("Revised guide", Text(saved["text"]));
+        Assert.AreEqual(researcher.Id, Text(saved["thread_id"]));
+        Assert.AreEqual("beta", Text(saved["model"]));
+        Assert.IsTrue(Number(saved["researched_at"]) > 0);
+        Assert.AreEqual("Unrelated", Text(guides.Single(g => g["profile_id"] == null)["text"]));
+    }
+
+    [TestMethod]
     public async Task OneShotWatchesFirePerTargetAndNeverWakeEachOtherInALoop()
     {
         await using var profile = new SessionFixture();

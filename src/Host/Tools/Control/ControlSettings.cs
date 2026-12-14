@@ -50,11 +50,10 @@ internal sealed partial class ControlTools
     {
         var model = origin.Actor.Meta["guide_for"] as JsonObject ??
             throw Refused("Only a model research thread can save a guide.");
-        var guide = new JsonObject
-        {
-            ["model"] = model.DeepClone(), ["text"] = args.Required("guide").Trim(),
-            ["thread_id"] = origin.Id, ["researched_at"] = Wire.Now / 1000
-        };
+        var guide = Copy(model);
+        guide["text"] = args.Required("guide").Trim();
+        guide["thread_id"] = origin.Id;
+        guide["researched_at"] = Wire.Now / 1000;
         await InvokeCommand(origin, "patch_settings", new() { ["patch"] = Wire.Tag("model_guide", guide) }, cancel);
         Audit(origin, origin.Actor, "set_model_guide", model.Required("model"));
         return new() { ["stored"] = model.Required("model") };
