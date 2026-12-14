@@ -49,7 +49,7 @@ public sealed partial class Workspace
         Func<CancellationToken, Task<StorageItem[]>> pick, Action? empty = null)
     {
         if (draft.Busy.Value || draft.SelectingFiles.Value || connection is not { } machine ||
-            ViewOnly || Flag(SessionStatus, "conversation_read_only")) return;
+            !ComposerEditable) return;
         draft.SelectingFiles.Value = true;
         StorageItem[] items = [];
         string? reason = null;
@@ -61,7 +61,7 @@ public sealed partial class Workspace
         {
             draft.SelectingFiles.Value = false;
             if (cancel.IsCancellationRequested || connection != machine || HostId != host || SessionId != session ||
-                draft.Busy.Value || ViewOnly || Flag(SessionStatus, "conversation_read_only")) return;
+                draft.Busy.Value || !ComposerEditable) return;
             if (reason != null) Error = L("attach.files_failed").Replace("%{error}", reason);
             else if (items.Length == 0) empty?.Invoke();
             foreach (var item in items) Attach(host, session, draft, item);
@@ -189,7 +189,7 @@ public sealed partial class Workspace
         BrowserAttachments.Register((position, files) =>
         {
             if (!surface.IsMounted || !surface.IsVisible || !HostIsVisible || Page != "chat" || SessionId.Length == 0 ||
-                ViewOnly || Flag(SessionStatus, "conversation_read_only")) return false;
+                !ComposerEditable) return false;
             var draft = CurrentMessageDraft();
             if (draft.Busy.Value || draft.SelectingFiles.Value ||
                 (position is { } point ? !surface.BoundsInWindow.Contains(point) : draft.Editor?.IsFocused != true)) return false;
@@ -200,8 +200,7 @@ public sealed partial class Workspace
             window.Post(() =>
             {
                 draft.SelectingFiles.Value = false;
-                if (!surface.IsMounted || host != HostId || session != SessionId || draft.Busy.Value || ViewOnly ||
-                    Flag(SessionStatus, "conversation_read_only")) return;
+                if (!surface.IsMounted || host != HostId || session != SessionId || draft.Busy.Value || !ComposerEditable) return;
                 foreach (var file in files)
                     if (file is BrowserAttachments.BrowserFile { Directory: true })
                         Error = L("attach.directory_remote").Replace("%{name}", file.Name);
@@ -213,7 +212,7 @@ public sealed partial class Workspace
         surface.DropTarget(DragEffects.Copy, DataFormat.Files).DragOver(style => style.Background(Design.Hover))
             .OnDrop(e =>
             {
-                if (SessionId.Length == 0 || ViewOnly || Flag(SessionStatus, "conversation_read_only"))
+                if (SessionId.Length == 0 || !ComposerEditable)
                 {
                     e.Effect = DragEffects.None;
                     return;

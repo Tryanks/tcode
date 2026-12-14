@@ -6,9 +6,9 @@ namespace Tcode;
 public sealed partial class Workspace
 {
     private bool IdleForCommands => SessionStatus?["running_turn"] is null && !Flag(SessionStatus, "stopping");
-    private bool CompactOffered => !ViewOnly && !Flag(SessionStatus, "conversation_read_only") && IdleForCommands &&
+    private bool CompactOffered => ComposerEditable && IdleForCommands &&
         Flag(SessionStatus, "manual_compaction");
-    private JsonNode? GoalControl => !ViewOnly && !Flag(SessionStatus, "conversation_read_only") &&
+    private JsonNode? GoalControl => ComposerEditable &&
         SessionStatus?["goal_control"] is { } control && (IdleForCommands || Flag(control, "live")) ? control : null;
 
     private async Task<bool> TryLocalComposerCommand(string id, MessageDraft draft, string text)

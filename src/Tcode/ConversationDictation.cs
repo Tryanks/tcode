@@ -90,8 +90,7 @@ public sealed partial class Workspace
                 else Finish();
                 return;
             }
-            if (editor.IsComposing || owner.ViewOnly || host != owner.HostId || id != owner.SessionId ||
-                Flag(owner.SessionStatus, "conversation_read_only")) return;
+            if (editor.IsComposing || !owner.ComposerEditable || host != owner.HostId || id != owner.SessionId) return;
             var language = owner.language;
             if (language is null or "" or "system") language = CultureInfo.CurrentUICulture.Name;
             var locale = language.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh-CN" :
@@ -104,8 +103,7 @@ public sealed partial class Workspace
                 started = NativeDictationSession.Start(locale, next => owner.window.Post(next), evt =>
                 {
                     if (started != session || Unmounted.IsCancellationRequested) return;
-                    if (owner.HostId != host || id != owner.SessionId || owner.ViewOnly ||
-                        Flag(owner.SessionStatus, "conversation_read_only")) { Cancel(); return; }
+                    if (owner.HostId != host || id != owner.SessionId || !owner.ComposerEditable) { Cancel(); return; }
                     Receive(evt);
                 });
                 session = started;

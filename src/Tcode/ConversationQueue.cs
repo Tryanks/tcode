@@ -72,7 +72,7 @@ public sealed partial class Workspace
             JsonNode item = queue[index];
             if (!ulong.TryParse(item["id"]?.ToString(), out ulong key)) continue;
             string text = Field(item, "text");
-            bool enabled = Flag(item, "editable") && !ViewOnly && !Flag(SessionStatus, "conversation_read_only");
+            bool enabled = Flag(item, "editable") && ComposerEditable;
             bool scheduled = item["fire_at_unix_secs"] != null;
             bool canSteer = enabled && !Flag(item, "space_held") && (scheduled || Flag(SessionStatus, "supports_steering") && SessionStatus?["running_turn"] != null);
             void Steer() => _ = ChangeQueue(host, session, key, "steer_queued");
@@ -145,7 +145,7 @@ public sealed partial class Workspace
         bool creatingTree = Field(workspace, "kind") == "new_worktree";
         string selected = creatingTree ? Field(workspace, "base") : branch;
         bool draft = Flag(SessionStatus, "draft");
-        bool enabled = !ViewOnly && !Flag(SessionStatus, "checkout_blocked");
+        bool enabled = ComposerEditable && !Flag(SessionStatus, "checkout_blocked");
         string title = L(tree != null || creatingTree ? "composer.new_worktree" : "composer.local_checkout");
         Node Chip(string icon, string label, bool chevron)
         {

@@ -67,8 +67,7 @@ public sealed partial class Workspace
         protected override Node Build() => Dynamic(() =>
         {
             _ = owner.ConversationControlsRevision;
-            if (trigger.Value is not { } range || draft.TextVersion != version.Value || owner.ViewOnly ||
-                Flag(owner.SessionStatus, "conversation_read_only") || owner.BlockingQuestion != null) return Column();
+            if (trigger.Value is not { } range || draft.TextVersion != version.Value || !owner.ComposerEditable || owner.BlockingQuestion != null) return Column();
             _ = draft.Text.Value;
             if (range is { Kind: '@', Query.Length: > 0 } && ReadsThreads && threadQuery != range.Query)
                 owner.window.Post(() => { if (IsMounted && trigger.Value == range) EnsureThreads(range); });
@@ -285,8 +284,8 @@ public sealed partial class Workspace
 
         private void Accept(ComposerTrigger range, Suggestion choice)
         {
-            if (!IsMounted || !Editor.IsMounted || owner.HostId != host || owner.SessionId != id || owner.ViewOnly ||
-                owner.BlockingQuestion != null || Flag(owner.SessionStatus, "conversation_read_only") || Editor.IsComposing ||
+            if (!IsMounted || !Editor.IsMounted || owner.HostId != host || owner.SessionId != id || !owner.ComposerEditable ||
+                owner.BlockingQuestion != null || Editor.IsComposing ||
                 trigger.Value != range || draft.TextVersion != version.Value) return;
             var previous = draft.Text.Value;
             if (range.End > previous.Length || Editor.Text != previous) return;
@@ -307,7 +306,7 @@ public sealed partial class Workspace
         internal bool Handle(KeyEventArgs e)
         {
             if (trigger.Value is not { } range || (e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock)) != KeyModifiers.None ||
-                draft.TextVersion != version.Value || owner.ViewOnly || Flag(owner.SessionStatus, "conversation_read_only")) return false;
+                draft.TextVersion != version.Value || !owner.ComposerEditable) return false;
             if (e.Key == Key.Escape) trigger.Value = null;
             else
             {

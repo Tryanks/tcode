@@ -22,6 +22,8 @@ public sealed partial class Workspace
                 archiveRequest++;
                 if (!HasHostSettings) SettingsSection = "settings.general";
                 projectMoves = null;
+                if (!ViewOnly && Field(Scope, "type") == "full") Subscribe("project_moves");
+                else Unsubscribe("project_moves");
                 diskUsage = storageMigration = null;
                 SelectedProfile = null;
                 SettingsNested = null;
@@ -68,8 +70,6 @@ public sealed partial class Workspace
         SettingsDetail = true;
         if (section is "collaboration.title" or "collaborations.title") _ = LoadRoleTemplates();
         if (section == "settings.archived") { ArchiveOffset = 0; _ = LoadArchive(); }
-        if (section is ("settings.projects_section" or "settings.threads") && !ViewOnly && (string?)Scope?["type"] == "full") Subscribe("project_moves");
-        else Unsubscribe("project_moves");
         if (section == "settings.maintenance")
         {
             Subscribe("disk_usage");

@@ -314,6 +314,30 @@ public sealed partial class Workspace
             .SelectionArea().Padding(0, 0, 0, Design.Compact ? 3 : 11).AlignItems(Align.Stretch).Grow();
     }
 
+    private string? ComposerRestriction()
+    {
+        _ = ConversationControlsRevision;
+        var owner = paneOwner ?? this;
+        _ = owner.SettingsRevision;
+        if (ViewOnly)
+            return L("machines.access.composer").Replace("%{machine}", owner.HostLabel?.Invoke() ??
+                (IsLocalHost ? L("hosts.this_computer") : Field(Hosting, "name")));
+        if (Flag(SessionStatus, "conversation_read_only") || SessionMeta?["native_subagent"] != null)
+            return L("agents.readonly");
+        if (!Online && connection is { CanRetry: false }) return L("mobile.offline_message");
+        if (owner.projectMoves?["moving"] is JsonArray { Count: > 0 } moves &&
+            (string?)(SessionStatus?["project_id"] ?? SessionMeta?["project_id"]) is { } project &&
+            Elements(moves).FirstOrDefault(m => Field(m, "project_id") == project) is { } move)
+            return L("machines.move.composer").Replace("%{machine}", owner.GroupMachineTitle(Field(move, "machine")));
+        return null;
+    }
+
+    private bool ComposerEditable => ComposerRestriction() == null;
+
+    private string ComposerPlaceholder() => ComposerRestriction() ??
+        L(Elements(SessionStatus?["pending_approvals"]).Any(row => Field(row["kind"], "kind") == "plan")
+            ? "composer.plan_feedback_placeholder" : Design.Compact ? "mobile.message" : "composer.placeholder");
+
     private Node MessageComposer(string host, string id, MessageDraft draft)
     {
         var surface = new ComposerSurface(Design.Compact);
@@ -323,7 +347,7 @@ public sealed partial class Workspace
                 UpdateMessageText(id, draft, value);
                 completions.Edited(value);
             })
-            .Placeholder(L(Design.Compact ? "mobile.message" : "composer.placeholder"))
+            .Placeholder(ComposerPlaceholder)
             .AccessibleName(L("mobile.message")).MinWidth(0).MinHeight(Design.Compact ? 60 : 36).MaxHeight(118).FontSize(15).LineHeight(22).Padding(10, Design.Compact ? 8 : 4)
             .Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent)
             .Hover(s => s.Background(Fuju.Color.Transparent))
@@ -455,9 +479,9 @@ public sealed partial class Workspace
             .Padding(Design.Compact ? 13 : 15, Design.Compact ? 11 : 13)
             .Border(1, Fuju.Color.Transparent).AlignItems(Align.Stretch);
         surface.SetForm(form);
-        surface.Enabled(() => { _ = Revision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); });
+        surface.Enabled(() => ComposerEditable);
         if (!Design.Compact) return Column(completions, surface).AlignItems(Align.Stretch);
-        return Column(completions, surface, Show(() => { _ = ConversationControlsRevision; return !ViewOnly && !Flag(SessionStatus, "conversation_read_only"); },
+        return Column(completions, surface, Show(() => ComposerEditable,
                 () => Dynamic(() => { _ = ConversationControlsRevision; return CompactComposerDrawer(); })))
             .AlignItems(Align.Stretch);
     }
@@ -638,7 +662,7 @@ public sealed partial class Workspace
     {
         _ = Revision;
         _ = draft.Changes.Value;
-        if (SessionId.Length == 0 || ViewOnly || Flag(SessionStatus, "conversation_read_only") || draft.Busy.Value) return false;
+        if (SessionId.Length == 0 || !ComposerEditable || draft.Busy.Value) return false;
         if (BlockingQuestion is { } request)
             return draft.HasText && !RequestPage(SessionId, Field(request, "request_id")).Sending.Value;
         return draft.CanSubmit(SessionStatus);

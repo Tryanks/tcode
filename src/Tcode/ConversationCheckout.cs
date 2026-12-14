@@ -11,7 +11,7 @@ public sealed partial class Workspace
 
     private void OpenCheckoutMenu(Node anchor, bool branches, bool panelsHead)
     {
-        if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } scope || ViewOnly ||
+        if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } scope || !ComposerEditable ||
             Flag(SessionStatus, "checkout_blocked")) return;
         if (activeCheckoutMenu.Value.HasValue) return;
         string session = SessionId;
@@ -48,7 +48,7 @@ public sealed partial class Workspace
                         .AccessibleName(name).Semantics(s => s.Selected(selected)).Clickable(() =>
                         {
                             Close();
-                            if (session == SessionId && !ViewOnly && !Flag(SessionStatus, "checkout_blocked")) choose();
+                            if (session == SessionId && ComposerEditable && !Flag(SessionStatus, "checkout_blocked")) choose();
                         });
                     if (selected) row.Add(Design.Icon("check", 16).Foreground(Design.Blue));
                     rows.Add(row);
