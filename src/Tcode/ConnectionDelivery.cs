@@ -14,6 +14,8 @@ internal sealed partial class Connection
         private Connection? active;
         private Action<string>? onError;
 
+        internal string? PendingSession { get; private set; }
+
         internal async Task Attach(Connection connection, Action<string>? report)
         {
             await gate.WaitAsync(connection.lifetime.Token).ConfigureAwait(false);
@@ -27,6 +29,7 @@ internal sealed partial class Connection
                         throw new InvalidDataException("Invalid saved command.");
                     commands.Add(key, command);
                 }
+                PendingSession = LastSession(commands.Values);
                 // Another tab can acknowledge a command while this tab is reconnecting. Reuse
                 // its delivery key to recover the typed response for the caller still waiting here.
                 foreach (var request in waiting) commands.TryAdd(request.Key, request.Value.Command);
@@ -35,6 +38,17 @@ internal sealed partial class Connection
                 foreach (var (key, command) in commands) _ = Replay(connection, key, command, report);
             }
             finally { gate.Release(); }
+        }
+
+        internal static string? LastSession(IEnumerable<JsonObject> commands)
+        {
+            string? last = null;
+            foreach (var command in commands)
+                if ((string?)command["type"] != "mark_session_read" &&
+                    command["content"] is JsonObject content && content["session_id"] is JsonValue id &&
+                    id.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+                    last = text;
+            return last;
         }
 
         internal async Task<JsonNode?> Send(string hostId, string type, JsonNode? content, CancellationToken cancel)
