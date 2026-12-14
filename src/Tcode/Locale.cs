@@ -25,6 +25,29 @@ internal sealed class Locale
     internal IReadOnlyDictionary<string, string> Strings { get; }
     internal string Get(string key) => Strings.GetValueOrDefault(key) ?? English.Value.GetValueOrDefault(key, key);
 
+    internal string FromEnglish(string key, string source)
+    {
+        if (source.Length == 0) return source;
+        if (English.Value.GetValueOrDefault(key) == source) return Get(key);
+        for (int variant = 1; ; variant++)
+        {
+            string candidate = key + "." + variant;
+            if (!English.Value.TryGetValue(candidate, out var english)) return source;
+            if (english == source) return Get(candidate);
+        }
+    }
+
+    internal string OptionName(string label)
+    {
+        if (label.Length == 0 || ReferenceEquals(Strings, English.Value)) return label;
+        var slug = string.Create(label.Length, label, static (span, source) =>
+        {
+            for (var i = 0; i < source.Length; i++)
+                span[i] = char.IsAsciiLetterOrDigit(source[i]) ? char.ToLowerInvariant(source[i]) : '_';
+        });
+        return FromEnglish("harness_options." + slug, label);
+    }
+
     private static FrozenDictionary<string, string> Load(string name)
     {
         using var stream = typeof(Locale).Assembly.GetManifestResourceStream("Tcode.Locale." + name)

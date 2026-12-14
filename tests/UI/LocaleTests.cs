@@ -7,6 +7,25 @@ namespace Tcode.Tests;
 public sealed class LocaleTests
 {
     [TestMethod]
+    [DataRow("zh-CN", "请求批准", "完全访问", "推理强度")]
+    [DataRow("ja", "承認を求める", "フルアクセス", "推論")]
+    public void OfficialHarnessAndPermissionLabelsTranslateWithoutChangingCustomNames(
+        string language, string ask, string full, string reasoning)
+    {
+        var locale = new Locale(language);
+        Assert.AreEqual(ask, locale.OptionName("Ask for approval"));
+        Assert.AreEqual(full, locale.OptionName("Full Access"));
+        Assert.AreEqual(full, locale.OptionName("Full access"));
+        Assert.AreEqual(reasoning, locale.OptionName("Reasoning"));
+        Assert.AreEqual("My own option", locale.OptionName("My own option"));
+        Assert.AreEqual("Full_access", locale.OptionName("Full_access"));
+        Assert.AreEqual("External provider rule", locale.FromEnglish("permission.values.permissions.ask", "External provider rule"));
+        var second = new Locale("en").Get("permission.values.permissionMode.default.2");
+        Assert.AreEqual(locale.Get("permission.values.permissionMode.default.2"),
+            locale.FromEnglish("permission.values.permissionMode.default", second));
+    }
+
+    [TestMethod]
     [DataRow("ja")]
     [DataRow("zh-CN")]
     public void CatalogsCoverTheSameControlsAndNamedArguments(string language)

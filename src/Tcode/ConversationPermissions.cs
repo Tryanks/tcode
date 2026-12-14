@@ -8,24 +8,10 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private static readonly Lazy<Locale> PermissionSource = new(() => new Locale("en"));
-
-    private string PermissionTranslation(string key, string source)
-    {
-        if (source.Length == 0) return source;
-        if (PermissionSource.Value.Get(key) == source) return L(key);
-        for (int variant = 1; ; variant++)
-        {
-            string candidate = key + "." + variant, english = PermissionSource.Value.Get(candidate);
-            if (english == candidate) return source;
-            if (english == source) return L(candidate);
-        }
-    }
-
     private (string Label, string Description) PermissionText(string id, JsonNode choice)
     {
         if (choice["summary"] is not { } summary)
-            return (Field(choice, "label"), PermissionTranslation("permission.values." + id + "." + Field(choice, "value"), Field(choice, "description")));
+            return (locale.OptionName(Field(choice, "label")), locale.FromEnglish("permission.values." + id + "." + Field(choice, "value"), Field(choice, "description")));
         string profile = Field(summary, "profile");
         string description = L(profile.Length > 0 ? "permission.current.profile" : "permission.current.summary").Replace("%{profile}", profile);
         foreach (var field in new[] { "sandbox", "approval", "reviewer" })
@@ -44,7 +30,7 @@ public sealed partial class Workspace
         var current = Selection("provider_option_selections");
         var pending = Selection("provider_option_requested_selections");
         if (JsonNode.DeepEquals(pending, current)) pending = null;
-        string label = PermissionTranslation("permission.controls." + id, Field(descriptor, "label"));
+        string label = locale.FromEnglish("permission.controls." + id, Field(descriptor, "label"));
         var selected = Elements(descriptor["options"]).FirstOrDefault(row => JsonNode.DeepEquals(row["value"], pending ?? current));
         Node? chip = null;
         chip = ChatAction("lock", selected == null ? label : PermissionText(id, selected).Label,
@@ -116,7 +102,7 @@ public sealed partial class Workspace
         {
             var value = choice["value"];
             var (name, description) = PermissionText(id, choice);
-            string reason = PermissionTranslation("permission.unavailable", Field(choice, "unavailable"));
+            string reason = locale.FromEnglish("permission.unavailable", Field(choice, "unavailable"));
             if (reason.Length == 0 && !AllowedProviderChoice(choice)) reason = L("space_policy.permission_unavailable");
             bool effective = JsonNode.DeepEquals(current, value);
             var title = Wrap(Text(name).FontSize(14).Color(Design.Ink)).AlignItems(Align.Center).Gap(6);
@@ -154,7 +140,7 @@ public sealed partial class Workspace
             ? timing : Field(descriptor, "apply");
         string apply = pending != null && Timing(current) == "restart" ? "restart" : Timing(pending ?? current);
         if (Elements(SessionStatus?["provider_option_unconfirmed"]).Any(s => s.ToString() == id))
-            Note(L(current == null ? "composer.option_unknown" : "composer.option_sent").Replace("%{harness}", Field(SessionStatus, "provider")));
+            Note(L(current == null ? "composer.option_unknown" : "composer.option_sent").Replace("%{harness}", HarnessName(SessionStatus)));
         if (apply is "restart" or "next_turn") Note(L("permission." + apply));
         float max = Math.Max(1, window.Size.Height - 16);
         var menu = Column(ScrollView(body).MaxHeight(max)).AlignItems(Align.Stretch).Background(Design.Popover).Border(1, Design.Border)

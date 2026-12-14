@@ -500,7 +500,7 @@ public sealed partial class Workspace
         var labels = new List<string>();
         foreach (var descriptor in effort == null ? traits : [effort])
         {
-            string key = Field(descriptor, "id"), label = Field(descriptor, "label");
+            string key = Field(descriptor, "id"), label = locale.OptionName(Field(descriptor, "label"));
             var value = selected.FirstOrDefault(option => Field(option, "id") == key)?["value"];
             if (Field(descriptor, "kind") == "boolean" && value is JsonValue boolean && boolean.TryGetValue<bool>(out bool on))
                 label = Field(descriptor, "role") == "speed" ? L(on ? "composer.trait_fast" : "composer.trait_normal") :
@@ -508,7 +508,7 @@ public sealed partial class Workspace
             else if (value != null)
             {
                 var choice = Elements(descriptor["options"]).FirstOrDefault(option => JsonNode.DeepEquals(option["value"], value));
-                label = Field(choice, "label") is { Length: > 0 } name ? name : value.ToString();
+                label = Field(choice, "label") is { Length: > 0 } name ? locale.OptionName(name) : value.ToString();
             }
             if (label.Length > 0) labels.Add(label);
         }
@@ -524,7 +524,7 @@ public sealed partial class Workspace
         if (permission != null && Elements(permission["options"]).Any())
             drawer.Add(PermissionChip(permission).Height(44).MaxWidth(210));
         else if (Field(SessionStatus, "provider") == "pi")
-            drawer.Add(Row(Design.Icon("lock", 14), Text(PermissionTranslation("permission.notice", "No permission control")).FontSize(14))
+            drawer.Add(Row(Design.Icon("lock", 14), Text(locale.FromEnglish("permission.notice", "No permission control")).FontSize(14))
                 .AlignItems(Align.Center).Gap(6).Padding(8, 4).Foreground(Design.Muted));
         drawer.Add(Spacer().Grow());
         drawer.Add(ContextMeter().Padding(14));
@@ -718,7 +718,7 @@ public sealed partial class Workspace
         var session = SessionId;
         foreach (var descriptor in descriptors)
         {
-            string id = Field(descriptor, "id"), label = Field(descriptor, "label");
+            string id = Field(descriptor, "id"), label = locale.OptionName(Field(descriptor, "label"));
             JsonNode? current = selected.FirstOrDefault(s => Field(s, "id") == id)?["value"] ?? descriptor["default_value"];
             void SetOption(JsonNode? value) => Command("set_active_option",
                 new() { ["session_id"] = session, ["id"] = id, ["value"] = value?.DeepClone() });
@@ -731,7 +731,7 @@ public sealed partial class Workspace
                 {
                     if (!AllowedProviderChoice(choice)) continue;
                     var value = choice["value"];
-                    choices.Add(Button((JsonNode.DeepEquals(value, current) ? "✓ " : "") + Field(choice, "label"), () => SetOption(value))
+                    choices.Add(Button((JsonNode.DeepEquals(value, current) ? "✓ " : "") + locale.OptionName(Field(choice, "label")), () => SetOption(value))
                         .Enabled(choice["unavailable"] is null));
                 }
                 options.Add(Column(Text(label).FontWeight(600), choices));
