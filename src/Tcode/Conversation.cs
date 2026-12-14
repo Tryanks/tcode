@@ -104,6 +104,7 @@ public sealed partial class Workspace
                     foreach (var transfer in removed.Transfers) transfer.Active?.Cancel();
                 break;
             case "session_status_replaced":
+                TrackStops();
                 DiscardResolvedRequests();
                 RefillQueuedMessage();
                 goto case "session_plan_replaced";
@@ -201,7 +202,7 @@ public sealed partial class Workspace
             Show(() =>
             {
                 _ = ConversationControlsRevision; _ = SessionId;
-                return SessionStatus?["goal"] != null || SessionStatus?["turn_retry"] != null ||
+                return Flag(SessionStatus, "stopping") || SessionStatus?["goal"] != null || SessionStatus?["turn_retry"] != null ||
                     Elements(SessionStatus?["queued_messages"]).Any() || Elements(SessionStatus?["terminal_contexts"]).Any() ||
                     Elements(SessionStatus?["review_comment_drafts"]).Any();
             }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
@@ -675,6 +676,8 @@ public sealed partial class Workspace
     private Node ActionsAboveComposer()
     {
         var rows = Column().Gap(4).AlignItems(Align.Stretch);
+        if (messageDrafts.TryGetValue((HostId, SessionId), out var draft) && draft.Stops.Find() is { } stop)
+            rows.Add(Show(() => stop.Due.Value, () => ForceTermination(stop)));
         if (SessionStatus?["goal"] is { } goal) rows.Add(ComposerGoal(goal));
         string id = SessionId;
         if (SessionStatus?["turn_retry"] is { } retry)

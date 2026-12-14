@@ -20,9 +20,9 @@ public sealed partial class Workspace
         string label = L(question ? "userinput.submit_custom" : relay ? "composer.relay_confirm" : "composer.send");
 
         Node Stop(float side) => Design.IconButton("square", L("composer.stop"),
-            () => Command("interrupt", new() { ["session_id"] = id }), 13, side)
+            () => _ = InterruptTurn(host, id, draft), 13, side)
             .Background(Design.Secondary).Foreground(Design.Negative).CornerRadius(side / 2)
-            .Enabled(!Flag(SessionStatus, "stopping") && !ViewOnly).TestId("stop-turn");
+            .Enabled(() => !draft.Interrupting.Value && !Flag(SessionStatus, "stopping") && !ViewOnly).TestId("stop-turn");
         Node Submit(bool compact) => ComposerArrow(locale, compact, queue, steerable, label,
             () => CanSend(draft), steer => _ = SubmitMessage(host, id, draft, steer));
 

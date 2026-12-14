@@ -7,6 +7,8 @@ internal sealed class MessageDraft(string? initial = null)
 {
     internal Signal<string> Text { get; } = new(initial ?? "");
     internal Signal<bool> Busy { get; } = new(false);
+    internal readonly Signal<bool> Interrupting = new(false);
+    internal readonly PendingStops Stops = new();
     internal Signal<bool> QueueBusy { get; } = new(false);
     internal PendingQueueEdit? QueueEdit { get; set; }
     internal Signal<int> Changes { get; } = new(0);
