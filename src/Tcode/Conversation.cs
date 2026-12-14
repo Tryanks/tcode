@@ -104,6 +104,7 @@ public sealed partial class Workspace
                 break;
             case "session_status_replaced":
                 DiscardResolvedRequests();
+                RefillQueuedMessage();
                 goto case "session_plan_replaced";
             case "session_plan_replaced":
             case "providers_replaced": case "settings_snapshot": case "settings_replaced": case "scope_snapshot":
@@ -111,7 +112,8 @@ public sealed partial class Workspace
                 break;
             case "rewind_prefill" when Field(content, "session_id") == SessionId && Field(content, "client_id") == rewindClient:
                 var draft = CurrentMessageDraft();
-                UpdateMessageText(SessionId, draft, draft.Append(Field(content, "text")));
+                UpdateMessageText(SessionId, draft,
+                    MessageDraft.Join(Field(content, "text").TrimEnd(), draft.Text.Value.Trim()));
                 foreach (var file in Elements(content?["attachments"]))
                     if (!draft.Files.Any(f => f.Path == file.ToString()))
                         draft.Files.Add(new(Path.GetFileName(file.ToString()), file.ToString(), true, false));

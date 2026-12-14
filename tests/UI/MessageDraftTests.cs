@@ -54,6 +54,25 @@ public sealed class MessageDraftTests
     }
 
     [TestMethod]
+    public void QueueEditWaitsForBothAcceptanceAndRemovalAndNeverRefillsAnInFlightTurn()
+    {
+        var held = JsonNode.Parse("""{"id":7,"editable":true,"text":"queued"}""")!;
+        var edit = new PendingQueueEdit(7, "queued");
+        Assert.IsNull(edit.Observe([]));
+        edit.Accepted = true;
+        Assert.IsNull(edit.Observe([held]));
+        Assert.AreEqual("queued", edit.Observe([]));
+        Assert.IsNull(edit.Observe([]));
+
+        var raced = new PendingQueueEdit(7, "queued");
+        held["editable"] = false;
+        Assert.IsNull(raced.Observe([held]));
+        raced.Accepted = true;
+        Assert.IsNull(raced.Observe([]));
+        Assert.IsTrue(raced.Finished);
+    }
+
+    [TestMethod]
     public void TurnPayloadSeparatesWholeFilesFromPathsAndPreservesAttachmentOnlyMessages()
     {
         var image = new MessageFile("figure.png", "uploads/figure.png", true, true);

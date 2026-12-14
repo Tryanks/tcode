@@ -7,6 +7,8 @@ internal sealed class MessageDraft(string? initial = null)
 {
     internal Signal<string> Text { get; } = new(initial ?? "");
     internal Signal<bool> Busy { get; } = new(false);
+    internal Signal<bool> QueueBusy { get; } = new(false);
+    internal PendingQueueEdit? QueueEdit { get; set; }
     internal Signal<int> Changes { get; } = new(0);
     internal List<MessageFile> Files { get; } = [];
     internal int TextVersion { get; private set; }
@@ -73,4 +75,25 @@ internal sealed class MessageDraft(string? initial = null)
 
     internal static string Join(string text, string paths) =>
         paths.Length == 0 ? text : text.Length == 0 ? paths : text + "\n\n" + paths;
+}
+
+
+internal sealed class PendingQueueEdit(ulong id, string text)
+{
+    internal bool Accepted { get; set; }
+    internal bool Finished { get; private set; }
+
+    internal string? Observe(IEnumerable<JsonNode> messages)
+    {
+        if (Finished) return null;
+        foreach (var item in messages)
+        {
+            if (!ulong.TryParse(item["id"]?.ToString(), out var current) || current != id) continue;
+            if ((bool?)item["editable"] != true) Finished = true;
+            return null;
+        }
+        if (!Accepted) return null;
+        Finished = true;
+        return text;
+    }
 }

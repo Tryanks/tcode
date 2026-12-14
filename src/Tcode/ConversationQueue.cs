@@ -8,36 +8,76 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private sealed record QueuedDrag(string Host, string Session, long Message);
+    private sealed record QueuedDrag(string Host, string Session, ulong Message);
     private static readonly DataFormat QueueItemFormat = DataFormat.Custom("application/x-tcode-queued-message");
+
+    private void RefillQueuedMessage()
+    {
+        if (SessionStatus?["queued_messages"] is not JsonArray queue ||
+            !messageDrafts.TryGetValue((HostId, SessionId), out var draft) || draft.QueueEdit is not { } pending) return;
+        string? restored = pending.Observe(Elements(queue));
+        if (!pending.Finished) return;
+        draft.QueueEdit = null;
+        draft.QueueBusy.Value = false;
+        if (restored == null) return;
+        string text = draft.Append(restored);
+        UpdateMessageText(SessionId, draft, text);
+        window.Post(() =>
+        {
+            if (draft.Editor is not { IsMounted: true } editor || draft.Text.Value != text ||
+                !messageDrafts.TryGetValue((HostId, SessionId), out var visible) || !ReferenceEquals(visible, draft)) return;
+            editor.Select(Math.Max(0, text.Length - restored.Length), text.Length);
+            if (!Design.Compact) editor.Focus();
+        });
+    }
+
+    private async Task ChangeQueue(string host, string session, ulong key, string command, bool edit = false, ulong? before = null)
+    {
+        if (HostId != host || SessionId != session || ViewOnly || Flag(SessionStatus, "conversation_read_only")) return;
+        var draft = CurrentMessageDraft();
+        if (draft.QueueBusy.Value || key == before) return;
+        var item = Elements(SessionStatus?["queued_messages"])
+            .FirstOrDefault(row => ulong.TryParse(row["id"]?.ToString(), out var current) && current == key);
+        if (!Flag(item, "editable")) return;
+        if (command == "steer_queued" && (Flag(item, "space_held") || item?["fire_at_unix_secs"] == null &&
+            (!Flag(SessionStatus, "supports_steering") || SessionStatus?["running_turn"] == null))) return;
+        var args = new JsonObject { ["session_id"] = session, ["id"] = key };
+        if (command == "move_queued") args["before"] = before;
+        var pending = edit ? new PendingQueueEdit(key, Field(item, "text")) : null;
+        draft.QueueBusy.Value = true;
+        draft.QueueEdit = pending;
+        var reply = await SendCommand(command, args).ConfigureAwait(false);
+        window.Post(() =>
+        {
+            if (pending != null && !ReferenceEquals(pending, draft.QueueEdit)) return;
+            if (reply == null || pending == null)
+            {
+                draft.QueueEdit = null;
+                draft.QueueBusy.Value = false;
+                return;
+            }
+            pending.Accepted = true;
+            if (HostId == host && SessionId == session) RefillQueuedMessage();
+        });
+    }
 
     private Node QueueStrip(JsonNode[] queue)
     {
         string session = SessionId, host = HostId;
+        var draft = CurrentMessageDraft();
         var lines = Column().Gap(2).AlignItems(Align.Stretch);
         if (Flag(SessionStatus, "queue_held")) lines.Add(Text(L("rewind.queue_held")).FontSize(12).Color(Design.Muted));
         for (int index = 0; index < queue.Length; index++)
         {
             JsonNode item = queue[index];
-            long key = (long?)item["id"] ?? 0;
+            if (!ulong.TryParse(item["id"]?.ToString(), out ulong key)) continue;
             string text = Field(item, "text");
-            bool enabled = Flag(item, "editable") && !ViewOnly;
+            bool enabled = Flag(item, "editable") && !ViewOnly && !Flag(SessionStatus, "conversation_read_only");
             bool scheduled = item["fire_at_unix_secs"] != null;
-            bool canSteer = enabled && (scheduled || Flag(SessionStatus, "supports_steering") && SessionStatus?["running_turn"] != null);
-            JsonObject Args() => new() { ["session_id"] = session, ["id"] = key };
-            void Steer() => Command("steer_queued", Args());
-            async void Edit()
-            {
-                if (await SendCommand("drop_queued", Args()).ConfigureAwait(false) == null) return;
-                window.Post(() =>
-                {
-                    if (SessionId != session || HostId != host) return;
-                    var draft = CurrentMessageDraft();
-                    UpdateMessageText(session, draft, text);
-                    draft.Editor?.Select(0, text.Length);
-                    draft.Editor?.Focus();
-                });
-            }
+            bool canSteer = enabled && !Flag(item, "space_held") && (scheduled || Flag(SessionStatus, "supports_steering") && SessionStatus?["running_turn"] != null);
+            void Steer() => _ = ChangeQueue(host, session, key, "steer_queued");
+            void Edit() => _ = ChangeQueue(host, session, key, "drop_queued", edit: true);
+            void Drop() => _ = ChangeQueue(host, session, key, "drop_queued");
             var line = Row().Gap(6).AlignItems(Align.Center).MinHeight(Design.Compact ? 44 : 28);
             if (Design.Compact && queue.Length > 1) line.Add(Design.Icon("grip-vertical", 14).Foreground(Design.Muted));
             line.Add(Text(text).FontSize(14).MaxLines(1).Grow().ToolTip(text));
@@ -45,17 +85,17 @@ public sealed partial class Workspace
                 line.Add(new QueueCountdown(at));
             if (Flag(item, "space_held")) line.Add(Text(L("space_policy.queued_held")).FontSize(12).Color(Design.Muted));
             string steer = L(scheduled ? "composer.send_now" : "composer.steer_queued");
-            line.Add(Design.IconButton("arrow-up", steer, Steer, 14, 24).Enabled(canSteer));
-            line.Add(Design.IconButton("undo", L("composer.edit_queued"), Edit, 14, 24).Enabled(enabled));
+            line.Add(Design.IconButton("arrow-up", steer, Steer, 14, 24).Enabled(() => canSteer && !draft.QueueBusy.Value));
+            line.Add(Design.IconButton("undo", L("composer.edit_queued"), Edit, 14, 24).Enabled(() => enabled && !draft.QueueBusy.Value));
             var actions = new List<MenuEntry> { MenuFlyoutItem(L("chat.copy_text"), () => { if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(text); }),
-                MenuFlyoutItem(steer, Steer, isEnabled: () => canSteer),
-                MenuFlyoutItem(L("composer.edit_queued"), Edit, isEnabled: () => enabled),
-                MenuFlyoutItem(L("composer.drop_queued"), () => Command("drop_queued", Args()), isEnabled: () => enabled) };
+                MenuFlyoutItem(steer, Steer, isEnabled: () => canSteer && !draft.QueueBusy.Value),
+                MenuFlyoutItem(L("composer.edit_queued"), Edit, isEnabled: () => enabled && !draft.QueueBusy.Value),
+                MenuFlyoutItem(L("composer.drop_queued"), Drop, isEnabled: () => enabled && !draft.QueueBusy.Value) };
             if (index > 0)
             {
-                long? previous = (long?)queue[index - 1]["id"];
+                ulong? previous = (ulong?)queue[index - 1]["id"];
                 actions.Add(MenuFlyoutItem(L("composer.reorder_queued"), () =>
-                    Command("move_queued", new() { ["session_id"] = session, ["id"] = key, ["before"] = previous }), isEnabled: () => enabled));
+                    _ = ChangeQueue(host, session, key, "move_queued", before: previous), isEnabled: () => enabled && !draft.QueueBusy.Value));
             }
             if (enabled && queue.Length > 1)
             {
@@ -65,11 +105,11 @@ public sealed partial class Workspace
                     .OnDrop(e =>
                     {
                         if (e.Data.GetLocal(QueueItemFormat) is not QueuedDrag from || from.Host != HostId || from.Session != SessionId || from.Message == key) return;
-                        long? before = e.LocalPosition.Y < line.Bounds.Height / 2 ? key : next < queue.Length ? (long?)queue[next]["id"] : null;
-                        Command("move_queued", new() { ["session_id"] = session, ["id"] = from.Message, ["before"] = before });
+                        ulong? before = e.LocalPosition.Y < line.Bounds.Height / 2 ? key : next < queue.Length ? (ulong?)queue[next]["id"] : null;
+                        _ = ChangeQueue(host, session, from.Message, "move_queued", before: before);
                     });
             }
-            lines.Add(line.ContextMenu(actions.ToArray()));
+            lines.Add(line.ContextMenu(actions.ToArray()).TestId("queued-message-" + key));
         }
         return lines.Padding(8, 3, 8, 3);
     }
