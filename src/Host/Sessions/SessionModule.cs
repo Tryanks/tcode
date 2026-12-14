@@ -1,0 +1,377 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+
+namespace Tcode.Host;
+
+public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncDisposable
+{
+    private HostRuntime host = null!;
+    private readonly Dictionary<string, Resident> sessions = new(StringComparer.Ordinal);
+    private readonly LinkedList<SessionState> deletedDrafts = [];
+    private readonly Dictionary<string, CancellationTokenSource> titles = [];
+    private readonly HashSet<Task> operations = [];
+    private readonly Dictionary<string, long> limits = [];
+    private readonly HashSet<string> movingProjects = [];
+    private readonly HashSet<string> deleting = [];
+    private readonly Dictionary<string, JsonObject> capabilities = [];
+    private long archivedRevision;
+    private CancellationTokenSource? timer;
+    private long timerDue;
+    private bool started;
+    private bool stopping;
+
+    private sealed class Resident(SessionState state)
+    {
+        internal readonly SessionState State = state;
+        internal readonly SessionTimeline History = new();
+        internal JsonObject Meta => State.Meta;
+        internal JsonObject Status => State.Status;
+        internal JsonObject Extras => State.Extras;
+        internal string Id => State.Id;
+        internal string Provider => Meta.Required("provider");
+        internal bool Draft => Meta["draft_text"] != null;
+        internal bool Mirror => Meta["native_subagent"] != null;
+        internal bool Child => Meta["parent_session_id"] != null && !Mirror || Meta["remote_parent"] != null;
+        internal JsonArray Queue => ArrayAt(Extras, "queue");
+        internal JsonObject Steers => ObjectAt(Extras, "pending_steers");
+        internal bool Held
+        {
+            get => Flag(Extras["queue_held"]);
+            set { if (value) Extras["queue_held"] = true; else Extras.Remove("queue_held"); }
+        }
+        internal readonly SemaphoreSlim Admission = new(1, 1);
+        internal long? LastMessage, LastHuman, LastStart, LastEnd;
+        internal long? ActivityTime => new[] { LastMessage, LastStart, LastEnd }.Max();
+        internal string? Outcome;
+        internal long Generation;
+        internal IProviderSession? Process;
+        internal CancellationTokenSource? Lifetime;
+        internal ProviderLaunch? Binding;
+        internal Task? Launch;
+        internal Task? Retiring;
+        internal string? BoundSpace;
+        internal readonly Queue<AgentEvent> StartupEvents = new();
+        internal JsonObject? Delivery;
+        internal JsonObject? Applying;
+        internal JsonArray? Confirmed;
+        internal JsonObject? Refused;
+        internal string? LaunchedBrief;
+        internal bool ModelKnown;
+        internal string? ConfirmedModel;
+        internal JsonArray? Options;
+        internal int TaskCount;
+        internal JsonArray TaskList = [];
+        internal HashSet<string> ListedTasks = [];
+        internal Dictionary<string, long> TaskStops = [];
+        internal long? StoppingSince;
+        internal bool Turn, Preparing, Pumping, ResumePump, StartFailed, DispatchBlocked;
+        internal bool HasWork => Turn || History.Running || Delivery != null || Preparing || Launch != null
+            || PendingRewind != null || Applying != null || Steers.Count > 0;
+        internal bool Busy => HasWork || TaskCount > 0 || History.PendingApprovals.Count != 0
+            || History.PendingInput is { } input && (string?)input["delivery"] != "async"
+            || Queue.OfType<JsonObject>().Any(q => (string?)q["origin"] == "human");
+        internal bool SettleBlocked => Busy || Queue.Count != 0;
+        internal long? IdleUntil;
+        internal JsonObject? PendingRewind;
+        internal bool SwitchingForRewind;
+        internal Dictionary<(string Checkpoint, string Mode), TaskCompletionSource<JsonObject>> Previews = [];
+        internal Dictionary<string, JsonObject> DecisionAuthors = [];
+        internal HashSet<string> Resolving = [];
+        internal long? SettleDue;
+
+        internal void Apply(JsonObject record)
+        {
+            History.Apply(record);
+            if (Int(record["ts"]) is not { } ts || record["event"] is not JsonObject e) return;
+            switch ((string?)e["type"])
+            {
+                case "item_completed" when ((string?)e["content"]?["kind"] == "user_message"):
+                case "steer_requested":
+                    LastMessage = Math.Max(ts, LastMessage ?? 0);
+                    if (((string?)record["origin"] ?? (Child ? "agent" : "human")) == "human")
+                        LastHuman = Math.Max(ts, LastHuman ?? 0);
+                    break;
+                case "turn_started":
+                    LastStart = Math.Max(ts, LastStart ?? 0);
+                    Outcome = null;
+                    break;
+                case "turn_completed":
+                case "provider_start_failed":
+                    LastEnd = Math.Max(ts, LastEnd ?? 0);
+                    Outcome = (string?)e["status"] ?? "failed";
+                    break;
+            }
+        }
+    }
+
+    private static long Seconds => Wire.Now / 1000;
+    private static string Id() => Guid.NewGuid().ToString();
+    private static bool Flag(JsonNode? node) => node is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    private static long? Int(JsonNode? node)
+        => long.TryParse(node?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : null;
+    private static long RequiredInt(JsonObject data, string key)
+        => Int(data[key]) ?? throw new ProtocolException("decode_error", $"Missing or invalid {key}.");
+    private static JsonObject Copy(JsonObject value) => (JsonObject)value.DeepClone();
+    private static JsonArray ArrayAt(JsonObject data, string key)
+        => (data[key] ??= new JsonArray()).AsArray();
+    private static JsonObject ObjectAt(JsonObject data, string key)
+        => (data[key] ??= new JsonObject()).AsObject();
+    private static IEnumerable<JsonObject> Rows(JsonNode? node)
+        => node is JsonArray array ? array.OfType<JsonObject>() : [];
+    private static JsonArray CloneRows(IEnumerable<JsonObject> rows)
+        => new([.. rows.Select(row => row.DeepClone())]);
+    private static JsonArray Strings(IEnumerable<string> values)
+        => new([.. values.Select(v => (JsonNode?)v)]);
+    private static bool Has(JsonNode? array, string value)
+        => array is JsonArray a && a.Any(n => (string?)n == value);
+    private static void Put(JsonObject data, string key, JsonNode? value)
+    {
+        if (value == null) data.Remove(key);
+        else data[key] = value.DeepClone();
+    }
+
+    private JsonObject Caps(string provider)
+    {
+        if (!capabilities.TryGetValue(provider, out var caps))
+            capabilities[provider] = caps = ProviderCapabilities.For(provider);
+        return caps;
+    }
+
+    private bool Alive(Resident r) => !stopping && sessions.GetValueOrDefault(r.Id) == r
+        && host.Sessions.GetValueOrDefault(r.Id) == r.State && !deleting.Contains(r.Id);
+    private static bool Settled(JsonObject meta) => (string?)meta["settled_override"] == "settled"
+        || meta["settled_override"] == null && meta["settled_at"] != null;
+    private static bool Archived(Resident r) => r.Meta["archived_at"] != null;
+    private Resident ResidentFor(SessionState session)
+    {
+        if (!sessions.TryGetValue(session.Id, out var r) || r.State != session) Restore(session);
+        return sessions[session.Id];
+    }
+    private Resident Thread(string id)
+    {
+        if (deleting.Contains(id) || !host.Sessions.TryGetValue(id, out var session))
+            throw new ProtocolException("unknown_session", "This thread is no longer available on the host.");
+        return ResidentFor(session);
+    }
+    private Resident Writable(HostCall call, bool allowMirror = false)
+    {
+        var r = Thread(call.SessionId);
+        if (Archived(r)) throw new ProtocolException("archived_session", "Unarchive this thread first.");
+        if (!allowMirror && r.Mirror) throw new ProtocolException("read_only_session", "Native subagent conversations are read-only.");
+        if (r.State.ProjectId is { } id && movingProjects.Contains(id))
+            throw new ProtocolException("project_busy", "This project's root is changing.");
+        if (!Visible(r, call.Peer)) throw new ProtocolException("out_of_scope", "This thread is outside the shared space.");
+        return r;
+    }
+
+    public void Register(HostRuntime runtime)
+    {
+        host = runtime;
+        runtime.SessionsDriver = this;
+        runtime.Started += Started;
+        runtime.Appended += Appended;
+        runtime.SettingsChanged += SettingsChanged;
+        runtime.Unsubscribed += Unsubscribed;
+        RegisterProjects();
+        RegisterManagement();
+        RegisterProjections();
+        RegisterTurns();
+        RegisterBranches();
+        RegisterSelection();
+        RegisterCollaboration();
+    }
+
+    public void Restore(SessionState session)
+    {
+        if (sessions.TryGetValue(session.Id, out var existing) && existing.Process != null)
+            throw new ProtocolException("thread_busy", "Stop the running provider before restoring this thread.");
+        var r = new Resident(session);
+        sessions[session.Id] = r;
+        foreach (var record in session.Records) r.Apply(record);
+        if (r.Meta["settled_override"] == null && r.Meta["settled_at"] != null)
+            r.Meta["settled_override"] = "settled";
+        if (r.Meta["pending_fork"] is JsonValue fork && fork.TryGetValue<bool>(out var whole))
+            Put(r.Meta, "pending_fork", whole ? "tail" : null);
+        Initialise(r);
+        if (started)
+        {
+            Repair(r);
+            Refresh(session);
+        }
+    }
+
+    public SessionTimeline Timeline(SessionState session) => ResidentFor(session).History;
+
+    private void Started()
+    {
+        started = true;
+        archivedRevision = Int(host.Extras["archived_revision"]) ?? 0;
+        LoadTemplates();
+        foreach (var r in sessions.Values.ToArray()) Repair(r);
+        foreach (var r in sessions.Values.ToArray())
+        {
+            if (!Alive(r)) continue;
+            ProjectStatus(r);
+            if (Archived(r)) continue;
+            CheckSettlement(r);
+            if (r.Child) RecoverReport(r);
+            if (r.Queue.Count > 0) Wake(r);
+        }
+        ArmTimer();
+    }
+
+    private void Repair(Resident r)
+    {
+        var current = r.History.Current;
+        if (r.History.Running)
+            host.Append(r.State, new(AgentKind.TurnCompleted, new()
+            {
+                ["turn_id"] = current!.ProviderId, ["status"] = "interrupted", ["usage"] = null
+            }));
+        foreach (var entry in r.History.Entries.Where(x => x.Background && (string?)x.Content["status"] == "in_progress").ToArray())
+        {
+            var item = Copy(entry.Event);
+            item["content"]!["status"] = "interrupted";
+            host.Append(r.State, new(AgentKind.ItemCompleted, item));
+        }
+        r.History.MarkIdle();
+        if (r.Steers.Count != 0) RequeueSteers(r);
+        r.Extras.Remove("turn_space");
+        r.Extras.Remove("callback_questions");
+        r.Status["terminal_contexts"] = new JsonArray();
+        r.Status["terminals"] = new JsonArray();
+        r.Status["terminal_splits"] = new JsonArray();
+        r.Status["active_terminal_id"] = null;
+    }
+
+    private void Appended(SessionState session, AgentEvent message)
+    {
+        var r = ResidentFor(session);
+        for (int i = r.History.Count; i < session.Records.Count; i++) r.Apply(session.Records[i]);
+        if (message.Kind is AgentKind.TurnStarted or AgentKind.TurnCompleted or AgentKind.SteerRequested or
+            AgentKind.ProviderStartFailed || message.Kind == AgentKind.ItemCompleted
+            && (string?)message.Fields["content"]?["kind"] == "user_message")
+            r.Meta["updated_at"] = Seconds;
+        if (message.Kind == AgentKind.PlanUpdated)
+        {
+            ProjectPlan(r);
+            host.Invalidate("session_plan", r.Id);
+        }
+        if (message.Kind is not AgentKind.Delta) Signal(r);
+    }
+
+    private void SettingsChanged()
+    {
+        foreach (var r in sessions.Values.ToArray())
+        {
+            if (!Alive(r) || Archived(r)) continue;
+            CheckSettlement(r);
+            ProjectStatus(r);
+            host.Invalidate("session_status", r.Id);
+        }
+        InvalidateIndex();
+        ArmTimer();
+    }
+
+    private void Unsubscribed(HostCall call)
+    {
+        if (stopping || call.Type is not ("session_events" or "session_status" or "session_plan")) return;
+        if (sessions.TryGetValue(call.SessionId, out var r) && Alive(r) && !Watched(r)) Signal(r);
+    }
+
+    private bool Watched(Resident r) => new[] { "session_events", "session_status", "session_plan" }
+        .Any(topic => host.Subscribers(topic).Any(call => call.SessionId == r.Id));
+
+    private void Signal(Resident r)
+    {
+        if (!Alive(r)) return;
+        var seen = new HashSet<string>();
+        for (Resident? current = r; current != null && seen.Add(current.Id); current = Parent(current))
+        {
+            ProjectStatus(current);
+            host.Tools?.RefreshWatches(current.State);
+            host.Invalidate("session_status", current.Id);
+            if (current.Meta["remote_parent"] != null) host.Remote?.RemoteChildChanged(current.State);
+        }
+        InvalidateIndex();
+        SetIdleDeadline(r);
+        host.Changed();
+    }
+
+    private void InvalidateIndex()
+    {
+        host.Invalidate("index");
+        host.Invalidate("space_index");
+    }
+
+    public void Refresh(SessionState session)
+    {
+        if (host.Sessions.GetValueOrDefault(session.Id) != session) return;
+        var r = ResidentFor(session);
+        if (!Alive(r)) return;
+        Signal(r);
+        CheckSettlement(r);
+        ArmTimer();
+    }
+
+    public void RefreshPolicy()
+    {
+        foreach (var r in sessions.Values.ToArray())
+        {
+            if (!Alive(r)) continue;
+            foreach (var request in r.History.PendingApprovals.ToArray()) DeclineReviewed(r, request);
+            if (r.Extras["turn_space"] != null && !Allowed(r, (string?)r.Extras["turn_space"]) && r.HasWork)
+                Track(r, InterruptAsync(r, false));
+            Signal(r);
+            if (r.Queue.Count > 0) Wake(r);
+        }
+    }
+
+    private Resident? Parent(Resident r) => (string?)r.Meta["parent_session_id"] is { } id && id != r.Id
+        && sessions.TryGetValue(id, out var parent) && Alive(parent) ? parent : null;
+    private IEnumerable<Resident> All() => sessions.Values.Where(Alive);
+    private IEnumerable<Resident> Children(Resident r)
+        => All().Where(child => child.Id != r.Id && (string?)child.Meta["parent_session_id"] == r.Id);
+    private IEnumerable<Resident> Family(Resident root)
+    {
+        var seen = new HashSet<string>();
+        Queue<Resident> remaining = new();
+        remaining.Enqueue(root);
+        while (remaining.TryDequeue(out var current))
+        {
+            if (!seen.Add(current.Id)) continue;
+            yield return current;
+            foreach (var child in Children(current)) remaining.Enqueue(child);
+        }
+    }
+
+    private void Track(Resident r, Task operation)
+    {
+        operations.Add(operation);
+        _ = FinishTask(r, operation);
+    }
+
+    private async Task FinishTask(Resident r, Task operation)
+    {
+        try { await operation; }
+        catch (OperationCanceledException) when (!Alive(r) || host.Stopping.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            if (Alive(r)) host.Notify("error", Wire.Tag("external", e.Message), r.Id);
+        }
+        finally { operations.Remove(operation); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        stopping = true;
+        timer?.Cancel();
+        host.Started -= Started;
+        host.Appended -= Appended;
+        host.SettingsChanged -= SettingsChanged;
+        host.Unsubscribed -= Unsubscribed;
+        foreach (var job in titles.Values.ToArray()) job.Cancel();
+        foreach (var r in sessions.Values.ToArray()) await StopAsync(r.State, CancellationToken.None);
+        if (operations.Count != 0) await Task.WhenAll(operations.ToArray()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+}

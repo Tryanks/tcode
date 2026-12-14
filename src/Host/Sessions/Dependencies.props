@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <EmbeddedResource Include="../../assets/collaborations/brief.md" LogicalName="Tcode.Host.CollaborationBrief" />
+    <EmbeddedResource Include="../../assets/collaborations/templates.json" LogicalName="Tcode.Host.CollaborationTemplates" />
+    <EmbeddedResource Include="../../assets/subagents/reminder.md" LogicalName="Tcode.Host.ReportReminder" />
+  </ItemGroup>
+</Project>
