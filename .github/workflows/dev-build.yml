@@ -1,0 +1,24 @@
+name: Dev build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet workload install wasm-tools --skip-manifest-update
+      - run: dotnet publish src/Tcode -r win-x64 -c Debug --self-contained true -o artifacts/debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tcode-windows-x64-debug
+          path: artifacts/debug/
+          if-no-files-found: error
+          retention-days: 3

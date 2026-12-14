@@ -2,6 +2,9 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profile); return; }
+if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
+
 // Protocol peer for deterministic process tests. It has no model or credentials.
 // Hold the first reply until a second request arrives on the same connection.
 if (args.Contains("--version")) { Console.WriteLine("99.0.0"); return; }

@@ -1,10 +1,14 @@
 name: Verify Tcode
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
@@ -39,7 +43,7 @@ jobs:
             rid: linux-x64
           - os: windows-latest
             rid: win-x64
-          - os: macos-latest
+          - os: macos-26
             rid: osx-arm64
     runs-on: ${{ matrix.os }}
     steps:
@@ -70,23 +74,18 @@ jobs:
         with:
           name: Tcode-browser
           path: artifacts/wwwroot
-      - name: Publish a self-contained client and host
-        run: dotnet publish src/Tcode -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/Tcode "-p:TcodeWebRoot=${{ github.workspace }}/artifacts/wwwroot"
-      - name: Exercise the installed CLI, HTTPS endpoint and native pairing
-        if: runner.os != 'Linux'
-        run: dotnet test --project tests/Published -c Release
-        env:
-          TCODE_PUBLISHED: ${{ github.workspace }}/artifacts/Tcode
-      - name: Exercise CLI, HTTPS, native pairing and browser sign-in in Chrome
+      - uses: ./.github/actions/package-desktop
+        with:
+          rid: ${{ matrix.rid }}
+          version: 0.0.0-ci.${{ github.run_number }}
+      - name: Sign in to the installed browser client and exercise the preview in Chrome
         if: runner.os == 'Linux'
-        run: dotnet test --project tests/Published -c Release -p:TestBrowser=true
+        run: dotnet test --project tests/Published -c Release -p:TestBrowser=true -- --filter 'FullyQualifiedName~BrowserTests'
         env:
-          TCODE_PUBLISHED: ${{ github.workspace }}/artifacts/Tcode
           TCODE_CHROMIUM: /usr/bin/google-chrome
       - name: Check narrow touch navigation
         if: runner.os == 'Linux'
         run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeVisualPhone=true -- --filter 'FullyQualifiedName~CompactComposerLayoutTests|FullyQualifiedName~NarrowConversationKeeps|FullyQualifiedName~HoldingAThread|FullyQualifiedName~OpeningMachines|FullyQualifiedName~StartupNavigationTests'
-      - run: dotnet publish src/Traverse -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/Traverse
       - name: Exercise container upgrades, pairing and a separate Traverse instance
         if: runner.os == 'Linux'
         run: |
@@ -105,6 +104,39 @@ jobs:
             artifacts/Traverse/
             !artifacts/**/*.dbg
             !artifacts/**/*.pdb
+          if-no-files-found: error
+          retention-days: 7
+
+  arm64:
+    needs: browser
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+          - os: windows-11-arm
+            rid: win-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@v5
+        with:
+          name: Tcode-browser
+          path: artifacts/wwwroot
+      - uses: ./.github/actions/package-desktop
+        with:
+          rid: ${{ matrix.rid }}
+          version: 0.0.0-ci.${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tcode-${{ matrix.rid }}
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -139,6 +171,7 @@ jobs:
           dotnet build src/Tcode -c Debug
           export TCODE_DATA_DIR="$RUNNER_TEMP/android-host"
           echo "TCODE_DATA_DIR=$TCODE_DATA_DIR" >> "$GITHUB_ENV"
+          dotnet run --project tests/Harness -- --previous-profile "$TCODE_DATA_DIR"
           dotnet src/Tcode/bin/Debug/net11.0/Tcode.dll serve --no-web --no-advertise --traverse off --name "Studio" >"$RUNNER_TEMP/android-host.log" 2>&1 </dev/null &
           echo "$!" > "$RUNNER_TEMP/android-host.pid"
           for attempt in {1..60}; do
@@ -174,15 +207,30 @@ jobs:
             echo 10.0.2.2 >> "$RUNNER_TEMP/android-pair"
             adb shell -T run-as com.tryanks.tcode tee files/pair-once < "$RUNNER_TEMP/android-pair" > /dev/null
             adb shell am start -W -n "com.tryanks.tcode/$(cat artifacts/activity.txt)" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
-            for attempt in $(seq 1 90); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -Eq '^(connected|pairing-failed)' && break; sleep 1; done
+            for attempt in $(seq 1 90); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -Eq '^(threads|pairing-failed)' && break; sleep 1; done
             adb exec-out run-as com.tryanks.tcode cat files/connection.log > "$RUNNER_TEMP/android-connection"
             cat "$RUNNER_TEMP/android-connection"
             grep -q ^paired "$RUNNER_TEMP/android-connection"
             grep -q ^connected "$RUNNER_TEMP/android-connection"
+            grep -q ^threads "$RUNNER_TEMP/android-connection"
             adb exec-out run-as com.tryanks.tcode cat files/hosts.json | grep -q host_id
             sleep 4
             adb shell pidof com.tryanks.tcode
             adb exec-out screencap -p > artifacts/android-connected.png
+            adb shell am force-stop com.tryanks.tcode
+            adb exec-out run-as com.tryanks.tcode cat files/mobile.json > "$RUNNER_TEMP/android-navigation.json"
+            dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --restore-location "$RUNNER_TEMP/android-navigation.json"
+            adb shell -T run-as com.tryanks.tcode tee files/mobile.json < "$RUNNER_TEMP/android-navigation.json" > /dev/null
+            adb shell run-as com.tryanks.tcode truncate -s 0 files/connection.log
+            adb shell am start -W -n "com.tryanks.tcode/$(cat artifacts/activity.txt)" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+            for attempt in $(seq 1 90); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^history && break; sleep 1; done
+            adb exec-out run-as com.tryanks.tcode cat files/connection.log > "$RUNNER_TEMP/android-reconnect"
+            cat "$RUNNER_TEMP/android-reconnect"
+            grep -q ^connected "$RUNNER_TEMP/android-reconnect"
+            grep -q ^history "$RUNNER_TEMP/android-reconnect"
+            sleep 3
+            adb shell pidof com.tryanks.tcode
+            adb exec-out screencap -p > artifacts/android-history.png
       - name: Stop the Android test host
         if: always()
         run: if test -s "$RUNNER_TEMP/android-host.pid"; then kill "$(cat "$RUNNER_TEMP/android-host.pid")" || true; fi
@@ -246,6 +294,7 @@ jobs:
           xcrun simctl io "$device" screenshot artifacts/ios-pair.png
           xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
           export TCODE_DATA_DIR="$RUNNER_TEMP/phone-host"
+          dotnet run --project tests/Harness -- --previous-profile "$TCODE_DATA_DIR"
           host=src/Tcode/bin/Debug/net11.0/Tcode.dll
           dotnet "$host" serve --no-web --no-advertise --traverse off --name "Studio" 2>"$RUNNER_TEMP/phone-host.log" &
           host_pid=$!
@@ -262,9 +311,18 @@ jobs:
           wait_for paired
           grep -q 'host_id' "$profile/hosts.json"
           wait_for connected
+          wait_for threads
           sleep 4
           xcrun simctl io "$device" screenshot artifacts/ios-connected.png
           xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
+          xcrun simctl terminate "$device" com.tryanks.tcode
+          dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --restore-location "$profile/mobile.json"
+          : > "$trace"
+          xcrun simctl launch "$device" com.tryanks.tcode
+          wait_for connected
+          wait_for history
+          sleep 3
+          xcrun simctl io "$device" screenshot artifacts/ios-history.png
           xcrun simctl openurl "$device" 'tcode://pair?v=1'
           sleep 2
           xcrun simctl io "$device" screenshot artifacts/ios-system-open.png

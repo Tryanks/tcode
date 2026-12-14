@@ -230,6 +230,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 AdoptDevicePreferences();
                 break;
             case "index_snapshot":
+                if (replica.Sessions.Count > 0) MobileDiagnostics.Record("threads");
                 OpenRequestedThread();
                 ChooseInitialThread();
                 goto case "index_upsert_session";
@@ -237,6 +238,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             case "index_remove_session": case "index_remove_project":
             case "index_summary_replaced": case "index_activities_changed":
                 IndexRevision++;
+                break;
+            case "session_snapshot":
+                if (replica.Records.Count > 0) MobileDiagnostics.Record("history");
                 break;
             case "session_history_error": Error = (string?)data?["message"] ?? ""; break;
             case "runtime":
