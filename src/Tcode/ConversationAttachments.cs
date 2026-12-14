@@ -46,7 +46,7 @@ public sealed partial class Workspace
             await FilePicker.PickFolder(cancellationToken: cancel) is { } folder ? [folder] : []);
 
     private async Task PickAttachments(string host, string session, MessageDraft draft,
-        Func<CancellationToken, Task<StorageItem[]>> pick)
+        Func<CancellationToken, Task<StorageItem[]>> pick, Action? empty = null)
     {
         if (draft.Busy.Value || draft.SelectingFiles.Value || connection is not { } machine ||
             ViewOnly || Flag(SessionStatus, "conversation_read_only")) return;
@@ -63,7 +63,23 @@ public sealed partial class Workspace
             if (cancel.IsCancellationRequested || connection != machine || HostId != host || SessionId != session ||
                 draft.Busy.Value || ViewOnly || Flag(SessionStatus, "conversation_read_only")) return;
             if (reason != null) Error = L("attach.files_failed").Replace("%{error}", reason);
+            else if (items.Length == 0) empty?.Invoke();
             foreach (var item in items) Attach(host, session, draft, item);
+        });
+    }
+
+    private void PasteAttachments(string host, string session, MessageDraft draft, TextEditorNode? fallback)
+    {
+        if (window.Clipboard is not { } clipboard) return;
+        bool native = window.NativeHandle != 0 || OperatingSystem.IsIOS() || OperatingSystem.IsAndroid();
+        _ = PickAttachments(host, session, draft, cancel => AttachmentClipboard.Read(clipboard, native, cancel), () =>
+        {
+            if (fallback != null)
+            {
+                if (fallback.IsMounted && fallback.IsFocused && !fallback.IsComposing)
+                    ((ITextInputTarget)fallback).OnTextCommand(TextCommand.Paste, false);
+            }
+            else Error = L("attach.nothing_to_paste");
         });
     }
 

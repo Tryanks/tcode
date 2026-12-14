@@ -1523,6 +1523,8 @@ notice:
   tcode_update_available: "Tcode %{version} 可用"
   usage_limit_reached: "%{harness} 已达到用量上限"
 attach:
+  paste: "粘贴文件或图片"
+  nothing_to_paste: "剪贴板中没有文件或图片。"
   attach_folder: "附加文件夹"
   changed: "上传期间“%{name}”发生了变化，请重试以发送最新版本。"
   unsupported_type: "无法将“%{name}”读取为图片。"

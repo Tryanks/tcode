@@ -1530,6 +1530,8 @@ notice:
   tcode_update_available: "Tcode %{version} available"
   usage_limit_reached: "%{harness} has reached its usage limit"
 attach:
+  paste: "Paste files or image"
+  nothing_to_paste: "No files or image on the clipboard."
   attach_folder: "Attach folder"
   changed: "'%{name}' changed during the upload. Retry to send the current version."
   unsupported_type: "'%{name}' could not be read as an image."

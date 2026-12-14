@@ -325,6 +325,15 @@ public sealed partial class Workspace
             {
                 if (e.Target is TextEditorNode { IsComposing: true }) return;
                 var modifiers = e.Modifiers & ~(KeyModifiers.CapsLock | KeyModifiers.NumLock);
+                if (!OperatingSystem.IsBrowser() && window.Clipboard != null && e.Target is TextEditorNode target &&
+                    (modifiers == (OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() ? KeyModifiers.Meta : KeyModifiers.Control) &&
+                     (e.Key.IsCharacter && e.Key.CodePoint is 'v' or 'V' || e.Code == Fuju.Platform.KeyCode.KeyV) ||
+                     modifiers == KeyModifiers.Shift && e.Code == Fuju.Platform.KeyCode.Insert))
+                {
+                    e.Handled = true;
+                    PasteAttachments(host, id, draft, target);
+                    return;
+                }
                 if (BlockingQuestion is { } request)
                 {
                     if (modifiers == KeyModifiers.None && e.Key.IsCharacter && e.Key.CodePoint is >= '1' and <= '9' &&
@@ -386,6 +395,8 @@ public sealed partial class Workspace
         }
         if (FilePicker.CanPickFolder && IsLocalHost)
             attachments.Add(MenuFlyoutItem(L("attach.attach_folder"), () => _ = ChooseFolder(host, id, draft)));
+        if (!OperatingSystem.IsBrowser() && window.Clipboard != null)
+            attachments.Add(MenuFlyoutItem(L("attach.paste"), () => PasteAttachments(host, id, draft, null)));
         attachments.Add(MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll));
         leading.Add(Design.IconButton("plus", L("attach.add"), () => { }, 16, Design.Compact ? 44 : 32)
             .MenuFlyout(attachments.ToArray()).Enabled(() => !draft.Busy.Value && !draft.SelectingFiles.Value));

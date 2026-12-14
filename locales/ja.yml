@@ -1530,6 +1530,8 @@ notice:
   tcode_update_available: "Tcode %{version} が利用可能です"
   usage_limit_reached: "%{harness} が使用量の上限に達しました"
 attach:
+  paste: "ファイルまたは画像を貼り付け"
+  nothing_to_paste: "クリップボードにファイルや画像がありません。"
   attach_folder: "フォルダーを添付"
   changed: "アップロード中に「%{name}」が変更されました。再試行すると現在のバージョンを送信します。"
   unsupported_type: "「%{name}」を画像として読み込めませんでした。"
