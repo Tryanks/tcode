@@ -12,16 +12,13 @@ public sealed record BrowserOptions(IPEndPoint Listen, string Bundle, string? Ce
         Path.Combine(AppContext.BaseDirectory, "wwwroot"));
     public bool Loopback => IPAddress.IsLoopback(Listen.Address);
 
-    private static X509KeyStorageFlags Storage => OperatingSystem.IsMacOS()
-        ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
-
     internal X509Certificate2 LoadCertificate(string root)
     {
         if (Certificate != null)
         {
             var external = Key == null
-                ? X509CertificateLoader.LoadPkcs12FromFile(Certificate, null, Storage)
-                : X509Certificate2.CreateFromPemFile(Certificate, Key);
+                ? X509CertificateLoader.LoadPkcs12FromFile(Certificate, null, ServerCertificate.Storage)
+                : ServerCertificate.FromPem(Certificate, Key);
             if (external.HasPrivateKey && external.NotAfter.ToUniversalTime() > DateTime.UtcNow &&
                 external.NotBefore.ToUniversalTime() <= DateTime.UtcNow &&
                 (PublicName == null || external.MatchesHostname(PublicName, allowCommonName: false))) return external;
@@ -33,7 +30,7 @@ public sealed record BrowserOptions(IPEndPoint Listen, string Bundle, string? Ce
         var path = Path.Combine(root, "managed", "localhost.pfx");
         if (File.Exists(path))
         {
-            var existing = X509CertificateLoader.LoadPkcs12FromFile(path, null, Storage);
+            var existing = X509CertificateLoader.LoadPkcs12FromFile(path, null, ServerCertificate.Storage);
             if (existing.NotAfter.ToUniversalTime() > DateTime.UtcNow.AddDays(7) && existing.HasPrivateKey) return existing;
             existing.Dispose();
         }
@@ -60,7 +57,7 @@ public sealed record BrowserOptions(IPEndPoint Listen, string Bundle, string? Ce
                 file.Flush(flushToDisk: true);
             }
             File.Move(staging, path, true);
-            return X509CertificateLoader.LoadPkcs12(pkcs12, null, Storage);
+            return X509CertificateLoader.LoadPkcs12(pkcs12, null, ServerCertificate.Storage);
         }
         finally { File.Delete(staging); CryptographicOperations.ZeroMemory(pkcs12); }
     }

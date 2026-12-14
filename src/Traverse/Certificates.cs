@@ -19,7 +19,7 @@ internal sealed class Certificates : IDisposable
     private sealed class Certificate(string path, string key) : IDisposable
     {
         private readonly X509Certificate2Collection chain = [];
-        internal readonly X509Certificate2 Leaf = X509Certificate2.CreateFromPemFile(path, key);
+        internal readonly X509Certificate2 Leaf = Remote.ServerCertificate.FromPem(path, key);
 
         internal SslStreamCertificateContext Prepare()
         {
