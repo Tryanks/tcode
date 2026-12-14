@@ -501,10 +501,14 @@ public sealed partial class Workspace
             if (Field(entry, "display_name") is { Length: > 0 } label) model = label;
         }
         bool narrow = narrowComposer.Value || Design.Compact;
-        var (providerIcon, brandColor) = ModelBrand(Field(SessionStatus, "provider"));
+        if (SessionStatus["collaboration_id"] is { } team &&
+            Elements(Settings?["collaborations"]).FirstOrDefault(c => Field(c, "id") == team.ToString()) is { } active &&
+            OptionalValue(Field(active, "name")) is { } name) model = name;
+        var (providerIcon, brandColor) = ModelBrand(Field(SessionStatus, "provider"),
+            (string?)SessionStatus["requested_profile_id"], (string?)SessionStatus["acp_agent_id"]);
         var modelControl = ChatAction(providerIcon, model, () => _ = ChooseConversationModel(), chevron: true, height: Design.Compact ? 44 : 26, chip: true);
         modelPickerAnchor = modelControl;
-        if (modelControl.Children.Length > 0 && modelControl.Children[0] is ImageNode mark) mark.Foreground(Fuju.Color.Hex(brandColor));
+        if (brandColor != 0 && modelControl.Children.Length > 0 && modelControl.Children[0] is ImageNode mark) mark.Foreground(Fuju.Color.Hex(brandColor));
         var controls = Row(modelControl
             .MaxWidth(narrow ? 116 : 180).TestId("composer-model").AccessibleName(L("mobile.model") + " · " + model).ToolTip(model))
             .Gap(4).AlignItems(Align.Center).MinWidth(0);

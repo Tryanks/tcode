@@ -50,7 +50,7 @@ public sealed partial class Workspace
             }
             var content = Column(ScrollView(tabs, ScrollAxes.Horizontal).Height(32)).AlignItems(Align.Stretch);
             var auth = Providers?["provider_snapshots"]?[active.Id]?["auth"];
-            if (Field(auth, "status") == "authenticated" && Field(auth, "email").Trim() is { Length: > 0 } email)
+            if (Field(auth, "status").Equals("Authenticated", StringComparison.OrdinalIgnoreCase) && Field(auth, "email").Trim() is { Length: > 0 } email)
             {
                 string label = Field(auth, "label").Trim();
                 content.Add(Text(MaskAccountEmail(email) + (label.Length == 0 ? "" : " · " + label))

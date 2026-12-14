@@ -34,10 +34,12 @@ public sealed partial class Workspace
         // A click may arrive before the section's initial templates request returns.
         if (RoleTemplates is not JsonObject templates)
         {
+            string page = Page, session = SessionId;
             var result = await Query("collaboration_templates").ConfigureAwait(false);
             window.Post(() =>
             {
-                if (Unmounted.IsCancellationRequested || !HasHostSettings || Page != "settings") return;
+                if (Unmounted.IsCancellationRequested || !HasHostSettings || page != Page ||
+                    page is not ("settings" or "chat") || page == "chat" && session != SessionId) return;
                 if (result?["content"] is JsonObject loaded) { RoleTemplates = loaded; _ = EditCollaboration(existing); }
             });
             return;

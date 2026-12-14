@@ -90,7 +90,7 @@ public sealed partial class Workspace
             "codex" => ("openai", "Codex"),
             "claude" or "claude_code" => ("claude", "Claude Code"),
             "cursor" => ("cursor", "Cursor"),
-            "opencode" => ("opencode", "OpenCode"),
+            "opencode" or "open_code" => ("opencode", "OpenCode"),
             "grok" => ("grok", "Grok"),
             "pi" => ("pi", "Pi"),
             "antigravity" => ("antigravity", "Antigravity"),
