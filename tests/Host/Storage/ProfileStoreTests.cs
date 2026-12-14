@@ -1,0 +1,172 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+
+namespace Tcode.Host.Tests;
+
+[TestClass]
+public sealed class ProfileStoreTests
+{
+    private const string RecordedToolEvent =
+        "AgMUAAHaD6xd+ZLc7BwgfY9j/Dd7UbZpHPmavyGgz2KaYA0+E2BjNmAotS/9YPYG1QUAIskeH1CFWAcIJVaJ75JDbJ1+kgENMeOG1cHeoIAgY2ZfYQ+BmRwHgygMIVmYBemJmKsUHjmRuFk9Dg4SL/W20SH94RZlc0cVHLpCm8l4SNl7hm35Vo0poeNDjR1jJym3Fu2ew95rtVaNVe8z2J6T2nutNnsY0Btps+0O8I0CFgBdhZg7gywY3sBBQgXQeq77GWDpHCjfWULamevqvILz1vwhJm6pbQiBgwltECX0MwAI5CoiMYNgg1kG";
+
+    private static SqliteConnection Database(string path)
+    {
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        db.Open();
+        return db;
+    }
+
+    private static string MixedDatabase(string root)
+    {
+        var path = Path.Combine(root, "tcode.db");
+        using var current = Database(path);
+        using var create = current.CreateCommand();
+        create.CommandText = """
+            PRAGMA user_version=3;
+            CREATE TABLE projects(id TEXT PRIMARY KEY, body BLOB NOT NULL);
+            CREATE TABLE sessions(id TEXT PRIMARY KEY, body BLOB NOT NULL);
+            CREATE TABLE threads(key INTEGER PRIMARY KEY, id TEXT, old_id TEXT, old_end INTEGER, moved INTEGER);
+            CREATE TABLE events(key INTEGER PRIMARY KEY, line BLOB NOT NULL);
+            CREATE TABLE codec_dicts(id INTEGER PRIMARY KEY, dict BLOB NOT NULL);
+            CREATE TABLE kept_worktrees(path TEXT PRIMARY KEY);
+            INSERT INTO sessions VALUES('thread',CAST('{"id":"thread","title":"Notebook","provider":"codex","cwd":"/repo"}' AS BLOB));
+            INSERT INTO threads VALUES(5,'thread','previous',3,0);
+            INSERT INTO events VALUES((5 << 32) + 2,$blob);
+            """;
+        create.Parameters.AddWithValue("$blob", Convert.FromBase64String(RecordedToolEvent));
+        create.ExecuteNonQuery();
+        using var previous = Database(path + ".v1");
+        using var old = previous.CreateCommand();
+        old.CommandText = """
+            PRAGMA user_version=1;
+            CREATE TABLE events(session_id TEXT, position INTEGER, line BLOB NOT NULL);
+            INSERT INTO events VALUES('previous',0,CAST('{"type":"turn_started","turn_id":"first"}' AS BLOB));
+            INSERT INTO events VALUES('previous',1,CAST('{"type":"item_completed","id":"user-a","content":{"kind":"user_message","text":"测试带图的历史记录"}}' AS BLOB));
+            INSERT INTO events VALUES('previous',2,CAST('{"type":"error","message":"superseded"}' AS BLOB));
+            """;
+        old.ExecuteNonQuery();
+        return path;
+    }
+
+    [TestMethod]
+    public async Task UpgradeBridgesUnfinishedDatabaseMigrationAndRecoversRestoredImage()
+    {
+        using var profile = new TemporaryProfile();
+        var original = MixedDatabase(profile.Root);
+        var hash = SHA256.HashData(File.ReadAllBytes(original));
+        var export = new JsonObject { ["session_id"] = "thread", ["format"] = "jsonl" };
+        await using (var host = new HostRuntime(profile.Root))
+        {
+            await ProfileStore.OpenAsync(host);
+            host.Register(new HistoryModule());
+            Assert.AreEqual(3, host.Session("thread").Records.Count);
+            var error = await Assert.ThrowsAsync<ProtocolException>(() =>
+                host.InvokeAsync(HostPeer.Local, "query", "render_thread_export", export));
+            Assert.AreEqual("missing_attachment", error.Code);
+        }
+        byte[] picture = Enumerable.Range(0, 8960).Select(i => (byte)i).ToArray();
+        var name = Convert.ToHexStringLower(SHA256.HashData(picture));
+        var attachment = Path.Combine(profile.Root, "blobs", "sha256", name[..2]);
+        Directory.CreateDirectory(attachment);
+        File.WriteAllBytes(Path.Combine(attachment, name[2..]), picture);
+        await using (var host = new HostRuntime(profile.Root))
+        {
+            await ProfileStore.OpenAsync(host);
+            host.Register(new HistoryModule());
+            var snapshot = await host.InvokeAsync(HostPeer.Local, "subscribe", "session_events", new() { ["session_id"] = "thread" });
+            var records = snapshot["content"]!["records"]!;
+            Assert.AreEqual("测试带图的历史记录", (string?)records[1]!["event"]!["content"]!["text"]);
+            Assert.AreEqual("", (string?)records[2]!["event"]!["content"]!["image_reads"]![0]!["data_base64"]);
+            var image = await host.InvokeAsync(HostPeer.Local, "query", "read_item_image", new()
+            {
+                ["session_id"] = "thread", ["item_id"] = "tool", ["image_index"] = 0
+            });
+            CollectionAssert.AreEqual(picture, Convert.FromBase64String((string)image["content"]!));
+            var result = await host.InvokeAsync(HostPeer.Local, "query", "render_thread_export", export);
+            var text = Encoding.UTF8.GetString(Convert.FromBase64String((string)result["content"]!["bytes"]!));
+            var exported = JsonNode.Parse(text.Split('\n', StringSplitOptions.RemoveEmptyEntries)[^1])!;
+            CollectionAssert.AreEqual(picture, Convert.FromBase64String(
+                (string)exported["event"]!["content"]!["image_reads"]![0]!["data_base64"]!));
+            Assert.IsFalse(text.Contains("superseded"));
+        }
+        CollectionAssert.AreEqual(hash, SHA256.HashData(File.ReadAllBytes(original)));
+    }
+
+    [TestMethod]
+    public async Task InterruptedUpgradeIsRetryableAndCannotPublishASecondWriter()
+    {
+        using var profile = new TemporaryProfile();
+        var file = Path.Combine(profile.Root, "notes.jsonl");
+        var text = """{"event":{"type":"item_completed","id":"a","content":{"kind":"user_message","text":"金曜日"}}}""";
+        File.WriteAllText(file, text);
+        using var stop = new CancellationTokenSource();
+        await using (var host = new HostRuntime(profile.Root))
+        {
+            await Assert.ThrowsAsync<OperationCanceledException>(() => ProfileStore.OpenAsync(host, status =>
+            {
+                if ((string?)status["phase"] == "importing") stop.Cancel();
+            }, stop.Token));
+        }
+        Assert.AreEqual(text, File.ReadAllText(file));
+        await using var first = new HostRuntime(profile.Root);
+        await ProfileStore.OpenAsync(first);
+        await using var second = new HostRuntime(profile.Root);
+        await Assert.ThrowsAsync<IOException>(() => ProfileStore.OpenAsync(second));
+        Assert.AreEqual(1, first.Session("notes").Records.Count);
+    }
+
+    [TestMethod]
+    public async Task AcknowledgedCommandIsNotDeliveredTwiceEvenAfterHostRestart()
+    {
+        using var profile = new TemporaryProfile();
+        int sends = 0;
+        async Task Send()
+        {
+            await using var host = new HostRuntime(profile.Root);
+            await ProfileStore.OpenAsync(host);
+            host.Command("send_turn", call =>
+            {
+                sends++;
+                host.Sessions.TryAdd("thread", new("thread"));
+                host.Append(host.Session("thread"), new(AgentKind.TurnStarted, new() { ["turn_id"] = "one" }));
+                return Wire.Tag("session_id", "thread");
+            });
+            var ack = await host.InvokeAsync(new(Guid.NewGuid().ToString(), "laptop"), "command", "send_turn",
+                new() { ["session_id"] = "thread", ["text"] = "一次" }, key: "replay");
+            Assert.AreEqual("thread", (string?)ack["content"]);
+            Assert.AreEqual(1, host.Session("thread").Records.Count);
+        }
+        await Send();
+        await Send();
+        Assert.AreEqual(1, sends);
+    }
+
+    [TestMethod]
+    public async Task TheManagedPreviewKeepsItsHistoryAndHoldsUnsentMessages()
+    {
+        using var profile = new TemporaryProfile();
+        var thread = Guid.NewGuid().ToString();
+        var library = Path.Combine(profile.Root, "library.json");
+        var data = $$"""
+            {"Projects":["/project"],"Profiles":[],"Threads":[
+              {"Id":"{{thread}}","Directory":"/project","Title":"Notes","Agent":{"Provider":"Codex"},
+               "Updated":"2026-12-03T01:02:03Z","Archived":true,"Pinned":true,
+               "Messages":[{"Id":"q","Text":"早上好","Role":"user"},{"Id":"a","Text":"こんにちは","Role":"assistant"}],
+               "Queue":[{"Id":"queued","Text":"after reconnect","Role":"user"}]}
+            ]}
+            """;
+        File.WriteAllText(library, data);
+        await using var host = new HostRuntime(profile.Root);
+        await ProfileStore.OpenAsync(host);
+        var session = host.Session(thread);
+        var history = SessionTimeline.Fold(session.Records);
+        Assert.AreEqual("こんにちは", (string?)history.Last("a")!.Content["text"]);
+        Assert.IsNotNull(session.Meta["archived_at"]);
+        Assert.IsNotNull(session.Meta["pinned_at"]);
+        Assert.IsTrue((bool)session.Extras["queue_held"]!);
+        Assert.AreEqual("after reconnect", (string?)session.Extras["queue"]![0]!["text"]);
+        Assert.AreEqual(data, File.ReadAllText(library));
+    }
+}

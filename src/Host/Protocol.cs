@@ -61,7 +61,7 @@ public sealed class SessionState(string id)
     public JsonObject Status { get; set; } = new() { ["session_id"] = id };
     public JsonObject Plan { get; set; } = new() { ["session_id"] = id, ["steps"] = new JsonArray() };
     public JsonObject Extras { get; set; } = new();
-    public List<JsonObject> Records { get; } = [];
+    public EventLog Records { get; } = new();
     public string? ProjectId => (string?)Meta["project_id"];
     public string Cwd => Meta.Required("cwd");
 }

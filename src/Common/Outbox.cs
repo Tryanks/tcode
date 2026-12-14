@@ -35,7 +35,7 @@ internal sealed class Outbox(JsonArray entries)
         }
         else
         {
-            entries.Add(new JsonObject { ["key"] = key, ["command"] = command.DeepClone() });
+            entries.Add((JsonNode)new JsonObject { ["key"] = key, ["command"] = command.DeepClone() });
             if (entries.Count > DeliveryPolicy.MaxItems || Encoding.UTF8.GetByteCount(entries.ToJsonString()) > DeliveryPolicy.MaxBytes)
             {
                 entries.RemoveAt(entries.Count - 1);

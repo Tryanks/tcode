@@ -1,0 +1,302 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using ZstdSharp;
+
+namespace Tcode.Host;
+
+public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposable
+{
+    private readonly FileStream ownership;
+    private readonly SqliteConnection db;
+    private readonly HostRuntime host;
+    private readonly SemaphoreSlim writing = new(1, 1);
+    private readonly CancellationTokenSource finish = new();
+    private bool closed;
+    private Task? background;
+    private long version;
+    private long persisted;
+    private Dictionary<string, Snapshot> previous = new(StringComparer.Ordinal);
+    private string? globals;
+    private string? settings;
+    private readonly Dictionary<string, string> projects = new(StringComparer.Ordinal);
+    private readonly record struct Snapshot(EventLog Source, long Revision, int Count, string Meta, string Extras);
+    private sealed record Delta(string Id, int Start, List<byte[]> Events, Snapshot Header, bool Replace);
+
+    private ProfileStore(HostRuntime runtime, FileStream file, SqliteConnection database)
+    {
+        host = runtime;
+        ownership = file;
+        db = database;
+    }
+
+    public static async Task<ProfileStore> OpenAsync(HostRuntime runtime, Action<JsonObject>? progress = null,
+        CancellationToken cancel = default)
+    {
+        var root = runtime.DataDirectory;
+        var file = ProfilePaths.Own(root);
+        var managed = Path.Combine(root, "managed");
+        SqliteConnection? connection = null;
+        try
+        {
+            ProfilePaths.CreatePrivateDirectory(managed);
+            connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(managed, "profile.sqlite3"),
+                Pooling = false, ForeignKeys = true, DefaultTimeout = 5
+            }.ToString());
+            var store = new ProfileStore(runtime, file, connection);
+            await Task.Run(() => store.Initialize(progress, cancel), cancel);
+            runtime.Register(store);
+            return store;
+        }
+        catch
+        {
+            connection?.Dispose();
+            file.Dispose();
+            throw;
+        }
+    }
+
+    public void Register(HostRuntime runtime)
+    {
+        runtime.Persistence = this;
+        runtime.StateChanged += Schedule;
+    }
+
+    private void Initialize(Action<JsonObject>? progress, CancellationToken cancel)
+    {
+        db.Open();
+        using var schema = db.CreateCommand();
+        schema.CommandText = "PRAGMA user_version;";
+        int revision = Convert.ToInt32(schema.ExecuteScalar());
+        if (revision is not (0 or 1)) throw new InvalidDataException($"Unsupported managed profile version {revision}.");
+        schema.CommandText = """
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=FULL;
+            CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL, extras TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, meta TEXT NOT NULL, extras TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS history(
+                id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                event BLOB NOT NULL,
+                PRIMARY KEY(id,position)
+            ) WITHOUT ROWID;
+            PRAGMA user_version=1;
+            """;
+        schema.ExecuteNonQuery();
+        var reader = new LegacyReader(host, progress, cancel);
+        schema.CommandText = "SELECT settings,extras FROM profile WHERE id=1";
+        using (var row = schema.ExecuteReader())
+        {
+            if (row.Read())
+            {
+                settings = row.GetString(0);
+                globals = row.GetString(1);
+            }
+        }
+        if (settings == null)
+        {
+            reader.Load();
+            Commit(Capture(), cancel);
+        }
+        else
+        {
+            host.Settings = HostSettings.Load(JsonNode.Parse(settings)!.AsObject());
+            host.Extras = JsonNode.Parse(globals!)!.AsObject();
+            LoadState(cancel);
+            reader.Repair();
+        }
+    }
+
+    private void LoadState(CancellationToken cancel)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT id,body FROM projects ORDER BY rowid";
+        using (var cursor = cmd.ExecuteReader())
+        {
+            while (cursor.Read())
+            {
+                var id = cursor.GetString(0);
+                var row = cursor.GetString(1);
+                projects.Add(id, row);
+                host.Projects.Add(id, JsonNode.Parse(row)!.AsObject());
+            }
+        }
+        cmd.CommandText = "SELECT id,meta,extras FROM sessions ORDER BY rowid";
+        using (var cursor = cmd.ExecuteReader())
+        {
+            while (cursor.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                var id = cursor.GetString(0);
+                var meta = cursor.GetString(1);
+                var extras = cursor.GetString(2);
+                var session = new SessionState(id)
+                {
+                    Meta = JsonNode.Parse(meta)!.AsObject(), Extras = JsonNode.Parse(extras)!.AsObject()
+                };
+                host.Sessions.Add(id, session);
+                previous.Add(id, new(session.Records, 0, 0, meta, extras));
+            }
+        }
+        cmd.CommandText = "SELECT id,position,event FROM history ORDER BY id,position";
+        using var events = cmd.ExecuteReader();
+        using var decoder = new Decompressor();
+        while (events.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            string id = events.GetString(0);
+            var records = host.Sessions[id].Records;
+            if (events.GetInt64(1) != records.Count) throw new InvalidDataException($"Missing history for {id} at {records.Count}.");
+            var bytes = decoder.Unwrap(events.GetFieldValue<byte[]>(2), 512 * 1024 * 1024);
+            records.Add(LegacyCodec.ParseRecord(bytes));
+        }
+        foreach (var (id, session) in host.Sessions)
+            previous[id] = previous[id] with { Count = session.Records.Count };
+    }
+
+    private void Schedule()
+    {
+        version++;
+        if (!closed && (background == null || background.IsCompleted))
+            background = PersistChangesAsync();
+    }
+
+    private async Task PersistChangesAsync()
+    {
+        try
+        {
+            while (!closed && version != persisted)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), finish.Token);
+                await FlushAsync(finish.Token);
+            }
+        }
+        catch (OperationCanceledException) when (finish.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            host.Notify("error", Wire.Tag("persist_session", new JsonObject { ["error"] = error.Message }));
+            Console.Error.WriteLine($"Cannot save the Tcode profile: {error.Message}");
+        }
+    }
+
+    public Task FlushAsync(CancellationToken cancel = default)
+        => host.OnHostAsync(() => WriteAsync(cancel));
+
+    private async Task WriteAsync(CancellationToken cancel)
+    {
+        await writing.WaitAsync(cancel);
+        try
+        {
+            var batch = Capture();
+            if (batch.Changes)
+                await Task.Run(() => Commit(batch, cancel), cancel);
+            persisted = batch.Version;
+        }
+        finally { writing.Release(); }
+    }
+
+    private sealed record Batch(long Version, string Settings, string Globals, Dictionary<string, string> Projects,
+        string[] RemovedProjects, List<Delta> Sessions, string[] RemovedSessions, bool RootChanged)
+    {
+        internal bool Changes => RootChanged || Projects.Count > 0 || RemovedProjects.Length > 0
+            || Sessions.Count > 0 || RemovedSessions.Length > 0;
+    }
+
+    private Batch Capture()
+    {
+        var nextSettings = host.Settings.ToJsonString();
+        var nextGlobals = host.Extras.ToJsonString();
+        var updates = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (id, project) in host.Projects)
+        {
+            var body = project.ToJsonString();
+            if (projects.GetValueOrDefault(id) != body) updates.Add(id, body);
+        }
+        var sessions = new List<Delta>();
+        foreach (var (id, session) in host.Sessions)
+        {
+            var log = session.Records;
+            var current = new Snapshot(log, log.Revision, log.Count, session.Meta.ToJsonString(), session.Extras.ToJsonString());
+            var known = previous.TryGetValue(id, out var prior);
+            if (known && prior == current) continue;
+            bool replace = known && (prior.Source != log || prior.Revision != log.Revision || prior.Count > current.Count);
+            int start = replace ? 0 : prior.Count;
+            var events = new List<byte[]>(log.Count - start);
+            for (int row = start; row < log.Count; row++) events.Add(Encoding.UTF8.GetBytes(log[row].ToJsonString()));
+            sessions.Add(new(id, start, events, current, replace));
+        }
+        return new(version, nextSettings, nextGlobals, updates, projects.Keys.Except(host.Projects.Keys).ToArray(),
+            sessions, previous.Keys.Except(host.Sessions.Keys).ToArray(), nextSettings != settings || nextGlobals != globals);
+    }
+
+    private void Commit(Batch batch, CancellationToken cancel)
+    {
+        using var transaction = db.BeginTransaction();
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        if (batch.RootChanged)
+            Run("INSERT OR REPLACE INTO profile(id,settings,extras) VALUES (1,$a,$b)", batch.Settings, batch.Globals);
+        foreach (var removed in batch.RemovedSessions) Run("DELETE FROM sessions WHERE id=$a", removed);
+        foreach (var removed in batch.RemovedProjects) Run("DELETE FROM projects WHERE id=$a", removed);
+        foreach (var (id, entry) in batch.Projects)
+            Run("INSERT OR REPLACE INTO projects(id,body) VALUES ($a,$b)", id, entry);
+        using var compressor = new Compressor(3);
+        foreach (var item in batch.Sessions)
+        {
+            cancel.ThrowIfCancellationRequested();
+            Run("""
+                INSERT INTO sessions(id,meta,extras) VALUES ($a,$b,$c)
+                ON CONFLICT(id) DO UPDATE SET meta=excluded.meta, extras=excluded.extras
+                """, item.Id, item.Header.Meta, item.Header.Extras);
+            if (item.Replace) Run("DELETE FROM history WHERE id=$a", item.Id);
+            long index = item.Start;
+            foreach (var bytes in item.Events)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Run("INSERT INTO history(id,position,event) VALUES ($a,$b,$c)", item.Id, index++,
+                    compressor.Wrap(bytes).ToArray());
+            }
+        }
+        cancel.ThrowIfCancellationRequested();
+        transaction.Commit();
+        globals = batch.Globals;
+        settings = batch.Settings;
+        foreach (var id in batch.RemovedSessions) previous.Remove(id);
+        foreach (var id in batch.RemovedProjects) projects.Remove(id);
+        foreach (var (id, entry) in batch.Projects) projects[id] = entry;
+        foreach (var item in batch.Sessions) previous[item.Id] = item.Header;
+
+        void Run(string sql, object a, object? b = null, object? c = null)
+        {
+            cmd.CommandText = sql;
+            cmd.Parameters.Clear();
+            cmd.Parameters.AddWithValue("$a", a);
+            if (b != null) cmd.Parameters.AddWithValue("$b", b);
+            if (c != null) cmd.Parameters.AddWithValue("$c", c);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (closed) return;
+        closed = true;
+        host.StateChanged -= Schedule;
+        await finish.CancelAsync();
+        try
+        {
+            if (background != null) await background;
+            await FlushAsync();
+        }
+        finally
+        {
+            await db.DisposeAsync();
+            await ownership.DisposeAsync();
+            finish.Dispose();
+            writing.Dispose();
+        }
+    }
+}

@@ -33,7 +33,7 @@ public sealed partial class HostRuntime : IAsyncDisposable
     public HostRuntime(string dataDirectory)
     {
         DataDirectory = Path.GetFullPath(dataDirectory);
-        Directory.CreateDirectory(DataDirectory);
+        ProfilePaths.CreatePrivateDirectory(DataDirectory);
     }
 
     public HostRuntime Register(IHostModule module)
@@ -69,7 +69,9 @@ public sealed partial class HostRuntime : IAsyncDisposable
         if (author is not null) record["author"] = author.DeepClone();
         session.Records.Add(record);
         Appended?.Invoke(session, message);
-        Publish("session_events", Wire.Tag("session_event", record), call => call.SessionId == session.Id);
+        if (Subscribers("session_events").Any(call => call.SessionId == session.Id))
+            Publish("session_events", Wire.Tag("session_event", HistoryWindow.ForClient(record, session.Records.Count - 1)),
+                call => call.SessionId == session.Id);
         Changed();
     }
 
@@ -119,6 +121,8 @@ public sealed partial class HostRuntime : IAsyncDisposable
             throw new ProtocolException("unknown_request", $"Unknown {kind} {call.Type}.");
         return kind == "command" ? await DeliverCommandAsync(call, operation) : await operation(call);
     }
+
+    internal void AuthorizeOriginal(HostCall call) => CheckAccess(call, "query");
 
     private void CheckAccess(HostCall call, string kind)
     {
