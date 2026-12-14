@@ -53,7 +53,7 @@ public sealed partial class ControlTests
         var pending = Objects(review["candidates"]).Single(row => Text(row["id"]) == old.Id);
         Assert.IsTrue(Flag(pending["manual_unsettle"]));
         Assert.AreEqual(2L, Number(pending["idle_days"]));
-        Assert.Contains("Result 1", Text(pending["last_turn"]?["assistant_message"]));
+        Assert.Contains("Result 1", Text(pending["last_turn"]?["assistant_message"]) ?? "");
         Assert.Contains("follow_up", Strings(pending["settlement"]?["reasons"]));
         Assert.AreEqual(1L, Number(review["coverage"]?["without_enough_data"]));
         Assert.AreEqual("other", Text(Objects(review["unattributed_dirty_worktrees"]).Single()["project_id"]));
