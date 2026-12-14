@@ -338,6 +338,60 @@ public sealed class SessionIntegrationTests
     }
 
     [TestMethod]
+    public void RegeneratedTitlesUseTheFirstGoalAndMostRecentDialogueWithinTheUnicodeBudget()
+    {
+        var history = new SessionTimeline();
+        void Add(string id, string kind, string text, params string[] files)
+        {
+            var content = new JsonObject
+            {
+                ["kind"] = kind, ["text"] = text,
+                ["attachments"] = new JsonArray(files.Select(p => JsonValue.Create(p)).ToArray())
+            };
+            history.Apply(new()
+            {
+                ["event"] = new JsonObject { ["type"] = "item_completed", ["id"] = id, ["content"] = content }
+            });
+        }
+        Add("one", "user_message", "Analyze the status view " + new string('界', 3000), "first.png");
+        Add("private", "reasoning", "Exclude this reasoning");
+        Add("middle", "assistant_message", new string('x', 20000));
+        Add("latest", "user_message", "Fix scrolling", "a.png", "b.png", "c.png", "d.png");
+        Add("answer", "assistant_message", "Keep the active row visible");
+        var (text, paths) = SessionModule.TitleContext(history);
+        StringAssert.StartsWith(text, "USER:\nAnalyze the status view ");
+        StringAssert.Contains(text, "[Earlier content truncated]");
+        StringAssert.Contains(text, "USER:\nFix scrolling");
+        StringAssert.EndsWith(text, "ASSISTANT:\nKeep the active row visible");
+        Assert.IsFalse(text.Contains("Exclude this reasoning", StringComparison.Ordinal));
+        Assert.IsTrue(text.Length <= 8000);
+        CollectionAssert.AreEqual(new[] { "first.png", "d.png", "c.png", "b.png" }, paths.Select(p => p!.ToString()).ToArray());
+    }
+
+    [TestMethod]
+    public async Task MissingTitleImagesReportTheirPathWithoutDroppingTheRemainingImages()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("images");
+        f.Host.Topic("runtime_events", _ => (JsonObject?)null);
+        await f.Host.StartAsync();
+        string retained = Path.Combine(f.Project, "retained.png");
+        string missing = Path.Combine(f.Project, "missing.png");
+        await File.WriteAllBytesAsync(retained, [137, 80, 78, 71]);
+        List<JsonObject> events = [];
+        var images = await f.Host.OnHostAsync(async () =>
+        {
+            using var token = f.Host.Subscribe(new HostCall(HostPeer.Local, "runtime_events", new()), events.Add);
+            return await f.Sessions.TitleAttachments(HostPeer.Local,
+                new JsonArray(Path.Combine(f.Project, "missing.txt"), missing, retained), state.Id, default);
+        });
+        Assert.AreEqual(retained, (string?)images.Single()?["source_path"]);
+        var warning = events.Single()["content"]?["content"];
+        Assert.AreEqual("title_attachment_unreadable", (string?)warning?["type"]);
+        Assert.AreEqual(missing, (string?)warning?["content"]?["path"]);
+    }
+
+    [TestMethod]
     public void TitleAndTranscriptTruncationRespectUnicodeAndExcludeReasoning()
     {
         var longTitle = string.Concat(Enumerable.Repeat("😺", 50));
