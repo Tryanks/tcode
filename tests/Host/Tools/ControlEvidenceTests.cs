@@ -119,4 +119,64 @@ public sealed partial class ControlTests
         Assert.AreEqual("acp", Text(provider["kind"]));
         Assert.AreEqual("approved", Text(Objects(provider["acp_agents"]).Single()["id"]));
     }
+
+    [TestMethod]
+    public async Task TargetedGitOperationsRespectDirtyTreesAndPublishPullAndMergeTheExpectedRevision()
+    {
+        await using var repo = new TemporaryCheckout();
+        await repo.InitializeAsync();
+        var origin = Path.Join(repo.Home.FullName, "origin.git");
+        await repo.Git("init", "--bare", "--initial-branch=main", origin);
+        await repo.Git("remote", "add", "origin", origin);
+        await repo.Git("branch", "other");
+        var caller = new SessionState("lead");
+        caller.Meta["cwd"] = repo.Data;
+        caller.Meta["provider"] = "codex";
+        caller.Meta["project_id"] = "project";
+        repo.Host.Sessions.Add(caller.Id, caller);
+        var connection = new Connection(repo.Host);
+        await repo.Host.StartAsync();
+        using var client = await connection.Open(caller);
+        async Task Run(JsonNode op, string expected = "applied")
+        {
+            var result = await client.Data("git", new() { ["thread_id"] = repo.Session.Id, ["op"] = op });
+            Assert.AreEqual(expected, Text(result["outcome"]), result.ToJsonString());
+        }
+        static JsonObject Checkout(string branch) => new() { ["checkout_branch"] = new JsonObject { ["branch"] = branch } };
+        await Run("publish_branch");
+        await File.WriteAllTextAsync(repo.FilePath("file.txt"), "change\n");
+        await Run(Checkout("other"), "failed");
+        Assert.AreEqual("main", await repo.Git("branch", "--show-current"));
+        await Run(Data("""{"commit_push":{"message":"Published on main"}}"""));
+        var published = await repo.Git("rev-parse", "HEAD");
+        Assert.AreEqual(published, await repo.Git("--git-dir", origin, "rev-parse", "main"));
+        await Run(Checkout("other"));
+        Assert.AreEqual("other", await repo.Git("branch", "--show-current"));
+        await Run(Checkout("main"));
+        var peer = Path.Join(repo.Home.FullName, "peer");
+        await repo.Git("clone", "--quiet", origin, peer);
+        await repo.Git("-C", peer, "-c", "user.name=Peer", "-c", "user.email=peer@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "From peer");
+        await repo.Git("-C", peer, "push");
+        await repo.Git("fetch", "--quiet", "origin");
+        await Run("pull");
+        Assert.AreEqual(await repo.Git("-C", peer, "rev-parse", "HEAD"), await repo.Git("rev-parse", "HEAD"));
+        var source = await repo.Host.OnHostAsync(() => repo.Module.CreateWorktreeAsync(repo.Session, null, CancellationToken.None));
+        var tree = source.Required("path");
+        await File.WriteAllTextAsync(Path.Join(tree, "change.txt"), "source\n");
+        await Run("merge_worktree", "failed");
+        await Run(Data("""{"commit":{"message":"Source change"}}"""));
+        var revision = await repo.Git("-C", tree, "rev-parse", "HEAD");
+        await Run("merge_worktree");
+        Assert.AreEqual(revision, await repo.Git("rev-parse", "HEAD"));
+        Assert.AreEqual("source\n", await File.ReadAllTextAsync(repo.FilePath("change.txt")));
+        await Run("publish_branch");
+        await File.WriteAllTextAsync(Path.Join(tree, "change.txt"), "second\n");
+        await Run(Data("""{"commit":{"message":"More work"}}"""));
+        await Run("push");
+        var branch = await repo.Git("-C", tree, "branch", "--show-current");
+        Assert.AreEqual(await repo.Git("-C", tree, "rev-parse", "HEAD"), await repo.Git("--git-dir", origin, "rev-parse", branch));
+        Assert.AreEqual(revision, await repo.Git("rev-parse", "HEAD"));
+        Assert.AreEqual(repo.Data, caller.Cwd);
+    }
 }
