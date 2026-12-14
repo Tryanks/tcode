@@ -4,7 +4,7 @@ using static Tcode.Host.Providers.ProviderJson;
 namespace Tcode.Host.Providers;
 
 internal sealed record SessionBinding(ProviderLaunch Launch, HarnessProfile Profile, HarnessCommand Command, string DataDirectory,
-    CancellationToken Stopping, Action<AgentEvent> Emit, Action Validate);
+    CancellationToken Stopping, Action<AgentEvent> Emit, Action Validate, Func<bool>? Outdated = null);
 
 internal abstract class ProviderSession : IProviderSession
 {
@@ -34,6 +34,8 @@ internal abstract class ProviderSession : IProviderSession
     internal HarnessProfile Profile => binding.Profile;
     internal ProviderLaunch Launch => binding.Launch;
     internal HarnessCommand Command => binding.Command;
+    public bool ConfigurationChanged => binding.Outdated?.Invoke() == true;
+    public void RequireInputAllowed() => binding.Validate();
     internal bool Running => TurnId is not null || delivery is not null;
     internal bool Closed => closed || disposed;
     internal event Action<ProviderSession>? Released;

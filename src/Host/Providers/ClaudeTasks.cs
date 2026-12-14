@@ -1,0 +1,292 @@
+using System.Text.Json.Nodes;
+using static Tcode.Host.Providers.ProviderJson;
+
+namespace Tcode.Host.Providers;
+
+internal sealed partial class ClaudeSession
+{
+    private readonly Dictionary<string, JsonObject> activeTools = [];
+    private readonly Dictionary<string, string> taskTools = [];
+    private readonly Dictionary<string, string> parents = [];
+    private readonly Dictionary<string, (string From, string To)> childTrees = [];
+    private readonly Dictionary<string, Task> tails = [];
+    private readonly HashSet<string> draining = [];
+    private readonly HashSet<string> childRecords = [];
+    private string? previousCwd;
+
+    private void StartTool(JsonObject block, string? parent)
+    {
+        if (block.Text("id") is not { } id || block.Text("name") is not { } name) return;
+        var input = block.Object("input") ?? new();
+        if (name is "TodoWrite" or "TodoRead" && input["todos"] is JsonArray && parent is null)
+            Emit(AgentKind.PlanUpdated, new JsonObject { ["turn_id"] = TurnId, ["steps"] = ProviderContent.Steps(input, "todos") });
+        var item = name switch
+        {
+            "Agent" or "Task" => new JsonObject
+            {
+                ["kind"] = "subagent", ["agent_type"] = input.Text("subagent_type") ?? "general-purpose",
+                ["description"] = input.Text("description") ?? input.Text("prompt") ?? "", ["model"] = input.Text("model"),
+                ["effort"] = input.Text("effort"), ["status"] = "in_progress"
+            },
+            "Bash" or "PowerShell" => CommandItem(input.Text("command") ?? "", ""),
+            "Write" or "Edit" or "MultiEdit" or "NotebookEdit" =>
+                new JsonObject { ["kind"] = "file_change", ["changes"] = Changes(name, input), ["status"] = "in_progress" },
+            "ExitPlanMode" => new JsonObject { ["kind"] = "plan", ["markdown"] = input.Text("plan") ?? "" },
+            "EnterPlanMode" => new JsonObject { ["kind"] = "plan_mode_entered", ["reason"] = input.Text("reason") },
+            _ => ToolItem(name, input)
+        };
+        activeTools[id] = item;
+        if (parent is not null) parents[id] = parent;
+        if (!JsonNode.DeepEquals(item, Content(id))) Item(id, item, parent: parent);
+    }
+
+    private void EndTool(JsonObject block, JsonObject? result, string? parent)
+    {
+        if (block.Text("tool_use_id") is not { } id || !activeTools.TryGetValue(id, out var item)) return;
+        var kind = item.Text("kind");
+        var name = item.Text("name") ?? "";
+        var backgroundId = kind switch
+        {
+            "subagent" when result.Text("status") == "async_launched" => result.Text("agentId"),
+            "command_execution" => result.Text("backgroundTaskId"),
+            _ => null
+        };
+        var failed = block.Flag("is_error");
+        if (!failed)
+        {
+            if (name == "EnterWorktree" && result.Text("worktreePath") is { } entered && knownWorktrees.Contains(entered))
+            {
+                previousCwd = Cwd;
+                Move(entered);
+            }
+            if (name == "ExitWorktree" && (previousCwd ?? result.Text("restoredCwd")) is { } restored)
+            {
+                Move(restored);
+                previousCwd = null;
+            }
+        }
+        var status = failed ? "failed" : backgroundId is not null ? "in_progress" : "completed";
+        var mapped = ToolItem(name, item["input"], block["content"], status);
+        var output = mapped.Text("output");
+        if (item.ContainsKey("status")) item["status"] = status;
+        switch (kind)
+        {
+            case "subagent":
+                item["summary"] = result.Text("handback") ?? result.Text("handbackReport") ?? output;
+                break;
+            case "command_execution":
+                item["exit_code"] = result.Number("exitCode");
+                item["output"] = output ?? "";
+                break;
+            case "file_change": item["output"] = output; break;
+            case "tool_call": item = mapped; break;
+        }
+        parent ??= parents.GetValueOrDefault(id);
+        if (backgroundId is not null)
+        {
+            taskTools[backgroundId] = id;
+            Item(id, item, parent: parent);
+            Background(id, parent);
+            LinkTasks();
+        }
+        else CompleteTool(id, item, parent);
+    }
+
+    private void CompleteTool(string id, JsonObject item, string? parent)
+    {
+        if (!activeTools.Remove(id)) return;
+        parents.Remove(id);
+        if (!tails.Remove(id, out var tail)) Item(id, item, true, parent);
+        else
+        {
+            draining.Add(id);
+            Observe(DrainAsync());
+            async Task DrainAsync()
+            {
+                try { await tail; }
+                finally
+                {
+                    draining.Remove(id);
+                    Item(id, item, true, parent);
+                }
+            }
+        }
+    }
+
+    private void TaskEvent(JsonObject data)
+    {
+        if (data.Text("subtype") == "background_tasks_changed")
+        {
+            var previous = background;
+            background = data.Rows("tasks").Where(row => row.Text("task_id") is not null).Select(row =>
+            {
+                var key = row.Required("task_id");
+                var old = previous.FirstOrDefault(known => known.Text("id") == key);
+                return new JsonObject
+                {
+                    ["id"] = key, ["name"] = row.Text("description") ?? key, ["started_at"] = old.Number("started_at") ?? Wire.Now,
+                    ["kind"] = row.Text("task_type") switch
+                    {
+                        "local_bash" => "command", "local_agent" or "remote_agent" or "in_process_teammate" => "agent", _ => "other"
+                    }
+                };
+            }).Copies();
+            LinkTasks();
+            pendingDrain = background.Count == 0 && previous.Count > 0;
+            if (!pendingDrain) BackgroundCount();
+            return;
+        }
+        var task = data.Text("task_id");
+        if ((taskTools.GetValueOrDefault(task ?? "") ?? data.Text("tool_use_id")) is not { } id) return;
+        if (task is not null) taskTools[task] = id;
+        if (data.Text("subtype") == "task_started")
+        {
+            if (data.Text("parent_task_id") is { } owner && taskTools.TryGetValue(owner, out var spawner)) parents[id] = spawner;
+            if (!activeTools.TryGetValue(id, out var initial) && data.Text("task_type") != "local_bash")
+            {
+                initial = new JsonObject
+                {
+                    ["kind"] = "subagent", ["agent_type"] = data.Text("subagent_type") ?? "general-purpose",
+                    ["description"] = data.Text("description") ?? "", ["status"] = "in_progress"
+                };
+                activeTools[id] = initial;
+            }
+            if (initial is not null) Item(id, initial, parent: parents.GetValueOrDefault(id));
+            if (data.Flag("is_backgrounded")) Background(id, parents.GetValueOrDefault(id));
+            if (task is not null && childTrees.Remove(task, out var movement))
+                Emit(AgentKind.SessionMoved, new JsonObject { ["from"] = movement.From, ["to"] = movement.To, ["parent_item_id"] = id });
+            if (task is not null && initial.Text("kind") == "subagent" && !tails.ContainsKey(id) && SessionId is { } session)
+            {
+                var tail = TailChildAsync(session, task, id);
+                tails.Add(id, tail);
+                Observe(tail);
+            }
+            LinkTasks();
+            return;
+        }
+        if (!activeTools.TryGetValue(id, out var item)) return;
+        var state = data.Object("patch").Text("status") ?? data.Text("status");
+        item["status"] = state switch { "completed" => "completed", "failed" => "failed", "killed" or "stopped" => "interrupted", _ => "in_progress" };
+        if ((data.Text("handback") ?? data.Text("handback_report") ?? data.Text("summary")) is { } summary)
+            item[item.Text("kind") == "command_execution" ? "output" : "summary"] = summary;
+        if (item.Text("status") == "in_progress") Item(id, item, parent: parents.GetValueOrDefault(id));
+        else CompleteTool(id, item, parents.GetValueOrDefault(id));
+    }
+
+    private void LinkTasks()
+    {
+        foreach (var row in background.OfType<JsonObject>()) row["item_id"] = taskTools.GetValueOrDefault(row.Required("id"));
+        Emit(AgentKind.BackgroundTaskList, new JsonObject { ["tasks"] = background.DeepClone() });
+    }
+
+    private void BackgroundCount()
+    {
+        pendingDrain = false;
+        Emit(AgentKind.BackgroundTasksChanged, new JsonObject { ["count"] = background.Count });
+    }
+
+    private void SetGoal(JsonObject? update)
+    {
+        if (JsonNode.DeepEquals(goal, update)) return;
+        goal = update;
+        Emit(AgentKind.GoalUpdated, new JsonObject { ["goal"] = goal?.DeepClone() });
+    }
+
+    internal static JsonObject? FoldGoal(JsonObject? previous, JsonObject record, bool live)
+    {
+        var status = record.Object("attachment");
+        if (record.Text("type") != "attachment" || status.Text("type") != "goal_status" ||
+            status.Text("condition") is not { } objective) return previous;
+        bool sentinel = status.Flag("sentinel");
+        bool terminal = status.Flag("failed") || status.Flag("met");
+        if (sentinel && status.Flag("met") || !live && terminal) return null;
+        var checks = previous.Text("objective") == objective ? previous.Number("checks") ?? 0 : 0;
+        var update = new JsonObject
+        {
+            ["objective"] = objective, ["status"] = status.Flag("failed") ? "blocked" : terminal ? "complete" : "active",
+            ["checks"] = terminal ? status.Number("iterations") : sentinel ? 0 : checks + 1, ["last_check"] = status.Text("reason")
+        };
+        if (terminal)
+        {
+            update["tokens_used"] = status.Number("tokens");
+            update["time_used_secs"] = status.Number("durationMs") / 1000;
+        }
+        return update;
+    }
+
+    private async Task ReadGoalsAsync(string id)
+    {
+        bool live = Resume("session_id") is null;
+        var reader = new TranscriptReader();
+        while (!Stopping.IsCancellationRequested)
+        {
+            reader.Path ??= await Task.Run(() => Transcript(id), Stopping);
+            if (reader.Path is not null)
+            {
+                var records = await reader.ReadAsync("\"goal_status\"", Stopping);
+                var update = goal;
+                foreach (var record in records) update = FoldGoal(update, record, live);
+                SetGoal(update);
+                live = true;
+            }
+            await Task.Delay(700, Stopping);
+        }
+    }
+
+    private async Task TailChildAsync(string session, string task, string id)
+    {
+        if (!AccountFiles.FileName(task)) return;
+        var reader = new TranscriptReader();
+        while (!Stopping.IsCancellationRequested)
+        {
+            bool last = draining.Contains(id);
+            if (reader.Path is null && await Task.Run(() => Transcript(session), Stopping) is { } file)
+                reader.Path = Path.Combine(Path.GetDirectoryName(file)!, session, "subagents", $"agent-{task}.jsonl");
+            if (reader.Path is not null && File.Exists(reader.Path))
+                foreach (var entry in await reader.ReadAsync(null, Stopping))
+                {
+                    if (entry.Text("uuid") is { } uuid && !childRecords.Add(uuid)) continue;
+                    if (entry.Text("type") == "assistant") Assistant(entry, id);
+                    if (entry.Text("type") == "user") User(entry, id);
+                }
+            if (last) return;
+            await Task.Delay(220, Stopping);
+        }
+    }
+}
+
+internal sealed class TranscriptReader
+{
+    internal string? Path { get; set; }
+    private long offset;
+
+    internal Task<List<JsonObject>> ReadAsync(string? contains, CancellationToken cancel) => Task.Run(() =>
+    {
+        var result = new List<JsonObject>();
+        using var file = new FileStream(Path!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (file.Length < offset) offset = 0;
+        if (file.Length == offset) return result;
+        file.Seek(offset, SeekOrigin.Begin);
+        var buffer = new byte[32 * 1024];
+        using var row = new MemoryStream();
+        int length;
+        while ((length = file.Read(buffer)) > 0)
+        {
+            cancel.ThrowIfCancellationRequested();
+            int start = 0;
+            while (Array.IndexOf(buffer, (byte)'\n', start, length - start) is var end && end >= 0)
+            {
+                row.Write(buffer, start, end - start);
+                offset += row.Length + 1;
+                var line = System.Text.Encoding.UTF8.GetString(row.GetBuffer(), 0, (int)row.Length);
+                row.SetLength(0);
+                start = end + 1;
+                if (contains is not null && !line.Contains(contains, StringComparison.Ordinal)) continue;
+                if (ParseObject(line) is { } entry) result.Add(entry);
+            }
+            row.Write(buffer, start, length - start);
+            if (row.Length > 64 * 1024 * 1024) throw new InvalidDataException("Excessively large transcript entry.");
+        }
+        return result;
+    }, cancel);
+}
