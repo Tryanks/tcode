@@ -13,6 +13,8 @@
     <_FujuFolder Include="@(_PackageFolder->'%(Identity)/fuju/$(FujuVersion)'->Exists())" />
     <_Notice Include="@(_FujuFolder->'%(Identity)/LICENSE');@(_FujuFolder->'%(Identity)/NOTICE');@(_FujuFolder->'%(Identity)/THIRD-PARTY-NOTICES')" Destination="Fuju/%(Filename)%(Extension)" />
     <_Notice Include="$(PkgFuju_Markdown)/LICENSE;$(PkgFuju_Markdown)/NOTICE" Destination="Fuju.Markdown/%(Filename)%(Extension)" />
+    <_Notice Include="$(PkgFuju_WebView)/LICENSE;$(PkgFuju_WebView)/NOTICE" Destination="Fuju.WebView/%(Filename)%(Extension)" Condition="'$(TcodeWpe)' == 'true'" />
+    <_Notice Include="$(PkgFuju_WebView_WPE)/LICENSE;$(PkgFuju_WebView_WPE)/NOTICE;$(PkgFuju_WebView_WPE)/THIRD-PARTY-NOTICES" Destination="Fuju.WebView.WPE/%(Filename)%(Extension)" Condition="'$(TcodeWpe)' == 'true'" />
     <_Notice Include="$(_NoticeRoot)/assets/icons/bundled/LICENSE-LUCIDE" Destination="Icons/LICENSE-LUCIDE" />
     <_Notice Include="$(_NoticeRoot)/assets/fonts/lilex/OFL.txt" Destination="Fonts/Lilex-OFL.txt" />
     <_Notice Include="$(_NoticeRoot)/assets/fonts/OFL.txt" Destination="Fonts/DM-Sans-OFL.txt" />

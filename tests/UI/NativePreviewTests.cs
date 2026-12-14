@@ -42,7 +42,7 @@ public sealed class NativePreviewTests
         }
     }
 
-    private static async Task Serve(TcpListener listener, CancellationToken token)
+    internal static async Task Serve(TcpListener listener, CancellationToken token, Action<string>? request = null)
     {
         try
         {
@@ -51,12 +51,15 @@ public sealed class NativePreviewTests
                 using var client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
                 var wire = client.GetStream();
                 using var reader = new StreamReader(wire);
+                var line = await reader.ReadLineAsync(token).ConfigureAwait(false);
+                if (line == null) continue;
+                request?.Invoke(line);
                 while (await reader.ReadLineAsync(token).ConfigureAwait(false) is { Length: > 0 }) { }
                 const string page = """
                     <!doctype html><meta charset="utf-8"><title>Preview test</title>
                     <style>body{height:1600px} button{width:120px;height:48px;border:0;background:skyblue}</style>
                     <h1>Preview</h1><input aria-label="Caption" id="field"><button onclick="document.title=field.value">Apply</button>
-                    <script>console.error('From WebKit');</script>
+                    <img src="/picture" width="1" height="1"><script>console.error('From WebKit');</script>
                     """;
                 byte[] data = Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + page);
                 await wire.WriteAsync(data, token).ConfigureAwait(false);

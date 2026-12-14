@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <FujuVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../global.json')), '"Fuju\.Sdk"\s*:\s*"([^"]+)"').Groups[1].Value)</FujuVersion>
+    <!-- Fuju.WebView 0.1.0-preview.11. Keep its compositor, input handling, accessibility and GLib pump. -->
+    <WebViewCommit>568f068b64b29debaf1448cf78d8ef88b5e7241f</WebViewCommit>
+    <WebViewHash>6E9BEDA4795374026A38A959B0AA7F889532A20C5C41E0E158A158658F034CA4</WebViewHash>
+    <Archive>$(BaseIntermediateOutputPath)$(WebViewCommit).zip</Archive>
+    <Engine>$(BaseIntermediateOutputPath)Fuju.WebView-$(WebViewCommit)/src/Fuju.WebView</Engine>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Fuju" Version="$(FujuVersion)" />
+    <InternalsVisibleTo Include="Tcode" />
+  </ItemGroup>
+  <!-- Upstream supports profiles on disk, but exposes no ephemeral proxy
+       option or document-start hook. Supply both before the first navigation. -->
+  <UsingTask TaskName="PreparePreviewBackend" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Backend ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var source = File.ReadAllText(Backend);
+        const string session = "nint session = 0;";
+        const string view = "_view = webkit_web_view_get_wpe_view(_webView);";
+        if (!source.Contains(session) || !source.Contains(view))
+            throw new InvalidDataException("Recheck the WPE session and document hooks when updating Fuju.WebView.");
+        var result = source.Replace(session, "nint session = PreviewNetwork.CreateSession(_options);")
+            .Replace(view, "PreviewNetwork.Configure(_options, _webView);\n        " + view);
+        if (!File.Exists(Destination) || result != File.ReadAllText(Destination))
+            File.WriteAllText(Destination, result);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="BuildWebView" BeforeTargets="CoreCompile">
+    <DownloadFile Condition="!Exists('$(Archive)')" SourceUrl="https://codeload.github.com/eimsound/Fuju.WebView/zip/$(WebViewCommit)"
+                  DestinationFolder="$(BaseIntermediateOutputPath)" DestinationFileName="$(WebViewCommit).zip" />
+    <VerifyFileHash File="$(Archive)" Hash="$(WebViewHash)" Algorithm="SHA256" />
+    <Unzip SourceFiles="$(Archive)" DestinationFolder="$(BaseIntermediateOutputPath)" SkipUnchangedFiles="true" />
+    <PreparePreviewBackend Backend="$(Engine)/Linux/LinuxWpeBackend.cs" Destination="$(IntermediateOutputPath)LinuxWpeBackend.cs" />
+    <ItemGroup>
+      <Compile Include="$(Engine)/**/*.cs" Exclude="$(Engine)/Android/**;$(Engine)/Linux/LinuxWpeBackend.cs" />
+      <Compile Include="$(IntermediateOutputPath)LinuxWpeBackend.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

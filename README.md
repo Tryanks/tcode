@@ -14,6 +14,8 @@ Linux needs a working Vulkan driver and either a Wayland compositor or an X11 se
 sudo apt install build-essential libasound2 libfontconfig1 libgbm1 libwayland-client0 libwayland-cursor0 libxcb-present0 libxcb-sync1 libxcb-xinput0 libxcb-xkb1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
 ```
 
+Web previews use WebKitGTK 4.1 on X11. On Wayland, Fuju.WebView composites pages using the bundled WPE WebKit 2.54.4 runtime (glibc 2.38 or newer). Install `bubblewrap` and `xdg-dbus-proxy` for WebKit process isolation. On Debian or Ubuntu, installing `libwebkit2gtk-4.1-0` also supplies the media and network dependencies used by the Wayland engine.
+
 Windows on ARM64 requires the MSVC ARM64 build tools, Git for Windows, Rustup and the pinned third-party native libraries. Prepare these once with `dotnet run --project tools/Package -- windows-arm64`. Run Tcode from a trusted checkout.
 
 ```console

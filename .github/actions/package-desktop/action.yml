@@ -45,6 +45,8 @@ runs:
         artifacts/install/relay/tcode-traverse --print-default-config > /dev/null
         directory="$GITHUB_WORKSPACE/artifacts/install/tcode-$VERSION-$RID"
         "$directory/bin/tcode" --version | grep -F "$VERSION"
+        test -x "$directory/lib/tcode/wpe/libexec/wpe-webkit-2.0/WPEWebProcess"
+        test -x "$directory/lib/tcode/wpe/libexec/wpe-webkit-2.0/WPENetworkProcess"
         echo "TCODE_PUBLISHED=$directory/lib/tcode" >> "$GITHUB_ENV"
     - name: Expand the Windows release
       if: runner.os == 'Windows'

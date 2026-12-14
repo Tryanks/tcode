@@ -22,7 +22,6 @@ public sealed partial class Workspace
         private Failed? failed;
         private Changed? changed;
         private nuint changedId, failedId;
-        public string? Failure { get; private set; }
 
         private void ObserveNavigation()
         {

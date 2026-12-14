@@ -5,8 +5,27 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    internal sealed partial class GtkPreview
+    internal abstract class LinuxWebKit : IPreviewScript
     {
+        protected abstract nint View { get; }
+        public string? Failure { get; protected set; }
+        private const string WebKit = "Tcode.LinuxWebKit";
+        private const string ScriptEngine = "Tcode.LinuxJavaScriptCore";
+        private const string Wpe = "libWPEWebKit-2.0.so.1";
+
+        // The display backend is fixed at process start. WPE and GTK both export
+        // the GLib WebKit scripting API, but only one may register the GTypes.
+        static LinuxWebKit()
+        {
+            if (!OperatingSystem.IsLinux()) return;
+            NativeLibrary.SetDllImportResolver(typeof(LinuxWebKit).Assembly, (name, _, _) => name switch
+            {
+                WebKit => NativeLibrary.Load(DesignWindow.Wayland ? Wpe : "libwebkit2gtk-4.1.so.0"),
+                ScriptEngine => NativeLibrary.Load(DesignWindow.Wayland ? Wpe : "libjavascriptcoregtk-4.1.so.0"),
+                _ => 0
+            });
+        }
+
         private const string Glib = "libglib-2.0.so.0", Cairo = "libcairo.so.2";
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate void Ready(nint view, nint result, nint data);
@@ -19,16 +38,40 @@ public sealed partial class Workspace
             [MarshalAs(UnmanagedType.LPUTF8Str)] string body, nint length, nint arguments,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string? world, nint source, nint cancel, Ready callback, nint state);
         [DllImport(WebKit)] private static extern nint webkit_web_view_call_async_javascript_function_finish(nint view, nint result, out nint error);
-        [DllImport("libjavascriptcoregtk-4.1.so.0")] private static extern nint jsc_value_to_json(nint value, uint indent);
+        [DllImport(ScriptEngine)] private static extern nint jsc_value_to_json(nint value, uint indent);
         [DllImport(Glib)] private static extern void g_error_free(nint error);
         [DllImport(Glib)] private static extern void g_free(nint value);
-        [DllImport("libgobject-2.0.so.0")] private static extern void g_object_unref(nint value);
+        [DllImport("libgobject-2.0.so.0")] protected static extern void g_object_unref(nint value);
         [DllImport(WebKit)] private static extern void webkit_web_view_get_snapshot(nint view, int region, int options, nint cancel, Ready callback, nint state);
         [DllImport(WebKit)] private static extern nint webkit_web_view_get_snapshot_finish(nint view, nint result, out nint error);
         [DllImport(Cairo)] private static extern int cairo_surface_write_to_png_stream(nint surface, PngWriter callback, nint data);
         [DllImport(Cairo)] private static extern void cairo_surface_get_device_scale(nint surface, out double x, out double y);
         [DllImport(Cairo)] private static extern nint cairo_surface_create_for_rectangle(nint source, double x, double y, double width, double height);
         [DllImport(Cairo)] private static extern void cairo_surface_destroy(nint image);
+
+        [DllImport(Wpe)] private static extern int webkit_image_get_width(nint image);
+        [DllImport(Wpe)] private static extern int webkit_image_get_height(nint image);
+        [DllImport(Wpe)] private static extern int webkit_image_get_stride(nint image);
+        [DllImport(Wpe)] private static extern nint webkit_image_as_bytes(nint image);
+        [DllImport(Glib)] private static extern nint g_bytes_get_data(nint bytes, out nuint length);
+        [DllImport(Cairo)] private static extern nint cairo_image_surface_create_for_data(nint data, int format, int width, int height, int stride);
+        [DllImport(Cairo)] private static extern void cairo_surface_set_device_scale(nint surface, double x, double y);
+
+        private static nint FromWpe(nint image, JsonNode? region)
+        {
+            // WPE 2.54 exposes WebKitImage, not GTK 3's cairo_surface_t. The
+            // premultiplied BGRA pixels belong to the image for its lifetime.
+            int width = webkit_image_get_width(image), height = webkit_image_get_height(image);
+            int stride = webkit_image_get_stride(image);
+            var data = g_bytes_get_data(webkit_image_as_bytes(image), out var length);
+            if (width <= 0 || height <= 0 || stride < 4L * width || data == 0 || (ulong)length < (ulong)stride * (ulong)height)
+                throw new InvalidDataException("WPE returned an invalid snapshot.");
+            var surface = cairo_image_surface_create_for_data(data, 0, width, height, stride);
+            if (surface == 0) throw new IOException("Cannot create the WPE snapshot surface.");
+            if ((double?)region?["viewportWidth"] is > 0 and var cssWidth)
+                cairo_surface_set_device_scale(surface, width / cssWidth, width / cssWidth);
+            return surface;
+        }
 
         private static void Complete(nint view, nint result, nint state)
         {
@@ -69,7 +112,7 @@ public sealed partial class Workspace
         [DllImport(WebKit)] private static extern void webkit_user_content_manager_add_script(nint manager, nint script);
         [DllImport(WebKit)] private static extern void webkit_user_script_unref(nint script);
 
-        private static void AddDocumentAgent(nint view, string source)
+        protected static void AddDocumentAgent(nint view, string source)
         {
             // Retain the named world through the user content manager. Ref identities and
             // trusted-input listeners then survive separate asynchronous tool invocations.
@@ -84,7 +127,7 @@ public sealed partial class Workspace
         }
 
         public Task<JsonNode?> Script(string body, bool isolated) =>
-            AwaitNative(state => webkit_web_view_call_async_javascript_function(webview, body, -1, 0, isolated ? "tcode" : null, 0, 0, Completed, state),
+            AwaitNative(state => webkit_web_view_call_async_javascript_function(View, body, -1, 0, isolated ? "tcode" : null, 0, 0, Completed, state),
                 static (view, result) =>
                 {
                     var value = webkit_web_view_call_async_javascript_function_finish(view, result, out var error);
@@ -102,15 +145,16 @@ public sealed partial class Workspace
                 });
 
         public Task<string> Screenshot(bool fullPage, JsonNode? region) =>
-            AwaitNative(state => webkit_web_view_get_snapshot(webview, fullPage && region == null ? 1 : 0, 0, 0, Completed, state),
+            AwaitNative(state => webkit_web_view_get_snapshot(View, fullPage && region == null ? 1 : 0, 0, 0, Completed, state),
                 (view, result) =>
                 {
-                    var image = webkit_web_view_get_snapshot_finish(view, result, out var error);
-                    if (image == 0)
+                    var snapshot = webkit_web_view_get_snapshot_finish(view, result, out var error);
+                    if (snapshot == 0)
                         throw WebKitError(error);
-                    nint crop = 0;
+                    nint image = 0, crop = 0;
                     try
                     {
+                        image = DesignWindow.Wayland ? FromWpe(snapshot, region) : snapshot;
                         if (region != null)
                         {
                             var r = VisibleElement(region);
@@ -135,7 +179,8 @@ public sealed partial class Workspace
                     finally
                     {
                         if (crop != 0) cairo_surface_destroy(crop);
-                        cairo_surface_destroy(image);
+                        if (image != 0) cairo_surface_destroy(image);
+                        if (DesignWindow.Wayland) g_object_unref(snapshot);
                     }
                 });
 

@@ -72,7 +72,6 @@ internal static class DesktopMain
         try { return App.Run(new MainApp(), platform); }
         finally
         {
-            if (DesignWindow.Wayland) WaylandPreviewBridge.Leave();
             if (EditorService.IsValueCreated) Editor.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
     }

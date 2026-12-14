@@ -13,7 +13,9 @@ license=('MIT')
 options=(!strip)
 depends=(
   'alsa-lib'
+  'bubblewrap'
   'fontconfig'
+  'gst-plugins-base-libs'
   'icu'
   'openssl'
   'zlib'
@@ -21,15 +23,18 @@ depends=(
   'libxcb'
   'libxkbcommon'
   'libxkbcommon-x11'
+  'libsoup3'
+  'libwebp'
   'mesa'
   'vulkan-icd-loader'
   'wayland'
+  'xdg-dbus-proxy'
 )
 optdepends=(
   'nvidia-utils: NVIDIA GPU Vulkan support'
   'vulkan-intel: Intel GPU Vulkan support'
   'vulkan-radeon: AMD GPU Vulkan support'
-  'webkit2gtk-4.1: side-panel preview browser (everything else works without it)'
+  'webkit2gtk-4.1: embedded web preview on X11'
 )
 source_x86_64=("tcode-${pkgver}-linux-x64.tar.gz::https://github.com/Tryanks/tcode/releases/download/v${pkgver}/tcode-${pkgver}-linux-x64.tar.gz")
 source_aarch64=("tcode-${pkgver}-linux-arm64.tar.gz::https://github.com/Tryanks/tcode/releases/download/v${pkgver}/tcode-${pkgver}-linux-arm64.tar.gz")

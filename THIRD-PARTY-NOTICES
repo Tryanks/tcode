@@ -431,4 +431,12 @@ https://developer.android.com/jetpack/androidx/releases/webkit
 Copyright The Android Open Source Project
 Apache License, Version 2.0
 
+Fuju.WebView (Linux Wayland)
+https://github.com/eimsound/Fuju.WebView/tree/568f068b64b29debaf1448cf78d8ef88b5e7241f
+Copyright 2026 Tryanks
+Apache License, Version 2.0
+Tcode modifies the Linux WPE backend at build time to use an ephemeral
+session, route remote requests through the host and install a document-start
+script. See licenses/Fuju.WebView.WPE for the native engine's notices.
+
 The Apache License, Version 2.0, accompanies these notices.

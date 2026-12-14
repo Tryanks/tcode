@@ -57,7 +57,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libwebkit2gtk-4.1-0 libxkbcommon-x11-0 libegl1 fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends xvfb xauth libwebkit2gtk-4.1-0 libxkbcommon-x11-0 libegl1 fonts-noto-cjk \
+            weston bubblewrap xdg-dbus-proxy dbus-daemon libvulkan1 mesa-vulkan-drivers
       - run: dotnet build Tcode.slnx -c Release -warnaserror
       - run: dotnet test --project tests/Host -c Release --no-build
       - run: dotnet test --project tests/Traverse -c Release --no-build
@@ -70,6 +71,16 @@ jobs:
         run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeWebKit=true -- --filter 'FullyQualifiedName~NativePreviewTests'
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      - name: Check WPE compositing, isolated proxy requests and captures under Wayland
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)" WAYLAND_DISPLAY=preview
+          weston --backend=headless --renderer=pixman --width=1550 --height=970 --socket=preview --idle-time=0 --no-config &
+          compositor=$!
+          trap 'kill "$compositor" || true' EXIT
+          for i in {1..60}; do test ! -S "$XDG_RUNTIME_DIR/preview" || break; sleep .1; done
+          test -S "$XDG_RUNTIME_DIR/preview"
+          timeout 90 dbus-run-session -- dotnet test --project tests/UI -c Release -p:TcodeWebKit=true --no-build -- --filter 'FullyQualifiedName~WaylandPreviewTests'
       - uses: actions/download-artifact@v5
         with:
           name: Tcode-browser

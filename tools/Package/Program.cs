@@ -34,6 +34,9 @@ Require(app, program, "Tcode.dll", "Tcode.Host.dll", iroh, fuju, "licenses/Fuju/
     "wwwroot/index.html", "wwwroot/licenses/Tryanks.Fuju.Web/NOTICE.txt");
 Require(relay, traverse, "tcode-traverse.dll", iroh, "licenses/iroh/LICENSE", "licenses/Tcode/LICENSE");
 if (windows) Require(app, "WebView2Loader.dll");
+if (linux) Require(app, "Tcode.Wpe.dll", "wpe/lib/libWPEWebKit-2.0.so.1",
+    "wpe/libexec/wpe-webkit-2.0/WPENetworkProcess", "wpe/libexec/wpe-webkit-2.0/WPEWebProcess",
+    "licenses/Fuju.WebView/NOTICE", "licenses/Fuju.WebView.WPE/THIRD-PARTY-NOTICES");
 if (rid == "win-arm64")
 {
     foreach (string native in new[] { program, fuju, iroh, "WebView2Loader.dll" })
@@ -48,7 +51,8 @@ if (linux)
 {
     using var archive = CreateArchive(name);
     foreach (var (path, relative) in Published(app))
-        Add(archive, $"{name}/lib/tcode/{relative}", File.OpenRead(path), relative == program);
+        Add(archive, $"{name}/lib/tcode/{relative}", File.OpenRead(path),
+            relative == program || relative.StartsWith("wpe/libexec/wpe-webkit-2.0/", StringComparison.Ordinal));
     archive.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, $"{name}/bin/tcode")
     {
         LinkName = "../lib/tcode/Tcode"
