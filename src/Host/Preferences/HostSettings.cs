@@ -232,6 +232,7 @@ internal static class HostSettings
         var kind = fields.Required("kind");
         if (kind is not ("github" or "gitlab" or "gitea" or "forgejo" or "bitbucket" or "azure"))
             throw Invalid("source_control_host");
+        host = ForgeHosts.Normalize(host, kind);
         var entry = (hosts[host] ??= new JsonObject { ["kind"] = kind, ["enabled"] = true, ["account"] = null }).AsObject();
         if (entry.Required("kind") != kind)
             throw new ProtocolException("invalid_host", "A host's kind cannot change.");

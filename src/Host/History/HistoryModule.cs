@@ -34,6 +34,7 @@ public sealed class HistoryModule : IHostModule, IOriginalSource
 
     private SessionTimeline Timeline(SessionState session)
     {
+        if (host.SessionsDriver is { } driver) return driver.Timeline(session);
         var cached = cache.GetValue(session, _ => new());
         if (cached.Revision != session.Records.Revision)
         {

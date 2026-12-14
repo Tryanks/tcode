@@ -8,7 +8,7 @@ namespace Tcode.Host;
 internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progress, CancellationToken cancel)
 {
     private string Root => host.DataDirectory;
-    private static readonly string[] ProfileFiles = ["tcode.db", "sessions.json", "settings.json", "secrets.json", "device.json"];
+    private static readonly string[] ProfileFiles = ["tcode.db", "sessions.json", "settings.json", "secrets.json", "device.json", "control_activity.json"];
 
     internal void Load()
     {
@@ -29,6 +29,13 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         Report("scanning", 0, 0);
         if (File.Exists(Path.Combine(Root, "tcode.db"))) LoadDatabase();
         else LoadFiles();
+        var activity = Path.Combine(Root, "control_activity.json");
+        if (File.Exists(activity))
+        {
+            using var file = File.OpenRead(activity);
+            host.Extras["control_activity"] = JsonNode.Parse(file) as JsonArray
+                ?? throw new InvalidDataException("Invalid control activity in " + activity);
+        }
         if (library is not null) PrototypeReader.Import(host, library, cancel);
         AssignProjects();
         Report("publishing", host.Sessions.Count, host.Sessions.Count);
