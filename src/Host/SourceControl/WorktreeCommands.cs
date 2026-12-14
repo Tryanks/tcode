@@ -94,7 +94,7 @@ public sealed partial class SourceControlModule
                         ?? throw new ProtocolException("not_owned", $"{path} is not a worktree Tcode made for this thread.");
                     if (InUse(path, owned.Branch, session))
                         throw new ProtocolException("worktree_in_use", "This checkout is in use by another thread.");
-                    await DeleteTreeAsync(session, owned, cancel);
+                    await DeleteTreeAsync(session, owned, cancel, harness: true);
                     WorktreeChanged(session);
                     return new JsonObject { ["kind"] = "removed" };
                 default:
@@ -121,7 +121,7 @@ public sealed partial class SourceControlModule
             if (!InUse(tree.Path, tree.Branch, session)) await DeleteTreeAsync(session, tree, cancel);
     }
 
-    private async Task DeleteTreeAsync(SessionState session, ManagedWorktree tree, CancellationToken cancel)
+    private async Task DeleteTreeAsync(SessionState session, ManagedWorktree tree, CancellationToken cancel, bool harness = false)
     {
         Acquire(tree.Path, session);
         try
@@ -129,8 +129,19 @@ public sealed partial class SourceControlModule
             var worktrees = TreeDirectory;
             await Task.Run(async () =>
             {
-                WorkspaceAccess.RequireUnder(WorkspaceAccess.RealPath(worktrees), tree.Path);
-                await GitWorktrees.RemoveAsync(new GitProcess(tree.Root, cancel), tree.Path, tree.Branch, force: true);
+                var path = WorkspaceAccess.LocalPath(tree.Path);
+                if (harness) WorkspaceAccess.RequireUnder(WorkspaceAccess.RealPath(worktrees), tree.Path);
+                var primary = new GitProcess(tree.Root, cancel);
+                if (Path.Exists(path))
+                {
+                    var checkout = new GitProcess(path, cancel);
+                    if (!File.Exists(Path.Combine(path, ".git")) ||
+                        !WorkspaceAccess.PathComparer.Equals(await checkout.RootAsync(), path) ||
+                        !WorkspaceAccess.PathComparer.Equals(await checkout.ReadAsync("rev-parse", "--path-format=absolute", "--git-common-dir"),
+                            await primary.ReadAsync("rev-parse", "--path-format=absolute", "--git-common-dir")))
+                        throw new ProtocolException("not_registered", "This directory is not a linked checkout of this project.");
+                }
+                await GitWorktrees.RemoveAsync(primary, path, tree.Branch, force: true);
             }, cancel);
             if (WorkspaceAccess.PathComparer.Equals(session.Cwd, tree.Path))
             {

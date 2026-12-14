@@ -120,6 +120,27 @@ public sealed class WorktreeTests
     }
 
     [TestMethod]
+    public async Task ExplicitDeletionOfALegacyOwnedWorktreeRequiresAnActualRegistrationInTheProject()
+    {
+        await using var repo = new TemporaryCheckout();
+        await repo.InitializeAsync();
+        var linked = Path.Combine(repo.Home.FullName, "linked");
+        await repo.Git("worktree", "add", "-b", "sample", linked);
+        repo.Session.Meta["cwd"] = linked;
+        repo.Session.Meta["worktree"] = new ManagedWorktree(linked, repo.Root, "main", "sample").Info();
+        await repo.Host.OnHostAsync(() => repo.Module.RemoveWorktreeAsync(repo.Session, CancellationToken.None));
+        Assert.IsFalse(Directory.Exists(linked));
+        Assert.IsTrue((await repo.Git("branch", "--list", "sample")).Contains("sample", StringComparison.Ordinal));
+        Directory.CreateDirectory(linked);
+        repo.Session.Meta["cwd"] = linked;
+        repo.Session.Meta["worktree"] = new ManagedWorktree(linked, repo.Root, "main", "sample").Info();
+        await Assert.ThrowsAsync<ProtocolException>(() =>
+            repo.Host.OnHostAsync(() => repo.Module.RemoveWorktreeAsync(repo.Session, CancellationToken.None)));
+        Assert.IsTrue(Directory.Exists(linked));
+        Assert.IsTrue(Directory.Exists(repo.Root));
+    }
+
+    [TestMethod]
     public async Task StaleRegistrationsRecoverAndMovedRootsAreRepaired()
     {
         await using var repo = new TemporaryCheckout();
