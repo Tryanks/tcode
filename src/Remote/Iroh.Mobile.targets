@@ -30,7 +30,7 @@
     <DownloadFile Condition="'$(IrohAndroidDownload)' == ''" SourceUrl="$(IrohMobileArchive)"
                   DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="2" />
     <VerifyFileHash File="$(IrohMobileDirectory)/iroh.zip" Hash="$(IrohMobileHash)" Algorithm="SHA256" />
-    <Unzip SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
+    <Microsoft.Build.Tasks.Unzip SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
     <Touch Files="$(IrohMobileDirectory)/installed" AlwaysCreate="true" />
   </Target>
 </Project>
