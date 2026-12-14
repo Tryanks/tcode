@@ -33,10 +33,12 @@ public sealed partial class SourceControlModule : IHostModule, IAsyncDisposable
         host.Command("run_git_action", RunGitAsync);
         host.Command("load_branches", LoadBranchesAsync);
         host.Command("checkout_branch", CheckoutAsync);
+        host.Command("merge_worktree", MergeWorktreeAsync);
         host.Topic("git_status", async call => await StatusAsync(host.Session(call.SessionId), call.Cancel));
         host.Authorizing += CheckGitPolicy;
         host.Appended += OnAgentEvent;
         host.Started += () => Track(WatchAsync(host.Stopping));
+        host.Started += () => Track(CleanupOrphansAsync(host.Stopping));
     }
 
     private static void CheckGitPolicy(HostCall call, string kind)
