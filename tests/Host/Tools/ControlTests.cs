@@ -279,6 +279,81 @@ public sealed class ControlTests
     }
 
     [TestMethod]
+    public async Task GroupedControlUsesMachineScopedChildIdentityAndCancelsWatchesOnBothHosts()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        static Connection Register(HostRuntime host, string name)
+        {
+            host.Settings = new JsonObject
+            {
+                ["remote_hosting_enabled"] = true, ["remote_host_name"] = name,
+                ["traverse"] = new JsonObject { ["mode"] = "off" }
+            };
+            host.Register(new HistoryModule()).Register(new RemoteModule(port: 0, advertise: false));
+            return new(host);
+        }
+
+        async Task<JsonObject> Hosting(HostRuntime host, JsonObject action)
+        {
+            var reply = await host.InvokeAsync(HostPeer.Local, "query", "hosting", new() { ["action"] = action }, deadline.Token);
+            return reply["content"]!.AsObject();
+        }
+
+        await using var office = new SessionFixture();
+        await using var lab = new SessionFixture();
+        var lead = office.Add("lead");
+        var hidden = lab.Add("private");
+        var connection = Register(office.Host, "Office");
+        Register(lab.Host, "Lab");
+        await office.Host.StartAsync();
+        await lab.Host.StartAsync();
+        await Hosting(office.Host, Wire.Tag("group", Wire.Tag("create", new JsonObject { ["name"] = "Team" })));
+        var invitation = await Hosting(office.Host, Wire.Tag("new_invitation"));
+        await Hosting(lab.Host, Wire.Tag("group", Wire.Tag("join", new JsonObject
+        {
+            ["link"] = invitation.Required("invite"), ["address"] = "127.0.0.1"
+        })));
+        await Hosting(lab.Host, Wire.Tag("group", Wire.Tag("set_accept_threads", true)));
+        using var client = await connection.Open(lead);
+        var machines = await client.Data("list_machines");
+        var remote = Objects(machines["machines"]).Single(m => !Flag(m["this_machine"]));
+        Assert.IsTrue(Flag(remote["reachable"]));
+        string machine = remote.Required("id");
+        var projects = await client.Data("list_projects", new() { ["machine"] = machine });
+        Assert.AreEqual(lab.ProjectId, Objects(projects["projects"]).Single().Required("id"));
+        var args = new JsonObject
+        {
+            ["machine"] = machine, ["project_id"] = lab.ProjectId, ["provider"] = "codex", ["request_id"] = "new-lab",
+            ["message"] = "Review the project", ["title"] = "Lab review", ["subagent"] = true
+        };
+        var started = await client.Data("start_thread_on_machine", args);
+        string child = started.Required("thread_id");
+        Assert.AreEqual($"tcode-thread://{child}@{machine}", Text(started["link"]));
+        Assert.AreEqual(child, Objects(lead.Meta["remote_children"]).Single().Required("thread_id"));
+        var again = await client.Data("start_thread_on_machine", args);
+        Assert.AreEqual(child, Text(again["thread_id"]));
+        Assert.IsFalse(Flag(again["created"]));
+        var thread = new JsonObject { ["machine"] = machine, ["thread_id"] = child };
+        Assert.AreEqual(child, Text((await client.Data("get_thread", thread))["id"]));
+        thread["thread_id"] = hidden.Id;
+        Assert.IsTrue(Flag((await client.Call("get_thread", thread))["isError"]));
+        var watch = await client.Data("notify_when", new()
+        {
+            ["thread_ids"] = new JsonArray(child), ["events"] = new JsonArray("pr_changed"),
+            ["machine"] = machine, ["request_id"] = "lab-watch"
+        });
+        Assert.AreEqual("lab-watch", Text(watch["id"]));
+        Assert.AreEqual(machine, Text(lead.Meta["control_watches"]?[0]?["machine"]));
+        Assert.AreEqual(lead.Id, Text(lab.Host.Session(child).Meta["remote_watches"]?[0]?["thread_id"]));
+        var result = await client.Data("cancel_notify", new() { ["machine"] = machine, ["ids"] = new JsonArray("lab-watch") });
+        Assert.AreEqual("lab-watch", Strings(result["removed"]).Single());
+        Assert.AreEqual(0, Objects(lead.Meta["control_watches"]).Count());
+        Assert.AreEqual(0, Objects(lab.Host.Session(child).Meta["remote_watches"]).Count());
+        await Hosting(lab.Host, Wire.Tag("group", Wire.Tag("set_accept_threads", false)));
+        Assert.IsTrue(Flag((await client.Call("list_projects", new() { ["machine"] = machine }))["isError"]));
+    }
+
+    [TestMethod]
     public async Task GitReadsAndSelectedCommitUseTheThreadsCheckoutAndReturnItsTranscript()
     {
         await using var repo = new TemporaryCheckout();
