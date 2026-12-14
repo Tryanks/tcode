@@ -1,0 +1,70 @@
+using System.Text.Json.Nodes;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Tcode.Host.Tests;
+
+[TestClass]
+public sealed class TimelineTests
+{
+    private static JsonObject Record(string json) => JsonNode.Parse(json)!.AsObject();
+
+    [TestMethod]
+    public void ReplayedHistoryKeepsFinalTextAndToolTimeWithoutChangingItsSource()
+    {
+        JsonObject[] source =
+        [
+            Record("""{"ts":100,"author":{"device_id":"d","name":"Ada"},"origin":"human","event":{"type":"item_completed","id":"u","content":{"kind":"user_message","text":"find   it"}}}"""),
+            Record("""{"ts":110,"event":{"type":"turn_started","turn_id":"one"}}"""),
+            Record("""{"ts":120,"event":{"type":"item_started","id":"shell","content":{"kind":"command_execution","status":"in_progress","command":"list","output":""}}}"""),
+            Record("""{"ts":130,"event":{"type":"item_started","id":"other","content":{"kind":"tool_call","name":"read","status":"in_progress"}}}"""),
+            Record("""{"ts":140,"event":{"type":"delta","kind":"command_output","item_id":"shell","text":"first\nsecond"}}"""),
+            Record("""{"ts":150,"event":{"type":"item_backgrounded","item_id":"shell"}}"""),
+            Record("""{"ts":160,"event":{"type":"item_completed","id":"other","content":{"kind":"tool_call","name":"read","status":"completed"}}}"""),
+            Record("""{"ts":170,"event":{"type":"turn_completed","turn_id":"one","status":"completed","usage":{"turn_processed_tokens":7}}}"""),
+            Record("""{"ts":175,"event":{"type":"item_completed","id":"u2","content":{"kind":"user_message","text":"again"}}}"""),
+            Record("""{"ts":180,"event":{"type":"turn_started","turn_id":"two"}}"""),
+            Record("""{"ts":190,"event":{"type":"item_completed","id":"shell","content":{"kind":"command_execution","status":"completed","command":"list","output":"first"}}}"""),
+            Record("""{"ts":200,"event":{"type":"turn_completed","turn_id":"two","status":"completed","usage":{"turn_processed_tokens":4}}}""")
+        ];
+        var history = SessionTimeline.Fold(source);
+        var shell = history.Last("shell")!;
+        Assert.AreEqual(0, shell.Turn);
+        Assert.AreEqual(40L, history.Turns[0].ToolMilliseconds);
+        Assert.AreEqual("first\nsecond", (string?)shell.Content["output"]);
+        Assert.AreEqual("first", (string?)source[10]["event"]?["content"]?["output"]);
+        Assert.AreEqual("Ada", (string?)history.Entries[0].Author?["name"]);
+        Assert.AreEqual(11L, (long?)history.Usage?["total_processed_tokens"]);
+        var marks = history.TurnMarks();
+        Assert.AreEqual(2, marks.Count);
+        Assert.AreEqual(2, (int?)marks[0]?["work"]);
+        Assert.AreEqual("find it", (string?)marks[0]?["message"]);
+    }
+
+    [TestMethod]
+    public void ConversationRewindReindexesHistoryAndUndoRestoresOriginalTurnBoundaries()
+    {
+        var history = SessionTimeline.Fold([
+            Record("""{"event":{"type":"token_usage","freshness":"compacting"}}"""),
+            Record("""{"event":{"type":"context_compacted","in_progress":true}}"""),
+            Record("""{"event":{"type":"item_completed","id":"u1","content":{"kind":"user_message","text":"first"}}}"""),
+            Record("""{"event":{"type":"turn_started","turn_id":"one"}}"""),
+            Record("""{"event":{"type":"turn_completed","turn_id":"one","status":"interrupted","usage":null}}"""),
+            Record("""{"event":{"type":"item_updated","id":"u1","content":{"kind":"user_message","text":"first revised"}}}"""),
+            Record("""{"event":{"type":"item_completed","id":"u2","content":{"kind":"user_message","text":"second"}}}"""),
+            Record("""{"event":{"type":"turn_started","turn_id":"two"}}"""),
+            Record("""{"event":{"type":"turn_checkpoint","turn_id":"two","checkpoint_id":"c2"}}"""),
+            Record("""{"event":{"type":"turn_completed","turn_id":"two","status":"completed","usage":null}}""")
+        ]);
+        history.Apply(Record("""{"event":{"type":"rewind_completed","checkpoint_id":"c2","mode":"conversation","prefill":null,"undo_token":"saved"}}"""));
+        Assert.IsNull(history.Last("u2"));
+        Assert.AreEqual(1, history.TurnMarks().Count);
+        Assert.AreEqual("first revised", (string?)history.Entries[0].Content["text"]);
+        Assert.AreEqual("saved", history.Entries[^1].UndoToken);
+        history.Apply(Record("""{"event":{"type":"rewind_undone","checkpoint_id":"c2"}}"""));
+        Assert.AreEqual(2, history.Turns.Count);
+        Assert.AreEqual(2, history.Turns[0].StartRow);
+        Assert.AreEqual(6, history.Turns[1].StartRow);
+        Assert.AreEqual("second", (string?)history.Last("u2")?.Content["text"]);
+        Assert.AreEqual("c2", history.Current?.Checkpoint);
+    }
+}
