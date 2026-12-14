@@ -28,6 +28,7 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
 
     private Task<JsonObject?>? viewer;
     private Task<PullObservation>? observation;
+    private Task<ReviewPage>? fullDiff;
 
     protected Task<JsonNode> Get(string path) => Api.GetAsync(path, Cancel);
     protected Task<JsonNode> Write(HttpMethod method, string path, JsonNode? body = null)
@@ -104,7 +105,9 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
         return new JsonObject { ["comments"] = Items(comments.Skip(first + 1)), ["after"] = null };
     }
 
-    internal async Task<ReviewPage> EntireDiffAsync()
+    internal Task<ReviewPage> EntireDiffAsync() => fullDiff ??= ReadAllPagesAsync();
+
+    private async Task<ReviewPage> ReadAllPagesAsync()
     {
         var data = await FilesAsync(1);
         while (data.Next is { } page && page <= 100)
@@ -128,11 +131,13 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
         catch (ForgeFailure failure) when (failure.Reason == "too_large") { return Wire.Tag("oversized"); }
     }
 
+    protected virtual Task<ReviewPage> ViewedDiffAsync() => EntireDiffAsync();
+
     protected virtual async Task<JsonObject> ViewedAsync()
-        => await marks.StatesAsync(await AccountAsync(), Key, await EntireDiffAsync(), Cancel);
+        => await marks.StatesAsync(await AccountAsync(), Key, await ViewedDiffAsync(), Cancel);
 
     internal virtual async Task SetViewedAsync(string[] paths, bool viewed)
-        => await marks.SetAsync(await AccountAsync(), Key, await EntireDiffAsync(), paths, viewed, Cancel);
+        => await marks.SetAsync(await AccountAsync(), Key, await ViewedDiffAsync(), paths, viewed, Cancel);
 
     internal async Task<JsonObject> ReadAsync(JsonObject read)
     {
@@ -196,6 +201,27 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
     protected static JsonObject Applied() => Wire.Tag("applied");
     protected static JsonObject Stale(string head) => ForgeFailure.Reject("stale_head", new JsonObject { ["head"] = head });
     protected static JsonObject AutoMerge(string method) => Wire.Tag("auto_merge_enabled", new JsonObject { ["method"] = method });
+
+    protected static JsonObject EditFields(JsonObject args, string bodyField)
+    {
+        var fields = new JsonObject();
+        if (args["title"] != null) fields["title"] = args.Required("title");
+        if (args.Field("body") is { } body) fields[bodyField] = body;
+        if (fields.Count == 0) throw ForgeFailure.Invalid();
+        return fields;
+    }
+
+    protected static IEnumerable<(bool Added, JsonNode Value)> Changes(JsonObject args)
+    {
+        bool any = false;
+        foreach (string operation in new[] { "add", "remove" })
+            foreach (var item in args[operation]?.AsArray() ?? [])
+            {
+                any = true;
+                yield return (operation == "add", item ?? throw ForgeFailure.Invalid());
+            }
+        if (!any) throw ForgeFailure.Invalid();
+    }
 
     protected static async Task<JsonObject> SequentialAsync(IEnumerable<(string Name, Func<Task> Send)> operations)
     {

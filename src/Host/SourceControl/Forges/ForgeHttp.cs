@@ -204,6 +204,8 @@ internal static class ForgeJson
     internal static string? Field(this JsonNode? value, string field)
         => value is JsonObject obj && obj[field] is JsonValue scalar ? scalar.ToString() : null;
     internal static string Text(this JsonNode? value, string field, string fallback = "") => value.Field(field) ?? fallback;
+    internal static string Identity(this JsonNode? value, string field = "id")
+        => value.Field(field) is { Length: > 0 } id ? id : throw new ForgeFailure("failed", "Missing source control identifier.");
     internal static long? CountValue(this JsonNode? value, string field)
         => long.TryParse(value.Field(field), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : null;
     internal static bool Yes(this JsonNode? value, string field, bool fallback = false)

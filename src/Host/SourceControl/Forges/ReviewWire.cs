@@ -120,7 +120,7 @@ internal static class ReviewWire
     internal static string? ReactionName(string input) => input.ToLowerInvariant() switch
     {
         "+1" or "thumbsup" or "thumbs_up" => "thumbs_up", "-1" or "thumbsdown" or "thumbs_down" => "thumbs_down",
-        "laugh" or "smile" => "laugh", "hooray" or "tada" => "hooray", "confused" => "confused",
+        "laugh" or "smile" or "laughing" => "laugh", "hooray" or "tada" => "hooray", "confused" => "confused",
         "heart" => "heart", "rocket" => "rocket", "eyes" => "eyes", _ => null
     };
 

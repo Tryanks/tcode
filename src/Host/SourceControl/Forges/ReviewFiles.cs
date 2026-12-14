@@ -19,7 +19,7 @@ internal sealed record ReviewFile(string Path, string? Previous, string Kind, lo
     {
         if (Revision != null) return Revision;
         if (Patch.Field("type") != "hunks") return fallback;
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Patch.Required("content"))));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Patch.Text("content"))));
     }
 
     internal static JsonObject DecodePatch(string? source, bool binary = false, bool tooLarge = false)

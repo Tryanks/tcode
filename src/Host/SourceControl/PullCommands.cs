@@ -28,6 +28,7 @@ public sealed partial class SourceControlModule
         return api.Kind switch
         {
             "github" => new GitHubForge(api, key, marks, cancel),
+            "gitlab" => new GitLabForge(api, key, marks, cancel),
             _ => throw ForgeFailure.Unsupported()
         };
     }
