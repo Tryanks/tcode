@@ -232,13 +232,9 @@ public sealed partial class Workspace
 
     private Node SettingToggle(string key, Func<bool> value, Action<bool> set, bool includeLabel = false, Node? reset = null)
     {
-        var track = Row(Dynamic(() => Row(Spacer().Width(16).Height(16).CornerRadius(8)
-                    .Background(() => Design.Compact ? window.Theme.Get(Design.Canvas).WithAlpha(1) : window.Theme.Get(Design.Canvas)))
-                    .Justify(value() ? Justify.End : Justify.Start).AlignItems(Align.Center).Grow().Padding(2)))
-            .Width(36).Height(20).AlignItems(Align.Stretch).CornerRadius(10)
-            .Background(() => window.Theme.Get(value() ? Design.Blue : Design.Secondary));
-        Node target = includeLabel ? SettingRow(key, track, reset, inlineControl: true) : track;
-        return target.Clickable(() => set(!value())).Focusable().Role(SemanticRole.Switch).Semantics(s => s.Toggled(value()))
-            .AccessibleName(L(key));
+        var toggle = FluentUI.ToggleSwitch(null, value, set, "", "").Width(44).Clip().AccessibleName(L(key));
+        if (!includeLabel) return toggle;
+        return SettingRow(key, toggle, reset, inlineControl: true).Clickable(() => set(!value()))
+            .Focusable(false).Role(SemanticRole.Group);
     }
 }

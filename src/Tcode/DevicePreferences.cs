@@ -163,6 +163,6 @@ internal static partial class DevicePreferences
 #endif
     }
 
-    internal static int RemoteAttachmentLimit => Read("remote_attachment_limit_mib") is JsonValue v
-        && v.TryGetValue<int>(out int size) && size > 0 ? size : 2;
+    internal static uint RemoteAttachmentLimit => Read("remote_attachment_limit_mib") is JsonValue v
+        && v.TryGetValue<uint>(out var size) ? size : 2;
 }
