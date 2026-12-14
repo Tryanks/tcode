@@ -289,6 +289,11 @@ public sealed class SessionIntegrationTests
             {"ts":{{{{at}}}},"event":{"type":"turn_started","turn_id":"run"}}
             {"ts":{{{{at}}}},"event":{"type":"item_completed","id":"item","content":"bad legacy payload"}}
             {"ts":{{{{at}}}},"event":{"type":"item_completed","id":"unknown","content":{"kind":"assistant_message","text":[]}}}
+            {"ts":{{{{at}}}},"event":{"type":false}}
+            {"ts":{{{{at}}}},"event":{"type":"turn_changes_updated","completeness":17}}
+            {"ts":{{{{at}}}},"event":{"type":"provider_start_failed","status":{}}}
+            {"ts":{{{{at}}}},"event":{"type":"rewind_completed","relay":[]}}
+            {"ts":{{{{at}}}},"event":{"type":"future_event","content":{"kind":1}}}
             {"ts":{{{{at}}}},"event":{"type":"item_completed","id":"answer","content":{"kind":"assistant_message","text":"继续检查"}}}
             {"ts":{{{{at}}}},"event":{"type":"turn_completed","turn_id":"run","status":"completed","usage":null}}
             """;
@@ -313,8 +318,9 @@ public sealed class SessionIntegrationTests
             await host.StartAsync();
             var session = host.Session("legacy");
             var timeline = module.Timeline(session);
-            Assert.AreEqual(6, timeline.Count);
-            Assert.AreEqual(2, timeline.Entries.Count(entry => entry.Kind == "unreadable_record"));
+            Assert.AreEqual(11, timeline.Count);
+            Assert.AreEqual(6, timeline.Entries.Count(entry => entry.Kind == "unreadable_record"));
+            Assert.IsTrue(timeline.Entries.Any(entry => entry.Kind == "future_event"));
             Assert.AreEqual("继续检查", (string?)timeline.Last("answer")?.Content["text"]);
             Assert.AreEqual("继续", (string?)timeline.TurnMarks()[0]?["message"]);
             var request = new JsonObject

@@ -9,6 +9,47 @@ public sealed class TimelineTests
     private static JsonObject Record(string json) => JsonNode.Parse(json)!.AsObject();
 
     [TestMethod]
+    public void ProvidersMayReuseCompletedItemIdsInLaterTurnsEvenWithoutTimestamps()
+    {
+        var timeline = new SessionTimeline();
+        for (int turn = 0; turn < 3; turn++)
+        {
+            var user = Record("""{"event":{"type":"item_completed","id":"prompt","content":{"kind":"user_message","text":"continue"}}}""");
+            var reply = Record("""{"event":{"type":"item_completed","id":"reply","content":{"kind":"assistant_message","text":"ok"}}}""");
+            if (turn == 0) reply["ts"] = 100;
+            timeline.Apply(user);
+            timeline.Apply(Record("""{"event":{"type":"turn_started","turn_id":"one"}}"""));
+            timeline.Apply(reply);
+            timeline.Apply(Record("""{"event":{"type":"turn_completed","turn_id":"one","status":"completed"}}"""));
+            Assert.AreEqual(turn, timeline.Last("reply")!.Turn);
+            Assert.AreEqual(turn * 4 + 3, timeline.Current!.EndRow);
+        }
+        Assert.AreEqual(3, timeline.Turns.Count);
+        Assert.AreEqual(6, timeline.Entries.Count);
+        Assert.AreEqual(100L, timeline.Entries[1].EndedAt);
+        Assert.IsNull(timeline.Entries[3].EndedAt);
+    }
+
+    [TestMethod]
+    public void StreamingReadsIncludeEveryFragmentBetweenSnapshotsAndHandlePlanPromotion()
+    {
+        var timeline = new SessionTimeline();
+        var delta = Record("""{"event":{"type":"delta","kind":"assistant_text","item_id":"reply","text":"正文😺"}}""");
+        for (int i = 0; i < 10000; i++) timeline.Apply(delta);
+        var entry = timeline.Last("reply")!;
+        var text = string.Concat(Enumerable.Repeat("正文😺", 10000));
+        Assert.AreEqual(text, (string?)entry.Content["text"]);
+        timeline.Apply(delta);
+        Assert.AreEqual(text + "正文😺", (string?)entry.Event["content"]?["text"]);
+        timeline.Apply(Record("""{"event":{"type":"item_updated","id":"reply","content":{"kind":"plan","markdown":"正文"}}}"""));
+        timeline.Apply(delta);
+        timeline.Apply(Record("""{"event":{"type":"item_completed","id":"reply","content":{"kind":"plan","markdown":"正文"}}}"""));
+        Assert.AreEqual("plan", entry.Kind);
+        Assert.AreEqual(text + "正文😺正文😺", (string?)entry.Content["markdown"]);
+        Assert.AreEqual("正文😺", (string?)delta["event"]?["text"]);
+    }
+
+    [TestMethod]
     public void ReplayedHistoryKeepsFinalTextAndToolTimeWithoutChangingItsSource()
     {
         JsonObject[] source =

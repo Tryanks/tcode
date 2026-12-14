@@ -6,6 +6,7 @@ namespace Tcode.Host;
 public sealed class SessionTurn(int startRow, long? startedAt)
 {
     public int StartRow { get; } = startRow;
+    public int? EndRow { get; internal set; }
     public long? StartedAt { get; internal set; } = startedAt;
     public long? EndedAt { get; internal set; }
     public string? ProviderId { get; internal set; }
@@ -43,20 +44,49 @@ public sealed class SessionTurn(int startRow, long? startedAt)
 
 public sealed class SessionEntry(string id, int turn, int row, long? startedAt, JsonObject data)
 {
+    private StringBuilder? streamed;
+    private JsonObject Payload => data["content"] as JsonObject ?? data;
     public string Id { get; } = id;
     public int Turn { get; internal set; } = turn;
     public int Row { get; } = row;
     public long? StartedAt { get; } = startedAt;
     public long? EndedAt { get; internal set; }
     public bool Background { get; internal set; }
-    public JsonObject Event { get; internal set; } = data;
+    public JsonObject Event
+    {
+        get
+        {
+            if (streamed != null)
+            {
+                Payload[TextField(Kind)] = streamed.ToString();
+                streamed = null;
+            }
+            return data;
+        }
+        internal set { streamed = null; data = value; }
+    }
     public JsonObject Content => Event["content"] as JsonObject ?? Event;
-    public string Kind => Content["kind"] is JsonValue value && value.TryGetValue<string>(out var kind)
-        ? kind : (string?)Event["type"] ?? "";
+    public string Kind => Payload["kind"] is JsonValue value && value.TryGetValue<string>(out var kind)
+        ? kind : (string?)data["type"] ?? "";
+
+    internal static string TextField(string kind) => kind switch
+    {
+        "command_execution" => "output",
+        "plan" => "markdown",
+        _ => "text"
+    };
+
+    internal void Append(string text)
+    {
+        streamed ??= new StringBuilder((string?)Payload[TextField(Kind)]);
+        streamed.Append(text);
+    }
+
     public string? Origin { get; internal set; }
     public JsonObject? Author { get; internal set; }
     public long? Elided { get; internal set; }
     public bool Accepted { get; internal set; }
+    internal bool Finished { get; set; }
     public string? UndoToken { get; internal set; }
     public string? Branch { get; internal set; }
     public IReadOnlyList<SessionEntry> Removed { get; internal set; } = [];
@@ -182,48 +212,60 @@ public sealed class SessionTimeline
         {
             "item_started" or "item_updated" or "item_completed" =>
                 data["id"] != null && data["content"] is JsonObject item && IsText(item["kind"]) &&
-                TextFields(item, "status", "text", "markdown") && (string?)item["kind"] switch
+                TextFields(item, "status", "text", "markdown", "output") && (string?)item["kind"] switch
                 {
-                    "command_execution" => TextFields(item, "command", "output"),
+                    "command_execution" => TextFields(item, "command"),
+                    "tool_call" => TextFields(item, "name") && (item["image_reads"] is not JsonArray pictures ||
+                        pictures.OfType<JsonObject>().All(image => TextFields(image, "data_base64"))),
                     "subagent" => TextFields(item, "agent_type", "description", "summary"),
                     _ => true
                 },
             "provider_relay" => IsText(data["from_provider"]) && IsText(data["to_provider"]) &&
                 (data["left"] == null || data["left"] is JsonObject left && IsText(left["id"])),
             "session_started" or "served_model" => TextFields(data, "provider_session_id", "model"),
+            "provider_start_failed" => TextFields(data, "status"),
             "turn_completed" => TextFields(data, "status") &&
                 (data["usage"] is not JsonObject usage || TextFields(usage, "freshness")),
+            "turn_changes_updated" => TextFields(data, "completeness"),
+            "steer_requested" => TextFields(data, "text"),
+            "user_input_requested" => TextFields(data, "delivery"),
             "delta" => IsText(data["kind"]) && IsText(data["item_id"]) && IsText(data["text"]),
             "item_backgrounded" => IsText(data["item_id"]),
             "token_usage" => TextFields(data, "freshness"),
             "context_compacted" => data["in_progress"] == null ||
                 data["in_progress"] is JsonValue progress && progress.TryGetValue<bool>(out _),
-            "rewind_completed" => TextFields(data, "mode", "undo_token", "later_history"),
+            "rewind_completed" => TextFields(data, "mode", "undo_token", "later_history", "relay"),
             "rewind_availability" => TextFields(data, "unavailable"),
-            "relay_undone" => IsText(data["relay"]),
+            "relay_undone" => IsText(data["relay"]) && TextFields(data, "mode", "undo_token", "later_history"),
             "child_request_settled" => IsText(data["child_id"]),
             "plan_updated" => TextFields(data, "explanation"),
             _ => true
         };
     }
 
+    internal static JsonObject ReadEvent(JsonObject record)
+        => record["event"] is JsonObject data && Readable(data) ? data :
+            new JsonObject { ["type"] = "unreadable_record", ["line"] = record.ToJsonString() };
+
     internal JsonObject ApplyRecord(JsonObject record)
     {
         int row = Count++;
-        if (record["event"] is not JsonObject data || !Readable(data))
-            data = new JsonObject { ["type"] = "unreadable_record", ["line"] = record.ToJsonString() };
+        var data = ReadEvent(record);
         string type = (string?)data["type"] ?? "";
         long? ts = Number(record["ts"]);
         string request = (string?)data["request_id"] ?? "";
         string id = (string?)data["id"] ?? "";
         string? checkpoint = (string?)data["checkpoint_id"];
         var parent = data["parent_item_id"];
-        var kind = (string?)(data["content"] as JsonObject)?["kind"];
+        var kind = type is "item_started" or "item_updated" or "item_completed"
+            ? (string?)data["content"]?["kind"] : null;
         bool opens = type switch
         {
             "turn_started" or "provider_relay" => Current is null or { Closed: true },
             "item_started" or "item_updated" or "item_completed" => parent == null &&
-                (kind == "user_message" ? !users.ContainsKey(id) && Current is null or { Closed: true } : Current == null),
+                (kind == "user_message" ? Current is null or { Closed: true } &&
+                    (!users.TryGetValue(id, out var previous) || type != "item_updated" &&
+                        previous is { Kind: "user_message", Finished: true }) : Current == null),
             "steer_requested" or "served_model" or "turn_changes_updated" or "turn_checkpoint" or
                 "provider_start_failed" or "error" or "warning" or "request_retry" or "delta" or
                 "context_window_changed" or "settings_kept" or "session_moved" or "thread_moved" or
@@ -264,6 +306,7 @@ public sealed class SessionTimeline
                 if (final != null) UpdateUsage(final, true);
                 if (Current is { } completed)
                 {
+                    completed.EndRow = row;
                     completed.EndedAt = ts ?? completed.EndedAt;
                     completed.Status = (string?)data["status"];
                     completed.Running = false;
@@ -474,7 +517,7 @@ public sealed class SessionTimeline
     private SessionEntry Merge(string id, int row, long? ts, JsonObject data, string kind, bool complete)
     {
         SessionEntry? entry = Last(id);
-        if (entry == null || entry.EndedAt != null && !entry.Background && entry.Turn < turns.Count - 1)
+        if (entry == null || entry.Finished && !entry.Background && entry.Turn < turns.Count - 1)
         {
             if (kind == "user_message") CloseUndo();
             entry = Add(id, row, ts, data);
@@ -499,8 +542,8 @@ public sealed class SessionTimeline
                         case "reasoning":
                         case "plan":
                         case "command_execution":
-                            var key = ContentField(kind);
-                            string old = (string?)before[ContentField(entry.Kind)] ?? "";
+                            var key = SessionEntry.TextField(kind);
+                            string old = (string?)before[SessionEntry.TextField(entry.Kind)] ?? "";
                             if (old.StartsWith((string?)next[key] ?? "", StringComparison.Ordinal)) next[key] = old;
                             break;
                         case "plan_mode_entered":
@@ -520,7 +563,11 @@ public sealed class SessionTimeline
                 }
                 entry.Event = incoming;
             }
-            if (complete) entry.EndedAt = ts;
+        }
+        if (complete)
+        {
+            entry.Finished = true;
+            entry.EndedAt = ts ?? entry.EndedAt;
         }
         if (entry.Work && Current is { Closed: false } current)
             current.Tool(id, ts, !entry.Background && !complete && ((string?)data["type"] == "item_started"
@@ -552,13 +599,6 @@ public sealed class SessionTimeline
         target.Changes = new() { ["completeness"] = "partial", ["changes"] = new JsonArray([.. files.Values]) };
     }
 
-    private static string ContentField(string kind) => kind switch
-    {
-        "command_execution" => "output",
-        "plan" => "markdown",
-        _ => "text"
-    };
-
     private SessionEntry? Delta(JsonObject data, int row, long? ts)
     {
         string id = (string?)data["item_id"] ?? "";
@@ -572,11 +612,10 @@ public sealed class SessionTimeline
         if (Last(id) is { } entry && (entry.Background || entry.Turn == turns.Count - 1))
         {
             if (entry.Kind != kind && !(kind == "assistant_message" && entry.Kind == "plan")) return null;
-            string field = ContentField(entry.Kind);
-            entry.Content[field] = ((string?)entry.Content[field] ?? "") + text;
+            entry.Append(text);
             return entry;
         }
-        var content = new JsonObject { ["kind"] = kind, [ContentField(kind)] = text };
+        var content = new JsonObject { ["kind"] = kind, [SessionEntry.TextField(kind)] = text };
         if (kind == "command_execution")
         {
             content["command"] = "";
