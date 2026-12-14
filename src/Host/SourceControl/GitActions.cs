@@ -19,8 +19,12 @@ internal sealed class GitSelection : IDisposable
 
     internal async Task PrepareAsync()
     {
-        var head = await checkout.OptionalAsync("rev-parse", "--verify", "HEAD");
-        await staged.ReadAsync("read-tree", head ?? "--empty");
+        if ((await checkout.RunAsync(["ls-files", "--unmerged", "-z"], 1)).RequireSuccess("git ls-files").Data.Length != 0)
+            throw new ProtocolException("git_conflicts", "Resolve and stage all merge conflicts before committing.");
+        var tree = selection == null
+            ? await checkout.ReadAsync("write-tree")
+            : await checkout.OptionalAsync("rev-parse", "--verify", "HEAD") ?? "--empty";
+        await staged.ReadAsync("read-tree", tree);
         if (selection == null) await staged.ReadAsync("add", "-A");
         else (await staged.RunAsync(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], input: selection))
             .RequireSuccess("git add");
@@ -86,6 +90,7 @@ internal sealed class GitSelection : IDisposable
 public sealed partial class SourceControlModule
 {
     private readonly HashSet<string> writing = new(WorkspaceAccess.PathComparer);
+    private readonly HashSet<string> runningActions = [];
     private readonly Dictionary<string, (string Root, string Head)> pendingPush = [];
 
     private static string[]? Included(JsonObject args)
@@ -111,7 +116,7 @@ public sealed partial class SourceControlModule
             await selection.PrepareAsync();
             return await selection.PromptAsync();
         }, call.Cancel);
-        if (host.Session(session.Id).Cwd != cwd) throw new ProtocolException("git_session_moved", "The thread changed folders.");
+        CheckCheckout(session, cwd);
         var provider = host.Providers ?? throw new ProtocolException("provider_unavailable", "Claude Code is unavailable.");
         var message = (await provider.GenerateAsync(new ProviderLaunch(session.Id, "claude_code", cwd), prompt, call.Cancel)).Trim();
         if (message.Length == 0) throw new ProtocolException("empty_message", "The model returned an empty commit message.");
@@ -136,6 +141,13 @@ public sealed partial class SourceControlModule
     private async Task<string> RunGitAsync(HostCall call)
     {
         var session = host.Session(call.SessionId);
+        if (!runningActions.Add(session.Id)) throw Busy(session);
+        try { return await PerformGitAsync(call, session); }
+        finally { runningActions.Remove(session.Id); }
+    }
+
+    private async Task<string> PerformGitAsync(HostCall call, SessionState session)
+    {
         var cwd = session.Cwd;
         var action = call.Args.Required("action");
         if (action is not ("InitializeGit" or "Commit" or "CommitPush" or "Push" or "Pull" or "PublishBranch"))
@@ -147,6 +159,7 @@ public sealed partial class SourceControlModule
             throw new ProtocolException("empty_message", "A commit message is required.");
         var root = await new GitProcess(cwd, call.Cancel).RootAsync() ?? cwd;
         var git = new GitProcess(root, call.Cancel);
+        CheckCheckout(session, cwd);
         Acquire(root, session);
         var operation = host.NextOperationId();
         var retry = (JsonObject)call.Args.DeepClone();
@@ -173,8 +186,7 @@ public sealed partial class SourceControlModule
                     using (var selection = new GitSelection(git, status.Select(selected)))
                     {
                         await selection.PrepareAsync();
-                        if (host.Session(session.Id).Cwd != cwd)
-                            throw new ProtocolException("git_session_moved", "The thread changed folders.");
+                        CheckCheckout(session, cwd);
                         transcript = await selection.CommitAsync(message!, feature);
                     }
                     if (action == "CommitPush")
@@ -186,6 +198,7 @@ public sealed partial class SourceControlModule
                         retry["message"] = null;
                         retry["included"] = null;
                         pendingPush[session.Id] = (root, await git.ReadAsync("rev-parse", "HEAD"));
+                        CheckCheckout(session, cwd);
                         transcript += "\n" + await PushAsync(git, session.Id, branch, publish);
                     }
                     break;
@@ -223,11 +236,21 @@ public sealed partial class SourceControlModule
         return output.Trim();
     }
 
+    private void CheckCheckout(SessionState session, string cwd)
+    {
+        if (host.Session(session.Id) != session || session.Cwd != cwd)
+            throw new ProtocolException("git_session_moved", "The thread changed folders.");
+    }
+
     private void Acquire(string root, SessionState session)
     {
-        if (writing.Add(root)) return;
+        if (!writing.Add(root)) throw Busy(session);
+    }
+
+    private ProtocolException Busy(SessionState session)
+    {
         host.Notify("toast", Wire.Tag("git_busy"), session.Id);
-        throw new ProtocolException("git_busy", "Another Git action is already running in this checkout.");
+        return new ProtocolException("git_busy", "Another Git action is already running in this checkout.");
     }
 
     private void Release(string root, SessionState session)
@@ -260,6 +283,7 @@ public sealed partial class SourceControlModule
         var branch = call.Args.Required("branch");
         var git = new GitProcess(session.Cwd, call.Cancel);
         var root = await git.RootAsync() ?? throw new ProtocolException("git_failed", "Not a Git repository.");
+        CheckCheckout(session, git.Directory);
         Acquire(root, session);
         try
         {
@@ -267,6 +291,9 @@ public sealed partial class SourceControlModule
                 throw new ProtocolException("unknown_branch", "Unknown local branch.");
             if ((await git.ReadAsync("status", "--porcelain")).Length != 0)
                 throw new ProtocolException("dirty_checkout", "Commit or stash your changes before switching branches.");
+            CheckCheckout(session, git.Directory);
+            if ((bool?)session.Status["checkout_blocked"] == true)
+                throw new ProtocolException("git_busy", "A turn is running in this thread.");
             await git.ReadAsync("checkout", branch);
             host.Notify("notice", Wire.Tag("switched_branch", new JsonObject { ["branch"] = branch }), session.Id);
             return Wire.Unit();
