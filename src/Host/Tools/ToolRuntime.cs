@@ -18,6 +18,7 @@ public partial interface IWorkspaceGit
 
 public partial interface IRemoteRuntime
 {
+    bool HasMachineLink { get; }
     Task<JsonObject> InvokeControlAsync(SessionState caller, string tool, JsonObject args, CancellationToken cancel);
 }
 
