@@ -10,7 +10,7 @@ public sealed partial class Workspace
 {
     private readonly Dictionary<(string Host, string Session), MessageDraft> messageDrafts = [];
     private readonly ConversationLog conversationLog = new();
-    private ListNode<ConversationEntry, string>? messageList;
+    private ListNode<ConversationPresentation.Row, string>? messageList;
     private readonly string rewindClient = Guid.NewGuid().ToString("N");
     private readonly Signal<string?> hoveredEntry = new(null);
     private string? latestUserKey;
@@ -279,13 +279,14 @@ public sealed partial class Workspace
 
     private Node ConversationHistory()
     {
+        var presentation = new ConversationPresentation();
         var list = List(() =>
             {
                 _ = Revision;
-                return ConversationRows();
+                return presentation.Update(HostId, SessionId, ConversationRows(), SessionStatus?["running_turn"] != null);
             },
-            entry => entry.Key,
-            entry => RenderConversationEntry(entry)).Gap(16).Grow().TestId("conversation-timeline");
+            row => row.Entry.Key,
+            row => RenderConversationEntry(row.Entry, row.Response)).Gap(16).Grow().TestId("conversation-timeline");
         messageList = list;
         var jump = Show(() => list.ViewportSize.Height > 0 &&
                 list.MaxScrollOffset.Y - list.ScrollOffset.Y > list.ViewportSize.Height,

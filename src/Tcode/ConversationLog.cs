@@ -6,6 +6,7 @@ internal sealed record ConversationEntry(string Key, string Kind, JsonNode Data,
 {
     internal IReadOnlyList<ConversationEntry>? Activities { get; init; }
     internal long? FinishedAt { get; init; }
+    internal bool Streaming { get; init; }
     internal bool ActionsInFooter { get; init; }
     internal bool HasFollowingTurn { get; init; }
     internal ConversationEntry? FooterMessage { get; init; }
@@ -98,6 +99,8 @@ internal sealed partial class ConversationLog
             case "turn_completed":
                 int finished = turnStarts.GetValueOrDefault(Get(entry, "turn_id"), turnStart);
                 if (turns.TryGetValue(finished, out var ended)) turns[finished] = ended with { Completed = entry["status"] != null };
+                for (int at = entries.Count - 1; at >= 0 && entries[at].Position >= finished; at--)
+                    if (entries[at].Streaming) entries[at] = entries[at] with { Streaming = false };
                 closed = true;
                 break;
             case "turn_checkpoint":
@@ -190,7 +193,11 @@ internal sealed partial class ConversationLog
                     finishedAt ??= old.FinishedAt;
                     if (author.Length == 0) author = old.Author;
                 }
-                Put(new(key, kind, content, text, author, position, elided, Get(entry, "id")) { FinishedAt = finishedAt });
+                Put(new(key, kind, content, text, author, position, elided, Get(entry, "id"))
+                {
+                    FinishedAt = finishedAt,
+                    Streaming = kind is "assistant_message" or "plan" && type != "item_completed" && finishedAt == null
+                });
                 return;
             case "delta":
                 key = "item//" + Get(entry, "item_id");
@@ -207,7 +214,8 @@ internal sealed partial class ConversationLog
                         EnsureTurn(turnStart);
                         turns[turnStart] = turns[turnStart] with { LastAnswer = key };
                     }
-                    Put(new(key, kind, entry, Get(entry, "text"), "", position, 0));
+                    Put(new(key, kind, entry, Get(entry, "text"), "", position, 0, Get(entry, "item_id"))
+                        { Streaming = kind == "assistant_message" });
                 }
                 return;
             case "turn_changes_updated":

@@ -27,7 +27,7 @@ public sealed partial class Workspace
         return available.Height(Design.Compact ? 44 : 24).FocusVisible(style => style.Opacity(1));
     }
 
-    private Node RenderConversationEntry(ConversationEntry entry)
+    private Node RenderConversationEntry(ConversationEntry entry, Signal<ConversationPresentation.Answer>? response)
     {
         Node body;
         if (entry.Kind is "user_message" or "steer_requested" or "steer_accepted" or "assistant_message" or "plan" or "turn_time")
@@ -47,7 +47,7 @@ public sealed partial class Workspace
             body = Dynamic(() =>
             {
                 var (rewind, fork) = targets.Value;
-                return Reactive.Untracked(() => BuildConversationEntry(entry, rewind, fork));
+                return Reactive.Untracked(() => BuildConversationEntry(entry, rewind, fork, response));
             });
         }
         else body = BuildConversationEntry(entry);
@@ -57,7 +57,8 @@ public sealed partial class Workspace
             .TestId("chat-message/" + entry.Key);
     }
 
-    private Node BuildConversationEntry(ConversationEntry entry, RewindChoice? availableRewind = null, ForkChoice? fork = null)
+    private Node BuildConversationEntry(ConversationEntry entry, RewindChoice? availableRewind = null, ForkChoice? fork = null,
+        Signal<ConversationPresentation.Answer>? response = null)
     {
         var value = entry.Data;
         string id = SessionId, host = HostId;
@@ -98,9 +99,11 @@ public sealed partial class Workspace
                 break;
             case "assistant_message":
             case "plan":
-                var assistant = Column(LinkedMarkdown(entry.Text)).Gap(2);
-                var answerMenu = CopyMenu(entry.Text);
-                if (!entry.ActionsInFooter) assistant.Add(MessageActions(entry, AnswerActions(entry, host, id, fork), false));
+                string CurrentText() => response?.Value.Text ?? entry.Text;
+                var assistant = Column(MessageMarkdown(CurrentText, () => response?.Value.Streaming == true, this)).Gap(2);
+                var answerMenu = CopyMenu(CurrentText);
+                assistant.Add(Show(() => !(response?.Value.ActionsInFooter ?? entry.ActionsInFooter),
+                    () => MessageActions(entry, AnswerActions(entry, host, id, fork, CurrentText), false)));
                 if (fork is {} through)
                     answerMenu.Add(MenuFlyoutItem(L("fork.action"), () => _ = ForkMessage(host, id, entry.Key, through), isEnabled: () => !through.Blocked));
                 item = answerMenu.Count == 0 ? assistant : assistant.ContextMenu(answerMenu.ToArray());
@@ -221,13 +224,15 @@ public sealed partial class Workspace
         return item;
     }
 
-    private Node CopyMessage(string text, string? key = null, bool code = false)
+    private Node CopyMessage(string text, string? key = null, bool code = false) => CopyMessage(() => text, key, code);
+
+    private Node CopyMessage(Func<string> text, string? key = null, bool code = false)
     {
         var copied = new Signal<bool>(false);
         async void Copy()
         {
             if (window.Clipboard is not { } clipboard) return;
-            await clipboard.SetTextAsync(text);
+            await clipboard.SetTextAsync(text());
             if (Unmounted.IsCancellationRequested) return;
             window.Post(() => copied.Value = true);
             try { await Task.Delay(2000, Unmounted); window.Post(() => copied.Value = false); }
@@ -244,12 +249,15 @@ public sealed partial class Workspace
         return conversationLog;
     }
 
-    private List<MenuEntry> CopyMenu(string text) => string.IsNullOrWhiteSpace(text) ? [] :
-        [MenuFlyoutItem(L("chat.copy_message"), () => { if (window.Clipboard is { } cb) _ = cb.SetTextAsync(text); })];
+    private List<MenuEntry> CopyMenu(string text) => string.IsNullOrWhiteSpace(text) ? [] : CopyMenu(() => text);
 
-    private Node AnswerActions(ConversationEntry entry, string host, string id, ForkChoice? choice)
+    private List<MenuEntry> CopyMenu(Func<string> text) =>
+        [MenuFlyoutItem(L("chat.copy_message"), () => { if (window.Clipboard is { } cb) _ = cb.SetTextAsync(text()); })];
+
+    private Node AnswerActions(ConversationEntry entry, string host, string id, ForkChoice? choice,
+        Func<string>? liveText = null)
     {
-        var row = Wrap(CopyMessage(entry.Text, entry.Key)).Gap(2);
+        var row = Wrap(CopyMessage(liveText ?? (() => entry.Text), entry.Key)).Gap(2);
         if (choice is {} fork)
         {
             string label = L(fork.Blocked ? "fork.blocked" : "fork.action");

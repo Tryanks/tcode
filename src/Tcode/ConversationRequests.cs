@@ -88,7 +88,7 @@ public sealed partial class Workspace
                 details.Add(Text(description).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted).Wrap());
             if (Field(kind, "cwd") is { Length: > 0 } cwd)
                 details.Add(Text(L("approval.in_directory").Replace("%{cwd}", cwd)).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted).Wrap().Selectable());
-            if (Field(kind, "markdown") is { Length: > 0 } markdown) details.Add(MessageMarkdown(markdown));
+            if (Field(kind, "markdown") is { Length: > 0 } markdown) details.Add(LinkedMarkdown(markdown));
             if (kind?["changes"] is JsonArray changes) details.Add(ChangedFiles(changes));
             if (Field(request, "reason") is { Length: > 0 } reason) details.Add(Text(reason).Wrap().Selectable());
             if (Field(request, "blocked_path") is { Length: > 0 } path)

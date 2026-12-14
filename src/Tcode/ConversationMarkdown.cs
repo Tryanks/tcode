@@ -3,9 +3,9 @@ using Fuju.Fluent;
 using Fuju.Imaging;
 using System.Text;
 using System.Text.RegularExpressions;
-using Fuju.Theming;
+using Fuju.Animation;
+using Md = Fuju.Markdown;
 using Markdig;
-using Markdig.Extensions.Tables;
 using Markdig.Extensions.Mathematics;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
@@ -20,127 +20,69 @@ public sealed partial class Workspace
     private Node LinkedMarkdown(string source) => MessageMarkdown(source, this);
 
     internal static Node MessageMarkdown(string source, Workspace? open = null) =>
-        MarkdownChildren(Markdown.Parse(source, MarkdownParser), open);
+        MessageMarkdown(() => source, static () => false, open);
 
-    private static Node MarkdownChildren(ContainerBlock blocks, Workspace? open)
+    internal static Md.MarkdownView MessageMarkdown(Func<string> source, Func<bool> streaming, Workspace? open = null)
     {
-        var column = Column().AlignItems(Align.Stretch);
-        for (int i = 0; i < blocks.Count; i++)
-        {
-            var block = blocks[i];
-            Node body = MarkdownBlock(block, open);
-            if (i < blocks.Count - 1)
-                body = Column(body).AlignItems(Align.Stretch).Padding(0, 0, 0, block is HeadingBlock ? 5 : 14);
-            column.Add(body);
-        }
-        return column;
-    }
-
-    private static Node MarkdownBlock(Block block, Workspace? open)
-    {
-        switch (block)
-        {
-            case HeadingBlock heading:
-                return InlineText(heading.Inline, open).FontSize(heading.Level switch { 1 => 18, 2 => 16, _ => 14 })
-                    .FontWeight(heading.Level switch { 1 => 700, 6 => 500, _ => 600 });
-            case MathBlock formula:
-                return new Formula(formula.Lines.ToString(), true, open?.locale ?? new Locale());
-            case FencedCodeBlock math when math.Info?.ToLowerInvariant() is "latex" or "tex" or "math":
-                return new Formula(math.Lines.ToString(), true, open?.locale ?? new Locale());
-#if !TCODE_BROWSER
-            case FencedCodeBlock fence when string.Equals(fence.Info, "mermaid", StringComparison.OrdinalIgnoreCase):
-                return new MermaidFence(fence.Lines.ToString(), open?.locale ?? new Locale(), open);
-#endif
-            case FencedCodeBlock fenced when fenced.Info is { Length: > 0 } language:
-                return CodeFence(new HighlightedCode(fenced.Lines.ToString(), language), fenced.Lines.ToString(), open);
-            case CodeBlock code:
-                return CodeFence(Text(code.Lines.ToString()).Font(CodeFont).Selectable(), code.Lines.ToString(), open);
-            case ParagraphBlock paragraph when open != null && paragraph.Inline?.FirstChild is LinkInline { IsImage: true, NextSibling: null } image
-                && open.MarkdownImage(image, null) is { } blockImage:
-                return blockImage;
-            case ParagraphBlock paragraph:
-                return InlineText(paragraph.Inline, open);
-            case Table table:
-                var grid = Column().Gap(4);
-                foreach (var row in table.OfType<TableRow>())
-                {
-                    var columns = Row().Gap(12).AlignItems(Align.Start);
-                    foreach (var cell in row.OfType<TableCell>()) columns.Add(MarkdownChildren(cell, open).Grow());
-                    grid.Add(columns.FontWeight(row.IsHeader ? 600 : 400));
-                }
-                return grid;
-            case ListBlock list:
-                return MarkdownList(list, open);
-            case QuoteBlock quote:
-                return MarkdownChildren(quote, open).Padding(12, 2, 0, 2).Italic();
-            case ThematicBreakBlock:
-                return Separator();
-            case ContainerBlock children:
-                return MarkdownChildren(children, open);
-            case LeafBlock leaf:
-                return leaf.Inline is null ? Text(leaf.Lines.ToString()).Wrap().Selectable() : InlineText(leaf.Inline, open);
-            default:
-                return Column();
-        }
-    }
-
-    private static Node MarkdownList(ListBlock list, Workspace? open)
-    {
-        int depth = 0;
-        for (Block? parent = list.Parent; parent != null; parent = parent.Parent)
-            if (parent is ListBlock) depth++;
-        int.TryParse(list.OrderedStart, out int start);
-        string[] bullets = ["•", "◦", "▪", "‣", "⁃"];
-        var items = Column().AlignItems(Align.Stretch);
-        int index = 0;
-        foreach (var item in list.OfType<ListItemBlock>())
-        {
-            string prefix = list.IsOrdered
-                ? MarkdownOrdinal((long)start + index, start == 0 ? 0 : depth) + "."
-                : bullets[Math.Min(depth, bullets.Length - 1)];
-            var rows = Column().AlignItems(Align.Stretch).Gap(list.IsLoose ? 8 : 0);
-            for (int i = 0; i < item.Count; i++)
+        var language = open?.locale ?? new Locale();
+        var diagrams = new Dictionary<int, MermaidPreview>();
+        var view = Md.MarkdownUI.Markdown(source, streaming)
+            .Pacing(Md.MarkdownPacing.Smooth(320, TimeSpan.FromMilliseconds(240)))
+            .Reveal(TextEffects.Fade(Motion.Milliseconds(140), TimeSpan.FromMilliseconds(8), TextEffectUnit.Word))
+            .CopyLabel(language.Get("markdown.code_copy"))
+            .Render<Md.Paragraph>(paragraph => SpecialParagraph(source(), paragraph, language, open))
+            .Render<Md.CodeBlock>(block =>
             {
-                var child = item[i];
-                var body = MarkdownBlock(child, open);
-                if (i == 0 && child is ParagraphBlock)
-                    // Fuju hangs a trailing breakable space. The prefix occupies its full width.
-                    rows.Add(Row(Text(prefix + "\u00A0").FontSize(16).LineHeight(26), body.Grow()).AlignItems(Align.Start));
-                else
-                    rows.Add(Column(body).AlignItems(Align.Stretch).Padding(child is ListBlock ? 16 : 20, 0, 0, 0));
-            }
-            items.Add(rows);
-            index++;
-        }
-        return items;
+                if (block.Language.Length == 0) return null;
+                var text = block.Code.EndsWith('\n') ? block.Code[..^1] : block.Code;
+                switch (block.Language.ToLowerInvariant())
+                {
+                    case "latex": case "tex": case "math":
+                        return new Formula(text, true, language);
+                    case "mermaid":
+                        if (!diagrams.TryGetValue(block.SourceStart, out var preview))
+                            diagrams.Add(block.SourceStart, preview = new());
+                        return new MermaidFence(text, language, open, preview, () => !block.IsClosed && streaming());
+                    default:
+                        return CodeFence(new HighlightedCode(text, block.Language), text, open);
+                }
+            });
+        if (open != null)
+            view.Images((address, title) => open.MarkdownImage(address, title, null))
+                .OnLinkClick(open.OpenDestination);
+        return view;
     }
 
-    private static string MarkdownOrdinal(long ordinal, int depth)
+    private static Node? SpecialParagraph(string source, Md.Paragraph paragraph, Locale language, Workspace? open)
     {
-        if (depth == 0) return ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        char first = depth == 1 ? 'A' : 'a';
-        string result = "";
-        while (ordinal > 0)
-        {
-            ordinal--;
-            result = (char)(first + ordinal % 26) + result;
-            ordinal /= 26;
-        }
-        return result;
+        int start = Math.Clamp(paragraph.SourceStart, 0, source.Length);
+        int end = Math.Clamp(paragraph.SourceEnd, start, source.Length);
+        var section = source.AsSpan(start, end - start);
+        if (!section.Contains('$') && !section.Contains(@"\(", StringComparison.Ordinal) && !section.Contains(@"\[", StringComparison.Ordinal) &&
+            !section.Contains("[![", StringComparison.Ordinal)) return null;
+        var blocks = Markdown.Parse(section.ToString(), MarkdownParser);
+        if (blocks.Count != 1) return null;
+        if (blocks[0] is MathBlock formula) return new Formula(formula.Lines.ToString(), true, language);
+        if (blocks[0] is not ParagraphBlock { Inline: { } inline }) return null;
+        if (!inline.Descendants().Any(child => child is MathInline or MathNotation or LinkInline { IsImage: true }))
+            return null;
+        return InlineText(inline, open);
     }
 
     private static Node CodeFence(Node code, string source, Workspace? owner)
     {
         var viewport = ScrollView(code.FontSize(13).LineHeight(26), ScrollAxes.Horizontal)
             .TestId("markdown-code-viewport");
-        // GPUI paints the code surface one pixel below the surrounding paragraph boxes.
         var card = Stack(Column(viewport).AlignItems(Align.Stretch).Padding(14)).AlignItems(Align.Stretch)
-            .Background(Design.MutedSurface).CornerRadius(12).Translate(0, 1);
-        if (owner == null || source.Length == 0) return card;
-        var corner = Stack(owner.CopyMessage(source, code: true)).Background(Design.MutedSurface).CornerRadius(8);
+            .Background(Design.MutedSurface).CornerRadius(12);
+        if (source.Length == 0) return card;
+        var window = AppWindow.Current;
+        string copy = owner?.L("markdown.code_copy") ?? new Locale().Get("markdown.code_copy");
+        void Copy() { if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(source); }
+        var corner = Stack(owner?.CopyMessage(source, code: true) ?? Design.IconButton("copy", copy, Copy, 14, 24))
+            .Background(Design.MutedSurface).CornerRadius(8);
         card.Add(Column(corner).Padding(0, 4, 4, 0).AlignSelf(Align.End, Align.Start));
-        return card.ContextMenu(MenuFlyoutItem(owner.L("markdown.code_copy"),
-            () => { if (owner.window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(source); }));
+        return card.ContextMenu(MenuFlyoutItem(copy, Copy));
     }
 
     private static TextNode InlineText(ContainerInline? inline, Workspace? open)
@@ -214,11 +156,20 @@ public sealed partial class Workspace
         if (image.Url is not { Length: > 0 } address) return null;
         string title = string.Concat(image.Descendants().OfType<LiteralInline>().Select(part => part.Content.ToString()));
         if (title.Length == 0) title = image.Title ?? L("markdown.open_image");
-        Action? redirect = link == null ? null : () =>
-        {
-            if (Uri.TryCreate(link, UriKind.Absolute, out var uri) && WebLink(uri) is { } web) _ = UriLauncher.Open(web);
-            else _ = OpenMessageLink(link);
-        };
+        return MarkdownImage(address, title, link);
+    }
+
+    private void OpenDestination(string address)
+    {
+        if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && WebLink(uri) is { } web) _ = UriLauncher.Open(web);
+        else _ = OpenMessageLink(address);
+    }
+
+    private Node? MarkdownImage(string address, string title, string? link)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return null;
+        if (title.Length == 0) title = L("markdown.open_image");
+        Action? redirect = link == null ? null : () => OpenDestination(link);
         if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && !uri.IsFile)
         {
             if (uri.Scheme is "https" or "http") return RemoteMarkdownImage(uri, title, redirect);
@@ -252,7 +203,6 @@ public sealed partial class Workspace
             thumbnail.ErrorContent(error =>
             {
                 if (error is not ImageDecodeException) return Text(title).Wrap();
-                // Image services can return SVG from URLs without a filename or extension.
                 chosen = vector;
                 return Thumbnail(vector).ErrorContent(_ => Text(title).Wrap());
             });

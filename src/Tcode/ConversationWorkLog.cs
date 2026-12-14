@@ -141,7 +141,7 @@ public sealed partial class Workspace
                 open.Value = !open.Value;
             });
         return Column(header,
-            Show(() => open.Value, () => Column(items.Select(RenderConversationEntry).ToArray()).Gap(4).Padding(22, 0, 0, 0)))
+            Show(() => open.Value, () => Column(items.Select(entry => RenderConversationEntry(entry, null)).ToArray()).Gap(4).Padding(22, 0, 0, 0)))
             .AlignItems(Align.Stretch).Gap(4);
     }
 
