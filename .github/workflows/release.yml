@@ -1,0 +1,571 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  DOTNET_NOLOGO: 'true'
+  TCODE_DISABLE_STARTUP_CHECKS: '1'
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+      revision: ${{ steps.release.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - id: release
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9.-]*)?$ ]]
+          prerelease=false
+          if [[ "$TAG" == *-* ]]; then prerelease=true; fi
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+            echo "prerelease=$prerelease"
+            echo "revision=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+  browser:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.setup.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet workload install wasm-tools --skip-manifest-update
+      - run: dotnet publish src/Web -c Release -warnaserror -p:Version=${{ needs.setup.outputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: src/Web/bin/Release/net11.0/publish/wwwroot
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [setup, browser]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, rid: osx-arm64 }
+          - { os: windows-latest, rid: win-x64 }
+          - { os: windows-11-arm, rid: win-arm64 }
+          - { os: ubuntu-latest, rid: linux-x64 }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
+    env:
+      VERSION: ${{ needs.setup.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.setup.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@v5
+        with:
+          name: web-dist
+          path: artifacts/wwwroot
+      - uses: ./.github/actions/package-desktop
+        with:
+          rid: ${{ matrix.rid }}
+          version: ${{ needs.setup.outputs.version }}
+
+      - name: Sign, notarize, and package macOS
+        id: macos_sign
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          app="dist/Tcode.app"
+          zip="dist/tcode-${VERSION}-macos-arm64.zip"
+          dmg="dist/tcode-${VERSION}-macos-arm64.dmg"
+
+          missing=()
+          for var in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD MACOS_SIGN_IDENTITY \
+                     MACOS_NOTARY_APPLE_ID MACOS_NOTARY_TEAM_ID MACOS_NOTARY_PASSWORD; do
+            [[ -n "${!var:-}" ]] || missing+=("$var")
+          done
+          signed=false
+          if (( ${#missing[@]} == 0 )); then
+            signed=true
+          elif (( ${#missing[@]} < 6 )); then
+            echo "::error::macOS signing partially configured; missing: ${missing[*]}" >&2
+            exit 1
+          else
+            echo "::notice::macOS signing secrets not configured — shipping an unsigned build."
+          fi
+
+          notarize() {
+            local out status id
+            out="$(xcrun notarytool submit "$1" \
+              --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_NOTARY_TEAM_ID" \
+              --password "$MACOS_NOTARY_PASSWORD" --wait --output-format json)"
+            status="$(printf '%s' "$out" | plutil -extract status raw -)"
+            id="$(printf '%s' "$out" | plutil -extract id raw -)"
+            if [[ "$status" != "Accepted" ]]; then
+              echo "::error::notarization $status for $1" >&2
+              xcrun notarytool log "$id" --apple-id "$MACOS_NOTARY_APPLE_ID" \
+                --team-id "$MACOS_NOTARY_TEAM_ID" --password "$MACOS_NOTARY_PASSWORD" >&2 || true
+              exit 1
+            fi
+          }
+
+          if [[ "$signed" == "true" ]]; then
+            # Delete the temporary signing keychain and certificate even if signing fails.
+            keychain="$RUNNER_TEMP/tcode-signing.keychain-db"
+            cert_path="$RUNNER_TEMP/developer_id.p12"
+            trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -f "$cert_path"' EXIT
+            keychain_password="$(openssl rand -base64 24)"
+            echo "$MACOS_CERTIFICATE" | base64 --decode > "$cert_path"
+            security create-keychain -p "$keychain_password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$keychain_password" "$keychain"
+            security import "$cert_path" -P "$MACOS_CERTIFICATE_PASSWORD" \
+              -t cert -f pkcs12 -k "$keychain" -T /usr/bin/codesign -T /usr/bin/security
+            security set-key-partition-list -S apple-tool:,apple: \
+              -k "$keychain_password" "$keychain" >/dev/null
+            security list-keychain -d user -s "$keychain" login.keychain-db
+            rm -f "$cert_path"
+
+            # The .NET host, native libraries and diagnostic utilities run as
+            # nested code. Sign those before sealing the outer bundle.
+            while IFS= read -r -d '' binary; do
+              if [[ "$binary" != "$app/Contents/MacOS/Tcode" ]] && file -b "$binary" | grep -q '^Mach-O'; then
+                codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" "$binary"
+              fi
+            done < <(find "$app/Contents/MacOS" -type f -print0)
+            codesign --force --timestamp --options runtime \
+              --entitlements assets/macos/tcode.entitlements \
+              --sign "$MACOS_SIGN_IDENTITY" "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            "$app/Contents/MacOS/Tcode" --version | grep -F "$VERSION"
+
+            # Notarize + staple the app, so the .zip (built next) carries its ticket.
+            notarize_zip="$RUNNER_TEMP/tcode-notarize.zip"
+            ditto -c -k --sequesterRsrc --keepParent "$app" "$notarize_zip"
+            notarize "$notarize_zip"
+            xcrun stapler staple "$app"
+            rm -f "$notarize_zip"
+
+            codesign -dv --verbose=4 "$app" 2>&1 | grep -q 'flags=.*runtime' \
+              || { echo "::error::hardened runtime flag missing on the app" >&2; exit 1; }
+            spctl -a -vvv -t exec "$app"
+          fi
+
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+
+          mkdir -p dmg-root
+          ditto "$app" "dmg-root/Tcode.app"
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname Tcode -srcfolder "$PWD/dmg-root" -ov \
+            -fs HFS+ -format UDZO "$PWD/$dmg"
+
+          if [[ "$signed" == "true" ]]; then
+            # The DMG needs its own notarization ticket, separate from the app inside.
+            codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$dmg"
+            notarize "$dmg"
+            xcrun stapler staple "$dmg"
+            spctl -a -vvv -t open --context context:primary-signature "$dmg"
+            echo "::notice::macOS build signed and notarized (app + DMG)."
+          fi
+
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.rid }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    needs: setup
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.setup.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - name: Build an unsigned iPhone and iPad archive for user signing
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          dotnet workload install ios --skip-manifest-update
+          dotnet build src/Mobile -c Release -f net11.0-ios -r ios-arm64 \
+            -p:Version="$VERSION" -p:ApplicationDisplayVersion="${VERSION%%-*}" \
+            -p:ApplicationVersion="$GITHUB_RUN_NUMBER" -p:_IsPublishing=true -p:EnableCodeSigning=false
+          stage="$RUNNER_TEMP/iphone"
+          mkdir -p "$stage/Payload" dist
+          ditto src/Mobile/bin/Release/net11.0-ios/ios-arm64/Tcode.app "$stage/Payload/Tcode.app"
+          plutil -lint "$stage/Payload/Tcode.app/Info.plist"
+          test -s "$stage/Payload/Tcode.app/Tcode"
+          (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/dist/tcode-$VERSION-ios-arm64-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-ios-arm64
+          path: dist/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.setup.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: |
+          dotnet workload install android --skip-manifest-update
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+      - name: Sign and verify the Android APK
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=()
+          for var in ANDROID_KEYSTORE ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [[ -n "${!var:-}" ]] || missing+=("$var")
+          done
+          args=()
+          if (( ${#missing[@]} == 0 )); then
+            keystore="$RUNNER_TEMP/tcode-release.jks"
+            umask 077
+            trap 'rm -f "$keystore"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore"
+            args=(-p:AndroidKeyStore=true "-p:AndroidSigningKeyStore=$keystore" "-p:AndroidSigningKeyAlias=$ANDROID_KEY_ALIAS"
+              -p:AndroidSigningStorePass=env:ANDROID_KEYSTORE_PASSWORD -p:AndroidSigningKeyPass=env:ANDROID_KEY_PASSWORD)
+          elif (( ${#missing[@]} == 4 )); then
+            echo "::notice::No Android signing credentials configured. Using a debug signature."
+          else
+            echo "::error::Incomplete Android signing configuration. Missing ${missing[*]}"
+            exit 1
+          fi
+          dotnet publish src/Mobile -c Release -f net11.0-android -r android-arm64 \
+            -p:Version="$VERSION" -p:ApplicationDisplayVersion="$VERSION" -p:ApplicationVersion="$((20000 + GITHUB_RUN_NUMBER))" \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" "${args[@]}"
+          mkdir -p dist
+          apk=(src/Mobile/bin/Release/net11.0-android/android-arm64/publish/*-Signed.apk)
+          test "${#apk[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "${apk[0]}"
+          cp "${apk[0]}" "dist/tcode-$VERSION-android-arm64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-android-arm64
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  container-images:
+    needs: [setup, package, android, ios]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, rid: linux-x64, os: ubuntu-latest }
+          - { arch: arm64, rid: linux-arm64, os: ubuntu-24.04-arm }
+    env:
+      VERSION: ${{ needs.setup.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.setup.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@v5
+        with:
+          name: package-${{ matrix.rid }}
+          path: archives
+      - name: Verify both images using the desktop release and the relay archive
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          mkdir -p "dist/$ARCH/Traverse"
+          tar xzf "archives/tcode-$VERSION-$RID.tar.gz"
+          mv "tcode-$VERSION-$RID/lib/tcode" "dist/$ARCH/Tcode"
+          tar xzf "archives/tcode-traverse-$VERSION-$RID.tar.gz" -C "dist/$ARCH/Traverse"
+          docker build --build-arg BINARY_SOURCE=release -t tcode-tests:local .
+          docker build --build-arg BINARY_SOURCE=release -f src/Traverse/Dockerfile -t tcode-traverse-tests:local .
+          dotnet test --project tests/Published -c Release -p:TestContainers=true -- --filter FullyQualifiedName~ContainerTests
+          # Preserve the existing registry address so compose upgrades keep working.
+          echo "HEADLESS_IMAGE=ghcr.io/${REPOSITORY,,}-headless" >> "$GITHUB_ENV"
+          echo "TRAVERSE_IMAGE=ghcr.io/${REPOSITORY,,}-traverse" >> "$GITHUB_ENV"
+          docker tag tcode-tests:local "ghcr.io/${REPOSITORY,,}-headless:$VERSION-$ARCH"
+          docker tag tcode-traverse-tests:local "ghcr.io/${REPOSITORY,,}-traverse:$VERSION-$ARCH"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: anchore/sbom-action/download-syft@v0.24.4
+        id: syft
+
+      - name: Push verified architecture images
+        id: push
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        run: |
+          set -euo pipefail
+          for entry in "headless=$HEADLESS_IMAGE:$VERSION-$ARCH" \
+                       "traverse=$TRAVERSE_IMAGE:$VERSION-$ARCH"; do
+            name="${entry%%=*}"
+            image="${entry#*=}"
+            "$SYFT" scan "docker:$image" --output "spdx-json=$RUNNER_TEMP/$name.spdx.json"
+            docker push "$image"
+            echo "$name=$(docker inspect --format '{{index .RepoDigests 0}}' "$image" | cut -d@ -f2)" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.HEADLESS_IMAGE }}
+          subject-digest: ${{ steps.push.outputs.headless }}
+          sbom-path: ${{ runner.temp }}/headless.spdx.json
+          push-to-registry: true
+
+      - uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.TRAVERSE_IMAGE }}
+          subject-digest: ${{ steps.push.outputs.traverse }}
+          sbom-path: ${{ runner.temp }}/traverse.spdx.json
+          push-to-registry: true
+
+  publish-containers:
+    name: Publish ${{ matrix.image }}
+    needs: [setup, container-images]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        image: [headless, traverse]
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the version tag and stable alias
+        id: manifest
+        env:
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          PRERELEASE: ${{ needs.setup.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${REPOSITORY,,}-${{ matrix.image }}"
+          tags=(--tag "$image:$VERSION")
+          if [[ "$PRERELEASE" == false ]]; then
+            tags+=(--tag "$image:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" \
+            "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ steps.manifest.outputs.image }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
+
+  finalize:
+    needs: [setup, package, android, ios, publish-containers]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.setup.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Check release assets and publish checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.setup.outputs.tag }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          PRERELEASE: ${{ needs.setup.outputs.prerelease }}
+        run: |
+          for platform in macos-arm64 windows-x64 windows-arm64 linux-x64 linux-arm64; do
+            suffix=zip
+            if [[ $platform == linux-* ]]; then suffix=tar.gz; fi
+            test -s "dist/tcode-$VERSION-$platform.$suffix"
+            test -s "dist/tcode-traverse-$VERSION-$platform.$suffix"
+          done
+          test -s "dist/tcode-$VERSION-macos-arm64.dmg"
+          test -s "dist/tcode-$VERSION-ios-arm64-unsigned.ipa"
+          test -s "dist/tcode-$VERSION-android-arm64.apk"
+          cp docker-compose.yml docker-compose.web.yml dist/
+          (cd dist && sha256sum -- * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            opts=()
+            if [[ $PRERELEASE == true ]]; then opts+=(--prerelease); fi
+            gh release create "$TAG" --verify-tag --generate-notes --notes-file docs/release-notes.md "${opts[@]}" dist/*
+          else
+            gh release upload "$TAG" --clobber dist/*
+          fi
+
+  publish-aur:
+    name: Publish to AUR
+    needs: [setup, finalize]
+    if: github.repository == 'Tryanks/tcode' && needs.setup.outputs.prerelease == 'false' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    env:
+      GIT_SSH_COMMAND: ssh -i ~/.ssh/aur -o StrictHostKeyChecking=accept-new
+    steps:
+      - name: Initialize pacman and install dependencies
+        run: |
+          pacman-key --init && pacman-key --populate
+          pacman -Syu --noconfirm --needed git openssh
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.setup.outputs.revision }}
+          path: source
+          sparse-checkout: .github/aur
+          persist-credentials: false
+
+      - name: Download Linux packages
+        uses: actions/download-artifact@v5
+        with:
+          pattern: package-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Calculate SHA256 checksums
+        id: checksums
+        working-directory: dist
+        run: |
+          sha256_x64=$(sha256sum "tcode-${{ needs.setup.outputs.version }}-linux-x64.tar.gz" | cut -d' ' -f1)
+          sha256_arm64=$(sha256sum "tcode-${{ needs.setup.outputs.version }}-linux-arm64.tar.gz" | cut -d' ' -f1)
+          echo "x64=$sha256_x64" >> "$GITHUB_OUTPUT"
+          echo "arm64=$sha256_arm64" >> "$GITHUB_OUTPUT"
+
+      - name: Install SSH key for AUR
+        env:
+          AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          umask 077
+          printf '%s\n' "$AUR_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+
+      - name: Clone AUR repository
+        run: git clone aur@aur.archlinux.org:tcode-bin.git aur-repo
+
+      # The PKGBUILD, dependencies included, comes from the released tag; the AUR
+      # copy is replaced, not patched. Republishing a version the AUR already has
+      # bumps pkgrel so installed packages pick the change up.
+      - name: Write PKGBUILD
+        working-directory: aur-repo
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          SHA256_X64: ${{ steps.checksums.outputs.x64 }}
+          SHA256_ARM64: ${{ steps.checksums.outputs.arm64 }}
+        run: |
+          pkgrel=1
+          if [ -f PKGBUILD ] && [ "$(sed -n 's/^pkgver=//p' PKGBUILD)" = "$VERSION" ]; then
+            pkgrel=$(sed -n 's/^pkgrel=//p' PKGBUILD)
+            cp PKGBUILD PKGBUILD.published
+          fi
+          cp ../source/.github/aur/tcode-bin/PKGBUILD PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" PKGBUILD
+          sed -i "s/^sha256sums_x86_64=('.*')/sha256sums_x86_64=('${SHA256_X64}')/" PKGBUILD
+          sed -i "s/^sha256sums_aarch64=('.*')/sha256sums_aarch64=('${SHA256_ARM64}')/" PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=${pkgrel}/" PKGBUILD
+          if [ -f PKGBUILD.published ]; then
+            if ! cmp -s PKGBUILD PKGBUILD.published; then
+              sed -i "s/^pkgrel=.*/pkgrel=$((pkgrel + 1))/" PKGBUILD
+            fi
+            rm PKGBUILD.published
+          fi
+
+      - name: Generate .SRCINFO
+        working-directory: aur-repo
+        run: |
+          useradd -m builder
+          chown -R builder:builder .
+          runuser -u builder -- makepkg --printsrcinfo > .SRCINFO
+
+      - name: Commit and push to AUR
+        working-directory: aur-repo
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "No changes. AUR package is already up to date."
+            exit 0
+          fi
+          git add PKGBUILD .SRCINFO
+          git commit -m "upstream v${{ needs.setup.outputs.version }}"
+          git push origin master
+          echo "::notice::Published tcode-bin v${{ needs.setup.outputs.version }} to AUR"
