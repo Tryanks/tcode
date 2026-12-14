@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <PackageReference Include="Tomlyn" Version="2.11.2" />
+    <EmbeddedResource Include="Providers/ClaudeModels.json" LogicalName="Tcode.Host.ClaudeModels.json" />
+  </ItemGroup>
+</Project>
