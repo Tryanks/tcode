@@ -17,6 +17,11 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
     private string? previousTurn;
     private bool checkingBackground;
     private JsonArray background = [];
+    private readonly HashSet<string> stoppedCommands = [];
+    private readonly List<(string Id, string Text)> steers = [];
+    private readonly HashSet<string> echoes = [];
+    private string? openQuestion;
+    private JsonArray openQuestions = [];
     private JsonObject Thread => new() { ["threadId"] = SessionId };
     private string RequestedPermission => Options.Selected("permissions") ?? "ask";
 
@@ -124,7 +129,7 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                     tasks.Add(new JsonObject
                     {
                         ["id"] = process, ["name"] = entry.Text("command") ?? process, ["item_id"] = item,
-                        ["kind"] = "command", ["started_at"] = known.Number("started_at") ?? Wire.Now
+                        ["kind"] = "command", ["started_at"] = known.Number("started_at") ?? Wire.Now, ["started_reported"] = false
                     });
                 }
                 if (!JsonNode.DeepEquals(background, tasks))
@@ -161,7 +166,8 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                 retryId = null;
                 Interrupted = false;
                 Emit(AgentKind.TurnRetry, new JsonObject { ["retry"] = null });
-                await SendTurnAsync([], cancel);
+                try { await SendTurnAsync([], cancel); }
+                catch { continuing = false; throw; }
                 return;
             case SessionVerb.Interrupt:
                 if (retryId is not null)
@@ -172,9 +178,7 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                 if (TurnId is not null) await InterruptAsync(cancel);
                 return;
             case SessionVerb.Steer:
-                var request = data.Required("request_id");
-                try { await SteerAsync(Input(data), cancel); Steered(request, true); }
-                catch (RpcFailure e) { Warn(e.Message); Steered(request, false); }
+                await SteerAsync(data.Required("request_id"), Input(data), cancel);
                 return;
             case SessionVerb.SetOption:
                 if (data.Text("id") == "permissions") CodexApi.Permission(data.Text("value") ?? "ask", true);
@@ -198,14 +202,42 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                 Observe(LoadSkillsAsync());
                 return;
             case SessionVerb.StopBackgroundTask:
-                if (data.Text("task_id") is { } process) args["processId"] = process;
-                await Pipe.RequestAsync(args.ContainsKey("processId") ? "thread/backgroundTerminals/terminate" : "thread/backgroundTerminals/clean", args, cancel);
+                var process = data.Text("task_id");
+                if (process is not null) args["processId"] = process;
+                var stopped = background.Where(row => process is null || row.Text("id") == process)
+                    .Select(row => row.Text("item_id")).OfType<string>().ToArray();
+                stoppedCommands.UnionWith(stopped);
+                try
+                {
+                    await Pipe.RequestAsync(process is not null ? "thread/backgroundTerminals/terminate" : "thread/backgroundTerminals/clean", args, cancel);
+                }
+                catch { stoppedCommands.ExceptWith(stopped); throw; }
                 Observe(LoadBackgroundAsync());
                 return;
             case SessionVerb.Rewind when data.Text("mode") == "conversation":
                 args["beforeTurnId"] = data.Required("checkpoint_id");
-                await Pipe.RequestAsync("thread/revert", args, cancel);
+                if (TurnId is null && previousTurn is null && Resume("thread_id") is null)
+                {
+                    RefuseRewind(command, "target_not_found", "This thread has no recorded turns.");
+                    return;
+                }
+                try { await Pipe.RequestAsync("thread/revert", args, cancel); }
+                catch (RpcFailure failure)
+                {
+                    var reason = failure.Message.Contains("ephemeral") || failure.Message.Contains("paginated")
+                        ? "unsupported" : failure.Message.Contains("no rollout") ? "target_not_found" : "other";
+                    RefuseRewind(command, reason, failure.Message);
+                    return;
+                }
                 if (TurnId is not null) Finish("interrupted");
+                ClearPendingInput();
+                WithdrawAll();
+                approvalsByItem.Clear();
+                reviews.Clear();
+                if (retryId is not null) Emit(AgentKind.TurnRetry, new JsonObject { ["retry"] = null });
+                retryId = null;
+                Interrupted = false;
+                continuing = false;
                 var restored = RewindFields(data);
                 restored["later_history"] = "truncated";
                 Emit(AgentKind.RewindCompleted, restored);
@@ -231,13 +263,49 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
     private Task InterruptAsync(CancellationToken cancel) => Pipe.RequestAsync("turn/interrupt",
         new JsonObject { ["threadId"] = SessionId, ["turnId"] = TurnId }, cancel);
 
-    private Task SteerAsync(JsonArray input, CancellationToken cancel)
+    private async Task SteerAsync(string id, JsonArray input, CancellationToken cancel)
     {
-        if (TurnId is null) throw new RpcFailure("There is no running turn to steer.");
-        return Pipe.RequestAsync("turn/steer", new JsonObject
+        try
         {
-            ["threadId"] = SessionId, ["expectedTurnId"] = TurnId, ["input"] = input
-        }, cancel);
+            if (TurnId is null) throw new RpcFailure("There is no running turn to steer.");
+            steers.Add((id, UserText(input)));
+            await Pipe.RequestAsync("turn/steer", new JsonObject
+            {
+                ["threadId"] = SessionId, ["expectedTurnId"] = TurnId, ["input"] = input
+            }, cancel);
+        }
+        catch (RpcFailure e)
+        {
+            steers.RemoveAll(entry => entry.Id == id);
+            Warn(e.Message);
+            Steered(id, false);
+        }
+        catch { steers.RemoveAll(entry => entry.Id == id); throw; }
+    }
+
+    private static string UserText(JsonArray parts)
+        => string.Concat(parts.Where(part => part.Text("type") == "text").Select(part => part.Text("text")));
+
+    private void Echo(JsonObject item)
+    {
+        if (steers.Count == 0 || item["content"] is not JsonArray content) return;
+        if (item.Text("id") is { } id && !echoes.Add(id)) return;
+        var text = UserText(content);
+        int index = steers.FindIndex(row => row.Text == text);
+        if (index < 0) return;
+        var request = steers[index].Id;
+        steers.RemoveAt(index);
+        Steered(request, true);
+    }
+
+    private void ClearPendingInput()
+    {
+        if (openQuestion is not null) Withdraw(openQuestion);
+        openQuestion = null;
+        openQuestions = [];
+        foreach (var (id, _) in steers) Steered(id, false);
+        steers.Clear();
+        echoes.Clear();
     }
 
     private async Task SendTurnAsync(JsonArray input, CancellationToken cancel)

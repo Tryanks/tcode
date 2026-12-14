@@ -12,6 +12,17 @@ internal sealed partial class CodexSession
     private readonly HashSet<string> seenActivities = [];
     private readonly HashSet<string> notices = [];
 
+    protected override async ValueTask ReceiveAsync(JsonObject message)
+    {
+        var node = message.Object("params").Object("item");
+        if (node is not null && node.Text("type") == "imageView" && node.Trimmed("path") is { } path)
+        {
+            var previous = Content(node.Text("id") ?? "");
+            node["image"] = previous?["image"]?.DeepClone() ?? await ProviderContent.ImageAsync(Path.GetFullPath(path, Cwd), null, Stopping);
+        }
+        Receive(message);
+    }
+
     protected override void Receive(JsonObject message)
     {
         if (message.Text("method") is not { } method) return;
@@ -26,8 +37,9 @@ internal sealed partial class CodexSession
         if (method == "serverRequest/resolved" && args["requestId"] is { } resolved)
         {
             var key = resolved.ToString();
+            bool pending = PendingApproval(key);
             Withdraw(key);
-            if (approvalsByItem.Remove(key, out var item) && Content(item) is { } body && body.Text("status") == "in_progress")
+            if (approvalsByItem.Remove(key, out var item) && pending && Content(item) is { } body && body.Text("status") == "in_progress")
             {
                 body["status"] = "interrupted";
                 Item(item, body, true);
@@ -39,6 +51,20 @@ internal sealed partial class CodexSession
             if (node.Text("type") == "subAgentActivity") { Child(node); return; }
             var child = args.Text("threadId");
             var parent = child is not null && child != SessionId ? parents.GetValueOrDefault(child) ?? "codex-subagent:" + child : null;
+            if (node.Text("type") == "userMessage")
+            {
+                if (parent is null) Echo(node);
+                return;
+            }
+            if (node.Text("type") == "contextCompaction")
+            {
+                if (parent is not null || method == "item/updated") return;
+                bool done = method == "item/completed";
+                if (done && Launch.Instructions is { Length: > 0 } text)
+                    Observe(Pipe.RequestAsync("thread/inject_items", RestoredInstructions(text), Stopping));
+                Emit(AgentKind.ContextCompacted, new JsonObject { ["in_progress"] = !done });
+                return;
+            }
             Lifecycle(node, method == "item/completed", parent);
             return;
         }
@@ -58,8 +84,10 @@ internal sealed partial class CodexSession
                     Emit(AgentKind.TurnRetry, new JsonObject { ["retry"] = new JsonObject { ["turn_id"] = previousTurn, ["retry_at"] = null } });
                 }
                 if (LastUsage is not null) LastUsage["duration_ms"] = finished.Number("durationMs");
-                foreach (var childItem in parents.Values.Distinct())
-                    if (Content(childItem).Text("status") == "in_progress") Background(childItem);
+                ClearPendingInput();
+                if (status == "completed")
+                    foreach (var childItem in parents.Values.Distinct())
+                        if (Content(childItem).Text("status") == "in_progress") Background(childItem);
                 Finish(status, continuing ? null : previousTurn);
                 continuing = false;
                 Observe(LoadBackgroundAsync());
@@ -85,11 +113,11 @@ internal sealed partial class CodexSession
                 Usage(counts);
                 break;
             case "turn/diff/updated":
-                var (changes, complete) = ProviderContent.Diff(args.Text("diff") ?? "");
-                if (!complete) Warn("Part of the turn diff has no file name.");
+                var (changes, unread) = ProviderContent.Diff(args.Text("diff") ?? "");
+                foreach (string part in unread) Warn("Part of the turn diff has no file name.\n" + part);
                 Emit(AgentKind.TurnChangesUpdated, new JsonObject
                 {
-                    ["turn_id"] = args.Text("turnId") ?? TurnId, ["changes"] = changes, ["completeness"] = complete ? "exact" : "partial"
+                    ["turn_id"] = args.Text("turnId") ?? TurnId, ["changes"] = changes, ["completeness"] = unread.Count == 0 ? "exact" : "partial"
                 });
                 break;
             case "turn/plan/updated":
@@ -111,11 +139,12 @@ internal sealed partial class CodexSession
             case "item/commandExecution/terminalInteraction":
                 if (args.Text("itemId") is { } command && Content(command) is { } content)
                 {
-                    var input = (inputBuffer.GetValueOrDefault(command) + args.Text("stdin")).Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-                    inputBuffer[command] = input[^1];
+                    var (partial, entered) = TypedLines(inputBuffer.GetValueOrDefault(command), args.Text("stdin") ?? "");
+                    inputBuffer[command] = partial;
+                    if (entered.Count == 0) break;
                     var lines = (content["input"] ??= new JsonArray()).AsArray();
-                    foreach (var line in input[..^1]) lines.Add(line);
-                    if (input.Length > 1) Item(command, content);
+                    foreach (var line in entered) lines.Add(line);
+                    Item(command, content);
                 }
                 break;
             case "model/rerouted":
@@ -136,6 +165,16 @@ internal sealed partial class CodexSession
             case "skills/changed": Observe(LoadSkillsAsync()); break;
         }
     }
+
+    private JsonObject RestoredInstructions(string text) => new()
+    {
+        ["threadId"] = SessionId,
+        ["items"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "message", ["role"] = "developer",
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "input_text", ["text"] = $"<tcode>{text}</tcode>" })
+        })
+    };
 
     private void Goal(JsonObject? state)
     {
@@ -176,73 +215,5 @@ internal sealed partial class CodexSession
         if (result.Object("thread").Text("agentRole") is { } role) item["agent_type"] = role;
         if (result.Object("thread").Text("model") is { } model) item["model"] = model;
         Item(parent, item);
-    }
-
-    private void Lifecycle(JsonObject source, bool done, string? parent)
-    {
-        if (source.Text("id") is not { } id) return;
-        var previous = Content(id);
-        string status = source.Text("status") switch
-        {
-            "failed" or "error" => "failed", "declined" => "declined", "interrupted" => "interrupted",
-            _ => done ? "completed" : "in_progress"
-        };
-        var type = source.Text("type");
-        JsonObject body;
-        switch (type)
-        {
-            case "userMessage": return;
-            case "contextCompaction":
-                Emit(AgentKind.ContextCompacted, new JsonObject { ["in_progress"] = !done });
-                return;
-            case "agentMessage" when source["questions"] is JsonArray { Count: > 0 }:
-                body = ToolItem("request_user_input_async", new JsonObject { ["questions"] = source["questions"]!.DeepClone() }, status: status);
-                if (done) AsyncQuestions(source);
-                break;
-            case "agentMessage":
-                body = TextItem(source.Text("text") ?? previous.Text("text") ?? "");
-                break;
-            case "reasoning":
-                var segments = source.Strings("summary").Concat(source.Strings("content"));
-                body = TextItem(segments.Any() ? string.Join('\n', segments) : previous.Text("text") ?? "", true);
-                break;
-            case "plan" or "proposed_plan":
-                body = new JsonObject { ["kind"] = "plan", ["markdown"] = source.Text("text") ?? previous.Text("markdown") ?? "" };
-                break;
-            case "commandExecution":
-                body = CommandItem(source.Text("command") ?? previous.Text("command") ?? "",
-                    source.Text("aggregatedOutput") ?? previous.Text("output") ?? "", status, source.Number("exitCode"));
-                if (previous?["input"] is { } lines) body["input"] = lines.DeepClone();
-                if (done) inputBuffer.Remove(id);
-                break;
-            case "fileChange":
-                body = new JsonObject
-                {
-                    ["kind"] = "file_change", ["status"] = status, ["changes"] = source.Rows("changes").Select(row => new JsonObject
-                    {
-                        ["path"] = row.Text("path") ?? "", ["diff"] = row.Text("diff"),
-                        ["kind"] = (row.Object("kind").Text("type") ?? row.Text("kind")) switch
-                        {
-                            "add" => "create", "delete" => "delete", _ when row.Object("kind").Text("movePath") is not null => "rename", _ => "modify"
-                        }
-                    }).Copies()
-                };
-                break;
-            case "mcpToolCall" or "dynamicToolCall":
-                var name = (type == "mcpToolCall" ? source.Text("server") + "/" : "") + source.Text("tool");
-                body = ToolItem(name, source["arguments"], source.Object("error")?["message"] ?? source["result"] ?? source["contentItems"], status);
-                break;
-            case "collabAgentToolCall":
-                body = ToolItem(source.Text("tool") ?? "agent", source, source["agentsStates"], status);
-                break;
-            case "imageView": body = new JsonObject { ["kind"] = "image_read", ["path"] = source.Text("path") ?? "" }; break;
-            case "imageGeneration":
-                body = ToolItem("image_generation", source["revisedPrompt"], source["result"], status);
-                body["family"] = new JsonObject { ["type"] = "image_generation", ["prompt"] = source.Text("revisedPrompt") };
-                break;
-            case "webSearch": body = new JsonObject { ["kind"] = "web_search", ["query"] = source.Text("query") ?? "" }; break;
-            default: body = new JsonObject { ["kind"] = "other", ["provider_kind"] = type ?? "unknown", ["summary"] = source.ToJsonString() }; break;
-        }
-        Item(id, body, done, parent);
     }
 }

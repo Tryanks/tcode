@@ -244,7 +244,7 @@ internal sealed partial class AntigravitySession
                 var images = new JsonArray();
                 foreach (var media in step.Rows("media"))
                     if (Uri.TryCreate(media.Text("uri"), UriKind.Absolute, out var file) && file.IsFile &&
-                        await AntigravityRecord.ImageAsync(file.LocalPath, media.Text("mime_type"), Stopping) is { } image)
+                        await ProviderContent.ImageAsync(file.LocalPath, media.Text("mime_type"), Stopping) is { } image)
                         images.Add(image);
                 ChildContent(child, tool, status switch { "ERROR" => "failed", "RUNNING" => "in_progress", _ => "completed" }, output, images);
                 if (status == "RUNNING")

@@ -34,7 +34,11 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
     internal static async Task<JsonArray> ModelsAsync(HarnessCommand command, CancellationToken cancel)
     {
         await using var pipe = await JsonPipe.OpenAsync(command.Append("--mode", "rpc", "--no-session"), false, cancel);
-        pipe.Message = data => { if (data.Text("type") == "response") Response(pipe, data); };
+        pipe.Message = data =>
+        {
+            if (data.Text("type") == "response") Response(pipe, data);
+            return ValueTask.CompletedTask;
+        };
         pipe.StartReading();
         var state = await RequestAsync(pipe, "get_state", null, cancel);
         return Models(state, await RequestAsync(pipe, "get_available_models", null, cancel));

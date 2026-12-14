@@ -100,6 +100,7 @@ public sealed partial class ProviderModule
                 pipe.Message = message =>
                 {
                     if (message.Text("type") == "control_response") ClaudeSession.Response(pipe, message);
+                    return ValueTask.CompletedTask;
                 };
                 pipe.StartReading();
                 return await ClaudeSession.RequestAsync(pipe, "get_usage", new(), cancel);

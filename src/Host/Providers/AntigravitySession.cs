@@ -312,7 +312,7 @@ internal sealed partial class AntigravitySession(SessionBinding binding) : AcpSe
 
         async Task AddImageAsync(string path, string mime)
         {
-            var image = await AntigravityRecord.ImageAsync(path, mime, Stopping);
+            var image = await ProviderContent.ImageAsync(path, mime, Stopping);
             if (image is not null) item["image_reads"] = new JsonArray(image);
             Item(id, item, true, parent);
         }

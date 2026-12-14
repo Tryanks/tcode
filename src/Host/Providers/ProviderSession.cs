@@ -203,7 +203,7 @@ internal abstract class ProviderSession : IProviderSession
     {
         if (Closed) return;
         if (TurnId is not null) Finish("failed");
-        foreach (var id in approvals.Keys.Concat(questions.Keys).ToList()) Withdraw(id);
+        WithdrawAll();
         Emit(AgentKind.SessionClosed, new JsonObject { ["reason"] = reason is null ? null : Command.Redact(reason) });
         closed = true;
         Released?.Invoke(this);
@@ -316,6 +316,13 @@ internal abstract class ProviderSession : IProviderSession
         Emit(AgentKind.UserInputRequested, request);
     }
 
+    protected bool PendingApproval(string id) => approvals.ContainsKey(id);
+
+    protected void WithdrawAll()
+    {
+        foreach (var id in approvals.Keys.Concat(questions.Keys).ToList()) Withdraw(id);
+    }
+
     protected void Withdraw(string id, JsonNode? decision = null, JsonObject? answers = null)
     {
         if (approvals.Remove(id)) Emit(AgentKind.ApprovalResolved, new JsonObject { ["request_id"] = id, ["decision"] = decision?.DeepClone() ?? "cancel" });
@@ -377,8 +384,14 @@ internal abstract class PipeSession(SessionBinding binding) : ProviderSession(bi
         Pipe = await JsonPipe.OpenAsync(command, jsonRpc, Stopping);
         Pipe.Closed = Disconnected;
         Pipe.Diagnostic = Warn;
-        Pipe.Message = Receive;
+        Pipe.Message = ReceiveAsync;
         Pipe.StartReading();
+    }
+
+    protected virtual ValueTask ReceiveAsync(JsonObject message)
+    {
+        Receive(message);
+        return ValueTask.CompletedTask;
     }
 
     protected abstract void Receive(JsonObject message);

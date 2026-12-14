@@ -93,10 +93,10 @@ public sealed class AntigravityTests
         Assert.AreEqual(30, usage.Number("cached_input_tokens"));
         var path = Path.Combine(root, "pixel.png");
         await File.WriteAllTextAsync(path, "not an image");
-        Assert.IsNull(await AntigravityRecord.ImageAsync(path, "image/png", default));
+        Assert.IsNull(await ProviderContent.ImageAsync(path, "image/png", default));
         var data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJDYAAAAASUVORK5CYII=";
         await File.WriteAllBytesAsync(path, Convert.FromBase64String(data));
-        Assert.IsNull(await AntigravityRecord.ImageAsync(path, "text/plain", default));
-        Assert.AreEqual(data, (await AntigravityRecord.ImageAsync(path, null, default)).Text("data_base64"));
+        Assert.IsNull(await ProviderContent.ImageAsync(path, "text/plain", default));
+        Assert.AreEqual(data, (await ProviderContent.ImageAsync(path, null, default)).Text("data_base64"));
     }
 }

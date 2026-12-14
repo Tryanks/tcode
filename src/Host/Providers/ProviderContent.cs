@@ -1,10 +1,11 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using static Tcode.Host.Providers.ProviderJson;
 
 namespace Tcode.Host.Providers;
 
-internal static class ProviderContent
+internal static partial class ProviderContent
 {
     internal static (string Text, JsonObject[] Files) Fold(JsonObject args, Func<string, bool> accepts)
     {
@@ -42,29 +43,38 @@ internal static class ProviderContent
 
         void Read(JsonNode node)
         {
-            switch (node)
+            if (node is JsonArray blocks)
             {
-                case JsonArray blocks:
-                    foreach (var part in blocks.OfType<JsonNode>()) Read(part);
-                    break;
-                case JsonObject wrapper when wrapper["content"] is JsonArray nested:
-                    Read(nested);
-                    if (wrapper["structuredContent"] is { } structured && !text.Contains(structured.ToJsonString()))
-                        text.Add(structured.ToJsonString());
-                    break;
-                case JsonObject block when block.Text("type") == "image" &&
-                    (block.Text("data") ?? block.Object("source").Text("data")) is { } data:
-                    images.Add(new JsonObject
-                    {
-                        ["media_type"] = block.Text("mimeType") ?? block.Object("source").Text("media_type") ?? "image/png",
-                        ["data_base64"] = data
-                    });
-                    break;
-                case JsonObject detail when detail.Text("text") is { } body:
-                    text.Add(body);
-                    break;
-                default: text.Add(node.ToString()); break;
+                foreach (var part in blocks.OfType<JsonNode>()) Read(part);
+                return;
             }
+            if (node is JsonObject wrapper && wrapper["content"] is JsonArray nested)
+            {
+                Read(nested);
+                if (wrapper["structuredContent"] is { } structured)
+                {
+                    var printed = string.Join('\n', text);
+                    bool Matches(string value)
+                    {
+                        if (string.IsNullOrWhiteSpace(value)) return false;
+                        try { return JsonNode.DeepEquals(JsonNode.Parse(value), structured); }
+                        catch (JsonException) { return false; }
+                    }
+                    if (!Matches(printed) && !printed.Split('\n').Any(Matches))
+                    {
+                        if (printed.Length == 0) text.Clear();
+                        text.Add(structured.ToJsonString());
+                    }
+                }
+                return;
+            }
+            if (node is JsonObject block)
+            {
+                if (ImageBlock(block) is { } image) { images.Add(image); return; }
+                if (block.Text("type") is null or "text" or "input_text" or "inputText" or "output_text" &&
+                    block.Text("text") is { } body) { text.Add(body); return; }
+            }
+            text.Add(node is JsonValue literal && literal.TryGetValue<string>(out var value) ? value : node.ToJsonString());
         }
     }
 
@@ -89,22 +99,46 @@ internal static class ProviderContent
         };
     }
 
-    internal static (JsonArray Changes, bool Complete) Diff(string diff)
+    internal static (JsonArray Changes, List<string> Unread) Diff(string diff)
     {
         var changes = new JsonArray();
-        bool complete = true;
-        foreach (var part in diff.Split("diff --git a/", StringSplitOptions.RemoveEmptyEntries))
+        var unread = new List<string>();
+        for (int at = 0; at < diff.Length;)
         {
-            var lines = part.Split('\n');
-            int split = lines[0].LastIndexOf(" b/", StringComparison.Ordinal);
-            if (split <= 0) { complete = false; continue; }
-            string before = lines[0][..split], after = lines[0][(split + 3)..];
-            string kind = lines.Any(line => line.StartsWith("new file mode ") || line == "--- /dev/null") ? "create" :
-                lines.Any(line => line.StartsWith("deleted file mode ") || line == "+++ /dev/null") ? "delete" :
-                before == after ? "modify" : "rename";
-            changes.Add(new JsonObject { ["path"] = kind == "delete" ? before : after, ["kind"] = kind, ["diff"] = "diff --git a/" + part });
+            int next = diff.IndexOf("\ndiff --git ", at, StringComparison.Ordinal);
+            if (next < 0) next = diff.Length;
+            else next++;
+            string part = diff[at..next];
+            at = next;
+            if (string.IsNullOrWhiteSpace(part)) continue;
+            const string header = "diff --git a/";
+            if (!part.StartsWith(header, StringComparison.Ordinal)) { unread.Add(part); continue; }
+            string? before = null, after = null;
+            bool create = false, delete = false;
+            foreach (var line in part.AsSpan().EnumerateLines())
+            {
+                if (line.StartsWith("@@ ")) break;
+                if (line.StartsWith("rename from ")) before = line[12..].ToString();
+                else if (line.StartsWith("rename to ")) after = line[10..].ToString();
+                else if (line.StartsWith("--- a/")) before ??= line[6..].TrimEnd('\t').ToString();
+                else if (line.StartsWith("+++ b/")) after ??= line[6..].TrimEnd('\t').ToString();
+                else if (line.StartsWith("new file mode ") || line.SequenceEqual("--- /dev/null")) create = true;
+                else if (line.StartsWith("deleted file mode ") || line.SequenceEqual("+++ /dev/null")) delete = true;
+            }
+            int end = part.IndexOf('\n');
+            var title = part.AsSpan(header.Length, (end < 0 ? part.Length : end) - header.Length).TrimEnd('\r');
+            int split = title.LastIndexOf(" b/");
+            if (split >= 0)
+            {
+                before ??= title[..split].ToString();
+                after ??= title[(split + 3)..].ToString();
+            }
+            string kind = create ? "create" : delete ? "delete" : before == after ? "modify" : "rename";
+            var path = kind == "delete" ? before : after ?? before;
+            if (string.IsNullOrEmpty(path)) { unread.Add(part); continue; }
+            changes.Add(new JsonObject { ["path"] = path, ["kind"] = kind, ["diff"] = part });
         }
-        return (changes, complete);
+        return (changes, unread);
     }
 
     internal static JsonObject Question(string id, string prompt, string header = "", JsonNode? choices = null,

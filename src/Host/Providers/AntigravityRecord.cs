@@ -90,26 +90,6 @@ internal sealed record AntigravityRecord(long? Index, bool Error, bool Generatin
         usage["cost_usd"] = current?["cost_usd"]?.DeepClone();
         return usage;
     }
-
-    internal static async Task<JsonObject?> ImageAsync(string path, string? declared, CancellationToken cancel)
-    {
-        if (declared is not null && !declared.StartsWith("image/", StringComparison.Ordinal)) return null;
-        try
-        {
-            var file = new FileInfo(path);
-            if (!file.Exists || file.LinkTarget is not null || file.Length > 32 * 1024 * 1024) return null;
-            var bytes = await File.ReadAllBytesAsync(file.FullName, cancel);
-            string? mime = bytes switch
-            {
-                [0x89, 0x50, 0x4e, 0x47, ..] => "image/png", [0xff, 0xd8, 0xff, ..] => "image/jpeg",
-                [0x47, 0x49, 0x46, 0x38, ..] => "image/gif",
-                [0x52, 0x49, 0x46, 0x46, _, _, _, _, 0x57, 0x45, 0x42, 0x50, ..] => "image/webp",
-                _ => null
-            };
-            return mime is null ? null : new JsonObject { ["media_type"] = mime, ["data_base64"] = Convert.ToBase64String(bytes) };
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
-    }
 }
 
 internal sealed partial class AntigravitySession

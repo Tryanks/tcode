@@ -17,7 +17,7 @@ internal sealed class JsonPipe : IAsyncDisposable
     private Task? reader;
     private long sequence;
     private bool ended;
-    internal Action<JsonObject>? Message { get; set; }
+    internal Func<JsonObject, ValueTask>? Message { get; set; }
     internal Action<string>? Diagnostic { get; set; }
     internal Action<string?>? Closed { get; set; }
 
@@ -113,7 +113,7 @@ internal sealed class JsonPipe : IAsyncDisposable
                     Complete(id.ToString(), message["result"], exception);
                     continue;
                 }
-                try { Message?.Invoke(message); }
+                try { if (Message is { } receive) await receive(message); }
                 catch (Exception e) { Diagnostic?.Invoke(command.Redact(e.Message)); }
             }
             if (!lifetime.IsCancellationRequested)

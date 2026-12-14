@@ -149,23 +149,45 @@ internal sealed partial class CodexSession
             if (question.Trimmed("title") is { } title) questions.Add(Question(key, title, choices: question["options"]));
         }
         if (questions.Count == 0) return;
-        Ask(id, questions, async (answers, token) =>
+        if (openQuestion is not null) Withdraw(openQuestion);
+        foreach (var question in questions) openQuestions.Add(question?.DeepClone());
+        openQuestion = id;
+        var prompts = openQuestions.OfType<JsonObject>().Copies();
+        Ask(id, prompts, async (answers, token) =>
         {
-            var responses = new JsonArray();
-            foreach (var question in questions.OfType<JsonObject>())
+            var reply = AsyncReply(prompts, answers);
+            if (reply is { } response)
             {
-                string key = question.Required("id");
-                var text = string.Join(", ", Answers(answers[key])).Trim();
-                if (text.Length == 0) continue;
-                var title = question.Required("question").Replace('\n', ' ').Replace('\r', ' ');
-                responses.Add(new JsonObject { ["question"] = title[..Math.Min(title.Length, 512)], ["answer"] = text, ["questionItemId"] = key });
-            }
-            if (responses.Count > 0)
-                await SteerAsync(Input(new JsonObject
+                var request = $"codex-question-reply-{id}";
+                Emit(AgentKind.SteerRequested, new JsonObject
                 {
-                    ["text"] = $"<send_user_message_question_reply>\n{responses.ToJsonString()}\n</send_user_message_question_reply>"
-                }), token);
+                    ["request_id"] = request, ["text"] = response.Display, ["attachments"] = new JsonArray()
+                });
+                await SteerAsync(request, Input(new JsonObject { ["text"] = response.Wire }), token);
+            }
+            if (openQuestion == id)
+            {
+                openQuestion = null;
+                openQuestions = [];
+            }
         }, asynchronous: true);
+    }
+
+    internal static (string Wire, string Display)? AsyncReply(JsonArray questions, JsonObject answers)
+    {
+        var responses = new JsonArray();
+        var display = new List<string>();
+        foreach (var question in questions.OfType<JsonObject>())
+        {
+            string key = question.Required("id");
+            var text = string.Join(", ", Answers(answers[key])).Trim();
+            if (text.Length == 0) continue;
+            var title = string.Concat(question.Required("question").EnumerateRunes().Take(512)).Replace('\n', ' ').Replace('\r', ' ');
+            responses.Add(new JsonObject { ["question"] = title, ["answer"] = text, ["questionItemId"] = key });
+            display.Add($"> {title}\n\n{text}");
+        }
+        if (responses.Count == 0) return null;
+        return ($"<send_user_message_question_reply>\n{responses.ToJsonString()}\n</send_user_message_question_reply>", string.Join("\n\n", display));
     }
 
     private void Review(JsonObject args)
