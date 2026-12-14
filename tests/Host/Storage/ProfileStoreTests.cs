@@ -8,6 +8,28 @@ namespace Tcode.Host.Tests;
 [TestClass]
 public sealed class ProfileStoreTests
 {
+    [TestMethod]
+    public async Task ARedundantParentPathFromAnEarlierDesktopRemainsOpenable()
+    {
+        using var profile = new TemporaryProfile();
+        var folder = Directory.CreateDirectory(Path.Combine(profile.Root, "work")).FullName;
+        var path = Path.Combine(folder, "..", "work");
+        var snapshot = new JsonObject
+        {
+            ["projects"] = new JsonArray(new JsonObject { ["id"] = "repo", ["root"] = path, ["name"] = "Open" }),
+            ["sessions"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "note", ["project_id"] = "repo", ["provider"] = "codex", ["cwd"] = path, ["title"] = "Migration"
+            })
+        };
+        await File.WriteAllTextAsync(Path.Combine(profile.Root, "sessions.json"), snapshot.ToJsonString());
+        await using var host = await ApplicationHost.OpenAsync(profile.Root);
+        Assert.AreEqual(folder, host.Sessions["note"].Cwd);
+        Assert.AreEqual(folder, host.Projects["repo"].Required("root"));
+        var permission = new WorkspaceAccess(host, new HostPeer("space", SpaceId: "team", ProjectIds: new HashSet<string> { "repo" }));
+        Assert.AreEqual(WorkspaceAccess.RealPath(folder), permission.Workspace(host.Sessions["note"].Cwd));
+    }
+
     private const string RecordedToolEvent =
         "AgMUAAHaD6xd+ZLc7BwgfY9j/Dd7UbZpHPmavyGgz2KaYA0+E2BjNmAotS/9YPYG1QUAIskeH1CFWAcIJVaJ75JDbJ1+kgENMeOG1cHeoIAgY2ZfYQ+BmRwHgygMIVmYBemJmKsUHjmRuFk9Dg4SL/W20SH94RZlc0cVHLpCm8l4SNl7hm35Vo0poeNDjR1jJym3Fu2ew95rtVaNVe8z2J6T2nutNnsY0Btps+0O8I0CFgBdhZg7gywY3sBBQgXQeq77GWDpHCjfWULamevqvILz1vwhJm6pbQiBgwltECX0MwAI5CoiMYNgg1kG";
 

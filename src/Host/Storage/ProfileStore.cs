@@ -99,6 +99,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         if (settings == null)
         {
             reader.Load();
+            NormalizeWorkspaces();
             Commit(Capture(), cancel);
         }
         else
@@ -106,7 +107,22 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             host.Settings = HostSettings.Load(JsonNode.Parse(settings)!.AsObject());
             host.Extras = JsonNode.Parse(globals!)!.AsObject();
             LoadState(cancel);
+            NormalizeWorkspaces();
             reader.Repair();
+        }
+    }
+
+    private void NormalizeWorkspaces()
+    {
+        foreach (var project in host.Projects.Values) Normalize(project, "root");
+        foreach (var session in host.Sessions.Values) Normalize(session.Meta, "cwd");
+
+        static void Normalize(JsonObject obj, string key)
+        {
+            if (obj[key] is not JsonValue value || !value.TryGetValue<string>(out var path)
+                || !Path.IsPathFullyQualified(path) || !path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(".."))
+                return;
+            obj[key] = Path.GetFullPath(path);
         }
     }
 
