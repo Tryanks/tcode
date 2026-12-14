@@ -26,6 +26,7 @@ public partial interface IToolRuntime
 {
     void CloseSessionTerminals(SessionState session, bool deleting);
     void CancelOperations(string sessionId);
+    void RefreshDisclosure(SessionState session);
     string? LaunchInstructions(SessionState session, string? collaborationBrief);
     string? TerminalOwner(long terminalId);
     bool HasLiveTerminals(string sessionId);
