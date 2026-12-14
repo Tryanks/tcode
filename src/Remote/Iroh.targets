@@ -1,0 +1,22 @@
+<Project>
+  <PropertyGroup>
+    <IrohRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</IrohRid>
+    <IrohRid Condition="'$(IrohRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</IrohRid>
+    <IrohDirectory>$(MSBuildProjectDirectory)/obj/iroh-1.2.0/$(IrohRid)</IrohDirectory>
+    <IrohArchive>https://repo.maven.apache.org/maven2/computer/iroh/iroh/1.2.0/iroh-1.2.0.jar</IrohArchive>
+    <IrohSha256>acdbccf07885300e9e2f3a04c368b7647981f53aae9d2b97ce61276f97017d4b</IrohSha256>
+    <IrohAsset Condition="'$(IrohRid)' == 'linux-x64'">linux-x86-64/libiroh_ffi.so</IrohAsset>
+    <IrohAsset Condition="'$(IrohRid)' == 'linux-arm64'">linux-aarch64/libiroh_ffi.so</IrohAsset>
+    <IrohAsset Condition="'$(IrohRid)' == 'win-x64'">win32-x86-64/iroh_ffi.dll</IrohAsset>
+    <IrohAsset Condition="'$(IrohRid)' == 'osx-arm64'">darwin-aarch64/libiroh_ffi.dylib</IrohAsset>
+    <IrohBinary Condition="'$(IrohBinary)' == '' and '$(IrohAsset)' != ''">$(IrohDirectory)/$(IrohAsset)</IrohBinary>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IrohBinary)' != ''">
+    <None Include="$(IrohBinary)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PrepareIroh" BeforeTargets="PrepareForBuild" Condition="'$(IrohAsset)' != '' and '$(IrohBinary)' == '$(IrohDirectory)/$(IrohAsset)'" Inputs="$(MSBuildThisFileFullPath)" Outputs="$(IrohBinary)">
+    <DownloadFile SourceUrl="$(IrohArchive)" DestinationFolder="$(IrohDirectory)" DestinationFileName="iroh.zip" Retries="2" />
+    <VerifyFileHash File="$(IrohDirectory)/iroh.zip" Hash="$(IrohSha256)" Algorithm="SHA256" />
+    <Unzip SourceFiles="$(IrohDirectory)/iroh.zip" DestinationFolder="$(IrohDirectory)" Include="$(IrohAsset)" />
+  </Target>
+</Project>

@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <ProjectReference Include="../Remote/Tcode.Remote.csproj" />
+  </ItemGroup>
+</Project>
