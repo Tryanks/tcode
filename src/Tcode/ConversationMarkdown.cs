@@ -2,7 +2,6 @@ using Fuju;
 using Fuju.Fluent;
 using Fuju.Imaging;
 using System.Text;
-using System.Text.RegularExpressions;
 using Fuju.Animation;
 using Md = Fuju.Markdown;
 using Markdig;
@@ -185,12 +184,15 @@ public sealed partial class Workspace
             return Image(source).MaxWidth(Math.Max(1, window.Size.Width - 32)).MaxHeight(720).AccessibleName(title)
                 .Focusable().Clickable(redirect ?? (() => OpenImage(title, source)));
         }
-        string path = uri?.IsFile == true ? uri.LocalPath : Uri.UnescapeDataString(address);
-        if (!path.StartsWith('/') && !path.StartsWith('\\') && !(path.Length > 2 && path[1] == ':'))
-            path = Field(SessionMeta, "cwd").TrimEnd('/', '\\') + "/" + path;
+        if (MarkdownFile.Parse(address) is not { } file) return null;
+        if (file.Network)
+            return Text(title).Wrap().Focusable().Clickable(redirect ?? (() => OpenDestination(address)));
+        if (file.Resolve(EditorDirectory ?? "", MarkdownHome, IsLocalHost) is not { } path) return Text(title).Wrap();
         return new ImageThumbnail(this, title, OriginalFile(path), Math.Clamp(window.Size.Width - 32, 1, 720),
             720, null, fitted: true, redirect);
     }
+
+    private string? MarkdownHome => IsLocalHost ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : Common.HostHome;
 
     private Node RemoteMarkdownImage(Uri address, string title, Action? redirect)
     {
@@ -212,66 +214,77 @@ public sealed partial class Workspace
 
     private async Task OpenMessageLink(string address)
     {
-        if (address.StartsWith("tcode-thread://", StringComparison.OrdinalIgnoreCase))
+        if (ThreadAnchor.Parse(address) is { } anchor)
         {
-            var target = address["tcode-thread://".Length..].Split('#', 2);
-            var parts = target[0].Split('@', 2);
-            long? position = target.Length > 1 && long.TryParse(target[1], out var record) && record >= 0 ? record : null;
-            if (parts.Length > 1 && parts[1] != HostId && parts[1] != (string?)Hosting?["host_id"])
-            {
-                if (OperatingSystem.IsBrowser())
-                {
-                    Error = L("chat.remote_thread_native");
-                    return;
-                }
-                var owner = paneOwner ?? this;
-                if (owner.ActivateRemoteThread is { } activate) activate(parts[1], parts[0], position);
-                else owner.OpenMachineChooser();
-                return;
-            }
-            if (!Common.Sessions.ContainsKey(parts[0])) return;
-            OpenAtEntry(parts[0], position is { } at ? "#" + at : null);
+            await OpenThreadAnchor(anchor);
             return;
         }
-        var cwd = Field(SessionMeta, "cwd");
-        string path;
-        if (address.StartsWith("file://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(address, UriKind.Absolute, out var uri))
-            path = Uri.UnescapeDataString(uri.AbsolutePath);
-        else
+        if (MarkdownFile.Parse(address) is not { } file) return;
+        string session = SessionId;
+        var machine = connection;
+        if (file.Resolve(EditorDirectory ?? "", MarkdownHome, IsLocalHost) is not { } path)
         {
-            if (address.Contains("://") || address.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
-                address.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase)) return;
-            path = Uri.UnescapeDataString(Regex.Replace(address, @"(?:#L[0-9]+(?:-L?[0-9]+)?|:[0-9]+(?::[0-9]+)?)$", ""));
+            Error = L("member.unavailable");
+            return;
         }
-        bool absolute = path.StartsWith('/') || path.StartsWith('\\') || path.Length > 2 && path[1] == ':';
-        if (!absolute) path = cwd.TrimEnd('/', '\\') + "/" + path;
-        string host = HostId, session = SessionId;
+        var title = Path.GetFileName(path.Replace('\\', '/'));
         if (IsImagePath(path))
         {
-            OpenImage(Path.GetFileName(path.Replace('\\', '/')), null, OriginalFile(path));
+            OpenImage(title, null, OriginalFile(path));
             return;
         }
         string? body = null;
+        var response = await Query("read_file_preview", new() { ["path"] = path });
+        if (Unmounted.IsCancellationRequested || machine != connection || session != SessionId) return;
+        if (Field(response, "type") == "file_bytes")
         {
-            var response = await Query("read_file_preview", new() { ["path"] = path }).ConfigureAwait(false);
-            if (Field(response, "type") == "file_bytes")
+            try { body = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(Field(response, "content"))); }
+            catch (Exception ex) when (ex is DecoderFallbackException or FormatException) { }
+        }
+        _ = Dialog.Show(this, new ContentDialog { Title = title,
+            Content = () =>
             {
-                var bytes = Convert.FromBase64String(Field(response, "content"));
-                try { body = new UTF8Encoding(false, true).GetString(bytes); }
-                catch (DecoderFallbackException) { }
+                Node preview = AttachmentPreview(path);
+                if (body != null) preview = Column(Text(body).Font(CodeFont).Wrap().Selectable(), preview).Gap(6);
+                return ScrollView(preview).MaxHeight(400);
+            }, CloseButtonText = L("image_viewer.close") });
+    }
+
+    private async Task OpenThreadAnchor(ThreadAnchor anchor)
+    {
+        var owner = paneOwner ?? this;
+        var (thread, machine, position) = anchor;
+        bool Here() => machine == null || machine == HostId || machine == (string?)Hosting?["host_id"];
+        if (Here() && ThreadMeta(thread) == null)
+        {
+            var client = connection;
+            int access = owner.threadAccessRevision;
+            string session = SessionId;
+            bool Changed() => Unmounted.IsCancellationRequested || client != connection ||
+                owner.threadAccessRevision != access || session != SessionId;
+            if (Field(Scope, "type") == "full")
+            {
+                var moved = await Query("moved_thread", new() { ["thread_id"] = thread });
+                if (Changed()) return;
+                machine = (string?)moved?["content"];
+            }
+            if (Here())
+            {
+                var family = await Request("query", "thread_family", SessionFields(thread), onError: static _ => { });
+                if (Changed()) return;
+                if (Entries(family?["content"]?["sessions"]).FirstOrDefault(meta => Field(meta, "id") == thread) is not { } row)
+                {
+                    Error = L("control.anchor_missing");
+                    return;
+                }
+                owner.browsedThreads[thread] = row;
+                owner.IndexRevision++;
             }
         }
-        window.Post(() =>
-        {
-            if (Unmounted.IsCancellationRequested || host != HostId || session != SessionId) return;
-            _ = Dialog.Show(this, new ContentDialog { Title = Path.GetFileName(path.Replace('\\', '/')),
-                Content = () =>
-                {
-                    Node preview = AttachmentPreview(path);
-                    if (body != null) preview = Column(Text(body).Font(CodeFont).Wrap().Selectable(), preview).Gap(6);
-                    return ScrollView(preview).MaxHeight(400);
-                }, CloseButtonText = L("hosts.close") });
-        });
+        if (Here()) OpenAtEntry(thread, position is { } at ? "#" + at : null);
+        else if (OperatingSystem.IsBrowser()) Error = L("chat.remote_thread_native");
+        else if (owner.ActivateRemoteThread is { } activate) activate(machine!, thread, position);
+        else owner.OpenMachineChooser();
     }
 
     private static Uri? WebLink(Uri? uri) => uri?.Scheme is "https" or "http" or "mailto" ? uri : null;

@@ -1,0 +1,69 @@
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Testing;
+
+namespace Tcode.Tests;
+
+internal sealed class TimelineFixture : IDisposable
+{
+    private readonly string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+    private readonly DirectoryInfo profile = Directory.CreateTempSubdirectory("tcode-timeline-");
+    internal string Root { get; }
+    internal UITest App { get; }
+    internal Workspace Shell { get; }
+
+    internal TimelineFixture(params (string Thread, string[] Events)[] threads)
+    {
+        Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile.FullName);
+        try
+        {
+            Root = profile.CreateSubdirectory("journal").FullName;
+            var sessions = new JsonArray();
+            foreach (var (id, events) in threads)
+            {
+                sessions.Add(new JsonObject
+                {
+                    ["id"] = id, ["title"] = $"Thread • {id}", ["provider"] = "codex", ["cwd"] = Root,
+                    ["project_id"] = "journal", ["created_at"] = 100, ["updated_at"] = 101
+                });
+                File.WriteAllLines(Path.Combine(profile.FullName, id + ".jsonl"), events.Select((line, index) =>
+                    new JsonObject { ["ts"] = 101000 + index * 100, ["event"] = JsonNode.Parse(line) }.ToJsonString()));
+            }
+            File.WriteAllText(Path.Combine(profile.FullName, "sessions.json"), new JsonObject
+            {
+                ["projects"] = new JsonArray(new JsonObject
+                    { ["id"] = "journal", ["name"] = "Journal", ["root"] = Root, ["created_at"] = 100 }),
+                ["sessions"] = sessions
+            }.ToJsonString());
+            File.WriteAllText(Path.Combine(profile.FullName, "settings.json"), """{"language":"en"}""");
+            App = UITest.Mount(() => new Workspace("", () => { }), new Size(1200, 800));
+            Shell = App.Find<Workspace>();
+            Shell.RequestThread(threads[0].Thread, null);
+            App.RunUntil(() => App.FindAll<ListNode>().Any(l => l.TestIdentifier == "conversation-timeline" && l.Count > 0),
+                TimeSpan.FromSeconds(30));
+        }
+        catch { Dispose(); throw; }
+    }
+
+    internal void ClickText(string text)
+    {
+        App.RunUntil(() => App.FindAll<TextNode>().Any(t => t.Content == text));
+        var bounds = App.FindByText(text).BoundsInWindow;
+        App.Window.Click(new Point(bounds.X + 6, bounds.Y + bounds.Height / 2));
+        App.RunUntilIdle();
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Shell != null) App.Await(Shell.ShutDownForQuit());
+            App?.Dispose();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            profile.Delete(true);
+        }
+    }
+}

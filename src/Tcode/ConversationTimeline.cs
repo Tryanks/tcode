@@ -378,6 +378,7 @@ public sealed partial class Workspace
         if (IsImagePath(path))
             return ImageTile(Path.GetFileName(path.Replace('\\', '/')), OriginalFile(path), 120, 120);
         var controls = Wrap(Text(path).Wrap());
+        if (CanOpenEditor) controls.Add(Button(L("chat.open_zed"), () => _ = OpenEditor(path)));
         controls.Add(Button(L("export.download"), async token =>
         {
             if (connection is not { } machine) return;
