@@ -92,6 +92,41 @@ public sealed class CompactAgentNavigationTests
     }
 
     [TestMethod]
+    public void SystemBackClosesTheTopOverlayThenThePanelAndThread()
+    {
+        using var family = Family();
+        var app = family.App;
+        void Back()
+        {
+            Assert.IsTrue(family.Shell.Back());
+            app.RunUntilIdle();
+        }
+        Click(app, "activity-agents");
+        app.Expect("activity-agents-sheet").IsVisible();
+        Back();
+        app.Expect("activity-agents-sheet").IsAbsent();
+        WaitForThread(app, "lead");
+        Click(app, "composer-model");
+        app.Expect("model-picker").IsVisible();
+        Back();
+        app.Expect("model-picker").IsAbsent();
+        WaitForThread(app, "lead");
+        family.Shell.OpenTool("agents");
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "agents-panel") != null);
+        Back();
+        WaitForThread(app, "lead");
+        family.Shell.Page = "settings";
+        Click(app, "settings-nav-general");
+        Back();
+        app.Expect("settings-nav-general").IsVisible();
+        Swipe(app);
+        WaitForThread(app, "lead");
+        Back();
+        Assert.AreEqual("threads", family.Shell.Page);
+        Assert.IsFalse(family.Shell.Back());
+    }
+
+    [TestMethod]
     public void ADirectChildLinkGoesToItsLeadAndAnUnrelatedThreadReturnsToTheSidebar()
     {
         using var family = Family();

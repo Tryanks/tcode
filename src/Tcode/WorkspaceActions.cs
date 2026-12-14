@@ -386,14 +386,9 @@ public sealed partial class Workspace
             if (Page == "palette") DismissPalette(); else OpenPalette();
         }
         else if (e.Matches(new KeyChord(',', KeyModifiers.Primary))) Page = "settings";
-        else if (e.Key == Key.Escape && Page == "arrange") Page = arrangeOrigin;
-        else if (e.Key == Key.Escape && Page == "settings") SettingsBack();
-        else if (e.Key == Key.Escape && Page == "hosts") CloseMachinePicker?.Invoke();
-        else if (e.Key == Key.Escape && Page == "palette") DismissPalette();
-        else if (e.Key == Key.Escape && Page == "tools")
+        else if (e.Key == Key.Escape)
         {
-            if (Design.Compact && selectedPrKey != null) ClearPullRequests();
-            else OpenConversation();
+            if (!BackPage(Design.CompactFor(window))) return;
         }
         else
         {

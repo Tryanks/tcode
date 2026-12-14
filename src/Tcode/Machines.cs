@@ -104,7 +104,7 @@ public sealed partial class Machines : Component
         var clients = For(() => open, id => id, id => WorkspaceFor(id)
             .Visible(() => !Choosing && Selected == id).Grow());
         return Column(
-            Show(() => Choosing, () => Column(Dynamic(() => { _ = MachineLanguageRevision; return Picker(); }).Grow()).AlignItems(Align.Stretch).Grow()).Grow(),
+            Show(() => Choosing, () => Column(Dynamic(() => { _ = MachineLanguageRevision; return Workspace.CompactBackGesture(Picker(), window, Back); }).Grow()).AlignItems(Align.Stretch).Grow()).Grow(),
             Row(Show(() => GroupRail() && !Design.Compact, GroupSidebar),
                 Column(clients).AlignItems(Align.Stretch).Grow()).Visible(() => !Choosing).AlignItems(Align.Stretch).Grow()
         ).Font(Design.Sans).FontSize(14).Foreground(Design.Ink).Background(DesignWindow.Canvas).AlignItems(Align.Stretch).Grow();

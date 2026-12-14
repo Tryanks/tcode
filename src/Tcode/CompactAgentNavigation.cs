@@ -1,6 +1,3 @@
-using Fuju;
-using Fuju.Platform;
-
 namespace Tcode;
 
 public sealed partial class Workspace
@@ -73,33 +70,5 @@ public sealed partial class Workspace
         waitingForCapabilities = null;
         if (compactLeads.Remove(id, out var lead)) replica.CopyThreadFrom(lead);
         else replica.Select(id);
-    }
-
-    private Node CompactBackGesture(Node pane)
-    {
-        PointerEvent? start = null;
-        return pane.OnPointerPressed(e =>
-        {
-            start = Design.CompactFor(window) && e.PointerType == PointerType.Touch && e.WindowPosition.X <= 24
-                ? e.Event : null;
-        }).OnPointerMoved(e =>
-        {
-            if (start is not { } down || down.PointerId != e.Event.PointerId) return;
-            var movement = e.WindowPosition;
-            if (Math.Abs(movement.Y - down.Position.Y) > Math.Abs(movement.X - down.Position.X) + 10) start = null;
-        }).OnPointerReleased(e =>
-        {
-            if (start is not { } down || e.Event.PointerId != down.PointerId) return;
-            start = null;
-            float dx = e.WindowPosition.X - down.Position.X, dy = e.WindowPosition.Y - down.Position.Y;
-            if (dx < Math.Min(window.Size.Width * .22f, 96) || dx < Math.Abs(dy) * 2) return;
-            string id = SessionId, page = Page;
-            window.Post(() =>
-            {
-                if (!pane.IsMounted || SessionId != id || Page != page || !Design.CompactFor(window)) return;
-                if (page == "tools") SetToolScreen("chat");
-                else if (page == "chat") FollowLead();
-            });
-        });
     }
 }

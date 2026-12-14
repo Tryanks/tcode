@@ -355,10 +355,9 @@ public sealed partial class Workspace
             Node body = MainPage == "tools" ? ToolsView() : SessionId.Length > 0 ? ConversationWithToolRail() : Conversation();
             return Column(Header(), body.Grow()).AlignItems(Align.Stretch).Grow();
         }
-        var pane = Column(
+        return slot.Surface = Column(
             Show(() => Error.Length > 0 && paneOwner != null, () => Text(() => Error).Wrap()),
             Dynamic(Thread).Grow()).AlignItems(Align.Stretch).Grow()
             .OnPointerPressed(_ => Activate()).OnKeyDown(_ => Activate());
-        return slot.Surface = DesignWindow.MobileLayout ? CompactBackGesture(pane) : pane;
     }
 }

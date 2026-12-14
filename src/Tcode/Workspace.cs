@@ -125,7 +125,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         Unmounted.Register(() => { if (connection != null) _ = connection.DisposeAsync(); });
         ObserveDevicePreferences();
         _ = Connect();
-        return WithShortcuts(Column(
+        var workspace = WithShortcuts(Column(
             Show(() => MigrationState.Length > 0, MigrationView),
             Show(() => Error.Length > 0 && MigrationState.Length == 0 &&
                 !(Design.Compact && MainPage == "threads" && groupSidebar?.Invoke() == true && !Online),
@@ -141,6 +141,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                         .Padding(16).AlignSelf(Align.End, Align.Start))).AlignItems(Align.Stretch).Grow();
             }).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
+        return CompactBackGesture(workspace, window, Back);
     }
 
     private readonly Signal<float> sidebarWidth = new(Design.SidebarWidth);

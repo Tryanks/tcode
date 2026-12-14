@@ -19,7 +19,7 @@ public sealed class CompactComposerLayoutTests
         Assert.IsTrue(ring.Y >= send.Bottom && permission.Y >= model.Bottom);
         Assert.AreEqual(44, send.Width, 1);
         Assert.AreEqual(44, ring.Width, 1);
-        app.Click("composer-context-meter");
+        ClickControl(app, "composer-context-meter");
         app.ExpectText("Waiting for context observation").IsVisible();
         var sheet = app.FindByTestId("context-usage").BoundsInWindow;
         var caption = app.FindByText("Waiting for context observation").BoundsInWindow;
@@ -29,9 +29,9 @@ public sealed class CompactComposerLayoutTests
         app.Window.Down(new Point(12, 20), PointerButton.Primary);
         app.Window.Up(new Point(12, 20), PointerButton.Primary);
         app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "context-usage") == null);
-        app.Click("composer-context-meter");
+        ClickControl(app, "composer-context-meter");
         app.Press(Key.Escape);
-        app.Click("composer-permissions");
+        ClickControl(app, "composer-permissions");
         app.Expect("permission-options").IsVisible();
         app.Press(Key.Escape);
     });
@@ -41,14 +41,14 @@ public sealed class CompactComposerLayoutTests
     {
         bool Has(string id) => app.TryFind(n => n.TestIdentifier == id) != null;
         app.Fill(app.FindByTestId("message-input"), "Leave this draft alone");
-        app.Click("composer-model");
+        ClickControl(app, "composer-model");
         app.RunUntil(() => Has("model-handle"));
         var sheet = app.FindByTestId("model-picker").BoundsInWindow;
         Assert.AreEqual(844, sheet.Bottom, 1);
         Assert.AreEqual(390, sheet.Width, 1);
         app.Drag(app.FindByTestId("model-handle"), new Point(190, sheet.Y + 96));
         app.RunUntil(() => !Has("model-picker"));
-        app.Click("composer-model");
+        ClickControl(app, "composer-model");
         app.RunUntil(() => Has("model-picker"));
         app.Window.Resize(new Size(1024, 768), 1);
         app.RunUntil(() => Has("sidebar-search") && !Has("model-picker"));
@@ -104,6 +104,14 @@ public sealed class CompactComposerLayoutTests
             Assert.AreEqual(1, DevicePreferences.Read("navigation", "history")?.AsArray().Count);
         }
     }, id);
+
+    private static void ClickControl(UITest app, string id)
+    {
+        var bounds = app.FindByTestId(id).BoundsInWindow;
+        Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0, id);
+        app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+        app.RunUntilIdle();
+    }
 
     private static void WithChat(Action<UITest> verify, string? restore = null)
     {
