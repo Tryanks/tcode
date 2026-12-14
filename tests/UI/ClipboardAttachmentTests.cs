@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Platform;
 using Fuju.Testing;
@@ -52,9 +53,13 @@ public sealed class ClipboardAttachmentTests
         try
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile.FullName);
-            File.WriteAllText(Path.Combine(profile.FullName, "sessions.json"), """
-                {"projects":[],"sessions":[{"id":"notes","title":"Notes","provider":"codex","created_at":1,"updated_at":1}]}
-                """);
+            string cwd = profile.CreateSubdirectory("notes").FullName;
+            File.WriteAllText(Path.Combine(profile.FullName, "sessions.json"), new JsonObject
+            {
+                ["projects"] = new JsonArray(new JsonObject { ["id"] = "project", ["name"] = "Notes", ["root"] = cwd, ["created_at"] = 1 }),
+                ["sessions"] = new JsonArray(new JsonObject { ["id"] = "notes", ["title"] = "Notes", ["provider"] = "codex",
+                    ["cwd"] = cwd, ["project_id"] = "project", ["created_at"] = 1, ["updated_at"] = 1 })
+            }.ToJsonString());
             var file = Path.Combine(profile.FullName, "paste-this.txt");
             File.WriteAllText(file, "content");
             using var app = UITest.Mount(() => new Workspace("", () => {}), new Fuju.Size(1200, 800));
@@ -62,7 +67,8 @@ public sealed class ClipboardAttachmentTests
             try
             {
                 ws.RequestThread("notes", null);
-                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "message-input") != null, TimeSpan.FromSeconds(30));
+                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "message-input") != null || ws.Error.Length != 0, TimeSpan.FromSeconds(30));
+                Assert.IsEmpty(ws.Error, ws.Error);
                 var editor = (TextEditorNode)app.FindByTestId("message-input");
                 app.Click(editor);
                 var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
