@@ -25,6 +25,15 @@ internal static partial class TerminalPlatform
 #endif
     }
 
+    public static void SelectPrimary(string text)
+    {
+#if !TCODE_BROWSER && !IOS && !ANDROID
+        if (OperatingSystem.IsLinux())
+            try { LinuxClipboard.SelectPrimary(text); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+#endif
+    }
+
     public static string? Primary()
     {
 #if !TCODE_BROWSER && !IOS && !ANDROID
@@ -39,6 +48,8 @@ internal static partial class TerminalPlatform
 #if !TCODE_BROWSER && !IOS && !ANDROID
 internal static partial class LinuxClipboard
 {
+    [LibraryImport(Gtk, EntryPoint = "gtk_clipboard_set_text", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial void WriteText(nint clipboard, string text, int length);
     [LibraryImport(Gtk, EntryPoint = "gtk_clipboard_wait_for_text")]
     private static partial nint WaitForText(nint clipboard);
     [LibraryImport("libglib-2.0.so.0", EntryPoint = "g_free")]
@@ -49,6 +60,13 @@ internal static partial class LinuxClipboard
         if (initialized) return true;
         DisableSetLocale();
         return initialized = Init(0, 0) != 0;
+    }
+
+    internal static void SelectPrimary(string text)
+    {
+        if (!EnsureDisplay()) return;
+        var primary = Clipboard(Atom("PRIMARY"));
+        if (primary != 0) WriteText(primary, text, -1);
     }
 
     internal static string? Primary()

@@ -112,6 +112,9 @@ public sealed partial class Workspace
             }
             else if (!cancelled && pressedLink is { } link && screen.LinkAt(Position(point)) == link)
                 _ = Follow(link);
+            else if (!cancelled && !touching && held == PointerButton.Primary && pressedLink == null &&
+                OperatingSystem.IsLinux() && screen.SelectedText() is { } selected)
+                TerminalPlatform.SelectPrimary(selected.Text);
             held = PointerButton.None;
             lastReported = null;
             pressedLink = null;
