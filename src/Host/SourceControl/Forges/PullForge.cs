@@ -1,0 +1,211 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using static Tcode.Host.Forges.ForgeJson;
+
+namespace Tcode.Host.Forges;
+
+internal sealed record PullCheck(string Name, string Status, string? Url = null, bool? Required = null)
+{
+    internal bool Failed => Status is "failure" or "cancelled" or "action_required";
+    internal static string? Overall(IReadOnlyList<PullCheck> checks)
+    {
+        if (checks.Count == 0) return null;
+        if (checks.Any(check => check.Failed)) return "failing";
+        return checks.Any(check => check.Status == "pending") ? "pending" : "passing";
+    }
+}
+
+internal sealed record PullObservation(JsonObject Snapshot, string Head, JsonObject Stack, IReadOnlyList<PullCheck> Checks, JsonObject Source);
+
+internal abstract class PullForge(ForgeConnection connection, PullKey key, ViewedMarks marks, CancellationToken cancel)
+{
+    protected ForgeConnection Api => connection;
+    internal PullKey Key => key;
+    protected string Kind => connection.Kind;
+    protected CancellationToken Cancel => cancel;
+    protected string Number => key.Number.ToString(CultureInfo.InvariantCulture);
+    protected string Url => key.Page(Kind);
+
+    private Task<JsonObject?>? viewer;
+    private Task<PullObservation>? observation;
+
+    protected Task<JsonNode> Get(string path) => Api.GetAsync(path, Cancel);
+    protected Task<JsonNode> Write(HttpMethod method, string path, JsonNode? body = null)
+        => Api.WriteAsync(method, path, body, Cancel);
+    protected async Task<JsonNode?> OptionalGet(string path, params int[] statuses)
+    {
+        try { return await Get(path); }
+        catch (ForgeFailure failure) when (failure.Status is { } status && statuses.Contains(status)) { return null; }
+    }
+
+    protected abstract Task<PullObservation> FetchSummaryAsync();
+    internal Task<PullObservation> ObserveAsync() => observation ??= FetchSummaryAsync();
+
+    internal abstract Task<ReviewPage> FilesAsync(int page);
+    protected abstract Task<JsonObject> LoadTextAsync(string revision, string path);
+    internal abstract Task<JsonObject> ConversationAsync();
+    internal abstract Task<JsonObject> ActionStateAsync();
+    protected abstract Task<JsonObject> ReviewersAsync();
+    protected abstract Task<JsonObject> ExecuteAsync(string action, JsonObject args, JsonObject? draft);
+
+    protected virtual Task<JsonObject> LabelsAsync() => throw ForgeFailure.Unsupported();
+    protected virtual Task<JsonObject> StackStateAsync(bool rebase) => throw ForgeFailure.Unsupported();
+
+    internal Task<JsonObject?> ViewerAsync() => viewer ??= LoadViewerAsync();
+
+    protected virtual async Task<JsonObject?> LoadViewerAsync()
+    {
+        if (Api.Authorization == null) return null;
+        if (Kind == "azure")
+        {
+            var data = await Get("/_apis/connectionData?api-version=7.1");
+            return data["authenticatedUser"]?.AsObject() ?? throw ForgeFailure.NoCredential();
+        }
+        var result = Kind == "bitbucket" ? await OptionalGet("/user", 401, 403) : await Get("/user");
+        return result?.AsObject();
+    }
+
+    internal string? ViewerId(JsonNode? user) => Kind switch
+    {
+        "gitlab" => user.Field("username"), "bitbucket" => user.Field("uuid"),
+        "azure" => user.Field("id"), _ => user.Field("login")
+    };
+
+    internal async Task<string> AccountAsync() =>
+        Api.AccountId(Kind == "github" ? null : ViewerId(await ViewerAsync()));
+
+    protected virtual async Task<JsonObject> RepliesAsync(JsonObject args)
+    {
+        var conversation = await ConversationAsync();
+        var thread = conversation["threads"].Rows().FirstOrDefault(item => item.Field("id") == args.Required("thread_id"))
+            ?? throw ForgeFailure.Foreign();
+        var comments = thread["comments"].Rows().ToList();
+        int first = comments.FindIndex(item => item.Field("id") == args.Required("after"));
+        if (first < 0) throw ForgeFailure.Invalid("The reply cursor is no longer valid.");
+        return new JsonObject { ["comments"] = Items(comments.Skip(first + 1)), ["after"] = null };
+    }
+
+    internal async Task<ReviewPage> EntireDiffAsync()
+    {
+        var data = await FilesAsync(1);
+        while (data.Next is { } page && page <= 100)
+        {
+            var next = await FilesAsync(page);
+            if (next.Head != data.Head || next.Base != data.Base) throw ReviewPage.ChangedHead();
+            if (next.Next <= page) throw ForgeFailure.Invalid("Invalid next page.");
+            data.Files.AddRange(next.Files);
+            data = data with { Complete = next.Complete, Next = next.Next };
+        }
+        return data;
+    }
+
+    internal async Task<JsonObject> TextAsync(string revision, string path)
+    {
+        if (revision.Length is < 7 or > 64 || !revision.All(char.IsAsciiHexDigit) ||
+            path.Length == 0 || path.StartsWith('/') || path.Split('/').Any(component => component is "." or ".." or ""))
+            throw ForgeFailure.Invalid("Choose a valid revision and path.");
+        try { return await LoadTextAsync(revision, path); }
+        catch (ForgeFailure failure) when (failure.Reason == "not_found") { return Wire.Tag("missing"); }
+        catch (ForgeFailure failure) when (failure.Reason == "too_large") { return Wire.Tag("oversized"); }
+    }
+
+    protected virtual async Task<JsonObject> ViewedAsync()
+        => await marks.StatesAsync(await AccountAsync(), Key, await EntireDiffAsync(), Cancel);
+
+    internal virtual async Task SetViewedAsync(string[] paths, bool viewed)
+        => await marks.SetAsync(await AccountAsync(), Key, await EntireDiffAsync(), paths, viewed, Cancel);
+
+    internal async Task<JsonObject> ReadAsync(JsonObject read)
+    {
+        var kind = read.Required("type");
+        var args = read["content"]?.AsObject() ?? new JsonObject();
+        JsonObject content;
+        switch (kind)
+        {
+            case "files":
+                if (!int.TryParse(args.Text("cursor", "1"), NumberStyles.None, CultureInfo.InvariantCulture, out var page)
+                    || page is <= 0 or > 100) throw ForgeFailure.Invalid("Invalid file page.");
+                content = (await FilesAsync(page)).ToJson();
+                break;
+            case "file_text": content = await TextAsync(args.Required("revision"), args.Required("path")); break;
+            case "conversation": content = await ConversationAsync(); break;
+            case "thread_replies": content = await RepliesAsync(args); break;
+            case "viewed_files": content = await ViewedAsync(); break;
+            case "media": content = await ForgeMedia.LoadAsync(Api, args.Required("url"), args.Field("validator"), Cancel); break;
+            case "label_candidates": content = await LabelsAsync(); break;
+            case "reviewer_candidates": content = await ReviewersAsync(); break;
+            case "action_state": content = await ActionStateAsync(); break;
+            case "stack_state": content = await StackStateAsync(args.Yes("rebase")); break;
+            default: throw ForgeFailure.Invalid("Unknown pull request read.");
+        }
+        return Wire.Tag(kind, content);
+    }
+
+    internal async Task<JsonObject> ActAsync(JsonObject action, JsonObject? draft)
+    {
+        if (Api.Authorization == null) throw ForgeFailure.NoCredential();
+        var kind = action.Required("type");
+        var args = action["content"]?.DeepClone().AsObject() ?? new JsonObject();
+        if (kind == "submit_review")
+        {
+            var verdict = args.Required("verdict");
+            if (verdict is not ("approve" or "comment" or "request_changes")) throw ForgeFailure.Invalid();
+            bool inline = draft?["comments"].Rows().Any() == true;
+            if (verdict == "comment" && !inline && string.IsNullOrWhiteSpace(draft.Field("body")))
+                throw ForgeFailure.Invalid("A comment needs a summary or inline comment.");
+            if (inline)
+            {
+                args["head"] = draft!.Required("head");
+                var diff = await EntireDiffAsync();
+                if (args.Field("head") != diff.Head) return Stale(diff.Head);
+                if (draft!["comments"].Rows().Any(comment => !comment.Yes("placed", true) || !diff.InDiff(comment)))
+                    throw ForgeFailure.Invalid("Reposition unplaced comments before submitting.");
+            }
+        }
+        if (kind is "submit_review" or "merge" or "update_branch")
+        {
+            var current = await ObserveAsync();
+            if (args.Required("head") != current.Head) return Stale(current.Head);
+        }
+        if (kind is "reply_to_thread" or "comment" or "edit_comment") args.Required("body");
+        if (kind is "merge" && args.Required("method") is not ("merge" or "squash" or "rebase"))
+            throw ForgeFailure.Invalid("Invalid merge method.");
+        if (kind == "edit" && args["title"] == null && args["body"] == null) throw ForgeFailure.Invalid();
+        return await ExecuteAsync(kind, args, draft);
+    }
+
+    protected static JsonObject Applied() => Wire.Tag("applied");
+    protected static JsonObject Stale(string head) => ForgeFailure.Reject("stale_head", new JsonObject { ["head"] = head });
+    protected static JsonObject AutoMerge(string method) => Wire.Tag("auto_merge_enabled", new JsonObject { ["method"] = method });
+
+    protected static async Task<JsonObject> SequentialAsync(IEnumerable<(string Name, Func<Task> Send)> operations)
+    {
+        var pending = operations.ToList();
+        var done = new List<string>();
+        foreach (var (name, send) in pending)
+        {
+            try { await send(); }
+            catch (ForgeFailure failure)
+            {
+                if (done.Count == 0) throw;
+                return Wire.Tag("partial", new JsonObject
+                {
+                    ["applied"] = Strings(done), ["unapplied"] = Strings(pending.Skip(done.Count).Select(op => op.Name)),
+                    ["failure"] = failure.ActionError()
+                });
+            }
+            done.Add(name);
+        }
+        return Applied();
+    }
+
+    protected static IEnumerable<JsonObject> Comments(JsonObject conversation) =>
+        conversation["comments"].Rows().Concat(conversation["threads"].Rows().SelectMany(t => t["comments"].Rows()));
+
+    protected static JsonObject Subject(JsonObject discussion, string id, bool includeDescription = false)
+        => includeDescription && discussion["description"].Field("id") == id
+            ? discussion["description"]!.AsObject() : Comments(discussion).FirstOrDefault(item => item.Field("id") == id) ?? throw ForgeFailure.Foreign();
+
+    protected static JsonObject Thread(JsonObject discussion, string id)
+        => discussion["threads"].Rows().FirstOrDefault(item => item.Field("id") == id) ?? throw ForgeFailure.Foreign();
+}

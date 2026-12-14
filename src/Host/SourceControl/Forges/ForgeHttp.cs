@@ -166,6 +166,14 @@ internal sealed class ForgeConnection(ForgeHttp http, string host, string kind, 
     internal string Root { get; } = ForgeHttp.Root(kind, host);
     internal AuthenticationHeaderValue? Authorization => credential?.Header(kind);
 
+    internal string AccountId(string? viewer)
+    {
+        static string Digest(string text) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        if (kind == "github" && credential != null) return Digest($"{host}:{Digest(credential.Token)}")[..16];
+        if (kind == "bitbucket" && viewer == null && Authorization is { } header) return $"{host}:token:{Digest(header.ToString())[..16]}";
+        return $"{host}:{viewer ?? "anonymous"}";
+    }
+
     internal Task<ForgeResponse> SendAsync(HttpMethod method, string path, CancellationToken cancel, JsonNode? body = null,
         bool? mutation = null, string accept = "application/json", int limit = 16 * 1024 * 1024, Dictionary<string, string>? headers = null)
     {
@@ -173,6 +181,7 @@ internal sealed class ForgeConnection(ForgeHttp http, string host, string kind, 
         if (write && credential == null) throw ForgeFailure.NoCredential();
         string root = Root;
         if (path == "/graphql" && kind == "github" && Root.EndsWith("/api/v3", StringComparison.Ordinal)) root = Root[..^3];
+        if (path == "/graphql" && kind == "gitlab") root = Root[..^3];
         if (!path.StartsWith('/') || path.Contains('\\') ||
             !Uri.TryCreate(root + path, UriKind.Absolute, out var uri) || !uri.AbsoluteUri.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase))
             throw ForgeFailure.Invalid("Invalid source control service URL.");
