@@ -117,7 +117,8 @@ public sealed partial class Workspace
             if (kind == "command") return await DispatchCommand(current, type, content).ConfigureAwait(false);
             if (current == null || current.Closed) return null;
             if (!Online && kind == "query") return null;
-            return await current.RequestAsync(kind, type, content, Unmounted, after).ConfigureAwait(false);
+            var fingerprint = kind == "subscribe" && type is "index" or "space_index" ? Common.KnownIndex : null;
+            return await current.RequestAsync(kind, type, content, Unmounted, after, fingerprint).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current?.Closed == true) { return null; }
         catch (Exception error)
@@ -140,7 +141,7 @@ public sealed partial class Workspace
     private void Subscribe(string type, JsonObject? content = null)
     {
         Workspace owner = paneOwner ?? this;
-        if (type is not ("scope" or "index" or "space_index" or "settings" or "providers" or "hosting" or "runtime_events")
+        if (type is not ("scope" or "index" or "space_index" or "settings" or "providers" or "hosting" or "browser_access" or "runtime_events")
             && !owner.subscriptions.Start(this, type, content)) return;
         _ = owner.Request("subscribe", type, content);
     }

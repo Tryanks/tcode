@@ -8,14 +8,17 @@ namespace Tcode;
 internal static class IndexFingerprint
 {
     internal static string Compute(JsonObject snapshot)
+        => Compute(snapshot, (JsonArray?)snapshot["sessions"] ?? [], (JsonArray?)snapshot["projects"] ?? []);
+
+    internal static string Compute(JsonObject snapshot, IEnumerable<JsonNode?> sessions, IEnumerable<JsonNode?> projects)
     {
         var json = new StringBuilder();
         json.Append('[');
         WriteObject(snapshot, summary: true);
         json.Append(',');
-        WriteArray(((JsonArray?)snapshot["sessions"] ?? []).OrderBy(row => (string?)row?["id"], StringComparer.Ordinal));
+        WriteArray(sessions.OrderBy(row => (string?)row?["id"], StringComparer.Ordinal));
         json.Append(',');
-        WriteArray((JsonArray?)snapshot["projects"] ?? []);
+        WriteArray(projects);
         json.Append(']');
         return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(json.ToString())))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');

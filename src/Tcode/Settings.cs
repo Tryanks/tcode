@@ -39,6 +39,7 @@ public sealed partial class Workspace
                 projectMoves = envelope["event"]?["content"];
                 break;
             case "index_summary_replaced":
+            case "index_unchanged":
             case "index_snapshot":
                 if (Page == "settings" && SettingsSection == "settings.archived" &&
                     ArchivePage?["revision"]?.ToString() != envelope["event"]?["content"]?["archived_revision"]?.ToString())
@@ -51,6 +52,7 @@ public sealed partial class Workspace
             case "providers_replaced":
             case "provider_usage_changed":
             case "hosting_replaced":
+            case "browser_access_replaced":
                 break;
             default: return;
         }

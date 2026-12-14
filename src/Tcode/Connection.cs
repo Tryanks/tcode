@@ -56,14 +56,14 @@ internal sealed partial class Connection : IAsyncDisposable
     }
 
     internal async Task<JsonNode?> RequestAsync(string kind, string type, JsonNode? content,
-        CancellationToken cancel = default, long? after = null)
+        CancellationToken cancel = default, long? after = null, string? knownIndex = null)
     {
         if (kind == "command")
         {
             using var owner = ownsDelivery ? CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token) : null;
             return await delivery.Send(machine, type, content, owner?.Token ?? cancel).ConfigureAwait(false);
         }
-        return await RequestCoreAsync(kind, type, content, cancel, after, null).ConfigureAwait(false);
+        return await RequestCoreAsync(kind, type, content, cancel, after, null, knownIndex).ConfigureAwait(false);
     }
 
     internal sealed class Rejected(string? code, string message) : IOException(message)
@@ -72,7 +72,7 @@ internal sealed partial class Connection : IAsyncDisposable
     }
 
     private async Task<JsonNode?> RequestCoreAsync(string kind, string type, JsonNode? content,
-        CancellationToken cancel, long? after, string? savedKey)
+        CancellationToken cancel, long? after, string? savedKey, string? knownIndex = null)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var token = linked.Token;
@@ -81,6 +81,8 @@ internal sealed partial class Connection : IAsyncDisposable
         JsonObject payload = Tagged(type, content);
         if (kind is "subscribe" or "unsubscribe")
             payload = new JsonObject { ["topic"] = payload, ["after"] = after };
+        if (knownIndex != null && kind == "subscribe" && type is "index" or "space_index")
+            payload["known_index"] = knownIndex;
         var request = new JsonObject { ["id"] = id, ["payload"] = Tagged(kind, payload) };
         var key = kind == "command" ? savedKey ?? Guid.NewGuid().ToString("N") : null;
         if (key != null) request["key"] = key;
@@ -132,7 +134,6 @@ internal sealed partial class Connection : IAsyncDisposable
                 var content = message?["content"];
                 if (content == null) throw new InvalidDataException("Missing host message content.");
                 var kind = (string?)message?["type"];
-#if !TCODE_BROWSER
                 if (kind == "connection_path")
                 {
                     Volatile.Write(ref transportPath, (string?)content["path"]);
@@ -148,7 +149,6 @@ internal sealed partial class Connection : IAsyncDisposable
                     await HandleOriginalAsync(content).ConfigureAwait(false);
                     continue;
                 }
-#endif
                 if (kind == "event")
                 {
                     onEvent(content);

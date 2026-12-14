@@ -210,6 +210,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 {
                     foreach (var sub in new[] { "settings", "providers", "index", "runtime_events" }) Subscribe(sub);
                     if (!ViewOnly) Subscribe("hosting");
+                    if (IsLocalHost && !ViewOnly) Subscribe("browser_access");
                 }
                 IndexRevision++;
                 break;

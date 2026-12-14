@@ -10,6 +10,7 @@ internal sealed class Replica
     internal JsonNode? Settings { get; private set; }
     internal JsonNode? Providers { get; private set; }
     internal JsonNode? Hosting { get; private set; }
+    internal JsonNode? BrowserAccess { get; private set; }
     internal DateTimeOffset HostingReceivedAt { get; private set; }
     internal JsonNode? Scope { get; private set; }
     internal bool ViewOnly { get; private set; }
@@ -23,11 +24,18 @@ internal sealed class Replica
     internal bool HasHistorySnapshot { get; private set; }
     internal JsonNode? Activity { get; private set; }
     internal JsonObject? SettledCounts { get; private set; }
+    private JsonObject? summary;
+
+    internal string? KnownIndex => summary == null ? null : IndexFingerprint.Compute(summary, Sessions.Values, Projects.Values);
 
     private void ReadSummary(JsonNode? data)
     {
-        Activity = data?["activity"]?.DeepClone();
-        SettledCounts = data?["settled_counts"] as JsonObject;
+        summary = new JsonObject();
+        if (data is JsonObject values)
+            foreach (var (key, value) in values)
+                if (key is not ("projects" or "sessions")) summary[key] = value?.DeepClone();
+        Activity = summary["activity"];
+        SettledCounts = summary["settled_counts"] as JsonObject;
     }
 
     internal void Select(string id)
@@ -52,7 +60,7 @@ internal sealed class Replica
     {
         var topic = envelope["topic"];
         if ((string?)Scope?["type"] == "space" && (string?)topic?["type"] is
-            "index" or "settings" or "providers" or "hosting" or "runtime_events") return false;
+            "index" or "settings" or "providers" or "hosting" or "browser_access" or "runtime_events") return false;
         if ((string?)topic?["type"] == "space_index" &&
             ((string?)Scope?["type"] != "space" ||
              (string?)topic["content"]?["space_id"] != (string?)Scope["content"]?["space_id"])) return false;
@@ -69,7 +77,7 @@ internal sealed class Replica
                     Projects.Clear();
                     Sessions.Clear();
                     Select("");
-                    Settings = Hosting = Providers = Activity = SettledCounts = null;
+                    Settings = Hosting = Providers = Activity = BrowserAccess = SettledCounts = summary = null;
                 }
                 Scope = scope;
                 ViewOnly = (bool?)data?["view_only"] ?? false;
@@ -90,8 +98,15 @@ internal sealed class Replica
                 if (removed == SessionId) Select("");
                 break;
             case "index_summary_replaced": ReadSummary(data); break;
+            case "index_unchanged":
+                if (summary != null) summary["archived_revision"] = data?["archived_revision"]?.DeepClone();
+                break;
             case "index_activities_changed":
-                if (Activity is not JsonObject activities) Activity = activities = new();
+                if (Activity is not JsonObject activities)
+                {
+                    Activity = activities = new();
+                    if (summary != null) summary["activity"] = activities;
+                }
                 if (data?["upserts"] is JsonObject upserts)
                     foreach (var (id, activity) in upserts) activities[id] = activity?.DeepClone();
                 foreach (var id in Items(data?["removed"])) activities.Remove(id.ToString());
@@ -99,6 +114,7 @@ internal sealed class Replica
             case "settings_snapshot":
             case "settings_replaced": Settings = data; break;
             case "hosting_replaced": Hosting = data; HostingReceivedAt = DateTimeOffset.UtcNow; break;
+            case "browser_access_replaced": BrowserAccess = data; break;
             case "providers_replaced": Providers = data; break;
             case "provider_usage_changed":
                 if (Providers is JsonObject providers)
