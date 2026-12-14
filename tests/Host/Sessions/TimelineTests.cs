@@ -9,6 +9,32 @@ public sealed class TimelineTests
     private static JsonObject Record(string json) => JsonNode.Parse(json)!.AsObject();
 
     [TestMethod]
+    public void FileFragmentsPreserveNewlinesAndYieldToExactTurnSnapshots()
+    {
+        var timeline = new SessionTimeline();
+        timeline.Apply(Record("""{"event":{"type":"turn_started","turn_id":"one"}}"""));
+        void Finish(string id, string kind, string diff)
+        {
+            var change = new JsonObject { ["path"] = "file.txt", ["kind"] = kind, ["diff"] = diff };
+            var item = new JsonObject { ["kind"] = "file_change", ["changes"] = new JsonArray(change), ["status"] = "completed" };
+            timeline.Apply(new() { ["event"] = new JsonObject { ["type"] = "item_completed", ["id"] = id, ["content"] = item } });
+        }
+        Finish("a", "create", "first\n");
+        Finish("b", "modify", "second");
+        Finish("c", "modify", "third\n");
+        var changes = timeline.Current!.Changes!;
+        Assert.AreEqual("partial", (string?)changes["completeness"]);
+        Assert.AreEqual("modify", (string?)changes["changes"]?[0]?["kind"]);
+        Assert.AreEqual("first\nsecond\nthird\n", (string?)changes["changes"]?[0]?["diff"]);
+        timeline.Apply(Record("""
+            {"event":{"type":"turn_changes_updated","turn_id":"one","completeness":"exact","changes":[{"path":"file.txt","kind":"create","diff":"combined"}]}}
+            """));
+        Finish("d", "delete", "late");
+        Assert.AreEqual("exact", (string?)timeline.Current.Changes?["completeness"]);
+        Assert.AreEqual("combined", (string?)timeline.Current.Changes?["changes"]?[0]?["diff"]);
+    }
+
+    [TestMethod]
     public void ProvidersMayReuseCompletedItemIdsInLaterTurnsEvenWithoutTimestamps()
     {
         var timeline = new SessionTimeline();

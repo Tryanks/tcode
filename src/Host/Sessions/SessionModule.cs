@@ -283,6 +283,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     private void Appended(SessionState session, AgentEvent message)
     {
         var r = ResidentFor(session);
+        int entries = r.History.Entries.Count;
         for (int i = r.History.Count; i < session.Records.Count; i++) r.Apply(session.Records[i]);
         bool startsMessage = message.Kind == AgentKind.SteerRequested || message.Kind == AgentKind.ItemCompleted &&
             (string?)message.Fields["content"]?["kind"] == "user_message";
@@ -296,7 +297,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
             ProjectPlan(r);
             host.Invalidate("session_plan", r.Id);
         }
-        if (message.Kind is not AgentKind.Delta) Signal(r);
+        if (message.Kind is not AgentKind.Delta || entries != r.History.Entries.Count) Signal(r);
     }
 
     private void SettingsChanged()

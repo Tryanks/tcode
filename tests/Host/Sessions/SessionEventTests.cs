@@ -8,6 +8,51 @@ namespace Tcode.Host.Tests;
 public sealed class SessionEventTests
 {
     [TestMethod]
+    public async Task FirstDeltasAndToolSubjectsReachTheIndexWithoutRepeatingEachToken()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("thread");
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(async () =>
+        {
+            var updated = new List<JsonObject>();
+            var call = new HostCall(HostPeer.Local, "index", new());
+            using var subscription = f.Host.Subscribe(call, updated.Add);
+            await f.Host.InvokeCoreAsync("subscribe", call);
+            void Emit(AgentKind kind, string data) => f.Sessions.Receive(state, new(kind, Data(data)));
+            JsonNode? Latest() => state.Status["activity"]?["latest_activity"];
+            Emit(AgentKind.TurnStarted, """{"turn_id":"one"}""");
+            Emit(AgentKind.Delta, """{"kind":"reasoning_text","item_id":"one","text":"first"}""");
+            Assert.AreEqual("thinking", (string?)Latest()?["type"]);
+            int count = updated.Count;
+            for (int i = 0; i < 50; i++)
+                Emit(AgentKind.Delta, """{"kind":"reasoning_text","item_id":"one","text":"more"}""");
+            Assert.AreEqual(count, updated.Count);
+            Emit(AgentKind.Delta, """{"kind":"assistant_text","item_id":"two","text":"first"}""");
+            Assert.AreEqual("writing", (string?)Latest()?["type"]);
+            Assert.IsGreaterThan(count, updated.Count);
+            Emit(AgentKind.ItemStarted, """
+                {"id":"read","content":{"kind":"tool_call","status":"in_progress","name":"read","family":{"type":"read","path":"docs/help.md"}}}
+                """);
+            Assert.AreEqual("read", (string?)Latest()?["type"]);
+            Assert.AreEqual("docs/help.md", (string?)Latest()?["content"]?["path"]);
+            Emit(AgentKind.ItemUpdated, """
+                {"id":"read","content":{"kind":"tool_call","status":"in_progress","name":"lookup","family":{"type":"search","pattern":"first  result"},"input":{"limit":5}}}
+                """);
+            Assert.AreEqual("first result", (string?)Latest()?["content"]?["target"]);
+            string icon = string.Concat(Enumerable.Repeat("😺", 160));
+            var details = Data("""
+                {"id":"read","content":{"kind":"tool_call","status":"in_progress","name":"review","input":{"limit":10}}}
+                """);
+            details["content"]!["input"]!["subject"] = icon + "extra";
+            f.Sessions.Receive(state, new(AgentKind.ItemUpdated, details));
+            Assert.AreEqual(icon, (string?)Latest()?["content"]?["target"]);
+            Emit(AgentKind.TurnCompleted, """{"turn_id":"one","status":"completed","usage":null}""");
+            Assert.IsNull(Latest());
+        });
+    }
+
+    [TestMethod]
     public async Task AWatchCannotDuplicateAQueuedOrPendingWakeOrResubmitAfterWithdrawal()
     {
         await using var f = new SessionFixture();

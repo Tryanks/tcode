@@ -584,16 +584,22 @@ public sealed class SessionTimeline
         var files = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
-            if (entry.Turn != turn || entry.Kind != "file_change" || (string?)entry.Event["type"] != "item_completed" ||
+            if (entry.Turn != turn || entry.Kind != "file_change" || !entry.Finished ||
                 (string?)entry.Content["status"] != "completed" || entry.Content["changes"] is not JsonArray changes)
                 continue;
             foreach (var change in changes.OfType<JsonObject>())
             {
                 if (change["path"] is not JsonValue path || !path.TryGetValue<string>(out var key)) continue;
-                var copy = (JsonObject)change.DeepClone();
-                if (files.TryGetValue(key, out var earlier) && earlier["diff"] != null)
-                    copy["diff"] = copy["diff"] is { } diff ? $"{earlier["diff"]}\n{diff}" : earlier["diff"]!.DeepClone();
-                files[key] = copy;
+                if (!files.TryGetValue(key, out var previous))
+                {
+                    files[key] = (JsonObject)change.DeepClone();
+                    continue;
+                }
+                previous["kind"] = change["kind"]?.DeepClone();
+                if (change["diff"] is not { } fragment) continue;
+                string prior = previous["diff"]?.ToString() ?? "";
+                string separator = prior.Length > 0 && !prior.EndsWith('\n') ? "\n" : "";
+                previous["diff"] = prior + separator + fragment;
             }
         }
         target.Changes = new() { ["completeness"] = "partial", ["changes"] = new JsonArray([.. files.Values]) };

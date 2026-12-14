@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Tcode.Host;
@@ -447,30 +448,90 @@ public sealed partial class SessionModule
         return activity;
     }
 
+    private static string ActivityText(JsonNode? node) => PrefixRunes(SingleLine(node?.ToString() ?? ""), 160);
+
+    private static string? Argument(JsonNode? input)
+    {
+        if (input is JsonValue value && value.TryGetValue<string>(out _))
+            return ActivityText(input) is { Length: > 0 } text ? text : null;
+        if (input is not JsonObject fields) return null;
+        string? number = null;
+        foreach (var (_, field) in fields)
+        {
+            if (field is not JsonValue scalar) continue;
+            if (scalar.TryGetValue<string>(out _) && ActivityText(scalar) is { Length: > 0 } target) return target;
+            if (scalar.GetValueKind() == JsonValueKind.Number) number ??= scalar.ToString();
+        }
+        return number;
+    }
+
+    private static string? OtherArgument(JsonNode? summary)
+    {
+        if (summary == null) return null;
+        string text = summary.ToString().Trim();
+        if (text.StartsWith('{'))
+        {
+            try
+            {
+                if (JsonNode.Parse(text) is JsonObject values)
+                {
+                    values.Remove("type");
+                    values.Remove("id");
+                    return Argument(values);
+                }
+            }
+            catch (Exception error) when (error is JsonException or ArgumentException)
+            {
+                return ActivityText(summary);
+            }
+        }
+        return text.Length == 0 ? null : ActivityText(summary);
+    }
+
+    private static JsonObject ToolActivity(JsonObject data)
+    {
+        var family = data["family"] as JsonObject;
+        var type = family?["type"]?.ToString();
+        if (type == "read") return Wire.Tag("read", new JsonObject { ["path"] = ActivityText(family?["path"]) });
+        if (type == "web_search") return Wire.Tag("web_search", new JsonObject { ["query"] = ActivityText(family?["query"]) });
+        JsonNode? subject = type switch
+        {
+            "search" => family?["pattern"] ?? family?["path"],
+            "question" => Rows(family?["questions"]).FirstOrDefault()?["question"],
+            "fetch" => family?["url"],
+            "load_tools" => family?["query"],
+            "skill" => family?["name"],
+            "image_generation" => family?["prompt"],
+            "review" => family?["action"],
+            _ => null
+        };
+        return Wire.Tag("tool", new JsonObject
+        {
+            ["name"] = ActivityText(data["name"]),
+            ["target"] = subject == null ? Argument(data["input"]) : ActivityText(subject)
+        });
+    }
+
     private static JsonObject? Latest(Resident r)
     {
         if (!r.History.Running) return null;
         JsonObject? latest = null;
-        foreach (var e in r.History.Entries.Reverse().TakeWhile(e => e.Turn == r.History.Turns.Count - 1))
+        for (int i = r.History.Entries.Count - 1; i >= 0; --i)
         {
+            var e = r.History.Entries[i];
+            if (e.Turn != r.History.Turns.Count - 1) break;
             var d = e.Content;
-            static string Clip(JsonNode? node)
-            {
-                var text = string.Join(' ', (node?.ToString() ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-                return text.Length <= 160 ? text : text[..(char.IsHighSurrogate(text[159]) ? 159 : 160)] + "…";
-            }
             JsonObject? value = e.Kind switch
             {
                 "reasoning" or "plan_mode_entered" => Wire.Tag("thinking"),
                 "assistant_message" or "plan" => Wire.Tag("writing"),
-                "command_execution" => Wire.Tag("command", new JsonObject { ["text"] = Clip(d["command"]) }),
-                "file_change" => Wire.Tag("edit", new JsonObject { ["path"] = Rows(d["changes"]).FirstOrDefault()?["path"]?.DeepClone() }),
-                "subagent" => Wire.Tag("subagent", new JsonObject { ["description"] = Clip(d["description"]) }),
-                "image_read" => Wire.Tag("read", new JsonObject { ["path"] = Clip(d["path"]) }),
-                "web_search" => Wire.Tag("web_search", new JsonObject { ["query"] = Clip(d["query"]) }),
-                "tool_call" => Wire.Tag("tool", new JsonObject { ["name"] = Clip(d["name"]),
-                    ["target"] = d["input"] is JsonObject fields ? Clip(fields["path"] ?? fields["query"] ?? fields["command"]) : null }),
-                "other" => Wire.Tag("other", new JsonObject { ["kind"] = Clip(d["provider_kind"]), ["summary"] = Clip(d["summary"]) }),
+                "command_execution" => Wire.Tag("command", new JsonObject { ["text"] = ActivityText(d["command"]) }),
+                "file_change" => Wire.Tag("edit", new JsonObject { ["path"] = Rows(d["changes"]).FirstOrDefault()?["path"] is { } p ? ActivityText(p) : null }),
+                "subagent" => Wire.Tag("subagent", new JsonObject { ["description"] = ActivityText(d["description"]) }),
+                "image_read" => Wire.Tag("read", new JsonObject { ["path"] = ActivityText(d["path"]) }),
+                "web_search" => Wire.Tag("web_search", new JsonObject { ["query"] = ActivityText(d["query"]) }),
+                "tool_call" => ToolActivity(d),
+                "other" => Wire.Tag("other", new JsonObject { ["kind"] = ActivityText(d["provider_kind"]), ["summary"] = OtherArgument(d["summary"]) }),
                 _ => null
             };
             if (value == null) continue;
