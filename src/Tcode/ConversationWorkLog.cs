@@ -169,7 +169,11 @@ public sealed partial class Workspace
             .AlignItems(Align.Center).CornerRadius(6).Hover(style => style.Background(Design.Hover))
             .Focusable().Role(SemanticRole.Button).AccessibleName(string.Join(" ", new[] { verb, name, argument }.Where(s => s.Length > 0)))
             .Clickable(() => expanded.Value = !expanded.Value);
-        return Column(heading, Show(() => expanded.Value, details)).Gap(4).AlignItems(Align.Stretch);
+        var session = SessionId;
+        Node header = command && form == "running"
+            ? Row(heading.Grow(), Dynamic(() => MoveToBackground(session, entry.ItemId))).AlignItems(Align.Center).Gap(4)
+            : heading;
+        return Column(header, Show(() => expanded.Value, details)).Gap(4).AlignItems(Align.Stretch);
     }
 
     private static string ToolArgument(JsonNode? input)

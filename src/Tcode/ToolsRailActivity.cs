@@ -23,17 +23,8 @@ public sealed partial class Workspace
             var row = Row(Design.Icon(ended ? "circle-check" : "terminal", 13), Text(name).Font(Design.Mono).FontSize(12).LineHeight(16).MaxLines(1).Grow())
                 .Gap(5).AlignItems(Align.Center).Padding(2, 3);
             if (id.Length > 0) row.Clickable(() => JumpToRailItem(id));
-            if (!ended && !ViewOnly && ToolString(SessionStatus?["background_control"], "stop") is "each" or "each_and_all")
-                row.Add(Design.IconButton("square", L("background.stop_task"), () => _ = StopRailTask(), 12, 20));
+            if (!ended) row.Add(BackgroundAction(status, true));
             rows.Add(row);
-            async Task StopRailTask()
-            {
-                string session = SessionId;
-                if (await SettingsDialog(L("background.stop_confirm_title_one"), close => Column(Text(name).Wrap(),
-                        Row(SubtleButton(L("settings.cancel"), () => close(false)), Button(L("background.stop_confirm"), () => close(true))).Justify(Justify.End))) &&
-                    session == SessionId && !ViewOnly)
-                    Command("stop_background_task", new() { ["session_id"] = session, ["task_id"] = ToolString(task, "id") });
-            }
         }
         int turnStart = 0;
         for (int i = Records.Count - 1; i >= 0; i--)

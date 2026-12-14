@@ -17,14 +17,14 @@ public sealed partial class Workspace
         var tasks = Elements(SessionStatus?["background_tasks"]).ToArray();
         if (tasks.Length > 0)
         {
-            string label = L("background.pill").Replace("%{count}", tasks.Length.ToString());
+            string label = L("background.pill").Replace("%{count}", tasks.Count(t => !Flag(t, "ended")).ToString());
             var content = Row(Spacer().Width(6).Height(6).CornerRadius(3).Background(Design.Muted),
                 Text(label).FontSize(14).LineHeight(20)).AlignItems(Align.Center).Gap(6);
             var button = ActivityShortcut(content, label, "activity-background").Focusable();
             Node Body() => Dynamic(() =>
             {
                 _ = Revision;
-                var rows = BackgroundActivityRows(SessionId, Elements(SessionStatus?["background_tasks"]), []);
+                var rows = BackgroundActivityRows();
                 return Design.Compact ? rows : Column(Text(L("background.title")).FontSize(14).FontWeight(500), rows)
                     .Width(340).AlignItems(Align.Stretch).Gap(4);
             });
