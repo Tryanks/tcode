@@ -11,7 +11,18 @@
     <ProjectReference Include="../Host/Tcode.Host.csproj" />
     <InternalsVisibleTo Include="Tcode.Tests" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64' or ('$(RuntimeIdentifier)' == '' and '$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64')">
+    <FujuNativePackage>false</FujuNativePackage>
+    <FujuArmLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/win-arm64/fuju_native.dll</FujuArmLibrary>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(FujuArmLibrary)' != ''">
+    <None Include="$(FujuArmLibrary)" Link="fuju_native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckFujuArmLibrary" BeforeTargets="PrepareForBuild" Condition="'$(FujuArmLibrary)' != ''">
+    <Error Condition="!Exists('$(FujuArmLibrary)')" Text="Run dotnet run --project tools/Package -- windows-arm64 before building Windows ARM64." />
+  </Target>
   <Import Project="ToolsPreviewWindows.props" />
   <Import Project="PairLinks.targets" />
   <Import Project="WebBundle.targets" />
+  <Import Project="../Notices.targets" />
 </Project>

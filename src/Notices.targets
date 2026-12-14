@@ -1,0 +1,37 @@
+<Project>
+  <!-- Keep the notices next to the software, including browser and mobile bundles. -->
+  <PropertyGroup>
+    <_NoticeRoot>$(MSBuildThisFileDirectory)..</_NoticeRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <_Notice Include="$(_NoticeRoot)/LICENSE;$(_NoticeRoot)/THIRD-PARTY-NOTICES" Destination="Tcode/%(Filename)%(Extension)" />
+    <_Notice Include="$(_NoticeRoot)/src/Remote/LICENSE.iroh.txt" Destination="iroh/LICENSE" Condition="'$(RuntimeIdentifier)' != 'browser-wasm'" />
+    <_Notice Include="$(_NoticeRoot)/licenses/Apache-2.0.txt" Destination="Apache-2.0.txt" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Tcode.Traverse'">
+    <_PackageFolder Include="$(NuGetPackageFolders)" />
+    <_FujuFolder Include="@(_PackageFolder->'%(Identity)/fuju/$(FujuVersion)'->Exists())" />
+    <_Notice Include="@(_FujuFolder->'%(Identity)/LICENSE');@(_FujuFolder->'%(Identity)/NOTICE');@(_FujuFolder->'%(Identity)/THIRD-PARTY-NOTICES')" Destination="Fuju/%(Filename)%(Extension)" />
+    <_Notice Include="$(PkgFuju_Markdown)/LICENSE;$(PkgFuju_Markdown)/NOTICE" Destination="Fuju.Markdown/%(Filename)%(Extension)" />
+    <_Notice Include="$(_NoticeRoot)/assets/icons/bundled/LICENSE-LUCIDE" Destination="Icons/LICENSE-LUCIDE" />
+    <_Notice Include="$(_NoticeRoot)/assets/fonts/lilex/OFL.txt" Destination="Fonts/Lilex-OFL.txt" />
+    <_Notice Include="$(_NoticeRoot)/assets/fonts/OFL.txt" Destination="Fonts/DM-Sans-OFL.txt" />
+    <_Notice Include="$(_NoticeRoot)/assets/fonts/nerd-symbols/LICENSE;$(_NoticeRoot)/assets/fonts/nerd-symbols/OFL.txt" Destination="Fonts/Terminal-%(Filename)%(Extension)" />
+    <_Notice Include="$(PkgMeziantou_Framework_Imaging)/LICENSE.txt;$(PkgMeziantou_Framework_Imaging)/THIRD-PARTY-NOTICES.md" Destination="Meziantou/%(Filename)%(Extension)" />
+    <_Notice Include="$(_NoticeRoot)/licenses/*.txt" Exclude="$(_NoticeRoot)/licenses/Apache-2.0.txt" Destination="Dependencies/%(Filename)%(Extension)" />
+    <_Notice Include="$(PkgWebView2Aot)/LICENSE" Destination="WebView2Aot/LICENSE" Condition="'$(TcodeWebView2)' == 'true'" />
+    <_Notice Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt;$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Destination="WebView2/%(Filename)%(Extension)" Condition="'$(TcodeWebView2)' == 'true'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <_Notice Include="$(PkgTryanks_Fuju_Web)/LICENSE;$(PkgTryanks_Fuju_Web)/NOTICE;$(PkgTryanks_Fuju_Web)/THIRD-PARTY-NOTICES" Destination="Tryanks.Fuju.Web/%(Filename)%(Extension)" />
+    <Content Include="@(_Notice)" CopyToPublishDirectory="PreserveNewest">
+      <Link>wwwroot/licenses/%(Destination)</Link>
+      <Link Condition="'%(Extension)' != '.txt'">wwwroot/licenses/%(Destination).txt</Link>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <Content Condition="'$(MSBuildProjectName)' == 'Tcode' or '$(MSBuildProjectName)' == 'Tcode.Traverse'" Include="@(_Notice)" Link="licenses/%(Destination)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <AndroidAsset Condition="'$(TargetPlatformIdentifier)' == 'android'" Include="@(_Notice)" LogicalName="licenses/%(Destination)" />
+    <BundleResource Condition="'$(TargetPlatformIdentifier)' == 'ios'" Include="@(_Notice)" LogicalName="licenses/%(Destination)" />
+  </ItemGroup>
+</Project>

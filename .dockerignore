@@ -1,6 +1,8 @@
 *
 !global.json
 !LICENSE
+!THIRD-PARTY-NOTICES
+!licenses
 !assets
 !crates
 !locales

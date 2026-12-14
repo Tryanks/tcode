@@ -22,7 +22,7 @@
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/icons/bundled/*.svg" LogicalName="Tcode.Icons.Bundled.%(Filename)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../locales/*.yml" WithCulture="false" LogicalName="Tcode.Locale.%(Filename)" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
-    <PackageReference Include="Fuju.Markdown" Version="0.1.0-preview.3" />
+    <PackageReference Include="Fuju.Markdown" GeneratePathProperty="true" Version="0.1.0-preview.3" />
     <PackageReference Include="Markdig" Version="0.44.0" />
     <PackageReference Include="AngleSharp" Version="1.11.1" />
     <PackageReference Include="AngleSharp.Css" Version="1.6.0" />

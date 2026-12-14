@@ -30,4 +30,5 @@
     <LinkerArg Include="Speech" />
   </ItemGroup>
   <Import Project="../Remote/Iroh.Mobile.targets" />
+  <Import Project="../Notices.targets" />
 </Project>
