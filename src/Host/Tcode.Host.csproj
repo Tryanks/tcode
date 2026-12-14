@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../Common/DeliveryPolicy.cs" Link="DeliveryPolicy.cs" />
     <InternalsVisibleTo Include="Tcode.Host.Tests" />
   </ItemGroup>
   <Import Project="*/Dependencies.props" />

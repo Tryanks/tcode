@@ -13,6 +13,7 @@
     <Version>0.1.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Common/*.cs" Link="Common/%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/DMSans[wght].ttf" LogicalName="Tcode.Fonts.DMSans" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../assets/fonts/lilex/*.ttf" LogicalName="Tcode.Fonts.%(Filename)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../themes/tcode.json" LogicalName="Tcode.Theme" />

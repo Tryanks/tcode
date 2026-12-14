@@ -117,9 +117,7 @@ public sealed partial class HostRuntime : IAsyncDisposable
             return await snapshot(call) ?? Wire.Unit();
         if (!operations.TryGetValue((kind, call.Type), out var operation))
             throw new ProtocolException("unknown_request", $"Unknown {kind} {call.Type}.");
-        var result = await operation(call);
-        if (kind == "command") Changed();
-        return result;
+        return kind == "command" ? await DeliverCommandAsync(call, operation) : await operation(call);
     }
 
     private void CheckAccess(HostCall call, string kind)
