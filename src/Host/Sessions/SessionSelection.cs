@@ -41,7 +41,7 @@ public sealed partial class SessionModule
     private bool AvailableAgent(string? id, bool forNew)
         => id != null && host.Settings["acp_agents"]?[id] is JsonObject agent &&
             (agent["enabled"] == null || Flag(agent["enabled"])) &&
-            (!forNew || !Providers.Harness.NativeDuplicate(id));
+            (!forNew || !ProviderNames.NativeDuplicate(id));
 
     private JsonArray Catalog(string provider, string? profile, string? acp)
         => host.Providers is { } runtime ? ProviderCatalog.Models(runtime, provider, profile, acp) : [];
