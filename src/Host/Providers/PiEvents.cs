@@ -5,11 +5,12 @@ namespace Tcode.Host.Providers;
 
 internal sealed partial class PiSession
 {
-    private readonly Dictionary<string, (string Name, JsonNode? Input)> tools = [];
+    private readonly Dictionary<long, (string Id, int Count)> messages = [];
     private string? assistant;
     private string? failure;
     private long processed;
-    private double cost;
+    private JsonObject? turnUsage;
+    private string? served;
 
     protected override void Receive(JsonObject data)
     {
@@ -17,28 +18,44 @@ internal sealed partial class PiSession
         {
             case "response": Response(Pipe, data); break;
             case "extension_ui_request": Dialog(data); break;
+            case "agent_settled" when TurnId is { } turn:
+                Event(data);
+                Observe(ReadEntriesAsync(turn, Stopping));
+                break;
+            default: Event(data); break;
+        }
+    }
+
+    internal void Event(JsonObject data)
+    {
+        switch (data.Text("type"))
+        {
             case "agent_start":
                 failure = null;
-                if (TurnId is null) { processed = 0; cost = 0; Begin(); }
+                if (TurnId is null) { turnUsage = null; Begin(); }
                 break;
             case "agent_end":
                 if (failure is not null && !data.Flag("willRetry")) Error(failure);
                 break;
-            case "agent_settled" when TurnId is { } turn:
-                var usage = LastUsage?.Copy();
-                if (usage is not null) { usage["turn_processed_tokens"] = processed; usage["cost_usd"] = cost; }
-                Finish(failure is not null ? "failed" : "completed", usage: usage);
-                Observe(ReadEntriesAsync(turn, Stopping));
+            case "agent_settled":
+                if (data.Flag("aborted")) Interrupted = true;
+                messages.Clear();
+                tools.Clear();
+                assistant = null;
+                Finish(failure is not null ? "failed" : "completed", usage: turnUsage);
                 break;
             case "message_start" when data.Object("message").Text("role") == "assistant":
-                assistant = NewId("message");
+                var timestamp = data.Object("message").Number("timestamp") ?? 0;
+                var count = messages.GetValueOrDefault(timestamp).Count + 1;
+                assistant = count > 1 ? $"pi-assistant-{timestamp}-{count}" : $"pi-assistant-{timestamp}";
+                messages[timestamp] = (assistant, count);
                 break;
             case "message_update" when data.Object("assistantMessageEvent") is { } update:
-                var id = $"{assistant ??= NewId("message")}:{update.Number("contentIndex") ?? 0}";
+                var id = $"{assistant}:{update.Number("contentIndex") ?? 0}";
                 switch (update.Text("type"))
                 {
-                    case "text_delta": Delta(id, "assistant_text", update.Text("delta") ?? ""); break;
-                    case "thinking_delta": Delta(id, "reasoning_text", update.Text("delta") ?? ""); break;
+                    case "text_delta" when assistant is not null: Delta(id, "assistant_text", update.Text("delta") ?? ""); break;
+                    case "thinking_delta" when assistant is not null: Delta(id, "reasoning_text", update.Text("delta") ?? ""); break;
                     case "toolcall_end" when update.Object("toolCall") is { } tool: Tool(tool, false); break;
                 }
                 break;
@@ -82,17 +99,19 @@ internal sealed partial class PiSession
     {
         if (message.Text("role") == "custom" && message.Flag("display"))
         {
-            var summary = message.Text("content") ?? string.Join('\n', message.Rows("content").Select(c => c.Text("text")).OfType<string>());
-            if (summary.Trim().Length > 0) Item(NewId("extension"), new JsonObject
+            var summary = message.Text("content") ?? string.Join('\n', message.Rows("content").Where(c => c.Text("type") == "text").Select(c => c.Text("text")).OfType<string>());
+            if (summary.Trim().Length > 0) Item($"pi-custom-{message.Number("timestamp") ?? 0}", new JsonObject
             {
-                ["kind"] = "other", ["provider_kind"] = message.Text("customType") ?? "pi-extension", ["summary"] = summary
+                ["kind"] = "other", ["provider_kind"] = message.Trimmed("customType") ?? "pi-extension", ["summary"] = summary
             }, true);
             return;
         }
+        if (message.Text("role") == "toolResult") AddCost(message.Object("usage"));
         if (message.Text("role") != "assistant") return;
         if (message.Text("stopReason") == "error") failure = message.Text("errorMessage") ?? "pi returned an agent error.";
-        var messageId = assistant ?? NewId("message");
-        assistant = null;
+        if (!messages.TryGetValue(message.Number("timestamp") ?? 0, out var frame)) return;
+        var messageId = frame.Id;
+        if (messageId == assistant) assistant = null;
         var index = 0;
         foreach (var part in message.Rows("content"))
         {
@@ -100,40 +119,40 @@ internal sealed partial class PiSession
             if (part.Text("type") == "text") Item(id, TextItem(part.Text("text") ?? ""), true);
             if (part.Text("type") == "thinking") Item(id, TextItem(part.Text("thinking") ?? "", true), true);
         }
-        if (message.Text("model") is { } model && message.Text("provider") is { } provider)
-            Emit(AgentKind.ServedModel, new JsonObject { ["model"] = $"{provider}/{model}" });
+        if (message.Text("model") is { } model && message.Text("provider") is { } provider && served != $"{provider}/{model}")
+        {
+            var current = $"{provider}/{model}";
+            Emit(AgentKind.ServedModel, new JsonObject { ["model"] = current, ["from"] = served });
+            served = current;
+        }
         if (message.Object("usage") is not { } usage) return;
-        var observed = ProviderContent.Usage(usage.Number("input"), usage.Number("output"), usage.Number("cacheRead"), usage.Number("totalTokens"), window);
+        var input = usage.Number("input");
+        var output = usage.Number("output");
+        var cached = usage.Number("cacheRead");
+        if (input is null && output is null && cached is null) return;
+        var tokens = usage.Number("totalTokens");
+        processed += tokens ?? (input ?? 0) + (output ?? 0) + (cached ?? 0);
+        var observed = ProviderContent.Usage(input, output, cached, tokens, window);
+        observed["used_tokens"] = tokens;
+        observed["turn_processed_tokens"] = null;
+        observed["total_processed_tokens"] = processed;
         observed["cost_usd"] = usage.Object("cost")?["total"]?.DeepClone();
-        processed += usage.Number("totalTokens") ?? observed.Number("turn_processed_tokens") ?? 0;
-        if (observed["cost_usd"] is JsonValue dollars && dollars.TryGetValue<double>(out var value)) cost += value;
+        turnUsage ??= new JsonObject();
+        foreach (var key in new[] { "input_tokens", "cached_input_tokens", "output_tokens" })
+            if (observed.Number(key) is { } count) turnUsage[key] = (turnUsage.Number(key) ?? 0) + count;
+        turnUsage["freshness"] = "current";
+        turnUsage["context_window"] = window;
+        turnUsage["used_tokens"] = tokens;
+        turnUsage["total_processed_tokens"] = processed;
+        AddCost(usage);
         Usage(observed);
     }
 
-    private void Tool(JsonObject data, bool done)
+    private void AddCost(JsonObject? usage)
     {
-        if ((data.Text("toolCallId") ?? data.Text("id")) is not { } id) return;
-        var known = tools.GetValueOrDefault(id);
-        var name = data.Text("toolName") ?? data.Text("name") ?? known.Name ?? "tool";
-        var input = data["args"] ?? data["arguments"] ?? known.Input;
-        if (done) tools.Remove(id);
-        else tools[id] = (name, input);
-        var result = data.Object("result") ?? data.Object("partialResult");
-        var status = done ? data.Flag("isError") ? "failed" : "completed" : "in_progress";
-        var item = ToolItem(name, input, result?["content"], status);
-        if (name == "bash")
-            item = CommandItem(input.Text("command") ?? "", item.Text("output") ?? "", status, result.Object("structuredContent").Number("exit_code"));
-        if (name is "edit" or "write" && input.Text("path") is { } path)
-        {
-            var diff = name == "write" && input.Text("content") is { } text ? ProviderContent.LineDiff([(null, text)])
-                : result.Object("details").Text("patch");
-            item = new JsonObject
-            {
-                ["kind"] = "file_change", ["status"] = status, ["output"] = item.Text("output"),
-                ["changes"] = new JsonArray(new JsonObject { ["path"] = path, ["kind"] = name == "write" ? "create" : "modify", ["diff"] = diff })
-            };
-        }
-        Item(id, item, done);
+        if (usage.Object("cost")?["total"] is not JsonValue cost || !cost.TryGetValue<double>(out var value)) return;
+        turnUsage ??= new JsonObject();
+        turnUsage["cost_usd"] = (turnUsage["cost_usd"]?.GetValue<double>() ?? 0) + value;
     }
 
     internal static JsonObject Question(JsonObject data)
@@ -148,7 +167,7 @@ internal sealed partial class PiSession
         var method = data.Text("method");
         if (method == "notify")
         {
-            if (data.Text("message") is { } note) Warn(note);
+            if (data.Trimmed("message") is { } note) Warn(note);
             return;
         }
         if (method is "setStatus" or "setWidget" or "setTitle" or "set_editor_text") return;
@@ -200,7 +219,8 @@ internal sealed partial class PiSession
     {
         foreach (var id in dialogs.Keys.ToArray())
         {
-            await AnswerAsync(id, "cancelled", true, cancel);
+            if (PendingApproval(id)) await AnswerAsync(id, "confirmed", false, cancel);
+            else await AnswerAsync(id, "cancelled", true, cancel);
             Withdraw(id);
         }
         await SendAsync("abort", null, cancel);
