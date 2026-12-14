@@ -93,6 +93,8 @@ public sealed class NativePreviewTests
             var ready = loop.Wait(view, page.WaitFor(new() { ["selector"] = "button", ["text"] = "Preview" },
                 current => current == address, () => view.Failure, default));
             Assert.IsTrue((bool?)ready["matched"]);
+            var fullscreen = loop.Wait(view, view.Script("return document.fullscreenEnabled || document.webkitFullscreenEnabled || false", false));
+            Assert.AreEqual(false, (bool?)fullscreen);
             var outline = (string)Call("snapshot")["outline"]!;
             Assert.Contains("textbox \"Caption\"", outline);
             var reference = Regex.Match(outline, @"(@e\d+) button").Groups[1].Value;

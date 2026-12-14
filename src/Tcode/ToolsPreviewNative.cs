@@ -250,6 +250,7 @@ public sealed partial class Workspace
         [DllImport(Xlib)] private static extern int XMoveResizeWindow(nint d, nuint w, int x, int y, uint width, uint height);
         [DllImport(Xlib)] private static extern int XFlush(nint d);
         [DllImport(WebKit)] private static extern nint webkit_web_view_new();
+        [DllImport(WebKit)] private static extern void webkit_settings_set_enable_fullscreen(nint settings, int enabled);
         [DllImport(WebKit)] private static extern void webkit_web_view_load_uri(nint view, [MarshalAs(UnmanagedType.LPUTF8Str)] string url);
         [DllImport(WebKit)] private static extern nint webkit_web_view_get_uri(nint view);
         [DllImport(WebKit)] private static extern void webkit_web_view_go_back(nint view);
@@ -288,6 +289,8 @@ public sealed partial class Workspace
                 // its own in-memory profile and its session's authenticated loopback proxy.
                 var view = proxy == null ? webkit_web_view_new() : CreateIsolatedGtkView(proxy);
                 if (view == 0) return null;
+                // A video or demo page stays inside the preview, including in a remote slot.
+                webkit_settings_set_enable_fullscreen(webkit_web_view_get_settings(view), 0);
                 AddDocumentAgent(view, bootstrap);
                 gtk_container_add(child, view);
                 gtk_widget_realize(child);
@@ -387,6 +390,9 @@ public sealed partial class Workspace
                 return null;
             }
             var config = Send(objc_getClass("WKWebViewConfiguration"), "new");
+            var preferences = Send(config, "preferences");
+            if ((Send(preferences, "respondsToSelector:", sel_registerName("setElementFullscreenEnabled:")) & 0xff) != 0)
+                Send(preferences, "setElementFullscreenEnabled:", 0);
             if (proxy != null && !SetIsolatedAppleProxy(config, proxy))
             {
                 Send(config, "release");
