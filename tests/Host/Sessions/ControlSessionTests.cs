@@ -55,7 +55,7 @@ public sealed class ControlSessionTests
             }, default));
         var isolated = await Start(null);
         Assert.AreNotEqual(repo.Root, isolated.Cwd);
-        Assert.AreEqual(repo.Root, (string?)isolated.Meta["worktree"]?["root_project_path"]);
+        Assert.AreEqual(Path.GetFullPath((await repo.Git("rev-parse", "--show-toplevel")).TrimEnd()), (string?)isolated.Meta["worktree"]?["root_project_path"]);
         Assert.AreEqual("initial\n", await File.ReadAllTextAsync(Path.Combine(isolated.Cwd, "file.txt")));
         var local = await Start("local");
         Assert.AreEqual(repo.Root, local.Cwd);
