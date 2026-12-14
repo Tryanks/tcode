@@ -99,7 +99,7 @@ public sealed class CheckoutMenuTests
         finally
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
-            profile.Delete(recursive: true);
+            ProfileReadback.RemoveCheckout(profile);
         }
     }
 }

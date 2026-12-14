@@ -73,7 +73,8 @@ public sealed class ThreadDeletionTests
                 WaitFor(() => !HasThread());
                 if (remove) WaitFor(() => !Directory.Exists(linked));
                 Assert.AreEqual(!remove, Directory.Exists(linked));
-                Assert.AreEqual(!remove, Git("worktree", "list", "--porcelain").Contains(linked));
+                Assert.AreEqual(!remove, Git("worktree", "list", "--porcelain").Split('\n')
+                    .Any(line => line.StartsWith("worktree ") && Path.GetFullPath(line[9..].TrimEnd()) == linked));
                 Assert.IsTrue(Directory.Exists(root));
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
@@ -81,7 +82,7 @@ public sealed class ThreadDeletionTests
         finally
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
-            profile.Delete(recursive: true);
+            ProfileReadback.RemoveCheckout(profile);
         }
     }
 }

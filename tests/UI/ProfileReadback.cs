@@ -5,6 +5,17 @@ namespace Tcode.Tests;
 
 internal static class ProfileReadback
 {
+    internal static void RemoveCheckout(DirectoryInfo root)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var file in root.EnumerateFiles("*", options))
+                if (file.IsReadOnly) file.IsReadOnly = false;
+        }
+        root.Delete(recursive: true);
+    }
+
     private static string? Read(DirectoryInfo root, string sql, string? id = null)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder
