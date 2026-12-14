@@ -45,11 +45,16 @@ public sealed partial class Machines : Component
             }
         foreach (var id in Replica.Items(DevicePreferences.Read("workspace", "left")))
             hiddenMembers.Add(id.ToString());
+#if IOS
+        var args = Foundation.NSProcessInfo.ProcessInfo.Arguments;
+#else
         var args = Environment.GetCommandLineArgs();
+#endif
         string? Argument(string name) => Array.IndexOf(args, name) is var index && index >= 0 && index + 1 < args.Length
             ? args[index + 1] : null;
         Selected = Argument("--connect") ?? "";
         initialInvitation = Argument("--pair");
+        if (initialInvitation != null) Address = Argument("--address") ?? "";
         Invitation = initialInvitation ?? args.Skip(1).FirstOrDefault(PairLinks.IsInvitation) ?? "";
         Choosing = PairPage = Invitation.Length > 0;
         if (!Mobile && !Choosing) open.Add("");
@@ -528,8 +533,6 @@ public sealed partial class Machines : Component
 
     private void PairFailed(string message)
     {
-        const string hostPrefix = "tcode-fuju-host: ";
-        if (message.StartsWith(hostPrefix, StringComparison.Ordinal)) message = message[hostPrefix.Length..];
         PairNeedsAddress = message.StartsWith("could not connect to the machine: ", StringComparison.Ordinal);
         const string lost = "lost the connection to the machine: ";
         Failure = message switch
