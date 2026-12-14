@@ -151,7 +151,7 @@ public sealed partial class SessionModule
         var settled = new JsonObject();
         var outside = new JsonObject();
         var carried = new List<Resident>();
-        foreach (var r in All().Where(r => Visible(r, peer)))
+        foreach (var r in sessions.Values.Where(r => host.Sessions.GetValueOrDefault(r.Id) == r.State && Visible(r, peer)))
         {
             string? project = r.State.ProjectId;
             if (Archived(r))
@@ -391,7 +391,7 @@ public sealed partial class SessionModule
     }
 
     private static IEnumerable<JsonObject> RemoteChildren(Resident r) => Rows(r.Meta["remote_children"])
-        .Where(c => Flag(c["subagent"]) && (string?)c["state"] == "running");
+        .Where(c => Flag(c["subagent"]) && (string?)c["state"] is "running" or "reported" or "failed");
 
     private bool HoldsParent(Resident root)
     {
@@ -434,7 +434,12 @@ public sealed partial class SessionModule
         Put(activity, "last_activity_at", r.ActivityTime);
         if (r.Child) activity["agent"] = Agent(r);
         if (working) Put(activity, "latest_activity", Latest(r));
-        int agents = RemoteChildren(r).Count(), unsettled = 0;
+        int agents = 0, unsettled = 0;
+        foreach (var child in RemoteChildren(r))
+        {
+            if ((string?)child["state"] == "running") agents++;
+            else unsettled++;
+        }
         var asking = new JsonArray();
         foreach (var child in Children(r).Where(c => !Archived(c)))
         {

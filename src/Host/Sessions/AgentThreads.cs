@@ -27,6 +27,22 @@ public sealed partial class SessionModule
         finally { starting.Remove(key); }
     }
 
+    public Task<JsonArray> ReadAgentAttachmentsAsync(HostPeer peer, JsonArray paths, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var scope = new WorkspaceAccess(host, peer);
+        foreach (var path in paths)
+        {
+            if (path is not JsonValue value || !value.TryGetValue<string>(out var location))
+                throw Refused("Each attachment must name a file.");
+            string file = scope.Attachment(location, true);
+            string? owner = Path.GetFileName(Path.GetDirectoryName(file));
+            if (owner == null || !host.Sessions.TryGetValue(owner, out var session) || !Visible(ResidentFor(session), peer))
+                throw Refused("Select a file in a thread's attachments folder.");
+        }
+        return ReadAttachments(peer, paths, cancel);
+    }
+
     private async Task<SessionState> CreateAgentThread(SessionState caller, HostPeer peer, JsonObject options,
         string request, CancellationToken cancel)
     {
@@ -45,15 +61,7 @@ public sealed partial class SessionModule
         string first = (string?)options["message"] ?? "";
         var paths = options["attachments"] as JsonArray ?? [];
         if (string.IsNullOrWhiteSpace(first) && paths.Count == 0) throw Refused("A first message or attachment is required.");
-        var scope = new WorkspaceAccess(host, peer);
-        foreach (var path in paths)
-        {
-            string file = scope.Attachment(path!.GetValue<string>(), true);
-            string? owner = Path.GetFileName(Path.GetDirectoryName(file));
-            if (owner == null || !host.Sessions.TryGetValue(owner, out var session) || !peer.AllowsProject(session.ProjectId))
-                throw Refused("Select a file in a thread's attachments folder.");
-        }
-        var attachments = await ReadAttachments(peer, paths, cancel);
+        var attachments = await ReadAgentAttachmentsAsync(peer, paths, cancel);
         var kind = options.Required("provider").Trim() switch
         {
             "claude" => "claude_code", "opencode" => "open_code", var key => key

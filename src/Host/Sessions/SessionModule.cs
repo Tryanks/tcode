@@ -202,6 +202,16 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
 
     public SessionTimeline Timeline(SessionState session) => ResidentFor(session).History;
 
+    public void Forget(SessionState session)
+    {
+        if (!sessions.TryGetValue(session.Id, out var r) || r.State != session) return;
+        if (host.Sessions.GetValueOrDefault(r.Id) == session || r.Process != null || r.Preparing)
+            throw Busy();
+        CancelTitle(r.Id);
+        sessions.Remove(r.Id);
+        ArmTimer();
+    }
+
     private void Started()
     {
         started = true;

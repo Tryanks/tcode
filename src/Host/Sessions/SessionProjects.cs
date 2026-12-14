@@ -48,7 +48,7 @@ public sealed partial class SessionModule
         host.Command("start_draft", async call =>
         {
             string project = call.Args.Required("project_id");
-            var cwd = await ProjectDirectory(project, call.Args.Required("cwd"), call.Cancel);
+            var cwd = await ProjectDirectory(project, (string?)call.Args["cwd"], call.Cancel);
             return Wire.Tag("session_id", Draft(project, cwd, call.Peer).Id);
         });
         host.Command("start_scratch_draft", async call =>
@@ -141,12 +141,14 @@ public sealed partial class SessionModule
         if (movingProjects.Contains(id)) throw new ProtocolException("project_busy", "This project's root is changing.");
         var project = Project(id);
         string root = project.Required("root");
-        string selected = requested == null ? root : Resolve(requested);
-        await Task.Run(() =>
+        string selected = string.IsNullOrEmpty(requested) ? root :
+            Path.IsPathRooted(requested) ? Resolve(requested) : Path.GetFullPath(requested, root);
+        await Task.Run(async () =>
         {
-            if (!Directory.Exists(selected)) throw InvalidRoot($"{selected} is not a directory on this host.");
-            if (!WorkspaceAccess.Within(WorkspaceAccess.RealPath(root), WorkspaceAccess.RealPath(selected)))
-                throw InvalidRoot("Select the project directory or a directory inside it.");
+            if (!Directory.Exists(selected)) throw new ProtocolException("invalid_cwd", $"{selected} is not a directory on this host.");
+            if (!WorkspaceAccess.Within(WorkspaceAccess.RealPath(root), WorkspaceAccess.RealPath(selected)) &&
+                !await GitWorktrees.ContainsDirectoryAsync(new(root, cancel), selected))
+                throw new ProtocolException("cwd_outside_project", "Select a directory in this project or its linked worktrees.");
         }, cancel);
         if (!WorkspaceAccess.PathComparer.Equals(Project(id).Required("root"), root) || movingProjects.Contains(id))
             throw new ProtocolException("project_busy", "The project's directory changed.");
@@ -306,7 +308,20 @@ public sealed partial class SessionModule
         host.Changed();
     }
 
-    private async Task<JsonObject> MoveSession(HostCall call)
+    public async Task MoveAgentThreadAsync(SessionState target, HostPeer peer, string projectId, string cwd,
+        bool ownTurn, CancellationToken cancel)
+    {
+        if (Thread(target.Id).State != target || !peer.AllowsProject(projectId))
+            throw Refused("This project or thread is outside the current space.");
+        await MoveSession(new HostCall(peer, "move_session", new()
+        {
+            ["session_id"] = target.Id, ["project_id"] = projectId, ["cwd"] = cwd
+        }, cancel), ownTurn);
+    }
+
+    private Task<JsonObject> MoveSession(HostCall call) => MoveSession(call, false);
+
+    private async Task<JsonObject> MoveSession(HostCall call, bool ownTurn)
     {
         var r = Writable(call);
         string projectId = call.Args.Required("project_id");
@@ -314,12 +329,11 @@ public sealed partial class SessionModule
         if (r.Draft) throw new ProtocolException("draft_session", "Start the draft in the other project.");
         if (r.Meta["worktree"] != null)
             throw new ProtocolException("worktree_session", "This thread runs in its own worktree.");
-        if (r.Busy || !Alive(r)) throw Busy();
+        if (!Alive(r) || Writable(call) != r) throw Busy();
         if (r.State.ProjectId == projectId && r.State.Cwd == cwd) return Wire.Unit();
+        if (!ownTurn && r.Busy) throw Busy();
         bool native = Flag(Caps(r.Provider)["session_move"]) && r.Meta["resume_cursor"] != null && r.Meta["moved_from"] == null;
-        if (native && r.Process != null)
-            await r.Process.SendAsync(new(SessionVerb.MoveTo, new() { ["cwd"] = cwd }), call.Cancel);
-        else await StopAsync(r.State, call.Cancel);
+        if (!native && !ownTurn) await StopAsync(r.State, call.Cancel);
         r.Meta["project_id"] = projectId;
         RebaseThread(r, cwd);
         host.Git?.Refresh(r.State);
@@ -337,7 +351,6 @@ public sealed partial class SessionModule
         if (r.Draft || from == cwd) return;
         if (Flag(Caps(r.Provider)["session_move"]) && r.Meta["resume_cursor"] != null && r.Meta["moved_from"] == null)
         {
-            if (r.Binding != null) r.Binding = r.Binding with { Cwd = cwd };
             host.Append(r.State, new(AgentKind.SessionMoved, new() { ["from"] = from, ["to"] = cwd }));
         }
         else

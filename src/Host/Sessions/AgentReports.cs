@@ -91,15 +91,18 @@ public sealed partial class SessionModule
         var text = pending.GetValue<string>();
         if (Rows(lead.Queue).Concat(lead.Steers.Select(p => p.Value).OfType<JsonObject>()).SelectMany(q => Rows(q["reports"]))
             .Any(delivery => (string?)delivery["child"] == child.Id && (string?)delivery["text"] == text)) return;
-        Callback(child, lead, text, new() { ["child"] = child.Id, ["text"] = text });
+        Callback(lead, text, new() { ["child"] = child.Id, ["text"] = text }, (string?)child.Extras["turn_space"]);
     }
 
-    private void Callback(Resident child, Resident lead, string text, JsonObject? report)
+    private static bool ControlWake(string text) => text.StartsWith("[control] thread ", StringComparison.Ordinal);
+
+    private void Callback(Resident lead, string text, JsonObject? report, string? space)
     {
-        string? space = (string?)child.Extras["turn_space"] ?? (string?)lead.Extras["turn_space"];
+        space ??= (string?)lead.Extras["turn_space"];
         bool steer = lead.Turn && Flag(Caps(lead.Provider)["supports_steering"]);
         var saved = steer ? null : Rows(lead.Queue).FirstOrDefault(q =>
-            q != lead.Delivery && Flag(q["callback"]) && (string?)q["space"] == space);
+            q != lead.Delivery && Flag(q["callback"]) && (string?)q["space"] == space &&
+            ControlWake((string?)q["text"] ?? "") == ControlWake(text));
         if (saved != null)
         {
             saved["text"] = saved["text"] + "\n\n" + text;
@@ -113,10 +116,49 @@ public sealed partial class SessionModule
         Track(lead, Submit(lead, message, steer));
     }
 
-    private void DroppedReports(JsonObject message)
+    public Task ReceiveRemoteReportAsync(SessionState lead, string machine, string thread, string report,
+        string text, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var r = Thread(lead.Id);
+        if (r.State != lead || Archived(r) || RemoteChild(r, machine, thread) is not { } remote)
+            throw new ProtocolException("out_of_scope", "This thread is not the remote child's lead.");
+        if ((string?)remote["report_taken"] == report)
+        {
+            remote["report_taken_unsent"] = true;
+            host.Changed();
+            host.Remote?.RemoteChildChanged(lead);
+            return Task.CompletedTask;
+        }
+        if (!Rows(r.Queue).Concat(r.Steers.Select(p => p.Value).OfType<JsonObject>())
+            .SelectMany(q => Rows(q["reports"])).Any(item => (string?)item["machine"] == machine &&
+                (string?)item["child"] == thread && (string?)item["report"] == report))
+            Callback(r, text, new()
+            {
+                ["machine"] = machine, ["child"] = thread, ["report"] = report, ["text"] = text
+            }, null);
+        return Task.CompletedTask;
+    }
+
+    private static JsonObject? RemoteChild(Resident lead, string machine, string thread)
+        => Rows(lead.Meta["remote_children"]).FirstOrDefault(c => (string?)c["machine"] == machine &&
+            (string?)c["thread_id"] == thread);
+
+    private void AcknowledgeReports(Resident owner, JsonObject message)
     {
         foreach (var item in Rows(message["reports"]))
         {
+            if ((string?)item["machine"] is { } machine)
+            {
+                var remote = RemoteChild(owner, machine, item.Required("child"));
+                if (remote == null) continue;
+                remote["report_taken"] = item.Required("report");
+                remote["report_taken_unsent"] = true;
+                remote["updated_at"] = Seconds;
+                host.Changed();
+                host.Remote?.RemoteChildChanged(owner.State);
+                continue;
+            }
             if (!sessions.TryGetValue(item.Required("child"), out var child) || child.Meta["expectation"] is not JsonObject pending ||
                 (string?)pending["undelivered"] != (string?)item["text"]) continue;
             pending.Remove("undelivered");
@@ -187,7 +229,7 @@ public sealed partial class SessionModule
             text = $"{Header(child)} is asking (question_id: {id}; {delivery}). Questions: {data["questions"]?.ToJsonString()}. {instruction}";
         }
         active[id] = text;
-        if (lead != null) Callback(child, lead, text, null);
+        if (lead != null) Callback(lead, text, null, scope);
         Signal(child);
     }
 

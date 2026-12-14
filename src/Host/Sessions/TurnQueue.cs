@@ -62,7 +62,6 @@ public sealed partial class SessionModule
         Reactivate(r, q.Required("origin"));
         string request = "local-steer-" + ((string?)q["delivery_key"] ?? Id());
         r.Steers[request] = q;
-        if (!(q["text"]?.ToString().StartsWith("[control] thread ", StringComparison.Ordinal) ?? false)) r.Extras.Remove("turn_woken_by_control");
         host.Append(r.State, new(AgentKind.SteerRequested, new()
         {
             ["request_id"] = request, ["text"] = q["text"]?.DeepClone(), ["attachments"] = AttachmentPaths(q)
@@ -88,10 +87,14 @@ public sealed partial class SessionModule
     {
         if (!r.Steers.Remove(id, out var saved) || saved is not JsonObject item) return;
         if (!accepted) r.Queue.Add(item);
-        else DroppedReports(item);
+        else
+        {
+            AcknowledgeReports(r, item);
+            if (!ControlWake((string?)item["text"] ?? "")) r.Extras.Remove("turn_woken_by_control");
+        }
         host.Append(r.State, new(accepted ? AgentKind.SteerAccepted : AgentKind.SteerRejected,
             new() { ["request_id"] = id }), item["origin"], item["author"] as JsonObject);
-        if (!accepted && !r.Turn && Alive(r)) Wake(r);
+        if (!accepted && !r.Turn && r.Retiring == null && Alive(r)) Wake(r);
     }
 
     private void RequeueSteers(Resident r)
@@ -130,7 +133,7 @@ public sealed partial class SessionModule
                 break;
             case "drop_queued":
                 r.Queue.Remove(item);
-                DroppedReports(item);
+                AcknowledgeReports(r, item);
                 if (r.Queue.Count == 0) r.Held = false;
                 CheckSettlement(r);
                 break;
@@ -146,7 +149,7 @@ public sealed partial class SessionModule
         r.Turn = true;
         r.IdleUntil = null;
         var text = (string?)q["text"] ?? "";
-        Put(r.Extras, "turn_woken_by_control", (string?)q["origin"] == "agent" && text.StartsWith("[control] thread ", StringComparison.Ordinal) ? true : null);
+        Put(r.Extras, "turn_woken_by_control", (string?)q["origin"] == "agent" && ControlWake(text) ? true : null);
         string itemId = "local-user-" + ((string?)q["delivery_key"] ?? Id());
         host.Append(r.State, new(AgentKind.ItemCompleted, new()
         {
@@ -156,7 +159,7 @@ public sealed partial class SessionModule
                 ["kind"] = "user_message", ["text"] = text, ["attachments"] = AttachmentPaths(q)
             }
         }), q["origin"], q["author"] as JsonObject);
-        DroppedReports(q);
+        AcknowledgeReports(r, q);
         if (q["watch_key"] is JsonObject key && q["wake_id"] is { } wake)
             host.Git?.AcknowledgeWake(r.State, wake.ToString(), key, text);
         if (Flag(q["kept_settings"])) host.Append(r.State, new(AgentKind.SettingsKept, new()));
@@ -180,7 +183,15 @@ public sealed partial class SessionModule
     }
 
     public Task SendAgentAsync(SessionState session, string text, string? spaceId, CancellationToken cancel)
-        => SendAutomatedAsync(session, new HostPeer("agent", SpaceId: spaceId), text, "agent", "queue", [], cancel);
+    {
+        if (!ControlWake(text) && !text.StartsWith("[orchestrate] thread ", StringComparison.Ordinal))
+            return SendAutomatedAsync(session, new HostPeer("agent", SpaceId: spaceId), text, "agent", "queue", [], cancel);
+        cancel.ThrowIfCancellationRequested();
+        var lead = Thread(session.Id);
+        ValidateTarget(lead, false);
+        Callback(lead, text, null, spaceId);
+        return Task.CompletedTask;
+    }
 
     public Task SendAutomatedAsync(SessionState target, HostPeer peer, string text, string origin,
         JsonNode mode, JsonArray attachments, CancellationToken cancel)

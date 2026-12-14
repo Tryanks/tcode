@@ -199,6 +199,7 @@ public sealed partial class SessionModule
             if (can) Settle(child, Seconds);
             (can ? settled : skipped).Add(new JsonObject { ["thread_id"] = child.Id, ["delivery"] = can ? "settled" : state });
         }
+        host.Remote?.SettleRemoteChildren(parent.State);
         return Wire.Tag("children_settled", new JsonObject { ["settled"] = settled, ["skipped"] = skipped });
     }
 
