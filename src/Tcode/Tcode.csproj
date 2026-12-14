@@ -13,4 +13,5 @@
   </ItemGroup>
   <Import Project="ToolsPreviewWindows.props" />
   <Import Project="PairLinks.targets" />
+  <Import Project="WebBundle.targets" />
 </Project>
