@@ -4,7 +4,7 @@ namespace Tcode.Host;
 
 public static class Wire
 {
-    public const int Version = 38;
+    public const int Version = global::Tcode.Remote.ProtocolVersion.Current;
 
     public static JsonObject Tag(string type) => new() { ["type"] = type };
 

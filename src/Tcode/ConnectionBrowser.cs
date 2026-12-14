@@ -39,12 +39,12 @@ internal sealed partial class Connection
         await socket.ConnectAsync(ws, handshake.Token).ConfigureAwait(false);
         var hello = new JsonObject
         {
-            ["type"] = "hello", ["protocol_version"] = 38, ["device_id"] = BrowserSession.DeviceId
+            ["type"] = "hello", ["protocol_version"] = Remote.ProtocolVersion.Current, ["device_id"] = BrowserSession.DeviceId
         };
         await WriteAsync(hello.ToJsonString(), handshake.Token).ConfigureAwait(false);
         var response = JsonNode.Parse(await ReadAsync(handshake.Token).ConfigureAwait(false) ?? throw new EndOfStreamException());
         if ((string?)response?["reason"] == "token") BrowserSession.Reload();
-        if ((string?)response?["type"] != "hello_ok" || (int?)response["protocol_version"] != 38 ||
+        if ((string?)response?["type"] != "hello_ok" || (int?)response["protocol_version"] != Remote.ProtocolVersion.Current ||
             (string?)response["host_id"] != machine || (string?)response["device_id"] != BrowserSession.DeviceId)
         {
             CanRetry = false;

@@ -36,6 +36,7 @@
     <PackageReference Include="$(FujuPlatformPackage)" Version="$(FujuPlatformPackageVersion)" ExcludeAssets="compile;runtime" />
     <ProjectReference Include="../BrowserPlatform/BrowserPlatform.csproj" />
     <Compile Include="../Tcode/*.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../Remote/ProtocolVersion.cs" Link="ProtocolVersion.cs" />
     <FujuWebFont Include="../../assets/fonts/web/*.otf;../../assets/fonts/lilex/Lilex-Regular.ttf;../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf" />
     <Content Include="../../assets/fonts/web/*-LICENSE" Link="wwwroot/licenses/%(Filename).txt" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../assets/fonts/nerd-symbols/LICENSE;../../assets/fonts/nerd-symbols/OFL.txt" Link="wwwroot/licenses/TcodeTerminalSymbols-%(Filename).txt" CopyToPublishDirectory="PreserveNewest" />

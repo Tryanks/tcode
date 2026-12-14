@@ -11,7 +11,7 @@ namespace Tcode.Remote;
 
 internal static class RemoteProtocol
 {
-    internal const int Version = 38;
+    internal const int Version = ProtocolVersion.Current;
     internal const int ControlLimit = 4096;
     internal const int RosterLimit = 64 * 1024;
     internal const int GroupLimit = 512 * 1024;
