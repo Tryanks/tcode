@@ -14,7 +14,7 @@ using Tcode.Remote;
 namespace Tcode.Host.Tests;
 
 [TestClass]
-public class NativeHostingTests
+public partial class NativeHostingTests
 {
     private readonly DirectoryInfo root = Directory.CreateTempSubdirectory();
     private readonly CancellationTokenSource deadline = new(TimeSpan.FromSeconds(20));
