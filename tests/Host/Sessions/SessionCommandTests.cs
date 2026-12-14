@@ -8,6 +8,26 @@ namespace Tcode.Host.Tests;
 public sealed class SessionCommandTests
 {
     [TestMethod]
+    public async Task ShutdownDrainsRearmedDeadlinesAndInFlightDispatches()
+    {
+        for (int i = 0; i < 12; i++)
+        {
+            await using var f = new SessionFixture();
+            var thread = f.Add("scheduled");
+            var immediate = f.Add("immediate");
+            await f.Host.StartAsync();
+            for (int delay = 5; delay > 0; --delay)
+                await f.Command("schedule_turn", new JsonObject
+                {
+                    ["session_id"] = thread.Id, ["text"] = "planned", ["attachment_paths"] = new JsonArray(),
+                    ["due"] = new JsonObject { ["after_secs"] = delay }
+                });
+            await f.Command("send_turn", immediate.Id, """{"text":"immediate","attachment_paths":[]}""");
+            Assert.AreEqual(5, thread.Extras["queue"]!.AsArray().Count);
+        }
+    }
+
+    [TestMethod]
     public async Task OpenProjectDraftRestoreAndScratchUseTheirOwnRoots()
     {
         await using var f = new SessionFixture();

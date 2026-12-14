@@ -10,7 +10,8 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     private readonly Dictionary<string, HashSet<Resident>> children = [];
     private readonly LinkedList<SessionState> deletedDrafts = [];
     private readonly Dictionary<string, CancellationTokenSource> titles = [];
-    private readonly HashSet<Task> operations = [];
+    private readonly Dictionary<long, Task> operations = [];
+    private long operationId;
     private readonly Dictionary<string, long> limits = [];
     private readonly HashSet<string> movingProjects = [];
     private readonly HashSet<string> deleting = [];
@@ -405,21 +406,23 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         }
     }
 
-    private void Track(Resident r, Task operation)
+    private void Track(Resident? r, Task operation)
     {
-        operations.Add(operation);
-        _ = FinishTask(r, operation);
+        if (operation.IsCompletedSuccessfully) return;
+        long id = ++operationId;
+        var completion = FinishTask(id, r, operation);
+        if (!completion.IsCompleted) operations.Add(id, completion);
     }
 
-    private async Task FinishTask(Resident r, Task operation)
+    private async Task FinishTask(long id, Resident? r, Task operation)
     {
         try { await operation; }
-        catch (OperationCanceledException) when (!Alive(r) || host.Stopping.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (r == null || !Alive(r) || host.Stopping.IsCancellationRequested) { }
         catch (Exception e)
         {
-            if (Alive(r)) host.Notify("error", Wire.Tag("external", e.Message), r.Id);
+            if (r == null || Alive(r)) host.Notify("error", Wire.Tag("external", e.Message), r?.Id);
         }
-        finally { operations.Remove(operation); }
+        finally { operations.Remove(id); }
     }
 
     public async ValueTask DisposeAsync()
@@ -433,6 +436,6 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         host.Unsubscribed -= Unsubscribed;
         foreach (var job in titles.Values.ToArray()) job.Cancel();
         foreach (var r in sessions.Values.ToArray()) await StopAsync(r.State, CancellationToken.None);
-        if (operations.Count != 0) await Task.WhenAll(operations.ToArray()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        while (operations.Count != 0) await Task.WhenAll(operations.Values.ToArray());
     }
 }

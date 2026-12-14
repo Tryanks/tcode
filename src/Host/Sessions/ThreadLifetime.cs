@@ -458,15 +458,7 @@ public sealed partial class SessionModule
         if (deadline == null) return;
         timerDue = deadline.Value;
         timer = CancellationTokenSource.CreateLinkedTokenSource(host.Stopping);
-        var timerTask = WaitForDeadline(timer, timerDue);
-        operations.Add(timerTask);
-        _ = ForgetTimer(timerTask);
-    }
-
-    private async Task ForgetTimer(Task operation)
-    {
-        try { await operation; }
-        finally { operations.Remove(operation); }
+        Track(null, WaitForDeadline(timer, timerDue));
     }
 
     private async Task WaitForDeadline(CancellationTokenSource armed, long at)
@@ -499,8 +491,6 @@ public sealed partial class SessionModule
             }
             ArmTimer();
         }
-        catch (OperationCanceledException) when (armed.IsCancellationRequested) { }
-        catch (Exception error) { host.Notify("error", Wire.Tag("external", error.Message)); }
         finally
         {
             if (timer == armed) timer = null;
