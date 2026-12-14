@@ -100,7 +100,8 @@ public sealed class CollaborationIntegrationTests
                     "Receiving the machine name updates the heading without unmounting its links.");
                 app.Click(navigation);
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Notebook reviewer"));
-                app.Click(app.FindByLabel("Notebook reviewer · model guide"));
+                var guideRow = app.FindByLabel("Notebook reviewer · model guide");
+                app.Click(guideRow);
                 app.RunUntil(() => app.FindAll<TextEditorNode>().Any(e => e.Text == "Review the notebook."));
                 var field = app.Find<TextEditorNode>(e => e.Text == "Review the notebook.");
                 var dialog = app.Within(app.Host.OverlayRoots[^1]);
@@ -109,11 +110,12 @@ public sealed class CollaborationIntegrationTests
                 app.RunUntil(() => dialog.FindAll<TextNode>().Any(n => n.Content == "None yet"));
                 Assert.IsNotNull(dialog.FindByText("Research"));
                 app.Fill(field, "Review the release.");
-                // Wait for the host's saved state. The row is replaced when its
-                // badge changes, and a locally edited draft isn't an acknowledgement.
+                // The badge reflects the host acknowledgement, not just the local draft.
                 app.RunUntil(() => dialog.FindAll<TextNode>().Any(n => n.Content == "Written"));
                 app.Click(app.FindByText("Done"));
-                app.Click(app.FindByLabel("Notebook reviewer · model guide"));
+                app.RunUntil(() => app.Host.OverlayRoots.IsEmpty);
+                Assert.AreSame(guideRow, app.FindByLabel("Notebook reviewer · model guide"));
+                app.Click(guideRow);
                 app.RunUntil(() => app.FindAll<TextEditorNode>().Any(e => e.Text == "Review the release."));
                 app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByText("Open thread"));
                 app.RunUntil(() => workspace.Page == "chat" && app.FindAll<TextNode>().Any(n => n.Content == "Notebook research"));

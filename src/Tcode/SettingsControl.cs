@@ -139,7 +139,7 @@ public sealed partial class Workspace
             .Focusable().AccessibleName(L("collaborations.new"));
         var plansSection = Column(Row(SettingsCaption(L("collaborations.section")).Grow(), Column(add).Padding(0, 0, 0, 4))
                 .AlignItems(Align.End), SettingsCard(plans), SectionFootnote(L("collaborations.footnote"))).AlignItems(Align.Stretch);
-        var guideSection = Column(SettingGroup("collaborations.guide.section", DataSettings(CollaborationGuideRows)),
+        var guideSection = Column(SettingGroup("collaborations.guide.section", CollaborationGuides()),
             SectionFootnote(L("collaborations.guide.footnote"))).AlignItems(Align.Stretch);
         var labels = Column(Text(() => RoleTemplates == null ? L("collaborations.templates.loading")
                 : L("collaborations.templates.count").Replace("%{count}", Entries(RoleTemplates["roles"]).Count().ToString()))
@@ -158,8 +158,8 @@ public sealed partial class Workspace
         var templateSection = Column(SettingGroup("collaborations.templates.section", templates.Padding(12, 10)),
             SectionFootnote(L("collaborations.templates.footnote"))).AlignItems(Align.Stretch);
         var sections = Column().AlignItems(Align.Stretch).Gap(24);
-        if (ReadSetting("control.enabled")?.GetValue<bool>() == false)
-            sections.Add(Text(L("collaborations.needs_control")).Color(Design.Warning).Wrap().Padding(12));
+        sections.Add(Show(() => ReadSetting("control.enabled")?.GetValue<bool>() == false,
+            () => Text(L("collaborations.needs_control")).Color(Design.Warning).Wrap().Padding(12)));
         sections.Add(plansSection);
         sections.Add(guideSection);
         sections.Add(templateSection);

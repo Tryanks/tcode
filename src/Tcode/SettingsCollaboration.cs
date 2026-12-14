@@ -183,30 +183,56 @@ public sealed partial class Workspace
         }
     }
 
-    private IEnumerable<Node> CollaborationGuideRows()
+    private sealed record GuideModel(string Provider, string? Profile, string Model, string Name);
+
+    private GuideModel[] GuideModels()
     {
+        _ = SettingsRevision;
         var collaborations = Entries(Settings?["collaborations"]).ToArray();
-        var stored = Entries(Settings?["model_guides"]).ToArray();
-        var seen = new List<JsonNode>();
-        foreach (var model in collaborations.SelectMany(c => Entries(c["members"])).Concat(stored))
+        var stored = Entries(Settings?["model_guides"]);
+        var available = AvailableModels().ToArray();
+        return collaborations.SelectMany(c => Entries(c["members"])).Concat(stored)
+            .DistinctBy(m => (CollaborationProfile(m), (string?)m["model"]))
+            .Select(m =>
+            {
+                string name = available.FirstOrDefault(item => SameCollaborationModel(item.ModelRef(), m))?.Name ?? (string)m["model"]!;
+                return new GuideModel((string)m["provider"]!, (string?)m["profile_id"], (string)m["model"]!, name);
+            }).ToArray();
+    }
+
+    private Node CollaborationGuides()
+    {
+        // Retain each row while the host acknowledges typing or sends unrelated
+        // provider updates. Only its badge and actions depend on the saved guide.
+        var rows = For(GuideModels, item => (item.Provider, item.Profile, item.Model), item =>
         {
-            if (seen.Any(m => SameCollaborationModel(m, model))) continue;
-            seen.Add(model);
-            var guide = stored.FirstOrDefault(m => SameCollaborationModel(m, model));
-            var lead = collaborations.FirstOrDefault(c => Entries(c["members"]).Any(m => SameCollaborationModel(m, model)))?["lead"];
-            string name = AvailableModels().FirstOrDefault(m => SameCollaborationModel(m.ModelRef(), model))?.Name
-                ?? (string)model["model"]!;
-            var row = Row(Design.Icon(HarnessMark((string)model["provider"]!), 16), Text(name).FontSize(14).Grow(),
-                Text(GuideState(guide)).FontSize(12).Color(Design.Muted)).AlignItems(Align.Center).Gap(8).Padding(12);
-            if (guide?["thread_id"] is JsonValue thread)
-                row.Add(Design.IconButton("external-link", L("collaborations.guide.open_thread"), () => SelectSession(thread.ToString())));
-            if (lead != null && string.IsNullOrWhiteSpace((string?)guide?["text"]))
-                row.Add(SubtleButton(L("collaborations.guide.research"), async () => await ResearchCollaborationGuide(model, name, lead, null)));
-            row.Add(Design.Icon("chevron-right", 14).Foreground(Design.Muted));
-            yield return row.Hover(style => style.Background(Design.Hover)).Clickable(() => _ = EditCollaborationGuide(model, name, lead))
-                .AccessibleName(L("collaborations.guide.dialog").Replace("%{model}", name));
-        }
-        if (seen.Count == 0) yield return SettingsEmptyRow(L("collaborations.guide.empty"));
+            var model = new JsonObject { ["provider"] = item.Provider, ["profile_id"] = item.Profile, ["model"] = item.Model };
+            JsonNode? Lead() => Entries(Settings?["collaborations"]).FirstOrDefault(c =>
+                Entries(c["members"]).Any(m => SameCollaborationModel(m, model)))?["lead"];
+            var actions = Dynamic(() =>
+            {
+                _ = SettingsRevision;
+                var guide = Entries(Settings?["model_guides"]).FirstOrDefault(g => SameCollaborationModel(g, model));
+                var group = Row(Text(GuideState(guide)).FontSize(12).Color(Design.Muted)).AlignItems(Align.Center).Gap(8);
+                if (guide?["thread_id"] is JsonValue thread)
+                    group.Add(Design.IconButton("external-link", L("collaborations.guide.open_thread"), () => SelectSession(thread.ToString())));
+                if (Lead() is { } lead && string.IsNullOrWhiteSpace((string?)guide?["text"]))
+                    group.Add(SubtleButton(L("collaborations.guide.research"),
+                        async () => await ResearchCollaborationGuide(model, item.Name, lead, null)));
+                return group;
+            });
+            return Row(Design.Icon(HarnessMark(item.Provider), 16), Text(item.Name).FontSize(14).Grow(), actions,
+                    Design.Icon("chevron-right", 14).Foreground(Design.Muted))
+                .AlignItems(Align.Center).Gap(8).Padding(12).Hover(style => style.Background(Design.Hover))
+                .Clickable(() => _ = EditCollaborationGuide(model, item.Name, Lead()))
+                .AccessibleName(L("collaborations.guide.dialog").Replace("%{model}", item.Name));
+        });
+        return Column(rows, Show(() =>
+        {
+            _ = SettingsRevision;
+            return !Entries(Settings?["model_guides"]).Any() &&
+                !Entries(Settings?["collaborations"]).Any(c => Entries(c["members"]).Any());
+        }, () => SettingsEmptyRow(L("collaborations.guide.empty")))).AlignItems(Align.Stretch);
     }
 
     private string GuideState(JsonNode? guide) =>
