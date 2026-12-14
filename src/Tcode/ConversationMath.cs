@@ -1,6 +1,4 @@
-using System.Text.Json.Nodes;
 using Fuju;
-using Fuju.Imaging;
 using Markdig;
 using Markdig.Helpers;
 using Markdig.Parsers;
@@ -18,7 +16,6 @@ public sealed partial class Workspace
         internal bool Display { get; } = display;
     }
 
-    // Markdig provides dollar-delimited math. Tcode also accepts LaTeX's explicit delimiters.
     private sealed class MathDelimiters : InlineParser
     {
         internal MathDelimiters() => OpeningCharacters = ['\\'];
@@ -53,26 +50,22 @@ public sealed partial class Workspace
     private sealed class Formula(string source, bool display, Locale language) : Component
     {
         private readonly Signal<bool> showingSource = new(false);
-        private readonly Signal<JsonNode?> diagram = new(null);
+        private readonly Signal<FormulaDrawing?> diagram = new(null);
         private readonly Signal<string> failure = new("");
-        private int generation;
         internal InlineObjectSpan? Span { get; set; }
 
         protected override Node Build()
         {
             var app = AppWindow.Current;
-            var cancel = Unmounted;
-            Effect.Start(() => { _ = Draw(app, app.Theme.IsDark, ++generation, cancel); });
+            _ = Draw(app, Unmounted);
             var face = Dynamic(() =>
             {
                 if (showingSource.Value || failure.Value.Length != 0 || diagram.Value is not { } result)
                     return Text(source).Font(CodeFont).Wrap().Selectable();
-                var width = (float?)result["width"] ?? 0;
-                var height = (float?)result["height"] ?? 0;
-                float factor = Math.Min(1, Math.Max(80, app.Size.Width - 65) / Math.Max(1, width));
-                Span?.BaselineOffset((((float?)result["baseline"] ?? height) - height) * factor);
-                return Image(SvgSource.FromText((string)result["svg"]!)).Width(Math.Max(1, width * factor))
-                    .Height(Math.Max(1, height * factor)).AccessibleName(source);
+                float factor = Math.Min(1, Math.Max(80, app.Size.Width - 65) / Math.Max(1, result.Width));
+                Span?.BaselineOffset(-result.Descent * factor);
+                return Canvas(ctx => result.Paint(ctx, factor)).Width(Math.Max(1, result.Width * factor))
+                    .Height(Math.Max(1, result.Height * factor)).AccessibleName(source);
             }).ContextMenu(
                 MenuFlyoutItem(language.Get("markdown.math_copy"), () => { if (app.Clipboard != null) _ = app.Clipboard.SetTextAsync(source); }),
                 MenuFlyoutItem(language.Get("markdown.math_show_source"), () => showingSource.Value = true),
@@ -84,26 +77,19 @@ public sealed partial class Workspace
                 Show(() => failure.Value.Length != 0, () => Text(() => failure.Value).Wrap())).Gap(3).AlignItems(Align.Stretch);
         }
 
-        private async Task Draw(AppWindow app, bool dark, int request, CancellationToken cancel)
+        private async Task Draw(AppWindow app, CancellationToken cancel)
         {
             try
             {
-                var result = await Connection.RenderMarkup("math",
-                    new() { ["source"] = source, ["display"] = display, ["dark"] = dark }, cancel).ConfigureAwait(false);
-                if (result?["svg"] == null) throw new IOException("No rendered formula.");
-                app.Post(() =>
-                {
-                    if (cancel.IsCancellationRequested || generation != request) return;
-                    failure.Value = "";
-                    diagram.Value = result;
-                });
+                var result = await FormulaDrawing.RenderAsync(source, display, cancel).ConfigureAwait(false);
+                app.Post(() => { if (!cancel.IsCancellationRequested) diagram.Value = result; });
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
             catch (Exception error)
             {
                 app.Post(() =>
                 {
-                    if (!cancel.IsCancellationRequested && generation == request) failure.Value =
+                    if (!cancel.IsCancellationRequested) failure.Value =
                         language.Get("markdown.math_error").Replace("%{error}", error.Message);
                 });
             }
