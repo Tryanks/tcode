@@ -188,6 +188,27 @@ public sealed class TerminalTests
     }
 
     [TestMethod]
+    public void SplitDeviceQueriesReportPixelsAndNeverReadTheClipboard()
+    {
+        TerminalInputModes input = new();
+        input.Resize(42, 9, 10, 20);
+        var replies = new List<string>();
+        void Feed(string sequence)
+        {
+            foreach (var b in Encoding.UTF8.GetBytes(sequence)) input.Read([b], data => replies.Add(Encoding.UTF8.GetString(data)));
+        }
+        Feed("\x1b[14t\x1b[16t\x1b]52;p;b2s=\x1b\\");
+        Assert.AreEqual(new TerminalClipboard("ok", true), input.TakeClipboard());
+        Assert.IsNull(input.TakeClipboard());
+        Feed("\x1b]52;c;?\a\x1b]52;s;?\x1b\\");
+        CollectionAssert.AreEqual(new[] { "\x1b[4;180;420t", "\x1b[6;20;10t", "\x1b]52;c;\a", "\x1b]52;s;\x1b\\" }, replies);
+        Feed("\x1b]52;c;not-base64\a\x1b]52;0;dGVzdA==\a\x1bP52;c;dGVzdA==\x1b\\");
+        Assert.IsNull(input.TakeClipboard());
+        Feed("\x1b]52;;5Lit5paH\a");
+        Assert.AreEqual(new TerminalClipboard("中文", false), input.TakeClipboard());
+    }
+
+    [TestMethod]
     public async Task CommandOutputReflowsTheStoredStreamPerWidthAndPublishesTheFinalDelta()
     {
         await using var profile = new ToolProfile();

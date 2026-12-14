@@ -8,7 +8,7 @@ namespace Tcode.Host;
 internal sealed class LiveTerminal : IAsyncDisposable
 {
     private sealed record Write(byte[] Bytes, CancellationToken Cancel, TaskCompletionSource? Completion);
-    internal sealed record Update(TerminalFrame Frame, bool Bell, string? Clipboard, string? Error);
+    internal sealed record Update(TerminalFrame Frame, bool Bell, TerminalClipboard? Clipboard, string? Error);
 
     private readonly PtySession process;
     private readonly string shell;
@@ -25,7 +25,7 @@ internal sealed class LiveTerminal : IAsyncDisposable
         SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite
     });
     private readonly Task reader, writer, publisher;
-    private string? clipboard, failure;
+    private string? failure;
     private string directory;
     private bool bell;
     private volatile bool exited;
@@ -58,7 +58,6 @@ internal sealed class LiveTerminal : IAsyncDisposable
             }
         });
         screen.Response += (_, bytes) => Respond(bytes.ToArray());
-        screen.ClipboardWriteRequested += (_, text) => clipboard = text;
         screen.Bell += () => bell = true;
         reader = Task.Run(ReadOutputAsync);
         writer = Task.Run(WriteInputAsync);
@@ -124,6 +123,7 @@ internal sealed class LiveTerminal : IAsyncDisposable
                 new PtyPixelSize(Math.Min(ushort.MaxValue, columns * cellWidth), Math.Min(ushort.MaxValue, rows * cellHeight)));
         lock (gate)
         {
+            extensions.Resize(columns, rows, cellWidth, cellHeight);
             if (columns != screen.Columns || rows != screen.Rows)
                 screen.Resize(columns, rows, !OperatingSystem.IsWindows());
         }
@@ -252,9 +252,8 @@ internal sealed class LiveTerminal : IAsyncDisposable
                 Update result;
                 lock (gate)
                 {
-                    result = new(frame, bell, clipboard, failure);
+                    result = new(frame, bell, extensions.TakeClipboard(), failure);
                     bell = false;
-                    clipboard = null;
                     failure = null;
                 }
                 previous = frame;

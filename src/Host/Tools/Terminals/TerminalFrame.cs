@@ -231,7 +231,7 @@ internal sealed class TerminalFrame
         return frame;
     }
 
-    public JsonObject? Delta(TerminalFrame old, bool bell = false, string? clipboard = null)
+    public JsonObject? Delta(TerminalFrame old, bool bell = false, TerminalClipboard? clipboard = null)
     {
         var palette = new Palette();
         var delta = Header(palette);
@@ -262,7 +262,8 @@ internal sealed class TerminalFrame
         if (Exited != old.Exited || ExitCode != old.ExitCode)
             delta["exit"] = new JsonObject { ["exited"] = Exited, ["code"] = ExitCode };
         if (bell) delta["bell"] = true;
-        if (clipboard is not null) delta["clipboard"] = new JsonObject { ["text"] = clipboard };
+        if (clipboard is not null)
+            delta["clipboard"] = new JsonObject { ["text"] = clipboard.Text, ["selection"] = clipboard.Selection };
         if (!resized && delta.Count == headerSize && old.evicted == evicted &&
             old.modes == modes && old.keyboard == keyboard && old.otherKeys == otherKeys &&
             JsonNode.DeepEquals(old.cursor, cursor)) return null;
