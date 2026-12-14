@@ -29,6 +29,9 @@ internal static class ProfileReadback
         return entry;
     }
 
+    internal static int ProjectCount(DirectoryInfo root) =>
+        int.Parse(Read(root, "SELECT CAST(COUNT(*) AS TEXT) FROM projects")!);
+
     internal static JsonNode? Project(DirectoryInfo root, string id) =>
         Read(root, "SELECT body FROM projects WHERE id=$id", id) is { } json ? JsonNode.Parse(json) : null;
 }

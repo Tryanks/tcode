@@ -8,7 +8,8 @@ public sealed partial class Workspace
     private void OpenCompactPanels()
     {
         var mode = DevicePreferences.Read("navigation", "panel")?.ToString() ?? "diff";
-        if (mode == "preview" && (!PreviewEnabled || !ToolAllowed("preview")) ||
+        if (mode is not ("terminal" or "diff" or "plan" or "agents" or "pull_requests" or "preview") ||
+            mode == "preview" && (!PreviewEnabled || !ToolAllowed("preview")) ||
             mode == "terminal" && !ToolAllowed("terminals")) mode = "diff";
         OpenTool(mode);
     }

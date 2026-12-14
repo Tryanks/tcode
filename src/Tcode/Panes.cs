@@ -43,7 +43,7 @@ public sealed partial class Workspace
         messageDrafts = owner.messageDrafts;
         locale = owner.locale;
         language = owner.language;
-        openLatest = false;
+        initialSelectionStarted = true;
     }
 
     private PaneLayout LayoutTree => layout ??= new Pane(0, replica) { View = this };

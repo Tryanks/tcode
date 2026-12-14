@@ -26,7 +26,7 @@ public sealed partial class Workspace
     internal void OpenTool(string mode)
     {
         var tool = ToolMode(mode);
-        if (Design.Compact)
+        if (Design.CompactFor(window))
         {
             SideDockOpen = tool != ToolPage.Terminal;
             TerminalDockOpen = tool == ToolPage.Terminal;

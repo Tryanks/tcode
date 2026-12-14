@@ -13,7 +13,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     private AppWindow window = null!;
     private bool initialSelectionStarted;
     private int navigationVersion;
-    private bool openLatest = Environment.GetCommandLineArgs().Contains("--open-latest");
     private static readonly string[] ThreadTopics = ["session_status", "session_plan", "session_events", "git_status"];
 
     [State] public partial long Revision { get; set; }
@@ -25,6 +24,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         set
         {
             if (value == "settings" && MainPage != "settings") settingsOrigin = MainPage;
+            if (value == "threads" && CurrentPage != "threads" && paneOwner == null)
+                SaveDeviceNavigation("", "threads");
             CurrentPage = value;
         }
     }
@@ -55,7 +56,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     internal void RequestThread(string id, long? position)
     {
         requestedThread = (id, position);
-        openLatest = false;
+        initialSelectionStarted = true;
         triedNavigation = true;
         if (Online && Scope != null) OpenRequestedThread();
     }
@@ -229,15 +230,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 AdoptDevicePreferences();
                 break;
             case "index_snapshot":
-                RestoreDeviceNavigation();
                 OpenRequestedThread();
-                if (!initialSelectionStarted && requestedThread == null && ActivePane.Thread.SessionId.Length == 0 &&
-                    (openLatest || (!Design.CompactFor(window) && HostIsVisible && Page == "threads")))
-                {
-                    initialSelectionStarted = true;
-                    _ = OpenInitialThread(openLatest);
-                    openLatest = false;
-                }
+                ChooseInitialThread();
                 goto case "index_upsert_session";
             case "index_upsert_session": case "index_upsert_project":
             case "index_remove_session": case "index_remove_project":
@@ -265,43 +259,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         OnProjectImportEvent(envelope);
         OnSettingsEvent(envelope);
         Refresh();
-    }
-
-    private async Task OpenInitialThread(bool latest)
-    {
-        var slot = ActivePane;
-        int version = navigationVersion;
-        bool StillWaiting() => !Unmounted.IsCancellationRequested && version == navigationVersion &&
-            requestedThread == null && ActivePane == slot && slot.Thread.SessionId.Length == 0 && Page is "threads" or "chat";
-        if (ViewOnly || (string?)Scope?["type"] != "full")
-        {
-            if (latest && replica.Sessions.Values.Where(row => row["archived_at"] == null)
-                .OrderByDescending(row => (long?)row["updated_at"]).FirstOrDefault() is { } visible)
-                SelectPaneSession(visible["id"]!.ToString(), slot);
-            return;
-        }
-        async Task OpenDraft()
-        {
-            var projects = Projects.Where(p => (bool?)p["quick_chat"] != true);
-            var last = (string?)Settings?["last_project_id"];
-            var project = projects.FirstOrDefault(p => (string?)p["id"] == last) ?? projects.FirstOrDefault();
-            var command = project == null ? SendCommand("start_scratch_draft") :
-                SendCommand("start_draft", new() { ["project_id"] = (string?)project["id"], ["cwd"] = (string?)project["root"] });
-            var draft = await command.ConfigureAwait(false);
-            window.Post(() =>
-            {
-                if (StillWaiting() && (string?)draft?["type"] == "session_id" && (string?)draft["content"] is { } created)
-                    SelectPaneSession(created, slot, newlyCreated: true);
-            });
-        }
-        if (!latest) { await OpenDraft().ConfigureAwait(false); return; }
-        var result = await SendCommand("open_latest_session").ConfigureAwait(false);
-        window.Post(() =>
-        {
-            if (!StillWaiting() || (string?)result?["type"] != "session_id") return;
-            if ((string?)result["content"] is { } id) SelectPaneSession(id, slot);
-            else _ = OpenDraft();
-        });
     }
 
     private void SelectSession(string id)

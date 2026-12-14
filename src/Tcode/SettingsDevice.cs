@@ -95,7 +95,7 @@ public sealed partial class Workspace
         waitingThreads.UnionWith(next);
     }
 
-    private static bool PersistNavigation => OperatingSystem.IsIOS() || OperatingSystem.IsAndroid();
+    private static bool PersistNavigation => DesignWindow.MobileLayout && !OperatingSystem.IsBrowser();
 
     private void RestoreDeviceNavigation()
     {
@@ -106,20 +106,36 @@ public sealed partial class Workspace
         var host = (string?)(thread?["host"] ?? saved?["host_id"]) ?? "local";
         if (host != (HostId.Length == 0 ? "local" : HostId)) return;
         string? id = (string?)(thread?["session_id"] ?? saved?["session_id"]);
-        if (id == null || Common.Sessions.GetValueOrDefault(id) == null) return;
-        var route = Entries(saved?["history"]).LastOrDefault()?.ToString();
-        if (route is not ("thread" or "panel" or "pull_request")) return;
+        if (id == null) return;
+        if (!Common.Sessions.TryGetValue(id, out var session) || session["archived_at"] != null)
+        {
+            SaveDeviceNavigation("", "threads");
+            return;
+        }
+        var route = Entries(saved?["history"]).Select(entry => entry.ToString())
+            .LastOrDefault(route => route is "threads" or "thread" or "panel" or "hosts");
+        if (route is not ("thread" or "panel")) return;
         SelectSession(id);
-        if (route == "panel") ShowPanePage("tools");
+        if (route == "panel") OpenCompactPanels();
     }
 
     private void SaveDeviceNavigation(string id, string screen)
     {
-        if (!PersistNavigation || id.Length == 0 || !HostIsVisible) return;
+        if (!PersistNavigation || !HostIsVisible || id.Length == 0 && screen != "threads") return;
         string host = HostId.Length == 0 ? "local" : HostId;
-        DevicePreferences.Save(new JsonObject { ["host"] = host, ["session_id"] = id }, "navigation", "thread");
-        DevicePreferences.Save(screen == "tools" ? new JsonArray("threads", "thread", "panel")
-            : new JsonArray("threads", "thread"), "navigation", "history");
+        var snapshot = DevicePreferences.Read("navigation") as JsonObject ?? new JsonObject();
+        snapshot.Remove("host_id");
+        snapshot.Remove("session_id");
+        snapshot["history"] = screen switch
+        {
+            "tools" => new JsonArray("threads", "thread", "panel"),
+            "threads" => new JsonArray("threads"),
+            _ => new JsonArray("threads", "thread")
+        };
+        snapshot["panel"] ??= "diff";
+        if (id.Length == 0) snapshot.Remove("thread");
+        else snapshot["thread"] = new JsonObject { ["host"] = host, ["session_id"] = id };
+        DevicePreferences.Save(snapshot, "navigation");
     }
 
     private Node DeviceChoice(string label, string path, string[] options, string[] labels)

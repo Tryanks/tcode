@@ -81,14 +81,46 @@ public sealed class CompactComposerLayoutTests
         app.RunUntil(() => Has("sidebar-search"));
     });
 
-    private static void WithChat(Action<UITest> verify)
+    [TestMethod]
+    [DataRow("original")]
+    [DataRow("missing")]
+    public void ColdLaunchRestoresTheSavedPanelOrDropsADeletedThread(string id) => WithChat(app =>
+    {
+        var workspace = app.Find<Workspace>();
+        if (id == "original")
+        {
+            app.RunUntil(() => workspace.IsToolOpen("plan"), TimeSpan.FromSeconds(25));
+            Assert.AreEqual("panel", (string?)DevicePreferences.Read("navigation", "history")?[2]);
+            Assert.AreEqual("plan", (string?)DevicePreferences.Read("navigation", "panel"));
+            app.Click(app.FindByLabel("Thread"));
+            app.RunUntil(() => workspace.Page == "chat");
+            Assert.AreEqual("thread", (string?)DevicePreferences.Read("navigation", "history")?[1]);
+        }
+        else
+        {
+            app.RunUntil(() => workspace.Online && DevicePreferences.Read("navigation", "thread") == null,
+                TimeSpan.FromSeconds(25));
+            Assert.AreEqual("threads", workspace.Page);
+            Assert.AreEqual(1, DevicePreferences.Read("navigation", "history")?.AsArray().Count);
+        }
+    }, id);
+
+    private static void WithChat(Action<UITest> verify, string? restore = null)
     {
         var directory = Directory.CreateTempSubdirectory("tcode-touch-composer-");
         string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
         try
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
-            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"), """{"language":"en"}""");
+            var preferences = new JsonObject { ["language"] = "en" };
+            if (restore != null)
+                preferences["navigation"] = new JsonObject
+                {
+                    ["thread"] = new JsonObject { ["host"] = "local", ["session_id"] = restore },
+                    ["history"] = new JsonArray("hosts", "threads", "thread", "panel", "settings", "settings_section"),
+                    ["panel"] = "plan"
+                };
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"), preferences.ToJsonString());
             string project = directory.CreateSubdirectory("notes").FullName;
             File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), new JsonObject
             {
@@ -100,8 +132,11 @@ public sealed class CompactComposerLayoutTests
             using var app = UITest.Mount(() => ws, new Size(390, 844));
             try
             {
-                ws.RequestThread("original", null);
-                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "composer-permissions") != null, TimeSpan.FromSeconds(25));
+                if (restore == null)
+                {
+                    ws.RequestThread("original", null);
+                    app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "composer-permissions") != null, TimeSpan.FromSeconds(25));
+                }
                 verify(app);
             }
             finally { app.Await(ws.ShutDownForQuit()); }
