@@ -109,6 +109,9 @@ public sealed class CollaborationIntegrationTests
                 app.RunUntil(() => dialog.FindAll<TextNode>().Any(n => n.Content == "None yet"));
                 Assert.IsNotNull(dialog.FindByText("Research"));
                 app.Fill(field, "Review the release.");
+                // Wait for the host's saved state. The row is replaced when its
+                // badge changes, and a locally edited draft isn't an acknowledgement.
+                app.RunUntil(() => dialog.FindAll<TextNode>().Any(n => n.Content == "Written"));
                 app.Click(app.FindByText("Done"));
                 app.Click(app.FindByLabel("Notebook reviewer · model guide"));
                 app.RunUntil(() => app.FindAll<TextEditorNode>().Any(e => e.Text == "Review the release."));

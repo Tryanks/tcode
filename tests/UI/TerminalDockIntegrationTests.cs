@@ -62,7 +62,13 @@ public sealed class TerminalDockIntegrationTests
             bool Written(string file, string expected)
             {
                 string output = Path.Join(path, file);
-                return File.Exists(output) && File.ReadAllText(output).Trim() == expected;
+                // Windows creates the directory entry before the shell releases
+                // its redirection handle. Poll again only on sharing violations.
+                try { return File.Exists(output) && File.ReadAllText(output).Trim() == expected; }
+                catch (IOException error) when (OperatingSystem.IsWindows() && (error.HResult & 0xffff) == 32)
+                {
+                    return false;
+                }
             }
             try
             {
