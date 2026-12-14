@@ -73,6 +73,7 @@ public sealed class ToolsModule : IHostModule, IToolRuntime, IAsyncDisposable
         }
     }
 
+    public void RecordSelfSettlement(SessionState session, string quote) => control.RecordSelfSettlement(session, quote);
     public void PullRequestChanged(SessionState session) => control.PullRequestChanged(session);
     public void RefreshWatches(SessionState session) => control.RefreshWatches(session);
     public void RefreshDisclosure(SessionState session) => bindings.RefreshDisclosure(session);

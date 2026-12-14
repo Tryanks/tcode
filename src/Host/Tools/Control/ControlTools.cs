@@ -215,6 +215,9 @@ internal sealed partial class ControlTools : IDisposable
         });
     }
 
+    public void RecordSelfSettlement(SessionState session, string quote)
+        => Audit(new(session, HostPeer.Local), session, "settled_itself", quote);
+
     private void Audit(Origin origin, SessionState target, string action, string? detail = null)
     {
         var actor = origin.Actor;

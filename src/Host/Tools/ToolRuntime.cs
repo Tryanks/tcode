@@ -29,6 +29,7 @@ public partial interface IToolRuntime
 {
     void CloseSessionTerminals(SessionState session, bool deleting);
     void CancelOperations(string sessionId);
+    void RecordSelfSettlement(SessionState session, string quote);
     void PullRequestChanged(SessionState session);
     void RefreshWatches(SessionState session);
     void RefreshDisclosure(SessionState session);
