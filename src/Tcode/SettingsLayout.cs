@@ -34,6 +34,7 @@ public sealed partial class Workspace
         {
             "chat" => "mobile.thread",
             "hosts" => "hosts.title",
+            "tools" => "chat.panels",
             _ => "mobile.threads"
         });
 
@@ -42,7 +43,7 @@ public sealed partial class Workspace
         if (Design.Compact && SettingsNested != null) { SettingsNested = null; SelectedProfile = null; return true; }
         if (Design.Compact && SettingsDetail) { SettingsDetail = false; return true; }
         SettingsDetail = false;
-        if (Design.Compact && settingsOrigin is "threads" or "hosts" or "arrange") Page = settingsOrigin;
+        if (Design.Compact && settingsOrigin is "threads" or "hosts" or "arrange" or "tools") Page = settingsOrigin;
         else OpenConversation();
         return true;
     }
@@ -72,8 +73,16 @@ public sealed partial class Workspace
 
     internal static Node CompactNavigationBar(Func<string> title, Func<string> parent, Action back, Func<bool> canGoBack, Func<Node> right)
     {
-        var leading = Show(canGoBack, () => Row(Design.Icon("chevron-left", 16), Text(parent).FontSize(16))
-            .Height(44).Padding(12, 0).AlignItems(Align.Center).Gap(8).Clickable(back).AccessibleName(parent()));
+        var window = AppWindow.Current;
+        var leading = Show(canGoBack, () => Dynamic(() =>
+        {
+            string label = parent();
+            var button = Row(Design.Icon("chevron-left", 16), Text(label).FontSize(16).MaxLines(1))
+                .Height(44).Padding(12, 0).AlignItems(Align.Center).Gap(8).Clickable(back)
+                .Focusable().Role(SemanticRole.Button).AccessibleName(label).TestId("compact-back");
+            window.Post(() => { if (button.IsMounted && window.FocusedNode == null) button.Focus(); });
+            return button;
+        }));
         var heading = Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).MaxLines(1)
             .MaxWidth(Math.Max(92, AppWindow.Current.Size.Width - 174)).AlignSelf(Align.Center, Align.Center);
         return Column(Stack(heading, Row(leading, Spacer().Grow(), right(), Design.Caption()).Height(52).Padding(8, 0)
