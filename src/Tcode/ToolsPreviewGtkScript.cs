@@ -5,7 +5,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private sealed partial class GtkPreview
+    internal sealed partial class GtkPreview
     {
         private const string Glib = "libglib-2.0.so.0", Cairo = "libcairo.so.2";
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -26,6 +26,7 @@ public sealed partial class Workspace
         [DllImport(WebKit)] private static extern void webkit_web_view_get_snapshot(nint view, int region, int options, nint cancel, Ready callback, nint state);
         [DllImport(WebKit)] private static extern nint webkit_web_view_get_snapshot_finish(nint view, nint result, out nint error);
         [DllImport(Cairo)] private static extern int cairo_surface_write_to_png_stream(nint surface, PngWriter callback, nint data);
+        [DllImport(Cairo)] private static extern void cairo_surface_get_device_scale(nint surface, out double x, out double y);
         [DllImport(Cairo)] private static extern nint cairo_surface_create_for_rectangle(nint source, double x, double y, double width, double height);
         [DllImport(Cairo)] private static extern void cairo_surface_destroy(nint image);
 
@@ -113,7 +114,13 @@ public sealed partial class Workspace
                         if (region != null)
                         {
                             var r = VisibleElement(region);
-                            crop = cairo_surface_create_for_rectangle(image, r.X, r.Y, r.Width, r.Height);
+                            // Cairo rounds the two edges of a fractional subsurface
+                            // inward. Align its origin and size to device pixels first.
+                            cairo_surface_get_device_scale(image, out double sx, out double sy);
+                            crop = cairo_surface_create_for_rectangle(image,
+                                Math.Round(r.X * sx) / sx, Math.Round(r.Y * sy) / sy,
+                                Math.Max(1, Math.Round(r.Width * sx)) / sx,
+                                Math.Max(1, Math.Round(r.Height * sy)) / sy);
                         }
                         using var stream = new MemoryStream();
                         var handle = GCHandle.Alloc(stream);

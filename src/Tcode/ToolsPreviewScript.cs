@@ -5,7 +5,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private interface IPreviewScript
+    internal interface IPreviewScript
     {
         Task<JsonNode?> Script(string body, bool isolated);
         Task<string> Screenshot(bool fullPage, JsonNode? region);

@@ -1,5 +1,6 @@
 <Project Sdk="MSTest.Sdk">
   <PropertyGroup>
+    <DefineConstants Condition="'$(TcodeWebKit)' == 'true'">$(DefineConstants);TCODE_TEST_WEBKIT</DefineConstants>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

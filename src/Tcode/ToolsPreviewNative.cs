@@ -6,7 +6,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private interface IPreviewSurface : IDisposable
+    internal interface IPreviewSurface : IDisposable
     {
         void Move(Rect rect, float scale, float windowHeight);
         void Navigate(string address);
@@ -220,7 +220,7 @@ public sealed partial class Workspace
         }
     }
 
-    private sealed partial class GtkPreview(nint gtkWindow, nint webview, nint display, nuint xid, WaylandPreviewBridge? nested) : IPreviewSurface, IPreviewScript
+    internal sealed partial class GtkPreview(nint gtkWindow, nint webview, nint display, nuint xid, WaylandPreviewBridge? nested) : IPreviewSurface, IPreviewScript
     {
         internal WaylandPreviewBridge? Nested => nested;
         internal Rect Clip { get; set; }
@@ -302,7 +302,9 @@ public sealed partial class Workspace
                     XReparentWindow(display, xid, (nuint)parent, 0, 0);
                 }
                 opened = true;
-                return new GtkPreview(child, view, display, xid, bridge);
+                var surface = new GtkPreview(child, view, display, xid, bridge);
+                surface.ObserveNavigation();
+                return surface;
             }
             finally
             {
@@ -339,7 +341,11 @@ public sealed partial class Workspace
             else if (nested == null) gtk_widget_hide(gtkWindow);
             nested?.Place(allocation, Clip, deviceScale, visible);
         }
-        public void Navigate(string address) => webkit_web_view_load_uri(webview, address);
+        public void Navigate(string address)
+        {
+            Failure = null;
+            webkit_web_view_load_uri(webview, address);
+        }
         public string? Address => Marshal.PtrToStringUTF8(webkit_web_view_get_uri(webview));
         public void Back() => webkit_web_view_go_back(webview);
         public void Forward() => webkit_web_view_go_forward(webview);
@@ -347,6 +353,7 @@ public sealed partial class Workspace
         public void Stop() => webkit_web_view_stop_loading(webview);
         public void Dispose()
         {
+            StopObserving();
             nested?.Dispose();
             gtk_widget_destroy(gtkWindow);
         }
