@@ -89,7 +89,7 @@ public sealed class ToolsModule : IHostModule, IToolRuntime, IAsyncDisposable
     {
         await bindings.DisposeAsync();
         computer.Dispose();
-        control.Dispose();
+        await control.DisposeAsync();
         Browser.Dispose();
         await servers.DisposeAsync();
         await commands.DisposeAsync();

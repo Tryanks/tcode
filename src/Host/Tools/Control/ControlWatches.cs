@@ -168,6 +168,8 @@ internal sealed partial class ControlTools
         }
     }
 
+    private readonly HashSet<Task> deliveries = [];
+
     private void Schedule(SessionState target, string name)
     {
         if (!Flag(host.Settings["control"]?["enabled"], true)) return;
@@ -180,7 +182,8 @@ internal sealed partial class ControlTools
         if (subscribers.Length == 0 && pending.Length == 0) return;
         host.Post(() =>
         {
-            if (host.Remote?.MovingThread(target.Id) == true || host.Sessions.GetValueOrDefault(target.Id) != target || !Flag(host.Settings["control"]?["enabled"], true) ||
+            if (host.Stopping.IsCancellationRequested || host.Remote?.MovingThread(target.Id) == true ||
+                host.Sessions.GetValueOrDefault(target.Id) != target || !Flag(host.Settings["control"]?["enabled"], true) ||
                 name == "idle" && Flag(target.Status["activity"]?["turn_running"])) return;
             var text = Notice(target, name);
             bool fired = false;
@@ -210,7 +213,8 @@ internal sealed partial class ControlTools
                 }
                 foreach (var watch in selected) Prune(watch, new HashSet<string> { target.Id });
                 Driver.Refresh(watcher);
-                _ = Deliver(watcher, text, space);
+                deliveries.RemoveWhere(t => t.IsCompletedSuccessfully);
+                deliveries.Add(Deliver(watcher, text, space));
             }
         });
     }
@@ -258,5 +262,9 @@ internal sealed partial class ControlTools
         return ControlText.Redact(string.IsNullOrEmpty(detail) ? notice : $"{notice}: {detail}", ref count);
     }
 
-    public void Dispose() => host.Appended -= Observe;
+    public async ValueTask DisposeAsync()
+    {
+        host.Appended -= Observe;
+        await Task.WhenAll(deliveries);
+    }
 }

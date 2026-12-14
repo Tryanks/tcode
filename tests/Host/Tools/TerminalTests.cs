@@ -209,6 +209,36 @@ public sealed class TerminalTests
     }
 
     [TestMethod]
+    public async Task HostShutdownDrainsClosedShellAndUnsubscribedCommandFeed()
+    {
+        await using var profile = new ToolProfile();
+        var session = profile.Add();
+        await profile.Host.StartAsync();
+        var shell = await Open(profile, session);
+        var topic = new JsonObject { ["session_id"] = session.Id, ["item_id"] = "step", ["cols"] = 72 };
+        await profile.Host.OnHostAsync(() => profile.Host.Append(session, new(AgentKind.ItemStarted, new()
+        {
+            ["id"] = "step",
+            ["content"] = new JsonObject
+            {
+                ["kind"] = "command_execution", ["status"] = "in_progress", ["command"] = "build", ["output"] = ""
+            }
+        })));
+        await profile.Listen("command_output", topic);
+        await profile.Snapshot("command_output", topic);
+        await profile.Host.OnHostAsync(() =>
+        {
+            profile.Host.Append(session, new(AgentKind.Delta, new()
+            {
+                ["kind"] = "command_output", ["item_id"] = "step", ["text"] = "still running"
+            }));
+            profile.Host.Disconnect(profile.First);
+        });
+        await profile.Command("close_terminal", new() { ["session_id"] = session.Id, ["terminal_id"] = shell }, profile.Second);
+        await profile.Command("new_terminal", new() { ["session_id"] = session.Id }, profile.Second);
+    }
+
+    [TestMethod]
     public async Task CommandOutputReflowsTheStoredStreamPerWidthAndPublishesTheFinalDelta()
     {
         await using var profile = new ToolProfile();

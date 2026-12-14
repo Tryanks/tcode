@@ -246,15 +246,14 @@ internal sealed class TerminalWorkspaces : IAsyncDisposable
 
     private void Track(Task task)
     {
-        if (!task.IsCompleted) jobs.Add(task);
-        _ = FinishAsync(task);
+        jobs.RemoveWhere(t => t.IsCompletedSuccessfully);
+        jobs.Add(FinishAsync(task));
     }
 
-    private async Task FinishAsync(Task task)
+    private static async Task FinishAsync(Task task)
     {
         try { await task; }
         catch (Exception error) { Console.Error.WriteLine($"Terminal operation failed. {error.Message}"); }
-        finally { jobs.Remove(task); }
     }
 
     private async Task Spawn(SessionState session, Drawer drawer, Pending action, string? inherited, string cwd)

@@ -3,7 +3,7 @@ using static Tcode.Host.ToolValues;
 
 namespace Tcode.Host;
 
-internal sealed partial class ControlTools : IDisposable
+internal sealed partial class ControlTools : IAsyncDisposable
 {
     private const int LogLimit = 200;
     private const int Budget = 32 * 1024;

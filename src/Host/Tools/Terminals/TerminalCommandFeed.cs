@@ -25,6 +25,7 @@ internal sealed class TerminalCommandFeed : IAsyncDisposable
     }
 
     private readonly HostRuntime host;
+    private readonly HashSet<Feed> rendering = [];
     private readonly Dictionary<FeedKey, Feed> feeds = [];
     private readonly Dictionary<string, SessionTimeline> timelines = [];
 
@@ -106,7 +107,8 @@ internal sealed class TerminalCommandFeed : IAsyncDisposable
 
     private void Schedule(FeedKey key, Feed feed)
     {
-        if (feed.Opening == 0 && feed.Rendering is null) feed.Rendering = PushAsync(key, feed);
+        if (feed.Opening > 0 || !rendering.Add(feed)) return;
+        feed.Rendering = PushAsync(key, feed);
     }
 
     private async Task PushAsync(FeedKey key, Feed feed)
@@ -139,14 +141,14 @@ internal sealed class TerminalCommandFeed : IAsyncDisposable
         {
             host.Notify("error", Wire.Tag("external", error.Message), key.Session);
         }
-        finally { feed.Rendering = null; }
+        finally { rendering.Remove(feed); }
     }
 
     public async ValueTask DisposeAsync()
     {
         host.Appended -= Appended;
         host.Unsubscribed -= Unsubscribed;
-        var pending = feeds.Values.Select(f => f.Rendering).OfType<Task>().ToArray();
+        var pending = rendering.Select(f => f.Rendering!).ToArray();
         feeds.Clear();
         timelines.Clear();
         await Task.WhenAll(pending);
