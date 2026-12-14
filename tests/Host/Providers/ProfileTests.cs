@@ -120,4 +120,34 @@ public sealed class ProfileTests
         Assert.IsFalse(list[1].Flag("enabled", true));
         Assert.DoesNotContain("private", list.ToJsonString());
     }
+
+    [TestMethod]
+    public async Task RemoveAcpAgentClearsScopedCatalogSecretsAndStarsAndPreservesCustomBinary()
+    {
+        await using var host = new HostRuntime(root);
+        var binary = Path.Combine(root, "keep");
+        await File.WriteAllTextAsync(binary, "");
+        host.Register(new ProviderModule());
+        await host.StartAsync();
+        await host.InvokeAsync(HostPeer.Local, "command", "add_custom_acp_agent",
+            new JsonObject { ["name"] = "Unit", ["command"] = binary });
+        var catalog = ((IProviderCatalog)host.Providers!).Catalog;
+        var profile = catalog.Profiles.Single(row => row.Id == "custom:unit");
+        await host.InvokeAsync(HostPeer.Local, "command", "toggle_favorite_model", new JsonObject
+        {
+            ["provider"] = "acp", ["acp_agent_id"] = profile.Id, ["model"] = "local"
+        });
+        await catalog.SetModelsAsync(profile, new JsonArray("entry"));
+        await host.InvokeAsync(HostPeer.Local, "command", "set_profile_secret", new JsonObject
+        {
+            ["profile_id"] = profile.Slot, ["name"] = "X", ["value"] = "remove"
+        });
+        await host.InvokeAsync(HostPeer.Local, "command", "remove_acp_agent", new JsonObject { ["id"] = profile.Id });
+        Assert.IsEmpty(host.Settings["favorite_models"]!.AsArray());
+        Assert.IsEmpty(host.Settings["acp_agents"]!.AsObject());
+        Assert.IsNull((await host.ReadSecretsAsync())[profile.Slot]);
+        Assert.IsNull(catalog.AcpModels[profile.Id]);
+        Assert.IsEmpty(Directory.GetFiles(root, "acp-catalog-*.json"));
+        Assert.IsTrue(File.Exists(binary));
+    }
 }

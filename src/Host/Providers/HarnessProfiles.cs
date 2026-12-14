@@ -31,6 +31,7 @@ internal sealed class HarnessProfiles(HostRuntime host)
         host.Command("toggle_favorite_model", ToggleFavorite);
         host.Command("add_custom_acp_agent", AddCustom);
         host.Command("update_acp_agent", UpdateAgent);
+        host.Command("remove_acp_agent", RemoveAgentAsync);
         host.SettingsChanged += Synchronize;
         host.Started += Synchronize;
         foreach (var profile in All()) configurations[profile.Slot] = profile.Configuration();
@@ -326,6 +327,19 @@ internal sealed class HarnessProfiles(HostRuntime host)
             rows.Add(row);
         }
         host.NotifySettingsChanged();
+        return Wire.Unit();
+    }
+
+    private async Task<JsonObject> RemoveAgentAsync(HostCall call)
+    {
+        var profile = Acp(call.Args.Required("id"));
+        await WriteSecretsAsync(all => all.Remove(profile.Slot));
+        Agents.Remove(profile.Id);
+        RemoveFavorites("acp_agent_id", profile.Id);
+        host.NotifySettingsChanged();
+        if (host.Providers is IProviderCatalog runtime) await runtime.Catalog.RemoveAsync(profile);
+        if (AccountFiles.FileName(profile.Id))
+            await Task.Run(() => AccountFiles.RemoveManagedDirectory(Path.Combine(host.DataDirectory, "acp-agents"), profile.Id));
         return Wire.Unit();
     }
 
