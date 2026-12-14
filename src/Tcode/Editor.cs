@@ -30,8 +30,13 @@ public sealed partial class Workspace
             var link = client.EditorConnection;
             if (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\')
             {
-                var listing = await Query("browse_directories", new() { ["path"] = "" });
-                try { path = EditorBridge.RemotePath(path, (string?)listing?["content"]?["directory"] ?? (string?)listing?["content"]?["home"]); }
+                var home = Common.HostHome;
+                if (home is null)
+                {
+                    var listing = await Query("browse_directories", new() { ["path"] = "" });
+                    home = (string?)listing?["content"]?["home"] ?? (string?)listing?["content"]?["directory"];
+                }
+                try { path = EditorBridge.RemotePath(path, home); }
                 catch (ArgumentException) { throw new IOException(L("editor.zed.windows_outside_home")); }
             }
             if (client != connection || thread != SessionId || !CanOpenEditor) return;

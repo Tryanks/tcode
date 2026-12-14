@@ -13,6 +13,8 @@ internal sealed class Replica
     internal JsonNode? BrowserAccess { get; private set; }
     internal DateTimeOffset HostingReceivedAt { get; private set; }
     internal JsonNode? Scope { get; private set; }
+    internal string? HostHome { get; private set; }
+    internal long HostClockOffsetMs { get; private set; }
     internal bool ViewOnly { get; private set; }
     internal string SessionId { get; private set; } = "";
     internal JsonNode? Status { get; private set; }
@@ -80,6 +82,9 @@ internal sealed class Replica
                     Settings = Hosting = Providers = Activity = BrowserAccess = SettledCounts = summary = null;
                 }
                 Scope = scope;
+                HostHome = (string?)scope?["type"] == "full" ? (string?)data?["home"] : null;
+                HostClockOffsetMs = (long?)data?["host_unix_ms"] is { } clock
+                    ? clock - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
                 ViewOnly = (bool?)data?["view_only"] ?? false;
                 break;
             case "index_snapshot":

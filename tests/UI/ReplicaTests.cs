@@ -46,10 +46,17 @@ public sealed class ReplicaTests
             ["event"] = new JsonObject { ["type"] = "scope_snapshot", ["content"] = new JsonObject
                 { ["scope"] = new JsonObject { ["type"] = type } } }
         };
-        replica.Accept(Scope("full"));
+        var full = Scope("full");
+        full["event"]!["content"]!["home"] = "/private/home";
+        full["event"]!["content"]!["host_unix_ms"] = DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeMilliseconds();
+        replica.Accept(full);
+        Assert.AreEqual("/private/home", replica.HostHome);
+        Assert.IsLessThan(-3_590_000L, replica.HostClockOffsetMs);
         replica.Select("private");
         replica.Accept(Message("private", "session_event", """{"ts":22}"""));
         replica.Accept(Scope("space"));
+        Assert.IsNull(replica.HostHome);
+        Assert.AreEqual(0L, replica.HostClockOffsetMs);
         Assert.IsFalse(replica.Accept(JsonNode.Parse("""
             {"topic":{"type":"providers"},"event":{"type":"providers_replaced","content":{"profiles":["private"]}}}
             """)!));
