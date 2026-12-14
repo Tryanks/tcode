@@ -93,6 +93,21 @@ public sealed class ProjectTests
     }
 
     [TestMethod]
+    public async Task MoveKeepsTheWholeSourceWhenANewChildAppearsWithTheSameDirectoryTime()
+    {
+        await using var f = new SessionFixture();
+        var nested = Directory.CreateDirectory(Path.Combine(f.Project, "nested")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(nested, "saved"), "one");
+        var stamp = Directory.GetLastWriteTimeUtc(nested);
+        var copy = ProjectCopy.Publish(f.Project, f.Scratch, default);
+        await File.WriteAllTextAsync(Path.Combine(nested, "added"), "two");
+        Directory.SetLastWriteTimeUtc(nested, stamp);
+        Assert.Throws<IOException>(copy.RemoveOriginals);
+        Assert.AreEqual("one", await File.ReadAllTextAsync(Path.Combine(nested, "saved")));
+        Assert.AreEqual("two", await File.ReadAllTextAsync(Path.Combine(nested, "added")));
+    }
+
+    [TestMethod]
     public async Task CrossVolumeMoveKeepsConcurrentEditsEvenIfTimestampsArePreserved()
     {
         await using var f = new SessionFixture();
