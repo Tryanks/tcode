@@ -18,6 +18,7 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
         host = runtime;
         host.Git = this;
         accounts = new(host, forgeHttp);
+        RegisterReviews();
         host.SettingsChanged += accounts.Forget;
         host.Command("set_host_token", accounts.SaveAsync);
         host.Command("verify_host_token", accounts.SaveAsync);
@@ -74,6 +75,7 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
 
     private void OnAgentEvent(SessionState session, AgentEvent message)
     {
+        ObserveCommand(session, message);
         if (message.Kind is AgentKind.TurnCompleted or AgentKind.TurnCheckpoint or AgentKind.SessionMoved
             or AgentKind.TurnChangesUpdated or AgentKind.WorktreeResolved)
             Refresh(session);
@@ -158,10 +160,12 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
     {
         host.Authorizing -= CheckGitPolicy;
         host.SettingsChanged -= accounts.Forget;
+        host.Started -= StartPullSync;
         host.Appended -= OnAgentEvent;
         try { await Task.WhenAll(pending); }
         catch (OperationCanceledException) when (host.Stopping.IsCancellationRequested) { }
         pullWake.Dispose();
+        marks.Dispose();
         forgeHttp.Dispose();
     }
 }

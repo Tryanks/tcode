@@ -196,6 +196,7 @@ public sealed partial class SourceControlModule
         var key = PullKey.Parse(call.Args["key"]);
         if (PullRequestLinks.Remove(session, key))
         {
+            readFailures.Remove((session.Id, key));
             host.SessionsDriver?.DiscardWakes(session, key.ToJson());
             PullChanged(session);
         }
@@ -207,7 +208,7 @@ public sealed partial class SourceControlModule
         var session = host.Session(call.SessionId);
         var key = PullKey.Parse(call.Args["key"]);
         var link = PullRequestLinks.Find(session, key) ??
-            throw new ProtocolException("pull_request_failed", "This pull request is not linked.");
+            throw new ProtocolException("pull_request_not_linked", "This pull request is not linked.");
         return (session, key, link);
     }
 

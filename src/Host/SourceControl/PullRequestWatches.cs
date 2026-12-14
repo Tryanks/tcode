@@ -15,6 +15,7 @@ public sealed partial class SourceControlModule
         if (call.Args["watching"] == null) throw RefuseWatch("Choose whether to watch this pull request.");
         if (!(bool)call.Args["watching"]!)
         {
+            readFailures.Remove((session.Id, key));
             if (link?.Remove("watch") == true)
             {
                 host.SessionsDriver?.DiscardWakes(session, key.ToJson());
