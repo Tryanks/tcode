@@ -1,0 +1,242 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using static Tcode.Host.Providers.ProviderJson;
+
+namespace Tcode.Host.Providers;
+
+internal static class ProviderContent
+{
+    internal static (string Text, JsonObject[] Files) Fold(JsonObject args, Func<string, bool> accepts)
+    {
+        var text = args.Text("text") ?? "";
+        var accepted = new List<JsonObject>();
+        var paths = new List<string>();
+        foreach (var file in args.Rows("attachments"))
+        {
+            var media = file.Required("media_type");
+            if (accepts(media)) accepted.Add(file);
+            else if (file.Trimmed("source_path") is { } path) paths.Add(path);
+            else throw new ProtocolException("unsupported_attachment", $"The harness requires a file path for {media}.");
+        }
+        if (paths.Count > 0) text = (text.Length == 0 ? "" : text + "\n\n") + string.Join('\n', paths);
+        return (text, accepted.ToArray());
+    }
+
+    internal static bool Image(string mime)
+        => mime is "image/jpeg" or "image/png" or "image/gif" or "image/webp" or "image/bmp" or "image/tiff";
+
+    internal static JsonObject Tool(string name, JsonNode? input, JsonNode? result, string status)
+    {
+        var images = new JsonArray();
+        var text = new List<string>();
+        if (result is not null) Read(result);
+        var content = new JsonObject
+        {
+            ["kind"] = "tool_call", ["name"] = name, ["input"] = input?.DeepClone(), ["status"] = status,
+            ["output"] = result is null ? null : string.Join('\n', text)
+        };
+        if (images.Count > 0) content["image_reads"] = images;
+        var family = Family(name, input);
+        if (family is not null) content["family"] = family;
+        return content;
+
+        void Read(JsonNode node)
+        {
+            switch (node)
+            {
+                case JsonArray blocks:
+                    foreach (var part in blocks.OfType<JsonNode>()) Read(part);
+                    break;
+                case JsonObject wrapper when wrapper["content"] is JsonArray nested:
+                    Read(nested);
+                    if (wrapper["structuredContent"] is { } structured && !text.Contains(structured.ToJsonString()))
+                        text.Add(structured.ToJsonString());
+                    break;
+                case JsonObject block when block.Text("type") == "image" &&
+                    (block.Text("data") ?? block.Object("source").Text("data")) is { } data:
+                    images.Add(new JsonObject
+                    {
+                        ["media_type"] = block.Text("mimeType") ?? block.Object("source").Text("media_type") ?? "image/png",
+                        ["data_base64"] = data
+                    });
+                    break;
+                case JsonObject detail when detail.Text("text") is { } body:
+                    text.Add(body);
+                    break;
+                default: text.Add(node.ToString()); break;
+            }
+        }
+    }
+
+    private static JsonObject? Family(string name, JsonNode? input)
+    {
+        var path = input.Text("file_path") ?? input.Text("path") ?? input.Text("filePath");
+        return name.ToLowerInvariant() switch
+        {
+            "read" or "read_file" or "view_file" when path is not null =>
+                new JsonObject { ["type"] = "read", ["path"] = path },
+            "grep" or "glob" or "find" or "search" or "list" or "ls" => new JsonObject
+            {
+                ["type"] = "search", ["path"] = path, ["pattern"] = input.Text("pattern") ?? input.Text("query"),
+                ["glob"] = input.Text("glob"),
+                ["scope"] = name.ToLowerInvariant() switch { "glob" or "find" => "files", "list" or "ls" => "entries", _ => "content" }
+            },
+            "websearch" or "web_search" => new JsonObject { ["type"] = "web_search", ["query"] = input.Text("query") ?? "" },
+            "webfetch" or "web_fetch" => new JsonObject { ["type"] = "fetch", ["url"] = input.Text("url") ?? "", ["prompt"] = input.Text("prompt") },
+            "skill" => new JsonObject { ["type"] = "skill", ["name"] = input.Text("skill") ?? input.Text("name") ?? "" },
+            "toolsearch" => new JsonObject { ["type"] = "load_tools", ["query"] = input.Text("query") ?? "" },
+            _ => null
+        };
+    }
+
+    internal static (JsonArray Changes, bool Complete) Diff(string diff)
+    {
+        var changes = new JsonArray();
+        bool complete = true;
+        foreach (var part in diff.Split("diff --git a/", StringSplitOptions.RemoveEmptyEntries))
+        {
+            var lines = part.Split('\n');
+            int split = lines[0].LastIndexOf(" b/", StringComparison.Ordinal);
+            if (split <= 0) { complete = false; continue; }
+            string before = lines[0][..split], after = lines[0][(split + 3)..];
+            string kind = lines.Any(line => line.StartsWith("new file mode ") || line == "--- /dev/null") ? "create" :
+                lines.Any(line => line.StartsWith("deleted file mode ") || line == "+++ /dev/null") ? "delete" :
+                before == after ? "modify" : "rename";
+            changes.Add(new JsonObject { ["path"] = kind == "delete" ? before : after, ["kind"] = kind, ["diff"] = "diff --git a/" + part });
+        }
+        return (changes, complete);
+    }
+
+    internal static JsonObject Question(string id, string prompt, string header = "", JsonNode? choices = null,
+        bool multiple = false, bool optional = false, string? prefill = null)
+    {
+        var options = new JsonArray();
+        if (choices is JsonArray list)
+            foreach (var choice in list)
+            {
+                string? label = choice is JsonValue ? choice.ToString() : choice.Text("label") ?? choice.Text("title") ?? choice.Text("value");
+                if (!string.IsNullOrWhiteSpace(label)) options.Add(new JsonObject
+                {
+                    ["label"] = label, ["description"] = choice.Text("description") ?? ""
+                });
+            }
+        return new JsonObject
+        {
+            ["id"] = id, ["question"] = prompt, ["header"] = header, ["options"] = options, ["multi_select"] = multiple,
+            ["optional"] = optional, ["prefill"] = prefill
+        };
+    }
+
+    internal static IEnumerable<string> Answers(JsonNode? answer)
+    {
+        if (answer is JsonArray list) return list.OfType<JsonValue>().Select(item => item.ToString());
+        if (answer is JsonObject obj) return obj.Strings("answers");
+        return answer is null ? [] : [answer.ToString()];
+    }
+
+    internal static JsonArray Steps(JsonNode? fields, string key)
+        => fields.Rows(key).Select(step => new JsonObject
+        {
+            ["step"] = step.Text("step") ?? step.Text("content") ?? step.Text("description") ?? step.Text("title") ?? "",
+            ["status"] = step.Text("status") switch
+            {
+                "completed" or "done" => "completed", "in_progress" or "inProgress" or "active" => "inProgress", _ => "pending"
+            }
+        }).Copies();
+
+    internal static JsonObject Usage(long? input, long? output, long? cached = null, long? context = null, long? window = null)
+        => new()
+        {
+            ["freshness"] = "current", ["input_tokens"] = input, ["output_tokens"] = output,
+            ["cached_input_tokens"] = cached, ["used_tokens"] = context ?? input + (output ?? 0),
+            ["turn_processed_tokens"] = input + (output ?? 0), ["context_window"] = window
+        };
+
+    internal static JsonObject ClaudeServers(IEnumerable<McpEndpoint> endpoints)
+    {
+        var servers = new JsonObject();
+        foreach (var server in endpoints)
+            servers[server.Name] = new JsonObject
+            {
+                ["type"] = "http", ["url"] = server.Url.AbsoluteUri, ["headers"] = new JsonObject { ["Authorization"] = "Bearer " + server.Bearer }
+            };
+        return new JsonObject { ["mcpServers"] = servers };
+    }
+}
+
+internal sealed class ProviderForm
+{
+    private sealed record Field(string Name, string Type, bool Required, Dictionary<string, string> Options);
+    private readonly List<Field> fields = [];
+    internal JsonArray Questions { get; } = [];
+
+    internal ProviderForm(JsonObject parameters, bool codex)
+    {
+        string server = parameters.Text(codex ? "serverName" : "mcp_server_name") ?? "MCP";
+        var message = parameters.Text("message") ?? "";
+        if (parameters.Text("mode") == "url")
+        {
+            fields.Add(new Field("url", "url", true, []));
+            Questions.Add(ProviderContent.Question("url", message + "\n\n" + parameters.Text("url"), server,
+                new JsonArray("I've opened the link", "Cancel")));
+            return;
+        }
+        var schema = parameters.Object(codex ? "requestedSchema" : "requested_schema");
+        var required = schema.Strings("required").ToHashSet();
+        foreach (var (name, value) in schema.Object("properties") ?? new JsonObject())
+        {
+            if (value is not JsonObject property || property.Text("type") is not { } type) continue;
+            var options = new Dictionary<string, string>();
+            if (type == "boolean")
+            {
+                options.Add(codex ? "Yes" : "true", "true");
+                options.Add(codex ? "No" : "false", "false");
+            }
+            var values = type == "array" ? property.Object("items") : property;
+            foreach (var entry in values.Rows(type == "array" ? "anyOf" : "oneOf"))
+                if (entry.Text("const") is { } id) options[entry.Text("title") ?? id] = id;
+            var labels = values.Strings("enumNames").ToArray();
+            int index = 0;
+            foreach (var choice in values.Strings("enum"))
+                options[index < labels.Length ? labels[index++] : choice] = choice;
+            if (type is not ("string" or "number" or "integer" or "boolean" or "array") || type == "array" && options.Count == 0)
+                throw new NotSupportedException($"The form field {name} uses an unsupported schema.");
+            var field = new Field(name, type, required.Contains(name), options);
+            fields.Add(field);
+            var title = property.Text("title") ?? name;
+            var description = property.Text("description");
+            var content = codex ? description ?? message : server + ": " + message + (description is null ? "" : "\n\n" + description);
+            var initial = codex ? null : property["default"]?.ToString();
+            if (initial is not null) initial = options.FirstOrDefault(pair => pair.Value == initial).Key ?? initial;
+            Questions.Add(ProviderContent.Question(name, content, codex ? server + ": " + title : title,
+                StringArray(options.Keys), type == "array", !field.Required, initial));
+        }
+    }
+
+    internal JsonObject Answer(JsonObject answers)
+    {
+        var result = new JsonObject();
+        foreach (var field in fields)
+        {
+            var input = ProviderContent.Answers(answers[field.Name]).ToArray();
+            if (input.Length == 0 || input.All(string.IsNullOrWhiteSpace))
+            {
+                if (field.Required) return new JsonObject { ["action"] = "decline" };
+                continue;
+            }
+            if (field.Type == "url") return new JsonObject { ["action"] = input[0] == "I've opened the link" ? "accept" : "cancel" };
+            if (field.Options.Count != 0 && input.Any(label => !field.Options.ContainsKey(label)))
+                throw new ProtocolException("invalid_answer", $"Select one of the offered choices for {field.Name}.");
+            var selected = input.Select(label => field.Options.GetValueOrDefault(label, label)).ToArray();
+            result[field.Name] = field.Type switch
+            {
+                "integer" => long.Parse(selected[0], CultureInfo.InvariantCulture),
+                "number" => double.Parse(selected[0], CultureInfo.InvariantCulture),
+                "boolean" => bool.Parse(selected[0]),
+                "array" => StringArray(selected),
+                _ => selected[0]
+            };
+        }
+        return new JsonObject { ["action"] = "accept", ["content"] = result };
+    }
+}

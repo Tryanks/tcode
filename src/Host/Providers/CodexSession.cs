@@ -1,0 +1,278 @@
+using System.Text.Json.Nodes;
+using static Tcode.Host.Providers.ProviderJson;
+
+namespace Tcode.Host.Providers;
+
+internal sealed partial class CodexSession(SessionBinding binding) : PipeSession(binding)
+{
+    private JsonArray models = [];
+    private JsonArray permissionProfiles = [];
+    private string permission = "ask";
+    private string? nativeDefault;
+    private string? configuredEffort;
+    private string? tier;
+    private string? retryId;
+    private string? lastEffort;
+    private bool continuing;
+    private string? previousTurn;
+    private bool checkingBackground;
+    private JsonArray background = [];
+    private JsonObject Thread => new() { ["threadId"] = SessionId };
+    private string RequestedPermission => Options.Selected("permissions") ?? "ask";
+
+    internal override async Task StartAsync(CancellationToken cancel)
+    {
+        await OpenAsync(CodexApi.Server(Command, Servers), cancel);
+        await CodexApi.InitializeAsync(Pipe, cancel);
+        var args = CodexApi.Permission(RequestedPermission, false);
+        args["cwd"] = Cwd;
+        var method = "thread/start";
+        if (Resume("thread_id") is { } thread)
+        {
+            args["threadId"] = thread;
+            method = ForkPoint switch
+            {
+                "tail" or "before" => "thread/fork",
+                null => "thread/resume",
+                _ => throw new ProtocolException("invalid_fork", "Codex has no branch for this fork point.")
+            };
+            if (Checkpoint is { } checkpoint) args["beforeTurnId"] = checkpoint;
+        }
+        if (Model is not null) args["model"] = Model;
+        if (Options.Selected("serviceTier") is { } service) args["serviceTier"] = service;
+        if (CodexApi.Window(Options.Selected("contextWindow")) is { } window)
+            args["config"] = new JsonObject { ["model_context_window"] = window };
+        if (Servers.Any(server => server.Name == "tcode_preview"))
+            args["developerInstructions"] = ProviderCapabilities.PreviewBrowserInstructions;
+        var result = await Pipe.RequestAsync(method, args, cancel);
+        var opened = result.Object("thread") ?? throw new InvalidDataException("Codex did not return a thread.");
+        string id = opened.Required("id");
+        Model = nativeDefault = result.Required("model");
+        configuredEffort = result.Text("reasoningEffort");
+        tier = result.Text("serviceTier");
+        permission = CodexApi.EffectivePermission(result);
+        Connected(id, new JsonObject { ["thread_id"] = id });
+        if (opened.Flag("ephemeral") || opened.Text("historyMode") != "paginated")
+            Emit(AgentKind.RewindAvailability, new JsonObject { ["unavailable"] = "unsupported" });
+        ReportSettings();
+        Observe(LoadModelsAsync());
+        Observe(LoadPermissionsAsync());
+        Observe(LoadSkillsAsync());
+        Observe(ReadGoalAsync());
+        Observe(LoadBackgroundAsync());
+    }
+
+    private async Task LoadPermissionsAsync()
+    {
+        permissionProfiles = await CodexApi.PagesAsync(Pipe, "permissionProfile/list", new JsonObject { ["cwd"] = Cwd }, Stopping);
+        ReportSettings();
+    }
+
+    private async Task LoadModelsAsync()
+    {
+        models = await CodexApi.ModelsAsync(Pipe, Profile.ConfigDirectory(Command), Stopping);
+        nativeDefault = models.FirstOrDefault(row => row.Flag("is_default")).Text("id") ?? nativeDefault;
+        Emit(AgentKind.ProviderModels, new JsonObject { ["models"] = models.DeepClone() });
+        ReportSettings();
+    }
+
+    private async Task LoadSkillsAsync()
+    {
+        var result = await Pipe.RequestAsync("skills/list", new JsonObject { ["cwds"] = new JsonArray(Cwd) }, Stopping);
+        var commands = result.Rows("data").SelectMany(row => row.Rows("skills"))
+            .Where(skill => skill.Trimmed("name") is not null).DistinctBy(skill => skill.Trimmed("name")).Select(skill => new JsonObject
+            {
+                ["kind"] = "skill", ["name"] = skill.Trimmed("name"), ["description"] = skill.Trimmed("description")
+            }).Copies();
+        Emit(AgentKind.ProviderCommands, new JsonObject { ["commands"] = commands });
+    }
+
+    private JsonObject? CurrentModel => models.OfType<JsonObject>().FirstOrDefault(spec => spec.Text("id") == Model);
+
+    private void ReportSettings()
+    {
+        var descriptors = CurrentModel.Rows("options").Copies();
+        descriptors.Add(CodexApi.Permissions(permissionProfiles, permission));
+        var selected = new JsonArray(Selection("permissions", permission));
+        if (configuredEffort is not null) selected.Add(Selection("reasoningEffort", configuredEffort));
+        if (tier is not null) selected.Add(Selection("serviceTier", tier));
+        ReportOptions(descriptors, selected);
+    }
+
+    private async Task ReadGoalAsync()
+    {
+        var state = await Pipe.RequestAsync("thread/goal/get", Thread, Stopping);
+        if (state.ContainsKey("goal")) Goal(state.Object("goal"));
+    }
+
+    private async Task LoadBackgroundAsync()
+    {
+        if (checkingBackground) return;
+        checkingBackground = true;
+        try
+        {
+            do
+            {
+                var state = await Pipe.RequestAsync("thread/backgroundTerminals/list", Thread, Stopping);
+                var tasks = new JsonArray();
+                foreach (var entry in state.Rows("data"))
+                {
+                    if (entry.Trimmed("processId") is not { } process) continue;
+                    var known = background.FirstOrDefault(row => row.Text("id") == process);
+                    string? item = entry.Text("itemId");
+                    if (item is not null && known is null) Background(item);
+                    tasks.Add(new JsonObject
+                    {
+                        ["id"] = process, ["name"] = entry.Text("command") ?? process, ["item_id"] = item,
+                        ["kind"] = "command", ["started_at"] = known.Number("started_at") ?? Wire.Now
+                    });
+                }
+                if (!JsonNode.DeepEquals(background, tasks))
+                {
+                    background = tasks;
+                    Emit(AgentKind.BackgroundTaskList, new JsonObject { ["tasks"] = tasks.DeepClone() });
+                    Emit(AgentKind.BackgroundTasksChanged, new JsonObject { ["count"] = tasks.Count });
+                }
+                if (tasks.Count == 0) break;
+                await Task.Delay(TimeSpan.FromSeconds(2), Stopping);
+            }
+            while (!Closed);
+        }
+        finally { checkingBackground = false; }
+    }
+
+    internal override Task<JsonObject> UsageAsync(CancellationToken cancel)
+        => Pipe.RequestAsync("account/rateLimits/read", new(), cancel);
+
+    protected override async Task HandleAsync(SessionCommand command, CancellationToken cancel)
+    {
+        var data = command.Fields;
+        var args = Thread;
+        switch (command.Kind)
+        {
+            case SessionVerb.SendTurn:
+                retryId = null;
+                lastEffort = data.Object("options").Text("effort");
+                await SendTurnAsync(Input(data), cancel);
+                return;
+            case SessionVerb.RetryTurn:
+                if (retryId is null || retryId != data.Text("turn_id")) throw new ProtocolException("no_retry", "This turn has no retry pending.");
+                continuing = true;
+                retryId = null;
+                Interrupted = false;
+                Emit(AgentKind.TurnRetry, new JsonObject { ["retry"] = null });
+                await SendTurnAsync([], cancel);
+                return;
+            case SessionVerb.Interrupt:
+                if (retryId is not null)
+                {
+                    retryId = null;
+                    Emit(AgentKind.TurnRetry, new JsonObject { ["retry"] = null });
+                }
+                if (TurnId is not null) await InterruptAsync(cancel);
+                return;
+            case SessionVerb.Steer:
+                var request = data.Required("request_id");
+                try { await SteerAsync(Input(data), cancel); Steered(request, true); }
+                catch (RpcFailure e) { Warn(e.Message); Steered(request, false); }
+                return;
+            case SessionVerb.SetOption:
+                if (data.Text("id") == "permissions") CodexApi.Permission(data.Text("value") ?? "ask", true);
+                UpdateSettings(data);
+                return;
+            case SessionVerb.ApplySettings:
+                var next = data["option_selections"] as JsonArray;
+                if (CodexApi.Window(next.Selected("contextWindow")) != CodexApi.Window(Launch.Options.Selected("contextWindow")))
+                    Applied(false);
+                else
+                {
+                    UpdateSettings(data);
+                    Model ??= nativeDefault;
+                    Applied(true);
+                }
+                return;
+            case SessionVerb.MoveTo:
+                var folder = data.Required("cwd");
+                if (!Directory.Exists(folder)) throw new DirectoryNotFoundException(folder);
+                Move(folder);
+                Observe(LoadSkillsAsync());
+                return;
+            case SessionVerb.StopBackgroundTask:
+                if (data.Text("task_id") is { } process) args["processId"] = process;
+                await Pipe.RequestAsync(args.ContainsKey("processId") ? "thread/backgroundTerminals/terminate" : "thread/backgroundTerminals/clean", args, cancel);
+                Observe(LoadBackgroundAsync());
+                return;
+            case SessionVerb.Rewind when data.Text("mode") == "conversation":
+                args["beforeTurnId"] = data.Required("checkpoint_id");
+                await Pipe.RequestAsync("thread/revert", args, cancel);
+                if (TurnId is not null) Finish("interrupted");
+                var restored = RewindFields(data);
+                restored["later_history"] = "truncated";
+                Emit(AgentKind.RewindCompleted, restored);
+                return;
+            case SessionVerb.Compact:
+                await Pipe.RequestAsync("thread/compact/start", args, cancel);
+                return;
+            case SessionVerb.SetGoal:
+            case SessionVerb.ClearGoal:
+                args["origin"] = "user";
+                if (data.Text("objective") is { } objective) args["objective"] = objective;
+                if (data.Text("status") is { } status) args["status"] = status switch
+                {
+                    "usage_limited" => "usageLimited", "budget_limited" => "budgetLimited", _ => status
+                };
+                await Pipe.RequestAsync(command.Kind == SessionVerb.SetGoal ? "thread/goal/set" : "thread/goal/clear", args, cancel);
+                await ReadGoalAsync();
+                return;
+            default: throw Unsupported(command);
+        }
+    }
+
+    private Task InterruptAsync(CancellationToken cancel) => Pipe.RequestAsync("turn/interrupt",
+        new JsonObject { ["threadId"] = SessionId, ["turnId"] = TurnId }, cancel);
+
+    private Task SteerAsync(JsonArray input, CancellationToken cancel)
+    {
+        if (TurnId is null) throw new RpcFailure("There is no running turn to steer.");
+        return Pipe.RequestAsync("turn/steer", new JsonObject
+        {
+            ["threadId"] = SessionId, ["expectedTurnId"] = TurnId, ["input"] = input
+        }, cancel);
+    }
+
+    private async Task SendTurnAsync(JsonArray input, CancellationToken cancel)
+    {
+        var args = CodexApi.Permission(RequestedPermission, true);
+        args["threadId"] = SessionId;
+        args["input"] = input;
+        var effort = lastEffort ?? Options.Selected("reasoningEffort") ?? configuredEffort;
+        if (effort is not null) args["effort"] = effort;
+        if (Cwd != Launch.Cwd) args["cwd"] = Cwd;
+        if (Options.Selected("serviceTier") is { } serviceTier) args["serviceTier"] = serviceTier;
+        if (Launch.Instructions is { Length: > 0 } instructions)
+            args["additionalContext"] = new JsonObject { ["tcode"] = new JsonObject { ["kind"] = "application", ["value"] = instructions } };
+        var reasoning = CurrentModel.Rows("options").FirstOrDefault(option => option.Text("id") == "reasoningEffort");
+        if (reasoning is not null && !reasoning.Rows("options").Any(o => o.Text("value") == effort)) effort = reasoning.Text("default_value");
+        args["collaborationMode"] = new JsonObject
+        {
+            ["mode"] = "default",
+            ["settings"] = new JsonObject { ["model"] = Model, ["reasoning_effort"] = effort, ["developer_instructions"] = null }
+        };
+        var response = await Pipe.RequestAsync("turn/start", args, cancel);
+        Accepted();
+        if (response.Object("turn").Text("id") is { } id && id != previousTurn && TurnId is null) Begin(id);
+    }
+
+    private static JsonArray Input(JsonObject data)
+    {
+        var (text, attachments) = ProviderContent.Fold(data, mime => ProviderContent.Image(mime) || mime.StartsWith("audio/"));
+        var content = new JsonArray();
+        if (text.Length > 0 || attachments.Length == 0)
+            content.Add(new JsonObject { ["type"] = "text", ["text"] = text, ["text_elements"] = new JsonArray() });
+        foreach (var file in attachments)
+            content.Add(file.Required("media_type").StartsWith("audio/")
+                ? new JsonObject { ["type"] = "localAudio", ["path"] = file.Required("source_path") }
+                : new JsonObject { ["type"] = "image", ["url"] = $"data:{file.Required("media_type")};base64,{file.Required("data_base64")}" });
+        return content;
+    }
+}
