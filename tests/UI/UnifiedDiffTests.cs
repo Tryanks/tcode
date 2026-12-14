@@ -32,6 +32,15 @@ public sealed class UnifiedDiffTests
     }
 
     [TestMethod]
+    public void WindowsAndUnixLineEndingsProduceTheSameAnchors()
+    {
+        var linux = new UnifiedDiff(Patch.ReplaceLineEndings("\n"));
+        var windows = new UnifiedDiff(Patch.ReplaceLineEndings("\r\n"));
+        CollectionAssert.AreEqual(linux.Lines, windows.Lines);
+        Assert.AreEqual(linux.SideBySide(), windows.SideBySide());
+    }
+
+    [TestMethod]
     public void ReviewSelectionsPreserveTheChosenSideAndCannotBridgeHiddenLines()
     {
         var diff = new UnifiedDiff(Patch);

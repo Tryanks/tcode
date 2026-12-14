@@ -17,7 +17,7 @@ internal sealed class UnifiedDiff
     public UnifiedDiff(string patch)
     {
         int old = 0, next = 0, hunk = 0;
-        foreach (var text in patch.TrimEnd('\n').Split('\n'))
+        foreach (var text in patch.Replace("\r\n", "\n").TrimEnd('\n').Split('\n'))
         {
             if (text.StartsWith("@@ -", StringComparison.Ordinal))
             {
