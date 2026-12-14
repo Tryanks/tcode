@@ -7,5 +7,6 @@
   <ItemGroup>
     <None Update="Import/*.jsonl" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Host/Tcode.Host.csproj" />
+    <ProjectReference Include="../Harness/Tcode.HarnessFixture.csproj" />
   </ItemGroup>
 </Project>

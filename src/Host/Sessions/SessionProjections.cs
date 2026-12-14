@@ -235,6 +235,7 @@ public sealed partial class SessionModule
         Put(s, "goal_control", caps["goals"]);
         Put(s, "background_control", caps["background"]);
         s["manual_compaction"] = Flag(caps["manual_compaction"]);
+        s["side_questions"] = Flag(caps["side_questions"]) && r.History.Turns.Count != 0;
         s["harness_option_labels"] = (string?)caps["option_descriptors"] == "wire";
         Put(s, "rewind", RewindStatus(r));
         Put(s, "fork_at", ForkStatus(r));

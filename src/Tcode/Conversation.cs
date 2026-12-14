@@ -149,6 +149,8 @@ public sealed partial class Workspace
                 }
                 break;
             case "index_remove_session":
+                foreach (var asked in sideQuestions.Where(q => q.Host == HostId && q.Session == Field(content, "session_id")).ToArray())
+                    sideQuestions.Remove(asked);
                 foreach (var key in expandedActivities.Keys.Where(key => key.Session == Field(content, "session_id")).ToArray())
                     expandedActivities.Remove(key);
                 foreach (var key in historyAnchors.Keys.Where(key => key.Session == Field(content, "session_id")).ToArray())
@@ -263,6 +265,7 @@ public sealed partial class Workspace
                     Elements(SessionStatus?["queued_messages"]).Any() || Elements(SessionStatus?["terminal_contexts"]).Any() ||
                     Elements(SessionStatus?["review_comment_drafts"]).Any();
             }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return ActionsAboveComposer(); })).MaxHeight(160)),
+            Dynamic(SideQuestionPanel),
             Dynamic(() => inlineTools?.Value == true ? ToolActivityShortcuts() : null),
             Dynamic(() => SessionId.Length == 0 ? Text(L("composer.no_session")) :
                 MessageComposer(HostId, SessionId, CurrentMessageDraft())),

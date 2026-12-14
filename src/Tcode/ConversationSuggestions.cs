@@ -225,7 +225,7 @@ public sealed partial class Workspace
             {
                 string builtin = owner.L("composer.group_builtin");
                 string provider = owner.HarnessName(owner.SessionStatus);
-                bool compact = owner.CompactOffered, goal = owner.GoalControl != null;
+                bool compact = owner.CompactOffered, goal = owner.GoalControl != null, btw = owner.SideQuestionsOffered;
                 if (range.Kind != '$')
                 {
                     bool Match(string command) => PaletteScore(range.Query, command) != null;
@@ -233,13 +233,15 @@ public sealed partial class Workspace
                     if (Match("later")) yield return new("/later", owner.L("composer.cmd_later_desc"), "/later", Group: builtin);
                     if (compact && Match("compact"))
                         yield return new("/compact", owner.L("composer.cmd_compact_desc"), "/compact", Group: builtin);
+                    if (btw && Match("btw"))
+                        yield return new("/btw", owner.L("composer.cmd_btw_desc").Replace("%{provider}", provider), "/btw", Group: builtin);
                     if (goal && Match("goal"))
                         yield return new("/goal", owner.L("composer.cmd_goal_desc").Replace("%{provider}", provider), "/goal", Group: builtin);
                 }
                 var matches = Elements(owner.SessionStatus?["provider_commands"])
                     .Select(c => (Kind: Field(c, "kind") == "skill" ? '$' : '/', Name: Field(c, "name"), Description: Field(c, "description")))
                     .Where(c => c.Name.Length != 0 && (range.Kind == '*' || range.Kind == c.Kind))
-                    .Where(c => c.Kind != '/' || !(compact && c.Name == "compact" || goal && c.Name == "goal"))
+                    .Where(c => c.Kind != '/' || !(compact && c.Name == "compact" || goal && c.Name == "goal" || btw && c.Name == "btw"))
                     .Select(c => (Command: c, Score: PaletteScore(range.Query, c.Name)))
                     .Where(match => match.Score != null).OrderBy(match => match.Command.Kind == '$').ThenByDescending(match => match.Score);
                 foreach (var (command, _) in matches)

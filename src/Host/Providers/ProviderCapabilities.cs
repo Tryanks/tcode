@@ -83,6 +83,7 @@ public static class ProviderCapabilities
             ["fork_at"] = rewind is not null,
             ["rewind"] = rewind,
             ["manual_compaction"] = !wire,
+            ["side_questions"] = provider is "codex" or "claude_code" or "open_code" or "grok",
             ["goals"] = provider is "claude_code" or "codex"
                 ? new JsonObject { ["pause"] = provider == "codex", ["live"] = provider == "codex" } : null,
             ["per_turn_effort"] = provider is "codex" or "open_code",

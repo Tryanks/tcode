@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Tcode/Tcode.csproj" />
+    <ProjectReference Include="../Harness/Tcode.HarnessFixture.csproj" />
     <PackageReference Include="Fuju.Testing" Version="0.1.0-preview.18" GeneratePathProperty="true" />
   </ItemGroup>
 </Project>

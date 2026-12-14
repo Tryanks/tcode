@@ -16,6 +16,11 @@ public sealed partial class Workspace
         if (!text.StartsWith('/') || Elements(SessionStatus?["terminal_contexts"]).Any()) return false;
         var words = text.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
         string tail = words.Length > 1 ? words[1].Trim() : "";
+        if (words[0] == "/btw" && SideQuestionsOffered)
+        {
+            AskSideQuestion(id, draft, tail);
+            return true;
+        }
         if (words[0] == "/later")
         {
             var now = DateTimeOffset.Now;

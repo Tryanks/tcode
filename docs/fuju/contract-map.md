@@ -77,3 +77,7 @@ The following table indexes the pinned protocol by the C# module responsible for
 | `Host.Settings` | SettingsPatch (44) | `ComputerUseEnabled`, `ComputerUseImageMode`, `ComputerUseAllowInput`, `ComputerUseShowAgentCursor`, `BrowserEnabled`, `BrowserHomeUrl`, `BrowserAllowEvaluate`, `ControlEnabled`, `ControlMachines`, `ControlAgents` |
 | `Host.Settings` | SettingsPatch (44) | `VisualizeEnabled`, `SaveCollaboration`, `RemoveCollaboration`, `ModelGuide`, `SettlementAutomation`, `TitleGeneration`, `SidebarLayout`, `RemoteHostingEnabled`, `Traverse`, `RemoteHostName` |
 | `Host.Settings` | SettingsPatch (44) | `LastProject`, `NewProjectDir`, `ProjectStart`, `ProjectStartCustom` |
+
+### Additions after the baseline
+
+[Main at 5ecd08a7](https://github.com/Tryanks/tcode/tree/5ecd08a77e9a6bf05bb0630eb1ade7abf20bc0a6) also has `AskSideQuestion`, the private `SideAnswer` reply and the `side_questions` session flag. See [P55](providers-map.md). The host checks access both before dispatch and before returning the answer. The command has no durable receipt and cannot be replayed on reconnect.

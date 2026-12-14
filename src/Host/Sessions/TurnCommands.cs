@@ -72,6 +72,7 @@ public sealed partial class SessionModule
             Signal(r);
             return Wire.Unit();
         });
+        host.Command("ask_side_question", AskSideQuestion);
         host.Command("compact_context", call => ProviderOperation(call, SessionVerb.Compact));
         host.Command("set_goal", call => ProviderOperation(call, SessionVerb.SetGoal));
         host.Command("clear_goal", call => ProviderOperation(call, SessionVerb.ClearGoal));

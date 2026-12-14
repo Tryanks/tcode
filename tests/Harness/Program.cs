@@ -1,0 +1,119 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+// Protocol peer for deterministic process tests. It has no model or credentials.
+// Hold the first reply until a second request arrives on the same connection.
+if (args.Contains("--version")) { Console.WriteLine("99.0.0"); return; }
+if (args.FirstOrDefault() == "serve") { await Serve(); return; }
+
+JsonObject? held = null;
+while (await Console.In.ReadLineAsync() is { } line)
+{
+    var input = JsonNode.Parse(line)!.AsObject();
+    bool claude = (string?)input["type"] == "control_request";
+    var id = input[claude ? "request_id" : "id"];
+    if (id == null) continue;
+    var fields = input[claude ? "request" : "params"];
+    string? method = claude ? (string?)fields?["subtype"] : (string?)input["method"];
+    string? question = method switch
+    {
+        "thread/sample" when (string?)fields?["threadId"] == "native" &&
+            (string?)fields?["expectedTurnId"] == "latest" && (bool?)fields?["allowInProgressTurn"] == true
+            => (string?)fields?["prompt"],
+        "side_question" => (string?)fields?["question"],
+        "_x.ai/btw" when (string?)fields?["sessionId"] == "native" => (string?)fields?["question"],
+        _ => null
+    };
+    string? text = question == "empty" ? "  " : question == null ? null : $"Answered **{question}**";
+    object response = method switch
+    {
+        "thread/start" or "thread/resume" => new { thread = new { id = "native", historyMode = "paginated" }, model = "local" },
+        "thread/turns/list" when (string?)fields?["threadId"] == "native" && (int?)fields?["limit"] == 1 &&
+            (string?)fields?["itemsView"] == "notLoaded" && (string?)fields?["sortDirection"] == "desc"
+            => new { data = new[] { new { id = "latest" } } },
+        "session/new" or "session/resume" => new { sessionId = "native" },
+        "initialize" => new { protocolVersion = 1, agentCapabilities = new { } },
+        "thread/sample" => new { text },
+        "_x.ai/btw" => new { result = new { answer = text } },
+        "side_question" => new { response = text },
+        _ => new { data = Array.Empty<string>() }
+    };
+    if (question == "stop") return;
+    bool reject = question == "reject";
+    JsonObject reply;
+    if (claude)
+    {
+        if (question != null)
+            Write(new { type = "system", subtype = "control_request_progress", request_id = id, status = "started" });
+        reply = new()
+        {
+            ["type"] = "control_response",
+            ["response"] = new JsonObject
+            {
+                ["subtype"] = reject ? "error" : "success", ["request_id"] = id.DeepClone(),
+                ["response"] = JsonSerializer.SerializeToNode(response), ["error"] = reject ? "Question declined" : null
+            }
+        };
+    }
+    else
+    {
+        reply = new() { ["id"] = id.DeepClone(), ["jsonrpc"] = "2.0" };
+        if (reject) reply["error"] = new JsonObject { ["message"] = "Question declined", ["code"] = -32000 };
+        else reply["result"] = JsonSerializer.SerializeToNode(response);
+    }
+    if (question == "first")
+    {
+        held = reply;
+        await File.WriteAllTextAsync("question.pending", "");
+        continue;
+    }
+    Write(reply);
+    if (question == "second" && held != null) { Write(held); held = null; }
+}
+
+static void Write(object node)
+{
+    Console.WriteLine(JsonSerializer.Serialize(node));
+    Console.Out.Flush();
+}
+
+static async Task Serve()
+{
+    var builder = WebApplication.CreateSlimBuilder();
+    builder.Logging.ClearProviders();
+    builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+    await using var app = builder.Build();
+    var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    app.MapGet("/api/event", async context =>
+    {
+        context.Response.ContentType = "text/event-stream";
+        await context.Response.WriteAsync("data: {\"type\":\"server.connected\"}\n\n");
+        await context.Response.Body.FlushAsync();
+        await Task.Delay(Timeout.Infinite, context.RequestAborted);
+    });
+    app.MapGet("/api/plugin", () => new { data = new[] { new { id = "test" } } });
+    app.MapGet("/api/model/default", () => new { data = new { id = "small", providerID = "test" } });
+    app.MapPost("/api/session", () => new { data = new { id = "native" } });
+    app.MapPost("/api/session/native/generate", async (HttpContext context) =>
+    {
+        var body = await context.Request.ReadFromJsonAsync<JsonObject>();
+        var prompt = (string?)body?["prompt"] ?? "";
+        var parts = prompt.Split("\n\n---\n", 2);
+        if (parts.Length != 2 || !parts[0].EndsWith("Do not call any tools and do not take any actions.", StringComparison.Ordinal))
+            return Results.BadRequest();
+        string question = parts[1];
+        if (question == "first")
+        {
+            await File.WriteAllTextAsync("question.pending", "");
+            await second.Task.WaitAsync(context.RequestAborted);
+        }
+        if (question == "second") second.TrySetResult();
+        if (question == "reject") return Results.BadRequest(new { message = "Question declined" });
+        return Results.Ok(new { data = new { text = question == "empty" ? "" : $"Answered **{question}**" } });
+    });
+    app.MapFallback("/api/{**route}", () => Results.Ok(new { data = Array.Empty<string>() }));
+    await app.StartAsync();
+    Write(new { url = app.Urls.Single() });
+    await app.WaitForShutdownAsync();
+}

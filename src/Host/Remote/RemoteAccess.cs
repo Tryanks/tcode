@@ -145,7 +145,7 @@ internal sealed class RemoteAccess(HostRuntime host, Func<RemoteRegistry?> regis
                 Setup();
                 foreach (var path in RemoteProtocol.Strings(args["attachment_paths"])) Attachment(peer, call.SessionId, path);
                 return;
-            case ("command", "steer_queued" or "retry_turn" or "compact_context" or "set_goal" or "clear_goal"
+            case ("command", "steer_queued" or "retry_turn" or "compact_context" or "ask_side_question" or "set_goal" or "clear_goal"
                 or "regenerate_session_title"):
             case ("query", "generate_commit_message"): Setup(); return;
             case ("command", "set_active_model"):
