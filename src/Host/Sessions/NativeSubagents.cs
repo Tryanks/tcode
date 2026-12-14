@@ -22,7 +22,10 @@ public sealed partial class SessionModule
         }
         if (details == null) return existing;
         if (Parent(existing) != parent && !Family(existing).Contains(parent))
+        {
             existing.Meta["parent_session_id"] = parent.Id;
+            Reparent(existing, parent.Id);
+        }
         var m = existing.Meta;
         if ((string?)m["title"] == "subagent")
         {

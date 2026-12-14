@@ -7,6 +7,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
 {
     private HostRuntime host = null!;
     private readonly Dictionary<string, Resident> sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<Resident>> children = [];
     private readonly LinkedList<SessionState> deletedDrafts = [];
     private readonly Dictionary<string, CancellationTokenSource> titles = [];
     private readonly HashSet<Task> operations = [];
@@ -23,6 +24,8 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     private sealed class Resident(SessionState state)
     {
         internal readonly SessionState State = state;
+        internal string? ParentId;
+        internal long? Deadline;
         internal readonly SessionTimeline History = new();
         internal JsonObject Meta => State.Meta;
         internal JsonObject Status => State.Status;
@@ -171,6 +174,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         runtime.Started += Started;
         runtime.Appended += Appended;
         runtime.SettingsChanged += SettingsChanged;
+        runtime.Subscribed += Subscribed;
         runtime.Unsubscribed += Unsubscribed;
         RegisterProjects();
         RegisterManagement();
@@ -185,8 +189,10 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     {
         if (sessions.TryGetValue(session.Id, out var existing) && existing.Process != null)
             throw new ProtocolException("thread_busy", "Stop the running provider before restoring this thread.");
+        if (existing != null) Detach(existing);
         var r = new Resident(session);
         sessions[session.Id] = r;
+        Reparent(r, (string?)r.Meta["parent_session_id"]);
         foreach (var record in session.Records) r.Apply(record);
         if (r.Meta["settled_override"] == null && r.Meta["settled_at"] != null)
             r.Meta["settled_override"] = "settled";
@@ -208,7 +214,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         if (host.Sessions.GetValueOrDefault(r.Id) == session || r.Process != null || r.Preparing)
             throw Busy();
         CancelTitle(r.Id);
-        sessions.Remove(r.Id);
+        Detach(r);
         ArmTimer();
     }
 
@@ -283,15 +289,6 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         ArmTimer();
     }
 
-    private void Unsubscribed(HostCall call)
-    {
-        if (stopping || call.Type is not ("session_events" or "session_status" or "session_plan")) return;
-        if (sessions.TryGetValue(call.SessionId, out var r) && Alive(r) && !Watched(r)) Signal(r);
-    }
-
-    private bool Watched(Resident r) => new[] { "session_events", "session_status", "session_plan" }
-        .Any(topic => host.Subscribers(topic).Any(call => call.SessionId == r.Id));
-
     private void Signal(Resident r)
     {
         if (!Alive(r)) return;
@@ -303,15 +300,9 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
             host.Invalidate("session_status", current.Id);
             if (current.Meta["remote_parent"] != null) host.Remote?.RemoteChildChanged(current.State);
         }
-        InvalidateIndex();
+        InvalidateIndex(seen);
         SetIdleDeadline(r);
         host.Changed();
-    }
-
-    private void InvalidateIndex()
-    {
-        host.Invalidate("index");
-        host.Invalidate("space_index");
     }
 
     public void Refresh(SessionState session)
@@ -326,6 +317,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
 
     public void RefreshPolicy()
     {
+        InvalidateIndex();
         foreach (var r in sessions.Values.ToArray())
         {
             if (!Alive(r)) continue;
@@ -340,8 +332,31 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     private Resident? Parent(Resident r) => (string?)r.Meta["parent_session_id"] is { } id && id != r.Id
         && sessions.TryGetValue(id, out var parent) && Alive(parent) ? parent : null;
     private IEnumerable<Resident> All() => sessions.Values.Where(Alive);
+    private void Reparent(Resident r, string? parent)
+    {
+        if (r.ParentId == parent) return;
+        if (r.ParentId != null && children.TryGetValue(r.ParentId, out var old))
+        {
+            old.Remove(r);
+            if (old.Count == 0) children.Remove(r.ParentId);
+        }
+        r.ParentId = parent;
+        if (parent == null || parent == r.Id) return;
+        if (!children.TryGetValue(parent, out var rows)) children[parent] = rows = [];
+        rows.Add(r);
+    }
+
+    private void Detach(Resident r)
+    {
+        Reparent(r, null);
+        sessions.Remove(r.Id);
+        if (r.Deadline is { } at) deadlines.Remove((at, r.Id));
+        foreach (var key in streams.Where(item => item.Key.Thread == r.Id || item.Value == r).Select(item => item.Key).ToArray())
+            streams.Remove(key);
+    }
+
     private IEnumerable<Resident> Children(Resident r)
-        => All().Where(child => child.Id != r.Id && (string?)child.Meta["parent_session_id"] == r.Id);
+        => children.TryGetValue(r.Id, out var rows) ? rows.Where(Alive) : [];
     private IEnumerable<Resident> Family(Resident root)
     {
         var seen = new HashSet<string>();
@@ -379,6 +394,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         host.Started -= Started;
         host.Appended -= Appended;
         host.SettingsChanged -= SettingsChanged;
+        host.Subscribed -= Subscribed;
         host.Unsubscribed -= Unsubscribed;
         foreach (var job in titles.Values.ToArray()) job.Cancel();
         foreach (var r in sessions.Values.ToArray()) await StopAsync(r.State, CancellationToken.None);

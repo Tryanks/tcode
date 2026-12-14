@@ -306,7 +306,7 @@ public sealed partial class SessionModule
                     }
                 }
                 host.Sessions.Remove(r.Id);
-                sessions.Remove(r.Id);
+                Detach(r);
                 (host.Settings["last_visited"] as JsonObject)?.Remove(r.Id);
             }
             ArchiveChanged(removing);
@@ -343,6 +343,12 @@ public sealed partial class SessionModule
     }
 
     private void CheckSettlement(Resident r, bool turnEnded = false)
+    {
+        EvaluateSettlement(r, turnEnded);
+        Reschedule(r);
+    }
+
+    private void EvaluateSettlement(Resident r, bool turnEnded)
     {
         r.SettleDue = null;
         if (!Alive(r) || r.Draft || Archived(r) || Settled(r.Meta)) return;
@@ -419,7 +425,7 @@ public sealed partial class SessionModule
             && !Children(r).Any(c => c.Mirror && c.History.Running);
         if (idle) r.IdleUntil ??= Wire.Now + 3600000;
         else r.IdleUntil = null;
-        ArmTimer();
+        Reschedule(r);
     }
 
     private long? NextDue(Resident r)
@@ -431,10 +437,23 @@ public sealed partial class SessionModule
         return new[] { scheduled, r.IdleUntil, r.SettleDue }.Min();
     }
 
+    private readonly SortedSet<(long Time, string Id)> deadlines = new(Comparer<(long Time, string Id)>.Create((a, b) =>
+        a.Time != b.Time ? a.Time.CompareTo(b.Time) : StringComparer.Ordinal.Compare(a.Id, b.Id)));
+
+    private void Reschedule(Resident r)
+    {
+        long? next = Alive(r) ? NextDue(r) : null;
+        if (r.Deadline == next) return;
+        if (r.Deadline is { } old) deadlines.Remove((old, r.Id));
+        if (next is { } time) deadlines.Add((time, r.Id));
+        r.Deadline = next;
+        ArmTimer();
+    }
+
     private void ArmTimer()
     {
         if (!started || stopping || host.Stopping.IsCancellationRequested) return;
-        var deadline = All().Select(NextDue).Min();
+        long? deadline = deadlines.Count == 0 ? null : deadlines.Min.Time;
         if (timer != null && deadline == timerDue) return;
         timer?.Cancel();
         timer = null;
@@ -460,8 +479,14 @@ public sealed partial class SessionModule
             if (armed != timer || stopping) return;
             timer = null;
             long now = Wire.Now;
-            foreach (var r in All().Where(r => NextDue(r) <= now).ToArray())
+            foreach (var entry in deadlines.TakeWhile(item => item.Time <= now).ToArray())
             {
+                if (!sessions.TryGetValue(entry.Id, out var r) || !Alive(r))
+                {
+                    deadlines.Remove(entry);
+                    continue;
+                }
+                if (NextDue(r) is not { } due || due > now) { Reschedule(r); continue; }
                 foreach (var item in Rows(r.Extras["queue"]).Where(q => Int(q["due"]) <= now &&
                     Allowed(r, (string?)q["space"])))
                     item.Remove("due");

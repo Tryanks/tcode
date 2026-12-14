@@ -1,7 +1,3 @@
-using System.Buffers;
-using System.Security.Cryptography;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Tcode.Host;
@@ -18,13 +14,13 @@ public sealed partial class SessionModule
             RequireVisible(r, call.Peer);
             host.Tools?.RefreshDisclosure(r.State);
             ProjectStatus(r);
-            return Wire.Tag("session_status_replaced", r.Status);
+            return Projection(call, r.Status, "session_status_replaced");
         });
         host.Topic("session_plan", call =>
         {
             var r = Thread(call.SessionId);
             RequireVisible(r, call.Peer);
-            return Wire.Tag("session_plan_replaced", r.State.Plan);
+            return Projection(call, r.State.Plan, "session_plan_replaced");
         });
         host.Query("archived_sessions", call =>
         {
@@ -135,94 +131,6 @@ public sealed partial class SessionModule
             if (host.Remote?.GetSpacePeer(scope) is not { } peer || !changed.Any(r => Visible(r, peer))) continue;
             ObjectAt(host.Extras, "space_archives")[scope] = Revision(peer) + 1;
         }
-    }
-
-    private JsonObject Index(HostCall call)
-    {
-        var peer = call.Peer;
-        if (call.Type == "space_index")
-        {
-            string spaceId = call.Args.Required("space_id");
-            if (peer.SpaceId != null && peer.SpaceId != spaceId)
-                throw new ProtocolException("out_of_scope", "This space is outside the connection's scope.");
-            peer = host.Remote?.GetSpacePeer(spaceId) ?? throw new ProtocolException("unknown_space", "This space no longer exists.");
-        }
-        var archived = new JsonObject();
-        var settled = new JsonObject();
-        var outside = new JsonObject();
-        var carried = new List<Resident>();
-        foreach (var r in sessions.Values.Where(r => host.Sessions.GetValueOrDefault(r.Id) == r.State && Visible(r, peer)))
-        {
-            string? project = r.State.ProjectId;
-            if (Archived(r))
-            {
-                if (project != null) archived[project] = 1 + (Int(archived[project]) ?? 0);
-                continue;
-            }
-            if (project != null && Settled(r.Meta) && Roster(r))
-                settled[project] = 1 + (Int(settled[project]) ?? 0);
-            if (Settled(Lead(r).Meta))
-            {
-                if (project != null) outside[project] = Math.Max(Int(outside[project]) ?? 0, Int(r.Meta["updated_at"]) ?? 0);
-            }
-            else if (!r.Draft || !string.IsNullOrWhiteSpace((string?)r.Meta["draft_text"]) || Watched(r) || r.Queue.Count != 0)
-                carried.Add(r);
-        }
-        var result = Page(carried.OrderByDescending(r => Int(r.Meta["updated_at"])));
-        result["projects"] = CloneRows(host.Projects.Where(p => peer.AllowsProject(p.Key)).Select(p => p.Value));
-        result["archived_counts"] = archived;
-        result["settled_counts"] = settled;
-        result["title_generating"] = peer.SpaceId == null ? Strings(titles.Keys.Order(StringComparer.Ordinal)) : new JsonArray();
-        result["outside_updated_at"] = outside;
-        result["archived_revision"] = Revision(peer);
-        if (call.KnownIndex != null && Fingerprint(result) == call.KnownIndex)
-            return Wire.Tag("index_unchanged", new JsonObject { ["fingerprint"] = call.KnownIndex, ["archived_revision"] = Revision(peer) });
-        return Wire.Tag("index_snapshot", result);
-    }
-
-    private static string Fingerprint(JsonObject snapshot)
-    {
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer, new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
-        {
-            writer.WriteStartArray();
-            writer.WriteStartObject();
-            foreach (var pair in snapshot.OrderBy(p => p.Key, StringComparer.Ordinal))
-            {
-                if (pair.Key is "archived_revision" or "sessions" or "projects") continue;
-                writer.WritePropertyName(pair.Key);
-                Write(pair.Value);
-            }
-            writer.WriteEndObject();
-            writer.WriteStartArray();
-            foreach (var item in Rows(snapshot["sessions"]).OrderBy(r => (string?)r["id"], StringComparer.Ordinal)) Write(item);
-            writer.WriteEndArray();
-            Write(snapshot["projects"]);
-            writer.WriteEndArray();
-
-            void Write(JsonNode? value)
-            {
-                if (value is JsonObject obj)
-                {
-                    writer.WriteStartObject();
-                    foreach (var pair in obj.OrderBy(p => p.Key, StringComparer.Ordinal))
-                    {
-                        writer.WritePropertyName(pair.Key);
-                        Write(pair.Value);
-                    }
-                    writer.WriteEndObject();
-                }
-                else if (value is JsonArray array)
-                {
-                    writer.WriteStartArray();
-                    foreach (var child in array) Write(child);
-                    writer.WriteEndArray();
-                }
-                else if (value == null) writer.WriteNullValue();
-                else value.WriteTo(writer);
-            }
-        }
-        return Convert.ToBase64String(SHA256.HashData(buffer.WrittenSpan)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     private void Initialise(Resident r)
