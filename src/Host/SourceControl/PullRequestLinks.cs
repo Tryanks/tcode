@@ -15,7 +15,7 @@ internal static class PullRequestLinks
 
     internal static IEnumerable<JsonObject> Visible(SessionState session)
         => (session.Meta["pull_requests"] as JsonArray ?? []).OfType<JsonObject>()
-            .Where(link => (string?)link["source"] != "dismissed");
+            .Where(link => (string?)link["source"] is not ("dismissed" or "created"));
 
     internal static JsonObject? Find(SessionState session, PullKey key)
         => Visible(session).FirstOrDefault(link => PullKey.Parse(link["key"]) == key);
@@ -34,7 +34,8 @@ internal static class PullRequestLinks
     {
         Writable(session);
         var list = Array(session.Meta, "pull_requests");
-        var existing = list.OfType<JsonObject>().FirstOrDefault(link => PullKey.Parse(link["key"]) == key);
+        var existing = list.OfType<JsonObject>().FirstOrDefault(link => (string?)link["source"] != "created" &&
+            PullKey.Parse(link["key"]) == key);
         if (existing != null && (!restore || (string?)existing["source"] != "dismissed")) return false;
         var link = new JsonObject
         {
@@ -177,7 +178,8 @@ public sealed partial class SourceControlModule
         PullKey key;
         if (reference.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             reference.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) key = hosts.ParseUrl(reference);
-        else if (ulong.TryParse(reference.TrimStart('#'), NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0)
+        else if (ulong.TryParse(reference.StartsWith('#') ? reference[1..] : reference, NumberStyles.None,
+            CultureInfo.InvariantCulture, out var number) && number > 0)
             key = (await CurrentRepositoryAsync(session, hosts, call.Cancel)).Key(number);
         else throw PullKey.Invalid();
         var source = (string?)call.Args["source"] is "agent" ? "agent" : "manual";

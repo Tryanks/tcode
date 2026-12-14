@@ -19,7 +19,7 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
         host.Git = this;
         accounts = new(host, forgeHttp);
         RegisterReviews();
-        host.SettingsChanged += accounts.Forget;
+        host.SettingsChanged += accounts.SettingsChanged;
         host.Command("set_host_token", accounts.SaveAsync);
         host.Command("verify_host_token", accounts.SaveAsync);
         host.Command("refresh_host_credentials", call => accounts.RefreshAsync(true, call.Cancel));
@@ -159,7 +159,7 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
     public async ValueTask DisposeAsync()
     {
         host.Authorizing -= CheckGitPolicy;
-        host.SettingsChanged -= accounts.Forget;
+        host.SettingsChanged -= accounts.SettingsChanged;
         host.Started -= StartPullSync;
         host.Appended -= OnAgentEvent;
         try { await Task.WhenAll(pending); }

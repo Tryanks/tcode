@@ -12,6 +12,7 @@ internal sealed class ForgeAccounts(HostRuntime runtime, ForgeHttp http)
     private const string EmailKey = "@bitbucket-email";
     private const string VerifiedKey = "@source-control-verified";
     private readonly Dictionary<string, (DateTimeOffset Expires, ForgeCredential? Credential)> cliCache = [];
+    private JsonNode? configuredHosts = runtime.Settings["source_control"]?["hosts"]?.DeepClone();
     private long generation;
 
     private static string StorageKey(string kind) => kind == "gitea" ? "@forgejo" : $"@{kind}";
@@ -191,7 +192,15 @@ internal sealed class ForgeAccounts(HostRuntime runtime, ForgeHttp http)
         return credential;
     }
 
-    internal void Forget()
+    internal void SettingsChanged()
+    {
+        var current = runtime.Settings["source_control"]?["hosts"];
+        if (JsonNode.DeepEquals(configuredHosts, current)) return;
+        configuredHosts = current?.DeepClone();
+        Forget();
+    }
+
+    private void Forget()
     {
         generation++;
         cliCache.Clear();

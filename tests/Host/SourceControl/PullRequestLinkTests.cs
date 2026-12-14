@@ -21,6 +21,8 @@ public sealed class PullRequestLinkTests
         foreach (var url in new[]
         {
             "https://github.com/owner/repo/pull/10",
+            "https://github.com/owner/pull/pull/10",
+            "https://gitlab.com/group/merge_requests/repo/-/merge_requests/10",
             "https://review.example.test:8443/a/b/c/-/merge_requests/10",
             "https://review.example.test/git/group/pkg/pulls/10",
             "https://gitea.com/owner/repo/pulls/10",
@@ -36,6 +38,17 @@ public sealed class PullRequestLinkTests
         Assert.Throws<ProtocolException>(() => ForgeHosts.Normalize("github.example.test/sub", "github"));
         Assert.Throws<ProtocolException>(() => ForgeHosts.Normalize("gitlab.example.test:99999", "gitlab"));
         Assert.AreEqual("dev.azure.com/org", ForgeHosts.Normalize("ORG.visualstudio.com", "azure"));
+        Assert.AreEqual("dev.azure.com/org", ForgeHosts.Normalize("https://dev.azure.com/ORG/project/_git/foo", "azure"));
+        Assert.AreEqual("dev.azure.com/org", ForgeHosts.Normalize("https://ORG.visualstudio.com/defaultcollection/foo", "azure"));
+        var hosts = new ForgeHosts(repo.Host.Settings);
+        foreach (var invalid in new[]
+        {
+            "https://github.com/owner/repo/issues/33",
+            "https://github.com/owner/repo/pull/0",
+            "https://gitlab.com@other.test/org/repo/-/merge_requests/7",
+            "https://dev.azure.com/org/project%2Fwrong/_git/repo/pullrequest/10",
+            "https://dev.azure.com/org/repo/_git/repo/commit/10"
+        }) Assert.Throws<ProtocolException>(() => hosts.ParseUrl(invalid));
     }
 
     [TestMethod]
@@ -46,10 +59,12 @@ public sealed class PullRequestLinkTests
         async Task<string> Refused(string reference)
             => (await Assert.ThrowsAsync<ProtocolException>(() => repo.Command("link_pull_request", new() { ["reference"] = reference }))).Code;
         Assert.AreEqual("pull_request_invalid_reference", await Refused("0"));
+        Assert.AreEqual("pull_request_invalid_reference", await Refused("##2"));
         Assert.AreEqual("pull_request_unknown_host", await Refused("https://review.example.test/org/repo/pull/3"));
         Assert.AreEqual("pull_request_no_repository", await Refused("#7"));
         await repo.Git("remote", "add", "origin", "https://github.com/example-fork/repo.git");
         await repo.Git("remote", "add", "upstream", "git@github.com:Example/Repo.git");
+        repo.Session.Meta["pull_requests"] = new JsonArray(new JsonObject { ["source"] = "created" });
         var first = await repo.Command("link_pull_request", new() { ["reference"] = "#7", ["source"] = "agent" });
         Assert.AreEqual("example/repo", (string?)first["content"]?["key"]?["repository"]);
         Assert.IsFalse((bool)first["content"]!["already_linked"]!);

@@ -67,8 +67,11 @@ internal sealed class ForgeHosts
         else if (host.StartsWith("http://", StringComparison.Ordinal)) host = host[7..];
         if (kind == "azure")
         {
-            if (host.EndsWith(".visualstudio.com", StringComparison.Ordinal)) host = host[..^".visualstudio.com".Length];
-            if (!host.StartsWith("dev.azure.com/", StringComparison.Ordinal)) host = $"dev.azure.com/{host}";
+            var parts = host.Split('/');
+            if (parts[0] == "dev.azure.com") host = parts.Length < 2 ? "" : $"dev.azure.com/{parts[1]}";
+            else if (parts[0].EndsWith(".visualstudio.com", StringComparison.Ordinal))
+                host = "dev.azure.com/" + parts[0][..^".visualstudio.com".Length];
+            else host = $"dev.azure.com/{host}";
         }
         if (!ValidAuthority(host, kind))
             throw new ProtocolException("invalid_host", "The address does not match the source control host kind.");
@@ -146,8 +149,13 @@ internal sealed class ForgeHosts
             "github" => "pull", "gitlab" => "merge_requests", "gitea" or "forgejo" => "pulls",
             "bitbucket" => "pull-requests", "azure" => "pullrequest", _ => throw PullKey.Invalid()
         };
-        var at = Array.FindIndex(path, 1, part => part == marker);
-        if (at < 0 || at + 1 >= path.Length || !ulong.TryParse(path[at + 1], NumberStyles.None,
+        var at = marker switch
+        {
+            "merge_requests" => Array.FindLastIndex(path, part => part == marker),
+            "pullrequest" when path[0] != "_git" => 3,
+            _ => 2
+        };
+        if (at < 2 || at + 1 >= path.Length || path[at] != marker || !ulong.TryParse(path[at + 1], NumberStyles.None,
                 CultureInfo.InvariantCulture, out var number) || number == 0) throw PullKey.Invalid();
         var repository = marker == "merge_requests" && path[at - 1] == "-" ? path[..(at - 1)] : path[..at];
         return Selector(host, Name(host, repository)).Key(number);
@@ -234,7 +242,7 @@ internal sealed class ForgeHosts
         }
         remotes ??= await RemotesAsync(git);
         var github = remotes.Where(pair => pair.Value?.Kind == "github")
-            .OrderBy(pair => pair.Key switch { "upstream" => 0, "github" => 1, "origin" => 2, _ => 3 }).ToArray();
+            .OrderBy(pair => pair.Key.ToLowerInvariant() switch { "upstream" => 0, "github" => 1, "origin" => 2, _ => 3 }).ToArray();
         if (github.Length != 0)
         {
             foreach (var pair in github)
