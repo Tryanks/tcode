@@ -165,7 +165,7 @@ public sealed class SessionTimeline
             if (turn.Status != null) mark["status"] = turn.Status;
             if (turn.Running) mark["running"] = true;
             if (work[i] > 0) mark["work"] = work[i];
-            marks.Add(mark);
+            marks.Add((JsonNode)mark);
         }
         return marks;
     }

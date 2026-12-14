@@ -2,7 +2,8 @@
   <PropertyGroup>
     <IrohPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</IrohPlatform>
     <IrohMobileDirectory>$(MSBuildProjectDirectory)/obj/iroh-1.2.0/$(IrohPlatform)</IrohMobileDirectory>
-    <IrohMobileArchive Condition="'$(IrohPlatform)' == 'android'">https://repo.maven.apache.org/maven2/computer/iroh/iroh-android/1.2.0/iroh-android-1.2.0.aar</IrohMobileArchive>
+    <IrohAndroidArtifact>computer/iroh/iroh-android/1.2.0/iroh-android-1.2.0.aar</IrohAndroidArtifact>
+    <IrohMobileArchive Condition="'$(IrohPlatform)' == 'android'">https://repo.maven.apache.org/maven2/$(IrohAndroidArtifact)</IrohMobileArchive>
     <IrohMobileHash Condition="'$(IrohPlatform)' == 'android'">2fa89f12369eca9c3d73be318ef70e36444610e6836c6a92caa115af866c2ce6</IrohMobileHash>
     <IrohMobileArchive Condition="'$(IrohPlatform)' == 'ios'">https://github.com/n0-computer/iroh-ffi/releases/download/v1.2.0/IrohLib.xcframework.zip</IrohMobileArchive>
     <IrohMobileHash Condition="'$(IrohPlatform)' == 'ios'">4a97b06ecb1d418e17a96a45b6c7e5d063a12a6dfb6600389a7b5b2ae21ae18a</IrohMobileHash>
@@ -21,10 +22,15 @@
   <Target Name="PrepareMobileIroh" BeforeTargets="PrepareForBuild"
           Condition="'$(IrohPlatform)' == 'android' or ('$(IrohPlatform)' == 'ios' and '$(IrohFramework)' == '$(IrohMobileDirectory)/Iroh.xcframework')"
           Inputs="$(MSBuildThisFileFullPath)" Outputs="$(IrohMobileDirectory)/installed">
-    <DownloadFile SourceUrl="$(IrohMobileArchive)" DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="2" />
+    <DownloadFile Condition="'$(IrohPlatform)' == 'android'" ContinueOnError="WarnAndContinue"
+                  SourceUrl="https://maven-central.storage-download.googleapis.com/maven2/$(IrohAndroidArtifact)"
+                  DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="1">
+      <Output TaskParameter="DownloadedFile" PropertyName="IrohAndroidDownload" />
+    </DownloadFile>
+    <DownloadFile Condition="'$(IrohAndroidDownload)' == ''" SourceUrl="$(IrohMobileArchive)"
+                  DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="2" />
     <VerifyFileHash File="$(IrohMobileDirectory)/iroh.zip" Hash="$(IrohMobileHash)" Algorithm="SHA256" />
-    <Unzip Condition="'$(IrohPlatform)' == 'android'" SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
-    <Unzip Condition="'$(IrohPlatform)' == 'ios'" SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
+    <Unzip SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
     <Touch Files="$(IrohMobileDirectory)/installed" AlwaysCreate="true" />
   </Target>
 </Project>
