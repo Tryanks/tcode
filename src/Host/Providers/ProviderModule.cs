@@ -33,7 +33,10 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         profiles.Register();
         RegisterCatalogs();
         RegisterMarketplace();
+        RegisterProfileChecks();
+        RegisterLogin();
         profiles.Published += Publish;
+        profiles.NamesChanged += () => Run(profiles.ReadNamesAsync());
         profiles.Changed += Changed;
         host.Started += () => Run(LoadAsync());
         host.Topic("providers", call => Wire.Tag("providers_replaced", Snapshot(call.Peer)));
@@ -53,6 +56,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         claude = await ClaudeModels.LoadAsync(host.DataDirectory, http, false, Console.Error.WriteLine, host.Stopping);
         catalog.Models["claude_code"] ??= claude.List(null);
         StartCatalogs();
+        if (startChecks) CheckProfiles();
         foreach (var session in host.Sessions.Values.ToList()) host.SessionsDriver?.Refresh(session);
         Publish();
     }
@@ -60,12 +64,17 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
     private void Changed(string slot)
     {
         CancelListing(slot);
+        CancelLogin(slot);
         if (slot.StartsWith("acp:", StringComparison.Ordinal) && !profiles.Agents.ContainsKey(slot[4..])) CancelInstall(slot[4..]);
+        if (statusChecks.Remove(slot, out var check)) check.Cancel();
         snapshots.Remove(slot);
         usage.Remove(slot);
         catalog.Invalidate(slot);
         if (profiles.All().FirstOrDefault(p => p.Slot == slot) is { } profile)
+        {
+            if (startChecks && profile.Kind != "acp") CheckProfile(profile);
             Run(ReloadAsync(profile));
+        }
     }
 
     private async Task ReloadAsync(HarnessProfile profile)
@@ -83,14 +92,15 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
 
     private void Run(Task task)
     {
-        jobs.Add(task);
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        jobs.Add(settled.Task);
         _ = ObserveAsync();
         async Task ObserveAsync()
         {
             try { await task; }
             catch (OperationCanceledException) when (host.Stopping.IsCancellationRequested) { }
             catch (Exception error) { Console.Error.WriteLine($"Provider operation failed. {error.Message}"); }
-            finally { jobs.Remove(task); }
+            finally { jobs.Remove(settled.Task); settled.SetResult(); }
         }
     }
 
@@ -114,11 +124,13 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
                 ["current"] = typeof(ProviderModule).Assembly.GetName().Version?.ToString(3) ?? "",
                 ["latest"] = null, ["release_url"] = null, ["update_available"] = false, ["checking"] = false
             },
-            ["provider_snapshots"] = peer.Full ? snapshots.Copy() : new JsonObject(),
+            ["provider_snapshots"] = peer.Full ? PrivateSnapshots() : new JsonObject(),
             ["provider_usage"] = peer.Full ? usage.Copy() : new JsonObject(),
             ["usage_checking"] = peer.Full ? StringArray(readingUsage) : new JsonArray(),
             ["acp_marketplace_items"] = MarketplaceItems(), ["acp_registry_error"] = peer.Full ? registryError : null, ["acp_registry_loaded"] = registry is not null,
-            ["acp_installing"] = StringArray(installs.Keys), ["providers_checked_at"] = null, ["providers_checking"] = false,
+            ["acp_installing"] = StringArray(installs.Keys), ["providers_checked_at"] = peer.Full ? snapshots.Select(pair => pair.Value.Number("checked_at")).Max() : null,
+            ["providers_checking"] = peer.Full && Checking,
+            ["login_shell_unread"] = peer.Full ? host.Extras.Text("login_shell_unread") : null,
             ["secret_names"] = peer.Full ? profiles.SecretNames.Copy() : new JsonObject(),
             ["secrets_unreadable"] = peer.Full ? profiles.SecretsUnreadable : null,
             ["plugins"] = new JsonArray(), ["harnesses"] = harnesses
@@ -277,9 +289,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         var running = sessions.ToArray();
         foreach (var session in running) session.ForceStop();
         foreach (var session in running) await session.DisposeAsync();
-        foreach (var job in jobs.ToArray())
-            try { await job; }
-            catch (Exception) when (host.Stopping.IsCancellationRequested) { }
+        while (jobs.Count > 0) await Task.WhenAll(jobs.ToArray());
         await catalog.FlushAsync();
         http.Dispose();
     }

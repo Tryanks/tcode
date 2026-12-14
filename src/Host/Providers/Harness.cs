@@ -100,6 +100,13 @@ internal sealed record HarnessProfile(Harness Harness, string Id, JsonObject Set
     internal bool Builtin => Kind != "acp" && Id == Harness.Id;
     internal bool Enabled => Settings.Flag("enabled", true);
     internal bool AccountAvailable => Harness.AccountAvailable(Shared.Rows("shared_env").Concat(Settings.Rows("env")));
+    internal bool Endpoint => !Builtin && Settings.Rows("env").Any(row => Kind switch
+    {
+        "claude_code" => row.Text("name") is "ANTHROPIC_API_KEY" or "ANTHROPIC_AUTH_TOKEN" or "ANTHROPIC_BASE_URL",
+        "codex" => row.Text("name") is "OPENAI_API_KEY" or "CODEX_API_KEY" or "OPENAI_BASE_URL",
+        "antigravity" => row.Text("name") == "GEMINI_API_KEY",
+        _ => false
+    });
     internal string? DefaultPermission => Shared.Text("default_permission");
 
     internal JsonObject Configuration()

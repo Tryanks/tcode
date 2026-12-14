@@ -127,7 +127,8 @@ internal abstract class ProviderSession : IProviderSession
 
     protected void Observe(Task operation, Action<Exception>? failed = null)
     {
-        ongoing.Add(operation);
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ongoing.Add(settled.Task);
         _ = SettleAsync();
 
         async Task SettleAsync()
@@ -140,7 +141,7 @@ internal abstract class ProviderSession : IProviderSession
                 else failed(e);
             }
             catch (Exception) when (Closed) { }
-            finally { ongoing.Remove(operation); }
+            finally { ongoing.Remove(settled.Task); settled.SetResult(); }
         }
     }
 
@@ -360,9 +361,7 @@ internal abstract class ProviderSession : IProviderSession
         try { await CloseAsync(); }
         finally
         {
-            foreach (var task in ongoing.ToArray())
-                try { await task; }
-                catch (Exception) when (lifetime.IsCancellationRequested) { }
+            while (ongoing.Count > 0) await Task.WhenAll(ongoing.ToArray());
             lifetime.Dispose();
         }
     }

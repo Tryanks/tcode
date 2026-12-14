@@ -20,6 +20,7 @@ internal sealed class HarnessProfiles(HostRuntime host)
     internal event Action<string>? Changed;
     internal event Action<string>? Login;
     internal event Action? Published;
+    internal event Action? NamesChanged;
 
     internal void Register()
     {
@@ -95,7 +96,7 @@ internal sealed class HarnessProfiles(HostRuntime host)
         configurations.Clear();
         foreach (var pair in next) configurations.Add(pair.Key, pair.Value);
         foreach (var slot in slots) Invalidate(slot);
-        if (slots.Length > 0) _ = ReadNamesAsync();
+        if (slots.Length > 0) NamesChanged?.Invoke();
         Published?.Invoke();
     }
 

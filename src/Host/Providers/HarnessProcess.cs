@@ -7,6 +7,8 @@ namespace Tcode.Host.Providers;
 internal sealed record HarnessCommand(string Program, IReadOnlyList<string> Arguments,
     IReadOnlyDictionary<string, string> Environment, string Cwd, IReadOnlyCollection<string> Secrets)
 {
+    internal string? Variable(string key) => Environment.GetValueOrDefault(key) ?? System.Environment.GetEnvironmentVariable(key);
+
     internal string Redact(string text)
     {
         foreach (var secret in Secrets)
@@ -75,6 +77,8 @@ internal sealed record HarnessCommand(string Program, IReadOnlyList<string> Argu
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
+        start.Environment.Remove("CLAUDECODE");
+        start.Environment.Remove("CLAUDE_CODE_ENTRYPOINT");
         foreach (var (key, value) in Environment) start.Environment[key] = value;
         if (OperatingSystem.IsWindows()) WindowsLaunch.Resolve(start, start.Environment["PATH"] ?? "");
         foreach (var argument in Arguments) start.ArgumentList.Add(argument);
