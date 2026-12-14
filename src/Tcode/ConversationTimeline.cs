@@ -133,10 +133,10 @@ public sealed partial class Workspace
                 break;
             case "command_execution":
             case "tool_call":
-                if (entry.Kind == "tool_call" && Field(value, "name") is "tcode_visualize/visualize" or "mcp__tcode_visualize__visualize" &&
-                    Field(value, "status") is "completed" or "in_progress" && value["input"] is JsonObject visual)
+                if (VisualPage(entry) && value["input"] is JsonObject visual)
                 {
-                    item = new VisualCard(this, visual, Field(value, "status") == "in_progress");
+                    item = new VisualCard(this, visual, Field(value, "status") == "in_progress")
+                        .TestId("visualize-page-" + entry.ItemId);
                     break;
                 }
                 item = ToolDisclosure(entry, () => ActivityDetails(entry));

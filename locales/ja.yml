@@ -84,6 +84,7 @@ chat:
   reveal_in_file_manager: "ファイルマネージャーで表示"
   copy_path: "パスをコピー"
   copy_html: "HTML をコピー"
+  visualize_static: "静的な内容だけを表示します。スクリプトは無効です。"
   visualize_building: "ビジュアルを描画中…"
   visualize_unreadable: "%{path} を読み込めませんでした: %{error}"
   visualize_too_large: "%{path} は %{limit} を超えています。ビジュアルはこのサイズまでです。"

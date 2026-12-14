@@ -84,6 +84,7 @@ chat:
   reveal_in_file_manager: "Reveal in file manager"
   copy_path: "Copy path"
   copy_html: "Copy HTML"
+  visualize_static: "This visual displays static content. Scripts are disabled."
   visualize_building: "Rendering visual…"
   visualize_unreadable: "Couldn't read %{path}: %{error}"
   visualize_too_large: "%{path} is larger than %{limit}, the most a visual can be."

@@ -127,6 +127,15 @@ public sealed partial class Workspace
             default:
                 if (entry.Kind == "web_search") FieldRow(Field(data, "query"), copy: "tools.copy_query");
                 else if (server is "node_repl" or "cua_repl" && tool == "js") Script(Field(input, "code"));
+                else if (server == "tcode_visualize" && tool == "visualize")
+                {
+                    if (Field(input, "html") is { Length: > 0 } html)
+                    {
+                        AddCopy("chat.copy_html", html);
+                        rows.Add(CodeFence(new HighlightedCode(html, "html"), html, this));
+                    }
+                    else FileRow(Field(input, "path"));
+                }
                 else if (server == "tcode_control" && DescribeThread(tool, input) != null)
                 {
                     FieldRow(Subject(input, "text", "message"), "tools.message", "chat.copy_text");

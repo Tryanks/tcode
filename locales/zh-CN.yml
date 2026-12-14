@@ -84,6 +84,7 @@ chat:
   reveal_in_file_manager: "在文件管理器中显示"
   copy_path: "复制路径"
   copy_html: "复制 HTML"
+  visualize_static: "此图表仅显示静态内容，已禁用脚本。"
   visualize_building: "正在渲染可视化内容…"
   visualize_unreadable: "无法读取 %{path}：%{error}"
   visualize_too_large: "%{path} 超过了 %{limit}，这是可视化内容的大小上限。"

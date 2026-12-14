@@ -24,43 +24,86 @@ public sealed partial class Workspace
     {
         private readonly Signal<string> content = new(Field(input, "html"));
         private readonly Signal<string> failure = new("");
+        private readonly Signal<int> width = new(0);
+        private int measured;
+
+        protected override Size MeasureContent(LayoutPass pass, in Constraints constraints, in Edges padding)
+        {
+            var size = base.MeasureContent(pass, constraints, padding);
+            int viewport = Math.Clamp((int)Math.Floor(size.Width), 0, 2048);
+            if (viewport > 0 && viewport != measured && WindowHost is { } host)
+            {
+                measured = viewport;
+                host.AppWindow.Post(() => { if (IsMounted) width.Value = measured; });
+            }
+            return size;
+        }
 
         protected override Node Build()
         {
-            string path = Field(input, "path");
+            string path = Field(input, "path").Trim();
+            string title = Field(input, "title").Trim();
             if (Encoding.UTF8.GetByteCount(content.Peek()) > VisualBytes) return Text(TooLarge()).Wrap();
             if (string.IsNullOrWhiteSpace(content.Peek()) && !running && path.Length != 0 && owner.connection is { } machine)
                 _ = ReadVisual(machine, path, Unmounted);
             return Dynamic(() =>
             {
-                if (failure.Value.Length != 0) return Text(failure.Value).Wrap();
-                if (content.Value.Length == 0) return Text(owner.L("chat.visualize_building"));
-                return RenderVisual(content.Value, owner.window.Theme, Math.Clamp((int)owner.window.Size.Width - 32, 240, 720), owner)
-                    .AccessibleName(Field(input, "title"));
+                if (failure.Value.Length != 0) return Text(failure.Value).Wrap().Selectable().Color(Design.Negative);
+                string html = content.Value;
+                if (string.IsNullOrWhiteSpace(html)) return Text(owner.L("chat.visualize_building"));
+                int viewport = width.Value == 0 ? Math.Clamp((int)owner.window.Size.Width - 32, 240, 720) : width.Value;
+                Node page;
+                try { page = RenderVisual(html, owner.window.Theme, viewport, owner); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    page = Text(Unreadable(title, error.Message)).Color(Design.Negative).Wrap().Selectable();
+                }
+                var rows = Column(page.AccessibleName(title)).AlignItems(Align.Stretch).Gap(4);
+                var actions = Row().AlignItems(Align.Center).Gap(6);
+                if (html.Contains("<script", StringComparison.OrdinalIgnoreCase))
+                    actions.Add(Text(owner.L("chat.visualize_static")).FontSize(12).Color(Design.Muted).Wrap().Grow());
+                else actions.Add(Spacer().Grow());
+                actions.Add(owner.CopyMessage(() => html, label: "chat.copy_html"));
+                rows.Add(actions);
+                return rows.ContextMenu(MenuFlyoutItem(owner.L("chat.copy_html"), () =>
+                {
+                    if (owner.window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(html);
+                }));
             });
         }
 
         private string TooLarge() => owner.L("chat.visualize_too_large")
-            .Replace("%{path}", Field(input, "path")).Replace("%{limit}", "512 KiB");
+            .Replace("%{path}", Subject(input, "path", "title")).Replace("%{limit}", "512 KiB");
+
+        private string Unreadable(string path, string why) => owner.L("chat.visualize_unreadable")
+            .Replace("%{path}", path).Replace("%{error}", why);
 
         private async Task ReadVisual(Connection machine, string path, CancellationToken cancel)
         {
             try
             {
                 string html = await VisualFiles.Read(machine, path, cancel).ConfigureAwait(false);
-                owner.window.Post(() => { if (!cancel.IsCancellationRequested) content.Value = html; });
-            }
-            catch (Exception error) when (!cancel.IsCancellationRequested)
-            {
-                string why = error switch
+                owner.window.Post(() =>
                 {
-                    OverflowException => TooLarge(),
-                    DecoderFallbackException => owner.L("chat.visualize_not_text").Replace("%{path}", path),
-                    _ => owner.L("chat.visualize_unreadable").Replace("%{path}", path).Replace("%{error}", error.Message)
-                };
-                owner.window.Post(() => { if (!cancel.IsCancellationRequested) failure.Value = why; });
+                    if (cancel.IsCancellationRequested) return;
+                    if (string.IsNullOrWhiteSpace(html)) failure.Value = Unreadable(path, owner.L("tools.no_output"));
+                    else content.Value = html;
+                });
             }
-            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                if (cancel.IsCancellationRequested) return;
+                owner.window.Post(() =>
+                {
+                    if (cancel.IsCancellationRequested) return;
+                    failure.Value = error switch
+                    {
+                        OverflowException => TooLarge(),
+                        DecoderFallbackException => owner.L("chat.visualize_not_text").Replace("%{path}", path),
+                        _ => Unreadable(path, error.Message)
+                    };
+                });
+            }
         }
     }
 

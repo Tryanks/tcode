@@ -97,9 +97,13 @@ public sealed partial class Workspace
         return rows;
     }
 
+    private static bool VisualPage(ConversationEntry entry) => entry.Kind == "tool_call" &&
+        ToolName(entry.Data) == ("tcode_visualize", "visualize") && entry.Data["input"] is JsonObject &&
+        Field(entry.Data, "status") is "completed" or "in_progress";
+
     private static bool IsActivity(ConversationEntry entry) => entry.Kind switch
     {
-        "tool_call" => Field(entry.Data,"name") is not ("tcode_visualize/visualize" or "mcp__tcode_visualize__visualize"),
+        "tool_call" => !VisualPage(entry),
         "command_execution" or "image_read" or "reasoning" or "web_search" or "other" or "file_change" => true,
         _ => false
     };
