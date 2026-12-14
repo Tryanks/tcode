@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.IO.Pipes;
 
 namespace Tcode.Host.Tests;
 
@@ -7,6 +8,54 @@ namespace Tcode.Host.Tests;
 public sealed class DesktopEndpointTests
 {
     private const string Ping = """{"id":7,"payload":{"type":"query","content":{"type":"ping"}}}""";
+
+    [TestMethod]
+    public async Task ASlowUpgradeOnlyStartsOneHostForTwoDesktopLaunches()
+    {
+        using var profile = new TemporaryProfile();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var host = await ApplicationHost.OpenAsync(profile.Root);
+        LocalEndpoint? endpoint = null;
+        int launches = 0;
+        async Task<NamedPipeClientStream> Launch(string directory, CancellationToken cancel)
+        {
+            Assert.AreEqual(1, Interlocked.Increment(ref launches));
+            await Task.Delay(950, cancel);
+            endpoint = new LocalEndpoint(host);
+            return await LocalEndpoint.ConnectAsync(directory, 5000, cancel) ?? throw new IOException();
+        }
+        try
+        {
+            var first = LocalEndpoint.ConnectOrStartAsync(profile.Root, Launch, stop.Token);
+            var second = LocalEndpoint.ConnectOrStartAsync(profile.Root, Launch, stop.Token);
+            using var one = await first;
+            using var two = await second;
+            Assert.IsTrue(one.IsConnected && two.IsConnected);
+            Assert.AreEqual(1, launches);
+            await LocalEndpoint.DetachAsync(one);
+            await LocalEndpoint.DetachAsync(two);
+        }
+        finally
+        {
+            if (endpoint != null) await endpoint.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task WaitingForStartupCanBeCancelledWithoutStealingOwnership()
+    {
+        using var profile = new TemporaryProfile();
+        using (var owner = ProfilePaths.TryStart(profile.Root))
+        {
+            Assert.IsNotNull(owner);
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                LocalEndpoint.ConnectOrStartAsync(profile.Root, (_, _) => throw new InvalidOperationException(), stop.Token));
+            Assert.IsNull(ProfilePaths.TryStart(profile.Root));
+        }
+        using var retry = ProfilePaths.TryStart(profile.Root);
+        Assert.IsNotNull(retry);
+    }
 
     [TestMethod]
     public async Task ClosingTheLastLocalWindowAcknowledgesRemovalBeforeReleasingItsParent()

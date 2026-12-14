@@ -35,11 +35,11 @@ internal sealed partial class Connection
         return Process.Start(start) ?? throw new IOException($"Could not start {executable}.");
     }
 
-    private async Task<NamedPipeClientStream> AttachDesktopAsync(CancellationToken cancel)
+    private Task<NamedPipeClientStream> AttachDesktopAsync(CancellationToken cancel) =>
+        LocalEndpoint.ConnectOrStartAsync(ProfilePaths.DataDirectory, StartHostAsync, cancel);
+
+    private async Task<NamedPipeClientStream> StartHostAsync(string root, CancellationToken cancel)
     {
-        var root = ProfilePaths.DataDirectory;
-        var active = await LocalEndpoint.ConnectAsync(root, 80, cancel).ConfigureAwait(false);
-        if (active != null) return active;
         var child = hostProcess = Launch(DesktopMain.Options.Forward.ToArray());
         child.ErrorDataReceived += (_, e) =>
         {

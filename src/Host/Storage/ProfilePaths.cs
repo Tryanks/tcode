@@ -49,11 +49,26 @@ public static class ProfilePaths
         else Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
-    internal static FileStream Own(string directory)
+    private static FileStream Exclusive(string path)
     {
         var options = new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        try { return new FileStream(Path.Combine(directory, "tcode.lock"), options); }
+        return new FileStream(path, options);
+    }
+
+    internal static FileStream? TryStart(string directory)
+    {
+        CreatePrivateDirectory(directory);
+        try { return Exclusive(Path.Combine(directory, "tcode.starting")); }
+        // Only retry sharing violations (ERROR_SHARING_VIOLATION or EWOULDBLOCK).
+        catch (IOException error) when (OperatingSystem.IsWindows()
+            ? (error.HResult & 0xffff) == 32
+            : error.HResult == (OperatingSystem.IsMacOS() ? 35 : 11)) { return null; }
+    }
+
+    internal static FileStream Own(string directory)
+    {
+        try { return Exclusive(Path.Combine(directory, "tcode.lock")); }
         catch (IOException error)
         {
             throw new IOException($"Cannot own {directory}. Close the other host or set TCODE_DATA_DIR to another location.", error);

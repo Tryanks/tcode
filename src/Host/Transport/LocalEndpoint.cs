@@ -63,6 +63,23 @@ public sealed class LocalEndpoint : IAsyncDisposable
         catch { client.Dispose(); throw; }
     }
 
+    public static async Task<NamedPipeClientStream> ConnectOrStartAsync(string directory,
+        Func<string, CancellationToken, Task<NamedPipeClientStream>> start, CancellationToken cancel)
+    {
+        // The host owns tcode.lock throughout its life. Serialize only the
+        // gap between spawning a host and finishing its database upgrade.
+        // A cancelled or crashed launcher releases the file automatically.
+        while (true)
+        {
+            if (await ConnectAsync(directory, 120, cancel).ConfigureAwait(false) is { } active) return active;
+            using var startup = ProfilePaths.TryStart(directory);
+            if (startup == null) continue;
+            cancel.ThrowIfCancellationRequested();
+            return await ConnectAsync(directory, 80, cancel).ConfigureAwait(false)
+                ?? await start(directory, cancel).ConfigureAwait(false);
+        }
+    }
+
     public static async Task DetachAsync(NamedPipeClientStream client)
     {
         if (!client.IsConnected) return;
