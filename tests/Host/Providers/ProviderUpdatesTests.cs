@@ -1,0 +1,89 @@
+using System.Text.Json.Nodes;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Tcode.Host.Providers;
+
+namespace Tcode.Host.Tests.Providers;
+
+[TestClass]
+public sealed class ProviderUpdatesTests
+{
+    [TestMethod]
+    public void OnlyComparableReleasesAnnounceAnUpgrade()
+    {
+        Assert.IsTrue(Installation.Assess("1.2", "v1.2.1", null, null).Flag("update_available"));
+        var beta = Installation.Assess("codex-cli v0.145.0-beta.1", "0.145.0", null, null);
+        Assert.AreEqual("0.145.0", beta.Text("installed"));
+        Assert.IsFalse(beta.Flag("update_available"));
+        Assert.IsFalse(Installation.Assess("build 5", "2.0.0", null, null).Flag("update_available"));
+        Assert.IsFalse(Installation.Assess("1.1.0", null, "unavailable", null).Flag("update_available"));
+        Assert.AreEqual("1.1.0", InstallProbe.PackageVersion("""["1.1.0"]""", false));
+        Assert.IsNull(InstallProbe.PackageVersion("""["1.1.0","1.2.0"]""", false));
+        Assert.AreEqual("1.1.0", InstallProbe.PackageVersion("""{"type":"inspect","data":"1.1.0"}""", true));
+    }
+
+    [TestMethod]
+    public void PackageOwnershipPinningAndTerminalRequirementsArePreserved()
+    {
+        Assert.AreEqual("pkg:arm64", InstallProbe.DebianOwner("pkg:arm64: /bin/app\nother: /bin/else", "/bin/app"));
+        Assert.IsNull(InstallProbe.DebianOwner("first: /bin/app\nsecond: /bin/app", "/bin/app"));
+        Assert.IsNull(InstallProbe.DebianOwner("--foo: /bin/app", "/bin/app"));
+        Assert.AreEqual("2.1.4-3", InstallProbe.AptCandidate("Installed: 1.2\n Candidate: 4:2.1.4-3"));
+        Assert.IsNull(InstallProbe.AptCandidate(" Candidate: (none)"));
+        var brew = JsonNode.Parse("""
+            {"formulae":[{"name":"codex","versions":{"stable":"8.1.1"}}],
+             "casks":[{"token":"claude-code","version":"2.1.200","pinned":true}]}
+            """)!.AsObject();
+        Assert.AreEqual("8.1.1", InstallProbe.BrewVersion(brew, "codex", false));
+        Assert.IsNull(InstallProbe.BrewVersion(brew, "claude-code", true));
+        Assert.AreEqual("'O'\\''Brien'", Installation.Quote("O'Brien", false));
+        Assert.AreEqual("'O''Brien'", Installation.Quote("O'Brien", true));
+        var env = new Dictionary<string, string> { ["API_KEY"] = "red", ["MISE_CONFIG_DIR"] = "hidden-test-value" };
+        var command = new HarnessCommand("/bin/apt-get", ["install", "--only-upgrade", "--", "pkg"], env, "/tmp", ["hidden-test-value"]);
+        var info = Installation.Assess("2.1.0", "2.2.0", null, new Installation("apt", command, Terminal: true));
+        Assert.IsTrue(info.Flag("update_requires_terminal"));
+        Assert.DoesNotContain("API_KEY", info.Text("update_command")!);
+        Assert.DoesNotContain("hidden-test-value", info.Text("update_command")!);
+        Assert.Contains("--only-upgrade", info.Text("update_command_summary")!);
+    }
+
+    [TestMethod]
+    public async Task ExplicitChecksIgnoreAutomaticPreferenceAndUnavailableUpdatesFinishWithoutSpawningAnInstaller()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "provider-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var host = new HostRuntime(root);
+            int requests = 0;
+            host.VersionCheckRequested += () => requests++;
+            foreach (var provider in ProviderCapabilities.Native)
+                host.Settings.Ensure("providers")[ProviderCapabilities.Key(provider)] =
+                    new JsonObject { ["binary_path"] = Path.Combine(root, "absent") };
+            host.Settings["provider_update_checks_disabled"] = true;
+            host.Register(new ProviderModule());
+            await host.StartAsync();
+            await host.InvokeAsync(HostPeer.Local, "command", "reload_provider", new());
+            Assert.AreEqual(0, requests);
+            await host.InvokeAsync(HostPeer.Local, "command", "check_provider_versions", new());
+            Assert.AreEqual(1, requests);
+            await host.InvokeAsync(HostPeer.Local, "command", "update_providers", new JsonObject
+            {
+                ["providers"] = new JsonArray("codex", "codex", "claude_code")
+            });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            JsonObject state;
+            do
+            {
+                await Task.Delay(15, timeout.Token);
+                state = (await host.InvokeAsync(HostPeer.Local, "subscribe", "providers", new(), timeout.Token)).Object("content")!;
+            } while (state.Flag("providers_checking") || state["update_run"] is not null);
+            Assert.AreEqual(2, requests);
+            var versions = state.Object("provider_versions")!;
+            Assert.HasCount(7, versions);
+            Assert.IsFalse(versions.Any(row => row.Value.Flag("update_available") || row.Value.Flag("updating")));
+            await host.OnHostAsync(() => host.Extras["tcode_update"] = new JsonObject { ["checking"] = true });
+            var pending = (await host.InvokeAsync(HostPeer.Local, "subscribe", "providers", new())).Object("content");
+            Assert.IsTrue(pending.Flag("providers_checking"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+}

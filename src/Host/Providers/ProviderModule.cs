@@ -35,6 +35,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         RegisterProfileChecks();
         RegisterLogin();
         RegisterUsage();
+        RegisterUpdates();
         profiles.Published += Publish;
         profiles.NamesChanged += () => Run(profiles.ReadNamesAsync());
         profiles.Changed += Changed;
@@ -60,6 +61,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         {
             CheckProfiles();
             CheckUsage();
+            if (CheckForUpdates) CheckVersions();
         }
         foreach (var session in host.Sessions.Values.ToList()) host.SessionsDriver?.Refresh(session);
         Publish();
@@ -68,6 +70,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
     private void Changed(string slot)
     {
         CancelListing(slot);
+        InvalidateVersion(slot);
         CancelLogin(slot);
         if (slot.StartsWith("acp:", StringComparison.Ordinal) && !profiles.Agents.ContainsKey(slot[4..])) CancelInstall(slot[4..]);
         if (statusChecks.Remove(slot, out var check)) check.Cancel();
@@ -122,7 +125,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
             ["model_catalogs"] = catalog.Models.Copy(), ["models_loading"] = modelLoading.Copy(),
             ["model_errors"] = peer.Full ? modelErrors.Copy() : new JsonObject(),
             ["model_problems"] = peer.Full ? modelProblems.Copy() : new JsonObject(), ["acp_models"] = catalog.AcpModels.Copy(),
-            ["provider_versions"] = peer.Full ? versions.Copy() : new JsonObject(), ["update_run"] = null,
+            ["provider_versions"] = peer.Full ? versions.Copy() : new JsonObject(), ["update_run"] = peer.Full ? updateRun?.State.Copy() : null,
             ["tcode_update"] = host.Extras.Object("tcode_update")?.Copy() ?? new JsonObject
             {
                 ["current"] = typeof(ProviderModule).Assembly.GetName().Version?.ToString(3) ?? "",

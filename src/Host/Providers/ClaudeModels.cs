@@ -6,11 +6,12 @@ namespace Tcode.Host.Providers;
 
 internal static partial class HarnessVersion
 {
-    [GeneratedRegex(@"(?<![0-9])([0-9]+\.[0-9]+\.[0-9]+)(?![0-9])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![0-9])([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?![0-9])", RegexOptions.CultureInvariant)]
     private static partial Regex Semver();
 
     internal static Version? Parse(string? text)
-        => Version.TryParse(Semver().Match(text ?? "").Groups[1].Value, out var version) ? version : null;
+        => Version.TryParse(Semver().Match(text ?? "").Groups[1].Value, out var version)
+            ? version.Build < 0 ? new Version(version.Major, version.Minor, 0) : version : null;
 }
 
 internal sealed class ClaudeModels
