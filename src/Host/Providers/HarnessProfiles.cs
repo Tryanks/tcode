@@ -256,7 +256,9 @@ internal sealed class HarnessProfiles(HostRuntime host)
             var builtin = Resolve(harness.Id);
             source = builtin.ConfigDirectory(await CommandAsync(builtin, host.DataDirectory));
         }
-        string slug = Slug(name) is { Length: > 0 } stem ? stem : "profile";
+        string stem = Slug(name);
+        if (stem.Length > 56) stem = stem[..56].TrimEnd('-');
+        string slug = (stem.Length > 0 ? stem + "-" : "") + Guid.NewGuid().ToString("D");
         var id = slug;
         for (int index = 2; reserved.Contains(id) || Accounts.ContainsKey(id) || id == "acp" ||
             ProviderCapabilities.Native.Any(p => ProviderCapabilities.Builtin(p) == id) || Directory.Exists(Path.Combine(HomeRoot, id)); index++)
@@ -294,7 +296,9 @@ internal sealed class HarnessProfiles(HostRuntime host)
         Accounts.Remove(profile.Id);
         RemoveFavorites("profile_id", profile.Id);
         host.NotifySettingsChanged();
-        if (profile.Settings.Text("home_path") == Path.Combine(HomeRoot, profile.Id))
+        if (host.Providers is IProviderCatalog runtime) await runtime.Catalog.RemoveAsync(profile);
+        if (profile.Settings.Text("home_path") is { } home && home == Path.Combine(HomeRoot, profile.Id)
+            && !All().Any(other => other.Settings.Text("home_path") == home))
             await Task.Run(() => AccountFiles.RemoveManagedDirectory(HomeRoot, profile.Id));
         return Wire.Unit();
     }

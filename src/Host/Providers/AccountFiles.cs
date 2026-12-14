@@ -52,7 +52,13 @@ internal static class AccountFiles
     internal static void TransferClaude(string source, string destination, string id)
     {
         if (!FileName(id)) throw new InvalidDataException("Invalid Claude session ID.");
-        if (Path.GetFullPath(source) == Path.GetFullPath(destination)) return;
+        static string Location(string folder)
+        {
+            var dir = new DirectoryInfo(folder);
+            return Path.TrimEndingDirectorySeparator(dir.Exists ? dir.ResolveLinkTarget(true)?.FullName ?? dir.FullName : dir.FullName);
+        }
+        if (string.Equals(Location(source), Location(destination),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
         var transcript = id + ".jsonl";
         var folder = Directory.EnumerateDirectories(Path.Combine(source, "projects"))
             .FirstOrDefault(dir => File.Exists(Path.Combine(dir, transcript)))

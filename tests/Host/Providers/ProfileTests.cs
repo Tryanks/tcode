@@ -28,14 +28,26 @@ public sealed class ProfileTests
         var response = await host.InvokeAsync(HostPeer.Local, "command", "create_account_profile",
             new JsonObject { ["provider"] = "codex", ["name"] = "Alternate" });
         Assert.AreEqual("profile_id", response.Text("type"));
-        Assert.AreEqual("alternate", response.Text("content"));
-        var home = host.Settings.Object("profiles").Object("alternate").Text("home_path");
+        var id = response.Required("content");
+        Assert.StartsWith("alternate-", id);
+        var home = host.Settings.Object("profiles").Object(id).Text("home_path");
         Assert.IsTrue(Directory.Exists(home));
         var denied = await Assert.ThrowsExactlyAsync<ProtocolException>(() =>
-            host.InvokeAsync(HostPeer.Local, "command", "start_provider_login", new JsonObject { ["profile_id"] = "alternate" }));
+            host.InvokeAsync(HostPeer.Local, "command", "start_provider_login", new JsonObject { ["profile_id"] = id }));
         Assert.AreEqual("no_account_login", denied.Code);
-        await host.InvokeAsync(HostPeer.Local, "command", "delete_profile", new JsonObject { ["profile_id"] = "alternate" });
+        var catalog = ((IProviderCatalog)host.Providers!).Catalog;
+        var profile = catalog.Profiles.Single(p => p.Id == id);
+        await catalog.SetModelsAsync(profile, new JsonArray("model"));
+        await catalog.SetCommandsAsync(profile, new JsonArray("cmd"));
+        Assert.HasCount(1, Directory.GetFiles(root, "models-profile-*.json"));
+        Assert.HasCount(1, Directory.GetFiles(root, "commands-codex-*.json"));
+        await host.InvokeAsync(HostPeer.Local, "command", "delete_profile", new JsonObject { ["profile_id"] = id });
         Assert.IsFalse(Directory.Exists(home));
+        Assert.IsEmpty(Directory.GetFiles(root, "models-profile-*.json"));
+        Assert.IsEmpty(Directory.GetFiles(root, "commands-codex-*.json"));
+        var recreated = await host.InvokeAsync(HostPeer.Local, "command", "create_account_profile",
+            new JsonObject { ["provider"] = "codex", ["name"] = "Alternate" });
+        Assert.AreNotEqual(id, recreated.Required("content"));
     }
 
     [TestMethod]
@@ -56,7 +68,9 @@ public sealed class ProfileTests
         await host.InvokeAsync(HostPeer.Local, "command", "create_third_party_profile", JsonNode.Parse("""
             {"provider":"claude_code","name":"Claude","base_url":"https://models.example","api_key":"test-key","model":"local","inherit_config":true}
             """)!.AsObject());
-        var profile = profiles.Resolve("claude-2");
+        var id = host.Settings["profiles"]!.AsObject().Single().Key;
+        Assert.StartsWith("claude-", id);
+        var profile = profiles.Resolve(id);
         var command = await profiles.CommandAsync(profile, root, true);
         Assert.IsFalse(profile.AccountAvailable);
         Assert.AreEqual("test-key", command.Environment["ANTHROPIC_API_KEY"]);
@@ -69,10 +83,66 @@ public sealed class ProfileTests
         Assert.AreEqual("inherited", await File.ReadAllTextAsync(Path.Combine(home, "CLAUDE.md")));
         var settings = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(home, "settings.json")))!;
         Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse("""{"env":{"VAR":"kept"}}"""), settings));
-        await host.InvokeAsync(HostPeer.Local, "command", "delete_profile", new JsonObject { ["profile_id"] = "claude-2" });
+        await host.InvokeAsync(HostPeer.Local, "command", "delete_profile", new JsonObject { ["profile_id"] = id });
         Assert.IsFalse(Directory.Exists(home));
         Assert.IsTrue(Directory.Exists(original));
-        Assert.IsNull((await host.ReadSecretsAsync())["claude-2"]);
+        Assert.IsNull((await host.ReadSecretsAsync())[id]);
+    }
+
+    [TestMethod]
+    public void ClaudeTransfersOnlyTheSelectedTranscriptAndItsRelatedFiles()
+    {
+        var original = Path.Combine(root, "old");
+        var target = Path.Combine(root, "new");
+        void Save(string home, string path, string contents)
+        {
+            var file = Path.Combine(home, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, contents);
+        }
+        string[] related = ["projects/work/first/subagents/child.jsonl", "tasks/first/1.json", "todos/first-agent-1.json",
+            "plans/merge.md", "plans/merge-agent-2.md", "session-env/first/env", "file-history/first/revision"];
+        string[] unrelated = ["projects/work/other.jsonl", "todos/other-agent-1.json", "plans/other.md",
+            "plans/merged.md", "settings.json", "tasks/second/1.json"];
+        foreach (string name in related.Concat(unrelated)) Save(original, name, name);
+        const string transcript = "projects/work/first.jsonl";
+        Save(original, transcript, "{\"slug\":\"merge\"}\n{}\n");
+        Save(target, transcript, "outdated");
+        AccountFiles.TransferClaude(original, target, "first");
+        foreach (string name in related.Append(transcript))
+            Assert.AreEqual(File.ReadAllText(Path.Combine(original, name)), File.ReadAllText(Path.Combine(target, name)));
+        foreach (string name in unrelated) Assert.IsFalse(File.Exists(Path.Combine(target, name)));
+        Assert.ThrowsExactly<FileNotFoundException>(() => AccountFiles.TransferClaude(original, target, "missing"));
+        Assert.ThrowsExactly<InvalidDataException>(() => AccountFiles.TransferClaude(original, target, "../other"));
+        AccountFiles.TransferClaude(original, original + Path.DirectorySeparatorChar, "first");
+        if (!OperatingSystem.IsWindows())
+        {
+            string alias = Path.Combine(root, "alias");
+            Directory.CreateSymbolicLink(alias, original);
+            AccountFiles.TransferClaude(original, alias, "first");
+        }
+    }
+
+    [TestMethod]
+    public async Task RemovingOneProfileKeepsSharedCommandCachesAndExternalHomes()
+    {
+        await using var host = new HostRuntime(root);
+        var shared = Directory.CreateDirectory(Path.Combine(root, "outside")).FullName;
+        host.Settings.Ensure("providers")["codex"] = new JsonObject { ["home_path"] = shared };
+        string id = new('a', 160);
+        host.Settings.Ensure("profiles")[id] = new JsonObject { ["kind"] = "codex", ["home_path"] = shared };
+        host.Register(new ProviderModule());
+        await host.StartAsync();
+        var catalog = ((IProviderCatalog)host.Providers!).Catalog;
+        var other = catalog.Profiles.Single(p => p.Id == id);
+        await catalog.SetModelsAsync(other, new JsonArray("private"));
+        await catalog.SetCommandsAsync(other, new JsonArray("shared"));
+        await host.InvokeAsync(HostPeer.Local, "command", "delete_profile", new JsonObject { ["profile_id"] = id });
+        var builtin = catalog.Profiles.Single(p => p.Id == "codex");
+        await catalog.ReadAsync(builtin);
+        Assert.AreEqual("shared", catalog.Commands["codex"]![0]!.GetValue<string>());
+        Assert.IsEmpty(Directory.GetFiles(root, "models-profile-*.json"));
+        Assert.IsTrue(Directory.Exists(shared));
     }
 
     [TestMethod]

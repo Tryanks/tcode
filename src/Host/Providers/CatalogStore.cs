@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -14,7 +15,11 @@ internal sealed class CatalogStore(HostRuntime host, HarnessProfiles profiles)
     internal JsonObject AcpDescriptors { get; } = new();
     internal JsonObject Commands { get; } = new();
 
-    private static string AgentKey(string id) => Convert.ToHexStringLower(Encoding.UTF8.GetBytes(id));
+    private static string AgentKey(string id)
+    {
+        var bytes = Encoding.UTF8.GetBytes(id);
+        return bytes.Length <= 96 ? Convert.ToHexStringLower(bytes) : "sha256-" + Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
 
     private string CommandsPath(HarnessProfile profile)
     {
@@ -54,9 +59,14 @@ internal sealed class CatalogStore(HostRuntime host, HarnessProfiles profiles)
 
     private async Task<JsonNode?> ReadFileAsync(string path)
     {
-        if (pending.TryGetValue(path, out var writing)) await writing;
-        if (!File.Exists(path)) return null;
-        try { return JsonNode.Parse(await File.ReadAllTextAsync(path, host.Stopping)); }
+        try
+        {
+            Task? writing;
+            lock (pending) writing = pending.GetValueOrDefault(path);
+            if (writing is not null) await writing;
+            if (!File.Exists(path)) return null;
+            return JsonNode.Parse(await File.ReadAllTextAsync(path, host.Stopping));
+        }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"Unable to read {Path.GetFileName(path)}. {e.Message}");
@@ -104,7 +114,9 @@ internal sealed class CatalogStore(HostRuntime host, HarnessProfiles profiles)
     internal async Task RemoveAsync(HarnessProfile profile)
     {
         Invalidate(profile.Slot);
-        await Task.WhenAll(ClearCommandsAsync(profile), StoreAsync(ModelsPath(profile), null));
+        var path = CommandsPath(profile);
+        bool shared = Profiles.Any(p => p.Slot != profile.Slot && CommandsPath(p) == path);
+        await Task.WhenAll(shared ? Task.CompletedTask : ClearCommandsAsync(profile), StoreAsync(ModelsPath(profile), null));
     }
 
     internal void Invalidate(string slot)
@@ -120,12 +132,20 @@ internal sealed class CatalogStore(HostRuntime host, HarnessProfiles profiles)
         else AccountModels.Remove(slot);
     }
 
-    private Task StoreAsync(string path, JsonNode? value)
+    private async Task StoreAsync(string path, JsonNode? value)
     {
-        var extant = pending.GetValueOrDefault(path) ?? Task.CompletedTask;
-        var task = WriteAsync(extant, path, value?.ToJsonString());
-        pending[path] = task;
-        return task;
+        Task task;
+        lock (pending)
+        {
+            var previous = pending.GetValueOrDefault(path) ?? Task.CompletedTask;
+            pending[path] = task = WriteAsync(previous, path, value?.ToJsonString());
+        }
+        try { await task; }
+        finally
+        {
+            lock (pending)
+                if (pending.GetValueOrDefault(path) == task) pending.Remove(path);
+        }
     }
 
     private static async Task WriteAsync(Task previous, string path, string? text)
@@ -136,5 +156,8 @@ internal sealed class CatalogStore(HostRuntime host, HarnessProfiles profiles)
         else await PrivateFile.WriteAsync(path, text, default);
     }
 
-    internal Task FlushAsync() => Task.WhenAll(pending.Values);
+    internal Task FlushAsync()
+    {
+        lock (pending) return Task.WhenAll(pending.Values);
+    }
 }
