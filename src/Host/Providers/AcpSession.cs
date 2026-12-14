@@ -15,6 +15,7 @@ internal partial class AcpSession : PipeSession
     private JsonArray registered = [];
     private JsonArray? previousModels;
     private bool opening = true;
+    protected bool Opening => opening;
     private bool loading;
     private long generation;
     protected string NativeId { get; private set; } = "";
@@ -257,12 +258,7 @@ internal partial class AcpSession : PipeSession
         switch (command.Kind)
         {
             case SessionVerb.SendTurn:
-                var prompt = Prompt(fields, PromptCapabilities, instructions);
-                var turn = NewId("turn");
-                var sequence = ++generation;
-                var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                Observe(SendPromptAsync(prompt, turn, sequence, written));
-                await written.Task.WaitAsync(cancel);
+                await SubmitPromptAsync(fields, false, cancel);
                 break;
             case SessionVerb.Interrupt:
                 await CancelPendingAsync(cancel);
@@ -286,7 +282,20 @@ internal partial class AcpSession : PipeSession
             default: throw Unsupported(command);
         }
 
-        async Task SendPromptAsync(JsonArray prompt, string turn, long sequence, TaskCompletionSource written)
+    }
+
+    protected async Task SubmitPromptAsync(JsonObject fields, bool steer, CancellationToken cancel)
+    {
+        var prompt = Prompt(fields, PromptCapabilities, steer ? null : instructions);
+        var turn = steer ? TurnId : NewId("turn");
+        string? request = steer ? fields.Required("request_id") : null;
+        if (turn is null) { Steered(request!, false); return; }
+        var sequence = ++generation;
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Observe(SendPromptAsync());
+        await written.Task.WaitAsync(cancel);
+
+        async Task SendPromptAsync()
         {
             JsonObject? response = null;
             string? failure = null;
@@ -297,8 +306,12 @@ internal partial class AcpSession : PipeSession
                     ["sessionId"] = NativeId, ["prompt"] = prompt
                 }, Stopping, true, () =>
                 {
-                    Begin(turn);
-                    PromptAccepted(fields);
+                    if (steer) Steered(request!, true);
+                    else
+                    {
+                        Begin(turn);
+                        PromptAccepted(fields);
+                    }
                     written.TrySetResult();
                 });
             }
@@ -316,18 +329,19 @@ internal partial class AcpSession : PipeSession
     protected virtual async Task CompletePromptAsync(JsonObject? response, string? failure)
     {
         FlushText();
+        if (pending.Count > 0) await CancelPendingAsync(Stopping);
         var reason = response.Text("stopReason");
         if (reason == "cancelled" || Interrupted) { Finish("interrupted"); return; }
         if (response.Object("usage") is { } report)
         {
             var usage = ProviderContent.Usage(report.Number("inputTokens"), report.Number("outputTokens"),
                 report.Number("cachedReadTokens"), LastUsage.Number("used_tokens"), LastUsage.Number("context_window"));
-            usage["total_processed_tokens"] = report.Number("totalTokens");
-            usage["turn_processed_tokens"] = null;
+            var perTurn = Profile.Kind == "antigravity";
+            usage["total_processed_tokens"] = perTurn ? null : report.Number("totalTokens");
+            usage["turn_processed_tokens"] = perTurn ? report.Number("totalTokens") : null;
             usage["cost_usd"] = LastUsage?["cost_usd"]?.DeepClone();
             Usage(usage);
         }
-        if (pending.Count > 0) await CancelPendingAsync(Stopping);
         failure ??= reason switch
         {
             "end_turn" => null, "refusal" => "The agent declined to continue this turn.",

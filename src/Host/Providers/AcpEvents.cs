@@ -215,7 +215,7 @@ internal partial class AcpSession
         }
     }
 
-    private static string CommandText(JsonObject tool)
+    protected static string CommandText(JsonObject tool)
     {
         var input = tool.Object("rawInput");
         var command = input.Text("command") ?? string.Join(' ', input.Strings("command"));
@@ -321,6 +321,9 @@ internal partial class AcpSession
         };
         else if (tool.Text("kind") == "read" && tool.Rows("locations").FirstOrDefault() is { } location)
             item["family"] = new JsonObject { ["type"] = "read", ["path"] = location.Text("path"), ["first_line"] = location.Number("line") };
-        Item(id, item, status != "in_progress", parent);
+        PresentTool(id, item, status != "in_progress", parent);
     }
+
+    protected virtual void PresentTool(string id, JsonObject item, bool complete, string? parent)
+        => Item(id, item, complete, parent);
 }

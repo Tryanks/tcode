@@ -174,13 +174,15 @@ internal abstract class ProviderSession : IProviderSession
         Emit(AgentKind.TokenUsage, usage);
     }
 
+    protected virtual bool OutlivesTurn(string id, JsonObject entry) => false;
+
     protected void Finish(string status = "completed", string? checkpoint = null, JsonObject? usage = null)
     {
         if (TurnId is not { } turn) return;
         if (Interrupted) status = "interrupted";
         foreach (var item in started.ToArray())
         {
-            if (!items.TryGetValue(item, out var data)) continue;
+            if (!items.TryGetValue(item, out var data) || OutlivesTurn(item, data)) continue;
             var body = data.Object("content")!;
             if (body.ContainsKey("status")) body["status"] = status;
             Emit(AgentKind.ItemCompleted, data);
@@ -193,7 +195,7 @@ internal abstract class ProviderSession : IProviderSession
             ["turn_id"] = turn, ["status"] = status, ["usage"] = (usage ?? LastUsage)?.DeepClone()
         });
         if (checkpoint is not null) Emit(AgentKind.TurnCheckpoint, new JsonObject { ["turn_id"] = turn, ["checkpoint_id"] = checkpoint });
-        items.Clear();
+        foreach (var done in items.Keys.Where(id => !started.Contains(id)).ToArray()) items.Remove(done);
     }
 
     protected void Disconnected(string? reason)
