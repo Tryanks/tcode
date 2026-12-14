@@ -175,6 +175,7 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
             "pi" => new PiSession(binding),
             "cursor" => new CursorSession(binding),
             "open_code" => new OpenCodeSession(binding),
+            "grok" => new GrokSession(binding),
             "acp" => new AcpSession(binding),
             _ => throw new ProtocolException("unknown_provider", $"Unknown harness {launch.Provider}.")
         };

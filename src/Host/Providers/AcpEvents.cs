@@ -226,9 +226,17 @@ internal partial class AcpSession
     {
         var input = tool.Object("rawInput");
         var name = tool.Object("_meta").Object("x.ai/tool").Text("name");
-        if (name == "use_tool") return input.Text("tool_name") ?? name;
+        if (name == "use_tool") return ToolLabel(input.Trimmed("tool_name") ?? name);
         if (input.Text("providerIdentifier") is { } server && input.Text("toolName") is { } action) return $"{server}/{action}";
         return name ?? input.Text("_toolName") ?? tool.Text("title") ?? tool.Text("kind") ?? "tool";
+    }
+
+    internal static string ToolLabel(string wire)
+    {
+        var separator = wire.IndexOf("__", StringComparison.Ordinal);
+        if (separator <= 0 || separator + 2 == wire.Length || wire.StartsWith("mcp__", StringComparison.Ordinal) || wire.Contains('/'))
+            return wire;
+        return wire[..separator] + "/" + wire[(separator + 2)..];
     }
 
     protected virtual void Written(string file, string? before, string after)
@@ -307,7 +315,10 @@ internal partial class AcpSession
             var streams = string.Join('\n', new[] { raw.Text("stdout"), raw.Text("stderr") }.Where(text => text?.Length > 0));
             output.Add(streams.Length > 0 ? streams : result.DeepClone());
         }
-        var item = ToolItem(ToolName(tool), tool["rawInput"], output.Count > 0 ? output : null, status);
+        var input = tool.Object("rawInput");
+        var arguments = input.Text("providerIdentifier") is not null && input.Text("toolName") is not null ?
+            input?["args"] : tool["rawInput"];
+        var item = ToolItem(ToolName(tool), arguments, output.Count > 0 ? output : null, status);
         var changes = FileChanges(tool);
         if (tool.Text("kind") == "execute") item = CommandItem(CommandText(tool), item.Text("output") ?? "", status, exit);
         else if (tool.Text("kind") == "think") item = TextItem(item.Text("output") ?? tool.Text("title") ?? "", true);
