@@ -19,6 +19,7 @@ public sealed partial class RemoteModule(Func<HostPeer, Stream, Stream, Cancella
         host.Query("machine", MachineAsync);
         host.Command("control_remote_child", ControlChildAsync);
         native.GroupChanged += CheckMembers;
+        RegisterMoves();
     }
 
     public bool HasMachineLink => native.HasMachineLink;
@@ -40,15 +41,18 @@ public sealed partial class RemoteModule(Func<HostPeer, Stream, Stream, Cancella
         if (machine == null || !HasMachineLink || native.Registry!.Machine(machine) == null)
             throw new ProtocolException("not_member", "A group machine is required.");
         var body = call.Args["content"] as JsonObject ?? new();
-        var response = call.Args.Required("type") switch
+        var kind = call.Args.Required("type");
+        var response = kind switch
         {
             "ping" => Wire.Tag("pong"),
             "control" => await IncomingControlAsync(call.Peer, body, call.Cancel),
             "callback" => await ReceiveCallbackAsync(machine, body, call.Cancel),
             "report_taken" => TakeReport(machine, body.Required("child_thread_id")),
+            "move_preflight" or "move_begin" or "move_chunk" or "move_abort" or "move_commit" or "move_status"
+                => await ArriveAsync(call.Peer, kind, body, call.Cancel),
             _ => throw new ProtocolException("decode_error", "Unknown machine request.")
         };
-        await host.FlushAsync(call.Cancel);
+        if (kind is "control" or "callback" or "report_taken") await host.FlushAsync(call.Cancel);
         return Wire.Tag("machine", response);
     }
 
@@ -67,6 +71,7 @@ public sealed partial class RemoteModule(Func<HostPeer, Stream, Stream, Cancella
     {
         native.GroupChanged -= CheckMembers;
         stopping.Cancel();
+        await StopTransfersAsync();
         await native.DisposeAsync();
         if (checking != null) await checking;
         await Task.WhenAll(background.Values.Select(ObserveAsync));

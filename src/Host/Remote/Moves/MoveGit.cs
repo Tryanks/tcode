@@ -284,7 +284,7 @@ internal static class MoveGit
                 Directory.CreateDirectory(worktrees);
                 var path = await GitWorktrees.LocationAsync(git, RealPath(worktrees), kind.Required("name"));
                 if (Path.Exists(path)) throw new IOException($"The worktree {path} is already present.");
-                made.Add(path);
+                MovePlacement.ClaimFolder(path, made);
                 if (detached) await git.ReadAsync("worktree", "add", "--quiet", "--no-checkout", "--detach", path, target);
                 else await git.ReadAsync("worktree", "add", "--quiet", "--no-checkout", path, target);
                 await RestoreFilesAsync(new GitProcess(path, cancel, environment), state, prefix);
