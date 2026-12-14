@@ -83,10 +83,13 @@ public sealed partial class InstanceTests
             await using var transport = new SslStream(sender.GetStream());
             var hello = transport.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
-                TargetHost = "localhost", ApplicationProtocols = [.. protocols], EnabledSslProtocols = SslProtocols.Tls13
+                TargetHost = "localhost", ApplicationProtocols = [.. protocols],
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
             }, Cancel);
             var pipe = PipeReader.Create(socket.GetStream());
-            var routed = await Certificates.IsAcmeAsync(pipe, Cancel);
+            var routing = Certificates.IsAcmeAsync(pipe, Cancel).AsTask();
+            if (await Task.WhenAny(hello, routing) == hello) await hello;
+            var routed = await routing;
             var data = await pipe.ReadAsync(Cancel);
             Assert.AreEqual((byte)22, data.Buffer.FirstSpan[0]);
             pipe.AdvanceTo(data.Buffer.End);
