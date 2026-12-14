@@ -29,6 +29,13 @@ internal sealed partial class Connection : IAsyncDisposable
     internal bool Closed => lifetime.IsCancellationRequested;
     internal bool CanRetry { get; private set; } = true;
 
+    internal async Task ProbeAsync(TimeSpan limit)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        timeout.CancelAfter(limit);
+        await RequestCoreAsync("query", "ping", null, timeout.Token, null, null).ConfigureAwait(false);
+    }
+
     private static JsonObject Tagged(string type, JsonNode? content = null)
     {
         var message = new JsonObject { ["type"] = type };

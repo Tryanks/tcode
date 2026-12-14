@@ -82,9 +82,7 @@ internal sealed partial class Connection
             using var tick = new PeriodicTimer(TimeSpan.FromSeconds(20));
             while (await tick.WaitForNextTickAsync(cancel).ConfigureAwait(false))
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-                timeout.CancelAfter(TimeSpan.FromSeconds(15));
-                await RequestCoreAsync("query", "ping", null, timeout.Token, null, null).ConfigureAwait(false);
+                await ProbeAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
                 if (remote != null) Volatile.Write(ref transportPath, Route(remote.Path));
             }
         }

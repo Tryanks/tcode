@@ -231,6 +231,20 @@ jobs:
             sleep 3
             adb shell pidof com.tryanks.tcode
             adb exec-out screencap -p > artifacts/android-history.png
+            adb shell run-as com.tryanks.tcode truncate -s 0 files/connection.log
+            adb shell input keyevent KEYCODE_HOME
+            for attempt in $(seq 1 20); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^parked && break; sleep 1; done
+            adb shell am start -W --activity-single-top -n "com.tryanks.tcode/$(cat artifacts/activity.txt)" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+            for attempt in $(seq 1 60); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^restored-scope && break; sleep 1; done
+            adb exec-out run-as com.tryanks.tcode cat files/connection.log > "$RUNNER_TEMP/android-wake"
+            cat "$RUNNER_TEMP/android-wake"
+            for stage in parked resuming connected restored-scope; do test "$(grep -cx "$stage" "$RUNNER_TEMP/android-wake")" = 1 || exit 1; done
+            sleep 2
+            adb exec-out screencap -p > artifacts/android-foreground.png
+            adb shell input keyevent KEYCODE_BACK
+            sleep 2
+            adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^back
+            adb exec-out screencap -p > artifacts/android-back.png
       - name: Stop the Android test host
         if: always()
         run: if test -s "$RUNNER_TEMP/android-host.pid"; then kill "$(cat "$RUNNER_TEMP/android-host.pid")" || true; fi
@@ -323,6 +337,15 @@ jobs:
           wait_for history
           sleep 3
           xcrun simctl io "$device" screenshot artifacts/ios-history.png
+          : > "$trace"
+          xcrun simctl launch "$device" com.apple.Preferences
+          wait_for parked
+          xcrun simctl launch "$device" com.tryanks.tcode
+          wait_for restored-scope
+          cat "$trace"
+          for stage in parked resuming connected restored-scope; do test "$(grep -cx "$stage" "$trace")" = 1; done
+          sleep 2
+          xcrun simctl io "$device" screenshot artifacts/ios-foreground.png
           xcrun simctl openurl "$device" 'tcode://pair?v=1'
           sleep 2
           xcrun simctl io "$device" screenshot artifacts/ios-system-open.png

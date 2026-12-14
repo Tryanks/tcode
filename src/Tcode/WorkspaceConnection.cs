@@ -15,11 +15,12 @@ public sealed partial class Workspace
     private long connectedAt;
     private bool reconnectScheduled;
 
-    private bool Current(Connection current) => connection == current && !Unmounted.IsCancellationRequested;
+    private bool parked;
+    private bool Current(Connection current) => !parked && connection == current && !Unmounted.IsCancellationRequested;
 
     private async Task Connect()
     {
-        if (Unmounted.IsCancellationRequested) return;
+        if (parked || Unmounted.IsCancellationRequested) return;
         var old = connection;
         var current = new Connection(delivery);
 #if !IOS && !ANDROID && !TCODE_BROWSER
@@ -38,7 +39,7 @@ public sealed partial class Workspace
         try
         {
             if (old != null) await old.DisposeAsync().ConfigureAwait(false);
-            if (Unmounted.IsCancellationRequested || connection != current)
+            if (!Current(current))
             {
                 await current.DisposeAsync().ConfigureAwait(false);
                 return;
@@ -59,6 +60,7 @@ public sealed partial class Workspace
                         Receive(envelope);
                         foreach (var (type, fields) in subscriptions.Watched())
                             _ = Request("subscribe", type, fields, type == "session_events" ? PaneCursor((string?)fields?["session_id"]) : null);
+                        MobileDiagnostics.Record("restored-scope");
                     }
                     else Receive(envelope);
                 }),

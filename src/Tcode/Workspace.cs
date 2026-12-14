@@ -124,7 +124,11 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         BindSidebarPreferences();
         Unmounted.Register(() => { if (connection != null) _ = connection.DisposeAsync(); });
         ObserveDevicePreferences();
+#if IOS || ANDROID
+        ObserveMobileConnection();
+#else
         _ = Connect();
+#endif
         var workspace = WithShortcuts(Column(
             Show(() => MigrationState.Length > 0, MigrationView),
             Show(() => Error.Length > 0 && MigrationState.Length == 0 &&

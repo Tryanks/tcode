@@ -6,6 +6,7 @@
   <Import Project="../App.props" />
   <PropertyGroup>
     <MobilePlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</MobilePlatform>
+    <FujuGenerateEntryPoint Condition="'$(MobilePlatform)' == 'android'">false</FujuGenerateEntryPoint>
     <ApplicationId>com.tryanks.tcode</ApplicationId>
     <ApplicationTitle>Tcode</ApplicationTitle>
     <ApplicationDisplayVersion>2.0.0</ApplicationDisplayVersion>

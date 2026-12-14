@@ -66,6 +66,9 @@ public sealed partial class Machines : Component
     protected override Node Build()
     {
         window = AppWindow.Current;
+#if ANDROID
+        MainActivity.BindBack(window, Back, Unmounted);
+#endif
         if (Mobile) window.Post(() => MobileDiagnostics.Record("mounted"));
         machineScope = Fuju.Scope.CurrentScope;
         void UpdatePreferences()
