@@ -114,7 +114,8 @@ internal sealed class ForgeHttp : IDisposable
 
     internal async Task<ForgeResponse> SendAsync(HttpMethod method, Uri uri, AuthenticationHeaderValue? auth, string kind,
         CancellationToken cancel, JsonNode? body = null, bool write = false, string accept = "application/json",
-        int limit = 16 * 1024 * 1024, Dictionary<string, string>? headers = null)
+        int limit = 16 * 1024 * 1024, Dictionary<string, string>? headers = null,
+        Func<int, Dictionary<string, string>, bool>? readBody = null)
     {
         if (uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0) throw ForgeFailure.Invalid("Expected an HTTPS URL.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -132,6 +133,8 @@ internal sealed class ForgeHttp : IDisposable
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             var metadata = response.Headers.Concat(response.Content.Headers)
                 .ToDictionary(header => header.Key, header => string.Join(", ", header.Value), StringComparer.OrdinalIgnoreCase);
+            if (readBody != null && !readBody((int)response.StatusCode, metadata))
+                return new((int)response.StatusCode, [], metadata);
             if (response.Content.Headers.ContentLength > limit)
                 throw new ForgeFailure("too_large", "The response exceeds the size limit.", (int)response.StatusCode, uncertain: write);
             await using var input = await response.Content.ReadAsStreamAsync(deadline.Token);

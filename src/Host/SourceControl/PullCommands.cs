@@ -6,6 +6,7 @@ namespace Tcode.Host;
 public sealed partial class SourceControlModule
 {
     private ViewedMarks marks = null!;
+    private readonly ConversationMedia media = new();
     private readonly HashSet<PullKey> pullWrites = [];
     private long submissions;
 
@@ -44,7 +45,7 @@ public sealed partial class SourceControlModule
         try
         {
             var forge = await OpenPullAsync(key, call.Cancel);
-            var answer = await Task.Run(() => forge.ReadAsync(read), call.Cancel);
+            var answer = await Task.Run(() => forge.ReadAsync(read, media), call.Cancel);
             if (answer.Field("type") == "conversation" && since == submissions && answer["content"].Field("account") is { } account
                 && ReviewDrafts.Find(session, key, account) is { } draft && draft.Yes("uncertain"))
             {

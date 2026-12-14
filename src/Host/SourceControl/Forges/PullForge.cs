@@ -160,7 +160,21 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
     internal virtual async Task SetViewedAsync(string[] paths, bool viewed)
         => await marks.SetAsync(await AccountAsync(), Key, await ViewedDiffAsync(), paths, viewed, Cancel);
 
-    internal async Task<JsonObject> ReadAsync(JsonObject read)
+    private async Task<JsonObject> ReadMediaAsync(JsonObject args, ConversationMedia media)
+    {
+        var url = args.Required("url");
+        if (ForgeMedia.Target(Api, Key, url) is not { } target) return Wire.Tag("unsupported");
+        var account = await AccountAsync();
+        bool Named() => media.Names(Key, account, url, target.Host == "avatars.githubusercontent.com");
+        if (!Named())
+        {
+            media.Remember(Key, account, Kind, await ConversationAsync());
+            if (!Named()) throw ForgeFailure.Invalid("Media not in the conversation.");
+        }
+        return await ForgeMedia.LoadAsync(Api, Key, target, args.Field("validator"), Cancel);
+    }
+
+    internal async Task<JsonObject> ReadAsync(JsonObject read, ConversationMedia media)
     {
         var kind = read.Required("type");
         var args = read["content"]?.AsObject() ?? new JsonObject();
@@ -174,13 +188,15 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
             case "conversation": content = await ConversationAsync(); break;
             case "thread_replies": content = await RepliesAsync(args); break;
             case "viewed_files": content = await ViewedAsync(); break;
-            case "media": content = await ForgeMedia.LoadAsync(Api, args.Required("url"), args.Field("validator"), Cancel); break;
+            case "media": content = await ReadMediaAsync(args, media); break;
             case "label_candidates": content = await LabelsAsync(); break;
             case "reviewer_candidates": content = await ReviewersAsync(); break;
             case "action_state": content = await ActionStateAsync(); break;
             case "stack_state": content = await StackStateAsync(args.Yes("rebase")); break;
             default: throw ForgeFailure.Invalid("Unknown pull request read.");
         }
+        if (kind is "conversation" or "thread_replies")
+            media.Remember(Key, content.Field("account") ?? await AccountAsync(), Kind, content);
         return Wire.Tag(kind, content);
     }
 

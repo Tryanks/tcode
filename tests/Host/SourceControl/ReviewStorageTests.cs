@@ -115,15 +115,54 @@ public sealed class ReviewStorageTests
     public void MediaTargetsOnlyFollowTheExpectedHostAndRepositoryRoutes()
     {
         using var transport = new ForgeHttp();
-        var github = new ForgeConnection(transport, "github.com", "github", null);
+        Uri? Target(string kind, string host, string url) =>
+            ForgeMedia.Target(new ForgeConnection(transport, host, kind, null), new PullKey(host, "org/repo", 12), url);
+        Uri? GitHub(string url) => Target("github", "github.com", url);
         Assert.AreEqual("https://raw.githubusercontent.com/org/repo/main/file.png",
-            ForgeMedia.Target(github, "https://github.com/org/repo/blob/main/file.png")?.AbsoluteUri);
-        Assert.IsNotNull(ForgeMedia.Target(github, "https://avatars.githubusercontent.com/u/2"));
-        Assert.IsNotNull(ForgeMedia.Target(github, "https://github.com/user-attachments/assets/image-id"));
-        Assert.IsNull(ForgeMedia.Target(github, "http://github.com/user-attachments/assets/id"));
-        Assert.IsNull(ForgeMedia.Target(github, "https://unrelated.example.test/image.png"));
-        var source = new ForgeConnection(transport, "example.test/code", "forgejo", null);
-        Assert.IsNull(ForgeMedia.Target(source, "https://example.test/other/image.png"));
-        Assert.IsNotNull(ForgeMedia.Target(source, "https://example.test/code/image.png"));
+            GitHub("https://github.com/org/repo/blob/main/file.png")?.AbsoluteUri);
+        Assert.IsNotNull(GitHub("https://avatars.githubusercontent.com/u/2"));
+        Assert.IsNotNull(GitHub("https://github.com/user-attachments/assets/image-id"));
+        Assert.IsNull(GitHub("http://github.com/user-attachments/assets/id"));
+        Assert.IsNull(GitHub("https://unrelated.example.test/image.png"));
+        Assert.IsNull(Target("forgejo", "example.test/code", "https://example.test/other/image.png"));
+        Assert.IsNotNull(Target("forgejo", "example.test/code", "https://example.test/code/org/repo/attachments/image.png"));
+        Assert.IsNull(Target("gitea", "example.test/code", "https://example.test/code/org/other/attachments/image.png"));
+        Assert.IsNotNull(Target("gitlab", "gitlab.com", "https://gitlab.com/org/repo/uploads/id/recording.webm"));
+        Assert.IsNull(Target("gitlab", "gitlab.com", "https://gitlab.com/org/other/uploads/id/recording.webm"));
+        Assert.IsNotNull(Target("bitbucket", "bitbucket.org", "https://bitbucket.org/org/repo/images/d.png"));
+        Assert.IsNull(Target("bitbucket", "bitbucket.org", "https://bitbucket.org/org/other/images/d.png"));
+        const string attachment = "/Project/_apis/git/repositories/repo/pullrequests/12/attachments/d.png";
+        Assert.IsNotNull(Target("azure", "dev.azure.com/test", "https://dev.azure.com/test" + attachment));
+        Assert.IsNull(Target("azure", "dev.azure.com/test", "https://dev.azure.com/another" + attachment));
+        Assert.AreEqual("video/webm", ForgeMedia.Mime("application/octet-stream", "recording.webm"));
+        Assert.IsNull(ForgeMedia.Mime("image/fake data", "media"));
+    }
+
+    [TestMethod]
+    public void MediaLinksAreBoundToTheCurrentPullAndAccountIncludingLoadedReplies()
+    {
+        const string url = "https://github.com/user-attachments/assets/file";
+        const string avatar = "https://avatars.githubusercontent.com/u/123";
+        var key = new PullKey("github.com", "org/repo", 123);
+        var media = new ConversationMedia();
+        var discussion = new JsonObject
+        {
+            ["description"] = new JsonObject { ["body"] = avatar },
+            ["reviewers"] = new JsonArray(new JsonObject { ["avatar_url"] = avatar + "4" })
+        };
+        media.Remember(key, "alice", "github", discussion);
+        Assert.IsFalse(media.Names(key, "alice", avatar, true));
+        Assert.IsTrue(media.Names(key, "alice", avatar + "4", true));
+        Assert.IsFalse(media.Names(key, "alice", url, false));
+        var reply = new JsonObject
+        {
+            ["body"] = $"![image]({url})",
+            ["author"] = new JsonObject { ["avatar_url"] = avatar }
+        };
+        media.Remember(key, "alice", "github", new JsonObject { ["comments"] = new JsonArray(reply) });
+        Assert.IsTrue(media.Names(key, "alice", url, false));
+        Assert.IsTrue(media.Names(key, "alice", avatar, true));
+        Assert.IsFalse(media.Names(key, "bob", url, false));
+        Assert.IsFalse(media.Names(key with { Number = 100 }, "alice", url, false));
     }
 }
