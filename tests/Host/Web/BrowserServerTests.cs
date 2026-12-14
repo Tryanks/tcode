@@ -36,6 +36,17 @@ public sealed class BrowserServerTests
     }
 
     [TestMethod]
+    public void LocalHttpsIdentityCanBeReopenedByTheNextHost()
+    {
+        using var profile = new TemporaryProfile();
+        using var first = BrowserOptions.Local.LoadCertificate(profile.Root);
+        using var next = BrowserOptions.Local.LoadCertificate(profile.Root);
+        Assert.AreEqual(first.GetCertHashString(HashAlgorithmName.SHA256), next.GetCertHashString(HashAlgorithmName.SHA256));
+        Assert.IsTrue(next.HasPrivateKey);
+        Assert.IsTrue(next.MatchesHostname("127.0.0.1"));
+    }
+
+    [TestMethod]
     public async Task HttpsSignInIssuesAnHttpOnlyCookieAndRevocationTerminatesTheLiveView()
     {
         using var profile = new TemporaryProfile();
