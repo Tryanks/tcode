@@ -1482,6 +1482,8 @@ impl AppState {
             preparing_turn: session.preparing_turn(),
             goal_control: meta.provider.caps().goals,
             manual_compaction: meta.provider.caps().manual_compaction,
+            side_questions: meta.provider.caps().side_questions
+                && !session.timeline.turns.is_empty(),
             background_control: meta.provider.caps().background,
             harness_option_labels: matches!(
                 meta.provider.caps().option_descriptors,

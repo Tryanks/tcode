@@ -566,6 +566,7 @@ impl SessionActor for PiActor {
             | SessionCommand::SetGoal { .. }
             | SessionCommand::ClearGoal
             | SessionCommand::ReadAccountUsage { .. }
+            | SessionCommand::AskSideQuestion { .. }
             | SessionCommand::Shutdown => Ok(()),
         }
     }

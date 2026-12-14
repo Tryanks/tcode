@@ -1180,6 +1180,31 @@ impl AppState {
         Ok(())
     }
 
+    pub fn ask_side_question(
+        &mut self,
+        target_id: &str,
+        question: String,
+        cx: &mut HostCx,
+    ) -> Result<smol::channel::Receiver<Result<agent::SideAnswer, String>>, ProtocolError> {
+        let active = self
+            .resident_mut(target_id)
+            .ok_or_else(|| provider_command_error("The thread is not open."))?;
+        if !active.meta.provider.caps().side_questions {
+            return Err(provider_command_error(
+                "This thread cannot take a side question.",
+            ));
+        }
+        let (reply, answer) = smol::channel::bounded(1);
+        let command = SessionCommand::AskSideQuestion { question, reply };
+        if let Runtime::Live(commands) = &active.runtime {
+            commands.try_send(command)?;
+            return Ok(answer);
+        }
+        active.side_questions.push(command);
+        self.ensure_session_started(target_id, cx);
+        Ok(answer)
+    }
+
     fn send_provider_operation(
         &mut self,
         id: &str,

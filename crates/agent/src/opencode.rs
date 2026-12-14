@@ -30,6 +30,7 @@ pub fn data_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
         .map(|data| data.join("opencode"))
 }
 
+const SIDE_QUESTION_INSTRUCTIONS: &str = "The user is asking a quick side question about the conversation so far. Answer directly and concisely in markdown from what you already know. Do not call any tools and do not take any actions.";
 const PERMISSION_MODE: &str = "permission_mode";
 const EFFORT: &str = crate::EFFORT_OPTION_ID;
 const AGENT: &str = "agent";
@@ -629,6 +630,27 @@ impl SessionActor for OpenCodeActor {
                 answers,
             } => self.respond_user_input(request_id, answers).await?,
             SessionCommand::SetOption { id, value } => self.set_option(&id, value).await?,
+            SessionCommand::AskSideQuestion { question, reply } => {
+                let http = self.http.clone();
+                let path = self.session_path("generate");
+                crate::process::unblock(move || {
+                    let body = json!({
+                        "prompt": format!("{SIDE_QUESTION_INSTRUCTIONS}\n\n---\n{question}"),
+                    });
+                    let answer = http
+                        .post(&path, &body)
+                        .map(|response| crate::SideAnswer {
+                            text: response
+                                .str_ptr("/data/text")
+                                .map(str::to_owned)
+                                .filter(|text| !text.trim().is_empty()),
+                            instructions: Some(SIDE_QUESTION_INSTRUCTIONS.to_owned()),
+                        })
+                        .map_err(|error| error.to_string());
+                    let _ = reply.try_send(answer);
+                })
+                .detach();
+            }
             SessionCommand::Compact => {
                 self.http
                     .post(&self.session_path("compact"), &json!({}))

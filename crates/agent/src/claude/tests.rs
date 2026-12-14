@@ -780,6 +780,43 @@ fn replayed_user_message_exposes_native_turn_checkpoint() {
 }
 
 #[test]
+fn a_side_question_is_answered_beside_the_running_turn_and_stays_out_of_it() {
+    let mut m = Mapper::new();
+    m.start_turn();
+    let (reply, answer) = smol::channel::bounded(1);
+    let asked = m.ask_side_question("What is the secret word?".into(), reply);
+    assert_eq!(
+        asked["request"],
+        j(r#"{"subtype":"side_question","question":"What is the secret word?"}"#)
+    );
+    let progress = format!(
+        r#"{{"type":"system","subtype":"control_request_progress","request_id":"{}","status":"started","uuid":"u-1","session_id":"s1"}}"#,
+        req_id(&asked)
+    );
+    assert!(feed(&mut m, &progress).is_empty());
+    assert!(
+        m.on_message(ctrl_ok(
+            req_id(&asked),
+            j(r#"{"response":"PELICAN","synthetic":false}"#)
+        ))
+        .is_empty()
+    );
+    assert_eq!(
+        answer.try_recv().unwrap(),
+        Ok(crate::SideAnswer {
+            text: Some("PELICAN".into()),
+            instructions: None,
+        })
+    );
+
+    let (reply, answer) = smol::channel::bounded(1);
+    let asked = m.ask_side_question("Anything?".into(), reply);
+    let error = "Unsupported control request subtype: side_question";
+    m.on_message(ctrl_err_code(req_id(&asked), error, "unsupported_request"));
+    assert_eq!(answer.try_recv().unwrap(), Err(error.to_owned()));
+}
+
+#[test]
 fn rewind_preview_interruption_and_files_fallback_behave_as_expected() {
     let mut m = Mapper::new();
     assert_eq!(

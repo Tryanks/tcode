@@ -142,6 +142,7 @@ crate::wire::wire_types! {
         StopBackgroundTask { session_id: String, task_id: Option<String> },
         MoveToBackground { session_id: String, item_id: String },
         CompactContext { session_id: String },
+        AskSideQuestion { session_id: String, question: String },
         SetGoal { session_id: String, objective: Option<String>, status: Option<agent::GoalStatus> },
         ClearGoal { session_id: String },
         RespondApproval { session_id: String, request_id: String, decision: ApprovalDecision },
@@ -172,6 +173,7 @@ crate::wire::wire_types! {
         ChildrenSettled(SettleChildrenResult),
         TokenCheck(tcode_core::settings::TokenCheck),
         RewindPreview(agent::RewindPreviewResult),
+        SideAnswer(agent::SideAnswer),
         Unsent(Vec<UnsentMessage>),
     }
     pub struct UnsentMessage { pub text: String, pub attachments: Vec<agent::Attachment> }
@@ -204,7 +206,7 @@ impl Command {
             MarkSessionUnread MarkSessionRead SetDraftWorkspace SetDraftText SendTurn
             ScheduleTurn ConfirmRelayAndSend Steer SteerQueued DropQueued MoveQueued
             RetryTurn Interrupt StopBackgroundTask MoveToBackground ForceTerminate
-            CompactContext SetGoal ClearGoal RespondApproval RespondUserInput SetActiveModel
+            CompactContext AskSideQuestion SetGoal ClearGoal RespondApproval RespondUserInput SetActiveModel
             SetActiveCollaboration SetActiveOption LoadBranches CheckoutBranch RewindTurn
             PreviewRewind UndoRewind OpenRewoundBranch
         }
@@ -235,6 +237,7 @@ impl Command {
                 | Self::RefreshHostCredentials
                 | Self::RunPullRequestAction { .. }
                 | Self::PreviewRewind { .. }
+                | Self::AskSideQuestion { .. }
                 | Self::RefreshProviderStatus
                 | Self::RefreshProviderUsage
                 | Self::CheckProviderVersions

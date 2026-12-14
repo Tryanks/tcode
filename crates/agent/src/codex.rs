@@ -740,6 +740,11 @@ enum PendingRequest {
     GoalChange,
     GoalSnapshot,
     AccountUsage(Sender<Result<Value, String>>),
+    SideQuestionTurn {
+        question: String,
+        reply: Sender<Result<crate::SideAnswer, String>>,
+    },
+    SideQuestion(Sender<Result<crate::SideAnswer, String>>),
     BackgroundTerminalList,
     BackgroundTerminalStop {
         method: &'static str,
@@ -1325,6 +1330,16 @@ impl SessionActor for Actor {
                 "thread/goal/clear",
                 json!({ "threadId": self.thread_id, "origin": "user" }),
                 PendingRequest::GoalChange,
+            ),
+            SessionCommand::AskSideQuestion { question, reply } => self.request(
+                "thread/turns/list",
+                json!({
+                    "threadId": self.thread_id,
+                    "limit": 1,
+                    "sortDirection": "desc",
+                    "itemsView": "notLoaded",
+                }),
+                PendingRequest::SideQuestionTurn { question, reply },
             ),
             SessionCommand::ReadAccountUsage { reply } => self.request(
                 "account/rateLimits/read",
@@ -2063,6 +2078,35 @@ impl Actor {
             .await;
     }
 
+    fn sample_latest_turn(
+        &mut self,
+        turns: &Value,
+        question: String,
+        reply: Sender<Result<crate::SideAnswer, String>>,
+    ) {
+        if let Some(error) = turns.get("error") {
+            let _ = reply.try_send(Err(describe_rpc_error(error)));
+            return;
+        }
+        let Some(turn_id) = turns.str_ptr("/result/data/0/id").map(str::to_owned) else {
+            let _ = reply.try_send(Err("Codex has no turn to ask about yet".to_owned()));
+            return;
+        };
+        let params = json!({
+            "threadId": self.thread_id,
+            "expectedTurnId": turn_id,
+            "allowInProgressTurn": true,
+            "prompt": question,
+        });
+        if let Err(error) = self.request(
+            "thread/sample",
+            params,
+            PendingRequest::SideQuestion(reply.clone()),
+        ) {
+            let _ = reply.try_send(Err(error));
+        }
+    }
+
     fn request(&mut self, method: &str, params: Value, kind: PendingRequest) -> Result<(), String> {
         let id = self.next_id;
         self.next_id += 1;
@@ -2180,6 +2224,26 @@ impl Actor {
             let pending = self.pending_requests.remove(&id);
             let reread_background_terminals =
                 matches!(pending, Some(PendingRequest::BackgroundTerminalStop { .. }));
+            let pending = match pending {
+                Some(PendingRequest::SideQuestionTurn { question, reply }) => {
+                    self.sample_latest_turn(&value, question, reply);
+                    return;
+                }
+                Some(PendingRequest::SideQuestion(reply)) => {
+                    let _ = reply.try_send(match value.get("error") {
+                        Some(error) => Err(describe_rpc_error(error)),
+                        None => Ok(crate::SideAnswer {
+                            text: value
+                                .str_ptr("/result/text")
+                                .map(str::to_owned)
+                                .filter(|text| !text.trim().is_empty()),
+                            instructions: None,
+                        }),
+                    });
+                    return;
+                }
+                other => other,
+            };
             if let Some(PendingRequest::AccountUsage(reply)) = &pending {
                 let result = match value.get("error") {
                     Some(error) => Err(describe_rpc_error(error)),

@@ -282,6 +282,8 @@ pub(super) fn pending_name(request: Option<&PendingRequest>) -> &'static str {
         Some(PendingRequest::GoalChange) => "thread/goal",
         Some(PendingRequest::GoalSnapshot) => "thread/goal/get",
         Some(PendingRequest::AccountUsage(_)) => "account/rateLimits/read",
+        Some(PendingRequest::SideQuestionTurn { .. }) => "thread/turns/list",
+        Some(PendingRequest::SideQuestion(_)) => "thread/sample",
         None => "unknown",
     }
 }

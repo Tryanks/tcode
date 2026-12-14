@@ -124,6 +124,7 @@ pub struct ActiveSession {
     pub(super) interrupt_requested: bool,
     pub(super) interrupt_requested_at: Option<u64>,
     pub(super) requested_command: Option<SessionCommand>,
+    pub(super) side_questions: Vec<SessionCommand>,
     pub(super) background_task_count: usize,
     pub(super) background: super::background::BackgroundWork,
     pub(super) mcp_servers_attached: bool,
@@ -185,7 +186,7 @@ impl ActiveSession {
                 live_collaboration_brief confirmed_option_selections confirmed_model
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
                 delivery_in_flight pending_steers turn_space turn_policy turn_in_flight
-                turn_woken_by_control interrupt_requested interrupt_requested_at requested_command
+                turn_woken_by_control interrupt_requested interrupt_requested_at requested_command side_questions
                 background_task_count background idle_since provider_options terminal_workspace _pump
             ]
         }
@@ -448,6 +449,7 @@ impl ActiveSession {
         self.interrupt_requested = false;
         self.interrupt_requested_at = None;
         self.requested_command = None;
+        self.side_questions.clear();
         self.background_task_count = 0;
         self.background.clear();
         self._pump = None;

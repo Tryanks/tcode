@@ -61,6 +61,7 @@ pub struct ComposerState {
     pub goal: Option<agent::Goal>,
     pub goal_control: Option<agent::GoalControl>,
     pub manual_compaction: bool,
+    pub side_questions: bool,
     pub usage: Option<tcode_core::usage::ProviderUsage>,
     pub provider: Option<agent::ProviderKind>,
     pub queue: Option<ComposerQueue>,
@@ -211,6 +212,7 @@ pub(crate) fn composer_state(
         goal: status.and_then(|status| status.goal.clone()),
         goal_control: status.and_then(|status| status.goal_control),
         manual_compaction: status.is_some_and(|status| status.manual_compaction),
+        side_questions: status.is_some_and(|status| status.side_questions),
         usage,
         provider,
         queue: status.map(|status| ComposerQueue {
