@@ -1,13 +1,19 @@
 ARG BINARY_SOURCE=source
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS source
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS web
 WORKDIR /src
 COPY global.json ./
 RUN dotnet workload install wasm-tools --skip-manifest-update
 COPY . .
 RUN dotnet publish src/Web -c Release -o /browser
-ARG TARGETARCH
-RUN dotnet publish src/Tcode -c Release -a "$TARGETARCH" --self-contained true \
+
+# Link Fuju with the system compiler for the target architecture.
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS source
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential
+COPY . .
+COPY --from=web /browser /browser
+RUN dotnet publish src/Tcode -c Release --self-contained true \
     -p:TcodeWebRoot=/browser/wwwroot -o /out
 
 FROM scratch AS release

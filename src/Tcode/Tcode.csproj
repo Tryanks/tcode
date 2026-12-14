@@ -24,5 +24,6 @@
   <Import Project="ToolsPreviewWindows.props" />
   <Import Project="PairLinks.targets" />
   <Import Project="WebBundle.targets" />
+  <Import Project="DesktopNative.targets" />
   <Import Project="../Notices.targets" />
 </Project>

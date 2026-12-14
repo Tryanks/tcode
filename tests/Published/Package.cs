@@ -28,7 +28,7 @@ internal sealed class Package : IAsyncDisposable
         Assert.IsTrue(File.Exists(executable), $"Missing {filename} in {published}");
     }
 
-    private Process Launch(string profile, params string[] args)
+    internal Process Launch(string profile, params string[] args)
     {
         var info = new ProcessStartInfo(executable)
         {
