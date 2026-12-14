@@ -20,6 +20,13 @@ internal sealed class MessageDraft(string? initial = null)
     {
         get { _ = Changes.Value; return SelectingFiles.Value || Transfers.Count != 0; }
     }
+    internal bool HasText => FinishSpeech != null || !string.IsNullOrWhiteSpace(Text.Value);
+
+    internal bool CanSubmit(JsonNode? status) =>
+        !Busy.Value && !FilesUnsettled && (bool?)status?["conversation_read_only"] != true &&
+        (HasText || Files.Count > 0 || status?["terminal_contexts"] is JsonArray { Count: > 0 } ||
+         status?["review_comment_drafts"] is JsonArray { Count: > 0 });
+
     internal int TextVersion { get; private set; }
     internal bool AwaitingStatus { get; set; }
     internal TextEditorNode? Editor { get; set; }

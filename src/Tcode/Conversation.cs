@@ -639,11 +639,9 @@ public sealed partial class Workspace
         _ = Revision;
         _ = draft.Changes.Value;
         if (SessionId.Length == 0 || ViewOnly || Flag(SessionStatus, "conversation_read_only") || draft.Busy.Value) return false;
-        bool hasText = draft.FinishSpeech != null || !string.IsNullOrWhiteSpace(draft.Text.Value);
         if (BlockingQuestion is { } request)
-            return hasText && !RequestPage(SessionId, Field(request, "request_id")).Sending.Value;
-        return !draft.FilesUnsettled && !Flag(SessionStatus, "checkout_blocked") && (hasText || draft.Files.Count != 0 ||
-            Elements(SessionStatus?["terminal_contexts"]).Any() || Elements(SessionStatus?["review_comment_drafts"]).Any());
+            return draft.HasText && !RequestPage(SessionId, Field(request, "request_id")).Sending.Value;
+        return draft.CanSubmit(SessionStatus);
     }
 
     private async Task SubmitMessage(string host, string id, MessageDraft draft, bool steer)

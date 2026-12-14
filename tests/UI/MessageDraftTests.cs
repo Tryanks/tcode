@@ -6,6 +6,34 @@ namespace Tcode.Tests;
 public sealed class MessageDraftTests
 {
     [TestMethod]
+    public void ACheckoutLockDuringATurnAllowsQueueAndSteerButNoReadOnlyOrIncompleteMessage()
+    {
+        var status = new JsonObject
+        {
+            ["running_turn"] = new JsonObject { ["turn"] = 1 },
+            ["checkout_blocked"] = true,
+            ["supports_steering"] = true
+        };
+        var draft = new MessageDraft("follow up");
+        Assert.IsTrue(draft.CanSubmit(status));
+        status["supports_steering"] = false;
+        Assert.IsTrue(draft.CanSubmit(status));
+        status["conversation_read_only"] = true;
+        Assert.IsFalse(draft.CanSubmit(status));
+        status["conversation_read_only"] = false;
+        draft.SelectingFiles.Value = true;
+        Assert.IsFalse(draft.CanSubmit(status));
+        draft.SelectingFiles.Value = false;
+        draft.Edit(" ");
+        Assert.IsFalse(draft.CanSubmit(status));
+        status["terminal_contexts"] = new JsonArray(new JsonObject { ["id"] = 2 });
+        Assert.IsTrue(draft.CanSubmit(status));
+        status.Remove("terminal_contexts");
+        status["review_comment_drafts"] = new JsonArray(new JsonObject { ["text"] = "Review" });
+        Assert.IsTrue(draft.CanSubmit(status));
+    }
+
+    [TestMethod]
     public void SharedChangesRespectLocalTypingCompositionAndDictation()
     {
         var draft = new MessageDraft("seed");
