@@ -35,6 +35,20 @@ public sealed class MessageDraftTests
     }
 
     [TestMethod]
+    public void ARevertedEditSurvivesTheEarlierWriteEchoAndMissingMetadata()
+    {
+        var draft = new MessageDraft("");
+        draft.Edit("changed");
+        draft.Edit("");
+        draft.Synchronize(null, false);
+        draft.Synchronize("changed", false);
+        Assert.AreEqual("", draft.Text.Value);
+        draft.Synchronize("", false);
+        draft.Synchronize("on phone", false);
+        Assert.AreEqual("on phone", draft.Text.Value);
+    }
+
+    [TestMethod]
     public void AcknowledgementClearsOnlyTheSentVersionAndAttachments()
     {
         var draft = new MessageDraft("word");

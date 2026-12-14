@@ -93,17 +93,25 @@ public sealed partial class Workspace
             case "index_snapshot":
                 foreach (var (key, saved) in messageDrafts)
                     if (key.Host == HostId && ThreadMeta(key.Session) is { } meta)
+                    {
                         saved.Synchronize((string?)meta["draft_text"], saved.Editor?.IsComposing == true);
+                        if (meta["draft_text"] != null) ResumePendingDraft(key.Session, saved);
+                    }
                 break;
             case "index_upsert_session":
                 if (messageDrafts.TryGetValue((HostId, Field(content, "id")), out var changed))
+                {
                     changed.Synchronize((string?)content?["draft_text"], changed.Editor?.IsComposing == true);
+                    if (content?["draft_text"] != null) ResumePendingDraft(Field(content, "id"), changed);
+                }
                 break;
             case "index_remove_session":
                 if (messageDrafts.Remove((HostId, Field(content, "session_id")), out var removed))
                     foreach (var transfer in removed.Transfers) transfer.Active?.Cancel();
                 break;
             case "session_status_replaced":
+                if (Flag(SessionStatus, "draft") && messageDrafts.TryGetValue((HostId, SessionId), out var active))
+                    ResumePendingDraft(SessionId, active);
                 TrackStops();
                 DiscardResolvedRequests();
                 RefillQueuedMessage();
@@ -584,26 +592,39 @@ public sealed partial class Workspace
         };
     }
 
-    private async void UpdateMessageText(string id, MessageDraft draft, string text)
+    private void UpdateMessageText(string id, MessageDraft draft, string text)
     {
         draft.Edit(text);
-        int version = draft.TextVersion;
+        _ = PublishDraft(HostId, id, draft, draft.TextVersion);
+    }
+
+    private void ResumePendingDraft(string id, MessageDraft draft)
+    {
+        if (!draft.AwaitingStatus) return;
+        draft.AwaitingStatus = false;
+        _ = PublishDraft(HostId, id, draft, draft.TextVersion);
+    }
+
+    private async Task PublishDraft(string host, string id, MessageDraft draft, int version)
+    {
         var owner = paneOwner ?? this;
-        if (ThreadMeta(id)?["draft_text"] == null && (id != SessionId || !Flag(SessionStatus, "draft"))) return;
         var cancelled = owner.Unmounted;
-        try
+        try { await Task.Delay(200, cancelled).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { return; }
+        window.Post(() =>
         {
-            await Task.Delay(200, cancelled).ConfigureAwait(false);
-            window.Post(() =>
+            if (cancelled.IsCancellationRequested || draft.TextVersion != version || owner.HostId != host ||
+                !owner.messageDrafts.TryGetValue((host, id), out var current) || !ReferenceEquals(current, draft)) return;
+            if (draft.Editor is { IsMounted: true, IsComposing: true } || draft.FinishSpeech != null)
             {
-                if (cancelled.IsCancellationRequested || draft.TextVersion != version || draft.Editor?.IsComposing == true ||
-                    draft.FinishSpeech != null || !owner.messageDrafts.TryGetValue((owner.HostId, id), out var current) ||
-                    !ReferenceEquals(current, draft)) return;
-                if (owner.ThreadMeta(id)?["draft_text"] != null || SessionId == id && Flag(SessionStatus, "draft"))
-                    owner.Command("set_draft_text", new() { ["session_id"] = id, ["text"] = text });
-            });
-        }
-        catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
+                _ = PublishDraft(host, id, draft, version);
+                return;
+            }
+            var shared = owner.ThreadMeta(id)?["draft_text"] != null || SessionId == id && Flag(SessionStatus, "draft");
+            draft.AwaitingStatus = !shared && (SessionId != id || SessionStatus == null);
+            if (shared && !owner.ViewOnly)
+                owner.Command("set_draft_text", new() { ["session_id"] = id, ["text"] = draft.Text.Value });
+        });
     }
 
     private bool CanSend(MessageDraft draft)

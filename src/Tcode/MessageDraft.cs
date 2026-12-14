@@ -21,6 +21,7 @@ internal sealed class MessageDraft(string? initial = null)
         get { _ = Changes.Value; return SelectingFiles.Value || Transfers.Count != 0; }
     }
     internal int TextVersion { get; private set; }
+    internal bool AwaitingStatus { get; set; }
     internal TextEditorNode? Editor { get; set; }
 
     private readonly Signal<Action<bool>?> speech = new(null);
@@ -31,7 +32,8 @@ internal sealed class MessageDraft(string? initial = null)
     internal void Edit(string text)
     {
         TextVersion++;
-        localEdit = text != (hosted ?? "");
+        AwaitingStatus = false;
+        localEdit = localEdit || text != (hosted ?? "");
         Text.Value = text;
     }
 
@@ -40,17 +42,15 @@ internal sealed class MessageDraft(string? initial = null)
         if (text == null)
         {
             hosted = null;
-            localEdit = false;
             return;
         }
-        if (text == hosted) return;
         if (text == Text.Value)
         {
             hosted = text;
             localEdit = false;
             return;
         }
-        if (composing || FinishSpeech != null || Busy.Value || localEdit) return;
+        if (text == hosted || composing || FinishSpeech != null || Busy.Value || localEdit) return;
         hosted = text;
         TextVersion++;
         Text.Value = text;
@@ -65,7 +65,11 @@ internal sealed class MessageDraft(string? initial = null)
 
     internal void Complete(int version, IEnumerable<MessageFile> sent)
     {
-        if (TextVersion == version) Edit("");
+        if (TextVersion == version)
+        {
+            Edit("");
+            localEdit = false;
+        }
         foreach (var file in sent) Files.Remove(file);
         Changes.Value++;
     }
