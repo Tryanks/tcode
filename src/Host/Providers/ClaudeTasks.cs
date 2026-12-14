@@ -14,13 +14,8 @@ internal sealed partial class ClaudeSession
     private readonly HashSet<string> childRecords = [];
     private string? previousCwd;
 
-    private void StartTool(JsonObject block, string? parent)
-    {
-        if (block.Text("id") is not { } id || block.Text("name") is not { } name) return;
-        var input = block.Object("input") ?? new();
-        if (name is "TodoWrite" or "TodoRead" && input["todos"] is JsonArray && parent is null)
-            Emit(AgentKind.PlanUpdated, new JsonObject { ["turn_id"] = TurnId, ["steps"] = ProviderContent.Steps(input, "todos") });
-        var item = name switch
+    internal static JsonObject StartContent(string name, JsonObject input)
+        => name switch
         {
             "Agent" or "Task" => new JsonObject
             {
@@ -35,6 +30,37 @@ internal sealed partial class ClaudeSession
             "EnterPlanMode" => new JsonObject { ["kind"] = "plan_mode_entered", ["reason"] = input.Text("reason") },
             _ => ToolItem(name, input)
         };
+
+    internal static JsonObject FinishContent(JsonObject item, JsonObject block, JsonObject? result, string status)
+    {
+        var kind = item.Text("kind");
+        var name = item.Text("name") ?? "";
+        item = item.Copy();
+        var mapped = ToolItem(name, item["input"], block["content"], status);
+        var output = mapped.Text("output");
+        if (item.ContainsKey("status")) item["status"] = status;
+        switch (kind)
+        {
+            case "subagent":
+                item["summary"] = result.Text("handback") ?? result.Text("handbackReport") ?? output;
+                break;
+            case "command_execution":
+                item["exit_code"] = result.Number("exitCode");
+                item["output"] = output ?? "";
+                break;
+            case "file_change": item["output"] = output; break;
+            case "tool_call": item = mapped; break;
+        }
+        return item;
+    }
+
+    private void StartTool(JsonObject block, string? parent)
+    {
+        if (block.Text("id") is not { } id || block.Text("name") is not { } name) return;
+        var input = block.Object("input") ?? new();
+        if (name is "TodoWrite" or "TodoRead" && input["todos"] is JsonArray && parent is null)
+            Emit(AgentKind.PlanUpdated, new JsonObject { ["turn_id"] = TurnId, ["steps"] = ProviderContent.Steps(input, "todos") });
+        var item = StartContent(name, input);
         activeTools[id] = item;
         if (parent is not null) parents[id] = parent;
         if (!JsonNode.DeepEquals(item, Content(id))) Item(id, item, parent: parent);
@@ -66,24 +92,11 @@ internal sealed partial class ClaudeSession
             }
         }
         var status = failed ? "failed" : backgroundId is not null ? "in_progress" : "completed";
-        var mapped = ToolItem(name, item["input"], block["content"], status);
-        var output = mapped.Text("output");
-        if (item.ContainsKey("status")) item["status"] = status;
-        switch (kind)
-        {
-            case "subagent":
-                item["summary"] = result.Text("handback") ?? result.Text("handbackReport") ?? output;
-                break;
-            case "command_execution":
-                item["exit_code"] = result.Number("exitCode");
-                item["output"] = output ?? "";
-                break;
-            case "file_change": item["output"] = output; break;
-            case "tool_call": item = mapped; break;
-        }
+        item = FinishContent(item, block, result, status);
         parent ??= parents.GetValueOrDefault(id);
         if (backgroundId is not null)
         {
+            activeTools[id] = item;
             taskTools[backgroundId] = id;
             Item(id, item, parent: parent);
             Background(id, parent);
