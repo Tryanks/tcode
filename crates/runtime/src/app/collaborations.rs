@@ -38,11 +38,8 @@ impl AppState {
             return;
         }
         active.meta.collaboration_id = collaboration_id;
-        let relayed = active.pending_relay.is_some();
         self.refresh_collaboration_briefs();
-        if !relayed {
-            self.preview_draft_or_persist_active(target_id, cx);
-        }
+        self.preview_draft_or_persist_active(target_id, cx);
     }
 
     pub(super) fn collaboration_brief(&self, meta: &SessionMeta) -> Option<String> {

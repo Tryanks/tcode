@@ -98,7 +98,6 @@ pub struct ActiveSession {
     pub branches: Vec<String>,
     pub draft: bool,
     pub(super) draft_device_id: Option<String>,
-    pub(super) pending_relay: Option<PendingRelay>,
     pub(super) runtime: Runtime,
     pub(super) provider_processes: agent::SessionProcesses,
     pub(super) queue_held: bool,
@@ -156,15 +155,6 @@ pub(super) struct LiveSettings {
     pub(super) option_selections: Vec<OptionSelection>,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct PendingRelay {
-    pub(super) from_provider: ProviderKind,
-    pub(super) from_model: Option<String>,
-    pub(super) from_profile: Option<String>,
-    pub(super) from_acp_agent: Option<String>,
-    pub(super) from_options: Vec<OptionSelection>,
-}
-
 impl ActiveSession {
     pub(super) fn new(
         meta: SessionMeta,
@@ -190,7 +180,7 @@ impl ActiveSession {
                 provider_commands: provider_commands;
             ]
             [
-                timeline git_branch branches draft_device_id pending_relay provider_processes
+                timeline git_branch branches draft_device_id provider_processes
                 queue_held live_model live_option_selections collaboration_brief
                 live_collaboration_brief confirmed_option_selections confirmed_model
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
@@ -202,13 +192,16 @@ impl ActiveSession {
     }
 
     pub(super) fn pending_relay_source(&self) -> PendingRelay {
-        self.pending_relay.clone().unwrap_or_else(|| PendingRelay {
-            from_provider: self.meta.provider,
-            from_model: self.meta.model.clone(),
-            from_profile: self.meta.profile_id.clone(),
-            from_acp_agent: self.meta.acp_agent_id.clone(),
-            from_options: self.meta.option_selections.clone(),
-        })
+        self.meta
+            .pending_relay
+            .clone()
+            .unwrap_or_else(|| PendingRelay {
+                from_provider: self.meta.provider,
+                from_model: self.meta.model.clone(),
+                from_profile: self.meta.profile_id.clone(),
+                from_acp_agent: self.meta.acp_agent_id.clone(),
+                from_options: self.meta.option_selections.clone(),
+            })
     }
 
     pub(super) fn resume_cursor_for_fresh_provider(&mut self) {
@@ -216,7 +209,7 @@ impl ActiveSession {
         self.meta.resume_cursor = None;
         self.meta.pending_fork = None;
         self.meta.session_transfer_from = None;
-        self.pending_relay = None;
+        self.meta.pending_relay = None;
     }
 
     pub(super) fn model_changed_while_live(&self) -> bool {
@@ -360,7 +353,7 @@ impl ActiveSession {
 
     fn profile_changed_while_live(&self) -> bool {
         matches!(self.runtime, Runtime::Live(_))
-            && self.pending_relay.is_none()
+            && self.meta.pending_relay.is_none()
             && self.live_profile_id != self.meta.profile_id
     }
 
@@ -590,7 +583,7 @@ impl ActiveSession {
 
     pub(super) fn park_pending_relay(&mut self, source: PendingRelay) -> bool {
         if has_meaningful_history(&self.timeline) {
-            self.pending_relay = Some(source);
+            self.meta.pending_relay = Some(source);
             false
         } else {
             self.resume_cursor_for_fresh_provider();

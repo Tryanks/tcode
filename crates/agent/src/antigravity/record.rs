@@ -238,7 +238,7 @@ fn read_record_state(record: &Path) -> Result<Option<RecordState>, String> {
 
 pub(super) fn normalize_served_model(raw: &str) -> String {
     let trimmed = raw.trim();
-    for suffix in ["-minimal", "-low", "-medium", "-high", "-max"] {
+    for suffix in ["-minimal", "-low", "-medium", "-high", "-xhigh", "-max"] {
         if let Some(base) = trimmed.strip_suffix(suffix)
             && !base.is_empty()
         {
@@ -461,6 +461,8 @@ mod tests {
                 r#"{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high"}"#,
                 "\n",
                 r#"{"step_index":2,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-low"}"#,
+                "\n",
+                r#"{"step_index":3,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-xhigh"}"#,
                 "\n",
             ),
         )

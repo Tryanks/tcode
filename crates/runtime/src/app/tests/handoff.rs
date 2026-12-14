@@ -48,6 +48,64 @@ fn profile_switch_within_one_provider_requires_a_relay() {
 }
 
 #[test]
+fn a_provider_switch_awaiting_its_relay_survives_a_restart() {
+    let test_store = TestStore::new("tcode-relay-restart-test");
+    stored_thread(
+        &test_store,
+        "switched",
+        ProviderKind::Antigravity,
+        &test_store.root().join("thread"),
+        |m| {
+            m.model = Some("gemini-4-neon".into());
+            m.resume_cursor = Some(native("agy-1"));
+        },
+    );
+    for (ts, ev) in [ev::user("user-1", "hello"), completed_turn("turn-1")]
+        .iter()
+        .enumerate()
+    {
+        test_store.append_event("switched", ts as u64, ev).unwrap();
+    }
+    let relay = Some(("Antigravity".to_owned(), "Claude Code".to_owned()));
+    {
+        let cx = &mut TestAppContext::default();
+        let (state, _providers) = played_host(cx, &test_store);
+        state.open(cx, "switched");
+        state
+            .set_model(
+                cx,
+                "switched",
+                ProviderKind::ClaudeCode,
+                Some("claude-opus-5"),
+                None,
+            )
+            .unwrap();
+        assert_eq!(cx.seen().status("switched").relay_confirmation, relay);
+        cx.run_until_parked();
+    }
+
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, &test_store);
+    state.open(cx, "switched");
+    assert_eq!(cx.seen().status("switched").relay_confirmation, relay);
+    state.cmd_ok(
+        cx,
+        Command::ConfirmRelayAndSend {
+            session_id: "switched".into(),
+            text: "go on".into(),
+            attachment_paths: Vec::new(),
+        },
+    );
+    let claude = providers.started(cx, 0);
+    assert_eq!(claude.options.resume, None);
+    let text = claude.next_turn(cx).1;
+    assert!(
+        text.starts_with(tcode_core::relay::RELAY_PREAMBLE) && text.contains("hello"),
+        "{text}"
+    );
+}
+
+#[test]
 fn provider_switch_mid_turn_relays_the_partial_answer() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-mid-turn-relay-test");
