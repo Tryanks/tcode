@@ -122,10 +122,19 @@ internal sealed class Instance : IAsyncDisposable
             return;
         }
         var text = await metrics.GetStringAsync($"http://{worker.Metrics}/metrics", context.RequestAborted);
-        var relayCounters = text.EndsWith("# EOF\n", StringComparison.Ordinal) ? text[..^6] : text;
-        var sample = $"# TYPE traverse_relay_accepts counter\ntraverse_relay_accepts_total {relay.Accepted}\n";
+        var result = new StringBuilder(text.Length + 600);
+        foreach (var line in text.AsSpan().EnumerateLines())
+        {
+            if (line.IsEmpty || line.SequenceEqual("# EOF")) continue;
+            int split = line.IndexOf(' ');
+            if (config.Quic && line.StartsWith("relayserver_qad_") && split > 0 && !line[..split].Contains('{'))
+                result.Append(line[..split]).Append("{component=\"qad\"}").Append(line[split..]).Append('\n');
+            else result.Append(line).Append('\n');
+        }
+        result.Append("# TYPE traverse_relay_accepts counter\ntraverse_relay_accepts_total ")
+            .Append(relay.Accepted).Append('\n').Append(packets.Metrics()).Append("# EOF\n");
         context.Response.ContentType = "application/openmetrics-text; version=1.0.0; charset=utf-8";
-        await context.Response.WriteAsync(relayCounters + sample + packets.Metrics() + "# EOF\n", context.RequestAborted);
+        await context.Response.WriteAsync(result.ToString(), context.RequestAborted);
     }
 
     private async Task DispatchAsync(HttpContext context)

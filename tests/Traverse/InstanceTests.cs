@@ -206,7 +206,7 @@ public sealed partial class InstanceTests
         var local = Local;
         var config = local with
         {
-            Hostname = "localhost",
+            Hostname = "localhost", Metrics = new IPEndPoint(IPAddress.Loopback, 0),
             Tls = new Tls("manual", new IPEndPoint(IPAddress.Loopback, 0), pem, privatePem, null, null),
             Relay = local.Relay with { Bind = new IPEndPoint(IPAddress.Loopback, 0) }
         };
@@ -225,6 +225,8 @@ public sealed partial class InstanceTests
             var manifest = JsonNode.Parse(await secure.GetStringAsync($"https://{tls}/relays.json", Cancel))!;
             Assert.AreEqual($"https://localhost:{tls.Port}/", (string?)manifest["relays"]?[0]?["url"]);
             Assert.AreEqual(quic.Port, (int?)manifest["relays"]?[0]?["quic_port"]);
+            string metrics = await client.GetStringAsync($"http://{server.Metrics}/metrics", Cancel);
+            StringAssert.Contains(metrics, "relayserver_qad_incoming_total{component=\"qad\"} ");
             using var unencrypted = await client.GetAsync($"http://{http}/relay", Cancel);
             Assert.AreEqual(HttpStatusCode.NotFound, unencrypted.StatusCode);
             using var socket = new ClientWebSocket();
