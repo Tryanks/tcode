@@ -31,7 +31,7 @@ public sealed partial class Workspace
             if (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\')
             {
                 var listing = await Query("browse_directories", new() { ["path"] = "" });
-                try { path = EditorBridge.RemotePath(path, (string?)listing?["content"]?["home"]); }
+                try { path = EditorBridge.RemotePath(path, (string?)listing?["content"]?["directory"] ?? (string?)listing?["content"]?["home"]); }
                 catch (ArgumentException) { throw new IOException(L("editor.zed.windows_outside_home")); }
             }
             if (client != connection || thread != SessionId || !CanOpenEditor) return;
