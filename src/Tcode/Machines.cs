@@ -47,6 +47,8 @@ public sealed partial class Machines : Component
             hiddenMembers.Add(id.ToString());
 #if IOS
         var args = Foundation.NSProcessInfo.ProcessInfo.Arguments;
+#elif ANDROID && DEBUG
+        var args = MobileDiagnostics.LaunchArguments();
 #else
         var args = Environment.GetCommandLineArgs();
 #endif
