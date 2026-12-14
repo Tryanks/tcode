@@ -75,22 +75,8 @@ public sealed partial class Workspace
             lifetime.Run(() => { _ = LoadDiff(); });
     }
 
-    private Node GitView(bool webCover = false) => Dynamic(() =>
+    private MenuEntry[] DiffScopes()
     {
-        _ = DiffVersion;
-        _ = Revision;
-        var turns = ToolTurns();
-        var turn = scopePick.Length == 0 ? turns.LastOrDefault() : turns.FirstOrDefault(t => t.Id == scopePick);
-        if (turn == null && !requestedDiff && !string.IsNullOrEmpty((string?)SessionStatus?["cwd"] ?? (string?)SessionMeta?["cwd"]))
-        {
-            requestedDiff = true;
-            var generation = diffRequest;
-            window.Post(() =>
-            {
-                if (generation == diffRequest && requestedDiff) RequestGitDiff();
-            });
-        }
-
         string session = SessionId;
         MenuEntry Item(string title, string key, string? branch = null) =>
             MenuFlyoutItem(title, WindowMenuAnchor.Action(window, () =>
@@ -107,24 +93,58 @@ public sealed partial class Workspace
             string branch = value.ToString();
             items.Add(Item(L("diff.base_branch").Replace("%{branch}", branch), "branch", branch));
         }
-        foreach (var choice in turns.AsEnumerable().Reverse())
+        foreach (var choice in ToolTurns().AsEnumerable().Reverse())
             items.Add(Item(ScopeLabel(choice), choice.Id));
-        string label = ScopeLabel(turn);
-        var scope = Row(Text(label).FontSize(webCover ? 14 : 13).Color(Design.Ink), Design.Icon("chevron-down", 12))
+        return [.. items];
+    }
+
+    private Node GitView(bool webCover = false)
+    {
+        var selection = new Signal<(TurnPatch? Turn, string? Root)>(default);
+        Effect.Start(() =>
+        {
+            _ = Revision;
+            _ = DiffVersion;
+            var turns = ToolTurns();
+            var selected = scopePick.Length == 0 ? turns.LastOrDefault() : turns.FirstOrDefault(t => t.Id == scopePick);
+            selection.Value = (selected, (string?)SessionStatus?["cwd"] ?? (string?)SessionMeta?["cwd"]);
+        });
+        var scope = Row(Text(() => ScopeLabel(selection.Value.Turn)).FontSize(webCover ? 14 : 13).Color(Design.Ink), Design.Icon("chevron-down", 12))
             .AlignItems(Align.Center).Padding(webCover ? 12 : 10, 2).Height(32).Gap(8).CornerRadius(9).Border(1, Design.Border).Hover(s => s.Background(Design.Hover))
             .AccessibleName(L("diff.scope_menu")).TestId("diff-scope");
-        var bar = Row(WindowMenuAnchor.Attach(scope, [.. items]), Spacer().Grow(),
-            Design.IconButton(SplitDiff ? "rows-2" : "columns-2", L(SplitDiff ? "diff.unified_view" : "diff.split_view"), () => SplitDiff = !SplitDiff, 15),
+        var bar = Row(WindowMenuAnchor.Attach(scope, DiffScopes), Spacer().Grow(),
+            Dynamic(() => Design.IconButton(SplitDiff ? "rows-2" : "columns-2",
+                L(SplitDiff ? "diff.unified_view" : "diff.split_view"), () => SplitDiff = !SplitDiff, 15)),
             Design.IconButton("menu", L("diff.toggle_wrap"), () => WrapDiff = !WrapDiff, 15),
-            Design.IconButton(IgnoreWhitespace ? "eye-off" : "eye", L("diff.toggle_whitespace"), () =>
+            Dynamic(() => Design.IconButton(IgnoreWhitespace ? "eye-off" : "eye", L("diff.toggle_whitespace"), () =>
             {
                 IgnoreWhitespace = !IgnoreWhitespace;
-                if (turn == null) RequestGitDiff();
-            }, 15),
+                if (selection.Peek().Turn == null) RequestGitDiff();
+            }, 15)),
             Design.IconButton("case-sensitive", L("diff.toggle_invisibles"), () => ShowInvisibles = !ShowInvisibles, 15))
             .AlignItems(Align.Center).Height(40).Padding(8, 0).Gap(1);
+        return Column(bar, Dynamic(() =>
+        {
+            _ = DiffVersion;
+            var (turn, root) = selection.Value;
+            return DiffContent(turn, root);
+        }).Grow()).AlignItems(Align.Stretch).Grow();
+    }
+
+    private Node DiffContent(TurnPatch? turn, string? root)
+    {
+        if (turn == null && !requestedDiff && !string.IsNullOrEmpty(root))
+        {
+            requestedDiff = true;
+            var generation = diffRequest;
+            window.Post(() =>
+            {
+                if (generation == diffRequest && requestedDiff) RequestGitDiff();
+            });
+        }
+
         JsonNode? files = turn?.Files ?? gitDiff?["changes"];
-        var content = Column(bar).AlignItems(Align.Stretch).Grow();
+        var content = Column().AlignItems(Align.Stretch).Grow();
         if (turn == null && gitDiff is { } current && ToolString(current, "error") is { Length: > 0 } error)
             content.Add(Text(error).Color(Design.Muted).Wrap().Padding(12));
         if (turn == null && ToolBool(gitDiff, "truncated"))
@@ -148,7 +168,7 @@ public sealed partial class Workspace
         }
         else content.Add(ToolEmpty("file", turn == null && gitDiff == null ? "diff.loading" : "diff.empty"));
         return content;
-    });
+    }
 
     private sealed record PatchRow(string Key, string Type, JsonNode File, string FileName,
         UnifiedDiff.Line? Left = null, UnifiedDiff.Line? Right = null, int Added = 0, int Removed = 0,

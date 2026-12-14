@@ -43,7 +43,11 @@ public sealed class DiffReviewTests
         app.Click(app.FindByLabel("Show invisibles"));
         app.Click(app.FindByLabel("Switch to split view"));
         app.RunUntil(() => Has(first) && Has(last));
-        app.Drag(app.FindByTestId(first), app.FindByTestId(last));
+        var initial = app.FindByTestId(first);
+        shell.Revision++;
+        app.RunUntilIdle();
+        Assert.AreSame(initial, app.FindByTestId(first));
+        app.Drag(initial, app.FindByTestId(last));
         app.Click("diff-copy-selected");
         Assert.AreEqual("  一\t= 1;\n  二", app.Platform.TestClipboard.Text);
         app.Click("diff-add-selected");
@@ -59,7 +63,13 @@ public sealed class DiffReviewTests
         Assert.AreEqual(3, (int?)comment["line_end"]);
         Assert.AreEqual(FileName, (string?)comment["file"]);
         Assert.AreEqual("@@ -2,2 +0,0 @@\n-  一\t= 1;\n-  二", (string?)comment["code_excerpt"]);
+        var scope = app.FindByTestId("diff-scope");
         app.Click("diff-scope");
+        shell.Revision++;
+        shell.DiffVersion++;
+        app.RunUntilIdle();
+        Assert.AreSame(scope, app.FindByTestId("diff-scope"));
+        Assert.IsTrue(MenuBehaviour.Of(scope)!.IsOpen);
         app.RunUntil(() => app.FindAllAccessible(SemanticRole.MenuItem)
             .Any(m => m.Name == "Uncommitted changes" && m.Bounds.Width > 0 && m.Bounds.Height > 0));
         app.Click(app.FindByText("Uncommitted changes"));

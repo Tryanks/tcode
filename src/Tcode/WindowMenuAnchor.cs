@@ -19,7 +19,9 @@ internal sealed class WindowMenuAnchor : Layout
         AddChild(anchor);
     }
 
-    internal static Node Attach(Node button, MenuEntry[] options)
+    internal static Node Attach(Node button, MenuEntry[] options) => Attach(button, () => options);
+
+    internal static Node Attach(Node button, Func<MenuEntry[]> options)
     {
         if (!OperatingSystem.IsBrowser()) return button.MenuFlyout(options);
         return button.Semantics(s => s.HasPopup(PopupKind.Menu)).Clickable(() =>
@@ -27,7 +29,7 @@ internal sealed class WindowMenuAnchor : Layout
             for (Node? node = button; node != null; node = node.Parent)
                 if (node is WindowMenuAnchor owner)
                 {
-                    owner.Open(button, options);
+                    owner.Open(button, options());
                     break;
                 }
         });
