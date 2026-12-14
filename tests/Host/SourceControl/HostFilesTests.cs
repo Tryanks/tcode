@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Meziantou.Framework.Imaging;
+using Meziantou.Framework.Imaging.Metadata;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Tcode.Host.Tests;
@@ -11,6 +12,99 @@ public sealed class HostFilesTests
 
     [TestCleanup]
     public void Cleanup() => home.Delete(true);
+
+    [TestMethod]
+    public async Task BrowsingSortsHostFoldersAndKeepsTheParentOfAFolderLink()
+    {
+        var folder = home.CreateSubdirectory("project");
+        folder.CreateSubdirectory("Alpha");
+        folder.CreateSubdirectory("beta");
+        folder.CreateSubdirectory(".hidden");
+        await File.WriteAllTextAsync(Path.Combine(folder.FullName, "notes.md"), "notes");
+        await File.WriteAllBytesAsync(Path.Combine(folder.FullName, "example.PNG"), []);
+        var expected = new List<string> { ".hidden", "Alpha", "beta" };
+        var link = Path.Combine(folder.FullName, "linked");
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, home.CreateSubdirectory("target").FullName);
+            expected.Add("linked");
+        }
+        await using var host = new HostRuntime(home.FullName).Register(new HostFiles(home.FullName));
+        async Task<JsonObject> Browse(string type, string path)
+        {
+            var reply = await host.InvokeAsync(HostPeer.Local, "query", type, new JsonObject
+            {
+                [type == "browse_directories" ? "path" : "directory"] = path
+            });
+            return reply["content"]!.AsObject();
+        }
+        var rows = await Browse("browse_directories", Path.Combine(folder.FullName, "beta", ".."));
+        Assert.AreEqual(home.FullName, rows.Required("parent"));
+        CollectionAssert.AreEqual(expected, rows["entries"]!.AsArray().Select(row => row!.ToString()).ToList());
+        if (!OperatingSystem.IsWindows())
+            Assert.AreEqual(folder.FullName, (await Browse("browse_directories", link)).Required("parent"));
+        var icons = await Browse("browse_icon_images", folder.FullName);
+        expected.Add("example.PNG");
+        CollectionAssert.AreEqual(expected, icons["entries"]!.AsArray().Select(row => (string)row!["name"]!).ToList());
+        await Assert.ThrowsAsync<ProtocolException>(() => Browse("browse_directories", "project"));
+    }
+
+    [TestMethod]
+    public async Task ItemPreviewsRotateExifAndReuseCachedCoverDimensions()
+    {
+        var portrait = Path.Combine(home.FullName, "portrait.jpg");
+        using (var image = new Image<Rgba32>(400, 200, new Rgba32(40, 50, 60)))
+        {
+            image.Metadata.Orientation = ExifOrientation.RightTop;
+            image.Save(portrait);
+        }
+        var bytes = await File.ReadAllBytesAsync(portrait);
+        Assert.AreEqual(ExifOrientation.RightTop, Image.Identify(bytes).Metadata.Orientation);
+        byte[] Preview() => HostFiles.CachedPreviewBytes(home.FullName, bytes, 100, 120);
+        var previews = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(Preview)));
+        foreach (var preview in previews) CollectionAssert.AreEqual(previews[0], preview);
+        var result = Image.Identify(previews[0]);
+        Assert.AreEqual(100, result.Width);
+        Assert.AreEqual(200, result.Height);
+        Assert.AreEqual(ExifOrientation.TopLeft, result.Metadata.Orientation);
+        var cache = Path.Combine(home.FullName, "image-previews-v1");
+        Assert.AreEqual(1, Directory.GetFiles(cache, "*.preview").Length);
+        Assert.AreEqual(60, Image.Identify(HostFiles.PreviewBytes(bytes, 100, 120, false)).Width);
+        var png = Path.Combine(home.FullName, "small.png");
+        using (var image = new Image<Rgba32>(4, 8, new Rgba32(120, 90, 40, 120))) image.Save(png);
+        var small = await File.ReadAllBytesAsync(png);
+        CollectionAssert.AreEqual(small, HostFiles.PreviewBytes(small, 80, 100));
+        Assert.Throws<ProtocolException>(() => HostFiles.CachedPreviewBytes(home.FullName, small, 0, 8));
+    }
+
+    [TestMethod]
+    public async Task IconAntialiasingKeepsColorAtTransparentEdges()
+    {
+        var path = Path.Combine(home.FullName, "edge.png");
+        using (var source = new Image<Rgba32>(512, 256, new Rgba32(0, 0, 0, 0)))
+        {
+            source.Frames[0].ProcessPixelRows(pixels =>
+            {
+                for (int y = 0; y < 256; ++y)
+                    pixels.GetRowSpan(y)[..242].Fill(new Rgba32(255, 0, 0, 255));
+            });
+            source.Save(path);
+        }
+        await using var host = new HostRuntime(home.FullName).Register(new HostFiles(home.FullName));
+        host.Projects["p"] = new JsonObject { ["id"] = "p", ["root"] = home.FullName, ["icon_path"] = path };
+        foreach (var pixels in new[] { 12, 14, 16, 20, 32, 128 })
+        {
+            var reply = await host.InvokeAsync(HostPeer.Local, "query", "read_project_icon", new()
+            {
+                ["project_id"] = "p", ["pixels"] = pixels
+            });
+            using var image = Image.Load<Rgba32>(Convert.FromBase64String(reply.Required("content")));
+            Assert.AreEqual(pixels / 2, image.Height);
+            var edges = Enumerable.Range(0, image.Width).Select(x => image.Frames[0][x, 0]).Where(color => color.A is > 0 and < 255).ToList();
+            Assert.IsNotEmpty(edges);
+            Assert.IsTrue(edges.All(color => color.R >= 254 && color.G == 0 && color.B == 0));
+        }
+    }
 
     [TestMethod]
     public async Task ProjectIconFollowsThePrimaryConfigurationAndExplicitOverride()

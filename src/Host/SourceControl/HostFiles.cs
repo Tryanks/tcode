@@ -134,7 +134,7 @@ internal sealed partial class HostFiles(string scratchRoot) : IHostModule
 
     private static JsonObject Browse(string directory, bool icons)
     {
-        var folder = new DirectoryInfo(WorkspaceAccess.RealPath(directory));
+        var folder = new DirectoryInfo(icons ? WorkspaceAccess.RealPath(directory) : Path.TrimEndingDirectorySeparator(directory));
         var entries = new JsonArray();
         foreach (var item in folder.EnumerateFileSystemInfos()
             .Where(item => item is DirectoryInfo || icons && SupportedIcon(item.Extension))

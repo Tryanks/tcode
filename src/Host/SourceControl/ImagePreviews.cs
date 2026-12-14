@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,7 +12,8 @@ internal sealed partial class HostFiles
 {
     private const int MaxImageBytes = 256 * 1024 * 1024;
     private const int MaxSide = 1024;
-    private readonly Lock cacheLock = new();
+    private static readonly Lock CacheLock = new();
+    private static readonly Lock[] GenerationLocks = Enumerable.Range(0, 64).Select(_ => new Lock()).ToArray();
 
     private static bool SupportedIcon(string extension) =>
         extension.ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".tif" or ".tiff" or ".ico";
@@ -52,7 +54,7 @@ internal sealed partial class HostFiles
         return Render(ReadBounded(path, MaxImageBytes), pixels, pixels, cover: false, icon: true);
     }
 
-    internal static byte[] PreviewBytes(byte[] data, int width, int height, bool cover = false)
+    internal static byte[] PreviewBytes(byte[] data, int width, int height, bool cover = true)
         => Render(data, width, height, cover, icon: false);
 
     private static byte[] Render(byte[] data, int width, int height, bool cover, bool icon)
@@ -76,6 +78,9 @@ internal sealed partial class HostFiles
                 : Math.Min(horizontal, vertical));
             int Side(int v) => Math.Max(1, (int)Math.Round(v * ratio, MidpointRounding.AwayFromZero));
             var target = new Size(Side(info.Width), Side(info.Height));
+            if (!icon && info.IsAnimated == false && info.Format is ImageFormat.Png or ImageFormat.Jpeg &&
+                (int)info.Metadata.Orientation == 1 && ratio == 1 && data.Length <= NetworkLimit)
+                return data;
             using var image = Image.Load<Rgba32>(data, new ImageDecodeOptions
             {
                 FrameLimit = 1,
@@ -100,13 +105,56 @@ internal sealed partial class HostFiles
         catch (ImageException ex) { throw new ProtocolException("invalid_preview", ex.Message); }
     }
 
-    private byte[] CachedPreview(string path, int pixels, bool cover, string dataDirectory)
+    internal static byte[] CachedPreviewBytes(string dataDirectory, byte[] data, int width, int height)
+    {
+        if (data.Length > MaxImageBytes) throw new ProtocolException("invalid_preview", "Image is too large to preview.");
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("bytes\0"u8);
+        hash.AppendData(data);
+        return Cached(dataDirectory, hash, width, height, true, () => PreviewBytes(data, width, height));
+    }
+
+    private static byte[] CachedPreview(string path, int pixels, bool cover, string dataDirectory)
     {
         var info = new FileInfo(path);
         var size = info.Length;
         var modified = info.LastWriteTimeUtc;
-        var identity = Encoding.UTF8.GetBytes($"{path}\0{size}\0{modified.Ticks}\0{pixels}\0{cover}");
-        var name = Convert.ToHexStringLower(SHA256.HashData(identity)) + ".preview";
+        if (size > MaxImageBytes) throw new ProtocolException("invalid_preview", "Image is too large to preview.");
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("file\0"u8);
+        hash.AppendData(Encoding.UTF8.GetBytes(path));
+        Span<byte> identity = stackalloc byte[25];
+        long ticks = (modified - DateTime.UnixEpoch).Ticks;
+        BinaryPrimitives.WriteInt64LittleEndian(identity, size);
+        identity[8] = ticks < 0 ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteUInt128LittleEndian(identity[9..], (UInt128)Math.Abs(ticks) * 100);
+        hash.AppendData(identity);
+        return Cached(dataDirectory, hash, pixels, pixels, cover, () =>
+        {
+            var bytes = PreviewBytes(ReadBounded(path, MaxImageBytes), pixels, pixels, cover);
+            info.Refresh();
+            if (size != info.Length || info.LastWriteTimeUtc != modified)
+                throw new ProtocolException("preview_changed", "Image changed while generating its preview.");
+            return bytes;
+        });
+    }
+
+    private static byte[] Cached(string dataDirectory, IncrementalHash hash, int width, int height, bool cover, Func<byte[]> generate)
+    {
+        if (width is < 1 or > MaxSide || height is < 1 or > MaxSide)
+            throw new ProtocolException("invalid_preview", "The preview dimensions are outside the supported range.");
+        Span<byte> target = stackalloc byte[9];
+        BinaryPrimitives.WriteInt32LittleEndian(target, width);
+        BinaryPrimitives.WriteInt32LittleEndian(target[4..], height);
+        target[8] = cover ? (byte)2 : (byte)0;
+        hash.AppendData(target);
+        var key = hash.GetHashAndReset();
+        lock (GenerationLocks[key[0] % GenerationLocks.Length])
+            return LoadOrGenerate(dataDirectory, Convert.ToHexStringLower(key) + ".preview", generate);
+    }
+
+    private static byte[] LoadOrGenerate(string dataDirectory, string name, Func<byte[]> generate)
+    {
         var cache = new DirectoryInfo(Path.Combine(dataDirectory, "image-previews-v1"));
         var cached = Path.Combine(cache.FullName, name);
         if (File.Exists(cached))
@@ -114,13 +162,10 @@ internal sealed partial class HostFiles
             try { return ReadBounded(cached, MaxImageBytes); }
             catch (IOException) { }
         }
-        var bytes = PreviewBytes(ReadBounded(path, MaxImageBytes), pixels, pixels, cover);
-        info.Refresh();
-        if (size != info.Length || info.LastWriteTimeUtc != modified)
-            throw new ProtocolException("preview_changed", "Image changed while generating its preview.");
+        var bytes = generate();
         try
         {
-            lock (cacheLock)
+            lock (CacheLock)
             {
                 cache.Create();
                 var temp = Path.Combine(cache.FullName, $"{Guid.NewGuid():N}.tmp");
