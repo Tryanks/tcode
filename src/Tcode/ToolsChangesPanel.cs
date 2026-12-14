@@ -10,7 +10,7 @@ public sealed partial class Workspace
     private static readonly ColorToken AddedBand = ColorToken.Define(Color.Argb(0x2126AC47), Color.Argb(0x282CA34A));
     private static readonly ColorToken RemovedBand = ColorToken.Define(Color.Argb(0x1DF04444), Color.Argb(0x28EB5056));
     private readonly HashSet<string> foldedFiles = new(StringComparer.Ordinal);
-    private readonly HashSet<string> expandedGaps = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DiffDocument.Reveal> expandedGaps = new(StringComparer.Ordinal);
     private string scopePick = "";
     private bool requestedDiff;
     [State] private partial bool ShowInvisibles { get; set; }
@@ -113,7 +113,9 @@ public sealed partial class Workspace
             content.Add(Text(error).Color(Design.Muted).Wrap().Padding(12));
         if (turn == null && ToolBool(gitDiff, "truncated"))
             content.Add(Text(L("diff.truncated")).Color(Design.Muted).Wrap().Padding(12));
-        var rows = MakeDiffRows(ToolItems(files), turn == null ? gitDiff?["texts"] : null);
+        if (turn?.Partial == true) content.Add(Text(L("diff.turn_partial")).Wrap().Color(Design.Warning).Padding(12, 4));
+        var rows = MakeDiffRows(ToolItems(files), turn == null ? gitDiff?["texts"] : null,
+            hideWhitespace: IgnoreWhitespace, readPreview: turn != null);
         if (rows.Count > 0)
             content.Add(List(() => rows, row => row.Key, row => PaintDiffRow(row, turn)).Gap(0).Grow().TestId("diff-file-list"));
         else content.Add(ToolEmpty("file", turn == null && gitDiff == null ? "diff.loading" : "diff.empty"));
@@ -122,9 +124,10 @@ public sealed partial class Workspace
 
     private sealed record PatchRow(string Key, string Type, JsonNode File, string FileName,
         UnifiedDiff.Line? Left = null, UnifiedDiff.Line? Right = null, int Added = 0, int Removed = 0,
-        int Count = 0, bool Expandable = false);
+        int Count = 0, bool Expandable = false, string? Issue = null, DiffDocument? Document = null);
 
-    private List<PatchRow> MakeDiffRows(IEnumerable<JsonNode> files, JsonNode? texts, ISet<string>? collapsed = null, bool hideWhitespace = false)
+    private List<PatchRow> MakeDiffRows(IEnumerable<JsonNode> files, JsonNode? texts, ISet<string>? collapsed = null,
+        bool hideWhitespace = false, bool readPreview = false)
     {
         var result = new List<PatchRow>();
         int fileIndex = 0;
@@ -134,81 +137,68 @@ public sealed partial class Workspace
             string cwd = ((string?)SessionMeta?["cwd"] ?? "").Replace('\\', '/').TrimEnd('/');
             string name = path.Replace('\\', '/');
             if (cwd.Length > 0 && name.StartsWith(cwd + "/", StringComparison.Ordinal)) name = name[(cwd.Length + 1)..];
-            var diff = new UnifiedDiff(FilePatch(file));
-            var code = diff.Lines.Where(l => l.Old.HasValue || l.New.HasValue).ToList();
-            result.Add(new(path, "file", file, name, Added: code.Count(l => l.Old == null), Removed: code.Count(l => l.New == null)));
-            if (hideWhitespace) code = UnifiedDiff.WithoutWhitespaceChanges(code);
             var fileText = texts is JsonArray array && fileIndex < array.Count ? array[fileIndex] : null;
             fileIndex++;
-            if ((collapsed ?? foldedFiles).Contains(path)) continue;
-            int oldLine = 0, newLine = 0, hunk = -1, ordinal = 0;
-            string[]? oldText = (fileText?["old"]?.ToString())?.Split('\n');
-            string[]? newText = (fileText?["new"]?.ToString())?.Split('\n');
-            string RowKey() => $"{path}\0{ordinal++}";
-            if (code.Count == 0)
+            bool folded = (collapsed ?? foldedFiles).Contains(path);
+            var preview = readPreview && !folded ? LoadDiffContext(file) : null;
+            string? before = (string?)fileText?["old"], after = (string?)fileText?["new"] ?? preview?.Text;
+            var diff = new DiffDocument(path, FilePatch(file), before, after, hideWhitespace, expandedGaps);
+            result.Add(new(path, "file", file, name, Added: diff.Added, Removed: diff.Removed, Document: diff));
+            if (folded) continue;
+            int ordinal = 0;
+            string Key() => $"{path}\0{ordinal++}";
+            void Line(UnifiedDiff.Line? left, UnifiedDiff.Line? right) =>
+                result.Add(new(Key(), "line", file, name, left, right, Document: diff));
+            if (diff.Parts.Count == 0)
             {
-                result.Add(new(RowKey(), "no_text", file, name));
+                result.Add(new(Key(), "no_text", file, name, Issue: L(diff.Binary ? "diff.binary" : "diff.no_text")));
                 continue;
             }
-            for (int i = 0; i < code.Count;)
+            for (int i = 0; i < diff.Parts.Count;)
             {
-                var line = code[i];
-                if (line.Hunk != hunk)
+                var (line, hidden) = diff.Parts[i];
+                if (hidden != null)
                 {
-                    hunk = line.Hunk;
-                    int count = line.Old is int old ? old - oldLine - 1 : (line.New ?? 0) - newLine - 1;
-                    if (count == 0 && diff.Lines.FirstOrDefault(item => item.Hunk == hunk && item.Marker == '@') is { } header)
-                        result.Add(new(RowKey(), "hunk", file, name, header));
-                    if (count > 0)
-                    {
-                        string id = $"{path}\0gap:{hunk}";
-                        bool available = newText != null && newLine + count <= newText.Length ||
-                            oldText != null && oldLine + count <= oldText.Length;
-                        result.Add(new(id, "gap", file, name, Count: count, Expandable: available));
-                        if (available && expandedGaps.Contains(id))
-                            for (int n = 0; n < count; n++)
-                            {
-                                string text = newText != null && newLine + n < newText.Length ? newText[newLine + n] : oldText![oldLine + n];
-                                var context = new UnifiedDiff.Line(" " + text, ' ', oldLine + n + 1, newLine + n + 1, hunk);
-                                result.Add(new(RowKey(), "line", file, name, context, context));
-                            }
-                        oldLine += count;
-                        newLine += count;
-                    }
+                    result.Add(new(hidden.Key, "gap", file, name, Count: hidden.Count, Expandable: hidden.Expandable,
+                        Issue: diff.Mismatch ? L("diff.context_changed") : preview?.Error));
+                    ++i;
+                    continue;
                 }
-                if (line.Old.HasValue != line.New.HasValue)
+                if (line!.Marker == '@')
                 {
-                    int start = i;
-                    var removed = new List<UnifiedDiff.Line>();
-                    var added = new List<UnifiedDiff.Line>();
-                    while (i < code.Count && code[i].Hunk == hunk && code[i].Old.HasValue != code[i].New.HasValue)
-                    {
-                        var item = code[i++];
-                        if (item.Old is int previous) { removed.Add(item); oldLine = previous; }
-                        if (item.New is int next) { added.Add(item); newLine = next; }
-                    }
-                    for (int n = 0; n < Math.Min(removed.Count, added.Count); n++)
-                    {
-                        removed[n].Counterpart = added[n].Text;
-                        added[n].Counterpart = removed[n].Text;
-                    }
-                    if (SplitDiff)
-                    {
-                        for (int n = 0; n < Math.Max(removed.Count, added.Count); n++)
-                            result.Add(new(RowKey(), "line", file, name, n < removed.Count ? removed[n] : null, n < added.Count ? added[n] : null));
-                    }
-                    else
-                    {
-                        for (int n = start; n < i; n++)
-                            result.Add(new(RowKey(), "line", file, name, code[n], code[n]));
-                    }
+                    result.Add(new(Key(), "hunk", file, name, line));
+                    ++i;
+                    continue;
+                }
+                if (line.Old != null && line.New != null)
+                {
+                    Line(line, line);
+                    ++i;
+                    continue;
+                }
+                int start = i;
+                var removed = new List<UnifiedDiff.Line>();
+                var added = new List<UnifiedDiff.Line>();
+                while (i < diff.Parts.Count && diff.Parts[i].Code is { } item &&
+                    item.Hunk == line.Hunk && item.Old.HasValue != item.New.HasValue)
+                {
+                    if (item.Old.HasValue) removed.Add(item);
+                    else added.Add(item);
+                    ++i;
+                }
+                for (int n = 0; n < Math.Min(removed.Count, added.Count); ++n)
+                {
+                    removed[n].Counterpart = added[n].Text;
+                    added[n].Counterpart = removed[n].Text;
+                }
+                if (SplitDiff)
+                {
+                    for (int n = 0; n < Math.Max(removed.Count, added.Count); ++n)
+                        Line(n < removed.Count ? removed[n] : null, n < added.Count ? added[n] : null);
                 }
                 else
                 {
-                    i++;
-                    result.Add(new(RowKey(), "line", file, name, line, line));
-                    if (line.Old is int previous) oldLine = previous;
-                    if (line.New is int next) newLine = next;
+                    for (int n = start; n < i; ++n) Line(diff.Parts[n].Code, diff.Parts[n].Code);
                 }
             }
         }
@@ -235,15 +225,29 @@ public sealed partial class Workspace
         if (row.Type == "hunk") return Text(row.Left!.Text).Font(Design.Mono).FontSize(12).Color(Design.Muted).Padding(12, 2).Height(23);
         if (row.Type == "gap")
         {
-            var band = Row(Text(L("diff.unmodified_lines").Replace("%{count}", row.Count.ToString())).FontSize(12).Color(Design.Muted))
-                .AlignItems(Align.Center).Padding(12, 0).Height(23).Background(Design.Secondary);
-            return row.Expandable ? band.Clickable(() =>
+            string count = L("diff.unmodified_lines").Replace("%{count}", row.Count.ToString());
+            var band = Row().AlignItems(Align.Center).Padding(8, 0).Gap(4).MinHeight(Design.Compact ? 44 : 26)
+                .Background(Design.Secondary);
+            if (!row.Expandable)
             {
-                if (!expandedGaps.Add(row.Key)) expandedGaps.Remove(row.Key);
+                band.Add(Text(count).FontSize(12).Color(Design.Muted));
+                if (row.Issue != null) band.ToolTip(row.Issue);
+                return band;
+            }
+            void Reveal(int direction)
+            {
+                expandedGaps[row.Key] = expandedGaps.GetValueOrDefault(row.Key).Extend(direction);
                 DiffVersion++;
-            }).ToolTip(L("diff.expand_gap_all")) : band;
+            }
+            float target = Design.Compact ? 44 : 24;
+            band.Add(Design.IconButton("chevron-up", L("diff.expand_gap_up"), () => Reveal(-1), 13, target));
+            band.Add(Text(count).FontSize(12).Color(Design.Muted).Clickable(() => Reveal(0)).Focusable()
+                .Role(Fuju.Accessibility.SemanticRole.Button).ToolTip(L("diff.expand_gap_all"))
+                .AccessibleName(L("diff.expand_gap_all")));
+            band.Add(Design.IconButton("chevron-down", L("diff.expand_gap_down"), () => Reveal(1), 13, target));
+            return band;
         }
-        if (row.Type == "no_text") return Text(L("diff.no_text")).FontSize(13).Color(Design.Muted).Padding(12, 3);
+        if (row.Type == "no_text") return Text(row.Issue ?? L("diff.no_text")).FontSize(13).Color(Design.Muted).Padding(12, 3);
         if (SplitDiff) return Row(PatchCell(row.Left, true), PatchCell(row.Right, false)).AlignItems(Align.Stretch);
         return PatchCell(row.Left, null);
 
