@@ -238,11 +238,11 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
 
     private async Task PromptAsync(JsonObject fields, bool steer, CancellationToken cancel)
     {
-        var (text, files) = ProviderContent.Fold(fields, ProviderContent.Image);
+        var (text, files) = ProviderContent.Fold(fields, file => file.Image, Warn);
         var data = new JsonObject { ["message"] = text };
         if (files.Length > 0) data["images"] = files.Select(file => new JsonObject
         {
-            ["type"] = "image", ["data"] = file.Required("data_base64"), ["mimeType"] = file.Required("media_type")
+            ["type"] = "image", ["data"] = file.Data, ["mimeType"] = file.MediaType
         }).Copies();
         if (steer) data["streamingBehavior"] = "steer";
         var request = steer ? fields.Required("request_id") : null;

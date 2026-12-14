@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json.Nodes;
 using static Tcode.Host.Providers.ProviderJson;
 
@@ -146,27 +145,22 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
         return Pipe.WriteAsync(new JsonObject { ["type"] = "control_response", ["response"] = response }, cancel);
     }
 
-    private static JsonObject Message(JsonObject fields)
+    private JsonObject Message(JsonObject fields)
     {
-        var (text, attachments) = ProviderContent.Fold(fields, mime => ProviderContent.Image(mime) ||
-            mime.StartsWith("text/") || mime is "application/pdf" or "application/json" or "application/xml"
-                or "application/javascript" or "application/toml" or "application/yaml" or "image/svg+xml");
+        var (text, attachments) = ProviderContent.Fold(fields, file => file.Image || file.Pdf || file.Contents is not null, Warn);
         var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });
         foreach (var file in attachments)
         {
-            var media = file.Required("media_type");
-            var data = file.Required("data_base64");
-            bool image = ProviderContent.Image(media);
-            bool binary = image || media == "application/pdf";
+            bool binary = file.Image || file.Pdf;
             var block = new JsonObject
             {
-                ["type"] = image ? "image" : "document", ["source"] = new JsonObject
+                ["type"] = file.Image ? "image" : "document", ["source"] = new JsonObject
                 {
-                    ["type"] = binary ? "base64" : "text", ["media_type"] = binary ? media : "text/plain",
-                    ["data"] = binary ? data : new UTF8Encoding(false, true).GetString(Convert.FromBase64String(data))
+                    ["type"] = binary ? "base64" : "text", ["media_type"] = binary ? file.MediaType : "text/plain",
+                    ["data"] = binary ? file.Data : file.Contents
                 }
             };
-            if (!image && file.Text("source_path") is { } path) block["title"] = Path.GetFileName(path);
+            if (!file.Image && file.Source is { } path) block["title"] = Path.GetFileName(path);
             content.Add(block);
         }
         return new JsonObject

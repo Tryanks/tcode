@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using static Tcode.Host.Providers.ProviderJson;
@@ -25,24 +26,42 @@ internal static partial class ProviderContent
         }
     }
 
-    internal static (string Text, JsonObject[] Files) Fold(JsonObject args, Func<string, bool> accepts)
+    internal sealed class Attachment(JsonObject file)
+    {
+        internal string MediaType { get; } = file.Required("media_type");
+        internal string Data { get; } = file.Text("data_base64") ?? "";
+        internal string? Source { get; } = file.Text("source_path");
+        internal bool Image => MediaType is "image/jpeg" or "image/png" or "image/gif" or "image/webp" or "image/bmp" or "image/tiff";
+        internal bool Audio => MediaType.StartsWith("audio/", StringComparison.Ordinal);
+        internal bool Pdf => MediaType == "application/pdf";
+        internal bool Text => MediaType.StartsWith("text/", StringComparison.Ordinal) || MediaType is
+            "application/json" or "application/xml" or "application/javascript" or "application/toml" or "application/yaml" or "image/svg+xml";
+        internal string? Contents
+        {
+            get
+            {
+                if (!Text) return null;
+                try { return field ??= new UTF8Encoding(false, true).GetString(Convert.FromBase64String(Data)); }
+                catch (Exception e) when (e is DecoderFallbackException or FormatException) { return null; }
+            }
+        }
+    }
+
+    internal static (string Text, Attachment[] Files) Fold(JsonObject args, Func<Attachment, bool> accepts, Action<string>? warn = null)
     {
         var text = args.Text("text") ?? "";
-        var accepted = new List<JsonObject>();
+        var accepted = new List<Attachment>();
         var paths = new List<string>();
-        foreach (var file in args.Rows("attachments"))
+        foreach (var row in args.Rows("attachments"))
         {
-            var media = file.Required("media_type");
-            if (accepts(media)) accepted.Add(file);
-            else if (file.Trimmed("source_path") is { } path) paths.Add(path);
-            else throw new ProtocolException("unsupported_attachment", $"The harness requires a file path for {media}.");
+            var file = new Attachment(row);
+            if (accepts(file)) accepted.Add(file);
+            else if (file.Source is { } path) paths.Add(path);
+            else warn?.Invoke($"The provider cannot accept a {file.MediaType} attachment without a file path. It was left out.");
         }
         if (paths.Count > 0) text = (text.Length == 0 ? "" : text + "\n\n") + string.Join('\n', paths);
         return (text, accepted.ToArray());
     }
-
-    internal static bool Image(string mime)
-        => mime is "image/jpeg" or "image/png" or "image/gif" or "image/webp" or "image/bmp" or "image/tiff";
 
     internal static JsonObject Tool(string name, JsonNode? input, JsonNode? result, string status)
     {

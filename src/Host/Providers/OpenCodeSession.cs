@@ -205,17 +205,15 @@ internal sealed partial class OpenCodeSession : ProviderSession
         ReportOptions(descriptors, selections);
     }
 
-    internal static (string Route, JsonObject Body) Prompt(JsonObject input, JsonArray commands, bool steer)
+    internal static (string Route, JsonObject Body) Prompt(JsonObject input, JsonArray commands, bool steer, Action<string>? warn = null)
     {
-        var (text, attachments) = ProviderContent.Fold(input, media => ProviderContent.Image(media) ||
-            media == "application/pdf" || media.StartsWith("text/", StringComparison.Ordinal) ||
-            media is "application/json" or "application/xml" or "application/yaml" or "application/toml");
+        var (text, attachments) = ProviderContent.Fold(input, file => file.Image || file.Pdf || file.Text, warn);
         var body = new JsonObject { ["text"] = text, ["delivery"] = steer ? "steer" : "queue" };
         if (attachments.Length > 0)
             body["files"] = attachments.Select(file =>
             {
-                var entry = new JsonObject { ["uri"] = $"data:{file.Required("media_type")};base64,{file.Required("data_base64")}" };
-                if (file.Text("source_path") is { } path) entry["name"] = Path.GetFileName(path);
+                var entry = new JsonObject { ["uri"] = $"data:{file.MediaType};base64,{file.Data}" };
+                if (file.Source is { } path) entry["name"] = Path.GetFileName(path);
                 return entry;
             }).Copies();
         if (text.Length > 1 && text[0] is '/' or '$')
@@ -244,7 +242,7 @@ internal sealed partial class OpenCodeSession : ProviderSession
     {
         var request = steer ? input.Required("request_id") : null;
         if (steer && TurnId is null) { Steered(request!, false); return; }
-        var (route, body) = Prompt(input, commands, steer);
+        var (route, body) = Prompt(input, commands, steer, Warn);
         var barrier = submitting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {

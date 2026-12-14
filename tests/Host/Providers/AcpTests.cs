@@ -85,6 +85,30 @@ public sealed class AcpTests
     }
 
     [TestMethod]
+    public void AttachmentsPreserveEmptyFilesAndFallbackPathsWithoutDroppingOtherInputs()
+    {
+        var fields = JsonNode.Parse("""
+            {"text":"review","attachments":[
+             {"media_type":"text/plain","source_path":"empty.txt","data_base64":""},
+             {"media_type":"application/javascript","source_path":"example.js","data_base64":"5aW9"},
+             {"media_type":"text/plain","source_path":" bad-decoding.txt ","data_base64":"/w=="},
+             {"media_type":"audio/mpeg","data_base64":"eA=="},
+             {"media_type":"image/svg+xml","source_path":"icon.svg","data_base64":"eA=="}]}
+            """)!.AsObject();
+        var warnings = new List<string>();
+        var prompt = AcpSession.Prompt(fields, new JsonObject { ["embeddedContext"] = true }, null, warnings.Add);
+        Assert.HasCount(4, prompt);
+        Assert.AreEqual("review\n\n bad-decoding.txt ", prompt[0].Text("text"));
+        Assert.AreEqual("", prompt[1].Object("resource").Text("text"));
+        Assert.AreEqual("好", prompt[2].Object("resource").Text("text"));
+        Assert.AreEqual("x", prompt[3].Object("resource").Text("text"));
+        Assert.Contains("audio/mpeg", warnings.Single());
+        var files = OpenCodeSession.Prompt(fields, [], false).Body.Rows("files");
+        CollectionAssert.AreEqual(new[] { "empty.txt", "example.js", " bad-decoding.txt ", "icon.svg" },
+            files.Select(f => f.Text("name")).ToArray());
+    }
+
+    [TestMethod]
     public async Task ClientReadsOneBasedLinesAndCapturesFullFileWrites()
     {
         var cwd = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "provider-tests", Guid.NewGuid().ToString("N")));
@@ -103,6 +127,17 @@ public sealed class AcpTests
             Assert.IsNull(edits[0].Before);
             Assert.AreEqual(edits[0].After, edits[1].Before);
             Assert.AreEqual("", await File.ReadAllTextAsync(edits[1].Path));
+            const string original = "\uFEFFone\r\ntwo\rthree\n";
+            file["content"] = original;
+            await client.HandleAsync("fs/write_text_file", file, default);
+            file["line"] = 1;
+            file["limit"] = 2;
+            var ranged = await client.HandleAsync("fs/read_text_file", file, default);
+            Assert.AreEqual("\uFEFFone\ntwo\rthree", ranged.Text("content"));
+            file.Remove("line");
+            file.Remove("limit");
+            var full = await client.HandleAsync("fs/read_text_file", file, default);
+            Assert.AreEqual(original, full.Text("content"));
         }
         finally { cwd.Delete(true); }
     }

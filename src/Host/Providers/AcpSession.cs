@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json.Nodes;
 using static Tcode.Host.Providers.ProviderJson;
 
@@ -220,31 +219,27 @@ internal partial class AcpSession : PipeSession
         ReportOptions(Registry.Descriptors, Registry.Selections);
     }
 
-    internal static JsonArray Prompt(JsonObject fields, JsonObject caps, string? instructions)
+    internal static JsonArray Prompt(JsonObject fields, JsonObject caps, string? instructions, Action<string>? warn = null)
     {
-        static bool IsText(string mime) => mime.StartsWith("text/") || mime is "application/json" or "application/xml" or "application/yaml"
-            or "application/toml" or "application/javascript" or "image/svg+xml";
-        var (text, files) = ProviderContent.Fold(fields, mime =>
-            ProviderContent.Image(mime) ? caps.Flag("image") : mime.StartsWith("audio/") ? caps.Flag("audio") :
-            caps.Flag("embeddedContext") && (mime == "application/pdf" || IsText(mime)));
+        var (text, files) = ProviderContent.Fold(fields, file =>
+            file.Image ? caps.Flag("image") : file.Audio ? caps.Flag("audio") :
+            caps.Flag("embeddedContext") && (file.Pdf || file.Contents is not null), warn);
         var content = new JsonArray();
         if (text.Length > 0 || files.Length == 0) content.Add(new JsonObject { ["type"] = "text", ["text"] = text });
         foreach (var file in files)
         {
-            var mime = file.Required("media_type");
-            var bytes = file.Required("data_base64");
-            if (ProviderContent.Image(mime) || mime.StartsWith("audio/"))
+            if (file.Image || file.Audio)
             {
-                content.Add(new JsonObject { ["type"] = ProviderContent.Image(mime) ? "image" : "audio", ["data"] = bytes, ["mimeType"] = mime });
+                content.Add(new JsonObject { ["type"] = file.Image ? "image" : "audio", ["data"] = file.Data, ["mimeType"] = file.MediaType });
                 continue;
             }
             var resource = new JsonObject
             {
-                ["mimeType"] = mime, ["uri"] = file.Text("source_path") is { } path
+                ["mimeType"] = file.MediaType, ["uri"] = file.Source is { } path
                     ? new Uri(Path.GetFullPath(path)).AbsoluteUri : "attachment:file"
             };
-            if (IsText(mime)) resource["text"] = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(bytes));
-            else resource["blob"] = bytes;
+            if (file.Text) resource["text"] = file.Contents;
+            else resource["blob"] = file.Data;
             content.Add(new JsonObject { ["type"] = "resource", ["resource"] = resource });
         }
         if (!string.IsNullOrWhiteSpace(instructions) && !text.StartsWith('/'))
@@ -286,7 +281,7 @@ internal partial class AcpSession : PipeSession
 
     protected async Task SubmitPromptAsync(JsonObject fields, bool steer, CancellationToken cancel)
     {
-        var prompt = Prompt(fields, PromptCapabilities, steer ? null : instructions);
+        var prompt = Prompt(fields, PromptCapabilities, steer ? null : instructions, Warn);
         var turn = steer ? TurnId : NewId("turn");
         string? request = steer ? fields.Required("request_id") : null;
         if (turn is null) { Steered(request!, false); return; }

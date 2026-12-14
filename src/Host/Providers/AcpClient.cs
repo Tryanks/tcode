@@ -6,6 +6,7 @@ namespace Tcode.Host.Providers;
 
 internal sealed class AcpClient(string cwd, CancellationToken stopping, Action<string, string?, string> written) : IAsyncDisposable
 {
+    private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly Dictionary<string, Terminal> terminals = [];
     private long sequence;
     private bool closed;
@@ -22,12 +23,12 @@ internal sealed class AcpClient(string cwd, CancellationToken stopping, Action<s
         switch (method)
         {
             case "fs/read_text_file":
-                var content = await File.ReadAllTextAsync(Path.GetFullPath(args.Required("path"), cwd), new UTF8Encoding(false, true), cancel);
+                var content = Utf8.GetString(await File.ReadAllBytesAsync(Path.GetFullPath(args.Required("path"), cwd), cancel));
                 if (args.Number("line") is not null || args.Number("limit") is not null)
                 {
-                    var start = checked((int)Math.Max(1, args.Number("line") ?? 1)) - 1;
-                    var count = checked((int)(args.Number("limit") ?? int.MaxValue));
-                    var lines = content.ReplaceLineEndings("\n").Split('\n');
+                    var start = (int)Math.Clamp(args.Number("line") ?? 1, 1, int.MaxValue) - 1;
+                    var count = (int)Math.Clamp(args.Number("limit") ?? int.MaxValue, 0, int.MaxValue);
+                    var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
                     var end = lines.Length > 0 && lines[^1].Length == 0 ? lines.Length - 1 : lines.Length;
                     content = string.Join('\n', lines.Take(end).Skip(start).Take(count));
                 }
@@ -36,9 +37,17 @@ internal sealed class AcpClient(string cwd, CancellationToken stopping, Action<s
                 var file = Path.GetFullPath(args.Required("path"), cwd);
                 var text = args.Text("content") ?? throw new ArgumentException("Missing text content.");
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                var before = File.Exists(file) ? new UTF8Encoding(false, true).GetString(await File.ReadAllBytesAsync(file, cancel)) : null;
-                await File.WriteAllTextAsync(file, text, cancel);
-                written(file, before, text);
+                string? before = null;
+                bool tracked = true;
+                try { before = Utf8.GetString(await File.ReadAllBytesAsync(file, cancel)); }
+                catch (FileNotFoundException) { }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or DecoderFallbackException)
+                {
+                    tracked = false;
+                    Console.Error.WriteLine($"No ACP recovery record for {file}. {e.Message}");
+                }
+                await File.WriteAllTextAsync(file, text, Utf8, cancel);
+                if (tracked) written(file, before, text);
                 return new();
             case "terminal/create":
                 var directory = args.Trimmed("cwd") is { } path ? Path.GetFullPath(path, cwd) : cwd;

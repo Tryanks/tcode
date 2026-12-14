@@ -339,16 +339,16 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
         if (response.Object("turn").Text("id") is { } id && id != previousTurn && TurnId is null) Begin(id);
     }
 
-    private static JsonArray Input(JsonObject data)
+    private JsonArray Input(JsonObject data)
     {
-        var (text, attachments) = ProviderContent.Fold(data, mime => ProviderContent.Image(mime) || mime.StartsWith("audio/"));
+        var (text, attachments) = ProviderContent.Fold(data, file => file.Image || file.Audio && file.Source is not null, Warn);
         var content = new JsonArray();
         if (text.Length > 0 || attachments.Length == 0)
             content.Add(new JsonObject { ["type"] = "text", ["text"] = text, ["text_elements"] = new JsonArray() });
         foreach (var file in attachments)
-            content.Add(file.Required("media_type").StartsWith("audio/")
-                ? new JsonObject { ["type"] = "localAudio", ["path"] = file.Required("source_path") }
-                : new JsonObject { ["type"] = "image", ["url"] = $"data:{file.Required("media_type")};base64,{file.Required("data_base64")}" });
+            content.Add(file.Audio
+                ? new JsonObject { ["type"] = "localAudio", ["path"] = file.Source }
+                : new JsonObject { ["type"] = "image", ["url"] = $"data:{file.MediaType};base64,{file.Data}" });
         return content;
     }
 }
