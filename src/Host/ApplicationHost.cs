@@ -15,7 +15,9 @@ public static class ApplicationHost
                 .Register(new HistoryModule())
                 .Register(new ProviderModule())
                 .Register(new SourceControlModule())
-                .Register(new SessionModule());
+                .Register(new RemoteModule())
+                .Register(new SessionModule())
+                .Register(new Import.ExternalImportModule());
             await host.StartAsync();
             return host;
         }

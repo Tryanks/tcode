@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Import/*.jsonl" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Host/Tcode.Host.csproj" />
   </ItemGroup>
 </Project>
