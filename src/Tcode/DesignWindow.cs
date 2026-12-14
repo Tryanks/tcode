@@ -5,11 +5,10 @@ namespace Tcode;
 
 internal static class DesignWindow
 {
-    // The visual fixture mirrors crates/ui/examples/phone.rs using a native Linux window. Production builds use the device OS.
 #if TCODE_VISUAL_PHONE
     internal static bool MobileLayout => true;
 #else
-    internal static bool MobileLayout => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
+    internal static bool MobileLayout => OperatingSystem.IsBrowser() || OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
 #endif
     internal static readonly Size Minimum = new(360, 480);
     internal static bool Desktop => !OperatingSystem.IsBrowser() && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
@@ -23,7 +22,6 @@ internal static class DesignWindow
 
     // A supported backdrop supplies the material under the whole workspace. The chat sits over that same canvas.
     internal static ColorToken Canvas => AppWindow.Current.State == WindowState.FullScreen ? Opaque : Glass ? Clear : Tinted ? Design.Canvas : Opaque;
-    // The browser canvas and solid X11 window use GPUI's composited sRGB page fill.
     private static readonly ColorToken SolidPage = ColorToken.Define(Color.Hex(0xFAFAF8), Color.Hex(0x1A1D23));
     internal static readonly ColorToken CompactPageSurface = ColorToken.Define(Color.Hex(0xFDFDFB), Color.Hex(0x1B1E24));
     internal static ColorToken PageSurface => OperatingSystem.IsBrowser() || (OperatingSystem.IsLinux() && !Wayland) ? SolidPage : Design.Paper;

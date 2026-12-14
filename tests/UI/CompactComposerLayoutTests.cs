@@ -10,13 +10,85 @@ namespace Tcode.Tests;
 public sealed class CompactComposerLayoutTests
 {
     [TestMethod]
-    public void CompactComposerSeparatesLivePermissionAndUsageControlsFromSending()
+    public void CompactComposerSeparatesLivePermissionAndUsageControlsFromSending() => WithChat(app =>
+    {
+        var permission = app.FindByTestId("composer-permissions").BoundsInWindow;
+        var model = app.FindByTestId("composer-model").BoundsInWindow;
+        var ring = app.FindByTestId("composer-context-meter").BoundsInWindow;
+        var send = app.FindByTestId("send-message").BoundsInWindow;
+        Assert.IsTrue(ring.Y >= send.Bottom && permission.Y >= model.Bottom);
+        Assert.AreEqual(44, send.Width, 1);
+        Assert.AreEqual(44, ring.Width, 1);
+        app.Click("composer-context-meter");
+        app.ExpectText("Waiting for context observation").IsVisible();
+        var sheet = app.FindByTestId("context-usage").BoundsInWindow;
+        var caption = app.FindByText("Waiting for context observation").BoundsInWindow;
+        Assert.AreEqual(844, sheet.Bottom, 1);
+        Assert.AreEqual(16, caption.X - sheet.X, 1);
+        Assert.IsTrue(caption.Y >= sheet.Y + 64 + 16);
+        app.Window.Down(new Point(12, 20), PointerButton.Primary);
+        app.Window.Up(new Point(12, 20), PointerButton.Primary);
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "context-usage") == null);
+        app.Click("composer-context-meter");
+        app.Press(Key.Escape);
+        app.Click("composer-permissions");
+        app.Expect("permission-options").IsVisible();
+        app.Press(Key.Escape);
+    });
+
+    [TestMethod]
+    public void ModelSheetCanBeDraggedOffScreenAndResizePreservesTheDraft() => WithChat(app =>
+    {
+        bool Has(string id) => app.TryFind(n => n.TestIdentifier == id) != null;
+        app.Fill(app.FindByTestId("message-input"), "Leave this draft alone");
+        app.Click("composer-model");
+        app.RunUntil(() => Has("model-handle"));
+        var sheet = app.FindByTestId("model-picker").BoundsInWindow;
+        Assert.AreEqual(844, sheet.Bottom, 1);
+        Assert.AreEqual(390, sheet.Width, 1);
+        app.Drag(app.FindByTestId("model-handle"), new Point(190, sheet.Y + 96));
+        app.RunUntil(() => !Has("model-picker"));
+        app.Click("composer-model");
+        app.RunUntil(() => Has("model-picker"));
+        app.Window.Resize(new Size(1024, 768), 1);
+        app.RunUntil(() => Has("sidebar-search") && !Has("model-picker"));
+        Assert.AreEqual("Leave this draft alone", ((TextEditorNode)app.FindByTestId("message-input")).Text);
+        app.Window.Resize(new Size(390, 844), 1);
+        app.RunUntil(() => !Has("sidebar-search") && Has("composer-model"));
+        Assert.AreEqual("Leave this draft alone", ((TextEditorNode)app.FindByTestId("message-input")).Text);
+    });
+
+    [TestMethod]
+    public void SettingsOpenedFromThreadsExposeDevicePreferencesAndReturnToTheRoster() => WithChat(app =>
+    {
+        bool Has(string id) => app.TryFind(n => n.TestIdentifier == id) != null;
+        void ClickLabel(string label)
+        {
+            var bounds = app.FindByLabel(label).BoundsInWindow;
+            app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+        }
+        ClickLabel("Threads");
+        app.RunUntil(() => Has("sidebar-search"));
+        ClickLabel("Settings");
+        app.RunUntil(() => Has("settings-nav-general"));
+        app.Click("settings-nav-general");
+        app.RunUntil(() => Has("settings-content"));
+        app.ExpectText("Language").IsVisible();
+        app.ExpectText("Theme").IsVisible();
+        app.Press(Key.Escape);
+        app.RunUntil(() => Has("settings-nav-general"));
+        app.Press(Key.Escape);
+        app.RunUntil(() => Has("sidebar-search"));
+    });
+
+    private static void WithChat(Action<UITest> verify)
     {
         var directory = Directory.CreateTempSubdirectory("tcode-touch-composer-");
         string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
         try
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"), """{"language":"en"}""");
             string project = directory.CreateSubdirectory("notes").FullName;
             File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), new JsonObject
             {
@@ -30,28 +102,7 @@ public sealed class CompactComposerLayoutTests
             {
                 ws.RequestThread("original", null);
                 app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "composer-permissions") != null, TimeSpan.FromSeconds(25));
-                var permission = app.FindByTestId("composer-permissions").BoundsInWindow;
-                var model = app.FindByTestId("composer-model").BoundsInWindow;
-                var ring = app.FindByTestId("composer-context-meter").BoundsInWindow;
-                var send = app.FindByTestId("send-message").BoundsInWindow;
-                Assert.IsTrue(ring.Y >= send.Bottom && permission.Y >= model.Bottom);
-                Assert.AreEqual(44, send.Width, 1);
-                Assert.AreEqual(44, ring.Width, 1);
-                app.Click("composer-context-meter");
-                app.ExpectText("Waiting for context observation").IsVisible();
-                var sheet = app.FindByTestId("context-usage").BoundsInWindow;
-                var caption = app.FindByText("Waiting for context observation").BoundsInWindow;
-                Assert.AreEqual(844, sheet.Bottom, 1);
-                Assert.AreEqual(16, caption.X - sheet.X, 1);
-                Assert.IsTrue(caption.Y >= sheet.Y + 64 + 16);
-                app.Window.Down(new Point(12, 20), PointerButton.Primary);
-                app.Window.Up(new Point(12, 20), PointerButton.Primary);
-                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "context-usage") == null);
-                app.Click("composer-context-meter");
-                app.Press(Key.Escape);
-                app.Click("composer-permissions");
-                app.Expect("permission-options").IsVisible();
-                app.Press(Key.Escape);
+                verify(app);
             }
             finally { app.Await(ws.ShutDownForQuit()); }
         }

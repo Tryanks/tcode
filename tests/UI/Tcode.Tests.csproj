@@ -4,6 +4,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(TcodeVisualPhone)' == 'true'">
+    <DefineConstants>$(DefineConstants);TCODE_VISUAL_PHONE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Tcode/Tcode.csproj" />
     <PackageReference Include="Fuju.Testing" Version="0.1.0-preview.18" GeneratePathProperty="true" />

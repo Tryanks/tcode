@@ -18,7 +18,16 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
 
     [State] public partial long Revision { get; set; }
     [State] public partial string Error { get; set; } = "";
-    [State] public partial string Page { get; set; } = "threads";
+    [State] private partial string CurrentPage { get; set; } = "threads";
+    public string Page
+    {
+        get => CurrentPage;
+        set
+        {
+            if (value == "settings" && MainPage != "settings") settingsOrigin = MainPage;
+            CurrentPage = value;
+        }
+    }
     [State] public partial string Search { get; set; } = "";
     [State] private partial bool HostOnline { get; set; }
     public bool Online { get => paneOwner?.Online ?? HostOnline; set => HostOnline = value; }

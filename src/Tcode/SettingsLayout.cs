@@ -27,12 +27,23 @@ public sealed partial class Workspace
         new("settings.browser", "globe", true), new("settings.maintenance", "settings-2", true)
     ];
 
+    private string settingsOrigin = "threads";
+
+    private string SettingsParent() => L(SettingsNested != null ? SettingsSection :
+        SettingsDetail ? "settings.title" : settingsOrigin switch
+        {
+            "chat" => "mobile.thread",
+            "hosts" => "hosts.title",
+            _ => "mobile.threads"
+        });
+
     private bool SettingsBack()
     {
         if (Design.Compact && SettingsNested != null) { SettingsNested = null; SelectedProfile = null; return true; }
         if (Design.Compact && SettingsDetail) { SettingsDetail = false; return true; }
         SettingsDetail = false;
-        OpenConversation();
+        if (Design.Compact && settingsOrigin is "threads" or "hosts" or "arrange") Page = settingsOrigin;
+        else OpenConversation();
         return true;
     }
 
@@ -52,7 +63,7 @@ public sealed partial class Workspace
     {
         if (compact)
             return CompactNavigationBar(() => SettingsNested != null ? SettingsNestedTitle : L(SettingsDetail ? SettingsSection : "settings.title"),
-                () => L(SettingsDetail ? "settings.title" : "mobile.threads"), () => SettingsBack(), () => true,
+                SettingsParent, () => SettingsBack(), () => true,
                 () => Design.IconButton("search", L("sidebar.search"), OpenPalette, 16, 44));
         var bar = Row(Text(L("settings.title")).FontSize(16).FontWeight(500).Color(Design.Ink).Grow());
         return Row(Column(bar.AlignItems(Align.Center)).MaxWidth(768).Grow(), Design.Caption())
