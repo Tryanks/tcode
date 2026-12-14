@@ -128,7 +128,7 @@ public sealed partial class HostRuntime : IAsyncDisposable
 
     internal void AuthorizeOriginal(HostCall call) => CheckAccess(call, "query");
 
-    private void CheckAccess(HostCall call, string kind)
+    internal void CheckAccess(HostCall call, string kind)
     {
         if (call.Peer.ViewOnly && kind == "command")
             throw new ProtocolException("view_only", "This device can only view this host.");
