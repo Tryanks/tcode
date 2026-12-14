@@ -35,7 +35,7 @@ public sealed partial class Workspace
 
         internal Node Line(string name, UnifiedDiff.Line line, bool old, bool wrap, bool invisibles, CancellationToken cancel)
         {
-            string value = line.Text.Length > 0 ? line.Text[1..] : "";
+            string value = line.Source(old);
             string Display(string text) => invisibles ? text.Replace(" ", "·").Replace("\t", "→   ") : text;
             var window = AppWindow.Current;
             return Dynamic(() =>
@@ -95,7 +95,7 @@ public sealed partial class Workspace
             {
                 if ((old ? line.Old : line.New) is not int number) continue;
                 side.Offsets[number] = source.Length;
-                source.Append(line.Text.AsSpan(1)).Append('\n');
+                source.Append(line.Source(old)).Append('\n');
             }
             if (source.Length == 0) return;
             try

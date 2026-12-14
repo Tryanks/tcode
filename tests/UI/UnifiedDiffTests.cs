@@ -18,6 +18,34 @@ public sealed class UnifiedDiffTests
         """;
 
     [TestMethod]
+    public void BarePatchesPreserveIndentedTextAndIgnoreTheNewlineMarker()
+    {
+        var diff = new UnifiedDiff("  indented\n-old\n+new\n\\ No newline at end of file\n\nplain");
+        Assert.AreEqual(5, diff.Lines.Count);
+        Assert.AreEqual("  indented", diff.Lines[0].Source(false));
+        Assert.AreEqual("", diff.Lines[3].Source(true));
+        Assert.AreEqual((4, 4), (diff.Lines[4].Old, diff.Lines[4].New));
+        Assert.IsEmpty(new UnifiedDiff("diff --git a/image b/image\nold mode 644").Lines);
+        Assert.IsTrue(new UnifiedDiff("Binary files a and b differ").Binary);
+    }
+
+    [TestMethod]
+    public void SelectionCopiesRawSourceAndCommentsIncludeTheUnifiedHunkAndOppositeEdits()
+    {
+        var patch = new UnifiedDiff("@@ -5,3 +6,3 @@\n-  以前\t= 1;\n+  现在 = 2;\n keep\n tail");
+        var lines = patch.Lines.Where(line => line.Marker != '@').ToArray();
+        var selection = UnifiedDiff.Select(lines, true, 6, 5);
+        Assert.IsNotNull(selection);
+        Assert.AreEqual("  以前\t= 1;\nkeep", selection.Source);
+        Assert.AreEqual("@@ -5,2 +6,2 @@\n-  以前\t= 1;\n+  现在 = 2;\n keep", selection.Excerpt);
+        Assert.AreEqual((0, 2, 5, 6), (selection.First, selection.Last, selection.Start, selection.End));
+        Assert.IsNull(UnifiedDiff.Select(lines, false, 6, 9));
+        var ignored = UnifiedDiff.WithoutWhitespaceChanges(new UnifiedDiff("-a\tb\n+a b").Lines);
+        Assert.AreEqual("a\tb", UnifiedDiff.Select(ignored, true, 1, 1)?.Source);
+        Assert.AreEqual("a b", UnifiedDiff.Select(ignored, false, 1, 1)?.Source);
+    }
+
+    [TestMethod]
     public void IgnoringWhitespacePreservesLineAnchorsAcrossOtherEdits()
     {
         var diff = new UnifiedDiff("@@ -9,3 +12,4 @@\n-old()\n- a b\n- c\n+replacement()\n+ab\n+extra()\n+c");

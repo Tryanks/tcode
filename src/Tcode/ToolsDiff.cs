@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Fuju;
-using Fuju.Theming;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -11,27 +10,47 @@ internal sealed class UnifiedDiff
     internal sealed record Line(string Text, char Marker, int? Old, int? New, int Hunk)
     {
         public string? Counterpart { get; set; }
+        public string? OldSource { get; init; }
+        public string Source(bool old) => old && OldSource != null ? OldSource : Text.Length > 0 ? Text[1..] : "";
     }
+
+    internal sealed record Selection(bool Old, int Start, int End, int First, int Last, string Source, string Excerpt);
+
     public List<Line> Lines { get; } = [];
+    public bool Binary { get; }
 
     public UnifiedDiff(string patch)
     {
-        int old = 0, next = 0, hunk = 0;
-        foreach (var text in patch.Replace("\r\n", "\n").TrimEnd('\n').Split('\n'))
+        if (patch.Length == 0) return;
+        var lines = patch.Replace("\r\n", "\n").Split('\n');
+        int count = lines.Length - (lines[^1].Length == 0 ? 1 : 0);
+        bool standard = lines.Any(line => Header(line, out _, out _));
+        Binary = lines.Any(line => line.StartsWith("Binary files ", StringComparison.Ordinal) || line == "GIT binary patch");
+        if (!standard && (Binary || lines.Any(line => line.StartsWith("diff --git ", StringComparison.Ordinal)))) return;
+        int old = 1, next = 1, hunk = standard ? 0 : 1;
+        for (int index = 0; index < count; ++index)
         {
-            if (text.StartsWith("@@ -", StringComparison.Ordinal))
+            string text = lines[index];
+            if (Header(text, out int previous, out int current))
             {
-                var fields = text.Split(' ', 4);
-                if (fields.Length == 4 && Position(fields[1], '-', out old) && Position(fields[2], '+', out next)) hunk++;
-                else { old = next = 0; }
-                Lines.Add(new(text, '@', null, null, hunk));
+                old = previous;
+                next = current;
+                Lines.Add(new(text, '@', null, null, ++hunk));
                 continue;
             }
-            var marker = text.Length > 0 ? text[0] : '\0';
-            bool code = hunk > 0 && (old > 0 || next > 0);
-            int? left = code && marker is '-' or ' ' ? old++ : null;
-            int? right = code && marker is '+' or ' ' ? next++ : null;
-            Lines.Add(new(text, marker, left, right, hunk));
+            if (hunk == 0 || text == @"\ No newline at end of file" || standard && text.StartsWith('\\')) continue;
+            if (text.StartsWith('-')) Lines.Add(new(text, '-', old++, null, hunk));
+            else if (text.StartsWith('+')) Lines.Add(new(text, '+', null, next++, hunk));
+            else Lines.Add(new(standard && text.StartsWith(' ') ? text : " " + text, ' ', old++, next++, hunk));
+        }
+
+        static bool Header(string line, out int left, out int right)
+        {
+            left = right = 0;
+            if (!line.StartsWith("@@ -", StringComparison.Ordinal)) return false;
+            var fields = line.Split(' ', 4, StringSplitOptions.RemoveEmptyEntries);
+            return fields.Length == 4 && fields[3].StartsWith("@@", StringComparison.Ordinal) &&
+                Position(fields[1], '-', out left) && Position(fields[2], '+', out right);
         }
 
         static bool Position(string value, char sign, out int number)
@@ -41,6 +60,40 @@ internal sealed class UnifiedDiff
             int comma = value.IndexOf(',');
             return int.TryParse(value.AsSpan(1, (comma >= 0 ? comma : value.Length) - 1), out number) && number >= 0;
         }
+    }
+
+    internal static Selection? Select(IReadOnlyList<Line> rows, bool old, int anchor, int active)
+    {
+        int start = Math.Min(anchor, active), end = Math.Max(anchor, active);
+        if (start < 1 || end - start >= rows.Count) return null;
+        int first = -1, last = -1, expected = start;
+        var source = new StringBuilder();
+        for (int index = 0; index < rows.Count; ++index)
+        {
+            var line = rows[index];
+            if ((old ? line.Old : line.New) != expected) continue;
+            if (first < 0) first = index;
+            else source.Append('\n');
+            source.Append(line.Source(old));
+            if (expected == end) { last = index; break; }
+            expected++;
+        }
+        if (last < 0) return null;
+        int? oldStart = null, newStart = null;
+        int left = 0, right = 0;
+        var excerpt = new StringBuilder();
+        for (int index = first; index <= last; ++index)
+        {
+            var line = rows[index];
+            if (line.Old == null && line.New == null) continue;
+            oldStart ??= line.Old;
+            newStart ??= line.New;
+            if (line.Old != null) left++;
+            if (line.New != null) right++;
+            excerpt.Append('\n').Append(line.Marker).Append(line.Source(old));
+        }
+        return new(old, start, end, first, last, source.ToString(),
+            $"@@ -{oldStart ?? 0},{left} +{newStart ?? 0},{right} @@{excerpt}");
     }
 
     // Align whitespace-only replacements with their original line numbers on both sides.
@@ -76,7 +129,8 @@ internal sealed class UnifiedDiff
                 if (!matches.TryDequeue(out int matched)) continue;
                 while (oldStart < j) result.Add(old[oldStart++]);
                 while (addStart < matched) result.Add(added[addStart++]);
-                result.Add(new Line(" " + added[matched].Text[1..], ' ', old[j].Old, added[matched].New, hunk));
+                result.Add(new Line(" " + added[matched].Source(false), ' ', old[j].Old, added[matched].New, hunk)
+                    { OldSource = old[j].Source(true) });
                 oldStart = j + 1;
                 addStart = matched + 1;
             }
@@ -152,39 +206,6 @@ public sealed partial class Workspace
 {
     [State] private partial bool SplitDiff { get; set; }
     [State] private partial bool WrapDiff { get; set; }
-
-    private Node RenderDiff(JsonNode file, string patch, bool local)
-    {
-        var diff = new UnifiedDiff(patch);
-        var tools = Wrap(CheckBox(L("diff.split_view"), () => SplitDiff, v => SplitDiff = v),
-            CheckBox(L("diff.toggle_wrap"), () => WrapDiff, v => WrapDiff = v)).Gap(6);
-        if (local && !ViewOnly)
-            tools.Add(Button(L("diff.add_comment"), () => CommentOnDiff(ToolString(file, "path"), diff)));
-        var data = Dynamic(() =>
-        {
-            if (SplitDiff)
-            {
-                var (left, right) = diff.SideBySide();
-                return Row(Code(left).Grow(), Code(right).Grow()).Gap(4);
-            }
-            var spans = diff.Lines.Select(line =>
-            {
-                var span = Span(line.Text + "\n");
-                if (line.New != null && line.Old == null) span.Color(FluentColors.SystemFillColorSuccess);
-                else if (line.Old != null && line.New == null) span.Color(FluentColors.SystemFillColorCritical);
-                return span;
-            }).ToArray();
-            var text = Text(spans).Font(CodeFont).Selectable();
-            return WrapDiff ? text.Wrap() : text;
-        });
-        return Column(tools, data).Gap(4);
-
-        Node Code(string value)
-        {
-            var text = Text(value).Font(CodeFont).Selectable();
-            return WrapDiff ? text.Wrap() : text;
-        }
-    }
 
     private async Task CommentOnDiff(string path, UnifiedDiff diff, bool baseSide = false, int? selectedLine = null, string? sectionId = null, string? sectionTitle = null)
     {
