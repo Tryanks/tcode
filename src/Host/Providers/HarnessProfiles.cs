@@ -282,7 +282,7 @@ internal sealed class HarnessProfiles(HostRuntime host)
         finally { reserved.Remove(id); }
         host.NotifySettingsChanged();
         if (endpoint) return Wire.Unit();
-        Login?.Invoke(id);
+        if (Resolve(id).AccountAvailable) Login?.Invoke(id);
         return Wire.Tag("profile_id", id);
     }
 

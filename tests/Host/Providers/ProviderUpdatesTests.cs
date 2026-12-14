@@ -8,6 +8,37 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class ProviderUpdatesTests
 {
     [TestMethod]
+    public async Task CancellingAnUpdateBeforeLaunchLeavesNoInstallerOrStaleProgress()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "provider-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var host = new HostRuntime(root);
+            foreach (var provider in ProviderCapabilities.Native)
+                host.Settings.Ensure("providers")[ProviderCapabilities.Key(provider)] =
+                    new JsonObject { ["binary_path"] = Path.Combine(root, "unavailable") };
+            host.Register(new ProviderModule());
+            await host.StartAsync();
+            var run = await host.OnHostAsync(async () =>
+            {
+                await host.InvokeAsync(HostPeer.Local, "command", "update_providers", new JsonObject
+                {
+                    ["providers"] = new JsonArray("codex", "pi")
+                });
+                var started = host.Providers!.Snapshot(HostPeer.Local).Object("update_run");
+                await host.InvokeAsync(HostPeer.Local, "command", "cancel_provider_update", new());
+                return started;
+            });
+            Assert.AreEqual(2L, run.Number("total"));
+            Assert.AreEqual(0L, run.Number("completed"));
+            var state = (await host.InvokeAsync(HostPeer.Local, "subscribe", "providers", new())).Object("content")!;
+            Assert.IsNull(state["update_run"]);
+            Assert.IsFalse(state.Object("provider_versions")!.Any(row => row.Value.Flag("updating")));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
     public void OnlyComparableReleasesAnnounceAnUpgrade()
     {
         Assert.IsTrue(Installation.Assess("1.2", "v1.2.1", null, null).Flag("update_available"));

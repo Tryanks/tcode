@@ -16,6 +16,29 @@ public sealed class ProfileTests
     }
 
     [TestMethod]
+    public async Task CreatingAProfileWithSharedEndpointSettingsKeepsTheProfileAndSkipsAccountLogin()
+    {
+        await using var host = new HostRuntime(root);
+        host.Settings.Ensure("providers")["codex"] = JsonNode.Parse("""
+            {"shared_env":[{"name":"OPENAI_BASE_URL","value":"https://example.org/v1"}]}
+            """);
+        host.Settings["providers"]!["codex"]!["binary_path"] = Path.Combine(root, "unavailable");
+        host.Register(new ProviderModule());
+        await host.StartAsync();
+        var response = await host.InvokeAsync(HostPeer.Local, "command", "create_account_profile",
+            new JsonObject { ["provider"] = "codex", ["name"] = "Alternate" });
+        Assert.AreEqual("profile_id", response.Text("type"));
+        Assert.AreEqual("alternate", response.Text("content"));
+        var home = host.Settings.Object("profiles").Object("alternate").Text("home_path");
+        Assert.IsTrue(Directory.Exists(home));
+        var denied = await Assert.ThrowsExactlyAsync<ProtocolException>(() =>
+            host.InvokeAsync(HostPeer.Local, "command", "start_provider_login", new JsonObject { ["profile_id"] = "alternate" }));
+        Assert.AreEqual("no_account_login", denied.Code);
+        await host.InvokeAsync(HostPeer.Local, "command", "delete_profile", new JsonObject { ["profile_id"] = "alternate" });
+        Assert.IsFalse(Directory.Exists(home));
+    }
+
+    [TestMethod]
     public async Task ThirdPartyClaudeInheritsOnlyConfigurationAndDoesNotReplaceTheBuiltin()
     {
         await using var host = new HostRuntime(root);
