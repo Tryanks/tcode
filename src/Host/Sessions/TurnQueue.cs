@@ -85,15 +85,21 @@ public sealed partial class SessionModule
 
     private void ResolveSteer(Resident r, string id, bool accepted)
     {
-        if (!r.Steers.Remove(id, out var saved) || saved is not JsonObject item) return;
+        var decision = new AgentEvent(accepted ? AgentKind.SteerAccepted : AgentKind.SteerRejected,
+            new() { ["request_id"] = id });
+        if (!r.Steers.Remove(id, out var saved) || saved is not JsonObject item)
+        {
+            if (r.History.Last(id) is { Kind: "steer_requested", Accepted: false } pending)
+                host.Append(r.State, decision, pending.Origin, pending.Author);
+            return;
+        }
         if (!accepted && !Flag(item["discard_if_rejected"])) r.Queue.Add(item);
         if (accepted)
         {
             AcknowledgeDelivery(r, item);
             if (!ControlWake((string?)item["text"] ?? "")) r.Extras.Remove("turn_woken_by_control");
         }
-        host.Append(r.State, new(accepted ? AgentKind.SteerAccepted : AgentKind.SteerRejected,
-            new() { ["request_id"] = id }), item["origin"], item["author"] as JsonObject);
+        host.Append(r.State, decision, item["origin"], item["author"] as JsonObject);
         if (!accepted && !r.Turn && r.Retiring == null && Alive(r)) Wake(r);
     }
 

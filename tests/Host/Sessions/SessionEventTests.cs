@@ -8,6 +8,33 @@ namespace Tcode.Host.Tests;
 public sealed class SessionEventTests
 {
     [TestMethod]
+    public async Task ProviderInitiatedQuestionRepliesAreSettledExactlyOnceWithoutCreatingUserQueueItems()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("thread");
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            f.Sessions.Receive(state, new(AgentKind.TurnStarted, new() { ["turn_id"] = "turn" }));
+            foreach (var accepted in new[] { true, false })
+            {
+                var id = accepted ? "codex-question-reply-a" : "codex-question-reply-b";
+                f.Sessions.Receive(state, new(AgentKind.SteerRequested,
+                    new() { ["request_id"] = id, ["text"] = "Choose the first", ["attachments"] = new JsonArray() }));
+                var decision = new AgentEvent(accepted ? AgentKind.SteerAccepted : AgentKind.SteerRejected,
+                    new() { ["request_id"] = id });
+                f.Sessions.Receive(state, decision);
+                f.Sessions.Receive(state, decision);
+            }
+        });
+        var restored = SessionTimeline.Fold(state.Records);
+        Assert.IsTrue(restored.Last("codex-question-reply-a")!.Accepted);
+        Assert.IsNull(restored.Last("codex-question-reply-b"));
+        Assert.AreEqual(5, restored.Count);
+        Assert.IsEmpty(state.Extras["queue"]!.AsArray());
+    }
+
+    [TestMethod]
     public async Task FirstDeltasAndToolSubjectsReachTheIndexWithoutRepeatingEachToken()
     {
         await using var f = new SessionFixture();
