@@ -8,10 +8,12 @@ internal sealed class CursorSession(SessionBinding binding) : AcpSession(binding
     private readonly Dictionary<string, JsonObject> todos = [];
     private readonly Dictionary<string, JsonObject> agents = [];
     private bool reportedFailure;
+    internal override bool FailedInStream => reportedFailure;
+    protected override void PromptAccepted(JsonObject fields) => reportedFailure = false;
     protected override bool ClientServices => false;
     protected override JsonObject ClientMeta => new() { ["parameterizedModelPicker"] = true, ["subagents"] = true };
     protected override HarnessCommand Prepare() => Command with { Arguments = ["--force", .. Command.Arguments, "acp"] };
-    protected override string AuthError() => "Sign in with cursor-agent login or set CURSOR_API_KEY for Cursor in Harnesses.";
+    protected override string AuthError() => "Cursor is not signed in. Run cursor-agent login, or set CURSOR_API_KEY in Settings → Harnesses → Cursor, then try again.";
 
     protected override Task<JsonObject> EstablishAsync(CancellationToken cancel)
     {
@@ -26,9 +28,20 @@ internal sealed class CursorSession(SessionBinding binding) : AcpSession(binding
         JsonObject listed;
         try { listed = await Pipe.RequestAsync("cursor/list_available_models", new(), cancel); }
         catch (RpcFailure e) when (e.Code == -32000) { throw new ProtocolException("provider_not_authenticated", AuthError()); }
-        var models = listed.Rows("models").Where(model => model.Text("value") is not null)
-            .Select(model => ModelSpec(model.Required("value"), model.Text("name"), false)).Copies();
-        return (models, []);
+        return (Catalog(listed), []);
+    }
+
+    internal static JsonArray Catalog(JsonObject listed)
+        => listed.Rows("models").Where(model => model.Trimmed("value") is not null)
+            .Select(model => ModelSpec(model.Required("value"), model.Text("name") ?? model.Required("value"), false)).Copies();
+
+    internal JsonArray UpdateTodos(JsonObject data)
+    {
+        if (!data.Flag("merge")) todos.Clear();
+        foreach (var todo in data.Rows("todos"))
+            if (todo.Text("id") is { } key && todo.Text("content") is not null) todos[key] = todo;
+        var active = new JsonObject { ["todos"] = todos.Values.Where(todo => todo.Text("status") != "cancelled").Copies() };
+        return ProviderContent.Steps(active, "todos");
     }
 
     internal static (JsonObject Reply, List<string> Unsent) Answers(JsonObject data, JsonObject? answers)
@@ -83,11 +96,7 @@ internal sealed class CursorSession(SessionBinding binding) : AcpSession(binding
                 });
                 return true;
             case "cursor/update_todos":
-                if (!data.Flag("merge")) todos.Clear();
-                foreach (var todo in data.Rows("todos"))
-                    if (todo.Text("id") is { } key && todo.Text("content") is not null) todos[key] = todo;
-                var active = new JsonObject { ["todos"] = todos.Values.Where(todo => todo.Text("status") != "cancelled").Copies() };
-                Emit(AgentKind.PlanUpdated, new JsonObject { ["turn_id"] = TurnId, ["steps"] = ProviderContent.Steps(active, "todos") });
+                Emit(AgentKind.PlanUpdated, new JsonObject { ["turn_id"] = TurnId, ["steps"] = UpdateTodos(data) });
                 break;
             case "cursor/task":
             case "cursor/generate_image":
@@ -109,7 +118,8 @@ internal sealed class CursorSession(SessionBinding binding) : AcpSession(binding
                 var parent = Children.GetValueOrDefault(session);
                 var id = parent is null ? call : $"{session}/{call}";
                 Children[child] = id;
-                var item = Agent(id, data.Text("name"), data.Text("task"));
+                var item = Agent(id, data.Trimmed("name"), data.Trimmed("task"));
+                if (item.Text("status") != "in_progress") return;
                 if (meta.Text("model") is { } model) item["model"] = model;
                 Item(id, item, parent: parent);
             }
@@ -143,7 +153,12 @@ internal sealed class CursorSession(SessionBinding binding) : AcpSession(binding
 
     private JsonObject Agent(string id, string? kind, string? description)
     {
-        if (agents.TryGetValue(id, out var item)) return item;
+        if (agents.TryGetValue(id, out var item))
+        {
+            if (kind is not null && item.Text("agent_type") == "subagent") item["agent_type"] = kind;
+            if (description is not null && item.Trimmed("description") is null) item["description"] = description;
+            return item;
+        }
         agents[id] = item = new JsonObject
         {
             ["kind"] = "subagent", ["agent_type"] = kind ?? "subagent", ["description"] = description ?? "", ["status"] = "in_progress"
@@ -162,20 +177,19 @@ internal sealed class CursorSession(SessionBinding binding) : AcpSession(binding
         }
         if (input.Text("_toolName") == "task" || agents.ContainsKey(id))
         {
-            var agent = Agent(id, input.Text("subagentType"), input.Text("description"));
+            var agent = Agent(id, input.Trimmed("subagentType"), input.Trimmed("description"));
             if (agent.Text("status") != "in_progress") return;
             var status = tool.Text("status");
+            if (status == "completed" && raw.Flag("isBackground"))
+            {
+                Item(id, agent, parent: parent);
+                Background(id, parent);
+                return;
+            }
             bool complete = status is "completed" or "failed" or "declined";
             if (complete) agent["status"] = status;
             Item(id, agent, complete, parent);
         }
         else base.MapTool(id, tool, parent);
-    }
-
-    protected override Task CompletePromptAsync(JsonObject? response, string? failure)
-    {
-        if (reportedFailure && response.Text("stopReason") == "end_turn") failure ??= "Cursor reported that this request could not finish.";
-        reportedFailure = false;
-        return base.CompletePromptAsync(response, failure);
     }
 }

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using static Tcode.Host.Providers.ProviderJson;
 
@@ -5,7 +6,7 @@ namespace Tcode.Host.Providers;
 
 internal partial class AcpSession
 {
-    private readonly Dictionary<string, (string Id, string Kind)> fragments = [];
+    private readonly Dictionary<string, (string Id, string Kind, StringBuilder? ChildText)> fragments = [];
 
     protected override void Receive(JsonObject message)
     {
@@ -38,6 +39,11 @@ internal partial class AcpSession
             catch (Exception e) { Observe(Pipe.RejectAsync(id, -32602, Command.Redact(e.Message), Stopping)); }
             return;
         }
+        ReceiveNotification(method, args);
+    }
+
+    internal void ReceiveNotification(string method, JsonObject args)
+    {
         if (loading || args.Object("_meta").Flag("isReplay")) return;
         if (method == "session/update" && args.Object("update") is { } update)
         {
@@ -154,8 +160,10 @@ internal partial class AcpSession
             foreach (var key in fragments.Keys.ToArray()) FlushText(key);
             return;
         }
-        if (fragments.Remove(session, out var part) && Content(part.Id) is { } content)
-            Item(part.Id, content, true, Children.GetValueOrDefault(session));
+        if (!fragments.Remove(session, out var part)) return;
+        if (part.ChildText is { } text)
+            Item(part.Id, TextItem(text.ToString(), part.Kind == "reasoning_text"), true, Children.GetValueOrDefault(session));
+        else if (Content(part.Id) is { } content) Item(part.Id, content, true);
     }
 
     protected virtual void Update(string session, JsonObject data)
@@ -173,9 +181,11 @@ internal partial class AcpSession
                 if (!fragments.TryGetValue(session, out var part) || part.Kind != kind)
                 {
                     FlushText(session);
-                    fragments[session] = part = (NewId("chunk"), kind);
+                    var key = NewId("chunk");
+                    fragments[session] = part = parent is null ? (key, kind, null) : ($"{session}/{key}", kind, new StringBuilder());
                 }
-                Delta(part.Id, kind, text, parent);
+                if (part.ChildText is { } buffer) buffer.Append(text);
+                else Delta(part.Id, kind, text);
                 break;
             case "tool_call":
             case "tool_call_update":

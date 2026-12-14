@@ -325,6 +325,7 @@ internal partial class AcpSession : PipeSession
     }
 
     protected virtual void PromptAccepted(JsonObject fields) { }
+    internal virtual bool FailedInStream => false;
 
     protected virtual async Task CompletePromptAsync(JsonObject? response, string? failure)
     {
@@ -349,7 +350,7 @@ internal partial class AcpSession : PipeSession
             _ => $"The agent stopped ({reason ?? "unknown reason"})."
         };
         if (failure is not null) Error(failure);
-        Finish(failure is null ? "completed" : "failed");
+        Finish(failure is null && !FailedInStream ? "completed" : "failed");
     }
 
     protected override async Task BeforeCloseAsync()
