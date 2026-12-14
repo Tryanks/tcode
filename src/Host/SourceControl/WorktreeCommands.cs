@@ -28,7 +28,7 @@ public sealed partial class SourceControlModule
         session.Meta["cwd"] = tree.Path;
         session.Meta["worktree"] = tree.Info();
         session.Status["git_branch"] = tree.Branch;
-        session.Status["branches"] = null;
+        session.Status["branches"] = new JsonArray();
         session.Extras.Remove("workspace");
         session.Status["draft_workspace"] = new JsonObject { ["kind"] = "local_checkout" };
         WorktreeChanged(session);
@@ -148,6 +148,7 @@ public sealed partial class SourceControlModule
                 session.Meta.Remove("worktree");
                 session.Meta["cwd"] = tree.Root;
                 session.Status["git_branch"] = null;
+                session.Status["branches"] = new JsonArray();
             }
             if (session.Meta["other_worktrees"] is JsonArray others)
                 foreach (var item in others.OfType<JsonObject>().Where(item => (string?)item["path"] == tree.Path).ToArray())
