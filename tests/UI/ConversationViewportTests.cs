@@ -41,10 +41,10 @@ public sealed class ConversationViewportTests
             {
                 ws.RequestThread("original", null);
                 app.RunUntil(() => app.FindAll<ListNode>().Any(n => n.TestIdentifier == "conversation-timeline" && n.Count >= 4), TimeSpan.FromSeconds(30));
-                var first = app.Within("chat-message/item//one");
+                var first = app.Within("chat-message/0/one");
                 Assert.IsNotNull(first.FindByLabel("Copy message"));
                 Assert.AreEqual(1, first.FindAllByRole(Fuju.Accessibility.SemanticRole.Button).Count);
-                var second = app.Within("chat-message/item//two");
+                var second = app.Within("chat-message/3/two");
                 app.Click(second.FindByLabel("Rewind to here…"));
                 var mode = app.FindByText("Conversation only");
                 var ack = app.Await(ws.SendCommand("patch_settings", new() { ["patch"] = new JsonObject
@@ -55,7 +55,7 @@ public sealed class ConversationViewportTests
                 app.Click(mode);
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Rewind to before this message?"), TimeSpan.FromSeconds(10));
                 app.Press(Key.Escape);
-                app.RightClick("chat-message/item//answer");
+                app.RightClick("chat-message/6/answer");
                 app.Click(app.FindByText("Fork from here"));
                 app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == "Fork from here?"), TimeSpan.FromSeconds(10));
                 app.Press(Key.Escape);

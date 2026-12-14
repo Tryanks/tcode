@@ -7,16 +7,17 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private readonly Dictionary<string, string> visibleEntryKeys = [];
+    private Dictionary<string, string> visibleEntryKeys = [];
     private Dictionary<string, ConversationEntry> activityRows = [];
     private readonly HashSet<string> openActivity = [];
 
     private IReadOnlyList<ConversationEntry> ConversationRows()
     {
-        var source = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength);
+        var source = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom);
         var rows = new List<ConversationEntry>(source.Count);
         var groups = new Dictionary<string, ConversationEntry>();
-        visibleEntryKeys.Clear();
+        var existing = visibleEntryKeys;
+        visibleEntryKeys = [];
         latestUserKey = source.LastOrDefault(e => e.Kind is "user_message" or "steer_accepted" or "steer_requested")?.Key;
         for (int i = 0; i < source.Count;)
         {
@@ -37,8 +38,14 @@ public sealed partial class Workspace
                 continue;
             }
             int start = i - 1;
-            while (i < source.Count && IsActivity(source[i])) i++;
+            while (i < source.Count && source[i].Turn == entry.Turn && IsActivity(source[i])) i++;
             string key = "work/" + entry.Key;
+            for (int at = start; at < i; at++)
+                if (existing.TryGetValue(source[at].Key, out var previous) && !groups.ContainsKey(previous))
+                {
+                    key = previous;
+                    break;
+                }
             var activities = new List<ConversationEntry>(i - start);
             for (int at = start; at < i; at++)
             {
@@ -245,8 +252,7 @@ public sealed partial class Workspace
         if (!long.TryParse(entry.Text, out long end) || end < 0 || end > 253402300799999L) return Stack();
         // StoredEvent.ts is milliseconds since Unix epoch; use the original local clock and turn duration.
         string text = DateTimeOffset.FromUnixTimeMilliseconds(end).ToLocalTime().ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
-        if (int.TryParse(entry.ItemId, out int index) && index >= 0 && index < Records.Count &&
-            Records[index]["ts"] is JsonValue ts && ts.TryGetValue<long>(out long start) && end >= start)
+        if (entry.StartedAt is { } start && end >= start)
             text += " · " + TurnDuration(end - start);
         var footer = Row().AlignItems(Align.Center);
         if (entry.FooterMessage is { } message)

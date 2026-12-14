@@ -25,9 +25,6 @@ internal sealed record ForkChoice(long Turn, string? Checkpoint, bool Blocked);
 
 internal sealed partial class ConversationLog
 {
-    private sealed record ActionTurn(string? ProviderCheckpoint = null, string? LastAnswer = null, bool HasPrompt = false, bool Completed = false, JsonNode? Relay = null);
-    private readonly SortedList<int, ActionTurn> turns = [];
-    private long snapshotOffset;
     private static readonly JsonNode RelayControls = ReadRelayControls();
     private static JsonNode ReadRelayControls()
     {
@@ -35,23 +32,10 @@ internal sealed partial class ConversationLog
         return JsonNode.Parse(input)!;
     }
 
-    private void EnsureTurn(int start) => turns.TryAdd(start, new());
-    private int TurnOf(int position)
-    {
-        int lower = 0, upper = turns.Count;
-        while (lower < upper)
-        {
-            int mid = lower + (upper - lower) / 2;
-            if (turns.Keys[mid] <= position) lower = mid + 1;
-            else upper = mid;
-        }
-        return lower - 1;
-    }
-
     private (int Index, JsonNode Event)? LeftSession(int first)
     {
-        for (int i = first; i < turns.Count; i++)
-            if (turns.Values[i].Relay is { } relay &&
+        for (int i = first; i < timeline.Turns.Count; i++)
+            if (timeline.Turns[i].Relay is { } relay &&
                 (relay["left"] != null || relay["moved_from"] != null || Get(relay, "from_provider") != Get(relay, "to_provider") ||
                  (bool?)RelayControls[Get(relay, "from_provider")]?["relayed"] != true))
                 return (i, relay);
@@ -60,16 +44,14 @@ internal sealed partial class ConversationLog
 
     internal RewindChoice? RewindFor(string key, JsonNode? status)
     {
-        if (status?["rewind"] is not { } control || !positions.TryGetValue(key, out var row)) return null;
-        var entry = entries[row];
+        if (status?["rewind"] is not { } control || !byKey.TryGetValue(key, out var entry)) return null;
         bool steer = entry.Kind == "steer_accepted";
-        if (!steer && !prompts.ContainsKey(entry.Position)) return null;
-        int index = TurnOf(entry.Position);
-        if (index < 0) return null;
+        if (!steer && entry.Kind != "user_message") return null;
+        int index = entry.Turn;
         long turn = snapshotOffset + index;
-        var meta = turns.Values[index];
+        var meta = timeline.Turns[index];
         var left = LeftSession(index);
-        string? checkpoint = meta.ProviderCheckpoint;
+        string? checkpoint = meta.Checkpoint;
         string? steerId = null;
         string[] modes;
         string preview = Get(control, "preview");
@@ -86,7 +68,7 @@ internal sealed partial class ConversationLog
             if (steer)
             {
                 steerId = Get(entry.Data, "request_id");
-                checkpoint = checkpoints.FirstOrDefault(mark => mark.Value == entry.Position).Key;
+                checkpoint = meta.SteerCheckpoints.GetValueOrDefault(steerId);
                 if ((bool?)control["steer_targets"] != true) return null;
             }
             modes = (control["modes"] as JsonArray ?? []).Select(m => m?.ToString() ?? "")
@@ -100,24 +82,22 @@ internal sealed partial class ConversationLog
 
     internal ForkChoice? ForkFor(string key, JsonNode? status)
     {
-        if (status?["fork_at"] is not { } control || !positions.TryGetValue(key, out var row)) return null;
-        var entry = entries[row];
-        int index = TurnOf(entry.Position);
-        if (index < 0) return null;
-        var meta = turns.Values[index];
-        if (!meta.Completed || meta.LastAnswer != key || (long?)status?["running_turn"]?["turn"] == snapshotOffset + index) return null;
+        if (status?["fork_at"] is not { } control || !byKey.TryGetValue(key, out var entry)) return null;
+        int index = entry.Turn;
+        var meta = timeline.Turns[index];
+        if (meta.Status == null || lastAnswers[index] != key || (long?)status?["running_turn"]?["turn"] == snapshotOffset + index) return null;
         var left = LeftSession(index + 1);
         if (left is { } previous)
         {
             if (previous.Event["left"] == null || (bool?)RelayControls[Get(previous.Event, "from_provider")]?["fork"] != true) return null;
-            if (previous.Index != index + 1 && turns.Values[index + 1].ProviderCheckpoint == null) return null;
+            if (previous.Index != index + 1 && timeline.Turns[index + 1].Checkpoint == null) return null;
         }
         else
         {
             if ((bool?)control["left_only"] == true) return null;
-            if (index + 1 < turns.Count && turns.Values[index + 1] is { ProviderCheckpoint: null } next &&
-                (index + 2 < turns.Count || next.HasPrompt)) return null;
+            if (index + 1 < timeline.Turns.Count && timeline.Turns[index + 1].Checkpoint == null &&
+                (index + 2 < timeline.Turns.Count || prompts[index + 1])) return null;
         }
-        return new(snapshotOffset + index, meta.ProviderCheckpoint, (bool?)control["blocked"] == true);
+        return new(snapshotOffset + index, meta.Checkpoint, (bool?)control["blocked"] == true);
     }
 }

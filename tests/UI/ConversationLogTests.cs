@@ -72,34 +72,34 @@ public sealed class ConversationLogTests
             Stored("""{"type":"turn_completed","turn_id":"take","status":"completed"}""")
         };
         log.Read("", "id", records);
-        Assert.IsNull(log.RewindFor("item//question", status));
-        Assert.IsNull(log.ForkFor("item//question", status));
-        Assert.IsNotNull(log.ForkFor("item//answer", status));
+        Assert.IsNull(log.RewindFor("0/question", status));
+        Assert.IsNull(log.ForkFor("0/question", status));
+        Assert.IsNotNull(log.ForkFor("2/answer", status));
         records.Add(Stored("""{"type":"turn_checkpoint","turn_id":"take","checkpoint_id":"stored"}"""));
         log.Read("", "id", records);
-        var rewind = log.RewindFor("item//question", status)!;
+        var rewind = log.RewindFor("0/question", status)!;
         Assert.AreEqual("stored", rewind.Checkpoint);
         CollectionAssert.AreEqual(new[] { "files" }, rewind.Modes);
-        Assert.IsNull(log.RewindFor("item//answer", status));
+        Assert.IsNull(log.RewindFor("2/answer", status));
         records.Add(Stored("""{"type":"item_completed","id":"question2","content":{"kind":"user_message","text":"Again"}}"""));
         records.Add(Stored("""{"type":"steer_requested","request_id":"redirect","text":"Look here"}"""));
         records.Add(Stored("""{"type":"steer_checkpoint","request_id":"redirect","checkpoint_id":"steered"}"""));
         log.Read("", "id", records);
-        Assert.IsNull(log.ForkFor("item//answer", status));
-        Assert.IsNull(log.RewindFor("steer/redirect", status));
+        Assert.IsNull(log.ForkFor("2/answer", status));
+        Assert.IsNull(log.RewindFor("6/redirect", status));
         records.Add(Stored("""{"type":"steer_accepted","request_id":"redirect"}"""));
         log.Read("", "id", records);
-        var steer = log.RewindFor("steer/redirect", status)!;
+        var steer = log.RewindFor("6/redirect", status)!;
         Assert.AreEqual(1L, steer.Turn);
         Assert.AreEqual("steered", steer.Checkpoint);
         Assert.AreEqual("redirect", steer.Steer);
         CollectionAssert.AreEqual(new[] { "conversation" }, steer.Modes);
         status["rewind"]!["blocked"] = "in_progress";
-        Assert.IsTrue(log.RewindFor("steer/redirect", status)!.Blocked);
+        Assert.IsTrue(log.RewindFor("6/redirect", status)!.Blocked);
         records.Add(Stored("""{"type":"checkpoints_cleared"}"""));
         log.Read("", "id", records);
-        Assert.IsNull(log.RewindFor("steer/redirect", status));
-        Assert.IsNull(log.RewindFor("item//question", status));
+        Assert.IsNull(log.RewindFor("6/redirect", status));
+        Assert.IsNull(log.RewindFor("0/question", status));
     }
 
     [TestMethod]

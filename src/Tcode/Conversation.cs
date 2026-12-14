@@ -45,7 +45,7 @@ public sealed partial class Workspace
         if (hit.Entry.StartsWith('#') && long.TryParse(hit.Entry.AsSpan(1), out var target) && target >= HistoryFrom &&
             replica.HistoryEnd > target && replica.HistoryEnd - HistoryFrom == Records.Count)
         {
-            var nearest = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength).LastOrDefault(entry => HistoryFrom + entry.Position <= target);
+            var nearest = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom).LastOrDefault(entry => HistoryFrom + entry.Position <= target);
             if (nearest != null && list.IndexOf(visibleEntryKeys.GetValueOrDefault(nearest.Key, nearest.Key)) is >= 0 and var index)
             {
                 list.ScrollToIndex(index, ScrollAlignment.Center);
@@ -53,7 +53,7 @@ public sealed partial class Workspace
                 return;
             }
         }
-        foreach (var key in new[] { "item//" + hit.Entry, "steer/" + hit.Entry })
+        if (conversationLog.ItemKey(hit.Entry) is { } key)
         {
             int index = list.IndexOf(visibleEntryKeys.GetValueOrDefault(key, key));
             if (index >= 0)
@@ -175,7 +175,7 @@ public sealed partial class Workspace
     {
         _ = Revision;
         return !Design.Compact && !Flag(SessionStatus, "conversation_read_only") && Flag(SessionStatus, "draft") &&
-            !Elements(SessionStatus?["queued_messages"]).Any() && conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength).Count == 0;
+            !Elements(SessionStatus?["queued_messages"]).Any() && conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom).Count == 0;
     }
 
     private Node Conversation(Signal<bool>? inlineTools = null)

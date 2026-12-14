@@ -2,6 +2,9 @@
   <PropertyGroup Condition="'$(TcodeVisualPhone)' == 'true'">
     <DefineConstants>$(DefineConstants);TCODE_VISUAL_PHONE</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Tcode'">
+    <Compile Include="$(MSBuildThisFileDirectory)../Host/Sessions/SessionTimeline.cs" Link="Common/SessionTimeline.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'Tcode' and (('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))) or $(RuntimeIdentifier.StartsWith('win-')))">
     <PackageReference Include="System.Speech" Version="11.0.1" />
   </ItemGroup>

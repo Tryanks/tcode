@@ -110,9 +110,14 @@ public sealed partial class Workspace
                 break;
             case "turn_time": item = TurnTime(entry, fork); break;
             case "work_log": item = WorkLog(entry); break;
-            case "error": case "warning": case "provider_start_failed":
+            case "error": case "warning": case "provider_start_failed": case "session_closed":
                 var alert = entry.Kind != "warning" ? Design.Negative : Design.Warning;
-                var message = Field(value, entry.Kind == "provider_start_failed" ? "error" : "message");
+                var message = Field(value, entry.Kind switch
+                {
+                    "provider_start_failed" => "error",
+                    "session_closed" => "reason",
+                    _ => "message"
+                });
                 item = ChatPanel(Column(Row(Design.Icon("triangle-alert", 14), Text(entry.Kind == "warning" ? message : L("chat.error_label")).FontSize(12))
                     .Foreground(alert).AlignItems(Align.Center).Gap(6), Show(() => entry.Kind != "warning", () => Text(message).Wrap().Selectable())).Gap(6));
                 break;
@@ -126,7 +131,8 @@ public sealed partial class Workspace
                 break;
             case "file_change":
             case "turn_changes_updated":
-                item = ChangedFiles(value["changes"], Field(value, "turn_id"), Field(value, "completeness") == "partial");
+                item = ChangedFiles(value["changes"], entry.Kind == "turn_changes_updated"
+                    ? (string?)value["turn_id"] ?? entry.ItemId : "", Field(value, "completeness") == "partial");
                 break;
             case "command_execution":
             case "tool_call":
@@ -176,7 +182,7 @@ public sealed partial class Workspace
             case "rewind_completed":
                 var rewind = Column(Body(L("rewind.action")));
                 var checkpoint = Field(value, "checkpoint_id");
-                if (value["undo_token"] is not null)
+                if (entry.UndoAvailable)
                     rewind.Add(Button(L("rewind.undo"), () => Command("undo_rewind", new() { ["session_id"] = id, ["checkpoint_id"] = checkpoint })).Enabled(!ViewOnly));
                 item = rewind;
                 break;
@@ -184,40 +190,35 @@ public sealed partial class Workspace
                 item = Body(L(Field(value, "status") == "failed" ? "chat.work_log_failed" : "chat.work_log_interrupted"));
                 break;
             case "plan_mode_entered": item = Body(L("chat.plan_mode_entered")); break;
-            case "context_compacted": item = Body(L("chat.context_compacted")); break;
+            case "served_model":
+                item = Body(Field(value, "model")).ToolTip(L("chat.served_model_tooltip"));
+                break;
+            case "context_window_changed":
+                item = Body(L("chat.context_window_changed").Replace("%{window}", ContextTokens(ParseContextTokens(value["window"]))));
+                break;
+            case "context_compacted":
+                if (Flag(value, "in_progress")) item = Body(L("chat.context_compacting"));
+                else
+                {
+                    string key = Field(value, "trigger") == "auto" ? "chat.context_compacted_auto" : "chat.context_compacted";
+                    var prior = ObservedTokenCount(value["pre_tokens"]);
+                    item = Body(L(prior.HasValue ? key + "_from" : key).Replace("%{tokens}", ContextTokens(prior)));
+                }
+                break;
             case "settings_kept": item = Body(L("chat.settings_kept")); break;
-            case "session_moved":
+            case "thread_moved": case "session_moved":
                 item = Body(L("chat.session_moved").Replace("%{from}", Field(value, "from")).Replace("%{to}", Field(value, "to")));
                 break;
             case "record_withheld":
-                var withheld = Column(Body(L("chat.record_withheld").Replace("%{size}", Field(value, "bytes") + " B")));
-                if (value["row"] is { } at)
-                    withheld.Add(Button(L("chat.load_record"), async token =>
-                    {
-                        var machine = connection;
-                        if (machine is null) return;
-                        try
-                        {
-                            var target = new JsonObject { ["type"] = "record", ["session_id"] = id, ["row"] = at.DeepClone() };
-                            var loaded = await ReadOriginalRecord(machine, target, token);
-                            if (SessionId != id || machine != connection || loaded?["event"] is null) return;
-                            int offset = replica.Records.FindIndex(record => ReferenceEquals(record["event"], value));
-                            if (offset >= 0)
-                            {
-                                replica.Records[offset] = loaded;
-                                conversationLog.Invalidate();
-                                Refresh();
-                            }
-                        }
-                        catch (Exception exception) when (!token.IsCancellationRequested) { Error = exception.Message; }
-                    }));
-                item = withheld;
+                item = value["row"] is JsonValue position && position.TryGetValue<long>(out var row)
+                    ? new WithheldRecord(this, id, row, (long?)value["bytes"] ?? 0)
+                    : Body(L("chat.unreadable_record_one"));
                 break;
             case "unreadable_record": item = Body(L("chat.unreadable_record_one")); break;
             case "user_input_resolved": item = Body(L("chat.callback_card.answered_plain") + " · " + Field(value, "answers")); break;
             case "control_action": item = Body(Field(value, "action") + " " + Field(value, "detail")); break;
             case "worktree_resolved": item = Code(Field(value, "answer")); break;
-            case "rewind_failed": item = Body(Field(value, "failure")); break;
+            case "rewind_failed": case "rewind_undo_failed": item = Body(Field(value, "failure")); break;
             case "rewind_undone": item = Body(L("rewind.undo")); break;
             default: item = Body(Field(value, "message")); break;
         }
@@ -245,7 +246,7 @@ public sealed partial class Workspace
     private ConversationLog? LiveTurn(string host, string id)
     {
         if (ViewOnly || host != HostId || id != SessionId || SessionStatus == null) return null;
-        conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength);
+        conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom);
         return conversationLog;
     }
 
@@ -271,7 +272,7 @@ public sealed partial class Workspace
     {
         if (host != HostId || id != SessionId) return null;
         if (replica.HistoryEnd - HistoryFrom != Records.Count) return projected;
-        var row = conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength).FirstOrDefault(row => row.Key == key);
+        var row = conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom).FirstOrDefault(row => row.Key == key);
         if (row == null) return null;
         var reply = await Query("thread_anchor_turn", new() { ["session_id"] = id, ["position"] = HistoryFrom + row.Position });
         return host == HostId && id == SessionId ? (long?)reply?["content"] : null;
@@ -367,14 +368,6 @@ public sealed partial class Workspace
                 L("chat.more_files").Replace("%{count}", (data.Length - 3).ToString()), () => all.Value = !all.Value, height: 24));
             return chips;
         })).Padding(1).CornerRadius(14).Border(1, Design.Border).Background(EventFill).AlignItems(Align.Stretch);
-    }
-
-    private static async Task<JsonNode?> ReadOriginalRecord(Connection machine, JsonObject target, CancellationToken token)
-    {
-        var buffer = new MemoryStream();
-        await machine.CopyOriginalAsync(target, buffer, token).ConfigureAwait(false);
-        buffer.Position = 0;
-        return await JsonNode.ParseAsync(buffer, cancellationToken: token).ConfigureAwait(false);
     }
 
     private static bool IsImagePath(string path) => Path.GetExtension(path).ToLowerInvariant() is
