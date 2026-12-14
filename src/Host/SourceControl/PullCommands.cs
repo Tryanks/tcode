@@ -29,6 +29,7 @@ public sealed partial class SourceControlModule
         {
             "github" => new GitHubForge(api, key, marks, cancel),
             "gitlab" => new GitLabForge(api, key, marks, cancel),
+            "forgejo" or "gitea" => new ForgejoForge(api, key, marks, cancel),
             _ => throw ForgeFailure.Unsupported()
         };
     }

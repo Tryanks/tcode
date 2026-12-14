@@ -85,6 +85,9 @@ internal static class ReviewWire
     internal static JsonObject Permissions(bool update, IEnumerable<string> verdicts, bool labels, bool reviewers)
         => new() { ["update"] = update, ["verdicts"] = Strings(verdicts), ["label"] = labels, ["request_reviewers"] = reviewers };
 
+    internal static string[] Verdicts(bool canReview, bool commentOnly)
+        => !canReview ? [] : commentOnly ? ["comment"] : ["comment", "approve", "request_changes"];
+
     internal static JsonObject Conversation(string account, JsonObject capabilities, JsonObject permissions,
         JsonObject description, IEnumerable<JsonObject> comments, IEnumerable<JsonObject> threads, bool complete,
         IEnumerable<JsonObject> labels, IEnumerable<JsonObject> reviewers)

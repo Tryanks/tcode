@@ -91,32 +91,7 @@ internal sealed record ReviewFile(string Path, string? Previous, string Kind, lo
     internal static Dictionary<string, (string? Version, JsonObject Patch)> SplitDiff(string diff)
     {
         var patches = new Dictionary<string, (string?, JsonObject)>(StringComparer.Ordinal);
-        string? path = null, version = null;
-        var body = new StringBuilder();
-        bool binary = false;
-        void Save()
-        {
-            if (path != null) patches[path] = (version, DecodePatch(body.ToString().TrimEnd('\n'), binary));
-        }
-        foreach (var line in diff.Split('\n'))
-        {
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                Save();
-                var separator = line.LastIndexOf(" b/", StringComparison.Ordinal);
-                path = separator < 0 ? null : line[(separator + 3)..];
-                body.Clear();
-                version = null;
-                binary = false;
-            }
-            else if (body.Length != 0 || line.StartsWith("@@ ", StringComparison.Ordinal)) body.Append(line).Append('\n');
-            else if (line.StartsWith("rename to ", StringComparison.Ordinal)) path = line[10..];
-            else if (line.StartsWith("+++ b/", StringComparison.Ordinal)) path = line[6..];
-            else if (line.StartsWith("Binary files ", StringComparison.Ordinal) || line == "GIT binary patch") binary = true;
-            else if (line.StartsWith("index ", StringComparison.Ordinal))
-                version = line.Split(' ').ElementAtOrDefault(1)?.Split("..").ElementAtOrDefault(1);
-        }
-        Save();
+        foreach (var file in UnifiedDiff.Read(diff)) patches[file.Path] = (file.Revision, file.Patch);
         return patches;
     }
 }

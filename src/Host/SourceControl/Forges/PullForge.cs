@@ -34,6 +34,9 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
     protected Task<JsonNode> Write(HttpMethod method, string path, JsonNode? body = null)
         => Api.WriteAsync(method, path, body, Cancel);
 
+    protected async Task SendAsync(HttpMethod method, string path, JsonNode? body = null)
+        => (await Api.SendAsync(method, path, Cancel, body)).Check(true);
+
     protected async Task<JsonObject> GraphAsync(string query, JsonObject variables, bool mutation = false)
     {
         var body = new JsonObject { ["query"] = query, ["variables"] = variables };
