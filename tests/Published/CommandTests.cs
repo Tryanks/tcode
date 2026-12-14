@@ -10,6 +10,7 @@ public sealed class CommandTests
     {
         await using var app = new Package();
         await app.Start(native: true);
+        Assert.AreEqual("Tcode host ready (protocol 38)", await app.Command("server", "status"));
         var invite = (await app.Command("server", "pair")).Split('\n')[^1];
         Assert.IsTrue(invite.StartsWith("tcode://", StringComparison.Ordinal));
         var host = await app.Command("device", "--pair", invite, "--address", "127.0.0.1");

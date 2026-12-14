@@ -22,6 +22,8 @@ internal static class DesktopMain
     {
         try
         {
+            bool container = args.FirstOrDefault() == "--container";
+            if (container) args = ContainerStartup.Enter(args);
             Options = new DesktopOptions(args);
             if (Options.Has("--help") || Options.Has("-h"))
             {
@@ -37,6 +39,7 @@ internal static class DesktopMain
             if (Options["--data-dir"] is { } directory)
                 Environment.SetEnvironmentVariable("TCODE_DATA_DIR", Path.GetFullPath(directory));
             string? password = Options.ReadPassword();
+            if (container && Options.Command == "serve") ContainerStartup.PrepareAgents();
             if (Options.ProxyHost is { } proxy)
             {
                 Remote.EditorBridge.ProxyAsync(Host.ProfilePaths.DataDirectory, proxy,

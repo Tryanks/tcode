@@ -15,7 +15,7 @@ internal sealed class DesktopOptions
                     [--browser-listen IP:PORT] [--browser-name HOSTNAME]
                     [--browser-cert CERT.pfx | --browser-cert CERT.pem --browser-key KEY.pem]
                     [--browser-only | --no-web] [--password-stdin]
-        Tcode pair
+        Tcode pair | status
         Tcode set-password [--password-stdin] [--revoke-tokens]
 
         Use --data-dir DIRECTORY with any command to select the profile.
@@ -23,7 +23,8 @@ internal sealed class DesktopOptions
         The default browser listener is https://127.0.0.1:47420/. Check the certificate
         fingerprint on this computer. Other addresses need a certificate and a password.
         A new local profile can set its password on first visit. To provision an existing
-        password, use --password-stdin or TCODE_PASSWORD. --port sets the iroh UDP port.
+        password, use --password-stdin or TCODE_PASSWORD_FILE (or TCODE_PASSWORD).
+        --port sets the iroh UDP port. status checks the local host without reading a pairing link.
         pair displays the active single-use invitation of a running host.
         """;
     private readonly Dictionary<string, string> values = new(StringComparer.Ordinal);
@@ -38,7 +39,7 @@ internal sealed class DesktopOptions
     internal DesktopOptions(string[] args)
     {
         var start = 0;
-        if (args.FirstOrDefault() is "serve" or "pair" or "set-password" or "ssh-proxy") Command = args[start++];
+        if (args.FirstOrDefault() is "serve" or "pair" or "status" or "set-password" or "ssh-proxy") Command = args[start++];
         else Command = "desktop";
         if (Command == "ssh-proxy")
         {
@@ -90,13 +91,17 @@ internal sealed class DesktopOptions
     internal string? ReadPassword()
     {
         var fromEnvironment = Environment.GetEnvironmentVariable("TCODE_PASSWORD");
+        var file = Environment.GetEnvironmentVariable("TCODE_PASSWORD_FILE");
         Environment.SetEnvironmentVariable("TCODE_PASSWORD", null);
+        Environment.SetEnvironmentVariable("TCODE_PASSWORD_FILE", null);
         if (Command is not ("serve" or "set-password")) return null;
         if (Has("--password-stdin"))
             return Console.ReadLine() ?? throw new ArgumentException("Expected a password on standard input.");
         if (Has("--password"))
             Console.Error.WriteLine("Prefer --password-stdin to keep the password out of the process list.");
-        return this["--password"] ?? fromEnvironment;
+        if (Has("--password") || string.IsNullOrEmpty(file)) return this["--password"] ?? fromEnvironment;
+        if (!string.IsNullOrEmpty(fromEnvironment)) throw new ArgumentException("Set only one of TCODE_PASSWORD and TCODE_PASSWORD_FILE.");
+        return File.ReadAllText(file).TrimEnd('\r', '\n');
     }
 
     internal HostOptions Hosting()

@@ -32,6 +32,12 @@ internal sealed record Harness(string Kind, string Name, string? Program, string
 
     internal string Id => ProviderCapabilities.Builtin(Kind);
     internal string Key => ProviderCapabilities.Key(Kind);
+    internal string? NpmPackage => Kind switch
+    {
+        "claude_code" => "@anthropic-ai/claude-code", "codex" => "@openai/codex",
+        "pi" => "@earendil-works/pi-coding-agent", "open_code" => "@opencode/cli",
+        "grok" => "@xai-official/grok", _ => null
+    };
     internal string? ApiKey => Kind switch
     {
         "claude_code" => "ANTHROPIC_API_KEY", "codex" => "OPENAI_API_KEY", "antigravity" => "GEMINI_API_KEY", _ => null

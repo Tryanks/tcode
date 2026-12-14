@@ -1,0 +1,20 @@
+services:
+  tcode:
+    image: ${TCODE_IMAGE:-ghcr.io/tryanks/tcode-headless}:${TCODE_VERSION:-latest}
+    restart: unless-stopped
+    working_dir: /projects
+    stop_grace_period: 30s
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-UTC}
+      TCODE_AGENTS: ${TCODE_AGENTS-claude,codex,pi,opencode,cursor,grok}
+    command: [serve, --no-web, --name, "${TCODE_NAME:-NAS}", --port, "47420"]
+    ports:
+      - "47420:47420/udp"
+    volumes:
+      - tcode-data:/data
+      - ${TCODE_PROJECTS:-./projects}:/projects
+
+volumes:
+  tcode-data:

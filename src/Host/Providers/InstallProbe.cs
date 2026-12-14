@@ -75,12 +75,7 @@ internal sealed partial class InstallProbe
         environment = command;
         actual = Canonical(binary) ?? binary;
         home = command.Variable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME");
-        package = harness.Kind switch
-        {
-            "claude_code" => "@anthropic-ai/claude-code", "codex" => "@openai/codex",
-            "pi" => "@earendil-works/pi-coding-agent", "open_code" => "@opencode/cli",
-            "grok" => "@xai-official/grok", _ => null
-        };
+        package = harness.NpmPackage;
     }
 
     internal static Task<Installation?> DetectAsync(HarnessCommand command, Harness harness, HttpClient client, CancellationToken cancel)

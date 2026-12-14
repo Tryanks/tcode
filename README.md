@@ -41,6 +41,8 @@ Choose one `serve` command per host. The first runs HTTPS only. The second runs 
 
 Native clients use encrypted iroh connections. `Tcode pair` prints a short-lived single-use invitation when pairing is enabled on the running host. Scan the QR code or add the invitation from Machines. Use the host's access settings to manage devices, spaces and permissions. Operators can also [run their own Traverse service](src/Traverse/README.md).
 
+For NAS deployment see [Docker, HTTPS and volume upgrades](docs/docker.md).
+
 ## Existing profiles
 
 The default profile is `~/.tcode`. Use `--data-dir` or `TCODE_DATA_DIR` for a separate profile. Close the previous host before switching versions. To try an upgrade, copy the **whole** profile, including attachments, before opening the copy. First launch reads the previous database or file index, compressed history, settings and device data. The earlier Fuju development build's `library.json` and adjacent images are also recognized. Managed project state and history are recorded in `managed/profile.sqlite3`. The old host does not read new changes made there.

@@ -10,6 +10,14 @@ internal static class DesktopCommands
 {
     internal static async Task<int> RunAsync(DesktopOptions options, string? password)
     {
+        if (options.Command == "status")
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await using var host = await LocalEndpoint.ConnectAsync(ProfilePaths.DataDirectory, 500, timeout.Token)
+                ?? throw new IOException("No local Tcode host is running.");
+            Console.WriteLine($"Tcode host ready (protocol {Wire.Version})");
+            return 0;
+        }
         if (options.Command == "pair")
         {
             await InvitationAsync();

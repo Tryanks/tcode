@@ -3,6 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DefineConstants Condition="'$(TestContainers)' == 'true'">$(DefineConstants);CONTAINER_TESTS</DefineConstants>
     <DefineConstants Condition="'$(TestBrowser)' == 'true'">$(DefineConstants);BROWSER_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(TestBrowser)' == 'true'">

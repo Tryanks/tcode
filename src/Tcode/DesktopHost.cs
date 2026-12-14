@@ -1,4 +1,5 @@
 #if TCODE_DESKTOP
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Tcode.Host;
 
@@ -21,6 +22,12 @@ internal static class DesktopHost
             Console.WriteLine(Wire.Tag("startup", value).ToJsonString());
             Console.Out.Flush();
         }
+        using var terminate = OperatingSystem.IsWindows() ? null :
+            PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
+            {
+                signal.Cancel = true;
+                exit.Cancel();
+            });
         Console.CancelKeyPress += Quit;
         try
         {

@@ -7,3 +7,9 @@ artifacts/
 *.user
 *.suo
 .DS_Store
+
+/dist/
+/projects/
+.env
+.env.*
+src/Traverse/traverse.toml

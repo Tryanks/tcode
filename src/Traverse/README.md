@@ -49,6 +49,10 @@ Tcode serve --traverse official --traverse https://traverse.example.org
 
 The host includes its sources in new pairing invitations. Check `/relays.json` to verify the public addresses, region and any `[[peers]]` entries. Its revision comes from the configuration file's modification time. Restart the service after editing the configuration.
 
+## Run with Docker
+
+Build from the repository root with `docker build -f src/Traverse/Dockerfile -t tcode-traverse:local .`. Run `docker run --rm tcode-traverse:local --print-default-config > src/Traverse/traverse.toml`, edit the hostname and contact, then run `TRAVERSE_IMAGE=tcode-traverse TRAVERSE_VERSION=local docker compose -f src/Traverse/docker-compose.yml up -d`. The image runs as UID and GID 65534. Allow that account to read the config and write its data directory. For an existing volume, stop the old service and make a backup before changing ownership. Keep the volume name and the same absolute data paths when moving Compose files.
+
 ## Protect service capacity
 
 | Setting | Default | Scope |
