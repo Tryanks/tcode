@@ -15,10 +15,10 @@ public sealed partial class Workspace
         && !OperatingSystem.IsBrowser() && Online && Scope != null && !ViewOnly
         && ToolAllowed("editor") && EditorDirectory != null;
 
-    private async Task OpenEditor()
+    private async Task OpenEditor(string? file = null)
     {
 #if TCODE_DESKTOP
-        if (!CanOpenEditor || connection is not { } client || EditorDirectory is not { } path) return;
+        if (!CanOpenEditor || connection is not { } client || (file ?? EditorDirectory) is not { } path) return;
         try
         {
             if (IsLocalHost)
