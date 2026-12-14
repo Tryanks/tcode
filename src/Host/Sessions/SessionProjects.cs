@@ -495,10 +495,21 @@ public sealed partial class SessionModule
     private static ProjectCopy? MoveTree(string from, string to, CancellationToken cancel)
     {
         if (Path.Exists(to)) throw InvalidRoot($"{to} already exists.");
-        try { Directory.Move(from, to); return null; }
-        catch (IOException e) when ((e.HResult & 65535) == (OperatingSystem.IsWindows() ? 17 : 18))
+        for (int attempt = 0; ; attempt++)
         {
-            return ProjectCopy.Publish(from, to, cancel);
+            cancel.ThrowIfCancellationRequested();
+            try { Directory.Move(from, to); return null; }
+            catch (IOException e) when ((e.HResult & 65535) == (OperatingSystem.IsWindows() ? 17 : 18))
+            {
+                return ProjectCopy.Publish(from, to, cancel);
+            }
+            catch (Exception e) when (OperatingSystem.IsWindows() && attempt < 6 &&
+                e is IOException or UnauthorizedAccessException && (e.HResult & 65535) is 5 or 32 &&
+                Directory.Exists(from) && !Path.Exists(to))
+            {
+                // A short-lived Git status process can still hold the directory as its CWD.
+                if (cancel.WaitHandle.WaitOne(20 << attempt)) cancel.ThrowIfCancellationRequested();
+            }
         }
     }
 

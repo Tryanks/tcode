@@ -136,7 +136,15 @@ public sealed class ProjectPickerTests
         app.Click(check);
         Assert.AreEqual(true, app.AccessibleElementOf(check)?.Toggled);
         app.Click("change-project-apply");
-        app.RunUntil(() => File.Exists(Path.Combine(destination, "note.txt")) && app.TryFind(n => n.TestIdentifier == "change-project-path") == null);
+        try
+        {
+            app.RunUntil(() => File.Exists(Path.Combine(destination, "note.txt")) && app.TryFind(n => n.TestIdentifier == "change-project-path") == null);
+        }
+        catch (UITestException failure)
+        {
+            Assert.Fail(failure.Message + " " + f.Workspace.Error + " " +
+                string.Join(" ", app.FindAll<TextNode>().Where(n => n.Content.Contains("rejected")).Select(n => n.Content)));
+        }
         Assert.IsFalse(Directory.Exists(f.First));
     }
 }
