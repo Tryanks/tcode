@@ -144,7 +144,9 @@ public sealed partial class Workspace
             case "subagent":
                 item = Expander(Field(value, "agent_type") + " · " + Field(value, "description"), () => LinkedMarkdown(Field(value, "summary")));
                 break;
-            case "web_search": item = Body(Field(value, "query")); break;
+            case "web_search":
+                item = ToolDisclosure(entry, () => ActivityDetails(entry));
+                break;
             case "other": item = Body(Field(value, "summary")); break;
             case "provider_relay":
                 item = RelayNotice(value);

@@ -104,46 +104,84 @@ public sealed partial class Workspace
         _ => false
     };
 
-    private static string WorkLogFamily(ConversationEntry entry)
+    private static string WorkLogFamily(ConversationEntry entry) => entry.Kind switch
     {
-        if (entry.Kind is "web_search" or "other") return "tool";
-        if (entry.Kind != "tool_call") return entry.Kind;
-        var data = entry.Data;
-        string family = Field(data["family"], "type");
-        if (family is "read" or "search") return family;
-        string name = Field(data, "name");
-        bool qualified = name.StartsWith("mcp__", StringComparison.Ordinal);
-        string[] parts = qualified ? name[5..].Split("__", 2) : name.Split('/', 2);
-        if (parts.Length != 2) return "tool";
-        var input = data["input"] as JsonObject;
-        bool drivesComputer = parts[0] switch
+        "web_search" or "other" => "tool",
+        "tool_call" => DescribeTool(entry).Family,
+        _ => entry.Kind
+    };
+
+    internal static IEnumerable<(int Start, int End, bool Computer)> ActivityWindows(IReadOnlyList<ConversationEntry> items)
+    {
+        int start = 0;
+        while (start < items.Count)
         {
-            "node_repl" or "cua_repl" => parts[1] == "js_reset" || parts[1] == "js" && input?["code"] != null,
-            "tcode_computer_use" => parts[1] switch
+            int end = start + 1;
+            bool computer = WorkLogFamily(items[start]) == "computer";
+            if (computer)
             {
-                "find_roots" => true,
-                "observe_ui" or "search_ui" or "read_text" => input != null,
-                "inspect_ui" or "expand_ui" => input?["ref"] != null,
-                "act_ui" => input?["actions"] is JsonArray,
-                "wait_for" => input?["state_id"] != null,
-                _ => false
-            },
-            "tcode_preview" => parts[1] switch
-            {
-                "preview_status" or "preview_snapshot" or "preview_screenshot" => true,
-                "preview_open" or "preview_scroll" or "preview_wait_for" => input != null,
-                "preview_navigate" => input?["url"] != null,
-                "preview_click" => (input?["ref"] ?? input?["selector"]) != null,
-                "preview_type" => (input?["ref"] ?? input?["selector"]) != null && input?["text"] != null,
-                "preview_press" => input?["key"] != null,
-                "preview_resize" => input?["mode"] != null,
-                "preview_evaluate" => input?["js"] != null,
-                _ => false
-            },
-            _ => false
-        };
-        return drivesComputer ? "computer" : "tool";
+                for (int next = end; next < items.Count; ++next)
+                    if (WorkLogFamily(items[next]) == "computer") end = next + 1;
+                    else if (items[next].Kind != "reasoning") break;
+            }
+            yield return (start, end, computer);
+            start = end;
+        }
     }
+
+    private Node WorkLogRows(IReadOnlyList<ConversationEntry> items)
+    {
+        var rows = Column().Gap(4).Padding(22, 0, 0, 0).AlignItems(Align.Stretch);
+        foreach (var (start, end, computer) in ActivityWindows(items))
+            rows.Add(computer ? ComputerRun(items.Skip(start).Take(end - start).ToArray()) :
+                RenderConversationEntry(items[start], null));
+        return rows;
+    }
+
+    private Node ComputerRun(ConversationEntry[] run)
+    {
+        var calls = run.Where(item => item.Kind == "tool_call").ToArray();
+        var last = calls[^1];
+        int failures = calls.Count(call => Field(call.Data, "status") == "failed");
+        int declined = calls.Count(call => Field(call.Data, "status") == "declined");
+        string form = calls.Any(call => Field(call.Data, "status") == "in_progress") ? "running" : ToolForm(last);
+        string verb = L("tools.verb.use_computer." + form);
+        string count = L(calls.Length == 1 ? "tools.actions_one" : "tools.actions").Replace("%{count}", calls.Length.ToString());
+        var detail = DescribeTool(last);
+        string subject = L($"tools.verb.{detail.Verb}.{ToolForm(last)}") + " " + detail.Argument;
+        string key = "computer/" + run[0].Key;
+        var open = Expansion(key);
+        var heading = Row(Design.Icon("monitor", 14), Text(verb).FontSize(14).FontWeight(500),
+            Text(count).FontSize(12).Color(Design.Muted), Text(subject.Trim()).FontSize(12).Color(Design.Muted)
+                .MaxLines(1).MinWidth(0).Grow()).AlignItems(Align.Center).Gap(6).Padding(4, 0);
+        if (failures != 0)
+            heading.Add(Text(L("tools.actions_failed").Replace("%{count}", failures.ToString())).Color(Design.Negative));
+        if (declined != 0)
+            heading.Add(Text(L("tools.actions_declined").Replace("%{count}", declined.ToString())).Color(Design.Warning));
+        heading.Add(Dynamic(() => Design.Icon(open.Value == true ? "chevron-down" : "chevron-right", 12)));
+        heading.MinHeight(Design.Compact ? 44 : 28).CornerRadius(6).Hover(style => style.Background(Design.Hover))
+            .Focusable().Role(SemanticRole.Button).AccessibleName($"{verb} {count} {subject}").TestId("activity-" + key)
+            .Clickable(() => open.Value = open.Value != true);
+        var body = Column(heading, Show(() => open.Value == true, () =>
+            Column(run.Select(item => RenderConversationEntry(item, null)).ToArray()).Gap(4).AlignItems(Align.Stretch)))
+            .Gap(4).AlignItems(Align.Stretch);
+        var shot = calls.LastOrDefault(call => call.Data["image_reads"] is JsonArray { Count: > 0 });
+        if (shot?.Data["image_reads"] is JsonArray images)
+        {
+            var title = L($"tools.verb.{DescribeTool(shot).Verb}.{ToolForm(shot)}");
+            body.Add(ImageTile(title, OriginalItem(SessionId, shot.ItemId, images.Count - 1),
+                144, 96, Field(images[^1], "data_base64")).AlignSelf(Align.Start)
+                .TestId("computer-latest-" + shot.ItemId));
+        }
+        return body;
+    }
+
+    private static string ToolForm(ConversationEntry entry) => Field(entry.Data, "status") switch
+    {
+        "in_progress" => "running",
+        "declined" => "asked",
+        _ => "done"
+    };
 
     private Node WorkLog(ConversationEntry group)
     {
@@ -178,32 +216,32 @@ public sealed partial class Workspace
             .Role(SemanticRole.Button).AccessibleName(label).Focusable().TestId("activity-group-" + group.Key)
             .Clickable(() => open.Value = !Expanded());
         return Column(header,
-            Show(Expanded, () => Column(items.Select(entry => RenderConversationEntry(entry, null)).ToArray()).Gap(4).Padding(22, 0, 0, 0)))
+            Show(Expanded, () => WorkLogRows(items)))
             .AlignItems(Align.Stretch).Gap(4);
     }
 
     private Node ToolDisclosure(ConversationEntry entry, Func<Node> details)
     {
         bool command = entry.Kind == "command_execution";
-        string form = Field(entry.Data, "status") switch
-        {
-            "in_progress" => "running",
-            "declined" => "asked",
-            _ => "done"
-        };
-        string verb = L("tools.verb." + (command ? "run." : "call.") + form);
-        string name = command ? "" : Field(entry.Data, "name");
-        string argument = command ? Field(entry.Data, "command") : ToolArgument(entry.Data["input"]);
+        var description = DescribeTool(entry);
+        string form = ToolForm(entry);
+        string verb = L($"tools.verb.{description.Verb}.{form}");
+        string name = description.Name;
+        string argument = description.Argument.Replace('\n', ' ').Replace('\r', ' ');
+        if (description.Verb == "wait" && long.TryParse(argument, out long ms) && ms >= 0 && ms <= 253402300799999L)
+            argument = TurnDuration(ms);
         var expanded = Expansion(entry.Key);
         bool Expanded() => expanded.Value ?? LiveCommand(entry);
-        var heading = Row(Design.Icon(command ? "square-terminal" : "wrench", 14).Foreground(Design.Muted),
+        var heading = Row(Design.Icon(description.Icon, 14).Foreground(Design.Muted),
             Text(verb).FontSize(14).LineHeight(20).FontWeight(500).Color(Design.Ink));
         if (name.Length > 0)
             heading.Add(Text(name).FontSize(14).LineHeight(20).FontWeight(500).Color(Design.Ink).MaxLines(1));
         if (argument.Length > 0)
-            heading.Add(Text(argument).Font(command ? Design.Mono : Design.Sans).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).MinWidth(0));
+            heading.Add(Text(argument).Font(command || description.Family is "read" or "search" ? Design.Mono : Design.Sans).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).MinWidth(0));
         if (command && Field(entry.Data, "exit_code") is not ("" or "0") and var code)
             heading.Add(Text(L("tools.exit_code").Replace("%{code}", code)).Font(CodeFont).Color(Design.Negative));
+        else if (Field(entry.Data, "status") == "failed")
+            heading.Add(Design.Icon("circle-x", 14).Foreground(Design.Negative).AccessibleName(L("tools.error")));
         heading.Add(Dynamic(() => Design.Icon(Expanded() ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)));
         heading.Padding(4, 0).Gap(8).Height(Design.Compact ? 44 : 28).MinWidth(0)
             .AlignItems(Align.Center).CornerRadius(6).Hover(style => style.Background(Design.Hover))

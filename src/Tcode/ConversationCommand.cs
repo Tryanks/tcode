@@ -127,27 +127,39 @@ public sealed partial class Workspace
         }
         var details = Column().Gap(6).AlignItems(Align.Stretch);
         var columns = new Signal<int>(80);
+        var menu = new List<MenuEntry>();
+        Node? typed = command ? null : ToolDetails(entry, TextToShow, menu);
         if (command) details.Add(ShellCommand(value, columns));
-        else if (value["input"] is { } input)
+        if (typed != null) details.Add(typed);
+        if (!command && value["input"] is { } input)
         {
-            string contents = input is JsonArray sequence ? string.Join("\n", Elements(sequence)) : input.ToString();
-            details.Add(Row(Text(contents).Font(CodeFont).Wrap().Selectable().Grow(),
-                CopyMessage(() => contents, label: "tools.copy_arguments")).Gap(6).AlignItems(Align.Start));
+            string contents = input.ToString();
+            Node Arguments() => Row(ScrollView(Text(contents).Font(CodeFont).Wrap().Selectable()).MaxHeight(240).Grow(),
+                CopyMessage(() => contents, label: "tools.copy_arguments")).Gap(6).AlignItems(Align.Start);
+            details.Add(typed == null ? Arguments() : ChatDisclosure(L("tools.input"), Arguments));
+            menu.Add(MenuFlyoutItem(L("tools.copy_arguments"), () =>
+            {
+                if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(contents);
+            }));
         }
         var output = Row(Text(L("tools.output")).FontSize(12).Color(Design.Muted), Spacer().Grow(),
             Design.IconButton("copy", L("chat.copy_output"), () => _ = Read(true)).Enabled(() => !busy.Value && TextToShow().Length > 0));
         if (value["exit_code"] is { } exit)
             output.Add(Text(L("tools.exit_code").Replace("%{code}", exit.ToString())).Font(CodeFont)
                 .Color(exit.ToString() == "0" ? Design.Muted : Design.Negative));
-        details.Add(output.AlignItems(Align.Center).Gap(6));
+        if (command || TextToShow().Length > 0 || typed == null)
+            details.Add(output.AlignItems(Align.Center).Gap(6));
         var ready = new Signal<bool>(false);
         var clipped = new Signal<bool>(false);
         if (command && Matches())
             details.Add(Show(() => full.Value == null, () =>
                 new CommandScreen(this, session, entry.ItemId, entry.Key, columns, ready, clipped)));
+        Node Original() => ScrollView(Text(TextToShow).Font(CodeFont).Wrap().Selectable()).MaxHeight(240);
+        bool structured = typed != null && (Field(value["family"], "type") is "read" or "search" ||
+            DescribeTool(entry).Family == "computer") && Field(value, "status") == "completed";
         details.Add(Show(() => (!ready.Value || full.Value != null) && TextToShow().Length != 0,
-            () => ScrollView(Text(TextToShow).Font(CodeFont).Wrap().Selectable()).MaxHeight(240)));
-        if (Field(value, "status") != "in_progress")
+            () => structured ? ChatDisclosure(L("tools.show_raw"), Original) : Original()));
+        if ((command || typed == null) && Field(value, "status") != "in_progress")
             details.Add(Show(() => string.IsNullOrWhiteSpace(TextToShow()), () => Text(L("tools.no_output")).Color(Design.Muted)));
         if (Field(value, "error") is { Length: > 0 } error && error != Raw())
             details.Add(Text(error).Wrap().Selectable().Color(Design.Negative));
@@ -171,7 +183,14 @@ public sealed partial class Workspace
                     120, 80, Field(pictures[index], "data_base64")));
             details.Add(images);
         }
-        var menu = new List<MenuEntry>();
+        string typedOutput = Field(value["family"], "type") switch
+        {
+            "read" => "tools.copy_content",
+            "search" => "tools.copy_results",
+            _ => ""
+        };
+        if (typedOutput.Length != 0)
+            menu.Add(MenuFlyoutItem(L(typedOutput), () => _ = Read(true), isEnabled: () => TextToShow().Length > 0));
         if (command) menu.Add(MenuFlyoutItem(L("chat.copy_command"), () =>
         {
             if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(Field(value, "command"));
