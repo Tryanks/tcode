@@ -53,7 +53,7 @@ public sealed partial class Workspace
     private void JumpToRailItem(string id)
     {
         if (id.Length == 0) return;
-        messageHit = (SessionId, id);
+        messageHit = new(SessionId, id);
         window.Post(RevealMessageHit);
     }
 

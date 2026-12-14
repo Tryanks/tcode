@@ -294,7 +294,7 @@ public sealed partial class Workspace
             {
                 if ((string?)hit["session_id"] is not { } id) continue;
                 matching.Add(new((string?)hit["session_title"] ?? id, "message-square", L("palette.messages"),
-                    () => OpenAtEntry(id, (string?)hit["entry_id"]), (string?)hit["snippet"]));
+                    () => OpenAtEntry(id, (string?)hit["entry_id"], (long?)hit["turn"]), (string?)hit["snippet"]));
             }
             return matching;
         }

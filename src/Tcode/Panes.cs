@@ -14,7 +14,7 @@ public sealed partial class Workspace
     {
         public Workspace? View { get; set; }
         public string Screen { get; set; } = "chat";
-        public string? PendingEntry { get; set; }
+        public TranscriptHit? PendingEntry { get; set; }
         public Node? Surface { get; set; }
         public Node? FocusTarget { get; set; }
         public List<string> History { get; } = [];
@@ -180,6 +180,7 @@ public sealed partial class Workspace
     {
         if (SessionId.Length != 0) SelectThisPane("");
         layout = new Pane(0, replica) { View = this };
+        historyAnchors.Clear();
         ActivePaneId = 0;
         PaneZoom = false;
         PaneRevision++;
@@ -225,7 +226,7 @@ public sealed partial class Workspace
         Page = slot.Screen;
         if (slot.PendingEntry is { } entry && SessionId.Length > 0)
         {
-            messageHit = (SessionId, entry);
+            messageHit = entry;
             slot.PendingEntry = null;
         }
         if (SessionId.Length > 0)

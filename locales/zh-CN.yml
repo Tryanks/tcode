@@ -51,6 +51,7 @@ chat:
   settings_kept: "这一条仍用旧设置，后台任务结束后换用新设置"
   unreadable_records: "这个线程有 %{count} 条记录这个版本读不了"
   record_withheld: "这里有一条 %{size} 的记录没传到这台设备"
+  load_earlier: "加载更早的消息"
   load_record: "加载"
   record_loading: "正在加载这条 %{size} 的记录…"
   cancel_record_load: "取消"

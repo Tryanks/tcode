@@ -30,6 +30,8 @@ public sealed class TimelineProjectionTests
         Assert.AreEqual(visible.Key, entries[1].Key);
         Assert.AreNotEqual(entries[0].Key, entries[1].Key);
         Assert.AreEqual(visible.Key, log.ItemKey("same"));
+        Assert.AreEqual(entries[0].Key, log.ItemKey("same", 0));
+        Assert.IsNull(log.ItemKey("same", 8));
         Assert.AreEqual(1L, log.ForkFor(visible.Key, status)?.Turn);
     }
 

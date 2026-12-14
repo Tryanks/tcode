@@ -58,6 +58,7 @@ internal sealed partial class ConversationLog
     }
 
     internal void Invalidate() => first = null;
+    internal long AbsoluteTurn(ConversationEntry entry) => snapshotOffset + entry.Turn;
 
     internal string? CheckpointFor(int prompt)
     {
@@ -65,11 +66,16 @@ internal sealed partial class ConversationLog
         return entry == null ? null : timeline.Turns[entry.Turn].Checkpoint;
     }
 
-    internal string? ItemKey(string id) => timeline.Last(id) is { } entry ? Key(entry) : null;
+    internal string? ItemKey(string id, long? turn = null)
+    {
+        if (turn is { } target)
+            return entries.FirstOrDefault(row => row.ItemId == id && AbsoluteTurn(row) == target)?.Key;
+        return timeline.Last(id) is { } entry ? Key(entry) : null;
+    }
 
     private static string Get(JsonNode? node, string key) => node is JsonObject obj ? obj[key]?.ToString() ?? "" : "";
 
-    // Item IDs can repeat in later turns. The absolute event row stays fixed when history is prepended.
+    // Item IDs can repeat in later turns. The row counted back from the history end stays fixed when history is prepended.
     private string Key(SessionEntry entry)
     {
         string key = Get(entry.Event, "type") is "item_started" or "item_updated" or "item_completed" or "steer_requested"

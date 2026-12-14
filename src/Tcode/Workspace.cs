@@ -270,6 +270,10 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     private void SelectThisPane(string id, bool newlyCreated = false)
     {
         if (id == SessionId) { OpenConversation(); return; }
+        if (messageList is { IsMounted: true, Count: > 0 } list) SaveHistory(list, SessionId, HistoryFrom);
+        messageHit = null;
+        currentHistoryRequest = null;
+        loadingHistory.Value = false;
         if (SessionId.Length > 0)
             foreach (var topic in ThreadTopics) Unsubscribe(topic, SessionFields(SessionId));
         ResetTools();
@@ -281,15 +285,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         if (id.Length > 0)
             foreach (var topic in ThreadTopics) Subscribe(topic, SessionFields(id));
         Page = "chat";
-        Refresh();
-    }
-
-    private async Task LoadEarlier()
-    {
-        var id = SessionId;
-        var before = HistoryFrom;
-        var page = await Query("session_history_page", new() { ["session_id"] = id, ["before"] = before, ["limit"] = 256 });
-        replica.Prepend(id, before, page?["content"]);
         Refresh();
     }
 

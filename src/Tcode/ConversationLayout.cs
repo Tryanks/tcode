@@ -13,7 +13,6 @@ public sealed partial class Workspace
         new(new Shadow(1, 2, Fuju.Color.Argb(0x40000000)), new Shadow(4, 12, Fuju.Color.Argb(0x55000000))), default);
     private readonly Signal<bool> narrowComposer = new(false);
 
-    // The Rust chat centers a 680-DIP column in each pane independently, including split panes.
     private sealed class ReadingColumn : Layout
     {
         private readonly bool bubble;
@@ -35,7 +34,6 @@ public sealed partial class Workspace
             float scale = WindowHost?.Scale ?? 1;
             if (bubble)
             {
-                // Measure the real shaped text before wrapping, as the original bubble does.
                 float natural = children[0].Measure(new Constraints(0, float.PositiveInfinity, 0, float.PositiveInfinity)).Width;
                 float maximum = MathF.Ceiling(available * .75f * scale) / scale;
                 float fitted = Math.Clamp(MathF.Ceiling(natural) + 3, 0, maximum);
@@ -56,22 +54,41 @@ public sealed partial class Workspace
         }
     }
 
-    // Only the latest thread in each pane needs a saved viewport when the split tree remounts.
-    private sealed record HistoryAnchor(string Session, float Offset, bool AtEnd);
-    private readonly Dictionary<int, HistoryAnchor> historyAnchors = [];
+    private sealed record HistoryAnchor(string Key, long From, float Inset, float Offset);
+    private readonly Dictionary<(int Pane, string Session), HistoryAnchor> historyAnchors = [];
+
+    private void SaveHistory(ListNode<ConversationPresentation.Row, string> list, string session, long from)
+    {
+        var anchors = (paneOwner ?? this).historyAnchors;
+        var slot = (paneSlot?.Id ?? 0, session);
+        if (session.Length == 0 || list.Count == 0) return;
+        if (AtTranscriptEnd(list)) { anchors.Remove(slot); return; }
+        int first = list.FirstVisibleIndex;
+        if ((uint)first >= list.Count) return;
+        string key = list[first].Entry.Key;
+        float inset = 0;
+        foreach (var child in list.Children)
+            if (child.TestIdentifier == "chat-message/" + key)
+            {
+                inset = -child.Bounds.Y;
+                break;
+            }
+        anchors[slot] = new(key, from, inset, list.ScrollOffset.Y);
+    }
 
     private static bool AtTranscriptEnd(Scroller list) => list.MaxScrollOffset.Y - list.ScrollOffset.Y <= 1;
 
     private sealed class BottomAlignedHistory : Layout
     {
-        private readonly ListNode list;
+        private readonly ListNode<ConversationPresentation.Row, string> list;
         private readonly Workspace view;
         private readonly int pane;
         private readonly string session;
         private Size? available;
         private float? previousMaximum;
+        private long? loadingBefore;
 
-        internal BottomAlignedHistory(Workspace owner, ListNode content, Node jump)
+        internal BottomAlignedHistory(Workspace owner, ListNode<ConversationPresentation.Row, string> content, Node jump)
         {
             list = content;
             view = owner;
@@ -88,12 +105,10 @@ public sealed partial class Workspace
             });
         }
 
-        private Dictionary<int, HistoryAnchor> Anchors => (view.paneOwner ?? view).historyAnchors;
-
         protected override void OnUnmount()
         {
-            if (available.HasValue && list.Count > 0)
-                Anchors[pane] = new(session, list.ScrollOffset.Y, AtTranscriptEnd(list));
+            if (available.HasValue && view.SessionId == session && loadingBefore == null)
+                view.SaveHistory(list, session, view.HistoryFrom);
             base.OnUnmount();
         }
 
@@ -103,22 +118,48 @@ public sealed partial class Workspace
             bool resized = available != null && available.Value != size;
             bool first = available == null && list.Count > 0;
             bool wasAtEnd = previousMaximum is { } maximum && list.ScrollOffset.Y >= maximum - 1;
-            HistoryAnchor? previous = first && Anchors.TryGetValue(pane, out var saved) && saved.Session == session ? saved : null;
+            bool restoring = first || loadingBefore != null;
+            var previous = restoring && view.messageHit == null
+                ? (view.paneOwner ?? view).historyAnchors.GetValueOrDefault((pane, session)) : null;
             var full = Constraints.Tight(size);
             children[0].Measure(full);
             if (list.Count > 0)
             {
                 available = size;
                 bool contentChanged = previousMaximum != list.MaxScrollOffset.Y;
-                if (view.messageHit == null && !AtTranscriptEnd(list) &&
-                    ((resized || contentChanged) && wasAtEnd || first && previous?.AtEnd != false))
+                if (previous != null && list.IndexOf(previous.Key) is >= 0 and var index)
                 {
-                    list.ScrollToIndex(list.Count - 1, ScrollAlignment.End);
+                    loadingBefore = null;
+                    list.ScrollToIndex(index, ScrollAlignment.Start);
+                    children[0].Measure(full);
+                    if (previous.Inset != 0)
+                    {
+                        list.ScrollTo(0, Math.Max(0, list.ScrollOffset.Y + previous.Inset));
+                        children[0].Measure(full);
+                    }
+                }
+                else if (previous != null && view.HistoryFrom > previous.From)
+                {
+                    if (loadingBefore != view.HistoryFrom)
+                    {
+                        loadingBefore = view.HistoryFrom;
+                        view.window.Post(() =>
+                        {
+                            if (IsMounted && view.SessionId == session && view.messageHit == null &&
+                                view.HistoryFrom == loadingBefore) _ = view.LoadEarlier();
+                        });
+                    }
+                }
+                else if (previous != null)
+                {
+                    loadingBefore = null;
+                    list.ScrollTo(0, previous.Offset);
                     children[0].Measure(full);
                 }
-                else if (first && previous is { AtEnd: false } && view.messageHit == null)
+                else if (view.messageHit == null && !AtTranscriptEnd(list) &&
+                    ((resized || contentChanged) && wasAtEnd || first))
                 {
-                    list.ScrollTo(0, previous.Offset);
+                    list.ScrollToIndex(list.Count - 1, ScrollAlignment.End);
                     children[0].Measure(full);
                 }
             }

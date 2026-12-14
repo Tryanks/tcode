@@ -242,7 +242,7 @@ public sealed partial class Workspace
     private ConversationLog? LiveTurn(string host, string id)
     {
         if (ViewOnly || host != HostId || id != SessionId || SessionStatus == null) return null;
-        conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom);
+        Transcript();
         return conversationLog;
     }
 
@@ -268,7 +268,7 @@ public sealed partial class Workspace
     {
         if (host != HostId || id != SessionId) return null;
         if (replica.HistoryEnd - HistoryFrom != Records.Count) return projected;
-        var row = conversationLog.Read(host, id, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom).FirstOrDefault(row => row.Key == key);
+        var row = Transcript().FirstOrDefault(row => row.Key == key);
         if (row == null) return null;
         var reply = await Query("thread_anchor_turn", new() { ["session_id"] = id, ["position"] = HistoryFrom + row.Position });
         return host == HostId && id == SessionId ? (long?)reply?["content"] : null;

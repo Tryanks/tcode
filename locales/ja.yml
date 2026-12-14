@@ -51,6 +51,7 @@ chat:
   settings_kept: "このメッセージは以前の設定のままです。バックグラウンドタスクの終了後に新しい設定へ切り替わります"
   unreadable_records: "このスレッドには、このバージョンで読めない記録が %{count} 件あります"
   record_withheld: "ここにある %{size} の記録はこのデバイスに送られていません"
+  load_earlier: "以前のメッセージを読み込む"
   load_record: "読み込む"
   record_loading: "この %{size} の記録を読み込んでいます…"
   cancel_record_load: "キャンセル"

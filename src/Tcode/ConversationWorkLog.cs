@@ -13,7 +13,7 @@ public sealed partial class Workspace
 
     private IReadOnlyList<ConversationEntry> ConversationRows()
     {
-        var source = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom);
+        var source = Transcript();
         var rows = new List<ConversationEntry>(source.Count);
         var groups = new Dictionary<string, ConversationEntry>();
         void AddGroup(ConversationEntry first, string key, string kind, IReadOnlyList<ConversationEntry> entries)

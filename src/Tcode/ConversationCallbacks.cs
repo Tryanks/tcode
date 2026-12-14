@@ -114,7 +114,7 @@ public sealed partial class Workspace
         _ = ConversationControlsRevision;
         string child = notice.Actor.Thread, request = notice.Request!;
         string Label(string key) => L("chat.callback_card." + key);
-        conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom);
+        Transcript();
         var answer = notice.Actor.Machine == null ? conversationLog.ChildAnswer(child, request) : null;
         bool approval = notice.State == "approval";
         var live = notice.Actor.Machine == null && answer == null ? PendingRequest(child, request, approval) : null;

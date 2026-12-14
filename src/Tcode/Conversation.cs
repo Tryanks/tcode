@@ -15,17 +15,22 @@ public sealed partial class Workspace
     private readonly Signal<string?> hoveredEntry = new(null);
     private string? latestUserKey;
     private (string Host, string Session)? focusRequestedFor;
-    private string timelineThread = "";
-    private (string Session, string Entry)? messageHit;
-    private bool searchingPage;
+    private sealed record TranscriptHit(string Session, string Entry, long? Turn = null);
+    private TranscriptHit? messageHit;
+    private readonly Signal<bool> loadingHistory = new(false);
+    private object? currentHistoryRequest;
+
+    // Coalesced deltas occupy one display row. Counting back from the end keeps keys stable on prepend.
+    private IReadOnlyList<ConversationEntry> Transcript() => conversationLog.Read(HostId, SessionId, Records,
+        replica.SnapshotTurns, replica.SnapshotLength, Math.Max(HistoryFrom, replica.HistoryEnd - Records.Count));
 
     private void OpenMessageHit(JsonNode hit)
     {
         string session = Field(hit, "session_id");
-        OpenAtEntry(session, Field(hit, "entry_id"));
+        OpenAtEntry(session, Field(hit, "entry_id"), (long?)hit["turn"]);
     }
 
-    private void OpenAtEntry(string session, string? entry)
+    private void OpenAtEntry(string session, string? entry, long? turn = null)
     {
         SelectSession(session);
         var slot = (paneOwner ?? this).ActivePane;
@@ -33,19 +38,24 @@ public sealed partial class Workspace
         if (string.IsNullOrEmpty(entry)) return;
         if (slot.View is { } view)
         {
-            view.messageHit = (session, entry);
+            view.messageHit = new(session, entry, turn);
             window.Post(view.RevealMessageHit);
         }
-        else slot.PendingEntry = entry;
+        else slot.PendingEntry = new(session, entry, turn);
     }
 
     private void RevealMessageHit()
     {
         if (messageHit is not { } hit || hit.Session != SessionId || messageList is not { IsMounted: true } list) return;
-        if (hit.Entry.StartsWith('#') && long.TryParse(hit.Entry.AsSpan(1), out var target) && target >= HistoryFrom &&
-            replica.HistoryEnd > target && replica.HistoryEnd - HistoryFrom == Records.Count)
+        if (hit.Turn == null && hit.Entry.StartsWith('#') && long.TryParse(hit.Entry.AsSpan(1), out var target) && target >= HistoryFrom &&
+            replica.HistoryEnd > target)
         {
-            var nearest = conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom).LastOrDefault(entry => HistoryFrom + entry.Position <= target);
+            if (replica.HistoryEnd - HistoryFrom != Records.Count)
+            {
+                if (!loadingHistory.Value) _ = RevealCompactedHit(hit, target);
+                return;
+            }
+            var nearest = Transcript().LastOrDefault(entry => HistoryFrom + entry.Position <= target);
             if (nearest != null && list.IndexOf(visibleEntryKeys.GetValueOrDefault(nearest.Key, nearest.Key)) is >= 0 and var index)
             {
                 list.ScrollToIndex(index, ScrollAlignment.Center);
@@ -53,7 +63,7 @@ public sealed partial class Workspace
                 return;
             }
         }
-        if (conversationLog.ItemKey(hit.Entry) is { } key)
+        if (conversationLog.ItemKey(hit.Entry, hit.Turn) is { } key)
         {
             int index = list.IndexOf(visibleEntryKeys.GetValueOrDefault(key, key));
             if (index >= 0)
@@ -63,25 +73,55 @@ public sealed partial class Workspace
                 return;
             }
         }
-        if (HistoryFrom > 0 && !searchingPage) _ = FetchHitPage(hit, HistoryFrom);
+        if (HistoryFrom > 0 && !loadingHistory.Value) _ = LoadEarlier();
         else if (HistoryFrom == 0 && Records.Count > 0) messageHit = null;
     }
 
-    private async Task FetchHitPage((string Session, string Entry) hit, long before)
+    private async Task RevealCompactedHit(TranscriptHit hit, long position)
     {
-        searchingPage = true;
-        var page = await Query("session_history_page", new() { ["session_id"] = hit.Session, ["before"] = before, ["limit"] = 256 })
+        var request = currentHistoryRequest = new object();
+        loadingHistory.Value = true;
+        var machine = connection;
+        var result = await Query("thread_anchor_turn", new() { ["session_id"] = hit.Session, ["position"] = position })
             .ConfigureAwait(false);
         window.Post(() =>
         {
-            searchingPage = false;
-            if (Unmounted.IsCancellationRequested || SessionId != hit.Session || messageHit != hit) return;
-            replica.Prepend(hit.Session, before, page?["content"]);
-            if (before == HistoryFrom) { messageHit = null; return; }
-            Refresh();
-            window.Post(RevealMessageHit);
+            if (Unmounted.IsCancellationRequested || request != currentHistoryRequest) return;
+            currentHistoryRequest = null;
+            loadingHistory.Value = false;
+            if (machine != connection || hit.Session != SessionId) return;
+            if (hit != messageHit) { RevealMessageHit(); return; }
+            messageHit = null;
+            if ((long?)result?["content"] is not { } turn || messageList is not { IsMounted: true } list) return;
+            var entry = Transcript().FirstOrDefault(row => conversationLog.AbsoluteTurn(row) == turn);
+            if (entry != null && list.IndexOf(visibleEntryKeys.GetValueOrDefault(entry.Key, entry.Key)) is >= 0 and var index)
+                list.ScrollToIndex(index, ScrollAlignment.Center);
         });
     }
+
+    private async Task LoadEarlier()
+    {
+        if (loadingHistory.Value || HistoryFrom <= 0) return;
+        var request = currentHistoryRequest = new object();
+        loadingHistory.Value = true;
+        var machine = connection;
+        var id = SessionId;
+        var before = HistoryFrom;
+        var page = await Query("session_history_page", new() { ["session_id"] = id, ["before"] = before, ["limit"] = 256 })
+            .ConfigureAwait(false);
+        window.Post(() =>
+        {
+            if (Unmounted.IsCancellationRequested || request != currentHistoryRequest) return;
+            currentHistoryRequest = null;
+            loadingHistory.Value = false;
+            if (machine != connection || id != SessionId || before != HistoryFrom) return;
+            replica.Prepend(id, before, page?["content"]);
+            if (before == HistoryFrom) { messageHit = null; return; }
+            Refresh();
+            if (messageHit != null) window.Post(RevealMessageHit);
+        });
+    }
+
     [State] private partial long ConversationControlsRevision { get; set; }
 
     private void OnConversationEvent(JsonNode envelope)
@@ -106,6 +146,8 @@ public sealed partial class Workspace
                 }
                 break;
             case "index_remove_session":
+                foreach (var key in historyAnchors.Keys.Where(key => key.Session == Field(content, "session_id")).ToArray())
+                    historyAnchors.Remove(key);
                 if (messageDrafts.Remove((HostId, Field(content, "session_id")), out var removed))
                     foreach (var transfer in removed.Transfers) transfer.Active?.Cancel();
                 break;
@@ -137,11 +179,9 @@ public sealed partial class Workspace
                     "relay_undone" or "rewind_completed" or "rewind_undone" or "steer_accepted" or "steer_requested")
                     ConversationControlsRevision++;
                 if (messageHit is { } hit && hit.Session == SessionId) { window.Post(RevealMessageHit); break; }
-                if (messageList is { IsMounted: true } list && (SessionId != timelineThread || list.Count == 0 ||
-                    AtTranscriptEnd(list)))
+                if (messageList is { IsMounted: true, Count: > 0 } list && AtTranscriptEnd(list))
                 {
                     string thread = SessionId;
-                    timelineThread = thread;
                     window.Post(() =>
                     {
                         if (list.IsMounted && thread == SessionId && list.Count > 0)
@@ -176,7 +216,7 @@ public sealed partial class Workspace
     {
         _ = Revision;
         return !Design.Compact && !Flag(SessionStatus, "conversation_read_only") && Flag(SessionStatus, "draft") &&
-            !Elements(SessionStatus?["queued_messages"]).Any() && conversationLog.Read(HostId, SessionId, Records, replica.SnapshotTurns, replica.SnapshotLength, HistoryFrom).Count == 0;
+            !Elements(SessionStatus?["queued_messages"]).Any() && Transcript().Count == 0;
     }
 
     private Node Conversation(Signal<bool>? inlineTools = null)
@@ -199,7 +239,9 @@ public sealed partial class Workspace
             Show(EmptyDesktopDraft, () => Stack().Grow()),
             Show(EmptyDesktopDraft, DraftGreeting),
             Show(() => { _ = Revision; return HistoryFrom > 0; },
-                () => ChatAction("chevron-up", L("chat.load_record"), () => _ = LoadEarlier()).AlignSelf(Align.Center).TestId("load-earlier")),
+                () => Dynamic(() => loadingHistory.Value ? ProgressRing().Width(20).Height(20).AlignSelf(Align.Center)
+                    : ChatAction("chevron-up", L("chat.load_earlier"), () => _ = LoadEarlier())
+                        .AlignSelf(Align.Center).TestId("load-earlier"))),
             ConversationHistory().Visible(() => !EmptyDesktopDraft()),
             Show(() => { _ = ConversationControlsRevision; return SessionStatus?["running_turn"] != null; },
                 () => new WorkingIndicator(this)),

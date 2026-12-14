@@ -51,6 +51,7 @@ chat:
   settings_kept: "This message still uses the old settings; the new ones apply once background tasks finish"
   unreadable_records: "This thread has %{count} records this version cannot read"
   record_withheld: "A %{size} record here was not sent to this device"
+  load_earlier: "Load earlier messages"
   load_record: "Load"
   record_loading: "Loading this %{size} record…"
   cancel_record_load: "Cancel"
