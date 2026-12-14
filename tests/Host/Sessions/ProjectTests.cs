@@ -9,6 +9,70 @@ namespace Tcode.Host.Tests;
 public sealed class ProjectTests
 {
     [TestMethod]
+    public async Task CrossVolumeMovePreservesRelativeLinksAndFileContents()
+    {
+        await using var f = new SessionFixture();
+        Directory.CreateDirectory(Path.Combine(f.Project, "nested"));
+        string name = Path.Combine("nested", "contents");
+        byte[] data = new byte[18000];
+        data[^1] = 123;
+        await File.WriteAllBytesAsync(Path.Combine(f.Project, name), data);
+        if (!OperatingSystem.IsWindows()) File.CreateSymbolicLink(Path.Combine(f.Project, "linked"), name);
+        var copy = ProjectCopy.Publish(f.Project, f.Scratch, default);
+        Assert.IsTrue(Directory.Exists(f.Project));
+        copy.RemoveOriginals();
+        Assert.IsFalse(Directory.Exists(f.Project));
+        CollectionAssert.AreEqual(data, await File.ReadAllBytesAsync(Path.Combine(f.Scratch, name)));
+        if (!OperatingSystem.IsWindows())
+        {
+            string linked = Path.Combine(f.Scratch, "linked");
+            Assert.AreEqual(name, new FileInfo(linked).LinkTarget);
+            CollectionAssert.AreEqual(data, await File.ReadAllBytesAsync(linked));
+        }
+    }
+
+    [TestMethod]
+    public async Task CrossVolumeMoveKeepsConcurrentEditsEvenIfTimestampsArePreserved()
+    {
+        await using var f = new SessionFixture();
+        string source = Path.Combine(f.Project, "file");
+        await File.WriteAllTextAsync(source, "old");
+        var modified = File.GetLastWriteTimeUtc(source);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        Assert.Throws<OperationCanceledException>(() => ProjectCopy.Publish(f.Project, f.Scratch, stop.Token));
+        Assert.IsFalse(Directory.Exists(f.Scratch));
+        var copy = ProjectCopy.Publish(f.Project, f.Scratch, default);
+        await File.WriteAllTextAsync(source, "new");
+        File.SetLastWriteTimeUtc(source, modified);
+        Assert.Throws<IOException>(copy.RemoveOriginals);
+        Assert.AreEqual("old", await File.ReadAllTextAsync(Path.Combine(f.Scratch, "file")));
+        Assert.AreEqual("new", await File.ReadAllTextAsync(source));
+    }
+
+    [TestMethod]
+    public async Task DeleteOnlyCleansUpManagedThreadDirectories()
+    {
+        await using var f = new SessionFixture();
+        var normal = f.Add("regular");
+        var imported = f.Add("nested/thread");
+        string[] folders = ["attachments", "write-journals"];
+        foreach (var kind in folders)
+        {
+            Directory.CreateDirectory(Path.Combine(f.Host.DataDirectory, kind, normal.Id));
+            Directory.CreateDirectory(Path.Combine(f.Host.DataDirectory, kind, imported.Id));
+        }
+        await f.Host.StartAsync();
+        await f.Command("delete_session", normal.Id);
+        await f.Command("delete_session", imported.Id);
+        foreach (var kind in folders)
+        {
+            Assert.IsFalse(Directory.Exists(Path.Combine(f.Host.DataDirectory, kind, normal.Id)));
+            Assert.IsTrue(Directory.Exists(Path.Combine(f.Host.DataDirectory, kind, imported.Id)));
+        }
+    }
+
+    [TestMethod]
     public async Task ProjectPreferencesAndManagedIconsFollowTheExistingProject()
     {
         await using var f = new SessionFixture();

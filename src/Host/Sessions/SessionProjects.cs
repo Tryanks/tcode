@@ -380,7 +380,9 @@ public sealed partial class SessionModule
         string old = project.Required("root");
         bool move = Flag(call.Args["move_files"]);
         if (WorkspaceAccess.PathComparer.Equals(root, old)) return Wire.Unit();
-        if (move && WorkspaceAccess.Within(old, root)) throw InvalidRoot("A project cannot be moved inside itself.");
+        if (move && (WorkspaceAccess.Within(old, root) ||
+            WorkspaceAccess.Within(WorkspaceAccess.RealPath(old), WorkspaceAccess.RealPath(root))))
+            throw InvalidRoot("A project cannot be moved inside itself.");
         if (!movingProjects.Add(id)) throw new ProtocolException("project_busy", "A move is already in progress.");
         try
         {
@@ -388,10 +390,11 @@ public sealed partial class SessionModule
             if (affected.Any(r => r.HasWork || r.TaskCount > 0 || r.Queue.Count > 0 && !r.StartFailed))
                 throw new ProtocolException("project_busy", "A thread of this project is still running.");
             foreach (var r in affected) await StopAsync(r.State, call.Cancel);
-            await Task.Run(() =>
+            var copied = await Task.Run(() =>
             {
-                if (move) MoveTree(old, root, call.Cancel);
-                else if (!Directory.Exists(root)) throw InvalidRoot($"{root} is not a directory on this host.");
+                if (move) return MoveTree(old, root, call.Cancel);
+                if (!Directory.Exists(root)) throw InvalidRoot($"{root} is not a directory on this host.");
+                return null;
             }, call.Cancel);
             var target = host.Projects.Values.FirstOrDefault(p => WorkspaceAccess.PathComparer.Equals((string?)p["root"], root));
             var paths = new List<string>();
@@ -424,6 +427,15 @@ public sealed partial class SessionModule
                 ForgetProjectPreferences(id);
             }
             host.Changed();
+            if (copied != null)
+            {
+                await host.FlushAsync(host.Stopping);
+                try { await Task.Run(copied.RemoveOriginals, host.Stopping); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    host.Notify("error", Wire.Tag("move_left_behind", new JsonObject { ["error"] = error.Message }));
+                }
+            }
             if (host.Git != null && paths.Count > 0)
             {
                 try { await host.Git.RepairWorktreesAsync(root, paths, host.Stopping); }
@@ -449,44 +461,13 @@ public sealed partial class SessionModule
         finally { movingProjects.Remove(id); }
     }
 
-    private static void MoveTree(string from, string to, CancellationToken cancel)
+    private static ProjectCopy? MoveTree(string from, string to, CancellationToken cancel)
     {
         if (Path.Exists(to)) throw InvalidRoot($"{to} already exists.");
-        try { Directory.Move(from, to); return; }
+        try { Directory.Move(from, to); return null; }
         catch (IOException e) when ((e.HResult & 65535) == (OperatingSystem.IsWindows() ? 17 : 18))
         {
-            string stage = to + ".tcode-" + Id();
-            try
-            {
-                CopyEntry(new DirectoryInfo(from), stage);
-                cancel.ThrowIfCancellationRequested();
-                Directory.Move(stage, to);
-            }
-            catch
-            {
-                if (Directory.Exists(stage)) Directory.Delete(stage, true);
-                throw;
-            }
-            Directory.Delete(from, true);
-        }
-
-        void CopyEntry(FileSystemInfo entry, string path)
-        {
-            cancel.ThrowIfCancellationRequested();
-            if (entry.LinkTarget is { } target)
-            {
-                if (entry is DirectoryInfo) Directory.CreateSymbolicLink(path, target);
-                else File.CreateSymbolicLink(path, target);
-                return;
-            }
-            if (entry is DirectoryInfo directory)
-            {
-                Directory.CreateDirectory(path);
-                foreach (var child in directory.EnumerateFileSystemInfos()) CopyEntry(child, Path.Combine(path, child.Name));
-                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, File.GetUnixFileMode(entry.FullName));
-                Directory.SetLastWriteTimeUtc(path, entry.LastWriteTimeUtc);
-            }
-            else File.Copy(entry.FullName, path);
+            return ProjectCopy.Publish(from, to, cancel);
         }
     }
 

@@ -21,6 +21,22 @@ public sealed class SessionIndexTests
     }
 
     [TestMethod]
+    public async Task ASubscriberSeesBothThreadAndProjectRemoval()
+    {
+        await using var f = new SessionFixture();
+        var thread = f.Add("thread");
+        await f.Host.StartAsync();
+        List<JsonObject> events = [];
+        _ = await Watch(f, "index", events);
+        await f.Command("delete_project", new JsonObject { ["project_id"] = f.ProjectId });
+        Assert.IsTrue(events.Any(e => (string?)e["type"] == "index_remove_project" &&
+            (string?)e["content"]?["project_id"] == f.ProjectId));
+        Assert.IsTrue(events.Any(e => (string?)e["type"] == "index_remove_session" &&
+            (string?)e["content"]?["session_id"] == thread.Id));
+        Assert.IsFalse(f.Host.Sessions.ContainsKey(thread.Id));
+    }
+
+    [TestMethod]
     public void FingerprintIgnoresMapOrderAndArchiveRevisionButPreservesProjectOrderAndUnicode()
     {
         var snapshot = Data("""

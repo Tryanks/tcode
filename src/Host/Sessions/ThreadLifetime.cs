@@ -317,17 +317,12 @@ public sealed partial class SessionModule
             {
                 try
                 {
+                    if (!Providers.AccountFiles.FileName(r.Id)) throw new IOException("Invalid managed thread directory name.");
                     if (host.Git != null) await host.Git.CleanupUploadsAsync(r.Id, host.Stopping);
                     foreach (var kind in new[] { "attachments", "write-journals" })
                     {
                         string root = Path.Combine(host.DataDirectory, kind);
-                        string path = Path.Combine(root, r.Id);
-                        await Task.Run(() =>
-                        {
-                            if (!Directory.Exists(path)) return;
-                            WorkspaceAccess.RequireUnder(root, path);
-                            Directory.Delete(path, true);
-                        }, host.Stopping);
+                        await Task.Run(() => Providers.AccountFiles.RemoveManagedDirectory(root, r.Id), host.Stopping);
                     }
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
