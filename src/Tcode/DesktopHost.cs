@@ -45,8 +45,16 @@ internal static class DesktopHost
             }
             if (options.RemoteEnabled == true)
             {
-                await host.InvokeAsync(HostPeer.Local, "query", "hosting", new() { ["action"] = Wire.Tag("state") }, exit.Token);
-                Console.Error.WriteLine("Remote access is running. Use Tcode pair on this machine to show the invitation.");
+                var state = await host.InvokeAsync(HostPeer.Local, "query", "hosting",
+                    new() { ["action"] = Wire.Tag("state") }, exit.Token);
+                if ((bool?)state["content"]?["enabled"] == true)
+                {
+                    if (state["content"]?["invite"] == null)
+                        await host.InvokeAsync(HostPeer.Local, "query", "hosting",
+                            new() { ["action"] = Wire.Tag("new_invitation") }, exit.Token);
+                    Console.Error.WriteLine("Remote access is running. Use Tcode pair on this machine to show the invitation.");
+                }
+                else Console.Error.WriteLine("Remote access is running. Pairing is disabled.");
             }
             Progress(new() { ["state"] = "ready", ["protocol_version"] = Wire.Version });
             if (disconnected != null)
