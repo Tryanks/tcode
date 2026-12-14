@@ -134,11 +134,18 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
         if (launch.Provider == "claude_code" && launch.Extras.Text("transfer_from_profile_id") is { } previous &&
             (launch.Extras.Object("resume_cursor").Text("session_id") ?? launch.ResumeId) is { } sessionId)
         {
-            var source = profiles.Resolve(previous);
-            if (source.Kind != "claude_code") throw new ProtocolException("invalid_profile", "Choose a Claude Code account.");
-            var old = source.ConfigDirectory(await profiles.CommandAsync(source, launch.Cwd));
-            var next = profile.ConfigDirectory(command);
-            await Task.Run(() => AccountFiles.TransferClaude(old, next, sessionId), start.Token);
+            try
+            {
+                var source = profiles.Resolve(previous);
+                if (source.Kind != "claude_code") throw new ProtocolException("invalid_profile", "Choose a Claude Code account.");
+                var old = source.ConfigDirectory(await profiles.CommandAsync(source, launch.Cwd));
+                var next = profile.ConfigDirectory(command);
+                await Task.Run(() => AccountFiles.TransferClaude(old, next, sessionId), start.Token);
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ProtocolException)
+            {
+                throw new ProtocolException("profile_transfer_failed", $"Could not transfer the Claude session. {error.Message}");
+            }
         }
 
         void Validate()
@@ -167,6 +174,7 @@ public sealed class ProviderModule : IHostModule, IProviderRuntime, IProviderCat
             "codex" => new CodexSession(binding),
             "pi" => new PiSession(binding),
             "cursor" => new CursorSession(binding),
+            "open_code" => new OpenCodeSession(binding),
             "acp" => new AcpSession(binding),
             _ => throw new ProtocolException("unknown_provider", $"Unknown harness {launch.Provider}.")
         };

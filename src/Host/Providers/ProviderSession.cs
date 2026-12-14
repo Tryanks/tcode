@@ -313,10 +313,10 @@ internal abstract class ProviderSession : IProviderSession
         Emit(AgentKind.UserInputRequested, request);
     }
 
-    protected void Withdraw(string id)
+    protected void Withdraw(string id, JsonNode? decision = null, JsonObject? answers = null)
     {
-        if (approvals.Remove(id)) Emit(AgentKind.ApprovalResolved, new JsonObject { ["request_id"] = id, ["decision"] = "cancel" });
-        if (questions.Remove(id)) Emit(AgentKind.UserInputResolved, new JsonObject { ["request_id"] = id, ["answers"] = new JsonObject() });
+        if (approvals.Remove(id)) Emit(AgentKind.ApprovalResolved, new JsonObject { ["request_id"] = id, ["decision"] = decision?.DeepClone() ?? "cancel" });
+        if (questions.Remove(id)) Emit(AgentKind.UserInputResolved, new JsonObject { ["request_id"] = id, ["answers"] = answers?.Copy() ?? new JsonObject() });
     }
 
     protected static string? Decision(JsonNode? value) => value.Text("option") ?? (value is JsonValue ? value.ToString() : null);

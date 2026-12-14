@@ -57,4 +57,21 @@ public sealed class ProviderModuleTests
         Assert.DoesNotContain("/private/tool", remote.ToJsonString());
         Assert.IsEmpty(remote["content"]!.Object("provider_snapshots")!);
     }
+
+    [TestMethod]
+    public async Task AnUnavailablePreviousAccountIsARecoverableTransferFailure()
+    {
+        await using var host = new HostRuntime(root);
+        host.Settings["providers"] = new JsonObject
+        {
+            ["claude"] = new JsonObject { ["binary_path"] = Environment.ProcessPath }
+        };
+        host.Register(new ProviderModule());
+        await host.StartAsync();
+        var launch = new ProviderLaunch("thread", "claude_code", root, ResumeId: "before",
+            Extras: new JsonObject { ["transfer_from_profile_id"] = "gone" });
+        var error = await Assert.ThrowsExactlyAsync<ProtocolException>(
+            () => host.Providers!.StartAsync(launch, _ => { }, CancellationToken.None));
+        Assert.AreEqual("profile_transfer_failed", error.Code);
+    }
 }
