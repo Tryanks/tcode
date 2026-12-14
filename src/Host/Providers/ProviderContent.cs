@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -232,82 +231,5 @@ internal static partial class ProviderContent
                 ["type"] = "http", ["url"] = server.Url.AbsoluteUri, ["headers"] = new JsonObject { ["Authorization"] = "Bearer " + server.Bearer }
             };
         return new JsonObject { ["mcpServers"] = servers };
-    }
-}
-
-internal sealed class ProviderForm
-{
-    private sealed record Field(string Name, string Type, bool Required, Dictionary<string, string> Options);
-    private readonly List<Field> fields = [];
-    internal JsonArray Questions { get; } = [];
-
-    internal ProviderForm(JsonObject parameters, bool codex)
-    {
-        string server = parameters.Text(codex ? "serverName" : "mcp_server_name") ?? "MCP";
-        var message = parameters.Text("message") ?? "";
-        if (parameters.Text("mode") == "url")
-        {
-            fields.Add(new Field("url", "url", true, []));
-            Questions.Add(ProviderContent.Question("url", message + "\n\n" + parameters.Text("url"), server,
-                new JsonArray("I've opened the link", "Cancel")));
-            return;
-        }
-        var schema = parameters.Object(codex ? "requestedSchema" : "requested_schema");
-        var required = schema.Strings("required").ToHashSet();
-        foreach (var (name, value) in schema.Object("properties") ?? new JsonObject())
-        {
-            if (value is not JsonObject property || property.Text("type") is not { } type) continue;
-            var options = new Dictionary<string, string>();
-            if (type == "boolean")
-            {
-                options.Add(codex ? "Yes" : "true", "true");
-                options.Add(codex ? "No" : "false", "false");
-            }
-            var values = type == "array" ? property.Object("items") : property;
-            foreach (var entry in values.Rows(type == "array" ? "anyOf" : "oneOf"))
-                if (entry.Text("const") is { } id) options[entry.Text("title") ?? id] = id;
-            var labels = values.Strings("enumNames").ToArray();
-            int index = 0;
-            foreach (var choice in values.Strings("enum"))
-                options[index < labels.Length ? labels[index++] : choice] = choice;
-            if (type is not ("string" or "number" or "integer" or "boolean" or "array") || type == "array" && options.Count == 0)
-                throw new NotSupportedException($"The form field {name} uses an unsupported schema.");
-            var field = new Field(name, type, required.Contains(name), options);
-            fields.Add(field);
-            var title = property.Text("title") ?? name;
-            var description = property.Text("description");
-            var content = codex ? description ?? message : server + ": " + message + (description is null ? "" : "\n\n" + description);
-            var initial = codex ? null : property["default"]?.ToString();
-            if (initial is not null) initial = options.FirstOrDefault(pair => pair.Value == initial).Key ?? initial;
-            Questions.Add(ProviderContent.Question(name, content, codex ? server + ": " + title : title,
-                StringArray(options.Keys), type == "array", !field.Required, initial));
-        }
-    }
-
-    internal JsonObject Answer(JsonObject answers)
-    {
-        var result = new JsonObject();
-        foreach (var field in fields)
-        {
-            var input = ProviderContent.Answers(answers[field.Name]).ToArray();
-            if (input.Length == 0 || input.All(string.IsNullOrWhiteSpace))
-            {
-                if (field.Required) return new JsonObject { ["action"] = "decline" };
-                continue;
-            }
-            if (field.Type == "url") return new JsonObject { ["action"] = input[0] == "I've opened the link" ? "accept" : "cancel" };
-            if (field.Options.Count != 0 && input.Any(label => !field.Options.ContainsKey(label)))
-                throw new ProtocolException("invalid_answer", $"Select one of the offered choices for {field.Name}.");
-            var selected = input.Select(label => field.Options.GetValueOrDefault(label, label)).ToArray();
-            result[field.Name] = field.Type switch
-            {
-                "integer" => long.Parse(selected[0], CultureInfo.InvariantCulture),
-                "number" => double.Parse(selected[0], CultureInfo.InvariantCulture),
-                "boolean" => bool.Parse(selected[0]),
-                "array" => StringArray(selected),
-                _ => selected[0]
-            };
-        }
-        return new JsonObject { ["action"] = "accept", ["content"] = result };
     }
 }

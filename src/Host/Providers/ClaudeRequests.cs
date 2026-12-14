@@ -48,7 +48,8 @@ internal sealed partial class ClaudeSession
         if (name == "AskUserQuestion")
         {
             var prompts = input.Rows("questions").Select((q, index) =>
-                ProviderContent.Question(q.Text("question") ?? $"q-{index}", q.Text("question") ?? "", q.Text("header") ?? "",
+                ProviderContent.Question(q.Text("question") is { Length: > 0 } value ? value : $"q-{index}",
+                    q.Text("question") ?? "", q.Text("header") ?? $"Question {index + 1}",
                     q["options"], q.Flag("multiSelect"))).Copies();
             Ask(id, prompts, (answers, cancel) => RespondAsync(id, new JsonObject
             {

@@ -1,5 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Text.Json.Nodes;
+using Tcode.Host.Providers;
+using Tcode.Host.Tests.Providers;
 using static Tcode.Host.Tests.SessionFixture;
 
 namespace Tcode.Host.Tests;
@@ -7,6 +9,43 @@ namespace Tcode.Host.Tests;
 [TestClass]
 public sealed class SessionEventTests
 {
+    [TestMethod]
+    public async Task InvalidCodexFormAnswersRefreshTheSamePendingInputUntilWithdrawn()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("form");
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(async () =>
+        {
+            var events = new List<AgentEvent>();
+            var recording = ProviderRecording.Bind("codex", events) with
+            {
+                Emit = message => { events.Add(message); f.Sessions.Receive(state, message); }
+            };
+            await using var session = new CodexSession(recording);
+            await session.ReceiveAsync(Data("""
+                {"method":"mcpServer/elicitation/request","id":41,"params":{"mode":"form","serverName":"deploy",
+                 "requestedSchema":{"required":["count"],"properties":{"count":{"type":"integer","title":"Copies"}}}}}
+                """));
+            foreach (string input in new[] { "two", "2.5" })
+            {
+                await session.SendAsync(new(SessionVerb.RespondUserInput, new()
+                {
+                    ["request_id"] = "41", ["answers"] = new JsonObject { ["count"] = input }
+                }), default);
+                var pending = f.Sessions.Timeline(state).PendingInput;
+                Assert.AreEqual("41", (string?)pending?["request_id"]);
+                Assert.AreEqual(input, (string?)pending?["questions"]?[0]?["prefill"]);
+                Assert.IsFalse(events.Any(e => e.Kind == AgentKind.UserInputResolved));
+            }
+            Assert.AreEqual(2, events.Count(e => e.Kind == AgentKind.Warning));
+            await session.ReceiveAsync(Data("""{"method":"serverRequest/resolved","params":{"requestId":41}}"""));
+            Assert.IsNull(f.Sessions.Timeline(state).PendingInput);
+            Assert.AreEqual(1, events.Count(e => e.Kind == AgentKind.UserInputResolved));
+        });
+        Assert.IsNull(SessionTimeline.Fold(state.Records).PendingInput);
+    }
+
     [TestMethod]
     public async Task ProviderInitiatedQuestionRepliesAreSettledExactlyOnceWithoutCreatingUserQueueItems()
     {

@@ -127,9 +127,20 @@ internal sealed partial class CodexSession
         }
         try
         {
+            if (args.Text("mode") is not ("url" or "form")) throw new NotSupportedException("MCP requested an unsupported form.");
             var form = new ProviderForm(args, true);
-            if (form.Questions.Count == 0) throw new NotSupportedException("MCP requested an unsupported form.");
-            Ask(rpcId.ToString(), form.Questions, (answers, token) => Pipe.ReplyAsync(rpcId, form.Answer(answers), token));
+            AskForm();
+
+            void AskForm() => Ask(rpcId.ToString(), (JsonArray)form.Questions.DeepClone(), (answers, token) =>
+            {
+                try { return Pipe.ReplyAsync(rpcId, form.Answer(answers), token); }
+                catch (ProtocolException failure) when (failure.Code == "invalid_answer")
+                {
+                    Warn(failure.Message);
+                    AskForm();
+                    return Task.CompletedTask;
+                }
+            });
         }
         catch (NotSupportedException e)
         {

@@ -151,6 +151,8 @@ public sealed partial class SessionModule
                 if (!DeclineReviewed(r, data)) ChildQuestion(r, message);
                 break;
             case AgentKind.UserInputRequested:
+                r.Resolving.Remove(data.Required("request_id"));
+                r.DecisionAuthors.Remove(data.Required("request_id"));
                 ChildQuestion(r, message);
                 break;
             case AgentKind.TurnCompleted when !r.Turn:

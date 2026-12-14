@@ -89,7 +89,8 @@ internal abstract class ProviderSession : IProviderSession
                 var answers = args.Object("answers") ?? new();
                 try { await respond(answers, cancel); }
                 catch { if (!Closed) questions.TryAdd(id, respond); throw; }
-                Emit(AgentKind.UserInputResolved, new JsonObject { ["request_id"] = id, ["answers"] = answers.DeepClone() });
+                if (!questions.ContainsKey(id))
+                    Emit(AgentKind.UserInputResolved, new JsonObject { ["request_id"] = id, ["answers"] = answers.DeepClone() });
                 return;
             }
             case SessionVerb.SendTurn:
