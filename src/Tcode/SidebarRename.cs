@@ -30,6 +30,7 @@ public sealed partial class Workspace
             .Height(32).MinWidth(0).Padding(10, 0).FontSize(14).LineHeight(20).Foreground(Design.Ink)
             .Background(Design.Canvas).Border(1, Design.Input).CornerRadius(10)
             .Focused(s => s.Border(1, window.Theme.Get(Design.Ink).WithAlpha(.22f)).Background(Design.Canvas));
+        var selection = editing.Editor?.Selection;
         editing.Editor = field;
         field.OnKeyDown(e =>
         {
@@ -42,15 +43,19 @@ public sealed partial class Workspace
         });
         field.OnFocusChanged(focused =>
         {
-            if (!focused && field.IsMounted && ReferenceEquals(editing.Editor, field) && RenamingThread == editing)
-                RenamingThread = null;
+            if (focused || !ReferenceEquals(editing.Editor, field) || RenamingThread != editing) return;
+            window.Post(() =>
+            {
+                if (ReferenceEquals(editing.Editor, field) && !field.IsFocused && RenamingThread == editing)
+                    RenamingThread = null;
+            });
         });
         window.Post(() =>
         {
             if (!field.IsMounted || editing != RenamingThread || !ReferenceEquals(editing.Editor, field)) return;
             field.Focus();
-            if (!editing.SelectInitialTitle) return;
-            field.SelectAll();
+            if (editing.SelectInitialTitle) field.SelectAll();
+            else if (selection is { } caret) field.Select(caret.Anchor, caret.Caret);
             editing.SelectInitialTitle = false;
         });
         return field;

@@ -381,6 +381,7 @@ public sealed partial class Workspace
                 focusRequestedFor = (host, id);
                 // A click on a thread moves typing to that thread. An active dialog or editor keeps focus.
                 var current = window.FocusedNode;
+                if (current is TextEditorNode) return;
                 if (current != null)
                 {
                     for (Node? n = current; n != null; n = n.Parent)
