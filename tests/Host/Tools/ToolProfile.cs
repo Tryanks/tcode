@@ -11,18 +11,13 @@ internal sealed class ToolProfile : IAsyncDisposable
     public readonly HostPeer First = new("desktop"), Second = new("tablet", DeviceId: "tablet");
     public readonly string Root = Directory.CreateTempSubdirectory("tcode-tools-").FullName;
     public PreviewBroker Browser { get; }
-    private readonly DevelopmentServers developmentServers;
-    private readonly TerminalWorkspaces terminals;
-    private readonly TerminalCommandFeed commands;
     private readonly CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
 
     public ToolProfile()
     {
-        Host = new HostRuntime(Root);
-        terminals = new TerminalWorkspaces(Host);
-        commands = new TerminalCommandFeed(Host);
-        Browser = new PreviewBroker(Host);
-        developmentServers = new DevelopmentServers(Host);
+        var tools = new ToolsModule();
+        Host = new HostRuntime(Root).Register(tools);
+        Browser = tools.Browser;
     }
 
     public SessionState Add(string id = "a", string project = "project", string provider = "codex")
@@ -77,14 +72,10 @@ internal sealed class ToolProfile : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await Host.OnHostAsync(async () =>
+        await Host.OnHostAsync(() =>
         {
             Host.Disconnect(First);
             Host.Disconnect(Second);
-            Browser.Dispose();
-            await developmentServers.DisposeAsync();
-            await commands.DisposeAsync();
-            await terminals.DisposeAsync();
         });
         await Host.DisposeAsync();
         timeout.Dispose();

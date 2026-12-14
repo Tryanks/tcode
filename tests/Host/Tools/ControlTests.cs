@@ -8,35 +8,14 @@ namespace Tcode.Host.Tests;
 [TestClass]
 public sealed class ControlTests
 {
-    private sealed class Connection : IAsyncDisposable
+    private sealed class Connection(HostRuntime host)
     {
-        private readonly HostRuntime host;
-        private readonly TerminalWorkspaces terminals;
-        private readonly ControlTools control;
-        private readonly McpBindings bindings;
-
-        public Connection(HostRuntime host)
-        {
-            this.host = host;
-            terminals = new(host);
-            control = new(host, terminals);
-            bindings = new(host, async (caller, name, args, cancel) => McpReply.Data(await control.InvokeAsync(caller, name, args, cancel)));
-        }
+        private readonly HostRuntime registered = host.Register(new ToolsModule());
 
         public async Task<ToolClient> Open(SessionState caller)
         {
-            var endpoints = await host.OnHostAsync(() => bindings.AttachAsync(caller, host.Stopping));
+            var endpoints = await registered.OnHostAsync(() => registered.Tools!.AttachAsync(caller, registered.Stopping));
             return new(endpoints.Single(server => server.Name == McpServer.Control));
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await host.OnHostAsync(async () =>
-            {
-                control.Dispose();
-                await bindings.DisposeAsync();
-                await terminals.DisposeAsync();
-            });
         }
     }
 
@@ -55,7 +34,7 @@ public sealed class ControlTests
                     "output":"first\nprivate output\nlast\n","status":"completed","exit_code":0}}
                 """)
         });
-        await using var connection = new Connection(profile.Host);
+        var connection = new Connection(profile.Host);
         await profile.Host.StartAsync();
         using var client = await connection.Open(root);
         var self = await client.Data("get_thread", new() { ["thread_id"] = "self" });
@@ -91,7 +70,7 @@ public sealed class ControlTests
         var caller = profile.Add("lead");
         var work = profile.Add("work");
         AddTurn(work, 1);
-        await using var connection = new Connection(profile.Host);
+        var connection = new Connection(profile.Host);
         await profile.Host.StartAsync();
         using var client = await connection.Open(caller);
         var input = Data("""
@@ -126,7 +105,7 @@ public sealed class ControlTests
         child.Meta["parent_session_id"] = lead.Id;
         child.Meta["expectation"] = new JsonObject { ["state"] = "reported" };
         profile.Host.Settings["profiles"] = Data("""{"office":{"env":[{"name":"TEAM","value":"private value"}]}}""");
-        await using var connection = new Connection(profile.Host);
+        var connection = new Connection(profile.Host);
         await profile.Host.StartAsync();
         using var client = await connection.Open(lead);
         var scheduled = new JsonObject
@@ -167,7 +146,7 @@ public sealed class ControlTests
         var lead = profile.Add("lead");
         var one = profile.Add("one");
         var two = profile.Add("two");
-        await using var connection = new Connection(profile.Host);
+        var connection = new Connection(profile.Host);
         await profile.Host.StartAsync();
         using var client = await connection.Open(lead);
         var args = Data("""{"thread_ids":["two","one","two","missing"],"events":["turn_completed","idle"],"request_id":"wake"}""");
@@ -199,7 +178,7 @@ public sealed class ControlTests
         profile.Host.Settings["control"] = Data("""
             {"enabled":true,"agents":{"type":"only","content":[{"profile_id":"codex","models":{"type":"only","content":["model-a"]}}]}}
             """);
-        await using var connection = new Connection(profile.Host);
+        var connection = new Connection(profile.Host);
         await profile.Host.StartAsync();
         using var client = await connection.Open(lead);
         var offered = await client.Data("list_providers");
@@ -238,7 +217,7 @@ public sealed class ControlTests
         await using var profile = new SessionFixture();
         var lead = profile.Add("lead");
         var target = profile.Add("target");
-        await using var connection = new Connection(profile.Host);
+        var connection = new Connection(profile.Host);
         await profile.Host.StartAsync();
         using var client = await connection.Open(lead);
         var created = await client.Data("terminal", new() { ["thread_id"] = target.Id, ["op"] = "open" });
@@ -268,7 +247,7 @@ public sealed class ControlTests
         hidden.Meta["project_id"] = "private";
         host.Projects.Add("private", new JsonObject { ["root"] = profile.Project, ["name"] = "Private", ["id"] = "private" });
         caller.Meta["fork_origin"] = new JsonObject { ["thread_id"] = hidden.Id };
-        await using var connection = new Connection(host);
+        var connection = new Connection(host);
         await host.StartAsync();
         async Task<JsonObject> Space(string action, JsonObject input)
         {
@@ -305,7 +284,7 @@ public sealed class ControlTests
         await using var repo = new TemporaryCheckout();
         await repo.InitializeAsync();
         repo.Session.Meta["provider"] = "codex";
-        await using var connection = new Connection(repo.Host);
+        var connection = new Connection(repo.Host);
         await repo.Host.StartAsync();
         using var client = await connection.Open(repo.Session);
         await File.WriteAllTextAsync(repo.FilePath("file.txt"), "edited\n");
