@@ -142,6 +142,9 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
 
     private bool Alive(Resident r) => !stopping && sessions.GetValueOrDefault(r.Id) == r
         && host.Sessions.GetValueOrDefault(r.Id) == r.State && !deleting.Contains(r.Id);
+    private bool InTransit(Resident r) => host.Remote?.MovingThread(r.Id) == true;
+    private bool MovingProject(string id) => movingProjects.Contains(id) || host.Remote?.MovingProject(id) == true;
+    private static ProtocolException Moving() => new("project_busy", "This project is being moved.");
     private static bool Settled(JsonObject meta) => (string?)meta["settled_override"] == "settled"
         || meta["settled_override"] == null && meta["settled_at"] != null;
     private static bool Archived(Resident r) => r.Meta["archived_at"] != null;
@@ -161,8 +164,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         var r = Thread(call.SessionId);
         if (Archived(r)) throw new ProtocolException("archived_session", "Unarchive this thread first.");
         if (!allowMirror && r.Mirror) throw new ProtocolException("read_only_session", "Native subagent conversations are read-only.");
-        if (r.State.ProjectId is { } id && movingProjects.Contains(id))
-            throw new ProtocolException("project_busy", "This project's root is changing.");
+        if (InTransit(r) || r.State.ProjectId is { } id && movingProjects.Contains(id)) throw Moving();
         if (!Visible(r, call.Peer)) throw new ProtocolException("out_of_scope", "This thread is outside the shared space.");
         return r;
     }
@@ -321,10 +323,17 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         foreach (var r in sessions.Values.ToArray())
         {
             if (!Alive(r)) continue;
+            if (InTransit(r))
+            {
+                Reschedule(r);
+                continue;
+            }
+            if (r.Child) RecoverReport(r);
             foreach (var request in r.History.PendingApprovals.ToArray()) DeclineReviewed(r, request);
             if (r.Extras["turn_space"] != null && !Allowed(r, (string?)r.Extras["turn_space"]) && r.HasWork)
                 Track(r, InterruptAsync(r, false));
             Signal(r);
+            CheckSettlement(r);
             if (r.Queue.Count > 0) Wake(r);
         }
     }

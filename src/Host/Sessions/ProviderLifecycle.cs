@@ -6,14 +6,14 @@ public sealed partial class SessionModule
 {
     private void Wake(Resident r)
     {
-        if (!Alive(r) || r.Mirror || Archived(r) || r.Queue.Count == 0 || r.StartFailed || r.Held ||
+        if (!Alive(r) || r.Mirror || Archived(r) || InTransit(r) || r.Queue.Count == 0 || r.StartFailed || r.Held ||
             r.Meta["pending_relay"] != null || r.PendingRewind != null || r.DispatchBlocked) return;
         if (r.Pumping) { r.ResumePump = true; return; }
         r.Pumping = true;
         Track(r, Pump(r));
     }
 
-    private bool Ready(Resident r) => Alive(r) && !Archived(r) && !r.Turn && !r.History.Running && !r.StartFailed &&
+    private bool Ready(Resident r) => Alive(r) && !Archived(r) && !InTransit(r) && !r.Turn && !r.History.Running && !r.StartFailed &&
         !r.DispatchBlocked && r.PendingRewind == null && r.Applying == null && r.Meta["pending_relay"] == null &&
         r.Delivery == null && !r.Held && !r.Preparing && (r.State.ProjectId == null || !movingProjects.Contains(r.State.ProjectId));
 

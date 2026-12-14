@@ -140,8 +140,9 @@ public sealed partial class SessionModule
 
     private bool Allowed(Resident r, string? space) => space == null || host.Remote?.AllowsTurn(r.State, space) == true;
 
-    private static void ValidateTarget(Resident r, bool confirm)
+    private void ValidateTarget(Resident r, bool confirm)
     {
+        if (InTransit(r)) throw Moving();
         if (!confirm && r.Meta["pending_relay"] != null)
             throw new ProtocolException("relay_confirmation_required", "Confirm the provider change before sending.");
         if (r.Mirror) throw new ProtocolException("read_only_session", "Native subagent conversations are read-only.");
@@ -152,8 +153,8 @@ public sealed partial class SessionModule
     {
         if (r.Provider == "acp")
         {
-            if (r.Meta["acp_agent_id"] is not { } agent || host.Settings["acp_agents"]?[agent.ToString()] == null)
-                throw new ProtocolException("unknown_acp_agent", "This ACP agent is not installed.");
+            if (!AvailableAgent((string?)r.Meta["acp_agent_id"], r.Draft))
+                throw new ProtocolException("unknown_acp_agent", "This ACP agent is not available for the selected thread.");
         }
         else if (!Enabled(r.Provider, (string?)r.Meta["profile_id"]))
             throw new ProtocolException("unknown_profile", "The selected provider profile is unavailable.");

@@ -38,6 +38,11 @@ public sealed partial class SessionModule
         return config?["enabled"] == null || Flag(config["enabled"]);
     }
 
+    private bool AvailableAgent(string? id, bool forNew)
+        => id != null && host.Settings["acp_agents"]?[id] is JsonObject agent &&
+            (agent["enabled"] == null || Flag(agent["enabled"])) &&
+            (!forNew || !Providers.Harness.NativeDuplicate(id));
+
     private JsonArray Catalog(string provider, string? profile, string? acp)
         => host.Providers is { } runtime ? ProviderCatalog.Models(runtime, provider, profile, acp) : [];
 
@@ -63,7 +68,7 @@ public sealed partial class SessionModule
     {
         string provider = m.Required("provider");
         string? profile = (string?)m["profile_id"];
-        if (provider == "acp" && m["acp_agent_id"] is { } agent && host.Settings["acp_agents"]?[agent.ToString()] != null)
+        if (provider == "acp" && AvailableAgent((string?)m["acp_agent_id"], true))
             return;
         var options = new List<(string Provider, string? Profile)>();
         foreach (string kind in ProviderCapabilities.Native)
@@ -207,7 +212,8 @@ public sealed partial class SessionModule
         {
             var r = Writable(call);
             var id = call.Args.Required("id");
-            if (host.Settings["acp_agents"]?[id] == null) throw new ProtocolException("unknown_acp_agent", "The selected ACP agent is not installed.");
+            if (!AvailableAgent(id, r.Draft || (string?)r.Meta["acp_agent_id"] != id))
+                throw new ProtocolException("unknown_acp_agent", "Select an enabled, installed ACP agent.");
             ChooseModel(r, "acp", (string?)call.Args["model"], null, id);
             return Wire.Unit();
         });

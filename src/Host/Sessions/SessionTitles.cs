@@ -29,7 +29,8 @@ public sealed partial class SessionModule
 
     private void CancelTitle(string id)
     {
-        if (titles.Remove(id, out var run)) run.Cancel();
+        if (!titles.Remove(id, out var run)) return;
+        run.Cancel();
         InvalidateIndex();
     }
 

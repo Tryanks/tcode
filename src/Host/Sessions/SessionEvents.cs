@@ -6,6 +6,7 @@ public sealed partial class SessionModule
 {
     public void Receive(SessionState session, AgentEvent message)
     {
+        if (host.Sessions.GetValueOrDefault(session.Id) != session) return;
         var r = ResidentFor(session);
         if (!Alive(r) || RouteMirror(r, message)) return;
         var data = message.Fields;

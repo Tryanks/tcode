@@ -172,7 +172,7 @@ public sealed class SessionTimeline
         string id = (string?)data["id"] ?? "";
         string? checkpoint = (string?)data["checkpoint_id"];
         var parent = data["parent_item_id"];
-        var kind = (string?)data["content"]?["kind"];
+        var kind = (string?)(data["content"] as JsonObject)?["kind"];
         bool opens = type switch
         {
             "turn_started" or "provider_relay" => Current is null or { Closed: true },

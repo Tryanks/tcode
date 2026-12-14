@@ -138,7 +138,7 @@ public sealed partial class SessionModule
 
     private async Task<string> ProjectDirectory(string id, string? requested, CancellationToken cancel)
     {
-        if (movingProjects.Contains(id)) throw new ProtocolException("project_busy", "This project's root is changing.");
+        if (MovingProject(id)) throw Moving();
         var project = Project(id);
         string root = project.Required("root");
         string selected = string.IsNullOrEmpty(requested) ? root :
@@ -150,7 +150,7 @@ public sealed partial class SessionModule
                 !await GitWorktrees.ContainsDirectoryAsync(new(root, cancel), selected))
                 throw new ProtocolException("cwd_outside_project", "Select a directory in this project or its linked worktrees.");
         }, cancel);
-        if (!WorkspaceAccess.PathComparer.Equals(Project(id).Required("root"), root) || movingProjects.Contains(id))
+        if (!WorkspaceAccess.PathComparer.Equals(Project(id).Required("root"), root) || MovingProject(id))
             throw new ProtocolException("project_busy", "The project's directory changed.");
         return selected;
     }

@@ -87,7 +87,8 @@ public sealed partial class SessionModule
 
     private void RecoverReport(Resident child)
     {
-        if (Parent(child) is not { } lead || Archived(lead) || child.Meta["expectation"]?["undelivered"] is not { } pending) return;
+        if (Parent(child) is not { } lead || Archived(lead) || InTransit(lead) ||
+            child.Meta["expectation"]?["undelivered"] is not { } pending) return;
         var text = pending.GetValue<string>();
         if (Rows(lead.Queue).Concat(lead.Steers.Select(p => p.Value).OfType<JsonObject>()).SelectMany(q => Rows(q["reports"]))
             .Any(delivery => (string?)delivery["child"] == child.Id && (string?)delivery["text"] == text)) return;
@@ -121,6 +122,7 @@ public sealed partial class SessionModule
     {
         cancel.ThrowIfCancellationRequested();
         var r = Thread(lead.Id);
+        if (InTransit(r)) throw Moving();
         if (r.State != lead || Archived(r) || RemoteChild(r, machine, thread) is not { } remote)
             throw new ProtocolException("out_of_scope", "This thread is not the remote child's lead.");
         if ((string?)remote["report_taken"] == report)

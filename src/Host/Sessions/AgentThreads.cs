@@ -17,10 +17,19 @@ public sealed partial class SessionModule
     {
         string request = options.Required("request_id");
         var key = (peer.MachineId, caller.Id, request);
-        if (starting.TryGetValue(key, out var pending)) return await pending.WaitAsync(cancel);
+        if (starting.TryGetValue(key, out var pending))
+        {
+            var started = await pending.WaitAsync(cancel);
+            RequireVisible(Thread(started.Id), peer);
+            return started;
+        }
         var existing = All().FirstOrDefault(r => (string?)r.Meta["started_by"]?["thread_id"] == caller.Id &&
             (string?)r.Meta["started_by"]?["machine"] == peer.MachineId && (string?)r.Meta["started_by"]?["request_id"] == request);
-        if (existing != null) return existing.State;
+        if (existing != null)
+        {
+            RequireVisible(existing, peer);
+            return existing.State;
+        }
         var begin = CreateAgentThread(caller, peer, options, request, cancel);
         starting.Add(key, begin);
         try { return await begin; }
@@ -51,6 +60,7 @@ public sealed partial class SessionModule
         if (!peer.AllowsProject(project)) throw Refused("This project is outside the current space.");
         bool subagent = Flag(options["subagent"]);
         bool remote = peer.MachineId != null;
+        if (MovingProject(project) || !remote && host.Remote?.MovingThread(caller.Id) == true) throw Moving();
         bool isolate = Optional("workspace") switch
         {
             "local" => false, "worktree" when subagent => true,
@@ -73,8 +83,7 @@ public sealed partial class SessionModule
         if (profile == ProviderCapabilities.Builtin(kind)) profile = null;
         if (kind == "acp")
         {
-            if (acp == null || host.Settings["acp_agents"]?[acp] is not JsonObject agent ||
-                agent["enabled"] != null && !Flag(agent["enabled"])) throw Refused("Choose an installed, enabled ACP agent.");
+            if (!AvailableAgent(acp, true)) throw Refused("Choose an installed, enabled ACP agent without a native equivalent.");
             if (model != null || profile != null)
                 throw Refused("Select the ACP model through acp:model and omit profile.");
         }
@@ -85,6 +94,7 @@ public sealed partial class SessionModule
         string cwd = relative == null && subagent && !remote && caller.ProjectId == project ? caller.Cwd :
             await ProjectDirectory(project, relative == null ? root : Path.GetFullPath(relative, root), cancel);
         if (!Directory.Exists(cwd)) throw Refused("The requested directory is unavailable on this host.");
+        if (MovingProject(project) || !remote && host.Remote?.MovingThread(caller.Id) == true) throw Moving();
         if (!remote && (host.Sessions.GetValueOrDefault(caller.Id) != caller || caller.Meta["archived_at"] != null))
             throw Refused("This thread was closed before its subagent could start.");
 
@@ -156,6 +166,7 @@ public sealed partial class SessionModule
     public Task StartChildAsync(SessionState child, string text, string? spaceId, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
+        if (child.ProjectId is { } project && MovingProject(project) || host.Remote?.MovingThread(child.Id) == true) throw Moving();
         var r = host.Sessions.GetValueOrDefault(child.Id) == child ? ResidentFor(child) : Install(child);
         StartAgent(r, text, spaceId, []);
         return Task.CompletedTask;

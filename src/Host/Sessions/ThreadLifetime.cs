@@ -351,7 +351,7 @@ public sealed partial class SessionModule
     private void EvaluateSettlement(Resident r, bool turnEnded)
     {
         r.SettleDue = null;
-        if (!Alive(r) || r.Draft || Archived(r) || Settled(r.Meta)) return;
+        if (!Alive(r) || r.Draft || Archived(r) || Settled(r.Meta) || InTransit(r)) return;
         var m = r.Meta;
         var prs = Rows(m["pull_requests"]).Where(p => (string?)p["source"] != "dismissed").ToArray();
         if (m["self_settle"] is JsonObject grant)
@@ -430,7 +430,7 @@ public sealed partial class SessionModule
 
     private long? NextDue(Resident r)
     {
-        if (Archived(r)) return null;
+        if (Archived(r) || InTransit(r)) return null;
         long? scheduled = r.Held || r.StartFailed || r.Meta["pending_relay"] != null ? null :
             Rows(r.Extras["queue"]).Where(q => q != r.Delivery && q["due"] != null &&
                 Allowed(r, (string?)q["space"])).Select(q => Int(q["due"])).Min();
