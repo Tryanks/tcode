@@ -53,7 +53,7 @@ internal sealed class GitSelection : IDisposable
             """;
     }
 
-    internal async Task CommitAsync(string message, string? feature)
+    internal async Task<string> CommitAsync(string message, string? feature)
     {
         if (feature != null)
         {
@@ -61,7 +61,7 @@ internal sealed class GitSelection : IDisposable
                 throw new ProtocolException("invalid_branch", "Invalid branch name.");
             await checkout.ReadAsync("checkout", "-b", feature);
         }
-        await staged.ReadAsync("commit", "-m", message);
+        var transcript = await staged.ReadAsync("commit", "-m", message);
         var sync = new GitProcess(checkout.Directory, CancellationToken.None);
         try
         {
@@ -73,6 +73,7 @@ internal sealed class GitSelection : IDisposable
         {
             throw new ProtocolException("git_index_update_failed", $"The commit succeeded, but updating the index failed. {ex.Message}");
         }
+        return transcript.Trim();
     }
 
     public void Dispose()
@@ -117,7 +118,22 @@ public sealed partial class SourceControlModule
         return Wire.Tag("commit_message", message);
     }
 
-    private async Task<JsonObject> RunGitAsync(HostCall call)
+    public async Task<JsonNode?> RunControlGitAsync(HostCall call)
+    {
+        call.Cancel.ThrowIfCancellationRequested();
+        host.CheckAccess(call, "command");
+        switch (call.Type)
+        {
+            case "run_git_action": return JsonValue.Create(await RunGitAsync(call));
+            case "merge_worktree": return await MergeWorktreeAsync(call);
+            case "checkout_branch":
+                await CheckoutAsync(call);
+                return null;
+            default: throw new ProtocolException("invalid_git_action", "Unknown Git action.");
+        }
+    }
+
+    private async Task<string> RunGitAsync(HostCall call)
     {
         var session = host.Session(call.SessionId);
         var cwd = session.Cwd;
@@ -142,13 +158,14 @@ public sealed partial class SourceControlModule
         {
             Toast("git_started");
             Refresh(session);
+            string transcript;
             switch (action)
             {
                 case "InitializeGit":
-                    await git.ReadAsync("init");
+                    transcript = await git.ReadAsync("init");
                     break;
                 case "Pull":
-                    await git.ReadAsync("pull", "--ff-only");
+                    transcript = await git.ReadAsync("pull", "--ff-only");
                     break;
                 case "Commit":
                 case "CommitPush":
@@ -158,7 +175,7 @@ public sealed partial class SourceControlModule
                         await selection.PrepareAsync();
                         if (host.Session(session.Id).Cwd != cwd)
                             throw new ProtocolException("git_session_moved", "The thread changed folders.");
-                        await selection.CommitAsync(message!, feature);
+                        transcript = await selection.CommitAsync(message!, feature);
                     }
                     if (action == "CommitPush")
                     {
@@ -169,16 +186,17 @@ public sealed partial class SourceControlModule
                         retry["message"] = null;
                         retry["included"] = null;
                         pendingPush[session.Id] = (root, await git.ReadAsync("rev-parse", "HEAD"));
-                        await PushAsync(git, session.Id, branch, publish);
+                        transcript += "\n" + await PushAsync(git, session.Id, branch, publish);
                     }
                     break;
                 case "Push":
                 case "PublishBranch":
-                    await PushAsync(git, session.Id, feature, action == "PublishBranch");
+                    transcript = await PushAsync(git, session.Id, feature, action == "PublishBranch");
                     break;
+                default: throw new ProtocolException("invalid_git_action", "Unknown Git action.");
             }
             Toast("git_succeeded");
-            return Wire.Unit();
+            return transcript.Trim();
         }
         catch (ProtocolException ex)
         {
@@ -194,15 +212,15 @@ public sealed partial class SourceControlModule
         finally { Release(root, session); }
     }
 
-    private async Task PushAsync(GitProcess git, string id, string? expected, bool publish)
+    private async Task<string> PushAsync(GitProcess git, string id, string? expected, bool publish)
     {
         var branch = await git.CurrentBranchAsync() ?? throw new ProtocolException("git_detached", "No current branch to push.");
         if (expected != null && (expected != branch || pendingPush.TryGetValue(id, out var held) &&
             (held.Root != git.Directory || await git.ReadAsync("rev-parse", "HEAD") != held.Head)))
             throw new ProtocolException("git_retry_changed", "The branch or commit changed. Review the checkout before pushing.");
-        if (publish) await git.ReadAsync("push", "-u", "origin", branch);
-        else await git.ReadAsync("push");
+        var output = publish ? await git.ReadAsync("push", "-u", "origin", branch) : await git.ReadAsync("push");
         pendingPush.Remove(id);
+        return output.Trim();
     }
 
     private void Acquire(string root, SessionState session)

@@ -177,8 +177,9 @@ public sealed partial class SourceControlModule
             try
             {
                 var fastForward = await GitWorktrees.MergeAsync(tree, call.Cancel);
-                host.Notify("notice", Wire.Tag(fastForward ? "worktree_merged_fast_forward" : "worktree_merged_commit"), session.Id);
-                return Wire.Unit();
+                var notice = Wire.Tag(fastForward ? "worktree_merged_fast_forward" : "worktree_merged_commit");
+                host.Notify("notice", notice, session.Id);
+                return notice;
             }
             finally { writing.Remove(tree.Path); }
         }

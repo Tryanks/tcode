@@ -7,6 +7,23 @@ namespace Tcode.Host.Tests;
 public sealed class GitActionsTests
 {
     [TestMethod]
+    public async Task ControlReturnsTheTranscriptAndHonorsTheSameAccessDecisions()
+    {
+        await using var repo = new TemporaryCheckout();
+        await repo.InitializeAsync();
+        var args = new JsonObject { ["session_id"] = repo.Session.Id, ["action"] = "Commit", ["message"] = "From Control" };
+        Task<JsonNode?> Run(HostPeer peer) => repo.Host.OnHostAsync(() =>
+            repo.Host.Git!.RunControlGitAsync(new HostCall(peer, "run_git_action", args, CancellationToken.None)));
+        await File.WriteAllTextAsync(repo.FilePath("file.txt"), "modified");
+        var refusal = await Assert.ThrowsAsync<ProtocolException>(() => Run(new HostPeer("remote", ViewOnly: true)));
+        Assert.AreEqual("view_only", refusal.Code);
+        Assert.AreEqual("Initial commit", await repo.Git("log", "-1", "--format=%s"));
+        var transcript = (string?)await Run(HostPeer.Local);
+        Assert.Contains("From Control", transcript!);
+        Assert.AreEqual("From Control", await repo.Git("log", "-1", "--format=%s"));
+    }
+
+    [TestMethod]
     public async Task DeselectionCannotStageEverythingAndPartialCommitPreservesUnrelatedIndexEntries()
     {
         await using var repo = new TemporaryCheckout();

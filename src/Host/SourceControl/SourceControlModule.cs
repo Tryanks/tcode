@@ -40,10 +40,10 @@ public sealed partial class SourceControlModule : IHostModule, IWorkspaceGit, IA
             var ignore = (bool?)call.Args["ignore_whitespace"] == true;
             return Task.Run(() => GitDiff.LoadAsync(access.Workspace(path), scope, baseRef, ignore, call.Cancel), call.Cancel);
         });
-        host.Command("run_git_action", RunGitAsync);
+        host.Command("run_git_action", async call => { await RunGitAsync(call); return Wire.Unit(); });
         host.Command("load_branches", LoadBranchesAsync);
         host.Command("checkout_branch", CheckoutAsync);
-        host.Command("merge_worktree", MergeWorktreeAsync);
+        host.Command("merge_worktree", async call => { await MergeWorktreeAsync(call); return Wire.Unit(); });
         host.Command("link_pull_request", LinkPullAsync);
         host.Command("unlink_pull_request", UnlinkPull);
         host.Command("watch_pull_request", WatchPull);
