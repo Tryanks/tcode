@@ -6,6 +6,18 @@ namespace Tcode.Host.Tests;
 public sealed class IncompleteSessionTests
 {
     [TestMethod]
+    [DataRow("""{"event":{"type":4}}""")]
+    [DataRow("""{"type":false}""")]
+    [DataRow("""{"event":{"type":" "}}""")]
+    [DataRow("""{"type":"first","type":"last"}""")]
+    public void InvalidLegacyTagsKeepTheirSourceWithoutEnteringTheEventStream(string line)
+    {
+        var preserved = LegacyCodec.ParseRecord(System.Text.Encoding.UTF8.GetBytes(line));
+        Assert.AreEqual("unreadable_record", (string?)preserved["event"]!["type"]);
+        Assert.AreEqual(line, (string?)preserved["event"]!["line"]);
+    }
+
+    [TestMethod]
     public async Task APartialIndexDoesNotHideHealthyThreadsOrGiveAgentsTheProfileAsAWorkingDirectory()
     {
         using var profile = new TemporaryProfile();

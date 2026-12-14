@@ -110,11 +110,13 @@ internal sealed class LegacyCodec(string root) : IDisposable
         {
             if (JsonNode.Parse(bytes, documentOptions: new JsonDocumentOptions { MaxDepth = 128 }) is JsonObject obj)
             {
-                if (obj["event"] is JsonObject message && message["type"] is JsonValue) return obj;
-                if (obj["type"] is JsonValue) return new() { ["ts"] = null, ["event"] = obj };
+                static bool Typed(JsonObject item) => item["type"] is JsonValue type &&
+                    type.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text);
+                if (obj["event"] is JsonObject message && Typed(message)) return obj;
+                if (Typed(obj)) return new() { ["ts"] = null, ["event"] = obj };
             }
         }
-        catch (JsonException) { }
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException) { }
         return new JsonObject
         {
             ["ts"] = null,
