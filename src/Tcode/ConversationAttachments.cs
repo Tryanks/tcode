@@ -183,7 +183,33 @@ public sealed partial class Workspace
             .AlignItems(Align.Center).Gap(4).Padding(4, 2).CornerRadius(6).Background(Design.Secondary);
     }
 
-    private void AttachmentDropTarget(Node surface) =>
+    private void AttachmentDropTarget(Node surface)
+    {
+#if TCODE_BROWSER
+        BrowserAttachments.Register((position, files) =>
+        {
+            if (!surface.IsMounted || !surface.IsVisible || !HostIsVisible || Page != "chat" || SessionId.Length == 0 ||
+                ViewOnly || Flag(SessionStatus, "conversation_read_only")) return false;
+            var draft = CurrentMessageDraft();
+            if (draft.Busy.Value || draft.SelectingFiles.Value ||
+                (position is { } point ? !surface.BoundsInWindow.Contains(point) : draft.Editor?.IsFocused != true)) return false;
+            if (files.Count == 0) return true;
+            var host = HostId;
+            var session = SessionId;
+            draft.SelectingFiles.Value = true;
+            window.Post(() =>
+            {
+                draft.SelectingFiles.Value = false;
+                if (!surface.IsMounted || host != HostId || session != SessionId || draft.Busy.Value || ViewOnly ||
+                    Flag(SessionStatus, "conversation_read_only")) return;
+                foreach (var file in files)
+                    if (file is BrowserAttachments.BrowserFile { Directory: true })
+                        Error = L("attach.directory_remote").Replace("%{name}", file.Name);
+                    else Attach(host, session, draft, file);
+            });
+            return true;
+        }, Fuju.Scope.CurrentScope!.CancellationToken);
+#else
         surface.DropTarget(DragEffects.Copy, DataFormat.Files).DragOver(style => style.Background(Design.Hover))
             .OnDrop(e =>
             {
@@ -201,4 +227,6 @@ public sealed partial class Workspace
                 var files = e.Data;
                 _ = PickAttachments(HostId, SessionId, draft, async cancel => await files.GetFilesAsync(cancel) ?? []);
             });
+#endif
+    }
 }
