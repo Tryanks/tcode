@@ -71,7 +71,7 @@ internal sealed class TimelineFixture : IDisposable
         finally
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
-            profile.Delete(true);
+            ProfileReadback.RemoveCheckout(profile);
         }
     }
 }
