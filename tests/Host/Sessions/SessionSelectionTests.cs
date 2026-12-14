@@ -1,0 +1,155 @@
+using System.Text.Json.Nodes;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using static Tcode.Host.Tests.SessionFixture;
+
+namespace Tcode.Host.Tests;
+
+[TestClass]
+public sealed class SessionSelectionTests
+{
+    static string? Selection(JsonObject status, string name) => (string?)status["provider_option_selections"]!
+        .AsArray().SingleOrDefault(item => (string?)item?["id"] == name)?["value"];
+
+    [TestMethod]
+    public async Task DraftInheritsLocalEffortAndHonoursProjectPermissionWhileModelChangesRememberEffort()
+    {
+        await using var f = new SessionFixture();
+        var local = f.Add("local");
+        local.Meta["model"] = "small";
+        local.Meta["updated_at"] = 600;
+        local.Meta["option_selections"] = JsonNode.Parse("""[{"id":"reasoningEffort","value":"low"},{"id":"permissions","value":"ask"}]""");
+        var elsewhere = f.Add("elsewhere");
+        elsewhere.Meta["project_id"] = "other";
+        elsewhere.Meta["model"] = "small";
+        elsewhere.Meta["updated_at"] = 700;
+        elsewhere.Meta["option_selections"] = JsonNode.Parse("""[{"id":"reasoningEffort","value":"medium"}]""");
+        var larger = f.Add("larger");
+        larger.Meta["model"] = "large";
+        larger.Meta["updated_at"] = 500;
+        larger.Meta["option_selections"] = JsonNode.Parse("""[{"id":"reasoningEffort","value":"high"}]""");
+        f.Host.Projects[f.ProjectId]["permission_defaults"] = Data("""{"codex":"read_only"}""");
+        await f.Host.StartAsync();
+        var draft = await f.Draft();
+        var status = await f.Topic("session_status", draft);
+        Assert.AreEqual("small", (string?)status["running_model"]);
+        Assert.AreEqual("low", Selection(status, "reasoningEffort"));
+        Assert.AreEqual("read_only", Selection(status, "permissions"));
+        await f.Command("set_active_option", draft, """{"id":"permissions","value":"ask"}""");
+        await f.Command("set_active_model", draft, """{"provider":"codex","model":"large"}""");
+        var next = await f.Topic("session_status", draft);
+        Assert.AreEqual("large", (string?)next["running_model"]);
+        Assert.AreEqual("high", Selection(next, "reasoningEffort"));
+        Assert.AreEqual("ask", Selection(next, "permissions"));
+        await f.Command("set_active_option", draft, """{"id":"permissions","value":null}""");
+        Assert.AreEqual("ask", Selection(await f.Topic("session_status", draft), "permissions"));
+    }
+
+    [TestMethod]
+    public async Task UpdatingAnAccountHidesDisabledDefaultsEvenForAnExistingDraft()
+    {
+        await using var f = new SessionFixture();
+        var past = f.Add("past");
+        past.Meta["model"] = "previous-choice";
+        past.Meta["profile_id"] = "primary";
+        f.Host.Settings["profiles"] = Data("""{"primary":{"kind":"codex","enabled":true}}""");
+        await f.Host.StartAsync();
+        string draft = await f.Draft();
+        Assert.AreEqual("primary", (string?)(await f.Topic("session_status", draft))["requested_profile_id"]);
+        await f.Host.OnHostAsync(() =>
+        {
+            f.Host.Settings["profiles"]!["primary"]!["enabled"] = false;
+            f.Host.Settings["providers"] = Data("""{"codex":{"enabled":false}}""");
+            f.Host.NotifySettingsChanged();
+        });
+        Assert.AreEqual(draft, await f.Draft());
+        var status = await f.Topic("session_status", draft);
+        Assert.AreEqual("claude_code", (string?)status["provider"]);
+        Assert.IsNull(status["requested_profile_id"]);
+        Assert.IsNull(Selection(status, "permissions"));
+        Assert.AreEqual("auto", Selection(status, "permissionMode"));
+    }
+
+    [TestMethod]
+    public async Task WireOptionsRetireMissingDescriptorsWhileCatalogUpdatesAreIncremental()
+    {
+        await using var f = new SessionFixture();
+        var wire = f.Add("wire", "acp");
+        var catalog = f.Add("catalog");
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            foreach (var session in new[] { wire, catalog })
+            {
+                f.Sessions.Receive(session, new(AgentKind.ProviderOptions, Data("""
+                    {"descriptors":[{"kind":"boolean","id":"fast","label":"Fast","default_value":false}],
+                     "selections":[{"id":"fast","value":true}]}
+                    """)));
+                f.Sessions.Receive(session, new(AgentKind.ProviderOptions, Data("""
+                    {"descriptors":[{"kind":"select","id":"contextWindow","label":"Window","role":"context_window","options":[],"default_value":"200k"}],
+                     "selections":[{"id":"contextWindow","value":"1M"}]}
+                    """)));
+                f.Sessions.Receive(session, new(AgentKind.TokenUsage, Data("""{"context_window":1500000}""")));
+            }
+        });
+        var current = await f.Topic("session_status", wire.Id);
+        Assert.AreEqual(1, current["provider_option_descriptors"]!.AsArray().Count);
+        Assert.AreEqual(1, current["provider_option_requested_selections"]!.AsArray().Count);
+        Assert.AreEqual("1M", Selection(current, "contextWindow"));
+        Assert.AreEqual(1000000L, (long?)current["context_window"]);
+        var options = await f.Topic("session_status", catalog.Id);
+        Assert.AreEqual(3, options["provider_option_descriptors"]!.AsArray().Count);
+        Assert.AreEqual(200000L, (long?)options["context_window"]);
+    }
+
+    [TestMethod]
+    public async Task ColdRepairClosesAnAbandonedNativeRunAtTheLastKnownTimestamp()
+    {
+        await using var f = new SessionFixture();
+        var interrupted = f.Add("broken");
+        interrupted.Meta["updated_at"] = 100L;
+        interrupted.Records.Add(Data("""{"ts":95000,"event":{"type":"turn_started","turn_id":"previous"}}"""));
+        interrupted.Records.Add(Data("""{"ts":100000,"event":{"type":"session_closed","reason":"Stopped"}}"""));
+        f.Host.Settings["settlement_automation"] = "off";
+        await f.Host.StartAsync();
+        var repaired = interrupted.Records.Last();
+        Assert.AreEqual(100000L, (long?)repaired["ts"]);
+        Assert.AreEqual(100L, (long?)interrupted.Meta["updated_at"]);
+        Assert.AreEqual("turn_completed", (string?)repaired["event"]?["type"]);
+        Assert.AreEqual("interrupted", (string?)repaired["event"]?["status"]);
+        Assert.AreEqual(5000L, f.Sessions.Timeline(interrupted).Current?.Elapsed);
+        await f.Host.OnHostAsync(() => f.Sessions.Restore(interrupted));
+        Assert.AreEqual(3, interrupted.Records.Count);
+    }
+
+    [TestMethod]
+    public async Task AnInvalidWorktreeBaseDoesNotRunACommitOrSendThePromptToTheLocalCheckout()
+    {
+        await using var repo = new TemporaryCheckout();
+        await repo.InitializeAsync();
+        var host = repo.Host;
+        host.Sessions.Clear();
+        host.Settings["providers"] = new JsonObject
+        {
+            ["claude"] = new JsonObject { ["binary_path"] = Path.Combine(repo.Home.FullName, "missing") }
+        };
+        host.Register(new ProviderModule()).Register(new SessionModule(Path.Combine(repo.Home.FullName, "scratch")));
+        await host.StartAsync();
+        Task<JsonObject> Run(string type, JsonObject args) => host.InvokeAsync(HostPeer.Local, "command", type, args);
+        var draft = (await Run("start_draft", new() { ["project_id"] = "project", ["cwd"] = repo.Root })).Required("content");
+        var state = host.Session(draft);
+        await Run("set_draft_workspace", new()
+        {
+            ["session_id"] = draft, ["mode"] = Data("""{"kind":"new_worktree","base":"does-not-exist"}""")
+        });
+        await Run("send_turn", new() { ["session_id"] = draft, ["text"] = "Only on this branch", ["attachment_paths"] = new JsonArray() });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (!await host.OnHostAsync(() => (bool?)state.Extras["queue_held"] == true)) await Task.Delay(20, timeout.Token);
+        Assert.AreEqual(repo.Root, state.Cwd);
+        Assert.IsNotNull(state.Meta["draft_text"]);
+        Assert.IsNull(state.Meta["worktree"]);
+        Assert.IsEmpty(state.Records);
+        Assert.AreEqual("local_checkout", (string?)state.Status["draft_workspace"]?["kind"]);
+        Assert.AreEqual("Only on this branch", (string?)state.Extras["queue"]?[0]?["text"]);
+        Assert.AreEqual("", await repo.Git("status", "--porcelain"));
+    }
+}

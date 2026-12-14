@@ -42,6 +42,11 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
             get => Flag(Extras["queue_held"]);
             set { if (value) Extras["queue_held"] = true; else Extras.Remove("queue_held"); }
         }
+        internal bool StartFailed
+        {
+            get => Flag(Extras["queue_stranded"]);
+            set { if (value && Queue.Count != 0) Extras["queue_stranded"] = true; else Extras.Remove("queue_stranded"); }
+        }
         internal readonly SemaphoreSlim Admission = new(1, 1);
         internal long? LastMessage, LastHuman, LastStart, LastEnd;
         internal long? ActivityTime => new[] { LastMessage, LastStart, LastEnd }.Max();
@@ -67,7 +72,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         internal HashSet<string> ListedTasks = [];
         internal Dictionary<string, long> TaskStops = [];
         internal long? StoppingSince;
-        internal bool Turn, Preparing, Pumping, ResumePump, StartFailed, DispatchBlocked;
+        internal bool Turn, Preparing, Pumping, ResumePump, DispatchBlocked;
         internal bool HasWork => Turn || History.Running || Delivery != null || Preparing || Launch != null
             || PendingRewind != null || Applying != null || Steers.Count > 0;
         internal bool Busy => HasWork || TaskCount > 0 || History.PendingApprovals.Count != 0
@@ -241,11 +246,12 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
     private void Repair(Resident r)
     {
         var current = r.History.Current;
-        if (r.History.Running)
+        var identity = current?.ProviderId ?? (string?)r.Meta["native_subagent"];
+        if (current is { Status: null } && (current.Running || identity != null))
             host.Append(r.State, new(AgentKind.TurnCompleted, new()
             {
-                ["turn_id"] = current!.ProviderId, ["status"] = "interrupted", ["usage"] = null
-            }));
+                ["turn_id"] = identity ?? "", ["status"] = "interrupted", ["usage"] = null
+            }), timestamp: Int(r.State.Records.LastOrDefault()?["ts"]));
         foreach (var entry in r.History.Entries.Where(x => x.Background && (string?)x.Content["status"] == "in_progress").ToArray())
         {
             var item = Copy(entry.Event);
@@ -269,7 +275,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         if (message.Kind is AgentKind.TurnStarted or AgentKind.TurnCompleted or AgentKind.SteerRequested or
             AgentKind.ProviderStartFailed || message.Kind == AgentKind.ItemCompleted
             && (string?)message.Fields["content"]?["kind"] == "user_message")
-            r.Meta["updated_at"] = Seconds;
+            r.Meta["updated_at"] = Math.Max(Int(r.Meta["updated_at"]) ?? 0, Int(session.Records[^1]["ts"]) / 1000 ?? Seconds);
         if (message.Kind == AgentKind.PlanUpdated)
         {
             ProjectPlan(r);

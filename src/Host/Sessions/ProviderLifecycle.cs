@@ -63,7 +63,10 @@ public sealed partial class SessionModule
                     if (r.Binding == binding) r.Binding = binding with { Cwd = cwd };
                     continue;
                 }
-                if (restart && r.Binding?.Provider != r.Provider) break;
+                if (restart && (r.Process.ConfigurationChanged || r.Binding is not { } bound ||
+                    bound.Provider != r.Provider || bound.ProfileId != (string?)r.Meta["profile_id"] ||
+                    bound.AcpAgentId != (string?)r.Meta["acp_agent_id"] || bound.Cwd != r.State.Cwd ||
+                    r.LaunchedBrief != CollaborationBrief(r))) break;
                 r.Process.RequireInputAllowed();
                 var text = NativeSkill(r, OutgoingText(r, item));
                 item.Remove("due");
@@ -80,20 +83,40 @@ public sealed partial class SessionModule
                 break;
             }
         }
-        catch (OperationCanceledException) when (!Alive(r) || r.Retiring != null || host.Stopping.IsCancellationRequested) { }
+        catch (OperationCanceledException error) when (!Alive(r) || r.Retiring != null ||
+            error.CancellationToken.IsCancellationRequested || host.Stopping.IsCancellationRequested) { }
         catch (Exception error)
         {
             if (!Alive(r)) return;
             r.StartFailed = true;
             r.Delivery = null;
             r.Applying = null;
+            if (error is ProtocolException { Code: "worktree_add" })
+            {
+                r.Held = r.Queue.Count != 0;
+                host.Notify("error", Wire.Tag("worktree_add", new JsonObject { ["error"] = error.Message }), r.Id);
+                return;
+            }
             if (r.Process == null)
             {
                 host.Append(r.State, new(AgentKind.ProviderStartFailed, new() { ["error"] = error.Message }));
                 if (r.Child) FailReport(r, error.Message);
+                var notice = error is ProtocolException { Code: "invalid_cwd" or "workspace_unavailable" }
+                    ? Wire.Tag("working_directory_missing", new JsonObject
+                    {
+                        ["session_id"] = r.Id, ["project_id"] = r.State.ProjectId, ["cwd"] = r.State.Cwd
+                    })
+                    : Wire.Tag("provider_start", new JsonObject
+                    {
+                        ["harness"] = ProviderLabel(r.Provider), ["error"] = error.Message
+                    });
+                host.Notify("error", notice, r.Id);
             }
-            else await StopAsync(r.State, host.Stopping);
-            host.Notify("error", Wire.Tag("external", error.Message), r.Id);
+            else
+            {
+                await StopAsync(r.State, host.Stopping);
+                host.Notify("error", Wire.Tag("external", error.Message), r.Id);
+            }
         }
         finally
         {
@@ -123,7 +146,7 @@ public sealed partial class SessionModule
             live.AcpAgentId != (string?)m["acp_agent_id"] || r.BoundSpace != (string?)r.Extras["turn_space"] ||
             live.Cwd != r.State.Cwd && (!Flag(caps["session_move"]) || m["moved_from"] != null) ||
             r.LaunchedBrief != CollaborationBrief(r)) return true;
-        if (live.Model == (string?)m["model"] && !ChangedOptions(r, Flag(caps["per_turn_effort"]))) return false;
+        if (live.Model == (string?)m["model"] && !ChangedOptions(r)) return false;
         if (!Flag(caps["live_settings"])) return true;
         foreach (var descriptor in Rows(Descriptors(r)))
         {
@@ -163,6 +186,7 @@ public sealed partial class SessionModule
     {
         if (r.Retiring is { } retiring) await retiring;
         if (!Alive(r)) throw new OperationCanceledException();
+        if (InTransit(r)) throw Moving();
         if (r.Process != null) return;
         if (r.Launch != null)
         {
@@ -198,28 +222,42 @@ public sealed partial class SessionModule
         var providers = host.Providers ?? throw Unavailable("No provider runtime is registered.");
         if (WorktreeDraft(r))
         {
-            var git = host.Git ?? throw Unavailable("Worktree support is unavailable.");
             r.Preparing = true;
             Signal(r);
-            try { await git.CreateWorktreeAsync(r.State, (string?)r.Extras["workspace"]?["base"], cancel); }
+            try
+            {
+                var git = host.Git ?? throw Unavailable("Worktree support is unavailable.");
+                await git.CreateWorktreeAsync(r.State, (string?)r.Extras["workspace"]?["base"], cancel);
+            }
+            catch (Exception error) when (!cancel.IsCancellationRequested &&
+                error is ProtocolException or IOException or UnauthorizedAccessException)
+            {
+                r.Extras.Remove("workspace");
+                r.Status["draft_workspace"] = new JsonObject { ["kind"] = "local_checkout" };
+                throw new ProtocolException("worktree_add", error.Message);
+            }
             finally { r.Preparing = false; }
         }
         cancel.ThrowIfCancellationRequested();
         CommitDraft(r);
         ValidateSelection(r);
         if (!Allowed(r, (string?)r.Extras["turn_space"])) throw Unavailable("This space no longer permits the selected provider.");
-        if (!await Task.Run(() => Directory.Exists(r.State.Cwd), cancel))
-            throw new ProtocolException("invalid_cwd", $"{r.State.Cwd} is not a directory on this host.");
+        string cwd = r.State.Cwd;
+        if (!await Task.Run(() => Directory.Exists(cwd), cancel))
+            throw new ProtocolException("invalid_cwd", $"{cwd} is not a directory on this host.");
         var tools = host.Tools;
         try
         {
             var servers = tools == null ? null : await tools.AttachAsync(r.State, cancel);
             cancel.ThrowIfCancellationRequested();
+            ValidateSelection(r);
+            if (InTransit(r) || cwd != r.State.Cwd) throw Moving();
+            if (!Allowed(r, (string?)r.Extras["turn_space"])) throw Unavailable("This space no longer permits the selected provider.");
             var m = r.Meta;
             var brief = CollaborationBrief(r);
             var extras = new JsonObject();
             foreach (var key in new[] { "resume_cursor", "pending_fork" }) Put(extras, key, m[key]);
-            Put(extras, "transfer_from_profile_id", m["session_transfer_from"]);
+            if (m["resume_cursor"] != null) Put(extras, "transfer_from_profile_id", m["session_transfer_from"]);
             var worktrees = Rows(m["other_worktrees"]).Select(w => w.Required("path"));
             if (m["worktree"] != null) worktrees = worktrees.Prepend(r.State.Cwd);
             extras["worktrees"] = Strings(worktrees);
@@ -238,12 +276,30 @@ public sealed partial class SessionModule
             r.LaunchedBrief = brief;
             r.BoundSpace = (string?)r.Extras["turn_space"];
             r.StartupEvents.Clear();
-            var process = await providers.StartAsync(launch, message => host.Post(() =>
+            void ReceiveCurrent(AgentEvent message) => host.Post(() =>
             {
-                if (!Alive(r) || r.Generation != generation || cancel.IsCancellationRequested) return;
+                if (!Alive(r) || r.Generation != generation || r.Lifetime == null || cancel.IsCancellationRequested) return;
                 if (r.Process == null) r.StartupEvents.Enqueue(message);
                 else Receive(r.State, message);
-            }), cancel);
+            });
+            IProviderSession process;
+            try { process = await providers.StartAsync(launch, ReceiveCurrent, cancel); }
+            catch (ProtocolException error) when (error.Code == "profile_transfer_failed" &&
+                extras["transfer_from_profile_id"] != null && r.Generation == generation &&
+                r.Provider == launch.Provider && (string?)m["profile_id"] == launch.ProfileId)
+            {
+                cancel.ThrowIfCancellationRequested();
+                m["resume_cursor"] = null;
+                m.Remove("pending_fork");
+                m["handoff_due"] = true;
+                extras.Remove("resume_cursor");
+                extras.Remove("pending_fork");
+                extras.Remove("transfer_from_profile_id");
+                r.Binding = launch with { ResumeId = null };
+                r.StartupEvents.Clear();
+                Signal(r);
+                process = await providers.StartAsync(r.Binding, ReceiveCurrent, cancel);
+            }
             if (!Alive(r) || generation != r.Generation || cancel.IsCancellationRequested)
             {
                 process.ForceStop();
@@ -253,6 +309,18 @@ public sealed partial class SessionModule
             r.Process = process;
             r.StartFailed = false;
             while (r.Process == process && r.StartupEvents.TryDequeue(out var message)) Receive(r.State, message);
+            if (r.Process == process && Permission(r) is { } permission)
+            {
+                string key = permission.Required("id");
+                var selected = Value(r.Meta["option_selections"], key);
+                var current = Value(r.Binding?.Options, key) ?? permission["default_value"];
+                if (selected != null && !JsonNode.DeepEquals(selected, current) &&
+                    !RestartRequired(permission, current) && !RestartRequired(permission, selected))
+                    await process.SendAsync(new(SessionVerb.SetOption, new()
+                    {
+                        ["id"] = key, ["value"] = selected.DeepClone()
+                    }), cancel);
+            }
         }
         catch
         {
@@ -316,20 +384,28 @@ public sealed partial class SessionModule
             }
             finally
             {
-                if (Alive(r))
+                try
                 {
-                    if (!r.SwitchingForRewind) AbandonRewind(r);
-                    CloseMirrors(r);
-                    RequeueSteers(r);
-                    if (r.History.Running) host.Append(r.State, new(AgentKind.TurnCompleted, new()
+                    ClosePreviews(r);
+                    if (Alive(r))
                     {
-                        ["turn_id"] = r.History.Current?.ProviderId, ["status"] = "interrupted", ["usage"] = null
-                    }));
-                    r.History.MarkIdle();
-                    r.Turn = false;
-                    Signal(r);
+                        if (!r.SwitchingForRewind && r.PendingRewind is { } pending)
+                            FailRewind(r, pending, Failure("process_gone"));
+                        CloseMirrors(r);
+                        RequeueSteers(r);
+                        if (r.History.Current is { Status: null } turn && (turn.Running || turn.ProviderId != null || r.Turn))
+                            host.Append(r.State, new(AgentKind.TurnCompleted, new()
+                            {
+                                ["turn_id"] = turn.ProviderId ?? "", ["status"] = "interrupted", ["usage"] = null
+                            }));
+                        r.History.MarkIdle();
+                        r.Turn = false;
+                        r.Extras.Remove("callback_questions");
+                        if (!r.SwitchingForRewind) r.Extras.Remove("turn_space");
+                        Signal(r);
+                    }
                 }
-                r.Retiring = null;
+                finally { r.Retiring = null; }
             }
         }
     }

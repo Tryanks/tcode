@@ -186,11 +186,10 @@ public sealed partial class SessionModule
         }
     }
 
-    private void AbandonRewind(Resident r)
+    private static void ClosePreviews(Resident r)
     {
         foreach (var preview in r.Previews.Values) preview.TrySetResult(Wire.Tag("refused", Failure("process_gone")));
         r.Previews.Clear();
-        if (r.PendingRewind is { } request) FailRewind(r, request, Failure("process_gone"));
     }
 
     private void FailRewind(Resident r, JsonObject request, JsonObject failure)

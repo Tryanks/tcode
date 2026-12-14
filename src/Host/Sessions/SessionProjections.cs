@@ -170,6 +170,7 @@ public sealed partial class SessionModule
             s[field] = m[field]?.DeepClone();
         Put(s, "collaboration_id", m["collaboration_id"]);
         s["attachments_dir"] = Path.Combine(host.DataDirectory, "attachments", r.Id);
+        s["branches"] ??= new JsonArray();
         s["requested_model"] = m["model"]?.DeepClone();
         s["requested_profile_id"] = m["profile_id"]?.DeepClone();
         s["queued_messages"] = QueueStatus(r);
@@ -359,7 +360,9 @@ public sealed partial class SessionModule
                     case "awaiting_settle": unsettled++; break;
                 }
             }
-            else if (child.History.Running || HoldsParent(child)) agents++;
+            else if ((child.History.Running || HoldsParent(child)) &&
+                !Rows(r.Status["background_tasks"]).Any(t => (string?)t["task"]?["item_id"] == (string?)child.Meta["native_subagent"]))
+                agents++;
         }
         foreach (var req in r.History.PendingApprovals.Append(r.History.PendingInput).OfType<JsonObject>())
         {

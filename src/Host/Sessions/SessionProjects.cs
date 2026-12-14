@@ -254,13 +254,23 @@ public sealed partial class SessionModule
             if (defaults != null)
                 foreach (var key in new[] { "profile_id", "model", "acp_agent_id" }) Put(meta, key, defaults.Meta[key]);
             ChooseVisibleProfile(meta, peer);
-            SetDefaults(meta, local?.Meta);
+            SetDefaults(meta, local?.Meta, draft: true);
             SeedCommands(session);
             standing = Install(session);
         }
         else
         {
+            var previous = Copy(standing.Meta);
             ChooseVisibleProfile(standing.Meta, peer);
+            if ((string?)previous["provider"] != standing.Provider ||
+                (string?)previous["profile_id"] != (string?)standing.Meta["profile_id"] ||
+                (string?)previous["model"] != (string?)standing.Meta["model"])
+            {
+                SetDefaults(standing.Meta, previous);
+                standing.Options = null;
+                standing.Confirmed = null;
+                SeedCommands(standing.State);
+            }
             standing.Meta.Remove("guide_for");
             standing.Meta["updated_at"] = Seconds;
         }
