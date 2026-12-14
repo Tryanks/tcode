@@ -75,7 +75,7 @@ internal sealed class LiveTerminal : IAsyncDisposable
         if (exited || Volatile.Read(ref disposed) != 0) return false;
         try
         {
-            if (OperatingSystem.IsLinux() && ForegroundPid(process.ProcessId) != process.ProcessId) return false;
+            if (!TerminalProcess.Idle(process.ProcessId)) return false;
             return process.ActiveProcessName is string name && Path.GetFileNameWithoutExtension(name).TrimStart('-') == shell;
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or UnauthorizedAccessException)
@@ -84,25 +84,14 @@ internal sealed class LiveTerminal : IAsyncDisposable
         }
     }
 
-    private static int ForegroundPid(int shellPid)
-    {
-        var stat = File.ReadAllText($"/proc/{shellPid}/stat");
-        var fields = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
-        return fields.Length > 5 && int.TryParse(fields[5], out var foreground) && foreground > 0
-            ? foreground : shellPid;
-    }
-
     private string UpdateProcess()
     {
         if (exited || Volatile.Read(ref disposed) != 0) return shell;
         try
         {
-            if (OperatingSystem.IsLinux())
-            {
-                var pid = ForegroundPid(process.ProcessId);
-                var path = new DirectoryInfo($"/proc/{pid}/cwd").LinkTarget;
-                if (path is not null) Volatile.Write(ref directory, path);
-            }
+            int pid = TerminalProcess.Foreground(process.ProcessId);
+            if (TerminalProcess.DirectoryOf(pid > 0 ? pid : process.ProcessId) is { } path)
+                Volatile.Write(ref directory, path);
             return process.ActiveProcessName is { Length: > 0 } name ? name.TrimStart('-') : shell;
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or UnauthorizedAccessException)
@@ -116,7 +105,7 @@ internal sealed class LiveTerminal : IAsyncDisposable
         var name = UpdateProcess();
         lock (gate)
         {
-            if (extensions.WorkingDirectory is { } cwd && !OperatingSystem.IsLinux())
+            if (extensions.WorkingDirectory is { } cwd && OperatingSystem.IsWindows())
                 Volatile.Write(ref directory, cwd);
             return new TerminalFrame(screen, previous, string.IsNullOrEmpty(screen.Title) ? name : screen.Title,
                 directory, exited, exitCode, extensions.Keyboard, extensions.OtherKeys, extensions.Flags);

@@ -94,7 +94,6 @@ public sealed class TerminalTests
         await Rejected("unknown_terminal", () => profile.Snapshot("terminal", Id(first)));
     }
 
-
     [TestMethod]
     public async Task AWidthChangeAndBurstReachLateSubscribersAndRestartKeepsTheTabIdentity()
     {
@@ -125,6 +124,67 @@ public sealed class TerminalTests
         Assert.IsFalse(Objects(fresh["content"]?["frame"]?["history"]).Any());
         await profile.Command("terminal_input", Input(id, "exit 8\r"));
         await profile.Next(events, item => Number(item["content"]?["delta"]?["exit"]?["code"]) == 8);
+    }
+
+    [TestMethod]
+    public async Task ForegroundDirectoryFlowsToNewShellsAndBusyJobsSurviveSettlement()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        await using var profile = new ToolProfile();
+        var session = profile.Add();
+        Directory.CreateDirectory(Path.Join(profile.Root, "subdir"));
+        await profile.Host.StartAsync();
+        var first = await Open(profile, session);
+        var events = await profile.Listen("terminal", Id(first));
+        await profile.Command("terminal_input", Input(first, "cd subdir; pwd\r"));
+        var changed = await profile.Next(events, e => Text(e["content"]?["delta"]?["working_directory"])?.EndsWith("/subdir") == true);
+        var cwd = Text(changed["content"]?["delta"]?["working_directory"]);
+        await profile.Command("new_terminal", new() { ["session_id"] = session.Id });
+        await profile.WaitUntil(() => Number(session.Status["active_terminal_id"]) != first);
+        var second = await profile.Host.OnHostAsync(() => Number(session.Status["active_terminal_id"]));
+        var frame = (await profile.Snapshot("terminal", Id(second)))["content"]!["frame"]!;
+        Assert.AreEqual(cwd, Text(frame["working_directory"]));
+        static bool Includes(JsonObject e, string marker)
+            => Objects(e["content"]?["delta"]?["rows_replaced"]).Any(item =>
+                Rows(new JsonArray(item["row"]!.DeepClone())).Contains(marker));
+        var idle = await profile.Listen("terminal", Id(second));
+        await profile.Command("terminal_input", Input(second, "printf 'IDLE-%s\\n' READY\r"));
+        await profile.Next(idle, e => Includes(e, "IDLE-READY"));
+        await profile.Command("terminal_input", Input(first, "sleep 2 & printf 'BUSY-%s\\n' JOB\r"));
+        await profile.Next(events, e => Includes(e, "BUSY-JOB"));
+        await profile.Host.OnHostAsync(() =>
+        {
+            session.Meta["settled_at"] = Wire.Now;
+            profile.Host.Tools!.CloseSessionTerminals(session, false);
+        });
+        await profile.Next(idle, item => Flag(item["content"]?["delta"]?["exit"]?["exited"]));
+        await profile.Command("terminal_input", Input(first, "wait; exit 6\r"));
+        await profile.Next(events, e => Number(e["content"]?["delta"]?["exit"]?["code"]) == 6);
+    }
+
+    [TestMethod]
+    public async Task FullScreenApplicationModesBellAndClipboardReachBothSubscribers()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await using var profile = new ToolProfile();
+        var session = profile.Add();
+        await profile.Host.StartAsync();
+        var id = await Open(profile, session);
+        var first = await profile.Listen("terminal", Id(id));
+        var second = await profile.Listen("terminal", Id(id), profile.Second);
+        await profile.Command("terminal_input", Input(id,
+            "printf '\\033[?1049h\\033[?1004h\\033[?1002h\\033[?1006h\\033[?2004h\\033[>1u\\033[>4;2m\\033]52;c;b2s=\\007\\007'; sleep 1\r"));
+        foreach (var stream in new[] { first, second })
+        {
+            var update = await profile.Next(stream, e => Flag(e["content"]?["delta"]?["bell"]));
+            var delta = update["content"]!["delta"]!;
+            Assert.AreEqual("ok", Text(delta["clipboard"]?["text"]));
+            var modes = delta["modes"]!;
+            const int expected = 16 | 32 | 2048 | 4096 | 8192;
+            Assert.AreEqual(expected, Number(modes["mode"]) & expected);
+            Assert.AreEqual(1L, Number(modes["keyboard"]));
+            Assert.AreEqual(2L, Number(modes["modify_other_keys"]));
+        }
     }
 
     [TestMethod]

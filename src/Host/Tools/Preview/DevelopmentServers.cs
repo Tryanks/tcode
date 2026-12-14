@@ -201,26 +201,12 @@ internal sealed partial class DevelopmentServers : IAsyncDisposable
             {
                 using var process = Process.GetProcessById(pid);
                 if (process.MainModule?.FileName is not string executable || !Application(executable)) continue;
-                listeners.Add(new(port, pid, name, MacWorkingDirectory(pid), process.StartTime.Ticks));
+                listeners.Add(new(port, pid, name, TerminalProcess.DirectoryOf(pid), process.StartTime.Ticks));
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
         list.WaitForExit();
         return listeners;
-    }
-
-    public static string? MacWorkingDirectory(int pid)
-    {
-        var info = new ProcessStartInfo("/usr/sbin/lsof")
-        {
-            RedirectStandardOutput = true, UseShellExecute = false,
-            ArgumentList = { "-nP", "-a", "-p", pid.ToString(CultureInfo.InvariantCulture), "-d", "cwd", "-Fn" }
-        };
-        using var proc = Process.Start(info);
-        if (proc is null) return null;
-        var rows = proc.StandardOutput.ReadToEnd();
-        proc.WaitForExit();
-        return rows.Split('\n').FirstOrDefault(line => line.StartsWith("n/", StringComparison.Ordinal))?[1..];
     }
 
     [LibraryImport("iphlpapi.dll", EntryPoint = "GetExtendedTcpTable")]
