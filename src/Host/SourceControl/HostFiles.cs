@@ -23,7 +23,7 @@ internal sealed partial class HostFiles(string scratchRoot) : IHostModule
     internal const int FilePreviewLimit = 512 * 1024;
     private const int AttachmentLimit = 10 * 1024 * 1024;
     private const int UploadLimit = 256 * 1024 * 1024;
-    private const int NetworkLimit = (16 * 1024 * 1024 - 128) / 4 * 3;
+    internal const int NetworkLimit = (16 * 1024 * 1024 - 128) / 4 * 3;
 
     public void Register(HostRuntime host)
     {

@@ -152,6 +152,7 @@ public sealed class HistoryModule : IHostModule, IOriginalSource
     {
         var (base64, _) = ImageContent(call);
         long limit = (long?)call.Args["max_bytes"] ?? long.MaxValue;
+        if (!call.Peer.IsLocal) limit = Math.Min(limit, HostFiles.NetworkLimit);
         if (base64.Length / 4L * 3 - (base64.EndsWith("==", StringComparison.Ordinal) ? 2 : base64.EndsWith('=') ? 1 : 0) > limit)
             throw new ProtocolException("image_too_large", "This image exceeds the requested limit.");
         return Wire.Tag("file_bytes", base64);
@@ -161,9 +162,10 @@ public sealed class HistoryModule : IHostModule, IOriginalSource
     {
         var (base64, _) = ImageContent(call);
         int width = (int?)call.Args["width"] ?? 0, height = (int?)call.Args["height"] ?? 0;
+        var directory = host.DataDirectory;
         return Task.Run(() =>
         {
-            var preview = HostFiles.PreviewBytes(Convert.FromBase64String(base64), width, height);
+            var preview = HostFiles.CachedPreviewBytes(directory, Convert.FromBase64String(base64), width, height);
             return Wire.Tag("file_bytes", Convert.ToBase64String(preview));
         }, call.Cancel);
     }
