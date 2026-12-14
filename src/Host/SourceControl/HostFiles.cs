@@ -7,6 +7,19 @@ namespace Tcode.Host;
 
 internal sealed partial class HostFiles(string scratchRoot) : IHostModule
 {
+    internal static string ScratchRoot
+    {
+        get
+        {
+            var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (string.IsNullOrWhiteSpace(documents))
+                documents = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents");
+            if (!Path.IsPathFullyQualified(documents))
+                throw new ProtocolException("documents_unavailable", "Host documents directory is unavailable.");
+            return Path.Combine(documents, "Tcode");
+        }
+    }
+
     internal const int FilePreviewLimit = 512 * 1024;
     private const int AttachmentLimit = 10 * 1024 * 1024;
     private const int UploadLimit = 256 * 1024 * 1024;
