@@ -92,11 +92,14 @@ public sealed partial class Workspace
                 if (availableRewind is { } rewindTarget)
                 {
                     var modes = rewindTarget.Modes.Select(mode => (MenuEntry)MenuFlyoutItem(L("rewind.mode." + mode),
-                        () => _ = RewindMessage(host, id, entry.Key, rewindTarget, mode))).ToArray();
+                        WindowMenuAnchor.Action(window, () => BeginTurnAction(() => RewindMessage(host, id, entry.Key, rewindTarget, mode))))).ToArray();
                     bool enabled = !rewindTarget.Blocked && !rewindTarget.Pending;
-                    string label = L(rewindTarget.Pending ? "rewind.in_progress" : "rewind.action_menu");
-                    controls.Add(Design.IconButton("undo", label, () => {}, 14, Design.Compact ? 30 : 24)
-                        .MenuFlyout(modes).Enabled(enabled).AccessibleName(label).ToolTip(label).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
+                    string label = rewindTarget.Pending ? L("rewind.in_progress") : rewindTarget.Blocked
+                        ? L("rewind.blocked." + rewindTarget.BlockedReason).Replace("%{harness}", HarnessName(SessionStatus))
+                        : L("rewind.action_menu");
+                    var action = Design.IconButton("undo", label, () => {}, 14, Design.Compact ? 30 : 24);
+                    controls.Add(WindowMenuAnchor.Attach(action, modes).Enabled(enabled).AccessibleName(label)
+                        .ToolTip(label).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
                     menu.Add(MenuFlyoutSubItem(L("rewind.action_menu"), null, () => enabled, modes));
                 }
                 if (menu.Count > 0) user.Add(MessageActions(entry, controls, true));
@@ -110,7 +113,7 @@ public sealed partial class Workspace
                 assistant.Add(Show(() => !(response?.Value.ActionsInFooter ?? entry.ActionsInFooter),
                     () => MessageActions(entry, AnswerActions(entry, host, id, fork, CurrentText), false)));
                 if (fork is {} through)
-                    answerMenu.Add(MenuFlyoutItem(L("fork.action"), () => _ = ForkMessage(host, id, entry.Key, through), isEnabled: () => !through.Blocked));
+                    answerMenu.Add(MenuFlyoutItem(L("fork.action"), WindowMenuAnchor.Action(window, () => BeginTurnAction(() => ForkMessage(host, id, entry.Key, through))), isEnabled: () => !through.Blocked));
                 item = answerMenu.Count == 0 ? assistant : assistant.ContextMenu(answerMenu.ToArray());
                 break;
             case "turn_time": item = TurnTime(entry, fork); break;
@@ -151,12 +154,9 @@ public sealed partial class Workspace
             case "provider_relay":
                 item = RelayNotice(value);
                 break;
+            case "relay_undone":
             case "rewind_completed":
-                var rewind = Column(Body(L("rewind.action")));
-                var checkpoint = Field(value, "checkpoint_id");
-                if (entry.UndoAvailable)
-                    rewind.Add(Button(L("rewind.undo"), () => Command("undo_rewind", new() { ["session_id"] = id, ["checkpoint_id"] = checkpoint })).Enabled(!ViewOnly));
-                item = rewind;
+                item = RewindDivider(host, id, entry);
                 break;
             case "turn_completed":
                 item = Body(L(Field(value, "status") == "failed" ? "chat.work_log_failed" : "chat.work_log_interrupted"));
@@ -190,8 +190,10 @@ public sealed partial class Workspace
             case "user_input_resolved": item = Body(L("chat.callback_card.answered_plain") + " · " + Field(value, "answers")); break;
             case "control_action": item = ControlNotice(entry); break;
             case "worktree_resolved": item = Code(Field(value, "answer")); break;
-            case "rewind_failed": case "rewind_undo_failed": item = Body(Field(value, "failure")); break;
-            case "rewind_undone": item = Body(L("rewind.undo")); break;
+            case "rewind_failed": case "rewind_undo_failed":
+                item = Body(L(entry.Kind == "rewind_failed" ? "rewind.failed" : "rewind.undo_failed")
+                    .Replace("%{reason}", RewindReason(value["failure"], HarnessName(SessionStatus))));
+                break;
             default: item = Body(Field(value, "message")); break;
         }
         return item;
@@ -234,7 +236,7 @@ public sealed partial class Workspace
         if (choice is {} fork)
         {
             string label = L(fork.Blocked ? "fork.blocked" : "fork.action");
-            row.Add(Design.IconButton("git-branch", label, () => _ = ForkMessage(host, id, entry.Key, fork),
+            row.Add(Design.IconButton("git-branch", label, () => BeginTurnAction(() => ForkMessage(host, id, entry.Key, fork)),
                 14, Design.Compact ? 30 : 24).Enabled(!fork.Blocked).Foreground(Design.Muted).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
         }
         return row;
@@ -259,45 +261,6 @@ public sealed partial class Workspace
         if (absolute == null || !Available()) return;
         await SelectResult(SendCommand("fork_thread", new() { ["id"] = id, ["at"] = new JsonObject
             { ["turn"] = absolute.Value, ["checkpoint_id"] = choice.Checkpoint } }));
-    }
-
-    private async Task RewindMessage(string host, string id, string key, RewindChoice choice, string mode)
-    {
-        bool Available() => LiveTurn(host, id)?.RewindFor(key, SessionStatus) is { Blocked: false, Pending: false } current &&
-            current.Checkpoint == choice.Checkpoint && current.Turn == choice.Turn && current.Steer == choice.Steer && current.Modes.Contains(mode);
-        if (!Available()) return;
-        var absolute = await AbsoluteActionTurn(host, id, key, choice.Turn);
-        if (absolute == null || !Available()) return;
-        if (absolute == 0 && choice.Turn != 0 && choice.Steer == null && mode != "files" &&
-            !Flag(SessionStatus?["rewind"], "first_turn_conversation")) return;
-        var args = new JsonObject { ["session_id"] = id, ["turn"] = absolute.Value, ["mode"] = mode,
-            ["checkpoint_id"] = choice.Checkpoint };
-        if (choice.Steer != null) args["steer"] = choice.Steer;
-        string previewKind = choice.Preview;
-        string detail = L("rewind.mode." + mode);
-        if (mode != "conversation" && previewKind != "none")
-        {
-            var preview = (await SendCommand("preview_rewind", args))?["content"];
-            if (preview is null || !Available()) return;
-            if (Field(preview, "type") == "refused")
-            {
-                Error = Field(preview["content"], "detail");
-                if (Error.Length == 0) Error = Field(preview["content"], "reason");
-                return;
-            }
-            var files = Elements(preview["content"]?["files"]?["files"]).Select(file => Field(file, "path"));
-            var conflicts = Elements(preview["content"]?["conflicts"]).ToArray();
-            detail += "\n" + string.Join("\n", files);
-            if (conflicts.Length > 0)
-                detail += "\n" + L("rewind.preview.conflicts").Replace("%{count}", conflicts.Length.ToString()) +
-                    "\n" + string.Join("\n", conflicts.Select(file => Field(file, "path")));
-        }
-        if (await Dialog.Show(L("rewind.title"), detail, L("rewind.confirm"), close: L("rewind.cancel")) == ContentDialogResult.Primary &&
-            Available())
-        {
-            args["client_id"] = rewindClient;
-            Command("rewind_turn", args);
-        }
     }
 
     private static readonly ColorToken EventFill = ColorToken.Define(Fuju.Color.Hex(0x1f2328).WithAlpha(.03f), Fuju.Color.Hex(0xeceef1).WithAlpha(.03f));

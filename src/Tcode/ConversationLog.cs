@@ -13,6 +13,9 @@ internal sealed record ConversationEntry(string Key, string Kind, JsonNode Data,
     internal string? Origin { get; init; }
     internal bool Background { get; init; }
     internal bool UndoAvailable { get; init; }
+    internal bool OriginalBranch { get; init; }
+    internal IReadOnlyList<SessionEntry> Removed { get; init; } = [];
+    internal int RemovedTurns { get; init; }
     internal bool ActionsInFooter { get; init; }
     internal bool HasFollowingTurn { get; init; }
     internal ConversationEntry? FooterMessage { get; init; }
@@ -114,7 +117,10 @@ internal sealed partial class ConversationLog
                 Streaming = kind is "assistant_message" or "plan" && turn.Status == null &&
                     Get(entry.Event, "type") != "item_completed" && entry.EndedAt == null,
                 Background = entry.Background,
-                UndoAvailable = entry.UndoToken != null
+                UndoAvailable = entry.UndoToken != null,
+                OriginalBranch = entry.Branch != null,
+                Removed = entry.Removed,
+                RemovedTurns = entry.RemovedTurns.Count
             };
             if (entry.Kind is "user_message" or "steer_requested" or "assistant_message" or "plan") byKey[key] = row;
             entries.Add(row);

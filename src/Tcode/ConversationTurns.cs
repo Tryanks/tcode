@@ -2,10 +2,11 @@ using System.Text.Json.Nodes;
 
 namespace Tcode;
 
-internal sealed record RewindChoice(long Turn, string Checkpoint, string? Steer, string[] Modes, string Preview, bool Blocked, bool Pending)
+internal sealed record RewindChoice(long Turn, string Checkpoint, string? Steer, string[] Modes, string Preview, string BlockedReason, bool Pending)
 {
+    internal bool Blocked => BlockedReason.Length > 0;
     public bool Equals(RewindChoice? other) => other != null && Turn == other.Turn && Checkpoint == other.Checkpoint &&
-        Steer == other.Steer && Preview == other.Preview && Blocked == other.Blocked && Pending == other.Pending &&
+        Steer == other.Steer && Preview == other.Preview && BlockedReason == other.BlockedReason && Pending == other.Pending &&
         Modes.AsSpan().SequenceEqual(other.Modes);
 
     public override int GetHashCode()
@@ -15,7 +16,7 @@ internal sealed record RewindChoice(long Turn, string Checkpoint, string? Steer,
         hash.Add(Checkpoint);
         hash.Add(Steer);
         hash.Add(Preview);
-        hash.Add(Blocked);
+        hash.Add(BlockedReason);
         hash.Add(Pending);
         foreach (string mode in Modes) hash.Add(mode);
         return hash.ToHashCode();
@@ -77,7 +78,17 @@ internal sealed partial class ConversationLog
         if (string.IsNullOrEmpty(checkpoint) || modes.Length == 0) return null;
         var pending = control["pending"];
         bool inProgress = Get(pending, "checkpoint_id") == checkpoint && (bool?)pending?["undo"] != true;
-        return new(turn, checkpoint, steerId, modes, preview, control["blocked"] != null, inProgress);
+        return new(turn, checkpoint, steerId, modes, preview, Get(control, "blocked"), inProgress);
+    }
+
+    internal (int Turns, long? StartedAt, JsonNode? Return) RewindDetails(string key)
+    {
+        var entry = byKey[key];
+        int first = entry.Turn;
+        bool steer = entry.Kind == "steer_accepted";
+        int count = timeline.Entries.Where(item => item.Kind == "user_message" &&
+            item.Turn >= first + (steer ? 1 : 0)).Select(item => item.Turn).Distinct().Count();
+        return (count, timeline.Turns[first].StartedAt, LeftSession(first)?.Event);
     }
 
     internal ForkChoice? ForkFor(string key, JsonNode? status)
