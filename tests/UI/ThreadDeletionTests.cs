@@ -37,6 +37,11 @@ public sealed class ThreadDeletionTests
             Git("init", "--quiet", "--initial-branch=main");
             Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "--quiet", "-m", "Notebook");
             Git("worktree", "add", "--quiet", "-b", "sample", linked);
+            // Git resolves macOS /var -> /private/var, even when the profile keeps its logical path.
+            var registered = Path.GetFullPath(Git("-C", linked, "rev-parse", "--show-toplevel").TrimEnd());
+            bool IsRegistered() => Git("worktree", "list", "--porcelain", "-z").Split('\0')
+                .Any(line => line.StartsWith("worktree ", StringComparison.Ordinal) && Path.GetFullPath(line[9..]) == registered);
+            Assert.IsTrue(IsRegistered());
             File.WriteAllText(Path.Combine(profile.FullName, "sessions.json"), JsonSerializer.Serialize(new {
                 projects = new[] { new { id = "project", name = "Notes", root, created_at = 1 } },
                 sessions = new[] { new { id = "thread", title = "Temporary notebook", provider = "codex", project_id = "project",
@@ -73,8 +78,7 @@ public sealed class ThreadDeletionTests
                 WaitFor(() => !HasThread());
                 if (remove) WaitFor(() => !Directory.Exists(linked));
                 Assert.AreEqual(!remove, Directory.Exists(linked));
-                Assert.AreEqual(!remove, Git("worktree", "list", "--porcelain").Split('\n')
-                    .Any(line => line.StartsWith("worktree ") && Path.GetFullPath(line[9..].TrimEnd()) == linked));
+                Assert.AreEqual(!remove, IsRegistered());
                 Assert.IsTrue(Directory.Exists(root));
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
