@@ -57,7 +57,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     {
         requestedThread = (id, position);
         initialSelectionStarted = true;
-        triedNavigation = true;
         if (Online && Scope != null) OpenRequestedThread();
     }
     private void OpenRequestedThread()

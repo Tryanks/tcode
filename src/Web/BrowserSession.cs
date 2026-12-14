@@ -75,6 +75,7 @@ internal static partial class BrowserSession
         using var response = await Client.PostAsync("/auth/logout", body, cancel).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         BrowserStorage.ClearOutbox();
+        DevicePreferences.Save(null, "navigation", "browser", HostId, DeviceId);
         Reload();
     }
 }

@@ -82,16 +82,22 @@ public sealed class CompactComposerLayoutTests
     });
 
     [TestMethod]
-    [DataRow("original")]
-    [DataRow("missing")]
-    public void ColdLaunchRestoresTheSavedPanelOrDropsADeletedThread(string id) => WithChat(app =>
+    [DataRow("original", 390)]
+    [DataRow("original", 1200)]
+    [DataRow("settled", 390)]
+    [DataRow("settled", 1200)]
+    [DataRow("missing", 390)]
+    public void ColdLaunchRestoresTheSavedPanelOrDropsADeletedThread(string id, int width) => WithChat(app =>
     {
         var workspace = app.Find<Workspace>();
-        if (id == "original")
+        if (id != "missing")
         {
             app.RunUntil(() => workspace.IsToolOpen("plan"), TimeSpan.FromSeconds(25));
             Assert.AreEqual("panel", (string?)DevicePreferences.Read("navigation", "history")?[2]);
             Assert.AreEqual("plan", (string?)DevicePreferences.Read("navigation", "panel"));
+            Assert.AreEqual(id, (string?)DevicePreferences.Read("navigation", "thread", "session_id"));
+            Assert.IsEmpty(workspace.Error);
+            if (width >= 900) return;
             app.Click(app.FindByLabel("Thread"));
             app.RunUntil(() => workspace.Page == "chat");
             Assert.AreEqual("thread", (string?)DevicePreferences.Read("navigation", "history")?[1]);
@@ -103,6 +109,18 @@ public sealed class CompactComposerLayoutTests
             Assert.AreEqual("threads", workspace.Page);
             Assert.AreEqual(1, DevicePreferences.Read("navigation", "history")?.AsArray().Count);
         }
+    }, id, width);
+
+    [TestMethod]
+    [DataRow("malformed")]
+    [DataRow("foreign")]
+    public void UnreadableOrForeignRouteDoesNotOpenTheMatchingLocalThread(string id) => WithChat(app =>
+    {
+        var workspace = app.Find<Workspace>();
+        app.RunUntil(() => workspace.Online && app.FindAll<TextNode>().Any(n => n.Content == "Compact composer"),
+            TimeSpan.FromSeconds(25));
+        Assert.AreEqual("threads", workspace.Page);
+        Assert.IsEmpty(workspace.Error);
     }, id);
 
     private static void ClickControl(UITest app, string id)
@@ -113,7 +131,7 @@ public sealed class CompactComposerLayoutTests
         app.RunUntilIdle();
     }
 
-    private static void WithChat(Action<UITest> verify, string? restore = null)
+    private static void WithChat(Action<UITest> verify, string? restore = null, int width = 390)
     {
         var directory = Directory.CreateTempSubdirectory("tcode-touch-composer-");
         string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
@@ -124,7 +142,8 @@ public sealed class CompactComposerLayoutTests
             if (restore != null)
                 preferences["navigation"] = new JsonObject
                 {
-                    ["thread"] = new JsonObject { ["host"] = "local", ["session_id"] = restore },
+                    ["thread"] = new JsonObject { ["host"] = restore == "foreign" ? "other" : "local",
+                        ["session_id"] = restore switch { "malformed" => new JsonObject(), "foreign" => "original", _ => restore } },
                     ["history"] = new JsonArray("hosts", "threads", "thread", "panel", "settings", "settings_section"),
                     ["panel"] = "plan"
                 };
@@ -133,11 +152,12 @@ public sealed class CompactComposerLayoutTests
             File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), new JsonObject
             {
                 ["projects"] = new JsonArray(new JsonObject { ["id"] = "notes", ["name"] = "Notes", ["root"] = project, ["created_at"] = 100 }),
-                ["sessions"] = new JsonArray(new JsonObject { ["id"] = "original", ["title"] = "Compact composer",
+                ["sessions"] = new JsonArray(new JsonObject { ["id"] = restore == "settled" ? "settled" : "original", ["title"] = "Compact composer",
+                    ["settled_at"] = restore == "settled" ? 102 : null, ["settled_override"] = restore == "settled" ? "settled" : null,
                     ["provider"] = "codex", ["cwd"] = project, ["project_id"] = "notes", ["created_at"] = 100, ["updated_at"] = 101 })
             }.ToJsonString());
             var ws = new Workspace("", () => {});
-            using var app = UITest.Mount(() => ws, new Size(390, 844));
+            using var app = UITest.Mount(() => ws, new Size(width, 844));
             try
             {
                 if (restore == null)

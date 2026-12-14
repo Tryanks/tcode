@@ -60,7 +60,7 @@ public sealed partial class Workspace
             {
                 string scope = (string?)Scope?["content"]?["space_id"] ?? "full";
                 readThrough[id] = 0;
-                DevicePreferences.Save(JsonValue.Create(0L), "navigation", "read_receipts", HostId.Length == 0 ? "local" : HostId, scope, id);
+                SaveNavigation(JsonValue.Create(0L), "read_receipts", NavigationHost, scope, id);
                 IndexRevision++;
             }
         });

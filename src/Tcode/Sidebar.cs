@@ -331,7 +331,7 @@ public sealed partial class Workspace
     {
         if (readThrough.TryGetValue(id, out long last)) return last;
         string scope = (string?)Scope?["content"]?["space_id"] ?? "full";
-        return readThrough[id] = (long?)DevicePreferences.Read("navigation", "read_receipts", HostId.Length == 0 ? "local" : HostId, scope, id) ?? 0;
+        return readThrough[id] = (long?)Navigation("read_receipts", NavigationHost, scope, id) ?? 0;
     }
 
     private void AcknowledgeVisibleThread()
@@ -355,7 +355,7 @@ public sealed partial class Workspace
         else
         {
             string scope = (string?)Scope?["content"]?["space_id"] ?? "full";
-            DevicePreferences.Save(JsonValue.Create(through), "navigation", "read_receipts", HostId.Length == 0 ? "local" : HostId, scope, id);
+            SaveNavigation(JsonValue.Create(through), "read_receipts", NavigationHost, scope, id);
             owner.IndexRevision++;
         }
     }

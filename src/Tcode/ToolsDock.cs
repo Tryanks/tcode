@@ -90,17 +90,17 @@ public sealed partial class Workspace
         SaveToolMode(page);
     }
 
-    private static void SaveToolMode(ToolPage tool) => DevicePreferences.Save(tool switch
+    private static void SaveToolMode(ToolPage tool) => SaveNavigation(tool switch
     {
         ToolPage.Changes => "diff", ToolPage.Tasks => "plan", ToolPage.Agents => "agents",
         ToolPage.PullRequests => "pull_requests", ToolPage.Preview => "preview", _ => "terminal",
-    }, "navigation", "panel");
+    }, "panel");
 
     private Node ToolDock(Func<Node>? header = null)
     {
         if (!SideDockOpen && !TerminalDockOpen)
         {
-            var tool = ToolMode(DevicePreferences.Read("navigation", "panel")?.ToString() ?? "terminal");
+            var tool = ToolMode(Navigation("panel")?.ToString() ?? "terminal");
             if (tool == ToolPage.Preview && !PreviewEnabled) tool = ToolPage.Changes;
             SelectedTool = (int)tool;
             if (tool == ToolPage.Terminal) TerminalDockOpen = true;
@@ -111,8 +111,6 @@ public sealed partial class Workspace
 
     private sealed class ConversationTools(Workspace owner, Func<Node>? header) : Component
     {
-        // GPUI reserves 300 px for the overflowing chat header, 28 for the pane
-        // close control, and at least 320 for the drawer before docking on Web.
         private const int WebChatMinWidth = 328;
         private const int WebPanelMinWidth = 320;
         private readonly Signal<float> rightWidth = new((int?)DevicePreferences.Read("right_panel_width") ?? 560);
