@@ -63,6 +63,13 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
 
     protected abstract Task<PullObservation> FetchSummaryAsync();
     internal Task<PullObservation> ObserveAsync() => observation ??= FetchSummaryAsync();
+    internal virtual Task<PullObservation> WatchAsync() => ObserveAsync();
+
+    internal virtual async Task<JsonObject?> ActivityAsync()
+    {
+        var conversation = await ConversationAsync();
+        return conversation.Yes("complete") ? conversation : null;
+    }
 
     internal abstract Task<ReviewPage> FilesAsync(int page);
     protected abstract Task<JsonObject> LoadTextAsync(string revision, string path);
@@ -84,7 +91,9 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
             var data = await Get("/_apis/connectionData?api-version=7.1");
             return data["authenticatedUser"]?.AsObject() ?? throw ForgeFailure.NoCredential();
         }
-        var result = Kind == "bitbucket" ? await OptionalGet("/user", 401, 403) : await Get("/user");
+        var result = Kind == "bitbucket"
+            ? await OptionalGet("/user?fields=uuid,nickname,display_name", Api.Authorization.Scheme == "Bearer" ? [401, 403] : [403])
+            : await Get("/user");
         return result?.AsObject();
     }
 

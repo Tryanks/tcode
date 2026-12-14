@@ -17,6 +17,7 @@ public sealed partial class SourceControlModule
     private void ObserveCommand(SessionState session, AgentEvent message)
     {
         if (message.Kind is AgentKind.ItemStarted or AgentKind.ItemCompleted &&
+            message.Fields["content"].Field("kind") == "command_execution" &&
             message.Fields["content"].Field("command") is { } command && MergeCommand.IsMatch(command))
             mergeCommands.Add(session.Id);
         if (message.Kind is AgentKind.TurnCompleted or AgentKind.TurnCheckpoint && mergeCommands.Remove(session.Id))
@@ -75,7 +76,11 @@ public sealed partial class SourceControlModule
             {
                 bool forced = requested.Contains(key);
                 if (!forced && !periodic) continue;
-                if (targets.All(target => hold.GetValueOrDefault((target.Session.ProjectId, key.Host)) > now)) continue;
+                if (targets.All(target => hold.GetValueOrDefault((target.Session.ProjectId, key.Host)) > now))
+                {
+                    if (forced) requestedPulls.Add(key);
+                    continue;
+                }
                 bool due = targets.Any(target =>
                 {
                     if (target.WatchStart != null || target.Link["snapshot"] == null) return true;
@@ -109,15 +114,29 @@ public sealed partial class SourceControlModule
             ReconcileStacks(key, state);
             JsonObject? conversation = null;
             string? viewer = null;
+            ForgeFailure? watchError = null;
+            var detail = current;
             var watched = targets.Where(Watching).Where(target => target.Link["watch"]?["pending_wake"].Yes("last") != true).ToArray();
-            bool activity = state == "open" && watched.Length > 0 && (forced || now - lastActivity.GetValueOrDefault(key) >= 120 ||
-                watched.Any(target => target.Link["snapshot"].Field("updated_at") != current.Snapshot.Field("updated_at")));
-            if (activity)
+            if (state == "open" && watched.Length > 0)
             {
-                var raw = await forge.ViewerAsync();
-                viewer = raw.Field("login") ?? raw.Field("username") ?? raw.Field("nickname") ?? raw.Field("providerDisplayName");
-                conversation = await Task.Run(forge.ConversationAsync, cancel);
-                lastActivity[key] = now;
+                try
+                {
+                    detail = await Task.Run(forge.WatchAsync, cancel);
+                    if (forced || now - lastActivity.GetValueOrDefault(key) >= 120 ||
+                        watched.Any(target => target.Link["snapshot"].Field("updated_at") != current.Snapshot.Field("updated_at")))
+                    {
+                        var raw = await forge.ViewerAsync();
+                        viewer = raw.Field("login") ?? raw.Field("username") ?? raw.Field("nickname") ?? raw.Field("providerDisplayName")
+                            ?? raw.Field("displayName") ?? raw.Field("display_name");
+                        conversation = await Task.Run(forge.ActivityAsync, cancel);
+                        lastActivity[key] = now;
+                    }
+                }
+                catch (ForgeFailure error)
+                {
+                    watchError = error;
+                    lastActivity.Remove(key);
+                }
             }
             foreach (var target in targets)
             {
@@ -144,12 +163,17 @@ public sealed partial class SourceControlModule
                         RequestPull(sibling);
                     }
                 }
-                readFailures.Remove((session.Id, key));
+                if (watchError == null) readFailures.Remove((session.Id, key));
                 if (Watching(target))
                 {
                     if (link["watch"]?["pending_wake"] is JsonObject pending && pending.Yes("last"))
                         Track(DeliverWakeAsync(session, key, pending));
-                    else changed |= RecordWatch(session, key, link, WatchReport.Evaluate(link, current, viewer, conversation));
+                    else if (watchError != null)
+                    {
+                        if (watchError.RetryAt is { } retry) hold[(session.ProjectId, key.Host)] = retry;
+                        changed |= FailedWatch(target, key, watchError.Reason);
+                    }
+                    else changed |= RecordWatch(session, key, link, WatchReport.Evaluate(link, detail, viewer, conversation));
                 }
                 if (changed) PullChanged(session);
             }
@@ -172,25 +196,24 @@ public sealed partial class SourceControlModule
                 if (failure?.RetryAt is { } retry) hold[(session.ProjectId, key.Host)] = retry;
                 bool changed = link["snapshot"] == null && !JsonNode.DeepEquals(link["sync_error"], syncError);
                 if (changed) link["sync_error"] = syncError.DeepClone();
-                if (Watching(target))
-                {
-                    if (link["watch"]?["pending_wake"] is JsonObject pending) Track(DeliverWakeAsync(session, key, pending));
-                    if (reason != "rate_limited" && link["watch"]?["pending_wake"].Yes("last") != true)
-                    {
-                        var identity = (session.Id, key);
-                        var failures = readFailures.GetValueOrDefault(identity) + 1;
-                        readFailures[identity] = failures;
-                        if (failures >= WatchReport.FailureLimit)
-                        {
-                            readFailures.Remove(identity);
-                            changed |= RecordWatch(session, key, link, WatchReport.End(link, "unreadable"));
-                        }
-                    }
-                }
+                if (Watching(target)) changed |= FailedWatch(target, key, reason);
                 if (changed) PullChanged(session);
             }
             if (failure == null) Console.Error.WriteLine($"Cannot update {key}: {ex.Message}");
         }
+    }
+
+    private bool FailedWatch(PullTarget target, PullKey key, string reason)
+    {
+        var (session, link, _) = target;
+        if (link["watch"]?["pending_wake"] is JsonObject pending) Track(DeliverWakeAsync(session, key, pending));
+        if (reason == "rate_limited" || link["watch"]?["pending_wake"].Yes("last") == true) return false;
+        var identity = (session.Id, key);
+        var failures = readFailures.GetValueOrDefault(identity) + 1;
+        readFailures[identity] = failures;
+        if (failures < WatchReport.FailureLimit) return false;
+        readFailures.Remove(identity);
+        return RecordWatch(session, key, link, WatchReport.End(link, "unreadable"));
     }
 
     private bool RecordWatch(SessionState session, PullKey key, JsonObject link, WatchReport report)

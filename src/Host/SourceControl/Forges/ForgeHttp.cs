@@ -174,7 +174,15 @@ internal sealed class ForgeConnection(ForgeHttp http, string host, string kind, 
         return $"{host}:{viewer ?? "anonymous"}";
     }
 
-    internal Task<ForgeResponse> SendAsync(HttpMethod method, string path, CancellationToken cancel, JsonNode? body = null,
+    internal string PagePath(string url)
+    {
+        if (url.Contains('\\') || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.UserInfo.Length != 0 ||
+            uri.Fragment.Length != 0 || !uri.AbsoluteUri.StartsWith(Root + "/", StringComparison.Ordinal))
+            throw ForgeFailure.Invalid("The page is outside this source control API.");
+        return uri.AbsoluteUri[Root.Length..];
+    }
+
+    internal async Task<ForgeResponse> SendAsync(HttpMethod method, string path, CancellationToken cancel, JsonNode? body = null,
         bool? mutation = null, string accept = "application/json", int limit = 16 * 1024 * 1024, Dictionary<string, string>? headers = null)
     {
         bool write = mutation ?? method != HttpMethod.Get;
@@ -185,7 +193,16 @@ internal sealed class ForgeConnection(ForgeHttp http, string host, string kind, 
         if (!path.StartsWith('/') || path.Contains('\\') ||
             !Uri.TryCreate(root + path, UriKind.Absolute, out var uri) || !uri.AbsoluteUri.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase))
             throw ForgeFailure.Invalid("Invalid source control service URL.");
-        return http.SendAsync(method, uri, Authorization, kind, cancel, body, write, accept, limit, headers);
+        for (var hop = 0; ; hop++)
+        {
+            var response = await http.SendAsync(method, uri, Authorization, kind, cancel, body, write, accept, limit, headers);
+            if (kind != "bitbucket" || method != HttpMethod.Get || hop >= 3 ||
+                response.Status is not (301 or 302 or 303 or 307 or 308) || response.Header("Location") is not { } next)
+                return response;
+            if (!Uri.TryCreate(uri, next, out var target)) throw ForgeFailure.Invalid("Invalid source control redirect.");
+            PagePath(target.AbsoluteUri);
+            uri = target;
+        }
     }
 
     internal async Task<JsonNode> GetAsync(string path, CancellationToken cancel)
