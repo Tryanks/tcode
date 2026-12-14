@@ -195,15 +195,20 @@ internal sealed partial class HostFiles(string scratchRoot) : IHostModule
         return Wire.Tag("upload_begun", path);
     }
 
-    private JsonObject ContinueUpload(HostCall call)
+    internal static void RequireUpload(string root, string sessionId, string path)
     {
-        var path = call.Args.Required("path");
-        var parts = Path.GetRelativePath(scratchRoot, path).Split(Path.DirectorySeparatorChar);
-        if (parts.Length != 5 || parts[1] != "uploads" || parts[2] != call.SessionId ||
+        var parts = Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar);
+        if (parts.Length != 5 || parts[1] != "uploads" || parts[2] != sessionId ||
             !DateOnly.TryParseExact(parts[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
             !Guid.TryParseExact(parts[3], "D", out _) || !File.Exists(path))
             throw new ProtocolException("upload_refused", "This upload does not belong to the thread.");
-        WorkspaceAccess.RequireUnder(scratchRoot, path);
+        WorkspaceAccess.RequireUnder(root, path);
+    }
+
+    private JsonObject ContinueUpload(HostCall call)
+    {
+        var path = call.Args.Required("path");
+        RequireUpload(scratchRoot, call.SessionId, path);
         if (call.Type == "discard_upload")
         {
             File.Delete(path);
