@@ -217,8 +217,7 @@ public partial class NativeHostingTests
         Assert.AreEqual("machine_left", (string?)caller.Meta["remote_children"]![0]!["state"]);
     }
 
-    [TestMethod]
-    public async Task InnerEditorSessionVerifiesPersistentEd25519HostKey()
+    private async Task WithEditorAsync(Func<SshClientSession, Task> test)
     {
         await using var host = await StartAsync("editor");
         await using var client = new RemoteClient(Folder("peer"));
@@ -238,6 +237,12 @@ public partial class NativeHostingTests
         };
         await session.ConnectAsync(stream, Cancel);
         Assert.IsTrue(await session.AuthenticateAsync(new SshClientCredentials("tcode", new IKeyPair[0]), Cancel));
+        await test(session);
+    }
+
+    [TestMethod]
+    public Task InnerEditorSessionVerifiesPersistentEd25519HostKey() => WithEditorAsync(async session =>
+    {
         using var channel = await session.OpenChannelAsync(Cancel);
         await using var shell = new SshStream(channel);
         var command = OperatingSystem.IsWindows() ? "echo hello" : "printf hello";
@@ -245,5 +250,5 @@ public partial class NativeHostingTests
         var bytes = new byte[5];
         await shell.ReadExactlyAsync(bytes, Cancel);
         CollectionAssert.AreEqual("hello"u8.ToArray(), bytes);
-    }
+    });
 }
