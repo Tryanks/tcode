@@ -1,5 +1,8 @@
 using System.Text.Json.Nodes;
 using Fuju;
+#if TCODE_DESKTOP
+using Tcode.Remote;
+#endif
 using static Fuju.UI;
 
 namespace Tcode;
@@ -14,43 +17,41 @@ public sealed partial class Workspace
 
     private async Task OpenEditor()
     {
-#if !TCODE_BROWSER && !IOS && !ANDROID
+#if TCODE_DESKTOP
         if (!CanOpenEditor || connection is not { } client || EditorDirectory is not { } path) return;
         try
         {
-            string thread = SessionId;
-            var dismiss = new Signal<bool>(false);
-            if (!IsLocalHost)
+            if (IsLocalHost)
             {
-                if (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\')
-                {
-                    var listing = await Query("browse_directories", new() { ["path"] = "" });
-                    var home = ((string?)listing?["content"]?["home"])?.Replace('\\', '/').TrimEnd('/');
-                    path = path.Replace('\\', '/').TrimEnd('/');
-                    if (home == null || !(path.Equals(home, StringComparison.OrdinalIgnoreCase)
-                        || path.StartsWith(home + "/", StringComparison.OrdinalIgnoreCase)))
-                        throw new IOException(L("editor.zed.windows_outside_home"));
-                    path = "~" + path[home.Length..];
-                }
-                var info = await client.EditorAsync(new() { ["type"] = "info" });
-                if (client != connection || thread != SessionId || !CanOpenEditor) return;
-                if ((bool?)info?["dismissed"] != true)
-                {
-                    var machine = (string?)info?["machine"] ?? HostId;
-                    var notice = Column(
-                        Text(L("editor.zed.remote_channel").Replace("%{machine}", machine)).Wrap(),
-                        Text(L("editor.zed.remote_server").Replace("%{machine}", machine)).Wrap(),
-                        Text(L("editor.zed.remote_only_zed")).Wrap()).Gap(8);
-                    if ((string?)info?["settings_file"] is { } file)
-                        notice.Add(Text(L("editor.zed.remote_settings").Replace("%{file}", file)).Wrap());
-                    notice.Add(CheckBox(L("editor.zed.remote_dont_show"), () => dismiss.Value, value => dismiss.Value = value));
-                    if (!await Form(L("editor.zed.remote_title"), notice, "editor.zed.remote_open")) return;
-                }
+                await EditorBridge.OpenLocalAsync(path, Unmounted);
+                return;
             }
-            if (client == connection && thread == SessionId && CanOpenEditor)
-                await client.EditorAsync(new() { ["type"] = "open", ["path"] = path,
-                    ["language"] = language, ["dismiss"] = dismiss.Value });
+            var thread = SessionId;
+            var link = client.EditorConnection;
+            if (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\')
+            {
+                var listing = await Query("browse_directories", new() { ["path"] = "" });
+                try { path = EditorBridge.RemotePath(path, (string?)listing?["content"]?["home"]); }
+                catch (ArgumentException) { throw new IOException(L("editor.zed.windows_outside_home")); }
+            }
+            if (client != connection || thread != SessionId || !CanOpenEditor) return;
+            var dismiss = new Signal<bool>(false);
+            if ((bool?)DevicePreferences.Read("navigation", "remote_zed_note_dismissed") != true)
+            {
+                var machine = (string?)Hosting?["host_name"] ?? (string?)Settings?["remote_host_name"] ?? HostId;
+                var notice = Column(
+                    Text(L("editor.zed.remote_channel").Replace("%{machine}", machine)).Wrap(),
+                    Text(L("editor.zed.remote_server").Replace("%{machine}", machine)).Wrap(),
+                    Text(L("editor.zed.remote_only_zed")).Wrap(),
+                    Text(L("editor.zed.remote_settings").Replace("%{file}", EditorBridge.SettingsPath)).Wrap(),
+                    CheckBox(L("editor.zed.remote_dont_show"), () => dismiss.Value, value => dismiss.Value = value)).Gap(8);
+                if (!await Form(L("editor.zed.remote_title"), notice, "editor.zed.remote_open")) return;
+            }
+            if (client != connection || thread != SessionId || !CanOpenEditor) return;
+            await DesktopMain.Editor.OpenAsync(link, path, Unmounted);
+            if (dismiss.Value) DevicePreferences.Save(true, "navigation", "remote_zed_note_dismissed");
         }
+        catch (OperationCanceledException) when (Unmounted.IsCancellationRequested) { }
         catch (Exception ex) { Error = L("editor.zed.open_failed").Replace("%{error}", ex.Message); }
 #else
         await Task.CompletedTask;
@@ -58,63 +59,9 @@ public sealed partial class Workspace
     }
 }
 
-#if !TCODE_BROWSER && !IOS && !ANDROID
+#if TCODE_DESKTOP
 internal sealed partial class Connection
 {
-    internal Task<JsonNode?> EditorAsync(JsonObject action) => DeviceRequestAsync(new() { ["editor"] = action });
+    internal RemoteConnection EditorConnection => remote ?? throw new IOException("Machine disconnected.");
 }
 #endif
-
-internal sealed partial class Connection
-{
-    internal async Task<string> OpenPreviewProxyAsync(string slot)
-    {
-#if TCODE_BROWSER
-        await Task.CompletedTask;
-        throw new NotSupportedException("Native preview proxy unavailable in the browser.");
-#else
-        var value = await DeviceRequestAsync(new()
-            { ["preview_proxy"] = new JsonObject { ["type"] = "open", ["slot"] = slot } }).ConfigureAwait(false);
-        return (string?)value ?? throw new IOException("Missing preview proxy.");
-#endif
-    }
-
-    internal async Task ClosePreviewProxyAsync(string slot)
-    {
-#if TCODE_BROWSER
-        await Task.CompletedTask;
-#else
-        if (!Closed)
-            await DeviceRequestAsync(new() { ["preview_proxy"] = new JsonObject { ["type"] = "close", ["slot"] = slot } }).ConfigureAwait(false);
-#endif
-    }
-
-    internal async Task<string> RoutePreviewAsync(string url, string? slot = null)
-    {
-#if TCODE_BROWSER
-        await Task.CompletedTask;
-        return url;
-#else
-        if (machine == "local") return url;
-        var response = await DeviceRequestAsync(new() { ["preview_url"] = url, ["preview_slot"] = slot }).ConfigureAwait(false);
-        return (string?)response ?? throw new IOException("Missing preview route.");
-#endif
-    }
-
-#if !TCODE_BROWSER
-    private async Task<JsonNode?> DeviceRequestAsync(JsonObject message)
-    {
-        var token = lifetime.Token;
-        var id = Interlocked.Increment(ref nextRequest);
-        var waiter = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        pending[id] = waiter;
-        try
-        {
-            message["id"] = id;
-            await WriteMessageAsync(message, token).ConfigureAwait(false);
-            return await waiter.Task.WaitAsync(token).ConfigureAwait(false);
-        }
-        finally { pending.TryRemove(id, out _); }
-    }
-#endif
-}

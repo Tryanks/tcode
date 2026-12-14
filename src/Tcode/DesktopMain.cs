@@ -13,6 +13,9 @@ namespace Tcode;
 internal static class DesktopMain
 {
     internal static DesktopOptions Options { get; private set; } = new([]);
+    private static readonly Lazy<Remote.EditorBridge> EditorService = new(() => new(Host.ProfilePaths.DataDirectory));
+    internal static Remote.EditorBridge Editor => EditorService.Value;
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -61,7 +64,11 @@ internal static class DesktopMain
         DesignWindow.Wayland = platform.Backend == Fuju.Linux.LinuxBackend.Wayland;
 #endif
         try { return App.Run(new MainApp(), platform); }
-        finally { if (DesignWindow.Wayland) WaylandPreviewBridge.Leave(); }
+        finally
+        {
+            if (DesignWindow.Wayland) WaylandPreviewBridge.Leave();
+            if (EditorService.IsValueCreated) Editor.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
     }
 }
 #endif

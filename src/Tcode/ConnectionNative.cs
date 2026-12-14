@@ -113,6 +113,7 @@ internal sealed partial class Connection
 
     private async Task CloseAsync()
     {
+        await CloseAllPreviewsAsync().ConfigureAwait(false);
         if (remote != null) await remote.DisposeAsync().ConfigureAwait(false);
         if (devices != null) await devices.DisposeAsync().ConfigureAwait(false);
 #if TCODE_DESKTOP

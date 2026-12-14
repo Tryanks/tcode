@@ -43,7 +43,11 @@ public sealed partial class Workspace
             if (OperatingSystem.IsBrowser() || window.NativeHandle == 0 || workspace.connection is not { } client ||
                 !workspace.ToolAllowed("preview")) return;
             string slot = Guid.NewGuid().ToString("N");
-            var opening = client.OpenPreviewProxyAsync(slot);
+            var opening = client.OpenPreviewProxyAsync(slot, (url, failure) => window.Post(() =>
+            {
+                if (workspace.connection == client && workspace.previewSlot == slot && !Unmounted.IsCancellationRequested)
+                    workspace.Error = $"{url} · {failure}";
+            }));
             Task? closing = null;
             void Close() => closing ??= CloseLease(opening, () => client.ClosePreviewProxyAsync(slot));
             Unmounted.Register(Close);
