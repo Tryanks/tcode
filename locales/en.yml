@@ -1529,6 +1529,8 @@ notice:
   tcode_update_available: "Tcode %{version} available"
   usage_limit_reached: "%{harness} has reached its usage limit"
 attach:
+  attach_folder: "Attach folder"
+  changed: "'%{name}' changed during the upload. Retry to send the current version."
   unsupported_type: "'%{name}' could not be read as an image."
   decode_failed: "'%{name}' could not be read as an image: %{error}"
   too_large: "'%{name}' exceeds the 10MB attachment limit."

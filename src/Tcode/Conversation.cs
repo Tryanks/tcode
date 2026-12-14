@@ -100,7 +100,8 @@ public sealed partial class Workspace
                     changed.Synchronize((string?)content?["draft_text"], changed.Editor?.IsComposing == true);
                 break;
             case "index_remove_session":
-                messageDrafts.Remove((HostId, content?.ToString() ?? ""));
+                if (messageDrafts.Remove((HostId, Field(content, "session_id")), out var removed))
+                    foreach (var transfer in removed.Transfers) transfer.Active?.Cancel();
                 break;
             case "session_status_replaced":
                 DiscardResolvedRequests();
@@ -214,6 +215,7 @@ public sealed partial class Workspace
         ).Gap(6).Padding(() => new Insets(0, 0, 0, EmptyDesktopDraft() ? 48 : 8)).AlignItems(Align.Stretch);
         var column = new ReadingColumn(content, resize: narrow => window.Post(() => narrowComposer.Value = narrow));
         if (OperatingSystem.IsBrowser()) column.Clip();
+        AttachmentDropTarget(column);
         return column.Grow().TestId("conversation").OnPointerMoved(e =>
             {
                 string? key = null;
@@ -336,7 +338,11 @@ public sealed partial class Workspace
                 bool steer = modifiers == ((OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()) ? KeyModifiers.Meta : KeyModifiers.Control);
                 if (modifiers != KeyModifiers.None && !steer) return;
                 e.Handled = true;
-                if (!CanSend(draft)) return;
+                if (!CanSend(draft))
+                {
+                    if (draft.FilesUnsettled) Error = L("attach.wait_for_files");
+                    return;
+                }
                 _ = SubmitMessage(host, id, draft, steer);
             }).TestId("message-input");
         editor.OnFocusChanged(focused =>
@@ -371,14 +377,17 @@ public sealed partial class Workspace
         }
 
         var leading = Row().Gap(4).AlignItems(Align.Center).Grow().MinWidth(0);
-        if (!Design.Compact || FilePicker.IsSupported)
+        var attachments = new List<MenuEntry>();
+        if (FilePicker.IsSupported)
         {
-            var attach = Design.IconButton("plus", L("attach.attach_files"), () => { }, 16, Design.Compact ? 44 : 32)
-                .MenuFlyout(MenuFlyoutItem(L("attach.attach_files"), () => _ = ChooseFiles(host, id, draft)),
-                    MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll))
-                .Enabled(() => !draft.Busy.Value);
-            leading.Add(attach);
+            attachments.Add(MenuFlyoutItem(L("attach.attach_files"), () => _ = ChooseFiles(host, id, draft)));
+            attachments.Add(MenuFlyoutItem(L("attach.photo_library"), () => _ = ChooseFiles(host, id, draft, true)));
         }
+        if (FilePicker.CanPickFolder && IsLocalHost)
+            attachments.Add(MenuFlyoutItem(L("attach.attach_folder"), () => _ = ChooseFolder(host, id, draft)));
+        attachments.Add(MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll));
+        leading.Add(Design.IconButton("plus", L("attach.add"), () => { }, 16, Design.Compact ? 44 : 32)
+            .MenuFlyout(attachments.ToArray()).Enabled(() => !draft.Busy.Value && !draft.SelectingFiles.Value));
         leading.Add(Dynamic(() => { _ = ConversationControlsRevision; return ComposerModelControls(); }));
         if (Design.Compact) leading.Add(Spacer().Grow());
         leading.Add(VoiceInput(editor, host, id, draft));
@@ -392,7 +401,7 @@ public sealed partial class Workspace
                 {
                     if (!IsImagePath(file.Path))
                     {
-                        files.Add(Button(file.Name + " ×", async () => await RemoveFile(host, id, draft, file))
+                        files.Add(Button(file.Name + " ×", () => RemoveFile(host, id, draft, file))
                             .AccessibleName(L("attach.remove_file") + " " + file.Name));
                         continue;
                     }
@@ -400,10 +409,14 @@ public sealed partial class Workspace
                     var thumbnail = ImageTile(file.Name, original, 18, 18);
                     var open = Row(thumbnail, Text(file.Name).Font(Design.Mono).FontSize(12).MaxLines(1))
                         .Gap(4).AlignItems(Align.Center).Focusable().Clickable(() => OpenImage(file.Name, null, original));
+                    if (file.Scale is { } scale)
+                        open.Add(Text(L("attach.scaled").Replace("%{size}", scale.Result)).FontSize(12).Color(Design.Muted)
+                            .ToolTip(L("attach.scaled_detail").Replace("%{from}", scale.Original).Replace("%{to}", scale.Result)));
                     files.Add(Row(open, Design.IconButton("close", L("composer.remove_image"),
-                            () => _ = RemoveFile(host, id, draft, file), 12, 20))
+                            () => RemoveFile(host, id, draft, file), 12, 20))
                         .Gap(4).AlignItems(Align.Center).Padding(4, 2).CornerRadius(6).Background(Design.Secondary));
                 }
+                foreach (var transfer in draft.Transfers) files.Add(TransferTile(host, id, draft, transfer));
                 return files;
             }),
             editor,
@@ -589,7 +602,7 @@ public sealed partial class Workspace
         bool hasText = draft.FinishSpeech != null || !string.IsNullOrWhiteSpace(draft.Text.Value);
         if (BlockingQuestion is { } request)
             return hasText && !RequestPage(SessionId, Field(request, "request_id")).Sending.Value;
-        return !Flag(SessionStatus, "checkout_blocked") && (hasText || draft.Files.Count != 0 ||
+        return !draft.FilesUnsettled && !Flag(SessionStatus, "checkout_blocked") && (hasText || draft.Files.Count != 0 ||
             Elements(SessionStatus?["terminal_contexts"]).Any() || Elements(SessionStatus?["review_comment_drafts"]).Any());
     }
 

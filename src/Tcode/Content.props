@@ -1,5 +1,6 @@
 <Project>
   <ItemGroup>
+    <PackageReference Include="Meziantou.Framework.Imaging" Version="1.2.28" />
     <PackageReference Include="Mermaider" Version="0.19.0" />
     <PackageReference Include="CSharpMath.Rendering" Version="1.0.0-pre.2" />
     <PackageReference Include="TextMateSharp.Grammars" Version="3.0.1" />

@@ -11,6 +11,13 @@ internal sealed class MessageDraft(string? initial = null)
     internal PendingQueueEdit? QueueEdit { get; set; }
     internal Signal<int> Changes { get; } = new(0);
     internal List<MessageFile> Files { get; } = [];
+    internal readonly Signal<bool> SelectingFiles = new(false);
+    internal readonly List<AttachmentTransfer> Transfers = [];
+    internal readonly SemaphoreSlim AttachmentWorker = new(1, 1);
+    internal bool FilesUnsettled
+    {
+        get { _ = Changes.Value; return SelectingFiles.Value || Transfers.Count != 0; }
+    }
     internal int TextVersion { get; private set; }
     internal TextEditorNode? Editor { get; set; }
 

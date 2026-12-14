@@ -1,0 +1,188 @@
+using Fuju;
+using Fuju.Fluent;
+using Fuju.Input;
+using Fuju.Platform;
+using static Fuju.UI;
+using static Fuju.Fluent.FluentUI;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+    private Task<bool> AllowAttachment(Connection machine, string host, string session, string name, long size,
+        long limit, CancellationToken cancel)
+    {
+        string Size(long bytes) => $"{bytes / 1024d / 1024d:0.##} MiB";
+        if (size > AttachmentUpload.MaximumBytes)
+            throw new IOException(L("attach.file_too_large").Replace("%{name}", name).Replace("%{limit}", Size(AttachmentUpload.MaximumBytes)));
+        if (machine.Path is "local" or "lan" || size <= limit) return Task.FromResult(true);
+        if (machine.Path != "direct")
+            throw new IOException(L("attach.relay_rejected").Replace("%{name}", name).Replace("%{size}", Size(size)).Replace("%{limit}", Size(limit)));
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.Post(async () =>
+        {
+            try
+            {
+                if (cancel.IsCancellationRequested || machine != connection || session != SessionId || host != HostId)
+                {
+                    answer.TrySetResult(false);
+                    return;
+                }
+                var result = await Dialog.Show(L("attach.tunnel_title"), L("attach.tunnel_body")
+                    .Replace("%{name}", name).Replace("%{size}", Size(size)), L("attach.tunnel_confirm"), close: L("settings.cancel"));
+                answer.TrySetResult(result == ContentDialogResult.Primary && session == SessionId && host == HostId);
+            }
+            catch (Exception error) { answer.TrySetException(error); }
+        });
+        return answer.Task.WaitAsync(cancel);
+    }
+
+    private Task ChooseFiles(string host, string session, MessageDraft draft, bool images = false) =>
+        PickAttachments(host, session, draft, async cancel => await FilePicker.PickFiles(
+            images ? new FilePickerOptions { Types = [FileType.Images] } : null, cancel));
+
+    private Task ChooseFolder(string host, string session, MessageDraft draft) =>
+        PickAttachments(host, session, draft, async cancel =>
+            await FilePicker.PickFolder(cancellationToken: cancel) is { } folder ? [folder] : []);
+
+    private async Task PickAttachments(string host, string session, MessageDraft draft,
+        Func<CancellationToken, Task<StorageItem[]>> pick)
+    {
+        if (draft.Busy.Value || draft.SelectingFiles.Value || connection is not { } machine ||
+            ViewOnly || Flag(SessionStatus, "conversation_read_only")) return;
+        draft.SelectingFiles.Value = true;
+        StorageItem[] items = [];
+        string? reason = null;
+        var cancel = Unmounted;
+        try { items = await pick(cancel).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception error) { reason = error.Message; }
+        window.Post(() =>
+        {
+            draft.SelectingFiles.Value = false;
+            if (cancel.IsCancellationRequested || connection != machine || HostId != host || SessionId != session ||
+                draft.Busy.Value || ViewOnly || Flag(SessionStatus, "conversation_read_only")) return;
+            if (reason != null) Error = L("attach.files_failed").Replace("%{error}", reason);
+            foreach (var item in items) Attach(host, session, draft, item);
+        });
+    }
+
+    private void Attach(string host, string session, MessageDraft draft, StorageItem item)
+    {
+        var transfer = new AttachmentTransfer(item);
+        draft.Transfers.Add(transfer);
+        draft.Changes.Value++;
+        StartAttachment(host, session, draft, transfer);
+    }
+
+    private void StartAttachment(string host, string session, MessageDraft draft, AttachmentTransfer transfer)
+    {
+        if (transfer.Active != null || !draft.Transfers.Contains(transfer)) return;
+        if (connection is not { Closed: false } machine || host != HostId || ViewOnly)
+        {
+            transfer.Error.Value = L("attach.upload_failed");
+            return;
+        }
+        transfer.Error.Value = "";
+        transfer.Percent.Value = 0;
+        transfer.Active = CancellationTokenSource.CreateLinkedTokenSource(Unmounted);
+        var limit = DevicePreferences.RemoteAttachmentLimit * 1024L * 1024;
+        _ = TransferAttachment(machine, host, session, draft, transfer, limit, IsLocalHost, locale, transfer.Active.Token);
+    }
+
+    private async Task TransferAttachment(Connection machine, string host, string session, MessageDraft draft,
+        AttachmentTransfer transfer, long limit, bool local, Locale language, CancellationToken cancel)
+    {
+        var item = transfer.Item;
+        MessageFile? added = null;
+        string? error = null;
+        try
+        {
+            added = await transfer.Prepare(draft.AttachmentWorker, local, language, file => AttachmentUpload.Send(
+                machine, session, file, size => AllowAttachment(machine, host, session, file.Name, size, limit, cancel),
+                percent => window.Post(() =>
+                {
+                    if (!cancel.IsCancellationRequested) transfer.Percent.Value = percent;
+                }), language, cancel), cancel).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception failure)
+        {
+            string key = failure is Meziantou.Framework.Imaging.ImageException ? "attach.decode_failed" : "attach.upload_failed_detail";
+            error = language.Get(key).Replace("%{name}", item.Name).Replace("%{error}", failure.Message);
+        }
+        window.Post(() =>
+        {
+            transfer.Active?.Dispose();
+            transfer.Active = null;
+            if (cancel.IsCancellationRequested || !draft.Transfers.Contains(transfer))
+            {
+                if (added is { Uploaded: true }) _ = DiscardAttachment(machine, session, added.Path);
+                draft.Transfers.Remove(transfer);
+            }
+            else if (error != null) transfer.Error.Value = error;
+            else
+            {
+                if (added != null && !draft.Files.Any(existing => existing.Path == added.Path)) draft.Files.Add(added);
+                draft.Transfers.Remove(transfer);
+            }
+            draft.Changes.Value++;
+        });
+    }
+
+    private async Task DiscardAttachment(Connection machine, string session, string path)
+    {
+        try { await AttachmentUpload.Discard(machine, session, path).ConfigureAwait(false); }
+        catch (Exception failure)
+        {
+            window.Post(() => { if (!Unmounted.IsCancellationRequested) Error = failure.Message; });
+        }
+    }
+
+    private void RemoveFile(string host, string session, MessageDraft draft, MessageFile file)
+    {
+        if (draft.Busy.Value || host != HostId || ViewOnly || !draft.Files.Remove(file)) return;
+        draft.Changes.Value++;
+        if (file.Uploaded && connection is { } machine) _ = DiscardAttachment(machine, session, file.Path);
+    }
+
+    private Node TransferTile(string host, string session, MessageDraft draft, AttachmentTransfer transfer)
+    {
+        void Cancel()
+        {
+            transfer.Active?.Cancel();
+            draft.Transfers.Remove(transfer);
+            draft.Changes.Value++;
+        }
+        string name = transfer.Item.Name;
+        return Row(Dynamic(() =>
+        {
+            if (transfer.Error.Value is { Length: > 0 } error)
+                return Row(Text(error).Wrap().MaxWidth(240).FontSize(12).Color(Design.Negative),
+                    SubtleButton(L("attach.retry"), () => StartAttachment(host, session, draft, transfer))).AlignItems(Align.Center);
+            return Row(ProgressRing().Width(16).Height(16), Text(name).MaxLines(1).MaxWidth(140).FontSize(12),
+                Text(() => transfer.Percent.Value > 0 ? transfer.Percent.Value + "%" : "").FontSize(12))
+                .Gap(6).AlignItems(Align.Center).AccessibleName(L("attach.uploading").Replace("%{name}", name));
+        }), Design.IconButton("close", L("attach.remove_file") + " " + name, Cancel, 12, Design.Compact ? 40 : 24))
+            .AlignItems(Align.Center).Gap(4).Padding(4, 2).CornerRadius(6).Background(Design.Secondary);
+    }
+
+    private void AttachmentDropTarget(Node surface) =>
+        surface.DropTarget(DragEffects.Copy, DataFormat.Files).DragOver(style => style.Background(Design.Hover))
+            .OnDrop(e =>
+            {
+                if (SessionId.Length == 0 || ViewOnly || Flag(SessionStatus, "conversation_read_only"))
+                {
+                    e.Effect = DragEffects.None;
+                    return;
+                }
+                var draft = CurrentMessageDraft();
+                if (draft.Busy.Value || draft.SelectingFiles.Value)
+                {
+                    e.Effect = DragEffects.None;
+                    return;
+                }
+                var files = e.Data;
+                _ = PickAttachments(HostId, SessionId, draft, async cancel => await files.GetFilesAsync(cancel) ?? []);
+            });
+}

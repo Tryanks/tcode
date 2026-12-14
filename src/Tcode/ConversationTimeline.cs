@@ -378,7 +378,7 @@ public sealed partial class Workspace
     }
 
     private static bool IsImagePath(string path) => Path.GetExtension(path).ToLowerInvariant() is
-        ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".svg" or ".bmp" or ".avif" or ".heic";
+        ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".svg" or ".bmp" or ".tiff" or ".tif" or ".avif" or ".heic";
 
     private Node AttachmentPreview(string path)
     {
