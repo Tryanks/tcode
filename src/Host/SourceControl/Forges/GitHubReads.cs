@@ -1,0 +1,180 @@
+using System.Text.Json.Nodes;
+using static Tcode.Host.Forges.ForgeJson;
+using static Tcode.Host.Forges.ReviewWire;
+
+namespace Tcode.Host.Forges;
+
+internal sealed partial class GitHubForge(ForgeConnection connection, PullKey key, ViewedMarks marks, CancellationToken cancel)
+    : PullForge(connection, key, marks, cancel)
+{
+    private string Repo => $"/repos/{Key.Repository}";
+    private string Pull => $"{Repo}/pulls/{Number}";
+    private string Issue => $"{Repo}/issues/{Number}";
+    private static IEnumerable<JsonObject> Nodes(JsonNode? collection) => collection?["nodes"].Rows() ?? [];
+    private static string? Cursor(JsonNode? collection)
+        => collection?["pageInfo"].Yes("hasNextPage") == true ? collection["pageInfo"].Field("endCursor") : null;
+    private static bool Writes(JsonNode? repo) => repo.Field("viewerPermission") is "WRITE" or "MAINTAIN" or "ADMIN";
+    private static JsonObject? User(JsonNode? user) => Actor(user.Field("login"), user.Field("avatarUrl") ?? user.Field("avatar_url"));
+    private static string State(JsonNode row) => row.Field("mergedAt") != null || row.Field("merged_at") != null ||
+        row.Yes("merged") ? "merged" : row.Text("state", "closed").ToLowerInvariant();
+
+    private Task<JsonObject> QueryAsync(string fields, string parameters = "", JsonObject? variables = null,
+        string repository = "", string extra = "")
+    {
+        var parts = Key.Repository.Split('/');
+        variables ??= new JsonObject();
+        variables["owner"] = parts[0];
+        variables["name"] = parts[1];
+        variables["number"] = Key.Number;
+        var query = "query TcodePull($owner:String!, $name:String!, $number:Int!" + parameters + ") { " +
+            "repository(owner:$owner, name:$name) { " + repository + " pullRequest(number:$number) { " + fields + " } } " + extra + " }";
+        return GraphAsync(query, variables);
+    }
+
+    private static JsonObject Pr(JsonNode data) => data["repository"]?["pullRequest"]?.AsObject()
+        ?? throw new ForgeFailure("not_found", "The pull request was not found.");
+
+    private static readonly string CheckFields = """
+        ... on StatusContext { context state createdAt targetUrl isRequired(pullRequestNumber:$number) }
+        ... on CheckRun { name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)
+            checkSuite { workflowRun { runNumber workflow { databaseId name } } } }
+        """;
+
+    internal static List<PullCheck> Checks(IEnumerable<JsonObject> contexts)
+    {
+        var all = contexts.Select(row => new
+        {
+            Raw = row,
+            Name = row.Field("name") ?? row.Text("context"),
+            Workflow = row["checkSuite"]?["workflowRun"]?["workflow"].Text("name") ?? "",
+            Id = row["checkSuite"]?["workflowRun"]?["workflow"].Field("databaseId"),
+            Run = row["checkSuite"]?["workflowRun"].CountValue("runNumber") ?? 0,
+            At = row.Field("completedAt") ?? row.Field("startedAt") ?? row.Text("createdAt")
+        }).Where(entry => entry.Name.Length > 0).ToArray();
+        var latest = all.Where(entry => entry.Id != null).GroupBy(entry => entry.Id!)
+            .ToDictionary(group => group.Key, group => group.Max(entry => entry.Run));
+        var checks = all.Where(entry => entry.Id == null || latest[entry.Id] == entry.Run)
+            .GroupBy(entry => (entry.Workflow, entry.Name))
+            .Select(group => group.OrderBy(item => item.At, StringComparer.Ordinal).Last()).ToArray();
+        var counts = checks.GroupBy(entry => entry.Name).ToDictionary(group => group.Key, group => group.Count());
+        return checks.Select(item =>
+        {
+            var raw = item.Raw;
+            var status = raw.Field("status") is not (null or "COMPLETED") ? "pending" :
+                Status(raw.Field("conclusion") ?? raw.Field("state") ?? "neutral");
+            var name = item.Workflow != "" && counts[item.Name] > 1 ? $"{item.Workflow} / {item.Name}" : item.Name;
+            return new PullCheck(name, status, raw.Field("detailsUrl") ?? raw.Field("targetUrl"), (bool?)raw["isRequired"]);
+        }).ToList();
+    }
+
+    protected override async Task<PullObservation> FetchSummaryAsync()
+    {
+        const string fields = """
+            id title state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt
+            headRefName headRefOid baseRefName baseRefOid author { login avatarUrl } latestReviews(first:20) { nodes { state } }
+            """;
+        var checkFields = CheckFields;
+        var stackFields = Key.Host == "github.com" ? " stack { number }" : "";
+        var rows = new List<JsonObject>();
+        string? cursor = null;
+        JsonObject? first = null;
+        string? rollup = null;
+        for (int page = 1; page <= 10; page++)
+        {
+            JsonObject response;
+            try
+            {
+                response = await QueryAsync(fields + stackFields +
+                    " commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:100, after:$after) { pageInfo {hasNextPage endCursor} nodes { " +
+                    checkFields + " } } } } } }", ",$after:String", new() { ["after"] = cursor });
+            }
+            catch (ForgeFailure failure) when (page == 1 && failure.Reason == "refused" && checkFields == CheckFields)
+            {
+                checkFields = CheckFields.Replace("isRequired(pullRequestNumber:$number)", "", StringComparison.Ordinal);
+                stackFields = "";
+                page--;
+                continue;
+            }
+            var pr = Pr(response);
+            first ??= pr;
+            if (first.Field("headRefOid") != pr.Field("headRefOid")) throw ReviewPage.ChangedHead();
+            var state = Nodes(pr["commits"]).LastOrDefault()?["commit"]?["statusCheckRollup"];
+            rollup ??= state.Field("state");
+            rows.AddRange(Nodes(state?["contexts"]));
+            cursor = Cursor(state?["contexts"]);
+            if (cursor == null) break;
+        }
+        var source = first!;
+        var checks = Checks(rows);
+        string? decision = source.Field("reviewDecision") switch
+        {
+            "APPROVED" => "approved", "CHANGES_REQUESTED" => "changes_requested", "REVIEW_REQUIRED" => "required",
+            _ when Nodes(source["latestReviews"]).Any(item => item.Field("state") == "CHANGES_REQUESTED") => "changes_requested",
+            _ when Nodes(source["latestReviews"]).Any(item => item.Field("state") == "APPROVED") => "approved", _ => null
+        };
+        var mergeable = source.Field("mergeable") switch { "MERGEABLE" => "clean", "CONFLICTING" => "conflicting", _ => "pending" };
+        var topology = Key.Host != "github.com" ? new JsonObject { ["status"] = "unknown" }
+            : stackFields.Length != 0 && source["stack"] == null ? new JsonObject { ["status"] = "none" }
+            : await StackTopologyAsync();
+        var summary = Observation(source, State(source), source.Text("title"), source.Required("headRefOid"),
+            source.Text("headRefName"), source.Text("baseRefName"), source.Yes("isDraft"), source.Field("updatedAt"),
+            source.Field("closedAt"), source.Field("mergedAt"), User(source["author"]), checks, mergeable, decision,
+            source.CountValue("additions"), source.CountValue("deletions"), source.CountValue("changedFiles"), topology);
+        if (rollup != null)
+            summary.Snapshot["checks_state"] = rollup switch { "SUCCESS" => "passing", "ERROR" or "FAILURE" => "failing", _ => "pending" };
+        return summary;
+    }
+
+    internal override async Task<ReviewPage> FilesAsync(int page)
+    {
+        if (page is < 1 or > 30) throw ForgeFailure.Invalid();
+        var before = await Get(Pull);
+        var head = before["head"].Field("sha") ?? throw ForgeFailure.Invalid();
+        var from = before["base"].Field("sha") ?? throw ForgeFailure.Invalid();
+        var count = before.CountValue("changed_files");
+        var response = (await Api.SendAsync(HttpMethod.Get, $"{Pull}/files?per_page=100&page={page}", Cancel)).Check(false);
+        var rows = response.Json().Rows().ToList();
+        var after = await Get(Pull);
+        if (head != after["head"].Field("sha") || from != after["base"].Field("sha")) throw ReviewPage.ChangedHead();
+        var list = rows.Select(row =>
+        {
+            string status = row.Text("status");
+            var change = status switch
+            {
+                "added" or "copied" => "create", "removed" => "delete", "renamed" => "rename", "changed" => "changed", _ => "modify"
+            };
+            var path = row.Required("filename");
+            var added = row.CountValue("additions");
+            var deleted = row.CountValue("deletions");
+            var content = row.Field("patch");
+            var patch = !string.IsNullOrEmpty(content) ? ReviewFile.DecodePatch(content)
+                : (added ?? 0) + (deleted ?? 0) > 0 ? Wire.Tag("oversized")
+                : change == "rename" || row.Field("sha") == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+                    ? Wire.Tag("hunks", "") : Wire.Tag("withheld");
+            return new ReviewFile(path, row.Field("previous_filename"), change, added, deleted, patch,
+                row.Field("blob_url") ?? Key.FileUrl(Kind, change == "delete" ? from : head, path), row.Field("sha"));
+        }).ToList();
+        bool more = response.Header("Link")?.Contains("rel=\"next\"", StringComparison.Ordinal) == true ||
+            rows.Count == 100 && page * 100 < count;
+        if (list.Any(file => file.Patch.Field("type") == "withheld") && count <= 100)
+        {
+            var raw = await Api.SendAsync(HttpMethod.Get, Pull, Cancel, accept: "application/vnd.github.diff");
+            if (raw.Status == 200)
+            {
+                var patches = ReviewFile.SplitDiff(raw.Text);
+                for (int i = 0; i < list.Count; ++i)
+                    if (patches.TryGetValue(list[i].Path, out var binary) && binary.Patch.Field("type") == "binary")
+                        list[i] = list[i] with { Patch = binary.Patch };
+            }
+        }
+        return new(from, head, list, more && page < 30 ? page + 1 : null,
+            !more && (count == null || (page - 1) * 100 + list.Count >= count), count);
+    }
+
+    protected override async Task<JsonObject> LoadTextAsync(string revision, string path)
+    {
+        var result = await Api.SendAsync(HttpMethod.Get, $"{Repo}/contents/{Route(path)}?ref={revision}",
+            Cancel, accept: "application/vnd.github.raw", limit: 1024 * 1024);
+        return ReviewFile.DecodeText(result.Check(false).Data);
+    }
+}

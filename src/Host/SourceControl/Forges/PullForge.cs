@@ -32,6 +32,25 @@ internal abstract class PullForge(ForgeConnection connection, PullKey key, Viewe
     protected Task<JsonNode> Get(string path) => Api.GetAsync(path, Cancel);
     protected Task<JsonNode> Write(HttpMethod method, string path, JsonNode? body = null)
         => Api.WriteAsync(method, path, body, Cancel);
+
+    protected async Task<JsonObject> GraphAsync(string query, JsonObject variables, bool mutation = false)
+    {
+        var body = new JsonObject { ["query"] = query, ["variables"] = variables };
+        var response = (await Api.SendAsync(HttpMethod.Post, "/graphql", Cancel, body, mutation)).Check(mutation);
+        JsonNode json;
+        try { json = response.Json(); }
+        catch (ForgeFailure) when (mutation) { throw new ForgeFailure("failed", "Could not confirm the mutation.", uncertain: true); }
+        if (json["errors"].Rows().FirstOrDefault() is { } error)
+        {
+            var kind = error.Field("type") ?? error["extensions"].Field("code");
+            if (kind == "RATE_LIMITED")
+                throw new ForgeFailure("rate_limited", "The source control host asked to delay the next request.",
+                    retryAt: long.TryParse(response.Header("X-RateLimit-Reset"), out var reset) ? reset : Wire.Now / 1000 + 60);
+            throw new ForgeFailure(kind == "NOT_FOUND" ? "not_found" : "refused",
+                error.Text("message", "The source control host rejected the query."), uncertain: mutation && json["data"] != null);
+        }
+        return json["data"]?.AsObject() ?? throw new ForgeFailure("failed", "Missing source control data.", uncertain: mutation);
+    }
     protected async Task<JsonNode?> OptionalGet(string path, params int[] statuses)
     {
         try { return await Get(path); }
