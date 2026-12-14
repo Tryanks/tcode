@@ -10,7 +10,7 @@ public sealed partial class SessionModule
         var result = r.History.RewindUnavailable == null ? Caps(r.Provider)["rewind"]?.DeepClone() as JsonObject : null;
         if (result == null)
         {
-            if (!r.History.Turns.Any(t => t.Relay != null)) return null;
+            if (!r.History.Turns.Any(LeftSession)) return null;
             result = new JsonObject
             {
                 ["modes"] = new JsonArray(), ["first_turn_conversation"] = false, ["steer_targets"] = false,
@@ -48,7 +48,7 @@ public sealed partial class SessionModule
         string? steer = (string?)args["steer"];
         var mode = args.Required("mode");
         var checkpointId = steer == null ? selected.Checkpoint : selected.SteerCheckpoints.GetValueOrDefault(steer);
-        var relay = r.History.Turns.Skip((int)number + (steer != null ? 1 : 0)).FirstOrDefault(t => t.Relay != null)?.Relay;
+        var relay = r.History.Turns.Skip((int)number + (steer != null ? 1 : 0)).FirstOrDefault(LeftSession)?.Relay;
         var request = new JsonObject { ["mode"] = mode, ["turn"] = number };
         if (relay != null)
         {

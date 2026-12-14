@@ -16,12 +16,17 @@ public sealed partial class SessionModule
     private static ProtocolException CannotFork() => new("fork_unavailable", "This thread cannot be forked through that turn now.");
     private static ProtocolException CannotRewind() => new("rewind_unavailable", "This message cannot be rewound to now.");
 
+    private bool LeftSession(SessionTurn turn)
+        => turn.Relay is { } relay && (relay["left"] != null || relay["moved_from"] != null ||
+            (string?)relay["from_provider"] != (string?)relay["to_provider"] ||
+            !Flag(Caps(relay.Required("from_provider"))["relayed_history"]));
+
     private JsonObject? ForkStatus(Resident r)
     {
         if (r.Mirror) return null;
         bool own = Flag(Caps(r.Provider)["fork_at"]) && (r.Meta["resume_cursor"] != null || Flag(r.Meta["handoff_due"])) &&
             (r.Meta["pending_fork"] is not JsonObject fork || fork["branch"] == null);
-        return own || r.History.Turns.Any(t => t.Relay != null)
+        return own || r.History.Turns.Any(LeftSession)
             ? new JsonObject { ["blocked"] = r.PendingRewind != null, ["left_only"] = !own } : null;
     }
 
@@ -42,13 +47,13 @@ public sealed partial class SessionModule
             var selected = turns[(int)number];
             if (selected.Running || selected.Status == null || selected.Checkpoint != (string?)at["checkpoint_id"]) throw CannotFork();
             int next = (int)number + 1;
-            backend = turns.Skip(next).FirstOrDefault(t => t.Relay != null)?.Relay;
+            backend = turns.Skip(next).FirstOrDefault(LeftSession)?.Relay;
             if (backend != null)
             {
                 if (backend["left"] == null || !Flag(Caps(backend.Required("from_provider"))["fork_at"])) throw CannotFork();
             }
             else if (Flag(status["left_only"])) throw CannotFork();
-            if (next < turns.Count && turns[next].Relay != null)
+            if (next < turns.Count && LeftSession(turns[next]))
             {
                 bound = turns[next].StartRow;
                 point = "tail";

@@ -93,14 +93,14 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
 
         internal void Apply(JsonObject record)
         {
-            History.Apply(record);
-            if (Int(record["ts"]) is not { } ts || record["event"] is not JsonObject e) return;
+            var e = History.ApplyRecord(record);
+            if (Int(record["ts"]) is not { } ts) return;
             switch ((string?)e["type"])
             {
                 case "item_completed" when ((string?)e["content"]?["kind"] == "user_message"):
                 case "steer_requested":
                     LastMessage = Math.Max(ts, LastMessage ?? 0);
-                    if (((string?)record["origin"] ?? (Child ? "agent" : "human")) == "human")
+                    if ((record["origin"]?.ToString() ?? (Child ? "agent" : "human")) == "human")
                         LastHuman = Math.Max(ts, LastHuman ?? 0);
                     break;
                 case "turn_started":

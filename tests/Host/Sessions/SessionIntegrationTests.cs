@@ -229,6 +229,82 @@ public sealed class SessionIntegrationTests
     }
 
     [TestMethod]
+    public async Task ARelayedHistoryCanRewindAcrossItsOwnHandoff()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("handoff", "antigravity");
+        state.Meta["resume_cursor"] = Data("""{"session_id":"latest"}""");
+        AddTurn(state, 1);
+        state.Records.Add(Data("""
+            {"event":{"type":"provider_relay","from_provider":"antigravity","to_provider":"antigravity",
+                      "from_model":"first","to_model":"first","prompt":"Carried context"}}
+            """));
+        AddTurn(state, 2);
+        await f.Host.StartAsync();
+        var result = await f.Command("fork_thread", Data("""{"id":"handoff","at":{"turn":0,"checkpoint_id":"c1"}}"""));
+        var fork = f.Host.Session(result.Required("content"));
+        Assert.AreEqual(true, (bool?)fork.Meta["handoff_due"]);
+        Assert.AreEqual(1, f.Sessions.Timeline(fork).TurnMarks().Count);
+        await f.Command("rewind_turn", "handoff", """{"turn":0,"mode":"conversation","checkpoint_id":"c1"}""");
+        Assert.AreEqual("Prompt 1", (string?)state.Records[^1]["event"]?["prefill"]);
+        Assert.IsEmpty(f.Sessions.Timeline(state).TurnMarks());
+    }
+
+    [TestMethod]
+    public async Task AStoredThreadRecoversAroundBadRowsAndRetainsItsQueueAfterReopening()
+    {
+        using var profile = new TemporaryProfile();
+        string folder = Directory.CreateDirectory(Path.Combine(profile.Root, "repo")).FullName;
+        string path = Path.Combine(profile.Root, "legacy.jsonl");
+        long at = Wire.Now;
+        var source = $$$$"""
+            {"ts":{{{{at}}}},"event":{"type":"item_completed","id":"human","content":{"kind":"user_message","text":"继续"}}}
+            {"ts":{{{{at}}}},"event":{"type":"turn_started","turn_id":"run"}}
+            {"ts":{{{{at}}}},"event":{"type":"item_completed","id":"item","content":"bad legacy payload"}}
+            {"ts":{{{{at}}}},"event":{"type":"item_completed","id":"unknown","content":{"kind":"assistant_message","text":[]}}}
+            {"ts":{{{{at}}}},"event":{"type":"item_completed","id":"answer","content":{"kind":"assistant_message","text":"继续检查"}}}
+            {"ts":{{{{at}}}},"event":{"type":"turn_completed","turn_id":"run","status":"completed","usage":null}}
+            """;
+        var index = new JsonObject
+        {
+            ["projects"] = new JsonArray(new JsonObject { ["id"] = "repo", ["root"] = folder, ["name"] = "Workspace" }),
+            ["sessions"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "legacy", ["title"] = "Notes", ["cwd"] = folder, ["provider"] = "codex",
+                ["project_id"] = "repo", ["updated_at"] = at / 1000, ["created_at"] = at / 1000
+            })
+        };
+        await File.WriteAllTextAsync(Path.Combine(profile.Root, "sessions.json"), index.ToJsonString());
+        await File.WriteAllTextAsync(path, source);
+        var due = at / 1000 + 7200;
+        for (int run = 0; run < 2; run++)
+        {
+            await using var host = new HostRuntime(profile.Root);
+            await ProfileStore.OpenAsync(host);
+            var module = new SessionModule(Path.Combine(profile.Root, "scratch"));
+            host.Register(new HistoryModule()).Register(module);
+            await host.StartAsync();
+            var session = host.Session("legacy");
+            var timeline = module.Timeline(session);
+            Assert.AreEqual(6, timeline.Count);
+            Assert.AreEqual(2, timeline.Entries.Count(entry => entry.Kind == "unreadable_record"));
+            Assert.AreEqual("继续检查", (string?)timeline.Last("answer")?.Content["text"]);
+            Assert.AreEqual("继续", (string?)timeline.TurnMarks()[0]?["message"]);
+            var request = new JsonObject
+            {
+                ["session_id"] = "legacy", ["text"] = "after reconnect", ["attachment_paths"] = new JsonArray(),
+                ["due"] = new JsonObject { ["at_unix_secs"] = due }
+            };
+            await host.InvokeAsync(new("client-" + run, "desktop"), "command", "schedule_turn", request, key: "same-request");
+            var pending = session.Extras["queue"]!.AsArray().Single();
+            Assert.AreEqual(due * 1000, (long?)pending?["due"]);
+            Assert.AreEqual("same-request", (string?)pending?["delivery_key"]);
+            Assert.AreEqual("after reconnect", (string?)pending?["text"]);
+        }
+        Assert.AreEqual(source, await File.ReadAllTextAsync(path));
+    }
+
+    [TestMethod]
     public void TitleAndTranscriptTruncationRespectUnicodeAndExcludeReasoning()
     {
         var longTitle = string.Concat(Enumerable.Repeat("😺", 50));

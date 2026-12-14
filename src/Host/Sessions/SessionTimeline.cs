@@ -51,7 +51,8 @@ public sealed class SessionEntry(string id, int turn, int row, long? startedAt, 
     public bool Background { get; internal set; }
     public JsonObject Event { get; internal set; } = data;
     public JsonObject Content => Event["content"] as JsonObject ?? Event;
-    public string Kind => (string?)Content["kind"] ?? (string?)Event["type"] ?? "";
+    public string Kind => Content["kind"] is JsonValue value && value.TryGetValue<string>(out var kind)
+        ? kind : (string?)Event["type"] ?? "";
     public string? Origin { get; internal set; }
     public JsonObject? Author { get; internal set; }
     public long? Elided { get; internal set; }
@@ -162,10 +163,55 @@ public sealed class SessionTimeline
         return copy;
     }
 
-    public void Apply(JsonObject record)
+    public void Apply(JsonObject record) => ApplyRecord(record);
+
+    private static bool IsText(JsonNode? value)
+        => value is JsonValue scalar && scalar.TryGetValue<string>(out _);
+
+    private static bool Readable(JsonObject data)
+    {
+        if (!IsText(data["type"])) return false;
+        static bool TextFields(JsonObject value, params ReadOnlySpan<string> keys)
+        {
+            foreach (var key in keys)
+                if (value[key] is { } field && !IsText(field)) return false;
+            return true;
+        }
+        if (!TextFields(data, "id", "request_id", "turn_id", "checkpoint_id", "parent_item_id")) return false;
+        return (string?)data["type"] switch
+        {
+            "item_started" or "item_updated" or "item_completed" =>
+                data["id"] != null && data["content"] is JsonObject item && IsText(item["kind"]) &&
+                TextFields(item, "status", "text", "markdown") && (string?)item["kind"] switch
+                {
+                    "command_execution" => TextFields(item, "command", "output"),
+                    "subagent" => TextFields(item, "agent_type", "description", "summary"),
+                    _ => true
+                },
+            "provider_relay" => IsText(data["from_provider"]) && IsText(data["to_provider"]) &&
+                (data["left"] == null || data["left"] is JsonObject left && IsText(left["id"])),
+            "session_started" or "served_model" => TextFields(data, "provider_session_id", "model"),
+            "turn_completed" => TextFields(data, "status") &&
+                (data["usage"] is not JsonObject usage || TextFields(usage, "freshness")),
+            "delta" => IsText(data["kind"]) && IsText(data["item_id"]) && IsText(data["text"]),
+            "item_backgrounded" => IsText(data["item_id"]),
+            "token_usage" => TextFields(data, "freshness"),
+            "context_compacted" => data["in_progress"] == null ||
+                data["in_progress"] is JsonValue progress && progress.TryGetValue<bool>(out _),
+            "rewind_completed" => TextFields(data, "mode", "undo_token", "later_history"),
+            "rewind_availability" => TextFields(data, "unavailable"),
+            "relay_undone" => IsText(data["relay"]),
+            "child_request_settled" => IsText(data["child_id"]),
+            "plan_updated" => TextFields(data, "explanation"),
+            _ => true
+        };
+    }
+
+    internal JsonObject ApplyRecord(JsonObject record)
     {
         int row = Count++;
-        if (record["event"] is not JsonObject data) return;
+        if (record["event"] is not JsonObject data || !Readable(data))
+            data = new JsonObject { ["type"] = "unreadable_record", ["line"] = record.ToJsonString() };
         string type = (string?)data["type"] ?? "";
         long? ts = Number(record["ts"]);
         string request = (string?)data["request_id"] ?? "";
@@ -357,10 +403,11 @@ public sealed class SessionTimeline
         }
         if (added != null)
         {
-            added.Origin ??= (string?)record["origin"];
+            if (IsText(record["origin"])) added.Origin ??= (string?)record["origin"];
             added.Author ??= record["author"] as JsonObject;
             added.Elided = Number(record["elided"]) ?? added.Elided;
         }
+        return data;
     }
 
     private void UpdateUsage(JsonObject data, bool final)
@@ -462,7 +509,8 @@ public sealed class SessionTimeline
                         case "file_change":
                             if (next["changes"] is JsonArray changed && before["changes"] is JsonArray prior)
                                 foreach (var file in changed.OfType<JsonObject>())
-                                    file["diff"] ??= prior.FirstOrDefault(f => (string?)f?["path"] == (string?)file["path"])?["diff"]?.DeepClone();
+                                    file["diff"] ??= prior.OfType<JsonObject>()
+                                        .FirstOrDefault(f => JsonNode.DeepEquals(f["path"], file["path"]))?["diff"]?.DeepClone();
                             break;
                         case "subagent":
                             foreach (string name in new[] { "summary", "model", "effort" })
@@ -494,8 +542,7 @@ public sealed class SessionTimeline
                 continue;
             foreach (var change in changes.OfType<JsonObject>())
             {
-                if (change["path"] is not JsonNode path) continue;
-                string key = path.GetValue<string>();
+                if (change["path"] is not JsonValue path || !path.TryGetValue<string>(out var key)) continue;
                 var copy = (JsonObject)change.DeepClone();
                 if (files.TryGetValue(key, out var earlier) && earlier["diff"] != null)
                     copy["diff"] = copy["diff"] is { } diff ? $"{earlier["diff"]}\n{diff}" : earlier["diff"]!.DeepClone();
