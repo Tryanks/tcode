@@ -13,7 +13,8 @@ public static class ApplicationHost
             await ProfileStore.OpenAsync(host, progress, cancel);
             host.Register(new PreferencesModule())
                 .Register(new HistoryModule())
-                .Register(new SourceControlModule());
+                .Register(new SourceControlModule())
+                .Register(new SessionModule());
             await host.StartAsync();
             return host;
         }
