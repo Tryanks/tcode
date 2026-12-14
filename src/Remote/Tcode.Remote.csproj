@@ -7,8 +7,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Systola.Makaretu.Dns.Multicast" Version="2026.3.12" />
-    <EmbeddedResource Include="traverse_manifest.json" LogicalName="traverse_manifest.json" />
+    <EmbeddedResource Include="../../crates/traverse/src/traverse_manifest.json" LogicalName="traverse_manifest.json" />
     <InternalsVisibleTo Include="Tcode.Host" />
+    <InternalsVisibleTo Include="tcode-traverse" />
+    <InternalsVisibleTo Include="Tcode.Traverse.Tests" />
     <InternalsVisibleTo Include="Tcode.Host.Tests" />
     <None Update="LICENSE.iroh.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

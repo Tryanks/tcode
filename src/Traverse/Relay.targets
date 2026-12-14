@@ -1,0 +1,39 @@
+<Project>
+  <PropertyGroup>
+    <RelayRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</RelayRid>
+    <RelayRid Condition="'$(RelayRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</RelayRid>
+    <RelayDirectory>$(MSBuildProjectDirectory)/obj/iroh-relay-1.7.0/$(RelayRid)</RelayDirectory>
+    <RelayExe>iroh-relay</RelayExe>
+    <RelayBaseUrl>https://github.com/n0-computer/iroh/releases/download/v1.7.0/iroh-relay-v1.7.0-</RelayBaseUrl>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RelayRid)' == 'linux-x64'">
+    <RelayAsset>x86_64-unknown-linux-gnu.tar.gz</RelayAsset>
+    <RelayHash>15e01332b48af012904863495af7ba096ca5d44cc2972ec33228b86b298d2a0a</RelayHash>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RelayRid)' == 'linux-arm64'">
+    <RelayAsset>aarch64-unknown-linux-gnu.tar.gz</RelayAsset>
+    <RelayHash>070782ee10d5eaa9c9a07250a9ca8c5fd48485ff9b194df2f2d5786dab5567b3</RelayHash>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RelayRid)' == 'osx-arm64'">
+    <RelayAsset>aarch64-apple-darwin.tar.gz</RelayAsset>
+    <RelayHash>6e9931ffbbcf697541bbe8ec5ce2c94e466256094a3bf655ede0b9eadb28c2ed</RelayHash>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RelayRid)' == 'win-x64'">
+    <RelayAsset>x86_64-pc-windows-msvc.zip</RelayAsset>
+    <RelayExe>iroh-relay.exe</RelayExe>
+    <RelayHash>da7c9eab71622fc04e43c0cdc036a7764736c177304976375e69f1993d29302f</RelayHash>
+  </PropertyGroup>
+  <PropertyGroup>
+    <RelayBinary Condition="'$(RelayBinary)' == ''">$(RelayDirectory)/$(RelayExe)</RelayBinary>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(RelayBinary)" Link="$(RelayExe)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PrepareRelay" BeforeTargets="PrepareForBuild" Condition="'$(RelayBinary)' == '$(RelayDirectory)/$(RelayExe)'" Inputs="$(MSBuildThisFileFullPath)" Outputs="$(RelayBinary)">
+    <Error Condition="'$(RelayAsset)' == ''" Text="Supply RelayBinary for $(RelayRid) or select a supported release target." />
+    <DownloadFile SourceUrl="$(RelayBaseUrl)$(RelayAsset)" DestinationFolder="$(RelayDirectory)" DestinationFileName="$(RelayAsset)" Retries="2" />
+    <VerifyFileHash File="$(RelayDirectory)/$(RelayAsset)" Hash="$(RelayHash)" Algorithm="SHA256" />
+    <Unzip Condition="'$(RelayRid)' == 'win-x64'" SourceFiles="$(RelayDirectory)/$(RelayAsset)" DestinationFolder="$(RelayDirectory)" />
+    <Exec Condition="'$(RelayRid)' != 'win-x64'" WorkingDirectory="$(RelayDirectory)" Command="tar -xzf &quot;$(RelayAsset)&quot;" />
+  </Target>
+</Project>

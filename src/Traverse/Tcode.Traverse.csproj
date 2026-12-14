@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>tcode-traverse</AssemblyName>
+    <RootNamespace>Tcode.Traverse</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Remote/Tcode.Remote.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="Tomlyn" Version="2.11.2" />
+    <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
+    <InternalsVisibleTo Include="Tcode.Traverse.Tests" />
+  </ItemGroup>
+  <Import Project="Relay.targets" />
+</Project>

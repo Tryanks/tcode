@@ -46,7 +46,10 @@ internal static class Pkarr
             bytes[index++] = (byte)(buffer >> bits);
         }
         if ((buffer & ((1 << bits) - 1)) != 0) throw new InvalidDataException("Malformed pkarr address.");
-        return Convert.ToHexStringLower(bytes);
+        Status status = default;
+        var key = EndpointIdFromBytes(NativeBuffer.Bytes(bytes), ref status);
+        status.Check();
+        return IrohEndpoint.ReadId(key);
     }
 
     private static NativeBuffer Signed(long micros, ReadOnlySpan<byte> message)
@@ -92,17 +95,86 @@ internal static class Pkarr
         status.Check();
         EndpointIdVerify(key, Signed(micros, payload.AsSpan(72)), signature, ref status);
         status.Check();
-        var packet = new Message();
-        packet.Read(payload[72..]);
-        var name = "_iroh." + Address(id);
-        var txt = packet.Answers.OfType<TXTRecord>()
-            .Where(answer => answer.Name.ToString().TrimEnd('.').Equals(name, StringComparison.OrdinalIgnoreCase))
-            .SelectMany(answer => answer.Strings).ToArray();
+        var txt = new DnsPacket(payload.AsSpan(72)).Text("_iroh." + Address(id));
         var relay = txt.Where(t => t.StartsWith("relay=", StringComparison.Ordinal)).Select(t => t[6..])
             .FirstOrDefault(RemoteProtocol.ValidUrl);
         var direct = txt.Where(t => t.StartsWith("addr=", StringComparison.Ordinal))
             .SelectMany(t => t[5..].Split(' ')).Where(RemoteProtocol.ValidAddress)
             .Take(RemoteProtocol.AddressLimit).ToArray();
         return (micros, new(id, relay, direct));
+    }
+
+    private ref struct DnsPacket(ReadOnlySpan<byte> data)
+    {
+        private readonly ReadOnlySpan<byte> bytes = data;
+        private int cursor;
+        private static InvalidDataException Invalid() => new("Invalid pkarr DNS data.");
+
+        private ReadOnlySpan<byte> Take(int length)
+        {
+            if (length > bytes.Length - cursor) throw Invalid();
+            var result = bytes.Slice(cursor, length);
+            cursor += length;
+            return result;
+        }
+
+        private int Number() => BinaryPrimitives.ReadUInt16BigEndian(Take(2));
+
+        private string Name()
+        {
+            int offset = cursor;
+            int limit = bytes.Length;
+            var name = new StringBuilder();
+            while (offset < limit)
+            {
+                int size = bytes[offset++];
+                if (size == 0)
+                {
+                    if (limit == bytes.Length) cursor = offset;
+                    return name.ToString();
+                }
+                if (size >= 192)
+                {
+                    if (offset >= limit) throw Invalid();
+                    if (limit == bytes.Length) cursor = offset + 1;
+                    limit = offset - 1;
+                    offset = ((size & 63) << 8) | bytes[offset];
+                    continue;
+                }
+                if (size > 63 || offset + size > limit || name.Length + size > 253) throw Invalid();
+                if (name.Length != 0) name.Append('.');
+                var label = bytes.Slice(offset, size);
+                name.Append(label.Contains((byte)'.') ? "?" : Encoding.ASCII.GetString(label));
+                offset += size;
+            }
+            throw Invalid();
+        }
+
+        internal List<string> Text(string expected)
+        {
+            Take(4);
+            int questions = Number();
+            int answers = Number();
+            int records = answers + Number() + Number();
+            for (int i = 0; i < questions; i++) { Name(); Take(4); }
+            var result = new List<string>();
+            for (int i = 0; i < records; i++)
+            {
+                string owner = Name();
+                int type = Number();
+                Take(6);
+                var content = Take(Number());
+                if (type != 16) continue;
+                while (!content.IsEmpty)
+                {
+                    int length = content[0];
+                    if (length >= content.Length) throw Invalid();
+                    if (i < answers && owner.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                        result.Add(Encoding.UTF8.GetString(content.Slice(1, length)));
+                    content = content[(length + 1)..];
+                }
+            }
+            return result;
+        }
     }
 }

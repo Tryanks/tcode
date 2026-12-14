@@ -218,7 +218,7 @@ internal sealed class Traverse
         try
         {
             using var timeout = Timeout(cancel);
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(relay.Url), "/probe"));
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(relay.Url.TrimEnd('/') + "/"), "ping"));
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                 .ConfigureAwait(false);
