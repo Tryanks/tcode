@@ -50,6 +50,20 @@ internal sealed class Replica
         HasHistorySnapshot = false;
     }
 
+    internal void CopyThreadFrom(Replica source)
+    {
+        SessionId = source.SessionId;
+        Status = source.Status;
+        Plan = source.Plan;
+        Records.Clear();
+        Records.AddRange(source.Records);
+        HistoryFrom = source.HistoryFrom;
+        HistoryEnd = source.HistoryEnd;
+        SnapshotTurns = source.SnapshotTurns;
+        SnapshotLength = source.SnapshotLength;
+        HasHistorySnapshot = source.HasHistorySnapshot;
+    }
+
     internal static IEnumerable<JsonNode> Items(JsonNode? nodes) =>
         nodes is JsonArray array ? array.OfType<JsonNode>() : [];
 

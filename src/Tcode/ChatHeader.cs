@@ -49,17 +49,23 @@ public sealed partial class Workspace
 
         private Node Compact(string title, JsonNode? project)
         {
-            var backLabel = chat.L("mobile.threads");
-            var back = Row(Design.Icon("chevron-left", 16), Text(backLabel).FontSize(16).LineHeight(24))
-                .Gap(8).Padding(12, 0).Height(44).AlignItems(Align.Center).CornerRadius(8)
-                .Focusable().Clickable(() => owner.Page = "threads").Role(SemanticRole.Button).AccessibleName(backLabel);
-            var tools = Design.IconButton("panel-right", chat.L("chat.panels"), chat.OpenCompactPanels, 16, 44);
-            var heading = Column(Text(title).FontSize(16).LineHeight(24).FontWeight(500).MaxLines(1)).MinWidth(0).AlignItems(Align.Center);
+            var lead = chat.LeadLink();
+            string backLabel = lead?.Title ?? chat.L("mobile.threads");
+            string action = lead == null ? backLabel : chat.L("agents.back_to_parent").Replace("%{title}", backLabel);
+            var back = Row(Design.Icon("chevron-left", 16),
+                    Show(() => owner.window.Size.Width >= 360, () => Text(backLabel).FontSize(16).LineHeight(24).MaxLines(1).MinWidth(0)))
+                .Gap(6).Padding(10, 0).Height(44).AlignItems(Align.Center).CornerRadius(8)
+                .Focusable().Clickable(chat.FollowLead).Role(SemanticRole.Button).AccessibleName(action).TestId("compact-back");
+            var tools = Design.IconButton("panel-right", chat.L("chat.panels"), chat.OpenCompactPanels, 16, 44)
+                .TestId("compact-panels");
+            var heading = Column(Text(title).FontSize(16).LineHeight(24).FontWeight(500).MaxLines(1).TestId("header-thread-title"))
+                .MinWidth(0).Grow().Clip().AlignItems(Align.Center);
             if ((string?)project?["name"] is { } projectName)
                 heading.Add(Text(projectName).FontSize(14).LineHeight(20).Foreground(Design.Muted).MaxLines(1));
-            return Column(Row(Row(back).MinWidth(104).Grow(), heading,
+            float SideWidth() => Math.Clamp(owner.window.Size.Width * .27f, 92, 156);
+            return Column(Row(Row(back).Width(SideWidth).Clip(), heading,
                     Row(Design.IconButton("search", chat.L("palette.actions"), owner.OpenPalette, 16, 44), tools)
-                        .MinWidth(104).Grow().Gap(4).Justify(Justify.End)).Padding(8, 0).AlignItems(Align.Center).Grow(),
+                        .Width(SideWidth).Gap(4).Justify(Justify.End)).Padding(8, 0).AlignItems(Align.Center).Grow(),
                 Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch).Height(52);
         }
 
@@ -133,9 +139,9 @@ public sealed partial class Workspace
             bar.Add(Design.IconButton(owner.SidebarCollapsed ? "panel-left-open" : "panel-left",
                 chat.L(owner.SidebarCollapsed ? "sidebar.expand" : "sidebar.collapse"), owner.ToggleSidebar, 14, 24));
             var path = Row().Gap(6).AlignItems(Align.Center).MinWidth(0).Grow().Clip().WindowDrag();
-            if ((string?)chat.SessionMeta?["parent_session_id"] is { } parent)
-                path.Add(Design.IconButton("corner-left-up", (string?)chat.ThreadMeta(parent)?["title"] ?? chat.L("preview.back"),
-                    () => chat.SelectSession(parent), 14, 24));
+            if (chat.LeadLink() is { } lead)
+                path.Add(Design.IconButton("corner-left-up", chat.L("agents.back_to_parent").Replace("%{title}", lead.Title),
+                    chat.FollowLead, 14, 24).TestId("thread-back-to-parent"));
             if ((string?)project?["name"] is { } name)
             {
                 path.Add(chat.ProjectArtwork(project, 16));

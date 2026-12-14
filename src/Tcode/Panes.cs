@@ -186,8 +186,16 @@ public sealed partial class Workspace
         PaneRevision++;
     }
 
-    private long? PaneCursor(string? id) =>
-        PaneList.FirstOrDefault(p => p.Thread.SessionId == id)?.Thread.HistoryEnd;
+    private long? PaneCursor(string? id)
+    {
+        if (id == null) return null;
+        foreach (var pane in PaneList)
+        {
+            if (pane.Thread.SessionId == id) return pane.Thread.HistoryEnd;
+            if (pane.View?.compactLeads.GetValueOrDefault(id) is { } lead) return lead.HistoryEnd;
+        }
+        return null;
+    }
 
     private bool ObservesTerminal(JsonNode envelope) => envelope["topic"]?["content"] is JsonObject content &&
         (paneOwner ?? this).subscriptions.Contains(this, "terminal", content);
@@ -197,6 +205,7 @@ public sealed partial class Workspace
         string? session = (string?)envelope["topic"]?["content"]?["session_id"];
         var topic = (string?)envelope["topic"]?["type"];
         var type = (string?)envelope["event"]?["type"];
+        if (threadEvent && session != null && compactLeads.TryGetValue(session, out var held)) held.Accept(envelope);
         foreach (var slot in PaneList.Where(p => p.Id != 0))
         {
             if (type == "index_remove_session" && slot.Thread.SessionId == (string?)envelope["event"]?["content"]?["session_id"])
@@ -208,7 +217,11 @@ public sealed partial class Workspace
             if (slot.View is not { } view) continue;
             if (threadEvent)
             {
-                if (session != null && session != slot.Thread.SessionId) continue;
+                if (session != null && session != slot.Thread.SessionId)
+                {
+                    if (view.compactLeads.TryGetValue(session, out var lead)) lead.Accept(envelope);
+                    continue;
+                }
                 if (topic == "terminal" && !view.ObservesTerminal(envelope)) continue;
                 if (!slot.Thread.Accept(envelope)) continue;
             }
@@ -342,9 +355,10 @@ public sealed partial class Workspace
             Node body = MainPage == "tools" ? ToolsView() : SessionId.Length > 0 ? ConversationWithToolRail() : Conversation();
             return Column(Header(), body.Grow()).AlignItems(Align.Stretch).Grow();
         }
-        return slot.Surface = Column(
+        var pane = Column(
             Show(() => Error.Length > 0 && paneOwner != null, () => Text(() => Error).Wrap()),
             Dynamic(Thread).Grow()).AlignItems(Align.Stretch).Grow()
             .OnPointerPressed(_ => Activate()).OnKeyDown(_ => Activate());
+        return slot.Surface = DesignWindow.MobileLayout ? CompactBackGesture(pane) : pane;
     }
 }

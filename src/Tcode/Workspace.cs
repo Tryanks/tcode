@@ -119,6 +119,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         conversationScope = Fuju.Scope.CurrentScope;
         focus = WindowHost.Current?.GetOrCreateExtension(FocusSlot, host => new WindowFocus(host.IsFocused));
         Effect.Start(AcknowledgeVisibleThread);
+        if (DesignWindow.MobileLayout) Effect.Start(CompactAncestors);
         if (paneOwner != null) return BuildChildPane();
         BindSidebarPreferences();
         Unmounted.Register(() => { if (connection != null) _ = connection.DisposeAsync(); });
@@ -278,11 +279,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         messageHit = null;
         currentHistoryRequest = null;
         loadingHistory.Value = false;
-        if (SessionId.Length > 0)
-            foreach (var topic in ThreadTopics) Unsubscribe(topic, SessionFields(SessionId));
-        ResetTools();
-        waitingForCapabilities = null;
-        replica.Select(id);
+        SwitchThread(id);
         SessionId = id;
         // A successful creation reply can precede its index event. A fresh draft
         // is resident in the host and has no persisted family to look up yet.
