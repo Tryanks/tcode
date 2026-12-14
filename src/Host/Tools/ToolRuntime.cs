@@ -34,6 +34,7 @@ public partial interface IToolRuntime
     void RefreshDisclosure(SessionState session);
     string? LaunchInstructions(SessionState session, string? collaborationBrief);
     string? TerminalOwner(long terminalId);
+    int OpenTerminalCount(string projectId, IReadOnlySet<string> sessionIds);
     bool HasLiveTerminals(string sessionId);
     Task<JsonObject> IncomingControlAsync(HostPeer peer, string callerId, string tool, JsonObject args,
         CancellationToken cancel);

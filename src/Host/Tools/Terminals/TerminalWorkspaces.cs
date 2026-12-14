@@ -83,6 +83,13 @@ internal sealed class TerminalWorkspaces : IAsyncDisposable
 
     public string? Owner(long id) => byId.GetValueOrDefault(id)?.Session.Id;
 
+    public int OpenCount(string projectId, IReadOnlySet<string> sessionIds)
+        => drawers.Where(entry => sessionIds.Contains(entry.Key) ||
+                host.Sessions.TryGetValue(entry.Key, out var session) && session.ProjectId == projectId &&
+                Flag(session.Status["draft"]))
+            .Sum(entry => entry.Value.Tabs.Count +
+                entry.Value.Pending.Count(p => p.Kind != "restart" || p.Target is null));
+
     public bool HasLive(string sessionId) => drawers.TryGetValue(sessionId, out var drawer)
         && (drawer.Pending.Count > 0 || drawer.Tabs.Values.Any(tab => !tab.Terminal.Exited));
 
