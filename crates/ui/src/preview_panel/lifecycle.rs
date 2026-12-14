@@ -1148,6 +1148,7 @@ mod platform {
                 return Availability::Unavailable;
             }
         };
+        keep_pages_out_of_fullscreen(webview.read(cx).raw());
         page_agent::install(webview.read(cx).raw(), events, &nonce);
         lifecycle.watch_page(page.id, receiver, cx);
         #[cfg(target_os = "linux")]
@@ -1174,6 +1175,31 @@ mod platform {
             },
         );
         Availability::Ready(webview)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn keep_pages_out_of_fullscreen(raw: &wry::WebView) {
+        #[cfg(target_os = "ios")]
+        use wry::WebViewExtIOS as _;
+        #[cfg(target_os = "macos")]
+        use wry::WebViewExtMacOS as _;
+
+        unsafe {
+            raw.webview()
+                .configuration()
+                .preferences()
+                .setElementFullscreenEnabled(false);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn keep_pages_out_of_fullscreen(raw: &wry::WebView) {
+        use webkit2gtk::{SettingsExt as _, WebViewExt as _};
+        use wry::WebViewExtUnix as _;
+
+        if let Some(settings) = raw.webview().settings() {
+            settings.set_enable_fullscreen(false);
+        }
     }
 
     /// A page takes the keyboard when the user presses it, never because its
