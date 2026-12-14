@@ -4,12 +4,14 @@ internal sealed class WorkspaceAccess
 {
     internal static StringComparer PathComparer { get; } = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly string attachments;
+    private readonly bool local;
     private readonly string[]? sessionFolders;
     private readonly string[]? workspaces;
 
     internal WorkspaceAccess(HostRuntime host, HostPeer peer)
     {
         attachments = Path.Combine(host.DataDirectory, "attachments");
+        local = peer.IsLocal;
         if (peer.SpaceId == null) return;
         var sessions = host.Sessions.Values.Where(session => peer.AllowsProject(session.ProjectId)).ToArray();
         sessionFolders = sessions.Select(session => Path.Combine(attachments, session.Id)).ToArray();
@@ -19,7 +21,7 @@ internal sealed class WorkspaceAccess
 
     internal string Workspace(string path)
     {
-        path = RealPath(path);
+        path = local ? LocalPath(path) : RealPath(path);
         if (workspaces != null && !workspaces.Any(root => PathComparer.Equals(RealPath(root), path)))
             throw Outside();
         return path;
@@ -27,7 +29,7 @@ internal sealed class WorkspaceAccess
 
     internal string Read(string path)
     {
-        path = RealPath(path);
+        path = local ? LocalPath(path) : RealPath(path);
         if (workspaces == null || workspaces.Any(root => Within(RealPath(root), path))) return path;
         if (sessionFolders!.Any(root => Within(root, path) && Within(RealPath(attachments), path))) return path;
         throw Outside();
@@ -57,6 +59,9 @@ internal sealed class WorkspaceAccess
                 Path.GetFullPath(Path.Combine(RealPath(root), relative)), RealPath(path)))
             throw Outside();
     }
+
+    internal static string LocalPath(string path)
+        => Path.IsPathFullyQualified(path) ? RealPath(Path.GetFullPath(path)) : throw Outside();
 
     internal static string RealPath(string path)
     {

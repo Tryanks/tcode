@@ -100,6 +100,23 @@ public sealed class HostFilesTests
     }
 
     [TestMethod]
+    public async Task LegacyAbsoluteFoldersAreNormalizedOnlyForLocalOperations()
+    {
+        var root = home.CreateSubdirectory("checkout").FullName;
+        var legacy = Path.Combine(root, "..", "checkout");
+        await using var host = new HostRuntime(home.FullName);
+        host.Projects["project"] = new JsonObject { ["id"] = "project", ["root"] = root };
+        var local = new WorkspaceAccess(host, HostPeer.Local);
+        Assert.AreEqual(WorkspaceAccess.RealPath(root), local.Workspace(legacy));
+        Assert.AreEqual(WorkspaceAccess.RealPath(root), local.Read(legacy));
+        Assert.Throws<ProtocolException>(() => local.Read("../checkout"));
+        var peer = new HostPeer("remote", SpaceId: "space", ProjectIds: new HashSet<string> { "project" });
+        var shared = new WorkspaceAccess(host, peer);
+        Assert.Throws<ProtocolException>(() => shared.Read(legacy));
+        Assert.Throws<ProtocolException>(() => shared.Workspace(legacy));
+    }
+
+    [TestMethod]
     public async Task SharedClientCanOnlyReadItsWorkspaceAndManageItsOwnAttachments()
     {
         var project = home.CreateSubdirectory("one").FullName;

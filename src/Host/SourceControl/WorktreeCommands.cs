@@ -42,7 +42,7 @@ public sealed partial class SourceControlModule
         var worktrees = TreeDirectory;
         var (root, path) = await Task.Run(async () =>
         {
-            var candidate = WorkspaceAccess.RealPath(cwd);
+            var candidate = harness ? WorkspaceAccess.RealPath(cwd) : WorkspaceAccess.LocalPath(cwd);
             var top = await new GitProcess(candidate, cancel).RootAsync();
             if (top == null || !harness && !WorkspaceAccess.PathComparer.Equals(candidate, top))
                 throw new ProtocolException("not_repository_root", $"{cwd} is not a Git repository root.");
