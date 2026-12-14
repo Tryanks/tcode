@@ -1,9 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Runtime.InteropServices;
-#if TCODE_BROWSER
-using System.Runtime.InteropServices.JavaScript;
-#endif
 using Fuju;
 
 namespace Tcode;
@@ -15,14 +12,7 @@ internal static partial class DevicePreferences
     private static readonly object Gate = new();
     internal static event Action? Changed;
     internal static string? Error { get; private set; }
-#if TCODE_BROWSER
-    [JSImport("globalThis.tcodeBrowser.preferences")]
-    private static partial string BrowserRead();
-    [JSImport("globalThis.tcodeBrowser.patchPreference")]
-    private static partial void BrowserSave(string path, string value);
-    [JSImport("globalThis.tcodeBrowser.lastMachine")]
-    private static partial string? BrowserLastMachine();
-#else
+#if !TCODE_BROWSER
     private static string DirectoryPath => Connection.DeviceDataDirectory;
     private static string FilePath => Path.Combine(DirectoryPath, "mobile.json");
     private static string? cachedPath;
@@ -68,7 +58,7 @@ internal static partial class DevicePreferences
     private static JsonObject Load(bool force = false)
     {
 #if TCODE_BROWSER
-        return JsonNode.Parse(BrowserRead())?.AsObject() ?? new();
+        return JsonNode.Parse(BrowserStorage.Get("tcode.preferences") ?? "{}")?.AsObject() ?? new();
 #else
         var file = new FileInfo(FilePath);
         if (!file.Exists) return new();
@@ -106,11 +96,9 @@ internal static partial class DevicePreferences
         {
             try
             {
-#if TCODE_BROWSER
-                if (JsonNode.DeepEquals(Find(Load(), path), value)) return;
-                BrowserSave(new JsonArray(path.Select(k => (JsonNode?)JsonValue.Create(k)).ToArray()).ToJsonString(), value?.ToJsonString() ?? "null");
-#else
+#if !TCODE_BROWSER
                 using var guard = AcquireLock();
+#endif
                 var root = Load(force: true);
                 if (JsonNode.DeepEquals(Find(root, path), value)) return;
                 var node = root;
@@ -121,6 +109,9 @@ internal static partial class DevicePreferences
                 }
                 if (value == null) node.Remove(path[^1]);
                 else node[path[^1]] = value.DeepClone();
+#if TCODE_BROWSER
+                BrowserStorage.Set("tcode.preferences", root.ToJsonString());
+#else
                 var staging = FilePath + ".fuju-tmp";
                 var options = new FileStreamOptions { Access = FileAccess.Write, Mode = FileMode.Create, Share = FileShare.None };
                 if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -160,11 +151,16 @@ internal static partial class DevicePreferences
     internal static string? LastHost
     {
 #if TCODE_BROWSER
-        get => BrowserLastMachine();
+        get => BrowserStorage.Get("tcode.last_host");
+        set
+        {
+            if (value == null) BrowserStorage.Remove("tcode.last_host");
+            else BrowserStorage.Set("tcode.last_host", value);
+        }
 #else
         get => Read("last_host_id") is JsonValue v && v.TryGetValue<string>(out var host) ? host : null;
-#endif
         set => Save(value, "last_host_id");
+#endif
     }
 
     internal static int RemoteAttachmentLimit => Read("remote_attachment_limit_mib") is JsonValue v

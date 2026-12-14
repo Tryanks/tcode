@@ -10,7 +10,11 @@ public sealed class MainApp : App
     {
         AppTheme.Design = new TcodeFluentDesign();
         DesignWindow.SetFallbackColors();
+#if TCODE_BROWSER
+        var machines = new BrowserRoot();
+#else
         var machines = new Machines();
+#endif
         var size = DevicePreferences.WindowSize;
         var minimum = DesignWindow.Desktop ? DesignWindow.Minimum : default;
         return new Window("Tcode", new Size(Math.Max(size.Width, minimum.Width), Math.Max(size.Height, minimum.Height)), () =>
@@ -18,7 +22,7 @@ public sealed class MainApp : App
 #if TCODE_MACOS
             DesignMacWindow.PositionTrafficLights();
 #endif
-            return OperatingSystem.IsBrowser() ? new WindowMenuAnchor(machines) : (Node)machines;
+            return machines;
         })
         {
             MinSize = minimum,

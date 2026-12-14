@@ -212,6 +212,9 @@ public sealed partial class Workspace
     }
 
     private Node DeviceSettings() => Column(
+#if TCODE_BROWSER
+        WebSession(),
+#endif
         SettingGroup("settings.appearance_section",
             DeviceChoice("settings.language.title", "language", ["system", "en", "zh-CN", "ja"],
                 ["settings.language.system", "settings.language.english", "settings.language.chinese", "settings.language.japanese"]),

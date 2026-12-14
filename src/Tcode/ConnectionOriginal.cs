@@ -1,4 +1,3 @@
-#if !TCODE_BROWSER
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -28,6 +27,7 @@ internal sealed partial class Connection
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var token = linked.Token;
         token.ThrowIfCancellationRequested();
+#if !TCODE_BROWSER
         if (remote is { } link)
         {
             await using var stream = await link.OpenOriginalAsync(target.AsObject(), token).ConfigureAwait(false);
@@ -44,6 +44,7 @@ internal sealed partial class Connection
             received.VerifyComplete();
             return;
         }
+#endif
         var id = Interlocked.Increment(ref nextRequest);
         var blocks = Channel.CreateBounded<JsonNode>(4);
         originals[id] = blocks;
@@ -85,4 +86,3 @@ internal sealed partial class Connection
         }
     }
 }
-#endif

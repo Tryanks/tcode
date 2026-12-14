@@ -1,7 +1,5 @@
 #if TCODE_BROWSER
-using System.Net.Http.Headers;
 using System.Net.WebSockets;
-using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -13,55 +11,41 @@ namespace Tcode;
 internal sealed partial class Connection
 {
     private readonly ClientWebSocket socket = new();
-    private readonly HttpClient http = new();
-    private Uri? origin;
-    private string token = string.Empty;
     private readonly byte[] buffer = new byte[32 * 1024];
+    internal static string? ServingHostName => (string?)BrowserSession.Current["host_name"];
+    internal static string BrowserDeviceName => (string?)BrowserSession.Current["device_name"] ?? "Browser";
 
-    [JSImport("globalThis.tcodeBrowser.context")]
-    private static partial string BrowserContext();
-
-    private static readonly JsonNode InitialHost = JsonNode.Parse(BrowserContext())!;
-    internal static string? ServingHostName => (string?)InitialHost["name"];
-    internal static string BrowserDeviceName => (string)InitialHost["browser_family"]!;
-
-    [JSImport("globalThis.tcodeBrowser.outbox")]
-    private static partial Task<string> BrowserOutbox(string request);
-
-    private static async Task<JsonNode?> StoreWhileOffline(string host, JsonObject request)
-        => JsonNode.Parse(await BrowserOutbox(request.ToJsonString()).ConfigureAwait(false));
-
-    private async Task<JsonNode?> OutboxAsync(JsonObject request, CancellationToken cancel)
+    private static Task<JsonNode?> StoreWhileOffline(string host, JsonObject request)
     {
-        cancel.ThrowIfCancellationRequested();
-        // Dismissing a menu disposes its Fuju synchronization context. The IndexedDB
-        // transaction and the delivery gate must finish after that control unmounts.
-        return JsonNode.Parse(await BrowserOutbox(request.ToJsonString()).ConfigureAwait(false));
+        if (host != "local" && host != BrowserSession.HostId) throw new IOException("Different serving machine.");
+        return Task.FromResult<JsonNode?>(BrowserStorage.Deliver(request));
     }
 
-    [JSImport("globalThis.tcodeBrowser.signIn")]
-    private static partial void SignIn();
+    private Task<JsonNode?> OutboxAsync(JsonObject request, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        return StoreWhileOffline(machine, request);
+    }
 
     private async Task OpenAsync(string? hostId, CancellationToken cancel)
     {
-        var context = JsonNode.Parse(BrowserContext()) ?? throw new IOException("Browser session unavailable.");
-        if (hostId != null && hostId != (string?)context["host_id"]) throw new IOException("Different serving machine.");
-        token = (string?)context["token"] ?? throw new IOException("Browser sign-in required.");
-        origin = new Uri((string)context["origin"]!);
-        var ws = new UriBuilder(origin) { Path = "/ws", Scheme = origin.Scheme == "https" ? "wss" : "ws" }.Uri;
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         handshake.CancelAfter(TimeSpan.FromSeconds(15));
+        if (!await BrowserSession.CheckAsync(handshake.Token).ConfigureAwait(false))
+            throw new IOException("Browser sign-in required.");
+        if (hostId != null && hostId != BrowserSession.HostId) throw new IOException("Different serving machine.");
+        machine = BrowserSession.HostId;
+        var ws = new UriBuilder(BrowserSession.Origin) { Path = "/ws", Scheme = "wss" }.Uri;
         await socket.ConnectAsync(ws, handshake.Token).ConfigureAwait(false);
         var hello = new JsonObject
         {
-            ["type"] = "hello", ["protocol_version"] = context["protocol_version"]?.DeepClone(),
-            ["token"] = token, ["device"] = context["device"]?.DeepClone()
+            ["type"] = "hello", ["protocol_version"] = 38, ["device_id"] = BrowserSession.DeviceId
         };
         await WriteAsync(hello.ToJsonString(), handshake.Token).ConfigureAwait(false);
         var response = JsonNode.Parse(await ReadAsync(handshake.Token).ConfigureAwait(false) ?? throw new EndOfStreamException());
-        if ((string?)response?["reason"] == "token") SignIn();
-        if ((string?)response?["type"] != "hello_ok" ||
-            (int?)response?["protocol_version"] != (int?)context["protocol_version"])
+        if ((string?)response?["reason"] == "token") BrowserSession.Reload();
+        if ((string?)response?["type"] != "hello_ok" || (int?)response["protocol_version"] != 38 ||
+            (string?)response["host_id"] != machine || (string?)response["device_id"] != BrowserSession.DeviceId)
         {
             CanRetry = false;
             throw new IOException((string?)response?["reason"] ?? "Browser protocol mismatch.");
@@ -86,39 +70,9 @@ internal sealed partial class Connection
         return Encoding.UTF8.GetString(message.GetBuffer(), 0, checked((int)message.Length));
     }
 
-    internal async Task CopyOriginalAsync(JsonNode target, Stream destination, CancellationToken cancel, Action<ImageTransferProgress>? progress = null)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get,
-            new Uri(origin ?? throw new IOException("Connection closed."), "/original?target=" + Uri.EscapeDataString(target.ToJsonString())));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
-        int code = (int)response.StatusCode;
-        if (code != 200)
-            throw new Rejected(code switch { 401 or 403 => "out_of_scope", 404 => "not_found", 409 => "changed", _ => "io" },
-                $"original request failed ({code})");
-        long length = response.Content.Headers.ContentLength ?? throw new InvalidDataException("original has no length");
-        using var reader = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
-        Fuju.Size? size = null;
-        if (response.Headers.TryGetValues("X-Image-Dimensions", out var dimensions) &&
-            dimensions.FirstOrDefault()?.Split('x') is [var w, var h] &&
-            int.TryParse(w, out int width) && int.TryParse(h, out int height)) size = new(width, height);
-        var status = new ImageTransferProgress(0, length, size, response.Content.Headers.ContentType?.MediaType);
-        progress?.Invoke(status);
-        byte[] buffer = new byte[64 * 1024];
-        int count;
-        while ((count = await reader.ReadAsync(buffer, cancel).ConfigureAwait(false)) != 0)
-        {
-            status = status.Receive(count);
-            await destination.WriteAsync(buffer.AsMemory(0, count), cancel).ConfigureAwait(false);
-            progress?.Invoke(status);
-        }
-        status.VerifyComplete();
-    }
-
     private Task CloseAsync()
     {
         socket.Dispose();
-        http.Dispose();
         return Task.CompletedTask;
     }
 
@@ -130,10 +84,10 @@ internal sealed partial class Connection
 
     internal static Task<JsonArray> ListHostsAsync()
     {
-        var host = JsonNode.Parse(BrowserContext());
+        var host = BrowserSession.Current;
         return Task.FromResult(new JsonArray(new JsonObject
         {
-            ["host_id"] = host?["host_id"]?.DeepClone(), ["name"] = host?["name"]?.DeepClone()
+            ["host_id"] = host?["host_id"]?.DeepClone(), ["name"] = host?["host_name"]?.DeepClone()
         }));
     }
 }

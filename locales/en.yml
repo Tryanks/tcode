@@ -1830,6 +1830,19 @@ mobile:
   settings: "Settings"
   more_actions: "More actions"
 
+web_access:
+  revoke: "This browser will be disconnected. It will need the host password to log in again."
+  section: "Browser access"
+  title: "Enable browser access"
+  description: "Use HTTPS to open this host in a browser. Verify the certificate fingerprint before signing in."
+  password:
+    title: "Password"
+    description: "Changing the password signs out all connected browsers."
+  change: "Change password"
+  copy: "Copy link"
+  connected: "Connected"
+  logout: "Sign out"
+
 web_auth:
   setup: "Set a password"
   login: "Log in"

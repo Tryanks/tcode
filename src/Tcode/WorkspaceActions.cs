@@ -91,23 +91,11 @@ public sealed partial class Workspace
 
             var actions = Row(AlertButton(L("export.cancel"), () => close(false)),
                     AlertButton(L("export.copy"), () => _ = Copy())).AlignItems(Align.Center).Justify(Justify.End).Gap(8);
-#if TCODE_BROWSER
-            actions.Add(AlertButton(L("export.download"), () =>
-            {
-                if (!MayDeliver()) return;
-                try
-                {
-                    DownloadThread(name, (string?)artifact["mime"] ?? "application/octet-stream", encoded);
-                    close(true);
-                    _ = owner.ShowWorkspaceNotice(L("export.downloaded").Replace("%{name}", name), success: true);
-                }
-                catch (Exception ex) { close(false); _ = owner.ShowWorkspaceNotice(ex.Message); }
-            }));
-#elif !IOS && !ANDROID
+#if !IOS && !ANDROID
             async Task Save()
             {
                 if (!MayDeliver()) return;
-                string? directory = IsLocalHost ? (string?)ThreadMeta(id)?["cwd"] : Environment.CurrentDirectory;
+                string? directory = OperatingSystem.IsBrowser() ? null : IsLocalHost ? (string?)ThreadMeta(id)?["cwd"] : Environment.CurrentDirectory;
                 var options = new SaveFileOptions { SuggestedName = name, Owner = window,
                     StartIn = directory != null && Directory.Exists(directory) ? FolderItem.FromPath(directory) : null };
                 // Let the modal restore focus before the OS takes ownership of its save dialog.
@@ -121,17 +109,12 @@ public sealed partial class Workspace
                 catch (OperationCanceledException) { }
                 catch (Exception ex) { window.Post(() => _ = owner.ShowWorkspaceNotice(ex.Message)); }
             }
-            actions.Add(AlertButton(L("export.save"), () => _ = Save(), primary: true));
+            actions.Add(AlertButton(L(OperatingSystem.IsBrowser() ? "export.download" : "export.save"), () => _ = Save(), primary: true));
 #endif
             return Column(Text(summary).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20)
                     .Color(Design.Muted).Wrap(), actions).AlignItems(Align.Stretch).Gap(16);
         }, compactSheet: true);
     }
-
-#if TCODE_BROWSER
-    [System.Runtime.InteropServices.JavaScript.JSImport("globalThis.tcodeBrowser.download")]
-    private static partial void DownloadThread(string name, string mimeType, string base64);
-#endif
 
     private static string ExportSize(int bytes)
     {

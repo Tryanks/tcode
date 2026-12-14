@@ -1,0 +1,30 @@
+<Project>
+  <PropertyGroup>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Fuju.Sdk" />
+  <Import Project="../App.props" />
+  <PropertyGroup>
+    <FujuReferencePackages>false</FujuReferencePackages>
+    <FujuPlatformPackage>Tryanks.Fuju.Web</FujuPlatformPackage>
+    <FujuPlatformPackageVersion>0.1.0-preview.6</FujuPlatformPackageVersion>
+    <FujuPlatformPackagePlatform>browser</FujuPlatformPackagePlatform>
+    <DefineConstants>$(DefineConstants);TCODE_BROWSER</DefineConstants>
+    <FujuGenerateEntryPoint>false</FujuGenerateEntryPoint>
+    <WasmEnableSIMD>true</WasmEnableSIMD>
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <WasmEnableThreads>false</WasmEnableThreads>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Fuju" Version="$(FujuVersion)" />
+    <PackageReference Include="Fuju.Fluent" Version="$(FujuVersion)" />
+    <PackageReference Include="Fuju.Native.browser-wasm" Version="$(FujuVersion)" />
+    <PackageReference Include="$(FujuPlatformPackage)" Version="$(FujuPlatformPackageVersion)" ExcludeAssets="compile;runtime" />
+    <ProjectReference Include="../BrowserPlatform/BrowserPlatform.csproj" />
+    <Compile Include="../Tcode/*.cs" Link="%(Filename)%(Extension)" />
+    <FujuWebFont Include="../../assets/fonts/web/*.otf;../../assets/fonts/lilex/Lilex-Regular.ttf;../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf" />
+    <Content Include="../../assets/fonts/web/*-LICENSE" Link="wwwroot/licenses/%(Filename).txt" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../assets/fonts/nerd-symbols/LICENSE;../../assets/fonts/nerd-symbols/OFL.txt" Link="wwwroot/licenses/TcodeTerminalSymbols-%(Filename).txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Fuju.Sdk" />
+</Project>

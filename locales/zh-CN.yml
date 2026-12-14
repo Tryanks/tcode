@@ -1823,6 +1823,19 @@ mobile:
   settings: "设置"
   more_actions: "更多操作"
 
+web_access:
+  revoke: "此浏览器会立即断开连接。再次登录需要输入主机密码。"
+  section: "浏览器访问"
+  title: "允许浏览器访问"
+  description: "通过 HTTPS 在浏览器中打开此主机。登录前请核对证书指纹。"
+  password:
+    title: "密码"
+    description: "修改密码后，所有已登录的浏览器都会退出。"
+  change: "修改密码"
+  copy: "复制链接"
+  connected: "已连接"
+  logout: "退出登录"
+
 web_auth:
   setup: "设置密码"
   login: "登录"

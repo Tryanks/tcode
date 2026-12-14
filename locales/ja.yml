@@ -1830,6 +1830,19 @@ mobile:
   settings: "設定"
   more_actions: "その他の操作"
 
+web_access:
+  revoke: "このブラウザを切断します。再ログインにはホストのパスワードが必要です。"
+  section: "ブラウザアクセス"
+  title: "ブラウザアクセスを許可"
+  description: "HTTPS でこのホストに接続します。ログインする前に証明書のフィンガープリントを確認してください。"
+  password:
+    title: "パスワード"
+    description: "変更すると、すべてのブラウザからログアウトします。"
+  change: "パスワードを変更"
+  copy: "リンクをコピー"
+  connected: "接続中"
+  logout: "ログアウト"
+
 web_auth:
   setup: "パスワードを設定"
   login: "ログイン"

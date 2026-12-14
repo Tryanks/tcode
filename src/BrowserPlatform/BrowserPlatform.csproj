@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Tcode.BrowserPlatform</AssemblyName>
+    <RootNamespace>Tryanks.Fuju.Web</RootNamespace>
+    <FujuVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../global.json')), '"Fuju\.Sdk"\s*:\s*"([^"]+)"').Groups[1].Value)</FujuVersion>
+    <WebCommit>3141047ab4bfbbec678e3474aea68fc7732cb320</WebCommit>
+    <WebArchiveHash>E1A39F93450290E07AECA430A811CC924B0453A903C82857642BEE0E43D2A82F</WebArchiveHash>
+    <WebArchive>$(BaseIntermediateOutputPath)$(WebCommit).zip</WebArchive>
+    <WebSource>$(BaseIntermediateOutputPath)Fuju.Web-$(WebCommit)/src/Tryanks.Fuju.Web</WebSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Fuju" Version="$(FujuVersion)" />
+    <Using Include="Fuju" />
+  </ItemGroup>
+  <Target Name="BuildTryanksPlatform" BeforeTargets="CoreCompile">
+    <DownloadFile Condition="!Exists('$(WebArchive)')" SourceUrl="https://codeload.github.com/Tryanks/Fuju.Web/zip/$(WebCommit)"
+                  DestinationFolder="$(BaseIntermediateOutputPath)" DestinationFileName="$(WebCommit).zip" />
+    <VerifyFileHash File="$(WebArchive)" Hash="$(WebArchiveHash)" Algorithm="SHA256" />
+    <Unzip SourceFiles="$(WebArchive)" DestinationFolder="$(BaseIntermediateOutputPath)" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <Compile Include="$(WebSource)/**/*.cs" Exclude="$(WebSource)/build/**" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(WebSource)/WebPlatform.cs')" Text="Tryanks.Fuju.Web sources could not be extracted." />
+  </Target>
+</Project>
