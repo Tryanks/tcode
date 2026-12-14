@@ -91,7 +91,7 @@ public sealed partial class Workspace
         var heading = Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).MaxLines(1)
             .Grow().MinWidth(0).TextAlign(TextAlignment.Center).Padding(4, 0).Clip().TestId("compact-heading");
         return Column(Row(Row(leading).Width(SideWidth).AlignItems(Align.Center).Clip(), heading,
-                Row(right()).Width(SideWidth).AlignItems(Align.Center).Justify(Justify.End).Clip(), Design.Caption())
+                Row(right()).Width(SideWidth).AlignItems(Align.Center).Justify(Justify.End).Clip())
             .Height(52).Padding(8, 0).AlignItems(Align.Center), FadedHairline()).AlignItems(Align.Stretch);
     }
 
