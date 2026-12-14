@@ -5,12 +5,14 @@ namespace Tcode.Host.Providers;
 
 internal sealed partial class ClaudeSession
 {
-    private readonly Dictionary<string, int> blocks = [];
-    private readonly Dictionary<string, string> messages = [];
+    private readonly Dictionary<string, (int Count, string? Model)> blocks = [];
+    private string? streamId;
     private readonly HashSet<string> skills = [];
     private readonly HashSet<string> results = [];
     private readonly HashSet<string> stopReasons = [];
     private readonly JsonObject requestUsage = new();
+    private readonly HashSet<string> observedRequests = [];
+    private JsonObject? priorUsage;
     private string? usageMessage;
     private string? served;
     private long? reset;
@@ -20,7 +22,6 @@ internal sealed partial class ClaudeSession
 
     protected override void Receive(JsonObject data)
     {
-        var parent = data.Text("parent_tool_use_id");
         switch (data.Text("type"))
         {
             case "control_request" when data.Text("request_id") is { } id && data.Object("request") is { } request:
@@ -28,17 +29,33 @@ internal sealed partial class ClaudeSession
                 break;
             case "control_response": Response(Pipe, data); break;
             case "control_cancel_request" when data.Text("request_id") is { } key: Withdraw(key); break;
+            default:
+                Event(data);
+                if (data.Text("type") == "result") Observe(ReadWindowAsync());
+                break;
+        }
+    }
+
+    internal void Event(JsonObject data)
+    {
+        if (data.Trimmed("parent_tool_use_id") is { } parent)
+        {
+            ChildRecord(parent, data);
+            return;
+        }
+        switch (data.Text("type"))
+        {
             case "system": SystemEvent(data); break;
             case "rate_limit_event":
                 reset = data.Object("rate_limit_info").Number("resetsAt");
                 break;
             case "assistant":
             case "stream_event":
-                if (TurnId is null && parent is null) Begin();
-                if (data.Object("event") is { } chunk) Stream(chunk, parent);
-                else Assistant(data, parent);
+                if (TurnId is null) Begin();
+                if (data.Object("event") is { } chunk) Stream(chunk);
+                else Assistant(data);
                 break;
-            case "user": User(data, parent); break;
+            case "user": User(data); break;
             case "result": Result(data); break;
         }
     }
@@ -77,7 +94,8 @@ internal sealed partial class ClaudeSession
             case "compact_boundary":
                 requestUsage.Clear();
                 usageMessage = null;
-                messages.Clear();
+                priorUsage = null;
+                streamId = null;
                 var compact = data.Object("compact_metadata");
                 Emit(AgentKind.ContextCompacted, new JsonObject
                 {
@@ -179,38 +197,44 @@ internal sealed partial class ClaudeSession
         if (reason == "max_tokens") Warn("Claude reached the output limit and truncated the response.");
     }
 
-    private void Stream(JsonObject data, string? parent)
+    private void Stream(JsonObject data)
     {
-        var key = parent ?? "";
-        var id = $"{messages.GetValueOrDefault(key, "msg")}:{data.Number("index") ?? 0}";
+        var id = $"{streamId ?? "msg"}:{data.Number("index") ?? 0}";
         var delta = data.Object("delta");
         switch (data.Text("type"))
         {
             case "message_start" when data.Object("message") is { } message:
-                messages[key] = message.Text("id") ?? "msg";
-                if (parent is null) { Served(message.Text("model")); ObserveUsage(messages[key], message.Object("usage")); }
+                streamId = message.Text("id");
+                Served(message.Text("model"));
+                ObserveUsage(streamId, message.Object("usage"), true);
                 break;
             case "content_block_start" when data.Object("content_block").Text("type") == "thinking":
-                Item(id, TextItem("", true), parent: parent);
+                Item(id, TextItem("", true));
                 break;
-            case "content_block_delta" when delta.Text("type") == "text_delta": Delta(id, "assistant_text", delta.Text("text") ?? "", parent); break;
+            case "content_block_delta" when delta.Text("type") == "text_delta": Delta(id, "assistant_text", delta.Text("text") ?? ""); break;
             case "content_block_delta" when delta.Text("type") == "thinking_delta":
-                Delta(id, "reasoning_text", delta.Text("thinking") ?? delta.Text("text") ?? "", parent);
+                Delta(id, "reasoning_text", delta.Text("thinking") ?? delta.Text("text") ?? "");
                 break;
-            case "message_delta" when parent is null:
+            case "message_delta":
                 StopReason(delta.Text("stop_reason"));
-                ObserveUsage(messages.GetValueOrDefault(key), data.Object("usage"));
+                ObserveUsage(streamId, data.Object("usage"));
                 break;
         }
     }
 
-    private void ObserveUsage(string? id, JsonObject? update)
+    private void ObserveUsage(string? id, JsonObject? update, bool start = false)
     {
         if (id is null) return;
-        if (usageMessage != id) { usageMessage = id; requestUsage.Clear(); }
-        if (update is null) return;
+        if (usageMessage != id)
+        {
+            if (!observedRequests.Add(id)) return;
+            usageMessage = id;
+            requestUsage.Clear();
+        }
+        if (update is null && !start) return;
         foreach (var key in new[] { "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens" })
-            if (update.Number(key) is { } next && !(key == "output_tokens" && requestUsage.Number(key) > next))
+            if (update.Number(key) is { } next && next >= 0 &&
+                (key != "output_tokens" || !(requestUsage.Number(key) > next)))
                 requestUsage[key] = next;
         var input = requestUsage.Number("input_tokens");
         var cached = requestUsage.Number("cache_read_input_tokens");
@@ -221,48 +245,40 @@ internal sealed partial class ClaudeSession
         Usage(usage);
     }
 
-    private void Assistant(JsonObject data, string? parent)
+    private void Assistant(JsonObject data)
     {
         if (data.Object("message") is not { } message) return;
         var id = message.Text("id") ?? data.Text("uuid") ?? "msg";
-        if (parent is null)
-        {
-            ObserveUsage(id, message.Object("usage"));
-            StopReason(message.Text("stop_reason"));
-            Served(message.Text("model"));
-        }
-        else if (message.Text("model") is { } model && activeTools.TryGetValue(parent, out var child) &&
-            child.Text("kind") == "subagent" && child.Text("model") != model)
-        {
-            child["model"] = model;
-            Item(parent, child);
-        }
-        var start = blocks.GetValueOrDefault(id);
+        ObserveUsage(message.Text("id"), message.Object("usage"));
+        StopReason(message.Text("stop_reason"));
+        var (start, previous) = blocks.GetValueOrDefault(id);
+        var current = message.Text("model");
+        if (current != previous) Served(current);
         var offset = 0;
         foreach (var block in message.Rows("content"))
         {
             var key = $"{id}:{start + offset}";
             switch (block.Text("type"))
             {
-                case "text": Item(key, TextItem(block.Text("text") ?? ""), true, parent); break;
+                case "text": Item(key, TextItem(block.Text("text") ?? ""), true); break;
                 case "thinking":
                     var summary = data["narration_block_indexes"] is JsonArray list && list.Any(v => v?.ToString() == offset.ToString());
                     var thought = TextItem(block.Text("thinking") ?? block.Text("text") ?? "", !summary);
                     if (summary) thought["summarized"] = true;
-                    Item(key, thought, true, parent);
+                    Item(key, thought, true);
                     break;
-                case "tool_use": StartTool(block, parent); break;
-                case "fallback" when parent is null: Served(block.Object("to").Text("model"), block.Object("from").Text("model")); break;
+                case "tool_use": StartTool(block, null); break;
+                case "fallback": Served(block.Object("to").Text("model"), block.Object("from").Text("model")); break;
             }
             offset++;
         }
-        blocks[id] = start + offset;
+        blocks[id] = (start + offset, current);
     }
 
-    private void User(JsonObject data, string? parent)
+    private void User(JsonObject data)
     {
         var results = data.Object("message").Rows("content").Where(block => block.Text("type") == "tool_result").ToArray();
-        if (parent is null && data.Text("uuid") is { } uuid)
+        if (data.Text("uuid") is { } uuid)
         {
             if (steerIds.Remove(uuid, out var request))
                 Emit(AgentKind.SteerCheckpoint, new JsonObject { ["request_id"] = request, ["checkpoint_id"] = uuid });
@@ -272,7 +288,7 @@ internal sealed partial class ClaudeSession
                 Emit(AgentKind.TurnCheckpoint, new JsonObject { ["turn_id"] = TurnId, ["checkpoint_id"] = uuid });
             }
         }
-        foreach (var result in results) EndTool(result, data.Object("tool_use_result"), parent);
+        foreach (var result in results) EndTool(result, data.Object("tool_use_result"), null);
     }
 
     private async Task ReadWindowAsync()
@@ -296,30 +312,39 @@ internal sealed partial class ClaudeSession
         var failed = data.Flag("is_error") || data.Text("subtype")?.StartsWith("error") == true;
         if (failed && !Interrupted)
         {
-            Error(data.Text("result") ?? data.Strings("errors").FirstOrDefault() ?? "Claude could not complete the request.");
+            Error(data.Trimmed("result") ?? data.Strings("errors").FirstOrDefault() ?? "Claude could not complete the request.");
             if (reset is not null) Emit(AgentKind.UsageLimitReached, new JsonObject { ["resets_at"] = reset });
         }
         reset = null;
+        JsonObject? final = null;
         if (data.Object("usage") is { } aggregate)
         {
             var servedUsage = data.Object("modelUsage");
-            var active = servedUsage.Object(served ?? "") ?? servedUsage?.FirstOrDefault().Value as JsonObject;
-            var usage = LastUsage?.Copy() ?? ProviderContent.Usage(aggregate.Number("input_tokens"),
-                aggregate.Number("output_tokens"), aggregate.Number("cache_read_input_tokens"));
-            usage["context_window"] = window ?? active.Number("contextWindow");
-            usage["turn_processed_tokens"] = new[] { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens" }
-                .Sum(key => aggregate.Number(key) ?? 0);
-            usage["cost_usd"] = data["total_cost_usd"]?.DeepClone();
-            usage["duration_ms"] = data.Number("duration_ms");
-            Usage(usage);
+            var active = servedUsage?.FirstOrDefault(row => served is not null && (row.Key.Split('[')[0] == served ||
+                row.Value.Text("canonicalModel") == served)).Value as JsonObject;
+            active ??= servedUsage is { Count: 1 } ? servedUsage.First().Value as JsonObject : null;
+            final = LastUsage?.Copy() ?? priorUsage?.Copy() ?? ProviderContent.Usage(null, null);
+            if (LastUsage is null && final.Text("freshness") == "current") final["freshness"] = "last_known";
+            var size = active.Number("contextWindow") ?? final.Number("context_window");
+            final["context_window"] = window is { } limit && size is { } maximum ? Math.Min(limit, maximum) : window ?? size;
+            var values = new[] { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens" }
+                .Select(aggregate.Number).OfType<long>().ToArray();
+            final["turn_processed_tokens"] = values.Length > 0 ? values.Sum() : null;
+            final["total_processed_tokens"] = null;
+            final["cost_usd"] = data["total_cost_usd"]?.DeepClone();
+            final["duration_ms"] = data.Number("duration_ms");
+            priorUsage = final;
         }
         if (!failed && blocks.Count == 0 && data.Trimmed("result") is { } output) Item(NewId("answer"), TextItem(output), true);
         DrainSteers(false);
         BackgroundCount();
-        Finish(failed ? "failed" : "completed");
+        if (!failed && blocks.Count > 0) Interrupted = false;
+        Finish(failed ? "failed" : "completed", usage: final);
         blocks.Clear();
+        observedRequests.Clear();
         stopReasons.Clear();
-        messages.Clear();
-        Observe(ReadWindowAsync());
+        streamId = null;
+        usageMessage = null;
+        requestUsage.Clear();
     }
 }

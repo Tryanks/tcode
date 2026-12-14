@@ -122,21 +122,11 @@ internal sealed partial class ClaudeSession
         var path = input.Text("file_path") ?? input.Text("notebook_path");
         if (path is null) return [];
         var edits = name == "MultiEdit" ? input.Rows("edits") : [input];
-        var hunks = new List<string>();
-        foreach (var edit in edits)
-        {
-            var old = edit.Text("old_string");
-            var next = edit.Text("new_string") ?? edit.Text("content") ?? edit.Text("new_source");
-            if (old is null && next is null) continue;
-            var from = string.IsNullOrEmpty(old) ? [] : old.Split('\n');
-            var to = string.IsNullOrEmpty(next) ? [] : next.Split('\n');
-            hunks.Add($"@@ -1,{from.Length} +1,{to.Length} @@");
-            hunks.AddRange(from.Select(line => "-" + line));
-            hunks.AddRange(to.Select(line => "+" + line));
-        }
+        var diff = ProviderContent.LineDiff(edits.Select(edit => (
+            edit.Text("old_string"), edit.Text("new_string") ?? edit.Text("content") ?? edit.Text("new_source"))));
         return new JsonArray(new JsonObject
         {
-            ["path"] = path, ["kind"] = name == "Write" ? "create" : "modify", ["diff"] = hunks.Count == 0 ? null : string.Join('\n', hunks)
+            ["path"] = path, ["kind"] = name == "Write" ? "create" : "modify", ["diff"] = diff
         });
     }
 }

@@ -7,6 +7,24 @@ namespace Tcode.Host.Providers;
 
 internal static partial class ProviderContent
 {
+    internal static string? LineDiff(IEnumerable<(string? Old, string? New)> edits)
+    {
+        var lines = new List<string>();
+        foreach (var (before, after) in edits)
+        {
+            Add(before, "-");
+            Add(after, "+");
+        }
+        return lines.Count > 0 ? string.Join('\n', lines) : null;
+
+        void Add(string? text, string marker)
+        {
+            if (text is null) return;
+            using var reader = new StringReader(text);
+            while (reader.ReadLine() is { } line) lines.Add(marker + line);
+        }
+    }
+
     internal static (string Text, JsonObject[] Files) Fold(JsonObject args, Func<string, bool> accepts)
     {
         var text = args.Text("text") ?? "";

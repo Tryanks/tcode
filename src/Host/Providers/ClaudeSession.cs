@@ -223,10 +223,7 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
                 foreach (var id in tasks) await ControlAsync("stop_task", new JsonObject { ["task_id"] = id }, cancel);
                 break;
             case SessionVerb.MoveToBackground:
-                var item = data.Required("item_id");
-                var moved = await ControlAsync("background_tasks", new JsonObject { ["tool_use_id"] = item }, cancel);
-                if (moved.Flag("backgrounded", true)) Background(item);
-                else Warn("Claude could not move this task to the background.");
+                await MoveTaskAsync(data.Required("item_id"), cancel);
                 break;
             case SessionVerb.PreviewRewind:
             case SessionVerb.Rewind:

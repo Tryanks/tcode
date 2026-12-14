@@ -10,7 +10,7 @@ internal sealed partial class ClaudeSession
     private readonly Dictionary<string, string> parents = [];
     private readonly Dictionary<string, (string From, string To)> childTrees = [];
     private readonly Dictionary<string, Task> tails = [];
-    private readonly HashSet<string> draining = [];
+    private readonly Dictionary<string, JsonObject> draining = [];
     private readonly HashSet<string> childRecords = [];
     private string? previousCwd;
 
@@ -42,7 +42,7 @@ internal sealed partial class ClaudeSession
         switch (kind)
         {
             case "subagent":
-                item["summary"] = result.Text("handback") ?? result.Text("handbackReport") ?? output;
+                item["summary"] = result.Text("status") == "async_launched" ? null : Handback(result, output) ?? item.Text("summary");
                 break;
             case "command_execution":
                 item["exit_code"] = result.Number("exitCode");
@@ -96,6 +96,29 @@ internal sealed partial class ClaudeSession
         return item;
     }
 
+    internal static JsonObject? CommandChanges(string id, JsonObject? result)
+    {
+        if (result.Object("bashEditDiff") is not { } edits) return null;
+        var changes = new JsonArray();
+        var known = new HashSet<string>();
+        foreach (var file in edits.Rows("files"))
+        {
+            if (file.Text("filePath") is not { } path) continue;
+            known.Add(path);
+            changes.Add(new JsonObject
+            {
+                ["path"] = path, ["kind"] = file.Flag("created") ? "create" : file.Flag("deleted") ? "delete" : "modify",
+                ["diff"] = file["hunks"] is JsonArray hunks ? StructuredPatch(hunks) : null
+            });
+        }
+        foreach (var path in edits.Strings("changedFiles"))
+            if (known.Add(path)) changes.Add(new JsonObject { ["path"] = path, ["kind"] = "changed", ["diff"] = null });
+        return changes.Count == 0 ? null : new JsonObject
+        {
+            ["kind"] = "file_change", ["status"] = "completed", ["command"] = id, ["changes"] = changes
+        };
+    }
+
     private static string? StructuredPatch(JsonArray patch)
     {
         var lines = new List<string>();
@@ -140,6 +163,7 @@ internal sealed partial class ClaudeSession
     private void EndTool(JsonObject block, JsonObject? result, string? parent)
     {
         if (block.Text("tool_use_id") is not { } id || !activeTools.TryGetValue(id, out var item)) return;
+        deferredMoves.Remove(id);
         var kind = item.Text("kind");
         var name = item.Text("name") ?? "";
         var backgroundId = kind switch
@@ -174,16 +198,20 @@ internal sealed partial class ClaudeSession
             LinkTasks();
         }
         else CompleteTool(id, item, parent);
+        if (kind == "command_execution" && CommandChanges(id, result) is { } changes)
+            Item(id + ":changes", changes, true, parent);
     }
 
     private void CompleteTool(string id, JsonObject item, string? parent)
     {
         if (!activeTools.Remove(id)) return;
+        if (parent is not null) completedChildren.Add(id);
+        deferredMoves.Remove(id);
         parents.Remove(id);
         if (!tails.Remove(id, out var tail)) Item(id, item, true, parent);
         else
         {
-            draining.Add(id);
+            draining[id] = item;
             Observe(DrainAsync());
             async Task DrainAsync()
             {
@@ -191,6 +219,7 @@ internal sealed partial class ClaudeSession
                 finally
                 {
                     draining.Remove(id);
+                    preferredTranscripts.Remove(id);
                     Item(id, item, true, parent);
                 }
             }
@@ -236,7 +265,8 @@ internal sealed partial class ClaudeSession
                 activeTools[id] = initial;
             }
             if (initial is not null) Item(id, initial, parent: parents.GetValueOrDefault(id));
-            if (data.Flag("is_backgrounded")) Background(id, parents.GetValueOrDefault(id));
+            if (deferredMoves.Remove(id) && !data.Flag("is_backgrounded")) Observe(MoveTaskAsync(id, Stopping));
+            if (parents.ContainsKey(id) && data.Flag("is_backgrounded")) Background(id, parents.GetValueOrDefault(id));
             if (task is not null && childTrees.Remove(task, out var movement))
                 Emit(AgentKind.SessionMoved, new JsonObject { ["from"] = movement.From, ["to"] = movement.To, ["parent_item_id"] = id });
             if (task is not null && initial.Text("kind") == "subagent" && !tails.ContainsKey(id) && SessionId is { } session)
@@ -249,12 +279,32 @@ internal sealed partial class ClaudeSession
             return;
         }
         if (!activeTools.TryGetValue(id, out var item)) return;
-        var state = data.Object("patch").Text("status") ?? data.Text("status");
-        item["status"] = state switch { "completed" => "completed", "failed" => "failed", "killed" or "stopped" => "interrupted", _ => "in_progress" };
-        if ((data.Text("handback") ?? data.Text("handback_report") ?? data.Text("summary")) is { } summary)
-            item[item.Text("kind") == "command_execution" ? "output" : "summary"] = summary;
-        if (item.Text("status") == "in_progress") Item(id, item, parent: parents.GetValueOrDefault(id));
-        else CompleteTool(id, item, parents.GetValueOrDefault(id));
+        if (data.Text("subtype") == "task_updated")
+        {
+            if (item.Text("kind") != "subagent" || data.Object("patch").Text("status") is not { } state) return;
+            item["status"] = state switch
+            {
+                "completed" or "failed" => state, "killed" => "interrupted", _ => "in_progress"
+            };
+            if (!tails.ContainsKey(id) || item.Text("status") == "in_progress")
+                Item(id, item, parent: parents.GetValueOrDefault(id));
+            return;
+        }
+        if (tails.ContainsKey(id) && data.Trimmed("output_file") is { } output && Path.IsPathFullyQualified(output) &&
+            Path.GetFileName(output) == task + ".output") preferredTranscripts[id] = output;
+        string status = data.Text("status") switch
+        {
+            "completed" => "completed", "killed" or "stopped" => "interrupted", _ => "failed"
+        };
+        item["status"] = status;
+        var summary = Handback(data, data.Text("summary"));
+        if (item.Text("kind") == "command_execution")
+        {
+            if (item.Trimmed("output") is null) item["output"] = summary ?? "";
+            item["exit_code"] = status == "completed" ? 0 : null;
+        }
+        else if (summary is not null || data.ContainsKey("handback")) item["summary"] = summary;
+        CompleteTool(id, item, parents.GetValueOrDefault(id));
     }
 
     private void LinkTasks()
@@ -314,27 +364,6 @@ internal sealed partial class ClaudeSession
                 live = true;
             }
             await Task.Delay(700, Stopping);
-        }
-    }
-
-    private async Task TailChildAsync(string session, string task, string id)
-    {
-        if (!AccountFiles.FileName(task)) return;
-        var reader = new TranscriptReader();
-        while (!Stopping.IsCancellationRequested)
-        {
-            bool last = draining.Contains(id);
-            if (reader.Path is null && await Task.Run(() => Transcript(session), Stopping) is { } file)
-                reader.Path = Path.Combine(Path.GetDirectoryName(file)!, session, "subagents", $"agent-{task}.jsonl");
-            if (reader.Path is not null && File.Exists(reader.Path))
-                foreach (var entry in await reader.ReadAsync(null, Stopping))
-                {
-                    if (entry.Text("uuid") is { } uuid && !childRecords.Add(uuid)) continue;
-                    if (entry.Text("type") == "assistant") Assistant(entry, id);
-                    if (entry.Text("type") == "user") User(entry, id);
-                }
-            if (last) return;
-            await Task.Delay(220, Stopping);
         }
     }
 }

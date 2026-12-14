@@ -41,7 +41,7 @@ internal sealed partial class OpenCodeSession
             var created = name == "write" && output?.StartsWith("Created file", StringComparison.Ordinal) == true;
             var change = new JsonObject { ["path"] = path, ["kind"] = created ? "create" : "modify" };
             if (created && input.Text("content") is { Length: > 0 } content)
-                change["diff"] = string.Join('\n', content.TrimEnd('\n').Split('\n').Select(line => "+" + line));
+                change["diff"] = ProviderContent.LineDiff([(null, content)]);
             result.Add(change);
         }
         return result;

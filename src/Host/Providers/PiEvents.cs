@@ -125,7 +125,7 @@ internal sealed partial class PiSession
             item = CommandItem(input.Text("command") ?? "", item.Text("output") ?? "", status, result.Object("structuredContent").Number("exit_code"));
         if (name is "edit" or "write" && input.Text("path") is { } path)
         {
-            var diff = name == "write" && input.Text("content") is { } text ? string.Join('\n', text.Split('\n').Select(line => "+" + line))
+            var diff = name == "write" && input.Text("content") is { } text ? ProviderContent.LineDiff([(null, text)])
                 : result.Object("details").Text("patch");
             item = new JsonObject
             {
