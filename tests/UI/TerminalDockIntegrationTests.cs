@@ -44,9 +44,21 @@ public sealed class TerminalDockIntegrationTests
             }
             void Click(string name)
             {
-                Wait(() => Find(name).Length > 0);
-                app.Click(name);
+                Point center = default;
+                Wait(() =>
+                {
+                    var target = Find(name).SingleOrDefault(n => n.TestIdentifier == name);
+                    if (target is not { IsMounted: true }) return false;
+                    center = UITest.CenterOf(target);
+                    for (var hit = app.Host.HitTest(center); hit != null; hit = hit.Parent)
+                        if (hit == target) return true;
+                    return false;
+                }, $"click {name}");
+                app.Window.Click(center);
+                app.RunUntilIdle();
             }
+            string PaneId(string? except = null) => Find("terminal-grid-")
+                .Select(n => n.TestIdentifier!["terminal-grid-".Length..]).Single(id => id != except);
             bool Written(string file, string expected)
             {
                 string output = Path.Join(path, file);
@@ -58,8 +70,8 @@ public sealed class TerminalDockIntegrationTests
                 Wait(() => Find("message-input").Length > 0);
                 Click("toggle-terminal-dock");
                 Wait(() => Find("terminal-grid-").Length == 1);
-                var original = Find("terminal-grid-").Single();
-                app.Click(original);
+                string original = PaneId();
+                Click($"terminal-grid-{original}");
                 Wait(() => app.Window.TextInput.IsActive);
                 app.Commit("echo ");
                 string word = OperatingSystem.IsWindows() ? "commit" : "中文";
@@ -91,27 +103,29 @@ public sealed class TerminalDockIntegrationTests
                 var halves = Find("terminal-grid-").Select(n => n.BoundsInWindow).OrderBy(r => r.X).ToArray();
                 Assert.IsTrue(halves[0].Width > 100 && halves[1].Width > 100 && halves[0].X + halves[0].Width <= halves[1].X);
                 Assert.IsTrue(halves.All(r => r.Height > 30), $"Split panel bounds: {halves[0]}, {halves[1]}");
-                app.Click(Find("terminal-grid-").Last());
+                string horizontal = PaneId(original);
+                Click($"terminal-grid-{horizontal}");
                 app.Commit("echo split > split.txt");
                 app.Press(Key.Enter);
                 Wait(() => Written("split.txt", "split"));
-                app.Click(Find("terminal-close-").Last());
+                Click($"terminal-close-{horizontal}");
                 Wait(() => Find("terminal-grid-").Length == 1);
                 Click("terminal-split-vertical");
                 Wait(() => Find("terminal-grid-").Length == 2);
                 var stacked = Find("terminal-grid-").Select(n => n.BoundsInWindow).OrderBy(r => r.Y).ToArray();
                 Assert.IsTrue(stacked[0].Height > 30 && stacked[1].Height > 30 && stacked[0].Y + stacked[0].Height <= stacked[1].Y);
-                app.Click(Find("terminal-tab-").First());
-                Wait(() => Find("terminal-").Any(n => n.IsFocused && n.TestIdentifier == original.TestIdentifier!.Replace("grid-", "")));
+                string vertical = PaneId(original);
+                Click($"terminal-tab-{original}");
+                Wait(() => app.FocusedNode?.TestIdentifier == $"terminal-{original}");
                 app.Commit("echo first > first.txt");
                 app.Press(Key.Enter);
                 Wait(() => Written("first.txt", "first"));
-                app.Click(Find("terminal-close-").Last());
+                Click($"terminal-close-{vertical}");
                 Wait(() => Find("terminal-grid-").Length == 1);
                 app.Window.Resize(new Size(460, 790), 1);
                 app.Window.SetKeyboardInsets(new Edges(0, 0, 0, 180));
                 Wait(() => Find("terminal-grid-").Single().BoundsInWindow.Width < 460);
-                app.Click(Find("terminal-grid-").Single());
+                Click($"terminal-grid-{original}");
                 Wait(() => Find("terminal-special-keys").Length == 1);
                 Click("terminal-key-control");
                 Assert.IsTrue(app.Window.TextInput.IsActive);
