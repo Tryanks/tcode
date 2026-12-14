@@ -62,10 +62,10 @@ public sealed partial class Workspace
                 Fact("pull_request", Value($"#{key["number"]} {snapshot["title"]}")),
                 Fact("into", Value($"{snapshot["base_branch"]} ← {snapshot["head_branch"]}", true)),
                 Fact("head", Dynamic(() => action.Value is { } state ? Value(string.Concat(ToolString(state, "head").Take(7)), true)
-                    : new ComposerSpinner().Width(16).Height(16)))).AlignItems(Align.Stretch).Gap(6);
+                    : Fuju.Fluent.FluentUI.ProgressRing().Width(16).Height(16)))).AlignItems(Align.Stretch).Gap(6);
             Node MethodOptions()
             {
-                if (action.Value == null) return new ComposerSpinner().Width(16).Height(16);
+                if (action.Value == null) return Fuju.Fluent.FluentUI.ProgressRing().Width(16).Height(16);
                 var methods = ToolItems(action.Value["merge_methods"]).Select(m => m.ToString()).ToArray();
                 if (methods.Length < 2) return Value(selected.Value == "" ? "" : Method(selected.Value));
                 var choices = Row().Padding(2).CornerRadius(8).Background(Design.Secondary).AccessibleName(Label("method"));

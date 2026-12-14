@@ -344,7 +344,7 @@ public sealed partial class Workspace
         void Diff() { OpenTool("diff"); if (turn.Length > 0) ChooseScope(turn); }
         static Node Counts(int plus, int minus) => Row(
             Text("+" + plus).Font(CodeFont).FontSize(12).Color(FileAdd),
-            Text("−" + minus).Font(CodeFont).FontSize(12).Color(StopInk)).Gap(4).AlignItems(Align.Center);
+            Text("−" + minus).Font(CodeFont).FontSize(12).Color(Design.Negative)).Gap(4).AlignItems(Align.Center);
         string title = L("chat.changed_files").Replace("%{count}", data.Length.ToString());
         if (partial) title += " " + L("chat.changed_files_partial");
         var header = Row(RequestTile("files"), Text(title).FontSize(14).MaxLines(1).MinWidth(0).Grow(),

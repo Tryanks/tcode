@@ -1,78 +1,70 @@
 using Fuju;
-using Fuju.Accessibility;
-using Fuju.Animation;
-using Fuju.Theming;
+using Fuju.Fluent;
 using static Fuju.UI;
+using static Fuju.Fluent.FluentUI;
 
 namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private static readonly ColorToken StopInk = ColorToken.Define(Color.Hex(0xFF3B30), Color.Hex(0xFF453A));
-    private static readonly ColorToken StopFill = ColorToken.Define(Color.Hex(0xFF3B30).WithAlpha(.2f), Color.Hex(0xFF453A).WithAlpha(.2f));
-
-    private Node DesktopPrimaryAction(string host, string id, MessageDraft draft, bool running, bool relay)
+    private Node SendControls(string host, string id, MessageDraft draft)
     {
-        bool preparing = Flag(SessionStatus, "preparing_turn"), worktree = Flag(SessionStatus, "preparing_worktree");
+        bool running = SessionStatus?["running_turn"] != null;
+        bool preparing = Flag(SessionStatus, "preparing_turn");
+        bool worktree = Flag(SessionStatus, "preparing_worktree");
+        bool relay = SessionStatus?["relay_confirmation"] != null;
+        bool question = BlockingQuestion != null;
+        bool feedback = Elements(SessionStatus?["pending_approvals"]).Any(row => Field(row["kind"], "kind") == "plan");
+        bool queue = running && !relay && !question && !feedback;
+        bool steerable = queue && Flag(SessionStatus, "supports_steering");
+        string label = L(question ? "userinput.submit_custom" : relay ? "composer.relay_confirm" : "composer.send");
+
+        Node Stop(float side) => Design.IconButton("square", L("composer.stop"),
+            () => Command("interrupt", new() { ["session_id"] = id }), 13, side)
+            .Background(Design.Secondary).Foreground(Design.Negative).CornerRadius(side / 2)
+            .Enabled(!Flag(SessionStatus, "stopping") && !ViewOnly).TestId("stop-turn");
+        Node Submit(bool compact) => ComposerArrow(locale, compact, queue, steerable, label,
+            () => CanSend(draft), steer => _ = SubmitMessage(host, id, draft, steer));
+
+        if (Design.Compact)
+        {
+            if (worktree) return ProgressRing().Width(24).Height(24).AccessibleName(L("composer.preparing_worktree"));
+            if (!running && !preparing) return Submit(true);
+            return Show(() => CanSend(draft) || draft.Busy.Value, () => Submit(true), () => Stop(44));
+        }
         var row = Row().Gap(8).AlignItems(Align.Center);
-        if (running || preparing || worktree) row.Add(new ComposerSpinner().Width(16).Height(16));
-        if (running && Flag(SessionStatus, "supports_steering") || !(running || preparing || worktree))
-        {
-            string action = L(relay ? "composer.relay_confirm" : running ? "composer.steer_tooltip" : "composer.send");
-            row.Add(Design.IconButton("arrow-up", action, () => _ = SubmitMessage(host, id, draft, false), 16, 32)
-                .Background(Design.Blue).Foreground(Color.White).CornerRadius(16)
-                .Disabled(style => style.Background(Design.Blue).Foreground(Color.White).Opacity(.5f))
-                .Enabled(() => CanSend(draft)).TestId(running ? "steer-turn" : "send-message"));
-        }
-        if (running || preparing)
-        {
-            string label = L("composer.stop");
-            row.Add(Stack(Stack().Width(11).Height(11).CornerRadius(2).Background(StopInk))
-                .Width(32).Height(32).AlignItems(Align.Center).CornerRadius(16).Background(StopFill)
-                .Role(SemanticRole.Button).Clickable(() => Command("interrupt", new() { ["session_id"] = id }))
-                .AccessibleName(label).ToolTip(label).Enabled(!Flag(SessionStatus, "stopping")).TestId("stop-turn"));
-        }
+        if (running || preparing || worktree) row.Add(ProgressRing().Width(16).Height(16));
+        if (!worktree && (!preparing || running)) row.Add(Submit(false));
+        if (running || preparing) row.Add(Stop(32));
         else if (worktree) row.Add(Text(L("composer.preparing_worktree")).FontSize(12).Foreground(Design.Muted));
         return row;
     }
 
-    // The original Loader icon has eight round-ended spokes and turns once every 800 ms.
-    private sealed class ComposerSpinner : Component, IAnimator
+    internal static Node ComposerArrow(Locale locale, bool compact, bool queue, bool steerable, string label,
+        Func<bool> enabled, Action<bool> submit)
     {
-        private readonly Signal<float> turn = new(0);
-        private TimeSpan start;
-
-        protected override void OnMount()
+        var steer = steerable && !compact;
+        var queueLabel = locale.Get("mobile.queue");
+        var steerLabel = locale.Get("mobile.steer");
+        var action = steer ? locale.Get("composer.steer_tooltip") : queue ? queueLabel : label;
+        float side = compact ? 44 : 32;
+        var arrow = Design.IconButton("arrow-up", action, () => submit(steer), 16, side)
+            .Background(Design.Blue).Foreground(Color.White).CornerRadius(side / 2)
+            .Disabled(style => style.Background(Design.Blue).Foreground(Color.White).Opacity(.5f))
+            .Enabled(enabled).TestId(steerable ? "steer-turn" : "send-message");
+        if (!steerable) return arrow;
+        arrow.ContextMenu(MenuFlyoutItem(queueLabel, () => submit(false), isEnabled: enabled),
+            MenuFlyoutItem(steerLabel, () => submit(true), isEnabled: enabled));
+        if (!compact) return arrow;
+        var armed = new Signal<bool>(false);
+        arrow.Draggable(e =>
         {
-            base.OnMount();
-            if (WindowHost is not { } host) return;
-            start = host.Clock.Now;
-            host.Clock.Add(this);
-        }
-
-        protected override void OnUnmount()
-        {
-            WindowHost?.Clock.Remove(this);
-            base.OnUnmount();
-        }
-
-        public bool Tick(TimeSpan now, bool reduceMotion)
-        {
-            float elapsed = reduceMotion ? 0 : (float)((now - start).TotalMilliseconds % 800 / 800);
-            turn.Value = (1 - MathF.Cos(MathF.PI * elapsed)) * .5f;
-            return !reduceMotion;
-        }
-
-        protected override Node Build() => Canvas(context =>
-        {
-            var ink = context.Resolve(Design.Blue);
-            for (int i = 0; i < 8; i++)
-            {
-                float angle = MathF.Tau * (turn.Value + i / 8f);
-                float x = MathF.Sin(angle), y = -MathF.Cos(angle);
-                context.DrawLine(new Point(8 + x * 4, 8 + y * 4), new Point(8 + x * 6.667f, 8 + y * 6.667f),
-                    ink, 1.333f);
-            }
-        }).Width(16).Height(16);
+            bool above = e.Position.Y < -8;
+            armed.Value = above && e.Phase is not (DragPhase.Ended or DragPhase.Cancelled);
+            if (e.Phase == DragPhase.Ended && e.Position.Y <= side && enabled()) submit(above);
+        }, threshold: 3);
+        return Column(arrow, Text(() => armed.Value ? steerLabel : queueLabel).FontSize(11)
+            .Foreground(() => AppWindow.Current.Theme.Get(armed.Value ? Design.Blue : Design.Muted)))
+            .AlignItems(Align.Center);
     }
 }

@@ -111,7 +111,7 @@ public sealed partial class Workspace
         if (!string.IsNullOrEmpty(path))
             labels.Add(Text(path).Font(Design.Mono).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1));
         return Row(Design.Icon(HarnessMark(kind), 16), labels,
-            (kind != "acp" && (snapshot == null || (bool?)snapshot["checking"] == true) ? new ComposerSpinner().Width(14).Height(14).AccessibleName(L("providers.status.checking")) : Design.IconButton("rotate-ccw", L("providers.harness.recheck"), () =>
+            (kind != "acp" && (snapshot == null || (bool?)snapshot["checking"] == true) ? Fuju.Fluent.FluentUI.ProgressRing().Width(14).Height(14).AccessibleName(L("providers.status.checking")) : Design.IconButton("rotate-ccw", L("providers.harness.recheck"), () =>
             {
                 Command("refresh_provider_status");
                 Command("check_provider_versions");

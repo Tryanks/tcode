@@ -547,26 +547,6 @@ public sealed partial class Workspace
         Content = () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return build(); })).MaxHeight(380)
     });
 
-    private Node SendControls(string host, string id, MessageDraft draft)
-    {
-        bool running = SessionStatus?["running_turn"] != null, relay = SessionStatus?["relay_confirmation"] != null;
-        if (!Design.Compact) return DesktopPrimaryAction(host, id, draft, running, relay);
-        var actions = Wrap().Gap(3);
-        if (running && Flag(SessionStatus, "supports_steering"))
-            actions.Add(SubtleButton(L("mobile.steer"), async () => await SubmitMessage(host, id, draft, true))
-                .FontSize(12).Enabled(() => CanSend(draft)));
-        if (running)
-            actions.Add(Design.IconButton("square", L("composer.stop"), () => Command("interrupt", new() { ["session_id"] = id }), 12, 44).Foreground(Design.Negative)
-                .AccessibleName(L("composer.stop")).ToolTip(L("composer.stop")).Enabled(!Flag(SessionStatus, "stopping"))
-                .Width(44).Height(44).CornerRadius(22).TestId("stop-turn"));
-        string action = L(relay ? "composer.relay_confirm" : running ? "mobile.queue" : "composer.send");
-        actions.Add(Design.IconButton("arrow-up", action, () => _ = SubmitMessage(host, id, draft, false), 16, 44)
-            .Background(Design.Blue).Foreground(Fuju.Color.Rgb(255, 255, 255)).CornerRadius(22)
-            .Disabled(s => s.Background(Design.Blue).Foreground(Fuju.Color.Rgb(255, 255, 255)).Opacity(.5f))
-            .Enabled(() => CanSend(draft)).TestId("send-message"));
-        return actions;
-    }
-
     private void SetProviderOption(string key, JsonNode? value) => Command("set_active_option",
         new() { ["session_id"] = SessionId, ["id"] = key, ["value"] = value?.DeepClone() });
 

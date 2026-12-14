@@ -194,7 +194,7 @@ public sealed partial class Workspace
                 {
                     vectorFallback = null;
                     window.Post(() => { if (!closed) stage.Picture.ImageSource = vector; });
-                    return new ComposerSpinner().Width(16).Height(16);
+                    return Fuju.Fluent.FluentUI.ProgressRing().Width(16).Height(16);
                 }
                 string? message = transfer.Value switch
                 {
@@ -204,7 +204,7 @@ public sealed partial class Workspace
                     _ => null
                 };
                 if (message != null) return Text(message).FontSize(14).Color(Design.Muted);
-                return original == null || !IsLocalHost ? new ComposerSpinner().Width(16).Height(16) : Design.Icon("image", 16);
+                return original == null || !IsLocalHost ? Fuju.Fluent.FluentUI.ProgressRing().Width(16).Height(16) : Design.Icon("image", 16);
             }).AlignSelf(Align.Center, Align.Center);
             var bottom = Dynamic(() =>
             {

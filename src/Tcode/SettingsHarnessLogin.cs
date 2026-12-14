@@ -62,7 +62,7 @@ public sealed partial class Workspace
                         body.Add(SettingsDetailText(L("providers.login.failed").Replace("%{message}", reason)).Color(Design.Negative));
                     actions.Add(AccentButton(L("providers.login.retry"), () => { seen = false; Begin(); }));
                 }
-                else body.Add(Row(new ComposerSpinner().Width(16).Height(16),
+                else body.Add(Row(Fuju.Fluent.FluentUI.ProgressRing().Width(16).Height(16),
                     SettingsDetailText(L("providers.login.waiting").Replace("%{name}", ProviderTitle(kind)))).AlignItems(Align.Center).Gap(8));
                 body.Add(actions);
                 return body;
