@@ -17,6 +17,7 @@
   <Target Name="PrepareIroh" BeforeTargets="PrepareForBuild" Condition="'$(IrohAsset)' != '' and '$(IrohBinary)' == '$(IrohDirectory)/$(IrohAsset)'" Inputs="$(MSBuildThisFileFullPath)" Outputs="$(IrohBinary)">
     <DownloadFile SourceUrl="$(IrohArchive)" DestinationFolder="$(IrohDirectory)" DestinationFileName="iroh.zip" Retries="2" />
     <VerifyFileHash File="$(IrohDirectory)/iroh.zip" Hash="$(IrohSha256)" Algorithm="SHA256" />
-    <Unzip SourceFiles="$(IrohDirectory)/iroh.zip" DestinationFolder="$(IrohDirectory)" Include="$(IrohAsset)" />
+    <Unzip SourceFiles="$(IrohDirectory)/iroh.zip" DestinationFolder="$(IrohDirectory)" />
+    <Error Condition="!Exists('$(IrohBinary)')" Text="The verified iroh archive does not contain $(IrohAsset)." />
   </Target>
 </Project>

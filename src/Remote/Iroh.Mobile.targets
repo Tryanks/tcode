@@ -23,7 +23,7 @@
           Inputs="$(MSBuildThisFileFullPath)" Outputs="$(IrohMobileDirectory)/installed">
     <DownloadFile SourceUrl="$(IrohMobileArchive)" DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="2" />
     <VerifyFileHash File="$(IrohMobileDirectory)/iroh.zip" Hash="$(IrohMobileHash)" Algorithm="SHA256" />
-    <Unzip Condition="'$(IrohPlatform)' == 'android'" SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" Include="jni/*/libiroh_ffi.so" />
+    <Unzip Condition="'$(IrohPlatform)' == 'android'" SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
     <Unzip Condition="'$(IrohPlatform)' == 'ios'" SourceFiles="$(IrohMobileDirectory)/iroh.zip" DestinationFolder="$(IrohMobileDirectory)" />
     <Touch Files="$(IrohMobileDirectory)/installed" AlwaysCreate="true" />
   </Target>
