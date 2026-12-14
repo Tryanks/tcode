@@ -84,10 +84,15 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
         }
     }
 
-    private void Send(JsonObject envelope)
+    private void Send(JsonObject envelope) => Queue(Frames.Encode(envelope));
+
+    private void Queue(byte[] packet, Queue<byte[]>? waiting = null)
     {
-        byte[] packet = Frames.Encode(envelope);
-        if (Interlocked.Add(ref queuedBytes, packet.Length) <= QueueLimit && outbound.Writer.TryWrite(packet)) return;
+        if (Interlocked.Add(ref queuedBytes, packet.Length) <= QueueLimit)
+        {
+            if (waiting == null && outbound.Writer.TryWrite(packet)) return;
+            if (waiting is { Count: < 4096 }) { waiting.Enqueue(packet); return; }
+        }
         Interlocked.Add(ref queuedBytes, -packet.Length);
         interrupted.Cancel();
     }
@@ -172,27 +177,52 @@ internal sealed class HostConnection(HostRuntime host, HostPeer peer)
             Reply(id, "ack", "Ok", Wire.Unit());
             return;
         }
+        // Subscribe before reading the snapshot so a concurrent append is never
+        // lost. Hold live frames against the normal connection budget until the
+        // matching initial event (or ack for an event-only topic) is on the wire.
+        Queue<byte[]>? waiting = new();
         void SendEvent(JsonObject data, ulong? requestId)
         {
             var envelope = new JsonObject { ["topic"] = topic.DeepClone(), ["event"] = data.DeepClone() };
             if (requestId is not null) envelope["request_id"] = requestId;
-            Send(Wire.Tag("event", envelope));
+            Queue(Frames.Encode(Wire.Tag("event", envelope)), requestId == null ? waiting : null);
         }
 
-        var subscription = host.Subscribe(call, data => SendEvent(data, null));
-        subscriptions.Add(key, subscription);
+        HostRuntime.Subscription? sub = null;
         try
         {
+            sub = host.Subscribe(call, data => SendEvent(data, null), loading: true);
+            subscriptions.Add(key, sub);
             var snapshot = await host.InvokeCoreAsync(kind, call);
-            if (!ReferenceEquals(subscriptions.GetValueOrDefault(key), subscription) || (string?)snapshot["type"] == "unit")
+            if (!ReferenceEquals(subscriptions.GetValueOrDefault(key), sub))
+            {
                 Reply(id, "ack", "Ok", Wire.Unit());
+                return;
+            }
+            // The host can revoke access while the snapshot is awaiting I/O.
+            host.CheckAccess(call, "subscribe");
+            if ((string?)snapshot["type"] == "unit") Reply(id, "ack", "Ok", Wire.Unit());
             else SendEvent(snapshot, id);
+            while (waiting.TryDequeue(out var packet))
+            {
+                if (outbound.Writer.TryWrite(packet)) continue;
+                Interlocked.Add(ref queuedBytes, -packet.Length);
+                interrupted.Cancel();
+                return;
+            }
+            waiting = null;
+            sub.SnapshotSent();
         }
         catch
         {
-            if (ReferenceEquals(subscriptions.GetValueOrDefault(key), subscription)) subscriptions.Remove(key);
-            subscription.Dispose();
+            if (ReferenceEquals(subscriptions.GetValueOrDefault(key), sub)) subscriptions.Remove(key);
+            sub?.Dispose();
             throw;
+        }
+        finally
+        {
+            if (waiting != null)
+                foreach (var packet in waiting) Interlocked.Add(ref queuedBytes, -packet.Length);
         }
     }
 

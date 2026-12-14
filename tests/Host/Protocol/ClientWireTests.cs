@@ -49,6 +49,71 @@ public sealed class ClientWireTests
     }
 
     [TestMethod]
+    [DataRow("active")]
+    [DataRow("revoked")]
+    [DataRow("unsubscribed")]
+    public async Task ASlowInitialSnapshotPrecedesDeltasAndChecksTheCurrentGrant(string state)
+    {
+        using var profile = new TemporaryProfile();
+        await using var host = new HostRuntime(profile.Root);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool revoked = false;
+        int reads = 0;
+        host.Authorizing += (call, _) =>
+        {
+            if (call.Type == "delayed" && revoked) throw new ProtocolException("revoked", "Access withdrawn.");
+        };
+        host.Topic("delayed", async call =>
+        {
+            if (++reads > 1) return Wire.Tag("newest");
+            reading.SetResult();
+            await finish.Task.WaitAsync(TimeSpan.FromSeconds(5), call.Cancel);
+            return Wire.Tag("initial");
+        });
+        host.Command("change", _ =>
+        {
+            host.Publish("delayed", Wire.Tag("appended"));
+            host.Invalidate("delayed");
+            host.Invalidate("delayed");
+            revoked = state == "revoked";
+            return Wire.Unit();
+        });
+        host.Query("ping", _ => Wire.Tag("pong"));
+        await using var slow = await Client.Open(host, new("slow"));
+        await using var writer = await Client.Open(host, new("writer"));
+        const string subscription = """{"id":1,"payload":{"type":"subscribe","content":{"topic":{"type":"delayed"}}}}""";
+        await slow.Send(subscription);
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await writer.Send("""{"id":21,"payload":{"type":"command","content":{"type":"change"}}}""");
+        Assert.AreEqual(21, (int?)(await writer.Read())["id"]);
+        Assert.AreEqual(1, reads);
+        if (state == "unsubscribed")
+        {
+            await slow.Send(subscription.Replace("subscribe", "unsubscribe").Replace(":1,", ":2,"));
+            Assert.AreEqual(2, (int?)(await slow.Read())["id"]);
+        }
+        finish.SetResult();
+        var first = await slow.Read();
+        if (state == "active")
+        {
+            Assert.AreEqual(1, (int?)first["request_id"]);
+            Assert.AreEqual("initial", (string?)first["event"]?["type"]);
+            Assert.AreEqual("appended", (string?)(await slow.Read())["event"]?["type"]);
+            Assert.AreEqual("newest", (string?)(await slow.Read())["event"]?["type"]);
+            Assert.AreEqual(2, reads);
+        }
+        else
+        {
+            Assert.AreEqual(1, (int?)first["id"]);
+            if (revoked) Assert.AreEqual("revoked", (string?)first["result"]?["Err"]?["code"]);
+            else Assert.IsNotNull(first["result"]?["Ok"]);
+        }
+        await slow.Send("""{"id":3,"payload":{"type":"query","content":{"type":"ping"}}}""");
+        Assert.AreEqual("pong", (string?)(await slow.Read())["result"]?["Ok"]?["type"]);
+    }
+
+    [TestMethod]
     public async Task TransportIdentityIsNotAnInputField()
     {
         using var profile = new TemporaryProfile();

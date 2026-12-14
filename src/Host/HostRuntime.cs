@@ -156,15 +156,16 @@ public sealed partial class HostRuntime : IAsyncDisposable
     {
         foreach (var sub in subscriptions.ToArray())
             if (sub.Call.Type == topic && filter(sub.Call))
-            {
-                if (sub.Refreshing) { sub.Dirty = true; continue; }
-                var refresh = RefreshAsync(sub);
-                if (!refresh.IsCompleted)
-                {
-                    refreshes.Add(refresh);
-                    _ = RemoveRefreshAsync(refresh);
-                }
-            }
+                ScheduleRefresh(sub);
+    }
+
+    private void ScheduleRefresh(Subscription sub)
+    {
+        if (sub.Refreshing) { sub.Dirty = true; return; }
+        var refresh = RefreshAsync(sub);
+        if (refresh.IsCompleted) return;
+        refreshes.Add(refresh);
+        _ = RemoveRefreshAsync(refresh);
     }
 
     private async Task RemoveRefreshAsync(Task refresh)
@@ -203,10 +204,13 @@ public sealed partial class HostRuntime : IAsyncDisposable
     }
 
     public IDisposable Subscribe(HostCall call, Action<JsonObject> send)
+        => Subscribe(call, send, loading: false);
+
+    internal Subscription Subscribe(HostCall call, Action<JsonObject> send, bool loading)
     {
         CheckAccess(call, "subscribe");
         if (!topics.ContainsKey(call.Type)) throw new ProtocolException("unknown_topic", $"Unknown topic {call.Type}.");
-        var sub = new Subscription(this, call, send);
+        var sub = new Subscription(this, call, send) { Refreshing = loading };
         subscriptions.Add(sub);
         try { Subscribed?.Invoke(call); }
         catch { sub.Dispose(); throw; }
@@ -219,12 +223,19 @@ public sealed partial class HostRuntime : IAsyncDisposable
         Disconnected?.Invoke(peer);
     }
 
-    private sealed class Subscription(HostRuntime host, HostCall call, Action<JsonObject> send) : IDisposable
+    internal sealed class Subscription(HostRuntime host, HostCall call, Action<JsonObject> send) : IDisposable
     {
         public HostCall Call => call;
         public bool Refreshing { get; set; }
         public bool Dirty { get; set; }
         public void Send(JsonObject message) => send(message);
+
+        internal void SnapshotSent()
+        {
+            Refreshing = false;
+            if (Dirty && host.subscriptions.Contains(this)) host.ScheduleRefresh(this);
+        }
+
         public void Dispose()
         {
             if (host.subscriptions.Remove(this)) host.Unsubscribed?.Invoke(call);
