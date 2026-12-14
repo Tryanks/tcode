@@ -14,18 +14,20 @@ public sealed partial class Workspace
             return new(column * cell.Width, row * cell.Height, cell.Width, cell.Height);
         }
 
-        public void Paint(CanvasContext context, Size cell, bool focused, bool blink, string composition, int insertion)
+        public void Paint(CanvasContext context, Size cell, bool focused, bool blink, string composition, int insertion,
+            int? firstRow = null)
         {
             var foreground = context.Foreground;
             var background = context.Resolve(Design.Popover);
             var selectionColor = context.Resolve(Design.Blue).WithAlpha(focused ? .32f : .2f);
             context.FillRect(new(0, 0, context.Size.Width, context.Size.Height), background);
-            bool cursorVisible = !Exited && Offset == 0 && CursorRow >= 0 && CursorColumn >= 0 &&
+            int start = Math.Clamp(firstRow ?? 0, 0, Rows);
+            bool cursorVisible = firstRow is null && !Exited && Offset == 0 && CursorRow >= 0 && CursorColumn >= 0 &&
                 Input.CursorVisible && CursorShape != "hidden" && (!focused || !Blinks || blink);
             bool block = cursorVisible && focused && CursorShape is "block" or "";
-            for (int row = 0; row < Rows && row * cell.Height < context.Size.Height; row++)
+            for (int row = 0; row < Rows - start && row * cell.Height < context.Size.Height; row++)
             {
-                var absolute = Top + row;
+                var absolute = Top + start + row;
                 var line = At(absolute);
                 int length = marked is { } span && absolute >= span.First.Line && absolute <= span.Last.Line
                     ? Columns : line.Cells.Length;
@@ -64,6 +66,7 @@ public sealed partial class Workspace
                         }
                 }
             }
+            if (firstRow is not null) return;
             var cursor = Caret(cell);
             if (focused && composition != "")
             {
