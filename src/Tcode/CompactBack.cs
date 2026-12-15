@@ -10,7 +10,7 @@ public sealed partial class Machines
     {
         if (!Choosing && workspaces.TryGetValue(Selected, out var active)) return active.Back();
         if (Workspace.BackOverlay(WindowHost)) return true;
-        if (PairPage) { PairPage = false; return true; }
+        if (PairPage) { ClosePair(); return true; }
         if (!open.Contains(Selected)) return false;
         ClosePicker();
         return true;

@@ -149,6 +149,7 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
             Learn(host, connection.Path, typed);
             directory.Update(hosts =>
             {
+                stop.Token.ThrowIfCancellationRequested();
                 if (RemoteDirectory.Find(hosts, invite.HostId) is { } saved) hosts.Remove(saved);
                 hosts.Add(host);
                 if (reply["group"] is JsonObject roster && invite.Space == null)

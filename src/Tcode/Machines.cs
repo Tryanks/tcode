@@ -95,12 +95,12 @@ public sealed partial class Machines : Component
         Unmounted.Register(() => DevicePreferences.Changed -= PreferencesChanged);
         if (!OperatingSystem.IsBrowser())
         {
+            Unmounted.Register(StopPairing);
             PairLinks.Listen(link => window.Post(() =>
             {
                 if (Unmounted.IsCancellationRequested) return;
+                OpenPair();
                 Invitation = link;
-                Address = Failure = "";
-                PairPage = true;
                 ShowMachines();
             }), Unmounted);
         }
@@ -191,7 +191,7 @@ public sealed partial class Machines : Component
 
     private void ClosePicker()
     {
-        PairPage = false;
+        if (PairPage) ClosePair();
         if (workspaces.TryGetValue(Selected, out var active) && active.Page == "hosts")
             active.Page = previousMachinePage ?? "chat";
         previousMachinePage = null;
@@ -202,7 +202,7 @@ public sealed partial class Machines : Component
 
     private async Task ReadMachines()
     {
-        int version = ++machineReadVersion;
+        int version = Interlocked.Increment(ref machineReadVersion);
         var lifetime = Unmounted;
         Action apply;
         try
@@ -217,6 +217,14 @@ public sealed partial class Machines : Component
         catch (InvalidDataException) { apply = () => Failure = locale.Get("hosts.read_failed"); }
         catch (Exception ex) { apply = () => Failure = ex.Message; }
 
+        await ApplyOnWindow(lifetime, () =>
+        {
+            if (version == machineReadVersion) apply();
+        }).ConfigureAwait(false);
+    }
+
+    private async Task ApplyOnWindow(CancellationToken lifetime, Action apply)
+    {
         if (lifetime.IsCancellationRequested) return;
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
@@ -225,7 +233,7 @@ public sealed partial class Machines : Component
             {
                 try
                 {
-                    if (!lifetime.IsCancellationRequested && version == machineReadVersion) apply();
+                    if (!lifetime.IsCancellationRequested) apply();
                 }
                 finally { finished.TrySetResult(); }
             });
@@ -260,7 +268,7 @@ public sealed partial class Machines : Component
                 .Select(key => workspaces[key]).ToArray(),
             CompactGroupSidebar = GroupSidebar,
             MachinePicker = Picker,
-            CloseMachinePicker = () => { if (PairPage) PairPage = false; else ClosePicker(); },
+            CloseMachinePicker = () => { if (PairPage) ClosePair(); else ClosePicker(); },
             ActivateRemoteThread = (machine, thread, position) => _ = OpenRemoteThread(machine, thread, position),
             ActivateForNotification = () =>
             {
@@ -516,41 +524,88 @@ public sealed partial class Machines : Component
     [State] private partial bool PairBusy { get; set; }
     [State] private partial bool PairNeedsAddress { get; set; }
 
+    private CancellationTokenSource? pairing;
+    private int invitationVersion;
+
+    private void StopPairing()
+    {
+        var pending = pairing;
+        pairing = null;
+        pending?.Cancel();
+        pending?.Dispose();
+    }
+
+    private void CancelPairing()
+    {
+        invitationVersion++;
+        StopPairing();
+        PairBusy = false;
+    }
+
+    private void ClosePair()
+    {
+        CancelPairing();
+        PairPage = PairNeedsAddress = false;
+        Invitation = Address = Failure = "";
+    }
+
+    private void EditInvitation(string value)
+    {
+        if (Invitation == value) return;
+        CancelPairing();
+        Invitation = value;
+        PairNeedsAddress = false;
+        Address = Failure = "";
+    }
+
+    private void EditAddress(string value)
+    {
+        if (Address == value) return;
+        CancelPairing();
+        Address = value;
+        Failure = "";
+    }
+
     private async Task Pair()
     {
-        if (PairBusy) return;
+        if (PairBusy || Unmounted.IsCancellationRequested) return;
+        pairing = new CancellationTokenSource();
+        int version = ++invitationVersion;
         PairBusy = true;
-        var lifetime = Unmounted;
+        Failure = "";
+        var cancel = pairing.Token;
+        Action finish;
         try
         {
             MobileDiagnostics.Record("pairing");
-            string id = await Connection.PairAsync(Invitation.Trim(), string.IsNullOrWhiteSpace(Address) ? null : Address.Trim()).ConfigureAwait(false);
-            if (lifetime.IsCancellationRequested) return;
+            string id = await Connection.PairAsync(Invitation.Trim(), string.IsNullOrWhiteSpace(Address) ? null : Address.Trim(),
+                cancel).ConfigureAwait(false);
+            if (cancel.IsCancellationRequested) return;
             MobileDiagnostics.Record("paired");
-            window.Post(() => { if (!lifetime.IsCancellationRequested) _ = OpenPairedHost(id, lifetime); });
+            await ReadMachines().ConfigureAwait(false);
+            finish = () =>
+            {
+                ClosePair();
+                workspaces.GetValueOrDefault(id)?.PairedAgain();
+                if (LookupHost(id) is { } host && host["space_id"] == null && (string?)host["group_id"] is { } group)
+                    ShowGroup(group, id);
+                else ShowHost(id);
+            };
         }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
             MobileDiagnostics.Record("pairing-failed", ex);
-            if (!lifetime.IsCancellationRequested)
-                window.Post(() => { if (!lifetime.IsCancellationRequested) PairFailed(ex.Message); });
+            finish = () => PairFailed(ex.Message);
         }
-    }
-
-    private async Task OpenPairedHost(string id, CancellationToken lifetime)
-    {
-        await ReadMachines().ConfigureAwait(false);
-        if (lifetime.IsCancellationRequested) return;
-        window.Post(() =>
+        await ApplyOnWindow(cancel, () =>
         {
-            if (lifetime.IsCancellationRequested) return;
-            Invitation = Address = Failure = "";
-            PairBusy = PairNeedsAddress = PairPage = false;
-            workspaces.GetValueOrDefault(id)?.PairedAgain();
-            if (LookupHost(id) is { } host && host["space_id"] == null && (string?)host["group_id"] is { } group)
-                ShowGroup(group, id);
-            else ShowHost(id);
-        });
+            if (version != invitationVersion) return;
+            pairing?.Dispose();
+            pairing = null;
+            PairBusy = false;
+            finish();
+        }).ConfigureAwait(false);
     }
 
     private void PairFailed(string message)
@@ -573,25 +628,33 @@ public sealed partial class Machines : Component
             _ when message.StartsWith("invalid pairing response: ", StringComparison.Ordinal) => locale.Get("hosts.pair.unconfirmed"),
             _ => message
         };
-        Choosing = true;
-        PairBusy = false;
+        if (!workspaces.TryGetValue(Selected, out var active) || active.Page != "hosts") Choosing = true;
     }
 
 #if IOS || ANDROID
     private async Task ScanInvitation()
     {
+        var lifetime = Unmounted;
+        int version = ++invitationVersion;
         try
         {
-            if (await PairingCamera.Scan(locale.Get("mobile.cancel"), locale.Get("device.scan_hint")) is { } link)
+            var link = await PairingCamera.Scan(locale.Get("mobile.cancel"), locale.Get("device.scan_hint")).ConfigureAwait(false);
+            if (link == null) return;
+            await ApplyOnWindow(lifetime, () =>
             {
-                Invitation = link;
-                await Pair();
-            }
+                if (version != invitationVersion) return;
+                EditInvitation(link);
+                _ = Pair();
+            });
         }
         catch (Exception error)
         {
-            Failure = error.Message is "no_camera" or "camera_denied" or "cannot_open" or "busy"
-                ? locale.Get("device.failure." + error.Message) : error.Message;
+            await ApplyOnWindow(lifetime, () =>
+            {
+                if (version != invitationVersion) return;
+                Failure = error.Message is "no_camera" or "camera_denied" or "cannot_open" or "busy"
+                    ? locale.Get("device.failure." + error.Message) : error.Message;
+            });
         }
     }
 #endif
@@ -609,6 +672,7 @@ public sealed partial class Machines : Component
 
     private void OpenPair()
     {
+        CancelPairing();
         Failure = Address = Invitation = "";
         PairNeedsAddress = false;
         PairPage = true;
@@ -624,11 +688,11 @@ public sealed partial class Machines : Component
         Show(() => Design.Compact, () => Workspace.CompactNavigationBar(
             () => locale.Get(PairPage ? "hosts.pair.page_title" : "hosts.title"),
             () => locale.Get(PairPage ? "hosts.title" : previousMachinePage == "chat" ? "mobile.thread" : "mobile.threads"),
-            () => { if (PairPage) PairPage = false; else ClosePicker(); }, () => PairPage || open.Contains(Selected),
+            () => { if (PairPage) ClosePair(); else ClosePicker(); }, () => PairPage || open.Contains(Selected),
             () => Show(() => !PairPage && open.Contains(Selected), () => Design.IconButton("search", locale.Get("sidebar.search"),
                 () => WorkspaceFor(Selected).OpenHostSearch(), 16, 44))), () =>
         Stack(Row(Row(Show(() => PairPage,
-                    () => Design.IconButton("arrow-left", locale.Get("settings.back"), () => PairPage = false)),
+                    () => Design.IconButton("arrow-left", locale.Get("settings.back"), ClosePair)),
                 Text(() => locale.Get(PairPage ? "hosts.pair.page_title" : "hosts.title"))
                     .FontSize(16).FontWeight(500).Grow().Color(Design.Ink)).MaxWidth(768).Grow().AlignItems(Align.Center))
                 .Padding(Design.Compact ? 16 : 24, 0).AlignItems(Align.Center).Justify(Justify.Center),
@@ -642,7 +706,7 @@ public sealed partial class Machines : Component
         .OnKeyDown(e =>
         {
             if (e.Key != Key.Escape) return;
-            if (PairPage) PairPage = false;
+            if (PairPage) ClosePair();
             else if (open.Contains(Selected)) ClosePicker();
             e.Handled = true;
         });
@@ -673,9 +737,9 @@ public sealed partial class Machines : Component
 
     private Node PairingPage()
     {
-        var invitation = TextField(() => Invitation, v => Invitation = v).AccessibleName(locale.Get("hosts.pair.invitation"))
+        var invitation = TextField(() => Invitation, EditInvitation).AccessibleName(locale.Get("hosts.pair.invitation"))
             .Placeholder(locale.Get("hosts.pair.invitation_placeholder"));
-        var connect = AccentButton(locale.Get("hosts.pair.action"), Pair).Enabled(() => Invitation.Length > 0);
+        var connect = AccentButton(locale.Get("hosts.pair.action"), Pair).Enabled(() => !PairBusy && Invitation.Trim().Length > 0);
         var fields = Column(Text(locale.Get("hosts.pair.invitation")).FontSize(16).FontWeight(500),
             Text(locale.Get("hosts.pair.description")).Wrap().Color(Design.Muted).FontSize(Design.Compact ? 14 : 12))
             .AlignItems(Align.Stretch).Gap(8).Padding(12);
@@ -684,10 +748,11 @@ public sealed partial class Machines : Component
 #if IOS || ANDROID
         fields.Add(SubtleButton(locale.Get("hosts.pair.scan"), ScanInvitation));
 #endif
+        fields.Add(Show(() => PairBusy, () => Text(locale.Get("hosts.pair.connecting")).Wrap().Color(Design.Muted)));
         fields.Add(Show(() => PairNeedsAddress || Address.Length > 0, () =>
             Column(Text(locale.Get("hosts.pair.address")).FontSize(16),
                 Text(locale.Get("hosts.pair.address_description")).Wrap().FontSize(12).Color(Design.Muted),
-                TextField(() => Address, v => Address = v).AccessibleName(locale.Get("hosts.pair.address"))
+                TextField(() => Address, EditAddress).AccessibleName(locale.Get("hosts.pair.address"))
                     .Placeholder(locale.Get("hosts.pair.address_placeholder"))).AlignItems(Align.Stretch).Gap(4)));
         return Column(fields).AlignItems(Align.Stretch).CornerRadius(10).Border(1, Design.Border).Background(Design.Popover);
     }

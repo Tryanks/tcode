@@ -149,18 +149,18 @@ internal sealed partial class Connection
         if (heartbeat != null) await heartbeat.ConfigureAwait(false);
     }
 
-    internal static async Task<string> PairAsync(string invitation, string? address = null)
+    internal static async Task<string> PairAsync(string invitation, string? address = null, CancellationToken cancel = default)
     {
 #if TCODE_DESKTOP
         Host.ProfilePaths.RequireRelocated(DeviceDataDirectory);
 #elif ANDROID
-        if (!await MobileDiscovery.RequestLocalNetwork() && (address != null ||
+        if (!await MobileDiscovery.RequestLocalNetwork().WaitAsync(cancel) && (address != null ||
             invitation.Contains("traverse=off", StringComparison.OrdinalIgnoreCase)))
             throw new IOException("local_network_denied");
 #endif
         await using var client = Client();
         using var network = AcquireDiscovery();
-        var data = await client.PairAsync(invitation, address).ConfigureAwait(false);
+        var data = await client.PairAsync(invitation, address, cancel).ConfigureAwait(false);
         return (string?)data["host_id"] ?? throw new InvalidDataException("Missing paired machine ID.");
     }
 

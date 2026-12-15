@@ -1,5 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Testing;
 using Tcode.Host;
 
@@ -42,6 +45,48 @@ public sealed class MachineConnectionTests
             var selected = app.FindAll<Workspace>().Single(w => w.GroupThreads("Studio").Any());
             Assert.AreEqual("Studio", selected.HostLabel!());
             Assert.IsFalse(app.FindAll<TextNode>().Any(n => n.Content == ids[0]));
+        }
+        finally { app.Await(machines.ConfirmQuit(), limit); }
+    });
+
+    [TestMethod]
+    public Task AReplacementInvitationCancelsThePendingLookupBeforeOpeningTheSelectedMachine() => PairedHosts.Run((hosts, ids) =>
+    {
+        using var lookup = new TcpListener(IPAddress.Loopback, 0);
+        lookup.Start();
+        var limit = TimeSpan.FromSeconds(30);
+        using var deadline = new CancellationTokenSource(limit);
+        var request = lookup.AcceptTcpClientAsync(deadline.Token).AsTask();
+        string Fresh(int index) => (string)hosts[index].InvokeAsync(HostPeer.Local, "query", "hosting",
+            new() { ["action"] = Wire.Tag("new_invitation") }, deadline.Token).GetAwaiter().GetResult()["content"]!["invite"]!;
+        string original = Fresh(0);
+        string delayed = original.Replace("traverse=off", "traverse=" + Uri.EscapeDataString($"http://{lookup.LocalEndpoint}/slow"));
+        string selected = Fresh(1);
+        var machines = new Machines(["Tcode", "--pair", delayed, "--address", "127.0.0.1"]);
+        using var app = UITest.Mount(() => machines, new Size(1200, 800));
+        try
+        {
+            using var waiting = app.Await(request, limit);
+            using var reader = new StreamReader(waiting.GetStream());
+            StringAssert.StartsWith(app.Await(reader.ReadLineAsync(), limit)!, "GET /slow/relays.json ");
+            while (app.Await(reader.ReadLineAsync(), limit) is { Length: > 0 }) { }
+            PairLinks.Receive(selected);
+            app.RunUntil(() => machines.Invitation == selected, limit);
+            Assert.IsNull(app.Await(reader.ReadLineAsync(), limit));
+            app.Click(app.FindByLabel("Connect"));
+            app.RunUntil(() => app.FindAllContainingText("Machine's IP address").Count != 0, limit);
+            var address = (TextEditorNode)app.FindByRole(SemanticRole.TextInput, "Machine's IP address");
+            app.Fill(address, "127.0.0.1");
+            app.Click(app.FindByLabel("Connect"));
+            app.RunUntil(() => machines.Selected == ids[1] && app.FindAll<Workspace>().Any(w => w.Online), limit);
+            Assert.IsFalse(machines.Choosing);
+            Assert.AreEqual("", machines.Failure);
+            var state = app.Await(hosts[0].InvokeAsync(HostPeer.Local, "query", "hosting",
+                new() { ["action"] = Wire.Tag("state") }, deadline.Token), limit);
+            Assert.AreEqual(original, (string?)state["content"]?["invite"]);
+            var roster = app.Await(Connection.ListHostsAsync(), limit);
+            Assert.AreEqual(2, roster.Count);
+            Assert.IsFalse(roster.ToJsonString().Contains("/slow", StringComparison.Ordinal));
         }
         finally { app.Await(machines.ConfirmQuit(), limit); }
     });

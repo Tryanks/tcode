@@ -128,9 +128,8 @@ public sealed partial class Machines
         bool Ready() => !PairBusy && PairLinks.CanPair(Invitation) && ValidAddress();
         void Changed(string value)
         {
-            if (value != Invitation) { PairNeedsAddress = false; Address = ""; }
-            Invitation = value;
-            Failure = "";
+            if (value != Invitation) attempted = null;
+            EditInvitation(value);
             if (!Ready() || attempted == value.Trim()) return;
             attempted = value.Trim();
             _ = Pair();
@@ -149,7 +148,7 @@ public sealed partial class Machines
         form.Add(Show(() => PairNeedsAddress, () => Column(
             Text(locale.Get("hosts.pair.address")).FontSize(16).LineHeight(24),
             Design.WrappedLabel(locale.Get("hosts.pair.address_description")).FontSize(14).LineHeight(20).Color(Design.Muted),
-            new PairFieldFrame(CompactPairField(() => Address, v => { Address = v; Failure = ""; }, "hosts.pair.address", "hosts.pair.address_placeholder")),
+            new PairFieldFrame(CompactPairField(() => Address, EditAddress, "hosts.pair.address", "hosts.pair.address_placeholder")),
             Show(() => !ValidAddress(), () => Text(locale.Get("hosts.pair.bad_address")).FontSize(14).LineHeight(20).Color(Design.Negative)))
             .AlignItems(Align.Stretch).Gap(6)));
 #if IOS || ANDROID
