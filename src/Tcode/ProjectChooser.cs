@@ -63,7 +63,7 @@ public sealed partial class Workspace
                 owner.ProjectIndexUpdated -= TryOpenCreated;
             });
             var body = Body();
-            RefreshDirectory();
+            Effect.Start(RefreshDirectory);
             _ = Scan();
             return body;
         }, wide: true);
@@ -82,7 +82,6 @@ public sealed partial class Workspace
             typed.Value = value;
             selected.Value = "";
             failure.Value = "";
-            RefreshDirectory();
         }
 
         private void RefreshDirectory()
@@ -177,7 +176,6 @@ public sealed partial class Workspace
             busy.Value = true;
             failure.Value = "";
             var (directory, _) = Target();
-            // Host updates can rebuild the row that submitted this request before it replies.
             var response = await (choice.Kind == "create"
                 ? owner.SendCommand("create_new_project", new() { ["name"] = choice.Label,
                     ["parent"] = Clean(directory) == Clean(NewDirectory) ? null : Field(listing.Value, "directory") })
@@ -191,7 +189,7 @@ public sealed partial class Workspace
                     failure.Value = L("path_rejected").Replace("%{reason}", response == null ? owner.Error : L("create_project_no_response"));
                     busy.Value = false;
                 }
-                else if (choice.Recent?["threads"] is JsonArray threads) _ = Import(id, threads);
+                else if (choice.Recent?["threads"] is JsonArray threads) owner.RunInConversation(() => Import(id, threads));
                 else
                 {
                     created = id;

@@ -272,12 +272,6 @@ public sealed partial class Workspace
     {
         _ = IndexRevision;
         _ = Revision;
-        if (Design.Compact)
-        {
-            return SidebarChrome.Section(L(GroupedSidebar ? "sidebar.by_project" : "sidebar.recent"),
-                Design.IconButton("layout-dashboard", L(GroupedSidebar ? "sidebar.layout_flat" : "sidebar.layout_grouped"),
-                    () => DevicePreferences.Save(JsonValue.Create(GroupedSidebar ? "flat" : "grouped"), "sidebar_layout"), 16, 44));
-        }
         var entries = new List<MenuEntry> { MenuFlyoutItem(L("sidebar.all_projects"), () => ProjectFilter = "") };
         foreach (var project in Projects)
         {
@@ -286,24 +280,39 @@ public sealed partial class Workspace
         }
         var layout = L(GroupedSidebar ? "sidebar.layout_flat" : "sidebar.layout_grouped");
         void ToggleLayout() => DevicePreferences.Save(JsonValue.Create(GroupedSidebar ? "flat" : "grouped"), "sidebar_layout");
-        entries.Add(MenuFlyoutItem(layout, ToggleLayout));
+        if (!Design.Compact) entries.Add(MenuFlyoutItem(layout, ToggleLayout));
         entries.Add(MenuFlyoutItem(L("sidebar.settled"), () => _ = OpenSettledBrowser(OptionalValue(ProjectFilter))));
-        if (!Design.Compact) entries.Add(MenuFlyoutItem(L("sidebar.collapse"), ToggleSidebar));
         bool canAdd = !ViewOnly && (string?)Scope?["type"] == "full";
-        if (canAdd) entries.Add(MenuFlyoutItem(L("sidebar.add_project"), () => _ = AddProject()));
         var mode = L((string?)Settings?["project_sort"] == "name_asc" ? "sidebar.sort_name" : "sidebar.sort_recent");
+        var sort = L("sidebar.sort").Replace("%{mode}", mode);
+        void Sort() => Command("cycle_project_sort");
+        void AddFolder() => _ = AddProject();
+        string section = L(GroupedSidebar ? "sidebar.by_project" : "sidebar.recent");
         var controls = new List<Node>();
+        if (Design.Compact)
+        {
+            if (canAdd)
+            {
+                entries.Add(MenuFlyoutItem(sort, Sort));
+                controls.Add(Design.IconButton("folder-plus", L("sidebar.add_project"), AddFolder, 16, 44));
+            }
+            controls.Add(Design.IconButton("folder", L("sidebar.filter_project"), () => { }, 16, 44)
+                .TestId("project-filter").MenuFlyout(entries.ToArray()));
+            controls.Add(Design.IconButton("layout-dashboard", layout, ToggleLayout, 16, 44));
+            return SidebarChrome.Section(section, controls.ToArray());
+        }
+        entries.Add(MenuFlyoutItem(L("sidebar.collapse"), ToggleSidebar));
+        if (canAdd) entries.Add(MenuFlyoutItem(L("sidebar.add_project"), AddFolder));
         if (GroupedSidebar)
-            controls.Add(Design.IconButton("chevrons-up-down", L("sidebar.sort").Replace("%{mode}", mode),
-                () => Command("cycle_project_sort"), 12, 20).Enabled(canAdd).ContextMenu(entries.ToArray()));
+            controls.Add(Design.IconButton("chevrons-up-down", sort, Sort, 12, 20).Enabled(canAdd).ContextMenu(entries.ToArray()));
         else
             controls.Add(Design.IconButton("folder", L("sidebar.filter_project"), () => { }, 14, 24)
                 .TestId("project-filter").MenuFlyout(entries.ToArray()));
         controls.Add(Design.IconButton("layout-dashboard", layout, ToggleLayout, 14, 24));
         controls.Add(Design.IconButton("plus", L("sidebar.quick_chat"), () => _ = StartProjectThread(""), 12, 20)
             .Enabled(!ViewOnly).TestId("new-thread"));
-        if (canAdd) controls.Add(Design.IconButton("folder-plus", L("sidebar.add_project"), () => _ = AddProject(), 12, 20));
-        return SidebarChrome.Section(L(GroupedSidebar ? "sidebar.by_project" : "sidebar.recent"), controls.ToArray());
+        if (canAdd) controls.Add(Design.IconButton("folder-plus", L("sidebar.add_project"), AddFolder, 12, 20));
+        return SidebarChrome.Section(section, controls.ToArray());
     }
 
     internal Func<Node>? CompactGroupSidebar { get; init; }

@@ -11,7 +11,7 @@ public sealed partial class Workspace
 {
     private sealed partial class ProjectChooser
     {
-        private Node Detail(string text) => Text(text).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap();
+        private TextNode Detail(string text) => Text(text).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap();
 
         private string Machine => owner.IsLocalHost ? "" : owner.HostLabel?.Invoke() ?? owner.HostId;
 
@@ -56,8 +56,9 @@ public sealed partial class Workspace
             owner.window.Post(() => { if (editor.IsMounted) editor.Focus(); });
             var body = Column(path, Show(() => failure.Value.Length > 0, () => Text(() => failure.Value).Color(Design.Danger).FontSize(12).Wrap()),
                 options, Show(() => loading.Value || (typed.Value.Trim().Length == 0 && scanning.Value),
-                    () => ProgressBar()), Detail(L("add_project_keys").Replace("%{modifier}", OperatingSystem.IsMacOS() ? "⌘" : "Ctrl")))
+                    () => ProgressBar()))
                 .AlignItems(Align.Stretch).Gap(8);
+            if (!Design.Compact) body.Add(Detail(L("add_project_keys").Replace("%{modifier}", OperatingSystem.IsMacOS() ? "⌘" : "Ctrl")));
             return Column(body, Dynamic(Footer)).Gap(16).AlignItems(Align.Stretch);
         }
 
@@ -146,9 +147,13 @@ public sealed partial class Workspace
                     Elements(threads).GroupBy(item => Field(item, "source")).Select(group => L(group.Count() == 1 ? "recent_tool_threads_one" : "recent_tool_threads")
                         .Replace("%{tool}", SourceName(group.Key)).Replace("%{count}", group.Count().ToString()))));
             string action = L(choice?.Kind switch { "create" => "action_create", "recent" => "action_recent", _ => choice?.Existing == true ? "open" : "action_add" });
-            return Row(Text(summary).FontSize(12).LineHeight(16).Color(Design.Muted).MaxLines(1).Grow().TestId("add-project-summary"),
-                owner.AlertButton(L("cancel"), () => close?.Invoke(false)), owner.AlertButton(action, () => _ = Submit(Primary()), primary: true)
-                    .Enabled(() => choice != null && !busy.Value).TestId("add-project-apply")).Gap(8).AlignItems(Align.Center);
+            var description = Detail(summary).MaxLines(4).ToolTip(summary).TestId("add-project-summary");
+            var actions = Row(owner.AlertButton(L("cancel"), () => close?.Invoke(false)),
+                owner.AlertButton(action, () => _ = Submit(Primary()), primary: true)
+                    .Enabled(() => choice != null && !busy.Value).TestId("add-project-apply")).Gap(8);
+            if (owner.window.Size.Width < 620)
+                return Column(description, actions.AlignSelf(Align.End)).AlignItems(Align.Stretch).Gap(8);
+            return Row(description.Grow(), actions).Gap(12).AlignItems(Align.Center);
         }
     }
 }

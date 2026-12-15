@@ -16,12 +16,15 @@ public sealed class ProjectPickerTests
         private readonly DirectoryInfo profile = Directory.CreateTempSubdirectory("tcode-project-picker-");
         internal string Parent { get; }
         internal string First { get; }
+        internal string History { get; }
         internal UITest App { get; }
         internal Workspace Workspace { get; }
         internal Fixture()
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile.FullName);
             Parent = profile.CreateSubdirectory("workspace").FullName;
+            var account = profile.CreateSubdirectory("agent");
+            History = account.CreateSubdirectory(Path.Join("projects", "rail")).FullName;
             First = Directory.CreateDirectory(Path.Combine(Parent, "Notes")).FullName;
             Directory.CreateDirectory(Path.Combine(Parent, "Larch"));
             Directory.CreateDirectory(Path.Combine(Parent, ".hidden"));
@@ -29,7 +32,12 @@ public sealed class ProjectPickerTests
             File.WriteAllText(Path.Combine(profile.FullName, "mobile.json"), """{"language":"en","sidebar_layout":"grouped"}""");
             File.WriteAllText(Path.Combine(profile.FullName, "settings.json"), new JsonObject
             {
-                ["language"]="en", ["sidebar_layout"]="grouped", ["new_project_dir"]=Parent, ["project_start"]="custom", ["project_start_custom"]=Parent
+                ["language"]="en", ["sidebar_layout"]="grouped", ["new_project_dir"]=Parent, ["project_start"]="custom", ["project_start_custom"]=Parent,
+                ["providers"] = new JsonObject
+                {
+                    ["claude"] = new JsonObject { ["home_path"] = account.FullName },
+                    ["codex"] = new JsonObject { ["home_path"] = account.FullName }
+                }
             }.ToJsonString());
             File.WriteAllText(Path.Combine(profile.FullName, "sessions.json"), new JsonObject
             {
@@ -41,7 +49,7 @@ public sealed class ProjectPickerTests
             Workspace.RequestThread("sample", null);
             App.RunUntil(() => App.TryFind(n => n.TestIdentifier == "thread-sample") != null, TimeSpan.FromSeconds(30));
         }
-        private void ClickInWindow(Node control, PointerButton button = PointerButton.Primary)
+        internal void ClickInWindow(Node control, PointerButton button = PointerButton.Primary)
         {
             var b = control.BoundsInWindow;
             var point = new Point(b.X + b.Width / 2, b.Y + b.Height / 2);
@@ -72,6 +80,62 @@ public sealed class ProjectPickerTests
             try { App.Await(Workspace.ShutDownForQuit()); App.Dispose(); }
             finally { Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous); profile.Delete(recursive: true); }
         }
+    }
+
+    [TestMethod]
+    public void AnOpenChooserFollowsTheHostsStartingFolderUntilTheUserNavigates()
+    {
+        using var f = new Fixture();
+        var app = f.App;
+        Directory.CreateDirectory(Path.Combine(f.First, "Ink"));
+        f.Add();
+        app.Await(f.Workspace.SendCommand("patch_settings", new()
+        {
+            ["patch"] = new JsonObject { ["type"] = "project_start_custom", ["content"] = f.First }
+        }));
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "add-project-folder-Ink") != null);
+        app.Expect("add-project-folder-Larch").IsAbsent();
+        f.Replace("add-project-input", f.Parent + Path.DirectorySeparatorChar);
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "add-project-folder-Larch") != null);
+        app.Expect("add-project-folder-Ink").IsAbsent();
+    }
+
+    [TestMethod]
+    public void CloseAMixedImportAndReadTheImportedThread()
+    {
+        using var f = new Fixture();
+        var app = f.App;
+        string Record(string id)
+        {
+            var row = new JsonObject { ["cwd"] = Path.Combine(f.Parent, "Larch"), ["sessionId"] = id };
+            if (id == "train")
+            {
+                row["type"] = "user";
+                row["uuid"] = "stop";
+                row["message"] = new JsonObject { ["role"] = "user", ["content"] = "Last train to Lyon" };
+            }
+            string file = Path.Combine(f.History, id + ".jsonl");
+            File.WriteAllText(file, row.ToJsonString());
+            return file;
+        }
+        Record("train");
+        Record("empty");
+        string lost = Record("missing");
+        f.Add();
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "add-project-recent") != null);
+        f.ClickInWindow(app.FindByTestId("add-project-recent"));
+        File.Delete(lost);
+        f.ClickInWindow(app.FindByTestId("add-project-apply"));
+        app.RunUntil(() => app.FindAllContainingText("Imported 1, skipped 1").Count > 0);
+        Assert.IsNotEmpty(app.FindAllContainingText("missing.jsonl"));
+        f.ClickInWindow(app.FindByRole(SemanticRole.Button, "OK"));
+        app.RunUntil(() => f.Workspace.GroupThreads("").Count() == 2);
+        var thread = f.Workspace.GroupThreads("").Single(s => (string?)s["id"] != "sample");
+        f.Workspace.RequestThread((string)thread["id"]!, null);
+        app.RunUntil(() => app.FindAllContainingText("Last train to Lyon").Count > 0 &&
+            app.FindAll<ListNode>().Any(l => l.TestIdentifier == "conversation-timeline" && l.Count > 0));
+        app.RunUntilIdle();
+        Assert.IsEmpty(f.Workspace.Error);
     }
 
     [TestMethod]
