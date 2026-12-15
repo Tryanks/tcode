@@ -31,7 +31,6 @@ public sealed partial class Workspace
 
     private async Task EditCollaboration(JsonNode? existing)
     {
-        // A click may arrive before the section's initial templates request returns.
         if (RoleTemplates is not JsonObject templates)
         {
             string page = Page, session = SessionId;
@@ -48,8 +47,6 @@ public sealed partial class Workspace
             close => CollaborationEditor(existing, templates, close), wide: true);
     }
 
-    // Build the popup menus in the dialog's scope. Hosts can publish settings and replace
-    // the initiating row while this editor and its draft are still open.
     private Node CollaborationEditor(JsonNode? existing, JsonObject templates, Action<bool> close)
     {
         IEnumerable<SettingsModel> Models() => AvailableModels().Where(m => m.Acp == null);
@@ -58,7 +55,7 @@ public sealed partial class Workspace
         JsonNode? EffortOption(JsonNode member)
         {
             string provider = (string)member["provider"]!;
-            var catalog = Providers?["model_catalogs"]?[provider];
+            var catalog = ModelCatalog(provider, (string?)member["profile_id"]);
             return Entries(Entries(catalog).FirstOrDefault(m => (string?)m["id"] == (string?)member["model"])?["options"])
                 .FirstOrDefault(option => (string?)option["role"] == "effort");
         }
@@ -202,8 +199,6 @@ public sealed partial class Workspace
 
     private Node CollaborationGuides()
     {
-        // Retain each row while the host acknowledges typing or sends unrelated
-        // provider updates. Only its badge and actions depend on the saved guide.
         var rows = For(GuideModels, item => (item.Provider, item.Profile, item.Model), item =>
         {
             var model = new JsonObject { ["provider"] = item.Provider, ["profile_id"] = item.Profile, ["model"] = item.Model };

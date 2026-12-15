@@ -55,6 +55,11 @@ public sealed class ModelPickerTests
                  {"id":"search","display_name":"Search files","is_default":false,"options":[]}]
                 """;
             Write("models-codex.json", models);
+            var work = Convert.ToHexStringLower(Encoding.UTF8.GetBytes("work"));
+            Write($"models-profile-{work}.json", """
+                [{"id":"review","display_name":"Work review","is_default":true,"options":[]},
+                 {"id":"travel","display_name":"Ticket search","is_default":false,"options":[]}]
+                """);
             var key = Convert.ToHexStringLower(Encoding.UTF8.GetBytes("custom:local"));
             Write("acp-catalog-" + key + ".json", $$"""{"models":{{models}},"options":[]}""");
             var cwd = profile.CreateSubdirectory("notes").FullName;
@@ -88,9 +93,10 @@ public sealed class ModelPickerTests
                 Open();
                 Click("model-source-profile/work");
                 app.RunUntil(() => Has("model-star-1"));
+                Assert.IsNotNull(app.Within("model-option-1").FindByText("Ticket search"));
                 Click("model-star-1");
                 app.RunUntil(() => Star("profile_id", 0) == "work");
-                Assert.AreEqual("search", Star("model", 0));
+                Assert.AreEqual("travel", Star("model", 0));
                 Click("model-source-acp/custom:local");
                 app.RunUntil(() => Has("model-star-0"));
                 Click("model-star-0");
@@ -101,11 +107,12 @@ public sealed class ModelPickerTests
                 app.RunUntil(() => Has("model-option-1"));
                 Assert.IsNotNull(app.Within("model-option-0").FindByText("Codex (Work)"));
                 Assert.IsNotNull(app.Within("model-option-1").FindByText("Local ACP"));
-                app.Fill(app.FindByTestId("model-search"), "Search files");
+                app.Fill(app.FindByTestId("model-search"), "Ticket search");
                 app.RunUntil(() => !Has("model-option-1"));
                 app.Press(Key.Enter);
                 app.RunUntil(() => (string?)Session()?["profile_id"] == "work");
-                Assert.AreEqual("search", (string?)Session()?["model"]);
+                Assert.AreEqual("travel", (string?)Session()?["model"]);
+                app.RunUntil(() => app.Within("composer-model").FindAll<TextNode>().Any(t => t.Content == "Ticket search"));
                 Open();
                 app.RunUntil(() => Has("model-option-1"));
                 app.Press(Key.ArrowDown);

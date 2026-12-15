@@ -135,6 +135,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         return new JsonObject
         {
             ["model_catalogs"] = catalog.Models.Copy(), ["models_loading"] = modelLoading.Copy(),
+            ["profile_model_catalogs"] = peer.Full ? catalog.AccountModels.Copy() : new JsonObject(),
             ["model_errors"] = peer.Full ? modelErrors.Copy() : new JsonObject(),
             ["model_problems"] = peer.Full ? modelProblems.Copy() : new JsonObject(), ["acp_models"] = catalog.AcpModels.Copy(),
             ["provider_versions"] = peer.Full ? versions.Copy() : new JsonObject(), ["update_run"] = peer.Full ? updateRun?.State.Copy() : null,

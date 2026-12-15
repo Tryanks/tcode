@@ -74,6 +74,19 @@ public sealed partial class Workspace
         return (HarnessMark(provider), AccountColor(provider, key, config, builtin));
     }
 
+    private JsonNode? ModelCatalog(string provider, string? profile = null, string? acp = null)
+    {
+        if (!string.IsNullOrEmpty(acp)) return Providers?["acp_models"]?[acp];
+        var shared = Providers?["model_catalogs"]?[provider];
+        var builtin = BuiltinProfile(provider);
+        if (string.IsNullOrEmpty(profile) || profile == builtin) return shared;
+        var account = Settings?["profiles"]?[profile];
+        if (Field(account, "kind") != provider) return shared;
+        if (Providers?["profile_model_catalogs"]?[profile] is JsonArray models) return models;
+        var endpoint = HarnessDescriptor(provider, builtin)?["endpoint"];
+        return SupportsUsage(provider, endpoint, Settings?["providers"]?[ProviderKey(provider)], account) ? shared : null;
+    }
+
     private IEnumerable<ModelSource> ModelSources()
     {
         bool limited = Field(Scope, "type") == "space";
@@ -100,7 +113,7 @@ public sealed partial class Workspace
             string provider = Field(harness, "provider");
             if (provider is "" or "acp") continue;
             var config = Settings?["providers"]?[ProviderKey(provider)];
-            var catalog = Providers?["model_catalogs"]?[provider];
+            var catalog = ModelCatalog(provider);
             string builtin = BuiltinProfile(provider);
             if ((bool?)config?["enabled"] != false)
                 yield return Source(provider, null, null, HarnessDisplayName(provider, builtin, config,
@@ -109,7 +122,7 @@ public sealed partial class Workspace
             {
                 if (Field(profile, "kind") != provider || (bool?)profile?["enabled"] == false || id == builtin) continue;
                 string name = HarnessDisplayName(provider, id, profile, Providers?["provider_snapshots"]?[id]);
-                yield return Source(provider, id, null, name, SupportsUsage(provider, harness["endpoint"], config, profile) ? catalog : null, profile);
+                yield return Source(provider, id, null, name, ModelCatalog(provider, id), profile);
             }
         }
         foreach (var (id, acp) in Fields(Settings?["acp_agents"]))

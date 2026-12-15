@@ -101,6 +101,48 @@ public sealed partial class ControlTests
     }
 
     [TestMethod]
+    public async Task ControlFiltersModelsPerAccountAndViewerSnapshotsOmitAccountCatalogs()
+    {
+        await using var profile = new SessionFixture();
+        var caller = profile.Add("lead");
+        var host = profile.Host;
+        host.Settings["control"] = Data("""
+            {"enabled":true,"agents":{"type":"only","content":[
+                {"profile_id":"codex","models":{"type":"only","content":["home"]}},
+                {"profile_id":"work","models":{"type":"only","content":["travel","local"]}}
+            ]}}
+            """);
+        host.Settings["profiles"] = Data("""
+            {"work":{"kind":"codex","custom_models":["local","not-shared"],"hidden_models":["other"]}}
+            """);
+        await File.WriteAllTextAsync(Path.Combine(host.DataDirectory, "models-codex.json"),
+            """[{"id":"home"},{"id":"travel","display_name":"Home travel"}]""");
+        await File.WriteAllTextAsync(Path.Combine(host.DataDirectory, "models-profile-776f726b.json"),
+            """[{"id":"travel","display_name":"Work travel"},{"id":"private"}]""");
+        host.Register(new ProviderModule());
+        var connection = new Connection(host);
+        await host.StartAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        async Task<JsonObject> State(HostPeer peer) =>
+            (await host.InvokeAsync(peer, "subscribe", "providers", new(), timeout.Token))["content"]!.AsObject();
+        while (true)
+        {
+            var state = await State(new("full", DeviceId: "tablet"));
+            if (state["profile_model_catalogs"]?["work"] is JsonArray && state["model_catalogs"]?["codex"] is JsonArray) break;
+            await Task.Delay(10, timeout.Token);
+        }
+        Assert.IsEmpty((await State(new("viewer", ViewOnly: true)))["profile_model_catalogs"]!.AsObject());
+        using var client = await connection.Open(caller);
+        var provider = Objects((await client.Data("list_providers"))["providers"]).Single();
+        var models = Objects(provider["models"]).ToDictionary(row => Text(row["id"])!);
+        CollectionAssert.AreEquivalent(new[] { "home", "travel", "local" }, models.Keys.ToArray());
+        Assert.AreEqual("Work travel", Text(models["travel"]["display_name"]));
+        var work = Objects(provider["profiles"]).Single(p => Text(p["id"]) == "work");
+        Assert.AreEqual("local", Strings(work["custom_models"]).Single());
+        Assert.IsEmpty(Strings(work["hidden_models"]).ToArray());
+    }
+
+    [TestMethod]
     public async Task InstalledNativeDuplicatesStayHiddenUnderAnAcpGrant()
     {
         await using var profile = new SessionFixture();

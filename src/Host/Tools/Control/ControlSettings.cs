@@ -106,13 +106,17 @@ internal sealed partial class ControlTools
         {
             var harness = Providers.Harness.Get(kind);
             var profiles = new JsonArray();
-            var permitted = new HashSet<string>();
-            bool unrestricted = false;
+            var available = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
 
             void Account(string id, JsonObject settings)
             {
                 var grant = Access(origin, id);
                 if (!grant.Allowed) return;
+                bool Allowed(string model) => grant.Models is null || grant.Models.Contains(model);
+                var catalog = host.Providers is IProviderCatalog && kind != "acp"
+                    ? ProviderCatalog.Models(host.Providers, kind, id, null) : snapshot["model_catalogs"]?[kind];
+                foreach (var model in Objects(catalog))
+                    if (Text(model["id"]) is { Length: > 0 } key && Allowed(key)) available.TryAdd(key, model);
                 var profile = new JsonObject
                 {
                     ["id"] = id, ["display_name"] = Text(settings["display_name"]) ?? harness.Name,
@@ -120,15 +124,10 @@ internal sealed partial class ControlTools
                     ["status"] = snapshot["provider_snapshots"]?[id]?.DeepClone(),
                     ["usage"] = snapshot["provider_usage"]?[id]?.DeepClone(),
                     ["env_names"] = TextList(Objects(settings["env"]).Select(v => Text(v["name"])).OfType<string>()),
-                    ["custom_models"] = settings["custom_models"]?.DeepClone() ?? new JsonArray(),
-                    ["hidden_models"] = settings["hidden_models"]?.DeepClone() ?? new JsonArray()
+                    ["custom_models"] = TextList(Strings(settings["custom_models"]).Where(Allowed)),
+                    ["hidden_models"] = TextList(Strings(settings["hidden_models"]).Where(Allowed))
                 };
-                if (grant.Models is null) unrestricted = true;
-                else
-                {
-                    permitted.UnionWith(grant.Models);
-                    profile["startable_models"] = TextList(grant.Models);
-                }
+                if (grant.Models is not null) profile["startable_models"] = TextList(grant.Models);
                 profiles.Add(profile);
             }
 
@@ -146,12 +145,11 @@ internal sealed partial class ControlTools
                 ["per_turn_effort"] = Flag(capabilities["per_turn_effort"]), ["mcp_servers"] = Flag(capabilities["mcp_servers"]),
                 ["native_computer_use"] = Flag(capabilities["native_computer_use"])
             };
-            var available = Objects(snapshot["model_catalogs"]?[kind]).Where(m => unrestricted || permitted.Contains(m.Required("id")));
             var row = new JsonObject
             {
                 ["kind"] = harness.Key, ["caps"] = caps, ["profiles"] = profiles,
                 ["version"] = snapshot["provider_versions"]?[kind]?.DeepClone(),
-                ["models"] = List(available.Select(m => new JsonObject
+                ["models"] = List(available.Values.Select(m => new JsonObject
                 {
                     ["id"] = Text(m["id"]), ["display_name"] = Text(m["display_name"]) ?? Text(m["id"]),
                     ["is_default"] = Flag(m["is_default"])

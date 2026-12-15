@@ -103,7 +103,7 @@ public sealed partial class Workspace
             string harness = changedBy == null ? HarnessName(SessionStatus) : ProviderTitle(provider);
             var profile = (string?)SessionStatus?["requested_profile_id"];
             var acp = (string?)SessionStatus?["acp_agent_id"];
-            var catalog = acp != null ? Providers?["acp_models"]?[acp] : Providers?["model_catalogs"]?[provider];
+            var catalog = ModelCatalog(provider, profile, acp);
             string Name(string model) => OptionalValue(Field(Elements(catalog)
                 .FirstOrDefault(m => Field(m, "id") == model), "display_name")) ?? model;
             var row = Wrap().Gap(6).AlignItems(Align.Center);

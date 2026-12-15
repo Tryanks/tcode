@@ -22,7 +22,6 @@ public sealed partial class Workspace
     private readonly Signal<bool> loadingHistory = new(false);
     private object? currentHistoryRequest;
 
-    // Coalesced deltas occupy one display row. Counting back from the end keeps keys stable on prepend.
     private IReadOnlyList<ConversationEntry> Transcript() => conversationLog.Read(HostId, SessionId, Records,
         replica.SnapshotTurns, replica.SnapshotLength, Math.Max(HistoryFrom, replica.HistoryEnd - Records.Count));
 
@@ -367,8 +366,6 @@ public sealed partial class Workspace
 
     private static void KeepSelectionFocus(PointerEventArgs e, Node node)
     {
-        // Touch focus follows the tap at release. A long press already focused the outer selection
-        // and moving focus back to the list or its joined Markdown would close the native edit bar.
         if (e.PointerType != PointerType.Touch || SelectionArea.Of(node) is not { HasSelection: true } area ||
             area.Container == node || !area.Container.IsFocused) return;
         node.Focusable(false);
@@ -392,8 +389,6 @@ public sealed partial class Workspace
             () => ChatAction("chevron-down", L("chat.scroll_end"), () => list.ScrollToIndex(list.Count - 1, ScrollAlignment.End), height: 24)
                 .Padding(12, 0).Background(Design.Secondary).Border(1, Design.Border).CornerRadius(10).TestId("scroll-to-end"));
         return Column(new BottomAlignedHistory(this, list, jump).Grow())
-            // Allow for the composer's 1px painted border, then the 8px last-item
-            // inset and desktop viewport inset. The column already provides 6px.
             .SelectionArea().Padding(0, 0, 0, Design.Compact ? 3 : 11).AlignItems(Align.Stretch).Grow();
     }
 
@@ -490,7 +485,6 @@ public sealed partial class Workspace
                     (paneOwner ?? this).ActivePane.Id != (paneSlot?.Id ?? 0)) return;
                 for (Node? n = editor; n != null; n = n.Parent) if (!n.IsVisible) return;
                 focusRequestedFor = (host, id);
-                // A click on a thread moves typing to that thread. An active dialog or editor keeps focus.
                 var current = window.FocusedNode;
                 if (current is TextEditorNode) return;
                 if (current != null)
@@ -576,8 +570,7 @@ public sealed partial class Workspace
         else
         {
             string provider = Field(SessionStatus, "provider");
-            var catalog = Field(SessionStatus, "acp_agent_id") is { Length: > 0 } acp
-                ? Providers?["acp_models"]?[acp] : Providers?["model_catalogs"]?[provider];
+            var catalog = ModelCatalog(provider, (string?)SessionStatus["requested_profile_id"], (string?)SessionStatus["acp_agent_id"]);
             var entry = Elements(catalog).FirstOrDefault(m => Field(m, "id") == model);
             if (Field(entry, "display_name") is { Length: > 0 } label) model = label;
         }
