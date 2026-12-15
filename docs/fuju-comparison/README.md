@@ -13,6 +13,8 @@ Desktop browser | [29](desktop-web/light/README.md) | [16](desktop-web/dark/READ
 Phone browser | [23](mobile-web/light/README.md) | [22](mobile-web/dark/README.md) | 45
 Total | 210 | 193 | 403
 
+[Six more pairs](interop.md) show the official v0.5.8 client using the new host and the Fuju client using the official v0.5.8 host.
+
 [Additional Fuju captures](additional.md) cover Android and iOS, Gitea review and merge, and real CLI plugin operations. These views have no matching baseline. The narrow Linux layout and mobile browser have their own comparison sets above.
 
 Original GPUI | Fuju
