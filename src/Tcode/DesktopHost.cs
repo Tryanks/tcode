@@ -32,7 +32,7 @@ internal static class DesktopHost
         try
         {
             var root = ProfilePaths.DataDirectory;
-            var disconnected = child ? Task.Run(() => WatchParentAsync(exit)) : null;
+            var disconnected = child || args.Has("--exit-on-stdin-close") ? Task.Run(() => WatchParentAsync(exit)) : null;
             var options = args.Hosting();
             await using var host = await ApplicationHost.OpenAsync(root, Progress, exit.Token, options, password);
             if (args.Command == "serve" && args.Directory is { } rootFolder)
@@ -66,13 +66,14 @@ internal static class DesktopHost
                 else Console.Error.WriteLine("Remote access is running. Pairing is disabled.");
             }
             Progress(new() { ["state"] = "ready", ["protocol_version"] = Wire.Version });
-            if (disconnected != null)
+            if (child)
             {
-                await disconnected;
+                await disconnected!;
                 var idle = endpoint.WhenUnused();
                 if (!idle.IsCompleted) Progress(new() { ["state"] = "detached" });
                 await idle;
             }
+            else if (disconnected != null) await Task.WhenAny(disconnected, endpoint.Completion).Unwrap().WaitAsync(exit.Token);
             else await endpoint.Completion.WaitAsync(exit.Token);
             return 0;
         }

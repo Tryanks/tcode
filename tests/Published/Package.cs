@@ -39,6 +39,7 @@ internal sealed class Package : IAsyncDisposable
         info.Environment["TCODE_DISABLE_STARTUP_CHECKS"] = "1";
         info.Environment["TCODE_DATA_DIR"] = Path.Combine(data.FullName, profile);
         info.Environment.Remove("TCODE_PASSWORD");
+        info.Environment.Remove("TCODE_PASSWORD_FILE");
         return Process.Start(info)!;
     }
 
@@ -54,7 +55,14 @@ internal sealed class Package : IAsyncDisposable
             await process.WaitForExitAsync(Token);
             return (process.ExitCode, await output, await error);
         }
-        finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
     }
 
     internal async Task<string> Command(string profile, params string[] args)
@@ -73,7 +81,7 @@ internal sealed class Package : IAsyncDisposable
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         var remote = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
         udp.Close();
-        var args = new List<string> { "serve", "--browser-listen", $"127.0.0.1:{port}", "--no-advertise", "--traverse", "off" };
+        var args = new List<string> { "serve", "--exit-on-stdin-close", "--browser-listen", $"127.0.0.1:{port}", "--no-advertise", "--traverse", "off" };
         if (native) args.AddRange(["--port", remote.ToString()]);
         else args.Add("--browser-only");
         server = Launch("server", args.ToArray());
@@ -111,15 +119,35 @@ internal sealed class Package : IAsyncDisposable
         Assert.AreEqual(HttpStatusCode.Forbidden, link.StatusCode);
     }
 
+    internal async Task Stop()
+    {
+        if (server == null) return;
+        using var child = server;
+        server = null;
+        try
+        {
+            var errors = child.StandardError.ReadToEndAsync(Token);
+            child.StandardInput.Close();
+            await child.WaitForExitAsync(Token);
+            Assert.AreEqual(0, child.ExitCode, await errors);
+        }
+        finally
+        {
+            if (!child.HasExited)
+            {
+                child.Kill(entireProcessTree: true);
+                await child.WaitForExitAsync();
+            }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (server != null)
+        try { await Stop(); }
+        finally
         {
-            if (!server.HasExited) server.Kill(entireProcessTree: true);
-            await server.WaitForExitAsync();
-            server.Dispose();
+            timeout.Dispose();
+            data.Delete(recursive: true);
         }
-        timeout.Dispose();
-        data.Delete(recursive: true);
     }
 }

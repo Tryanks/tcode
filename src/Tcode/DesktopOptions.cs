@@ -15,13 +15,14 @@ internal sealed class DesktopOptions
         Tcode serve [--name NAME] [--port PORT] [--traverse official|off|URL]...
                     [--browser-listen IP:PORT] [--browser-name HOSTNAME]
                     [--browser-cert CERT.pfx | --browser-cert CERT.pem --browser-key KEY.pem]
-                    [--browser-only | --no-web] [--password-stdin]
+                    [--browser-only | --no-web] [--password-stdin] [--exit-on-stdin-close]
         Tcode pair [--browser [--space ID]]
         Tcode status
         Tcode set-password [--password-stdin] [--revoke-tokens]
 
         Use --data-dir DIRECTORY with any command to select the profile.
         --web enables HTTPS in the desktop host. serve runs the same host without a window.
+        For a supervised server, --exit-on-stdin-close stops it when its parent closes the input pipe.
         The default browser listener is https://127.0.0.1:47420/. Check the certificate
         fingerprint on this computer. Other addresses need a certificate and a password.
         A new local profile can set its password on first visit. To provision an existing
@@ -73,7 +74,7 @@ internal sealed class DesktopOptions
                     else if (!values.TryAdd(key, args[i])) throw new ArgumentException($"Supply {key} only once.");
                     break;
                 case "--stdio": case "--gui-host": case "--web": case "--no-web": case "--browser-only": case "--browser":
-                case "--open-latest": case "--list-hosts": case "--password-stdin": case "--revoke-tokens":
+                case "--open-latest": case "--list-hosts": case "--password-stdin": case "--revoke-tokens": case "--exit-on-stdin-close":
                 case "--no-advertise": case "--cu-smoke": case "--version": case "-V": case "-h": case "--help":
                     values[key] = "";
                     break;
@@ -91,6 +92,8 @@ internal sealed class DesktopOptions
         if (Has("--listen") && !browserShortcut)
             throw new ArgumentException("Use --listen with the --web or --browser-only shortcut, or use --browser-listen IP:PORT.");
         if (Command == "desktop" && Has("--browser-only")) Command = "serve";
+        if (Has("--exit-on-stdin-close") && Command != "serve")
+            throw new ArgumentException("Use --exit-on-stdin-close with Tcode serve.");
         if (Has("--password") && Has("--password-stdin"))
             throw new ArgumentException("Use just one password input.");
         if (Command is not ("serve" or "set-password") && (Has("--password") || Has("--password-stdin")))

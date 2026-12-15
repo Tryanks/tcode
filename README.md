@@ -55,6 +55,8 @@ Tcode pair
 
 Choose one `serve` command per host. The first runs HTTPS only. The second runs only native connections. The third runs both and disables Traverse. For a listener beyond loopback, provision the password first, then specify `--browser-cert` and `--browser-name` for the hostname on the certificate. Use a PFX with a private key or add `--browser-key` for a PEM key. Keep private keys readable only by the host account.
 
+Supervisors can start `Tcode serve --exit-on-stdin-close` with an input pipe. Keep it open for the lifetime of the server, even if the first line supplies a password. Close the pipe and wait for Tcode to exit before reusing the profile. Normal `serve` processes keep running after end of input.
+
 Native clients use encrypted iroh connections. `Tcode pair` prints a short-lived single-use invitation when pairing is enabled on the running host. Scan the QR code or add the invitation from Machines. Use the host's access settings to manage devices, spaces and permissions. Operators can also [run their own Traverse service](src/Traverse/README.md).
 
 For NAS deployment see [Docker, HTTPS and volume upgrades](docs/docker.md).

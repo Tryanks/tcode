@@ -35,6 +35,15 @@ public sealed class StartupNavigationTests
     }
 
     [TestMethod]
+    public void OnlyTheSupervisedServeRoleWatchesItsInputPipe()
+    {
+        Assert.IsFalse(new DesktopOptions(["serve"]).Has("--exit-on-stdin-close"));
+        Assert.IsTrue(new DesktopOptions(["serve", "--exit-on-stdin-close"]).Has("--exit-on-stdin-close"));
+        Assert.Throws<ArgumentException>(() => new DesktopOptions(["--exit-on-stdin-close"]));
+        Assert.Throws<ArgumentException>(() => new DesktopOptions(["--stdio", "--exit-on-stdin-close"]));
+    }
+
+    [TestMethod]
     public void ALocalWindowDoesNotAnnounceReadOnlyAccessWhileWaitingForItsScope()
     {
         WithLibrary(profile =>

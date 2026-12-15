@@ -75,3 +75,10 @@ runs:
         else
           dotnet test --project tests/Published -c Release -p:TestDesktop=true
         fi
+    - name: Pair, stop and immediately reopen five fresh Windows profiles
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        for launch in {1..5}; do
+          dotnet test --project tests/Published -c Release -p:TestDesktop=true --no-build -- --filter 'FullyQualifiedName~PublishedBinaryServesTheUiAndPairsANativeClientOnlyOnce'
+        done
