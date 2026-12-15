@@ -107,3 +107,17 @@ Linux, Fuju.Testing. Two local Traverse responses exercise independent source st
 | Traverse sources · 1240 × 960 | Shared project · 1200 × 800 |
 | --- | --- |
 | [![Editable sources and diagnostics](additional/traverse-diagnostics.png)](additional/traverse-diagnostics.png) | [![Project with a shared badge and loaded settled threads](additional/shared-projects.png)](additional/shared-projects.png) |
+
+## Moving a Git project
+
+Linux, Fuju.Testing with two isolated profiles communicating over iroh on loopback. Studio initially refuses the transfer. After Studio enables receipt, the user chooses an ignored file and enters a folder which is already in use. Correcting the folder moves the repository, a live thread and an archived thread. The final view is on Studio. The source files stay on Notebook.
+
+| Receipt disabled on Studio | Two branches and a dirty checkout |
+| --- | --- |
+| [![Transfer blocked](additional/move-blocked.png)](additional/move-blocked.png) | [![Transfer summary](additional/move-repository.png)](additional/move-repository.png) |
+
+| Occupied path, selection retained | Transfer confirmed |
+| --- | --- |
+| [![Correct the target](additional/move-rejected.png)](additional/move-rejected.png) | [![Open Studio](additional/move-complete.png)](additional/move-complete.png) |
+
+[![Original message and arrival notice on Studio](additional/move-open.png)](additional/move-open.png)
