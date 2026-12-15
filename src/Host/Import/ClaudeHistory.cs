@@ -62,6 +62,7 @@ internal static class ClaudeHistory
         }
         var branch = Branch(rows);
         var result = new Transcript();
+        var plan = new ClaudePlan();
         var pending = new Dictionary<string, Transcript.Entry>(StringComparer.Ordinal);
         long fallback = ExternalHistory.Modified(source.File);
         string? agent = null, custom = null, ai = null;
@@ -91,6 +92,7 @@ internal static class ClaudeHistory
                             var output = row.Object("toolUseResult") ?? row.Object("tool_use_result");
                             string status = block.Flag("is_error") ? "failed" : "completed";
                             if (output.Flag("interrupted") || Interrupted(block.Text("content") ?? "")) status = "interrupted";
+                            if (status == "completed" && plan.Apply(call.Content, output) is { } steps) result.Plan(ts, steps);
                             call.Content = ClaudeSession.FinishContent(call.Content, block, output, status);
                             call.End = ts;
                             if (call.Content.Text("kind") == "command_execution" && output.Object("bashEditDiff") is { } edit)

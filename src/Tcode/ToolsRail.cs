@@ -117,7 +117,7 @@ public sealed partial class Workspace
         {
             progress = L("tasks.progress").Replace("%{done}", steps.Count(step => ToolString(step, "status") == "completed").ToString())
                 .Replace("%{total}", steps.Count.ToString());
-            if (steps.FirstOrDefault(step => ToolString(step, "status") == "in_progress") is { } current)
+            if (steps.FirstOrDefault(step => ToolString(step, "status") is "inProgress" or "in_progress") is { } current)
                 progress += " · " + ToolString(current, "step");
         }
         foreach (var step in steps)

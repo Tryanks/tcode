@@ -173,8 +173,11 @@ internal sealed partial class ClaudeSession
             _ => null
         };
         var failed = block.Flag("is_error");
+        parent ??= parents.GetValueOrDefault(id);
         if (!failed)
         {
+            if (parent == null && !result.Flag("interrupted") && plan.Apply(item, result) is { } steps)
+                Emit(AgentKind.PlanUpdated, new JsonObject { ["turn_id"] = TurnId, ["steps"] = steps });
             if (name == "EnterWorktree" && result.Text("worktreePath") is { } entered && knownWorktrees.Contains(entered))
             {
                 previousCwd = Cwd;
@@ -188,7 +191,6 @@ internal sealed partial class ClaudeSession
         }
         var status = failed ? "failed" : backgroundId is not null ? "in_progress" : "completed";
         item = FinishContent(item, block, result, status);
-        parent ??= parents.GetValueOrDefault(id);
         if (backgroundId is not null)
         {
             activeTools[id] = item;

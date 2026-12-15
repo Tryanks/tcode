@@ -204,14 +204,18 @@ internal static partial class ProviderContent
         return answer is null ? [] : [answer.ToString()];
     }
 
+    internal static string StepStatus(string? status) => status switch
+    {
+        "completed" or "done" => "completed",
+        "in_progress" or "inProgress" or "active" => "inProgress",
+        _ => "pending"
+    };
+
     internal static JsonArray Steps(JsonNode? fields, string key)
         => fields.Rows(key).Select(step => new JsonObject
         {
             ["step"] = step.Text("step") ?? step.Text("content") ?? step.Text("description") ?? step.Text("title") ?? "",
-            ["status"] = step.Text("status") switch
-            {
-                "completed" or "done" => "completed", "in_progress" or "inProgress" or "active" => "inProgress", _ => "pending"
-            }
+            ["status"] = StepStatus(step.Text("status"))
         }).Copies();
 
     internal static JsonObject Usage(long? input, long? output, long? cached = null, long? context = null, long? window = null)

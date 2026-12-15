@@ -10,6 +10,7 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
     private readonly List<string> steers = [];
     private readonly Dictionary<string, string> steerIds = [];
     private readonly HashSet<string> knownWorktrees = binding.Launch.Extras.Strings("worktrees").ToHashSet();
+    private readonly ClaudePlan plan = new(binding.Launch.Extras?["plan_steps"] as JsonArray);
     private string? instructionsFile;
     private string? mode;
     private string? unavailable;

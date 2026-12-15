@@ -144,7 +144,7 @@ public sealed partial class SessionModule
             foreach (var step in Rows(history.Steps))
             {
                 string? status = (string?)step["status"];
-                plan.Append($"- [{(status == "completed" ? "x" : " ")}] {step["step"]}").Append(status == "in_progress" ? " (in progress)\n" : "\n");
+                plan.Append($"- [{(status == "completed" ? "x" : " ")}] {step["step"]}").Append(status is "inProgress" or "in_progress" ? " (in progress)\n" : "\n");
             }
             blocks[^1] += plan.ToString();
         }

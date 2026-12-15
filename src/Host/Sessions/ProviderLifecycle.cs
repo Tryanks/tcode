@@ -239,7 +239,11 @@ public sealed partial class SessionModule
             var brief = CollaborationBrief(r);
             var extras = new JsonObject();
             foreach (var key in new[] { "resume_cursor", "pending_fork" }) Put(extras, key, m[key]);
-            if (m["resume_cursor"] != null) Put(extras, "transfer_from_profile_id", m["session_transfer_from"]);
+            if (m["resume_cursor"] != null)
+            {
+                Put(extras, "transfer_from_profile_id", m["session_transfer_from"]);
+                if (r.History.Steps.Count > 0) Put(extras, "plan_steps", r.History.Steps);
+            }
             var worktrees = Rows(m["other_worktrees"]).Select(w => w.Required("path"));
             if (m["worktree"] != null) worktrees = worktrees.Prepend(r.State.Cwd);
             extras["worktrees"] = Strings(worktrees);
@@ -277,6 +281,7 @@ public sealed partial class SessionModule
                 extras.Remove("resume_cursor");
                 extras.Remove("pending_fork");
                 extras.Remove("transfer_from_profile_id");
+                extras.Remove("plan_steps");
                 r.Binding = launch with { ResumeId = null };
                 r.StartupEvents.Clear();
                 Signal(r);

@@ -4,6 +4,15 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Claude Code tasks after a restart
+
+Fuju on Linux replaying a local Claude Code 2.1.346 session with scripted model responses. After the restart Claude starts the ferry reservation and removes the completed tide check. Both the plan card and the expanded panel show the one remaining task.
+
+| Light | Dark |
+| --- | --- |
+| [![Current step in the plan card, light](additional/claude-task-card-light.png)](additional/claude-task-card-light.png) | [![Current step in the plan card, dark](additional/claude-task-card-dark.png)](additional/claude-task-card-dark.png) |
+| [![Expanded plan next to the same conversation, light](additional/claude-task-panel-light.png)](additional/claude-task-panel-light.png) | [![Expanded plan next to the same conversation, dark](additional/claude-task-panel-dark.png)](additional/claude-task-panel-dark.png) |
+
 ## Pane placement and recovery
 
 Linux with Fuju’s native text and image backends. The first three views use two independent hosts connected over iroh on loopback, both with a thread named `review` internally. The last view uses a local host with six active children, one archived child and one settled child. The conversations are examples.

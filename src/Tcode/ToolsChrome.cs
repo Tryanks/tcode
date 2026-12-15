@@ -166,7 +166,10 @@ public sealed partial class Workspace
         if (ToolString(Plan, "explanation") is { Length: > 0 } note) list.Add(Text(note).Wrap().Color(Design.Muted));
         foreach (var step in steps)
         {
-            string icon = ToolString(step, "status") switch { "completed" => "circle-check", "inProgress" => "circle-dot", _ => "circle-dashed" };
+            string icon = ToolString(step, "status") switch
+            {
+                "completed" => "circle-check", "inProgress" or "in_progress" => "circle-dot", _ => "circle-dashed"
+            };
             list.Add(Row(Design.Icon(icon, 15), Text(ToolString(step, "step")).Wrap().Grow()).AlignItems(Align.Center).Gap(8));
         }
         return ScrollView(list).Grow();

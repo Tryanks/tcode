@@ -18,6 +18,26 @@ public sealed class ActivityRailTests
     }.ToJsonString();
 
     [TestMethod]
+    [DataRow("inProgress")]
+    [DataRow("in_progress")]
+    public void ThePlanCardNamesTheCurrentStepInLiveAndSavedPlans(string status)
+    {
+        using var fixture = new TimelineFixture(("lead", [
+            """{"type":"turn_started","turn_id":"one"}""",
+            $$"""{"type":"plan_updated","steps":[{"step":"Check tide","status":"completed"},{"step":"Book ferry","status":"{{status}}"}]}""",
+            """{"type":"item_completed","id":"message","content":{"kind":"assistant_message","text":"The harbour is open."}}""",
+            """{"type":"turn_completed","turn_id":"one","status":"completed"}"""
+        ]));
+        var app = fixture.App;
+        app.Window.Resize(new Size(1600, 880), 1);
+        app.RunUntil(() => app.FindAll<TextNode>().Any(node => node.Content == "1 of 2 · Book ferry"));
+        fixture.ClickText("Plan");
+        app.RunUntil(() => app.FindAll<Node>().Any(node => node.TestIdentifier == "side-tool-panel"));
+        Assert.IsTrue(app.FindAll<TextNode>().Any(node => node.Content == "Book ferry"));
+        Assert.IsTrue(app.FindAll<TextNode>().Any(node => node.Content == "Check tide"));
+    }
+
+    [TestMethod]
     public void ShortWindowShowsNewestCommandsCountsOverflowAndReflowsTheRail()
     {
         const int total = 30;
